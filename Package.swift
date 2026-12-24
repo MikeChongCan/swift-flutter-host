@@ -1,0 +1,17 @@
+// swift-tools-version: 6.2
+import PackageDescription
+
+let package = Package(
+    name: "FlutterBackend",
+    platforms: [.macOS(.v14)],
+    products: [.library(name: "FlutterBackend", targets: ["FlutterBackend"])],
+    dependencies: [.package(name: "SwiftUI", path: "engine")],
+    targets: [
+        // C interface, wake-up thread, native timer, Android text channel.
+        .target(
+            name: "CHost",
+            linkerSettings: [.linkedLibrary("log", .when(platforms: [.android])), .linkedLibrary("user32", .when(platforms: [.windows]))]),
+        .target(name: "FlutterBackend", dependencies: ["CHost", .product(name: "_SwiftUICore", package: "SwiftUI")]),
+        .testTarget(name: "FlutterBackendTests", dependencies: ["FlutterBackend", "CHost"], path: "tests/FlutterBackendTests"),
+    ]
+)

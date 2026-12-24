@@ -1,0 +1,128 @@
+// The C interface between Dart and Swift, version 1. Dart calls the sf_ functions that Swift exports (listed at the end);
+// the rest is the native part that Swift itself uses.
+#ifndef SF_HOST_H
+#define SF_HOST_H
+#include <stdbool.h>
+#include <stdint.h>
+
+#define SF_ABI_VERSION 1
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+// MARK: Threads and time
+
+int64_t sf_thread_id(void);
+/// The thread the process started with.
+bool sf_is_process_main_thread(void);
+/// Seconds on the clock of Flutter's frame timestamps (monotonic since boot).
+double sf_monotonic_time(void);
+
+/// Android: the system log, tag GATE. Elsewhere: standard error.
+void sf_log(const char *line);
+
+// MARK: Pump (plan, rule 5)
+//
+// One thread per process waits on the main queue's handle and asks Dart to drain. Its state changes only under a lock:
+//   NO_PORT      no session, or the last post failed: the thread is parked
+//   WAITING      it waits on the handle
+//   OUTSTANDING  Dart was asked and has not drained yet: the thread is parked
+// So at most one wake is outstanding, and a drain that answers no wake releases nothing.
+
+/// Dart_PostCObject
+typedef bool (*sf_post_fn)(int64_t port, void *message);
+
+typedef enum { SF_PUMP_NO_PORT = 0, SF_PUMP_WAITING = 1, SF_PUMP_OUTSTANDING = 2 } sf_pump_state;
+
+typedef struct {
+    int32_t state;
+    int32_t outstanding, max_outstanding;
+    int64_t posted, answered, failed;
+} sf_pump_stats;
+
+/// `handle`: a file descriptor that is readable while there is work, or on Windows an auto-reset event. Starts the thread once.
+void sf_pump_start(intptr_t handle);
+void sf_pump_attach(sf_post_fn post, int64_t port);
+void sf_pump_detach(void);
+/// Resets the handle. Call before the queue runs, so that work queued meanwhile signals again. Returns whether a wake is outstanding.
+bool sf_pump_begin_drain(void);
+/// `answers`: what sf_pump_begin_drain returned.
+void sf_pump_end_drain(bool answers);
+void sf_pump_read_stats(sf_pump_stats *stats);
+
+// MARK: Run loop timer on Windows (plan, rule 6)
+
+/// Calls `fire` from the message loop after `delay` seconds (10 ms at least), unless it is already armed for an earlier time.
+void sf_native_timer_arm(double delay, void (*fire)(void));
+void sf_native_timer_cancel(void);
+
+// MARK: Callbacks into Dart
+
+/// Text layout for Swift, called only inside a call from Dart. `text` is one text in the wire format; `width` < 0: unbounded.
+/// Fills width, height, first baseline and line height. Returns 0, or another number if Dart failed.
+typedef int32_t (*sf_measure_fn)(const uint8_t *text, int32_t length, float width, float *result);
+
+typedef struct {
+    int32_t abi_version;
+    int32_t session;
+    sf_post_fn post;
+    int64_t port;
+    sf_measure_fn measure;
+    double width, height, pixel_ratio, time;
+    int32_t visible;
+    int32_t scene;
+} sf_attach_info;
+
+// MARK: What every call returns (plan, rule 4)
+
+enum {
+    SF_WANTS_FRAME = 1,
+    /// `text` (and the selection, unless it is negative) replaces the value of the field `text_node`.
+    SF_HAS_TEXT = 2,
+};
+
+enum { SF_TEXT_FROM_APP = 1, SF_TEXT_TRANSFORMED = 2 };
+
+/// Valid until the next call.
+typedef struct {
+    uint32_t flags;
+    int32_t text_node, text_origin;
+    int32_t selection_start, selection_end;
+    int32_t text_length, batch_length;
+    int32_t session;
+    const uint8_t *text;
+    const uint8_t *batch;
+    /// Seconds until sf_timers must be called; negative: not needed.
+    double deadline;
+} sf_record;
+
+/// Counters for the gates. All zero in a correct run, except the edits.
+typedef struct {
+    int64_t edits;
+    int64_t order_errors;
+    int64_t refused_edits;
+    int64_t suppressed_transforms;
+    int64_t measures;
+    int64_t measures_outside_call;
+    int64_t failed_measures;
+    int64_t unsupported;
+} sf_session_stats;
+
+// MARK: Exported by Swift
+//
+//   int32_t          sf_check_threads(void)                       bits: 1 process main thread, 2 Thread.isMainThread. 3 = go on
+//   const sf_record *sf_attach(const sf_attach_info *)            NULL: refused
+//   void             sf_detach(void)
+//   const sf_record *sf_frame(double time, double width, double height, double pixel_ratio)
+//   const sf_record *sf_drain(void)
+//   const sf_record *sf_timers(void)
+//   const sf_record *sf_event(int32_t node, int32_t type, double a, double b, double c, const uint8_t *text, int32_t length)
+//   const sf_record *sf_edit(int32_t node, int64_t sequence, const uint8_t *text, int32_t length, int32_t start, int32_t end, int32_t composing)
+//   const sf_record *sf_phase(int32_t phase)                      0 active, 1 inactive, 2 background
+//   void             sf_read_session_stats(sf_session_stats *)
+
+#ifdef __cplusplus
+}
+#endif
+#endif

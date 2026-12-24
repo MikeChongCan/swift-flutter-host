@@ -1,0 +1,149 @@
+import CHost
+import Foundation
+import _SwiftUICore
+
+/// One Flutter isolate showing one view graph. Every function runs inside a call from Dart (see `Calls`).
+@MainActor
+public final class Session {
+    public enum Phase: Int32 { case active = 0, inactive, background }
+
+    /// Makes the graph of the app's scene. The app sets it before Dart attaches; the number is Dart's choice of a scene.
+    public static var makeScene: (@MainActor (_ scene: Int32, _ backend: any RenderBackend) -> ViewGraph)?
+    static var current: Session?
+
+    let id: Int32
+    let backend: FlutterBackend
+    let graph: ViewGraph
+    private(set) var field: FocusedField?
+    private var answer: (field: Int32, answer: FocusedField.Answer)?
+    /// Changes for Dart, in order. They stay here until a call hands them over, also from a hidden step.
+    private var batch: [UInt8]?
+    private var clock: Double
+    private var frameNumber: UInt32 = 0
+    private var isVisible: Bool
+    private var size: CGSize
+    private var lastSequence: Int64 = 0
+    var stats = sf_session_stats()
+
+    init(id: Int32, measurer: TextMeasuring, size: CGSize, pixelRatio: CGFloat, time: Double, isVisible: Bool, makeGraph: (any RenderBackend) -> ViewGraph) {
+        self.id = id
+        self.size = size
+        self.isVisible = isVisible
+        clock = time
+        backend = FlutterBackend(measurer: measurer)
+        backend.textEnvironment.pixelRatio = pixelRatio
+        graph = makeGraph(backend)
+        graph.setProposedSize(ProposedViewSize(size))
+        graph.setEnvironment { $0.scenePhase = isVisible ? .active : .background }
+        graph.clock = { [unowned self] in clock }
+        backend.unsupported = { [unowned self] name, node in
+            stats.unsupported += 1
+            HostLog.write("unsupported \(name) at \(node?.path.map { "\($0)" } ?? "?")")
+        }
+    }
+
+    func tearDown() {
+        field = nil
+        graph.tearDown()
+    }
+
+    // MARK: Steps
+
+    var wantsFrame: Bool { isVisible && (graph.needsUpdate || graph.hasActiveAnimations) }
+
+    /// The only place where the graph updates (plan, rule 8).
+    private func step(at time: Double) {
+        clock = time
+        frameNumber &+= 1
+        if graph.needsUpdate { graph.update() }
+        if graph.hasActiveAnimations { graph.renderAnimationFrame() }
+        guard let changes = backend.takeBatch(session: id, frame: frameNumber) else { return }
+        batch = (batch ?? []) + changes
+    }
+
+    func frame(time: Double, size: CGSize, pixelRatio: CGFloat) {
+        if size != self.size {
+            self.size = size
+            graph.setProposedSize(ProposedViewSize(size))
+        }
+        if backend.textEnvironment.pixelRatio != pixelRatio {
+            backend.textEnvironment.pixelRatio = pixelRatio
+            // Every size may change with it.
+            graph.setEnvironment { $0.displayScale = pixelRatio }
+        }
+        step(at: time)
+    }
+
+    /// Leaving the visible state updates once more, because no frame follows: apps save in `onChange(of: scenePhase)`.
+    func setPhase(_ phase: Phase) {
+        graph.setEnvironment { $0.scenePhase = phase == .active ? .active : phase == .inactive ? .inactive : .background }
+        let wasVisible = isVisible
+        isVisible = phase != .background
+        if wasVisible && !isVisible { step(at: sf_monotonic_time()) }
+        if phase != .active { UserDefaults.standard.synchronize() }
+    }
+
+    func takeBatch() -> [UInt8]? {
+        defer { batch = nil }
+        return batch
+    }
+
+    // MARK: Events
+
+    enum Event: Int32 { case primary = 1, submit, focusGained, focusLost, pressed, setBool, setDouble }
+
+    func handle(_ event: Event, node id: Int32, a: Double) {
+        guard let node = backend.node(id) else { return }
+        let actions = node.actions
+        switch event {
+        case .primary: actions.primary?()
+        case .submit: actions.submit?()
+        case .pressed: actions.pressed?(a != 0)
+        case .setBool: actions.setBool?(a != 0)
+        case .setDouble: actions.setDouble?(a)
+        case .focusGained:
+            field = FocusedField(id: id, node: node)
+            backend.focusedField = field?.id
+            // Dart may show an older text than the binding holds. An equal value changes nothing there.
+            if let field { answer = (id, .write(field.observed)) }
+            actions.focusChanged?(true)
+        case .focusLost:
+            if field?.id == id {
+                field = nil
+                backend.focusedField = nil
+            }
+            actions.focusChanged?(false)
+        }
+    }
+
+    func edit(_ edit: FocusedField.Edit, node id: Int32, sequence: Int64) {
+        stats.edits += 1
+        if sequence != lastSequence + 1 { stats.order_errors += 1 }
+        lastSequence = sequence
+        guard field?.id == id else {
+            stats.order_errors += 1
+            return
+        }
+        var refused = false, suppressed = false
+        if let result = field?.apply(edit, refused: &refused, suppressed: &suppressed) { answer = (id, result) }
+        if refused { stats.refused_edits += 1 }
+        if suppressed { stats.suppressed_transforms += 1 }
+    }
+
+    var hasUnseenWrite: Bool { field?.hasUnseenWrite ?? false }
+
+    /// After every call: what the app wrote to the focused field meanwhile.
+    func observeField() {
+        if let write = field?.appWrite(), let field { answer = (field.id, write) }
+    }
+
+    func takeAnswer() -> (field: Int32, answer: FocusedField.Answer)? {
+        defer { answer = nil }
+        return answer
+    }
+}
+
+enum HostLog {
+    /// Tests and hosts may replace it. Android: the system log with the tag GATE; elsewhere standard error.
+    nonisolated(unsafe) static var write: (String) -> Void = { sf_log($0) }
+}

@@ -1,0 +1,236 @@
+import CHost
+import Foundation
+import Testing
+@testable import FlutterBackend
+import _SwiftUICore
+
+@MainActor private final class FixedText: TextMeasuring {
+    var count = 0
+    func measure(_ text: [UInt8], width: CGFloat) -> TextSize? {
+        count += 1
+        return TextSize(width: 100, height: 20, firstBaseline: 15, lineHeight: 20)
+    }
+}
+
+/// Reads the operations of a batch as Dart does.
+private struct Batch {
+    var operations: [Wire.Op] = [], texts: [Int32: String] = [:], fieldCarriesText: [Int32: Bool] = [:], buttons: [Int32] = [], fields: [Int32] = []
+    init(_ bytes: [UInt8]) {
+        var at = 0
+        func integer<T: FixedWidthInteger>(_: T.Type) -> T {
+            defer { at += MemoryLayout<T>.size }
+            return bytes[at..<(at + MemoryLayout<T>.size)].reversed().reduce(0) { $0 << 8 | T(truncatingIfNeeded: $1) }
+        }
+        func string() -> String {
+            let count = Int(integer(Int32.self))
+            defer { at += count }
+            return String(decoding: bytes[at..<(at + count)], as: UTF8.self)
+        }
+        while at < bytes.count {
+            #expect(integer(UInt32.self) == Wire.magic)
+            #expect(integer(UInt16.self) == Wire.major)
+            at += 10
+            let end = at - 16 + Int(integer(UInt32.self)), count = integer(UInt32.self)
+            for _ in 0..<count {
+                let op = Wire.Op(rawValue: integer(UInt8.self))!, id = integer(Int32.self)
+                operations.append(op)
+                switch op {
+                case .create, .destroy: break
+                case .frame: at += 16
+                case .presentation: at += 32
+                case .children: let n = Int(integer(Int32.self)); at += 4 * n
+                case .content:
+                    switch Wire.NodeKind(rawValue: integer(UInt8.self))! {
+                    case .container: break
+                    case .color: at += 4
+                    case .button: at += 1; buttons.append(id)
+                    case .unsupported: _ = string()
+                    case .text: at += 9 + 4 + 4 + 1 + 8; texts[id] = string()
+                    case .textField:
+                        fieldCarriesText[id] = integer(UInt8.self) == 1
+                        texts[id] = string(); at += 8; _ = string(); at += 9 + 4 + 4
+                        fields.append(id)
+                    }
+                }
+            }
+            #expect(at == end)
+        }
+    }
+}
+
+@Suite(.serialized) @MainActor struct SessionTests {
+    private let text = FixedText()
+    private func session<V: View>(_ view: V, time: Double = 100) -> Session {
+        Session(id: 7, measurer: text, size: CGSize(width: 300, height: 600), pixelRatio: 2, time: time, isVisible: true) {
+            ViewGraph(rootView: view, backend: $0)
+        }
+    }
+    private func frame(_ session: Session, _ time: Double) -> Batch {
+        session.frame(time: time, size: CGSize(width: 300, height: 600), pixelRatio: 2)
+        session.observeField()
+        return Batch(session.takeBatch() ?? [])
+    }
+
+    private struct Form: View {
+        var limit = 100
+        @State private var text = "hello"
+        @State private var sent = 0
+        var body: some View {
+            VStack {
+                TextField("field", text: Binding(get: { text }, set: { text = String($0.prefix(limit)) }))
+                Button("send") { text = ""; sent += 1 }
+                Text("sent \(sent)")
+            }
+        }
+    }
+    private func edit(_ session: Session, _ field: Int32, _ number: Int64, _ text: String, composing: Bool = false) -> FocusedField.Answer? {
+        let end = text.utf16.count
+        session.edit(.init(text: text, selection: end..<end, isComposing: composing), node: field, sequence: number)
+        session.observeField()
+        return session.takeAnswer()?.answer
+    }
+
+    @Test func aClearIsAnsweredBeforeTheNextKey() throws {
+        let session = session(Form()), first = frame(session, 100)
+        let field = try #require(first.fields.first), send = try #require(first.buttons.first)
+        #expect(first.texts[field] == "hello")
+        session.handle(.focusGained, node: field, a: 0)
+        _ = session.takeAnswer()
+        session.handle(.primary, node: send, a: 0)
+        session.observeField()
+        #expect(session.takeAnswer()?.answer == .write(TextFieldValue(text: "")), "with the tap, not with the next frame")
+        #expect(edit(session, field, 1, "x") == nil)
+        let next = frame(session, 100.016)
+        #expect(next.fieldCarriesText[field] == false, "a frame does not carry the focused field's text")
+        #expect(next.texts.values.contains("sent 1"))
+        #expect(session.takeAnswer() == nil)
+        #expect(session.stats.refused_edits == 0 && session.stats.order_errors == 0)
+    }
+
+    @Test func aLimitDoesNotDisturbAComposition() throws {
+        let session = session(Form(limit: 5)), field = try #require(frame(session, 100).fields.first)
+        session.handle(.focusGained, node: field, a: 0)
+        _ = session.takeAnswer()
+        #expect(edit(session, field, 1, "你好世jie", composing: true) == nil)
+        #expect(session.stats.suppressed_transforms == 1)
+        // Neither a frame nor another call brings the suppressed value back.
+        for step in 1...3 {
+            _ = frame(session, 100 + Double(step) / 60)
+            #expect(session.takeAnswer() == nil)
+        }
+        #expect(edit(session, field, 2, "你好世jiem", composing: true) == nil)
+        // The commit gets a fresh answer.
+        #expect(edit(session, field, 3, "你好世界面") == nil)
+        #expect(edit(session, field, 4, "你好世界面a") == .transform(TextFieldValue(text: "你好世界面")))
+        #expect(edit(session, field, 5, "你好世界面b") == .transform(TextFieldValue(text: "你好世界面")), "also when the binding did not change")
+    }
+
+    @Test func anAppWriteEndsAComposition() throws {
+        let session = session(Form()), first = frame(session, 100)
+        let field = try #require(first.fields.first), send = try #require(first.buttons.first)
+        session.handle(.focusGained, node: field, a: 0)
+        _ = session.takeAnswer()
+        #expect(edit(session, field, 1, "helloni", composing: true) == nil)
+        session.handle(.primary, node: send, a: 0)
+        session.observeField()
+        #expect(session.takeAnswer()?.answer == .write(TextFieldValue(text: "")))
+    }
+
+    @Test func orderErrorsAreCounted() throws {
+        let session = session(Form()), field = try #require(frame(session, 100).fields.first)
+        session.handle(.focusGained, node: field, a: 0)
+        _ = edit(session, field, 1, "a")
+        _ = edit(session, field, 3, "b")
+        #expect(session.stats.order_errors == 1)
+    }
+
+    private struct Phases: View {
+        @Environment(\.scenePhase) private var phase
+        @State private var note = "shown"
+        @State private var wide = false
+        let saved: @MainActor (String) -> Void
+        var body: some View {
+            VStack {
+                Text(note)
+                Color.red.frame(width: wide ? 200 : 100, height: 10)
+                Button("go") { withAnimation(.linear(duration: 1)) { wide.toggle() } }
+            }
+            .onChange(of: phase) { _, phase in
+                note = "\(phase)"
+                saved("\(phase)")
+            }
+        }
+    }
+
+    @Test func leavingTheScreenUpdatesOnceAndKeepsTheChanges() {
+        var saved: [String] = []
+        let session = session(Phases { saved.append($0) })
+        _ = frame(session, 100)
+        session.setPhase(.inactive)
+        #expect(saved.isEmpty, "a frame follows")
+        session.setPhase(.background)
+        #expect(saved == ["background"])
+        #expect(!session.wantsFrame)
+        #expect(Batch(session.takeBatch() ?? []).texts.values.contains("background"), "Dart gets the change now and paints it later")
+        session.setPhase(.active)
+        #expect(saved == ["background"], "the normal frame does it")
+        #expect(session.wantsFrame)
+        #expect(frame(session, 130).texts.values.contains("active"))
+        #expect(saved == ["background", "active"])
+    }
+
+    @Test func changesOfAHiddenStepAreNotLost() {
+        let session = session(Phases { _ in })
+        _ = frame(session, 100)
+        session.setPhase(.background)
+        // Nobody took the batch; the next one comes after it.
+        session.setPhase(.active)
+        let batch = frame(session, 130)
+        #expect(batch.texts.values.contains("active"))
+        #expect(batch.operations.count > 1)
+    }
+
+    @Test func anAnimationAfterIdleStartsAtItsBeginning() throws {
+        let session = session(Phases { _ in }), button = try #require(frame(session, 100).buttons.first)
+        #expect(!session.wantsFrame)
+        session.handle(.primary, node: button, a: 0)
+        #expect(session.wantsFrame)
+        _ = frame(session, 120)
+        #expect(session.graph.hasActiveAnimations, "20 idle seconds are not part of the animation")
+        _ = frame(session, 120.5)
+        #expect(session.wantsFrame)
+        _ = frame(session, 121.1)
+        _ = frame(session, 121.2)
+        #expect(!session.wantsFrame)
+    }
+
+    @Test func aKnownTextIsMeasuredOnceUntilItsSurroundingsChange() throws {
+        let session = session(Text("same")), id = try #require(frame(session, 100).texts.keys.first)
+        guard case .text(let same)? = session.backend.node(id)?.content else { Issue.record("no text"); return }
+        _ = session.backend.measureText(same, proposal: .unspecified)
+        let measured = text.count
+        _ = session.backend.measureText(same, proposal: .unspecified)
+        #expect(text.count == measured)
+        session.backend.textEnvironment.fontGeneration += 1
+        _ = session.backend.measureText(same, proposal: .unspecified)
+        #expect(text.count == measured + 1)
+        // Two texts that differ in one layout input are two entries.
+        var other = same
+        other.lineLimit = 1
+        _ = session.backend.measureText(other, proposal: .unspecified)
+        other.tracking = 2
+        _ = session.backend.measureText(other, proposal: .unspecified)
+        #expect(text.count == measured + 3)
+    }
+
+    @Test func whatCannotBeDrawnIsReported() {
+        let log = HostLog.write
+        defer { HostLog.write = log }
+        nonisolated(unsafe) var lines: [String] = []
+        HostLog.write = { lines.append($0) }
+        let session = session(VStack { Slider(value: .constant(0.5)); Text("a").underline() })
+        _ = frame(session, 100)
+        #expect(session.stats.unsupported >= 2)
+        #expect(lines.contains { $0.contains("slider") } && lines.contains { $0.contains("underline") })
+    }
+}
