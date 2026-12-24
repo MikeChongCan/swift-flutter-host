@@ -352,6 +352,73 @@ pub unsafe extern "C" fn sf_http_request_cancel(request: *const Request) {
 /// See `host_http.h`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sf_http_request_free(request: *mut Request) {
+    let request = unsafe { Box::from_raw(request) };
     // Nobody could ask for the next piece any more.
-    unsafe { Box::from_raw(request) }.signals.cancel.notify_one();
+    request.signals.cancel.notify_one();
+    if let Some((_, line)) = request.start.lock().unwrap().take() {
+        line.end(Outcome::Cancelled, "never started");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::ptr::null;
+    use std::sync::mpsc::{Receiver, Sender, channel};
+    use std::time::Duration;
+
+    extern "C" fn ended(context: *mut c_void, result: i32, _: *const c_char) {
+        // Freed here, as Swift does it: a second call would be a use after free.
+        let sender = unsafe { Box::from_raw(context as *mut Sender<i32>) };
+        sender.send(result).unwrap();
+    }
+    extern "C" fn response(_: *mut c_void, _: i32, _: *const c_char, _: *const c_char) {}
+    extern "C" fn data(_: *mut c_void, _: *const u8, _: usize) {}
+    extern "C" fn sent(_: *mut c_void, _: i64, _: i64) {}
+    extern "C" fn waiting(_: *mut c_void) {}
+
+    fn request(client: *const Arc<Client>, url: &CStr) -> (*mut Request, Receiver<i32>) {
+        let (sender, receiver) = channel();
+        let info = RequestInfo {
+            url: url.as_ptr(), method: c"GET".as_ptr(), headers: c"".as_ptr(), body: null(), body_length: 0, body_file: null(),
+            idle_ms: 60_000, total_ms: 60_000, waits_for_network: false,
+        };
+        let events = Events { response, data, sent, waiting, ended };
+        (unsafe { sf_http_request_new(client, &info, events, Box::into_raw(Box::new(sender)) as *mut c_void) }, receiver)
+    }
+
+    #[test]
+    fn each_request_ends_once() {
+        // Accepts connections and never answers.
+        let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = CString::new(format!("http://{}/", silent.local_addr().unwrap())).unwrap();
+        let limit = Duration::from_secs(10);
+        unsafe {
+            let client = sf_http_client_new(6);
+            let (never_started, result) = request(client, &url);
+            sf_http_request_free(never_started);
+            assert_eq!(result.recv_timeout(limit), Ok(Outcome::Cancelled as i32));
+
+            let (freed, result) = request(client, &url);
+            sf_http_request_start(freed);
+            sf_http_request_free(freed);
+            assert_eq!(result.recv_timeout(limit), Ok(Outcome::Cancelled as i32));
+
+            let (cancelled, result) = request(client, &url);
+            sf_http_request_start(cancelled);
+            std::thread::sleep(Duration::from_millis(50));
+            sf_http_request_cancel(cancelled);
+            sf_http_request_cancel(cancelled);
+            assert_eq!(result.recv_timeout(limit), Ok(Outcome::Cancelled as i32));
+            sf_http_request_free(cancelled);
+
+            // The client goes first; its request still ends.
+            let (last, result) = request(client, &url);
+            sf_http_request_start(last);
+            sf_http_client_free(client);
+            sf_http_request_cancel(last);
+            assert_eq!(result.recv_timeout(limit), Ok(Outcome::Cancelled as i32));
+            sf_http_request_free(last);
+        }
+    }
 }

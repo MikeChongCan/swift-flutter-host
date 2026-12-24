@@ -56,6 +56,6 @@ sf_http_request *sf_http_request_new(sf_http_client *client, const sf_http_reque
 void sf_http_request_start(sf_http_request *request);
 void sf_http_request_continue(sf_http_request *request);
 void sf_http_request_cancel(sf_http_request *request);
-// Safe at any time. Cancels a request that still runs; it sends `ended`.
+// Safe at any time. Cancels a request that still runs. `ended` comes also if it was never started, then inside this call.
 void sf_http_request_free(sf_http_request *request);
 #endif
