@@ -130,11 +130,15 @@ bool sf_pump_begin_drain(void) {
     bool answers = state == SF_PUMP_OUTSTANDING;
     is_signaled = false;
     UNLOCK();
-#ifndef _WIN32
-    struct pollfd descriptor = { .fd = (int)handle, .events = POLLIN };
-    uint64_t value;
-    if (started && poll(&descriptor, 1, 0) == 1) (void)!read((int)handle, &value, sizeof value);
+    if (started) {
+#ifdef _WIN32
+        WaitForSingleObject((HANDLE)handle, 0);
+#else
+        struct pollfd descriptor = { .fd = (int)handle, .events = POLLIN };
+        uint64_t value;
+        if (poll(&descriptor, 1, 0) == 1) (void)!read((int)handle, &value, sizeof value);
 #endif
+    }
     return answers;
 }
 
