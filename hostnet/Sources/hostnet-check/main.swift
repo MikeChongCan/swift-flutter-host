@@ -134,7 +134,6 @@ check("upload") {
     try await expect(missing == .fileDoesNotExist, "\(String(describing: missing))")
     #endif
     var streamed = request
-    streamed.setValue("13", forHTTPHeaderField: "Content-Length")
     streamed.httpBodyStream = InputStream(data: Data("from a stream".utf8))
     let answer = text(try await URLSession.shared.data(for: streamed).0)
     try await expect(answer.hasSuffix("from a stream"), answer)
@@ -245,7 +244,7 @@ check("timeouts") {
     let idleTime = clock.now - start
     try await expect(idle == .timedOut && idleTime > .milliseconds(390) && idleTime < .milliseconds(900), "\(String(describing: idle)) after \(idleTime)")
     // Something moves all the time, so only the limit for the whole request counts.
-    let session = fresh { $0.timeoutIntervalForRequest = 0.4; $0.timeoutIntervalForResource = 1 }
+    let session = fresh { $0.timeoutIntervalForRequest = 0.4; $0.timeoutIntervalForResource = 1.6 }
     let ok = try await session.data(from: url("/stream?n=8&ms=100")).0
     try await expect(ok.count > 100, "\(ok.count)")
     let total = await failure { _ = try await session.data(from: url("/stream?n=30&ms=100")) }

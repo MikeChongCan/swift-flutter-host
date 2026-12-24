@@ -34,7 +34,7 @@ async fn serve(stream: TcpStream) -> std::io::Result<()> {
     let mut stream = BufReader::new(stream);
     loop {
         let mut head = String::new();
-        let mut length = 0;
+        let (mut length, mut is_chunked) = (0, false);
         loop {
             let start = head.len();
             if stream.read_line(&mut head).await? == 0 {
@@ -44,6 +44,7 @@ async fn serve(stream: TcpStream) -> std::io::Result<()> {
             if let Some(value) = line.strip_prefix("content-length:") {
                 length = value.trim().parse().unwrap();
             }
+            is_chunked |= line.trim() == "transfer-encoding: chunked";
             if line == "\r\n" {
                 break;
             }
@@ -58,6 +59,15 @@ async fn serve(stream: TcpStream) -> std::io::Result<()> {
         }
         let mut body = vec![0; length];
         stream.read_exact(&mut body).await?;
+        while is_chunked {
+            let mut line = String::new();
+            stream.read_line(&mut line).await?;
+            let (start, size) = (body.len(), usize::from_str_radix(line.trim(), 16).unwrap());
+            body.resize(start + size, 0);
+            stream.read_exact(&mut body[start..]).await?;
+            stream.read_line(&mut line).await?;
+            is_chunked = size > 0;
+        }
         let out = stream.get_mut();
         match path {
             "/echo" => {
