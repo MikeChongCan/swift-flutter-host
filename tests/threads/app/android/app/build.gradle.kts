@@ -7,7 +7,7 @@ plugins {
 android {
     namespace = "dev.gate.threads"
     compileSdk = flutter.compileSdkVersion
-    ndkVersion = flutter.ndkVersion
+    ndkVersion = rootDir.resolve("../../../../tools/android-ndk-version").readText().trim()
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

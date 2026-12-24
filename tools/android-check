@@ -1,0 +1,32 @@
+#!/bin/bash
+# Fails if a library for Android arm64 could not be loaded: each symbol it needs must come from a library that it names, and each of
+# those must be packed or be a system library of Android 9 (API 28). usage: tools/android-check <apk | folder with .so files>
+# needs: ANDROID_NDK_HOME, or the NDK of tools/android-ndk-version in ANDROID_HOME
+set -euo pipefail
+ndk=${ANDROID_NDK_HOME:-$ANDROID_HOME/ndk/$(<"$(dirname "$0")/android-ndk-version")}
+bin=$(ls -d "$ndk"/toolchains/llvm/prebuilt/*/bin) system=$(ls -d "$ndk"/toolchains/llvm/prebuilt/*/sysroot/usr/lib/aarch64-linux-android/28)
+work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
+libs=$1
+if [ -f "$1" ]; then unzip -q "$1" 'lib/arm64-v8a/*' -d "$work"; libs=$work/lib/arm64-v8a; fi
+
+needed() { "$bin/llvm-readelf" -d "$1" | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p'; }
+exported() { "$bin/llvm-nm" -D --defined-only --format=just-symbols "$1" | sed 's/@.*//'; }
+
+failed=0 count=0
+for lib in "$libs"/*.so; do
+  name=$(basename "$lib") count=$((count + 1))
+  : > "$work/have"
+  while read -r other; do
+    if [ -e "$libs/$other" ]; then exported "$libs/$other" >> "$work/have"
+    elif [ -e "$system/$other" ]; then exported "$system/$other" >> "$work/have"
+    else echo "error: $name needs $other: not packed, not in Android 9"; failed=1; fi
+  done < <(needed "$lib")
+  # Weak symbols (w, v) may be missing.
+  "$bin/llvm-nm" -D --undefined-only "$lib" | awk '$1 == "U" { sub(/@.*/, "", $2); print $2 }' | sort -u > "$work/need"
+  sort -u -o "$work/have" "$work/have"
+  missing=$(comm -23 "$work/need" "$work/have")
+  if [ -n "$missing" ]; then failed=1; sed "s/^/error: $name needs the symbol /" <<<"$missing"; fi
+done
+[ $count -gt 0 ] || { echo "error: no libraries in $1"; exit 1; }
+[ $failed = 0 ] && echo "android-check: $count libraries, every symbol is there"
+exit $failed

@@ -1,19 +1,30 @@
 #!/bin/bash
 # Builds a Swift package's dynamic library for Android arm64 and puts it in a Flutter app. Runs on Linux with Swift 6.4.4.
 # usage: tools/android-swift <swift package> <flutter app> [swift build arguments]
-# needs: SWIFT_SDKS (folder with the Android SDK bundle), ANDROID_NDK_HOME (NDK 27.1)
+# needs: SWIFT_SDKS (folder with the Android SDK bundle), ANDROID_NDK_HOME (the NDK of tools/android-ndk-version)
 set -euo pipefail
+tools=$(cd "$(dirname "$0")" && pwd)
 package=$1 app=$2; shift 2
+# One NDK for the headers, the linker and the packed C++ library, and the same one that built Swift's own libraries: they use its C++ library.
+version=$(<"$tools/android-ndk-version")
+grep -q "^Pkg.Revision = $version\$" "$ANDROID_NDK_HOME/source.properties" || { echo "error: $ANDROID_NDK_HOME is not NDK $version" >&2; exit 1; }
 sdk=$(ls -d "$SWIFT_SDKS"/*_android.artifactbundle/swift-android)
-[ -e "$sdk/ndk-sysroot/usr/include/jni.h" ] || "$sdk/scripts/setup-android-sdk.sh"
+if [ "$(cat "$sdk/ndk-sysroot/.version" 2>/dev/null)" != "$version" ]; then
+  clang=$sdk/swift-resources/usr/lib/swift/clang
+  if [ -L "$clang" ]; then rm "$clang"; fi
+  "$sdk/scripts/setup-android-sdk.sh"
+  echo "$version" > "$sdk/ndk-sysroot/.version"
+fi
 export SWIFTUI_CROSS_COMPILE=android
-swift build --package-path "$package" --scratch-path "$package/.build-android" -c release --static-swift-stdlib \
+build=$package/.build-android/ndk-$version
+swift build --package-path "$package" --scratch-path "$build" -c release --static-swift-stdlib \
   --swift-sdks-path "$SWIFT_SDKS" --swift-sdk aarch64-unknown-linux-android28 -Xbuild-tools-swiftc -DV57_ANDROID "$@"
+# Generated and not in git: only this script writes here.
 libs=$app/android/app/src/main/jniLibs/arm64-v8a
 rm -rf "$libs"; mkdir -p "$libs"
-cp "$package"/.build-android/out/Products/Release-android-aarch64/lib*.so "$libs/"
+cp "$build"/out/Products/Release-android-aarch64/lib*.so "$libs/"
 bin=$(ls -d "$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/*/bin)
+cp "$bin/../sysroot/usr/lib/aarch64-linux-android/libc++_shared.so" "$libs/"
 "$bin/llvm-strip" --strip-unneeded "$libs"/*.so
-needed=$("$bin/llvm-readelf" -d "$libs"/*.so | grep NEEDED); echo "$needed"
-if grep -q libc++_shared <<<"$needed"; then cp "$bin/../sysroot/usr/lib/aarch64-linux-android/libc++_shared.so" "$libs/"; fi
 ls -l "$libs"
+"$tools/android-check" "$libs"

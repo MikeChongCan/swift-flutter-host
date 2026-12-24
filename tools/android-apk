@@ -1,7 +1,9 @@
 #!/bin/bash
 # Builds the arm64 APK of a Flutter app. Run tools/android-swift first. usage: tools/android-apk <flutter app> [release|debug]
 set -euo pipefail
+tools=$(cd "$(dirname "$0")" && pwd)
 cd "$1"; mode=${2:-release}
 flutter pub get
 flutter build apk "--$mode" --target-platform android-arm64
 ls -l build/app/outputs/flutter-apk/
+"$tools/android-check" "build/app/outputs/flutter-apk/app-$mode.apk"
