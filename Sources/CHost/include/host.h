@@ -65,14 +65,20 @@ typedef int32_t (*sf_measure_fn)(const uint8_t *text, int32_t length, float widt
 
 typedef struct {
     int32_t abi_version;
-    int32_t session;
+    int32_t scene;
     sf_post_fn post;
     int64_t port;
     sf_measure_fn measure;
     double width, height, pixel_ratio, time;
     int32_t visible;
-    int32_t scene;
 } sf_attach_info;
+
+// MARK: Text input channel on Android (plan, rule 21)
+
+/// Hands a message of `flutter/textinput` to Android's text plugin in this call; Flutter itself would post it to the main looper, and a
+/// key that Android handles before that is made on the old text. Returns the length of the reply (`reply` is valid until the next call),
+/// 0 for an empty reply, -1 if there is no direct way: then send it as Flutter does. Not in the middle of other messages: keep their order.
+int32_t sf_text_channel_send(const uint8_t *message, int32_t length, const uint8_t **reply);
 
 // MARK: What every call returns (plan, rule 4)
 
@@ -113,7 +119,8 @@ typedef struct {
 //
 //   int32_t          sf_check_threads(void)                       bits: 1 process main thread, 2 Thread.isMainThread. 3 = go on
 //   const sf_record *sf_attach(const sf_attach_info *)            NULL: refused
-//   void             sf_detach(void)
+//                                                                 the record has the number of the new session
+//   void             sf_detach(int32_t session)                   nothing happens if another session is attached
 //   const sf_record *sf_frame(double time, double width, double height, double pixel_ratio)
 //   const sf_record *sf_drain(void)
 //   const sf_record *sf_timers(void)

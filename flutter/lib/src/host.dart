@@ -1,0 +1,270 @@
+import 'dart:async';
+import 'dart:collection';
+import 'dart:convert';
+import 'dart:ffi';
+import 'dart:isolate';
+
+import 'package:flutter/foundation.dart' show BindingBase;
+import 'package:flutter/services.dart' hide Size;
+import 'package:flutter/widgets.dart' hide Size;
+
+import 'native.dart';
+import 'scene.dart';
+import 'text.dart';
+
+/// What Swift may be told about a node (Session.Event).
+enum HostEvent { primary, submit, focusGained, focusLost, pressed, setBool, setDouble }
+
+class SwiftHostException implements Exception {
+  SwiftHostException(this.message);
+  final String message;
+  @override
+  String toString() => message;
+}
+
+/// Flutter's binding, with two changes: Swift's step runs in the frame before widgets are built, and messages for the input method go
+/// there by a direct call.
+class SwiftHostBinding extends WidgetsFlutterBinding {
+  static SwiftHost? host;
+  static NativeLibrary? library;
+
+  static void ensureInitialized() {
+    if (BindingBase.debugBindingType() == null) SwiftHostBinding();
+    if (WidgetsBinding.instance is! SwiftHostBinding) throw SwiftHostException('call SwiftHostBinding.ensureInitialized() before runApp');
+  }
+
+  /// After all tickers, so scroll offsets are final; before the build, so real widgets appear in the same frame (plan, rule 7).
+  @override
+  void drawFrame() {
+    host?._frame();
+    super.drawFrame();
+  }
+
+  @override
+  BinaryMessenger createBinaryMessenger() => _DirectTextMessenger(super.createBinaryMessenger());
+}
+
+/// Flutter posts messages to Android's main looper. A key that Android handles before the post is made on the old text (plan, rule 21).
+class _DirectTextMessenger extends BinaryMessenger {
+  _DirectTextMessenger(this._flutter);
+  final BinaryMessenger _flutter;
+
+  @override
+  Future<ByteData?>? send(String channel, ByteData? message) {
+    if (channel == SystemChannels.textInput.name && message != null) {
+      final reply = SwiftHostBinding.library?.sendTextInput(message);
+      if (reply != null) return Future.value(reply.lengthInBytes == 0 ? null : reply);
+    }
+    return _flutter.send(channel, message);
+  }
+
+  @override
+  void setMessageHandler(String channel, MessageHandler? handler) => _flutter.setMessageHandler(channel, handler);
+
+  @override
+  // ignore: deprecated_member_use
+  Future<void> handlePlatformMessage(String channel, ByteData? data, PlatformMessageResponseCallback? callback) =>
+      // ignore: deprecated_member_use
+      _flutter.handlePlatformMessage(channel, data, callback);
+}
+
+/// The value Swift gives the focused field.
+typedef FieldWrite = void Function(String text, int selectionStart, int selectionEnd, {required bool fromApp});
+
+/// Connects this isolate to the Swift library's view graph. One per isolate.
+class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
+  SwiftHost._(this.native, this.onChange);
+
+  final NativeLibrary native;
+
+  /// Called after each record, for tests.
+  final void Function(NativeRecord record)? onChange;
+  final scene = Scene();
+  final fieldWriters = <int, FieldWrite>{};
+  int session = 0;
+
+  late final RawReceivePort _port;
+  late final NativeCallable<MeasureNative> _measure;
+  Timer? _timer;
+  double _timerDue = double.infinity;
+  int _phase = 0, _sequence = 0;
+  bool _isCalling = false, _isApplying = false, _isClosed = false;
+  final _waiting = Queue<void Function()>();
+
+  /// Checks the threads and shows a scene of the library. Throws if Swift cannot run here.
+  static SwiftHost attach(NativeLibrary native, {int scene = 0, void Function(NativeRecord record)? onChange}) {
+    SwiftHostBinding.ensureInitialized();
+    final threads = native.checkThreads();
+    if (threads != 3) {
+      throw SwiftHostException(
+        'Swift needs the process\'s main thread and Flutter\'s UI thread to be the same (check $threads, not 3). Use a Flutter version with '
+        'merged threads and do not turn them off.',
+      );
+    }
+    final host = SwiftHost._(native, onChange);
+    SwiftHostBinding.library = native;
+    host._attach(scene);
+    return host;
+  }
+
+  void _attach(int scene) {
+    final binding = WidgetsBinding.instance;
+    _port = RawReceivePort((Object? _) => drain());
+    _measure = NativeCallable<MeasureNative>.isolateLocal(measureText, exceptionalReturn: 2);
+    _phase = _phaseOf(binding.lifecycleState);
+    final view = binding.platformDispatcher.views.first, info = allocate<AttachInfo>(sizeOf<AttachInfo>());
+    info.ref
+      ..abiVersion = abiVersion
+      ..scene = scene
+      ..post = NativeApi.postCObject.cast()
+      ..port = _port.sendPort.nativePort
+      ..measure = _measure.nativeFunction
+      ..width = view.physicalSize.width / view.devicePixelRatio
+      ..height = view.physicalSize.height / view.devicePixelRatio
+      ..pixelRatio = view.devicePixelRatio
+      ..time = native.monotonicTime()
+      ..visible = _phase == 2 ? 0 : 1;
+    try {
+      _call(() => native.attach(info));
+    } finally {
+      free(info);
+    }
+    SwiftHostBinding.host = this;
+    binding.addObserver(this);
+    unawaited(const MethodChannel('swift_host').invokeMethod<void>('attached', session).catchError((Object _) {}, test: (e) => e is MissingPluginException));
+    binding.scheduleFrame();
+  }
+
+  /// Ends the session. Swift stops first; only then may the functions it had go away.
+  void close() {
+    if (_isClosed) return;
+    _isClosed = true;
+    native.detach(session);
+    if (SwiftHostBinding.host == this) SwiftHostBinding.host = null;
+    WidgetsBinding.instance.removeObserver(this);
+    _timer?.cancel();
+    _port.close();
+    _measure.close();
+  }
+
+  @override
+  void dispose() {
+    close();
+    super.dispose();
+  }
+
+  // MARK: Calls
+
+  /// Every call to Swift goes through here. What Flutter reports while a batch is applied waits until it is (plan, rule 10).
+  void _call(Pointer<NativeRecord> Function() body) {
+    if (_isClosed) return;
+    if (_isCalling || _isApplying) {
+      _waiting.add(() => _call(body));
+      return;
+    }
+    _isCalling = true;
+    final Pointer<NativeRecord> record;
+    try {
+      record = body();
+    } finally {
+      _isCalling = false;
+    }
+    if (record == nullptr) throw SwiftHostException('The Swift library refused to attach: no scene, or another version of the interface');
+    _isApplying = true;
+    try {
+      _apply(record.ref);
+    } finally {
+      _isApplying = false;
+    }
+    while (_waiting.isNotEmpty && !_isCalling && !_isApplying) {
+      _waiting.removeFirst()();
+    }
+  }
+
+  void _apply(NativeRecord record) {
+    session = record.session;
+    if (record.batchLength > 0) {
+      scene.apply(Uint8List.fromList(record.batch.asTypedList(record.batchLength)));
+      notifyListeners();
+    }
+    if (record.flags & 2 != 0) {
+      fieldWriters[record.textNode]?.call(
+        utf8.decode(record.text.asTypedList(record.textLength)),
+        record.selectionStart,
+        record.selectionEnd,
+        fromApp: record.textOrigin == 1,
+      );
+    }
+    if (record.flags & 1 != 0) WidgetsBinding.instance.scheduleFrame();
+    _arm(record.deadline);
+    onChange?.call(record);
+  }
+
+  /// Calls Swift when its next run loop timer is due. An earlier timer that is armed stays.
+  void _arm(double deadline) {
+    if (deadline < 0) {
+      _timer?.cancel();
+      _timer = null;
+      _timerDue = double.infinity;
+      return;
+    }
+    final due = native.monotonicTime() + deadline;
+    if (_timer != null && (due - _timerDue).abs() < 0.0005) return;
+    _timer?.cancel();
+    _timerDue = due;
+    _timer = Timer(Duration(microseconds: (deadline * 1e6).ceil()), () {
+      _timer = null;
+      _timerDue = double.infinity;
+      _call(native.timers);
+    });
+  }
+
+  void _frame() {
+    final view = WidgetsBinding.instance.platformDispatcher.views.first, ratio = view.devicePixelRatio;
+    var time = WidgetsBinding.instance.currentSystemFrameTimeStamp.inMicroseconds / 1e6;
+    // Flutter's first frame has no vsync and so no timestamp.
+    final now = native.monotonicTime();
+    if (now - time > 0.1) time = now;
+    _call(() => native.frame(time, view.physicalSize.width / ratio, view.physicalSize.height / ratio, ratio));
+  }
+
+  void drain() => _call(native.drain);
+
+  /// A function of the app's own library that returns a record (`callFromDart` in Swift).
+  void perform(Pointer<NativeRecord> Function() function) => _call(function);
+
+  void send(HostEvent event, int node, [double a = 0]) => _call(() => native.event(node, event.index + 1, a, 0, 0, nullptr, 0));
+
+  void sendEdit(int node, TextEditingValue value) {
+    final bytes = utf8.encode(value.text), text = allocate<Uint8>(bytes.length);
+    text.asTypedList(bytes.length).setAll(0, bytes);
+    final selection = value.selection.isValid ? value.selection : TextSelection.collapsed(offset: value.text.length);
+    _call(() {
+      try {
+        return native.edit(node, ++_sequence, text, bytes.length, selection.start, selection.end, value.composing.isValid && !value.composing.isCollapsed ? 1 : 0);
+      } finally {
+        free(text);
+      }
+    });
+  }
+
+  // MARK: Lifecycle
+
+  static int _phaseOf(AppLifecycleState? state) => switch (state) {
+    AppLifecycleState.inactive => 1,
+    AppLifecycleState.hidden || AppLifecycleState.paused || AppLifecycleState.detached => 2,
+    AppLifecycleState.resumed || null => 0,
+  };
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.detached) {
+      close();
+      return;
+    }
+    final phase = _phaseOf(state);
+    if (phase == _phase) return;
+    _phase = phase;
+    _call(() => native.phase(phase));
+  }
+}

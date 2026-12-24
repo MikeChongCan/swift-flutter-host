@@ -9,14 +9,16 @@ public func sf_check_threads() -> Int32 {
     (sf_is_process_main_thread() ? 1 : 0) | (Thread.isMainThread ? 2 : 0)
 }
 
-/// Runs a call from Dart on the main actor: Dart's thread is the main thread, or `sf_attach` has refused.
-private func call(_ body: @MainActor () -> Void) -> UnsafePointer<sf_record> {
+/// Runs a call from Dart on the main actor: Dart's thread is the main thread, or `sf_attach` has refused. For the functions of this file
+/// and for those that an app or a test exports to Dart itself.
+public func callFromDart(_ body: @MainActor () -> Void) -> UnsafePointer<sf_record> {
     nonisolated(unsafe) var record: UnsafePointer<sf_record>!
     MainActor.assumeIsolated { record = Calls.run(body) }
     return record
 }
 
 @MainActor private var measurer: DartTextMeasurer?
+@MainActor private var nextSession: Int32 = 0
 
 /// Ends the session. Nothing of it calls Dart afterwards.
 @MainActor private func detach() {
@@ -42,11 +44,12 @@ public func sf_attach(_ info: UnsafePointer<sf_attach_info>) -> UnsafePointer<sf
         return true
     }
     guard isReady else { return nil }
-    return call {
+    return callFromDart {
         let dart = DartTextMeasurer(measure)
         measurer = dart
+        nextSession += 1
         Session.current = Session(
-            id: info.session, measurer: dart, size: CGSize(width: info.width, height: info.height), pixelRatio: info.pixel_ratio,
+            id: nextSession, measurer: dart, size: CGSize(width: info.width, height: info.height), pixelRatio: info.pixel_ratio,
             time: info.time, isVisible: info.visible != 0) { Session.makeScene!(info.scene, $0) }
         // Work from before goes first. Only then may the pump's thread wait again.
         Calls.drain()
@@ -55,22 +58,24 @@ public func sf_attach(_ info: UnsafePointer<sf_attach_info>) -> UnsafePointer<sf
 }
 
 @_cdecl("sf_detach")
-public func sf_detach() { MainActor.assumeIsolated { detach() } }
+public func sf_detach(_ session: Int32) {
+    MainActor.assumeIsolated { if Session.current?.id == session { detach() } }
+}
 
 @_cdecl("sf_frame")
 public func sf_frame(_ time: Double, _ width: Double, _ height: Double, _ pixelRatio: Double) -> UnsafePointer<sf_record> {
-    call { Session.current?.frame(time: time, size: CGSize(width: width, height: height), pixelRatio: pixelRatio) }
+    callFromDart { Session.current?.frame(time: time, size: CGSize(width: width, height: height), pixelRatio: pixelRatio) }
 }
 
 @_cdecl("sf_drain")
-public func sf_drain() -> UnsafePointer<sf_record> { call { Calls.drain() } }
+public func sf_drain() -> UnsafePointer<sf_record> { callFromDart { Calls.drain() } }
 
 @_cdecl("sf_timers")
-public func sf_timers() -> UnsafePointer<sf_record> { call {} }
+public func sf_timers() -> UnsafePointer<sf_record> { callFromDart {} }
 
 @_cdecl("sf_event")
 public func sf_event(_ node: Int32, _ type: Int32, _ a: Double, _ b: Double, _ c: Double, _ text: UnsafePointer<UInt8>?, _ length: Int32) -> UnsafePointer<sf_record> {
-    call {
+    callFromDart {
         guard let event = Session.Event(rawValue: type) else {
             HostLog.write("error: unknown event \(type)")
             return
@@ -85,14 +90,14 @@ public func sf_edit(
 ) -> UnsafePointer<sf_record> {
     let string = String(decoding: UnsafeBufferPointer(start: text, count: Int(length)), as: UTF8.self)
     let count = string.utf16.count, lower = min(max(0, Int(start)), count), upper = min(max(lower, Int(end)), count)
-    return call {
+    return callFromDart {
         Session.current?.edit(.init(text: string, selection: lower..<upper, isComposing: composing != 0), node: node, sequence: sequence)
     }
 }
 
 @_cdecl("sf_phase")
 public func sf_phase(_ phase: Int32) -> UnsafePointer<sf_record> {
-    call { Session.current?.setPhase(Session.Phase(rawValue: phase) ?? .active) }
+    callFromDart { Session.current?.setPhase(Session.Phase(rawValue: phase) ?? .active) }
 }
 
 @_cdecl("sf_read_session_stats")

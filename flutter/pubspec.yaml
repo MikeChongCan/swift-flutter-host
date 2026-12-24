@@ -1,0 +1,23 @@
+name: swift_host
+description: Shows a SwiftUI view graph that runs in the app's process.
+version: 0.1.0
+publish_to: none
+
+environment:
+  sdk: ^3.14.0
+  flutter: '>=3.50.1'
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+
+flutter:
+  plugin:
+    platforms:
+      android:
+        package: dev.swift_host
+        pluginClass: SwiftHostPlugin

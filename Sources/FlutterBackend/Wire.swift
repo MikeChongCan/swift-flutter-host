@@ -93,6 +93,7 @@ extension ResolvedText {
         if !runs.isEmpty { parts.append("styled runs") }
         if strikethrough || underline { parts.append("strikethrough, underline") }
         if baselineOffset != 0 { parts.append("baselineOffset") }
+        if lineSpacing != 0 { parts.append("lineSpacing") }
         if background != nil { parts.append("text background") }
         if minimumScaleFactor != 1 { parts.append("minimumScaleFactor") }
         if truncationMode != .tail { parts.append("truncationMode") }

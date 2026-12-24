@@ -53,7 +53,8 @@ public final class Session {
 
     /// The only place where the graph updates (plan, rule 8).
     private func step(at time: Double) {
-        clock = time
+        // A frame's timestamp is the time of its vsync, a little ahead of now; the hidden step reads the time itself.
+        clock = max(clock, time)
         frameNumber &+= 1
         if graph.needsUpdate { graph.update() }
         if graph.hasActiveAnimations { graph.renderAnimationFrame() }

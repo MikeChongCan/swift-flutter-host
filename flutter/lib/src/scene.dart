@@ -1,0 +1,224 @@
+import 'dart:typed_data';
+import 'dart:ui' as ui;
+
+import 'text.dart';
+
+enum NodeKind {
+  container(0),
+  text(1),
+  color(2),
+  textField(3),
+  button(4),
+  unsupported(255);
+
+  const NodeKind(this.code);
+  final int code;
+  static final _byCode = {for (final kind in values) kind.code: kind};
+  static NodeKind of(int code) => _byCode[code] ?? (throw FormatException('unknown node kind $code'));
+}
+
+class FieldContent {
+  FieldContent.read(WireReader reader)
+    : carriesText = reader.flag(),
+      text = reader.string(),
+      selectionStart = reader.i32(),
+      selectionEnd = reader.i32(),
+      placeholder = reader.string(),
+      font = WireFont.read(reader),
+      color = ui.Color(reader.u32()),
+      isEnabled = reader.flag(),
+      isSecure = reader.flag(),
+      isMultiline = reader.flag(),
+      wantsFocus = reader.flag();
+
+  /// False for the focused field: its text does not come with a batch.
+  final bool carriesText;
+  final String text, placeholder;
+  final int selectionStart, selectionEnd;
+  final WireFont font;
+  final ui.Color color;
+  final bool isEnabled, isSecure, isMultiline, wantsFocus;
+}
+
+/// One node of Swift's render tree. Positions are relative to the parent.
+class SceneNode {
+  SceneNode(this.id);
+
+  final int id;
+  NodeKind kind = NodeKind.container;
+  SceneNode? parent;
+  List<SceneNode> children = const [];
+  ui.Rect frame = ui.Rect.zero;
+  double opacity = 1, scaleX = 1, scaleY = 1, anchorX = 0.5, anchorY = 0.5, offsetX = 0, offsetY = 0, degrees = 0;
+
+  WireText? text;
+  ui.Color? color;
+  FieldContent? field;
+  bool isEnabled = true;
+  String unsupported = '';
+  ui.Paragraph? _paragraph;
+
+  /// Laid out for the node's own width, as it was measured.
+  ui.Paragraph? get paragraph {
+    final text = this.text;
+    // Swift rounds sizes up to a pixel; half a point more keeps the last word on its line.
+    return text == null ? null : _paragraph ??= text.layout(frame.width + 0.5);
+  }
+
+  void _forgetParagraph() {
+    _paragraph?.dispose();
+    _paragraph = null;
+  }
+
+  /// From the origin of the scene.
+  ui.Offset get position {
+    var result = frame.topLeft + ui.Offset(offsetX, offsetY);
+    for (var node = parent; node != null; node = node.parent) {
+      result += node.frame.topLeft + ui.Offset(node.offsetX, node.offsetY);
+    }
+    return result;
+  }
+}
+
+/// The nodes as of the last batch. Batches of hidden steps are applied like all others and painted with the next visible frame.
+class Scene {
+  static const magic = 0x31424653, major = 1;
+
+  final root = SceneNode(0);
+  late final Map<int, SceneNode> nodes = {0: root};
+
+  Iterable<SceneNode> get fields => nodes.values.where((node) => node.kind == NodeKind.textField);
+
+  /// Applies one or more batches, in order.
+  void apply(Uint8List bytes) {
+    final reader = WireReader(bytes);
+    while (reader.offset < bytes.length) {
+      final start = reader.offset;
+      if (reader.u32() != magic) throw const FormatException('not a batch');
+      final version = reader.u16();
+      if (version != major) throw FormatException('batch version $version, not $major');
+      reader
+        ..u16()
+        ..i32()
+        ..u32();
+      final end = start + reader.u32();
+      for (var count = reader.u32(); count > 0; count--) {
+        _operation(reader);
+      }
+      if (reader.offset != end) throw FormatException('a batch of ${end - start} bytes ends at ${reader.offset - start}');
+    }
+  }
+
+  void _operation(WireReader reader) {
+    final op = reader.u8(), id = reader.i32();
+    if (op == 1) {
+      nodes[id] = SceneNode(id);
+      return;
+    }
+    final node = nodes[id] ?? (throw FormatException('operation $op on the unknown node $id'));
+    switch (op) {
+      case 2:
+        _content(node, reader);
+      case 3:
+        final frame = ui.Rect.fromLTWH(reader.f32(), reader.f32(), reader.f32(), reader.f32());
+        if (frame.width != node.frame.width) node._forgetParagraph();
+        node.frame = frame;
+      case 4:
+        final children = List.generate(reader.i32(), (_) => nodes[reader.i32()] ?? (throw const FormatException('unknown child')));
+        for (final child in node.children) {
+          if (child.parent == node) child.parent = null;
+        }
+        for (final child in children) {
+          child.parent = node;
+        }
+        node.children = children;
+      case 5:
+        node._forgetParagraph();
+        nodes.remove(id);
+      case 6:
+        node
+          ..opacity = reader.f32()
+          ..scaleX = reader.f32()
+          ..scaleY = reader.f32()
+          ..anchorX = reader.f32()
+          ..anchorY = reader.f32()
+          ..offsetX = reader.f32()
+          ..offsetY = reader.f32()
+          ..degrees = reader.f32();
+      default:
+        throw FormatException('unknown operation $op');
+    }
+  }
+
+  void _content(SceneNode node, WireReader reader) {
+    node.kind = NodeKind.of(reader.u8());
+    switch (node.kind) {
+      case NodeKind.container:
+        break;
+      case NodeKind.text:
+        node
+          .._forgetParagraph()
+          ..text = WireText.read(reader);
+      case NodeKind.color:
+        node.color = ui.Color(reader.u32());
+      case NodeKind.textField:
+        node.field = FieldContent.read(reader);
+      case NodeKind.button:
+        node.isEnabled = reader.flag();
+      case NodeKind.unsupported:
+        node.unsupported = reader.string();
+    }
+  }
+
+  /// The front-most enabled button at a position of the scene.
+  SceneNode? buttonAt(ui.Offset position) => _buttonAt(root, position);
+
+  SceneNode? _buttonAt(SceneNode node, ui.Offset position) {
+    final local = position - node.frame.topLeft - ui.Offset(node.offsetX, node.offsetY);
+    for (final child in node.children.reversed) {
+      final hit = _buttonAt(child, local);
+      if (hit != null) return hit;
+    }
+    return node.kind == NodeKind.button && node.isEnabled && (ui.Offset.zero & node.frame.size).contains(local) ? node : null;
+  }
+
+  void paint(ui.Canvas canvas) => _paint(canvas, root);
+
+  void _paint(ui.Canvas canvas, SceneNode node) {
+    if (node.opacity <= 0) return;
+    final size = node.frame.size;
+    canvas
+      ..save()
+      ..translate(node.frame.left + node.offsetX, node.frame.top + node.offsetY);
+    if (node.scaleX != 1 || node.scaleY != 1 || node.degrees != 0) {
+      final x = size.width * node.anchorX, y = size.height * node.anchorY;
+      canvas
+        ..translate(x, y)
+        ..rotate(node.degrees * 3.141592653589793 / 180)
+        ..scale(node.scaleX, node.scaleY)
+        ..translate(-x, -y);
+    }
+    if (node.opacity < 1) canvas.saveLayer(null, ui.Paint()..color = ui.Color.fromRGBO(0, 0, 0, node.opacity));
+    switch (node.kind) {
+      case NodeKind.text:
+        canvas.drawParagraph(node.paragraph!, ui.Offset.zero);
+      case NodeKind.color:
+        canvas.drawRect(ui.Offset.zero & size, ui.Paint()..color = node.color!);
+      case NodeKind.unsupported:
+        canvas.drawRect(
+          (ui.Offset.zero & size).deflate(1),
+          ui.Paint()
+            ..color = const ui.Color(0xFFCC0000)
+            ..style = ui.PaintingStyle.stroke
+            ..strokeWidth = 2,
+        );
+      case NodeKind.container || NodeKind.textField || NodeKind.button:
+        break;
+    }
+    for (final child in node.children) {
+      _paint(canvas, child);
+    }
+    if (node.opacity < 1) canvas.restore();
+    canvas.restore();
+  }
+}

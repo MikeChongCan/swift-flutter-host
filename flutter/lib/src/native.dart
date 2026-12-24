@@ -1,0 +1,172 @@
+import 'dart:convert';
+import 'dart:ffi';
+import 'dart:io';
+import 'dart:typed_data';
+
+// The C interface of the Swift library: Sources/CHost/include/host.h, version 1.
+
+const abiVersion = 1;
+
+typedef MeasureNative = Int32 Function(Pointer<Uint8>, Int32, Float, Pointer<Float>);
+typedef PostNative = Bool Function(Int64, Pointer<Void>);
+
+final class AttachInfo extends Struct {
+  @Int32()
+  external int abiVersion;
+  @Int32()
+  external int scene;
+  external Pointer<NativeFunction<PostNative>> post;
+  @Int64()
+  external int port;
+  external Pointer<NativeFunction<MeasureNative>> measure;
+  @Double()
+  external double width;
+  @Double()
+  external double height;
+  @Double()
+  external double pixelRatio;
+  @Double()
+  external double time;
+  @Int32()
+  external int visible;
+}
+
+final class NativeRecord extends Struct {
+  @Uint32()
+  external int flags;
+  @Int32()
+  external int textNode;
+  @Int32()
+  external int textOrigin;
+  @Int32()
+  external int selectionStart;
+  @Int32()
+  external int selectionEnd;
+  @Int32()
+  external int textLength;
+  @Int32()
+  external int batchLength;
+  @Int32()
+  external int session;
+  external Pointer<Uint8> text;
+  external Pointer<Uint8> batch;
+  @Double()
+  external double deadline;
+}
+
+final class PumpStats extends Struct {
+  @Int32()
+  external int state;
+  @Int32()
+  external int outstanding;
+  @Int32()
+  external int maxOutstanding;
+  @Int64()
+  external int posted;
+  @Int64()
+  external int answered;
+  @Int64()
+  external int failed;
+
+  @override
+  String toString() => 'state=$state max=$maxOutstanding posted=$posted answered=$answered failed=$failed';
+}
+
+final class SessionStats extends Struct {
+  @Int64()
+  external int edits;
+  @Int64()
+  external int orderErrors;
+  @Int64()
+  external int refusedEdits;
+  @Int64()
+  external int suppressedTransforms;
+  @Int64()
+  external int measures;
+  @Int64()
+  external int measuresOutsideCall;
+  @Int64()
+  external int failedMeasures;
+  @Int64()
+  external int unsupported;
+
+  @override
+  String toString() =>
+      'edits=$edits order=$orderErrors refused=$refusedEdits suppressed=$suppressedTransforms measures=$measures '
+      'outside=$measuresOutsideCall failed=$failedMeasures unsupported=$unsupported';
+}
+
+/// The functions of one Swift library.
+class NativeLibrary {
+  NativeLibrary(this.library);
+
+  /// `name` without prefix and ending. On Android the plugin has loaded it already, on the main thread.
+  factory NativeLibrary.open(String name) =>
+      NativeLibrary(DynamicLibrary.open(Platform.isWindows ? '$name.dll' : 'lib$name.so'));
+
+  final DynamicLibrary library;
+
+  late final checkThreads = library.lookupFunction<Int32 Function(), int Function()>('sf_check_threads');
+  late final attach = library
+      .lookupFunction<Pointer<NativeRecord> Function(Pointer<AttachInfo>), Pointer<NativeRecord> Function(Pointer<AttachInfo>)>('sf_attach');
+  late final detach = library.lookupFunction<Void Function(Int32), void Function(int)>('sf_detach');
+  late final frame = library.lookupFunction<
+    Pointer<NativeRecord> Function(Double, Double, Double, Double),
+    Pointer<NativeRecord> Function(double, double, double, double)
+  >('sf_frame');
+  late final drain = library.lookupFunction<Pointer<NativeRecord> Function(), Pointer<NativeRecord> Function()>('sf_drain');
+  late final timers = library.lookupFunction<Pointer<NativeRecord> Function(), Pointer<NativeRecord> Function()>('sf_timers');
+  late final event = library.lookupFunction<
+    Pointer<NativeRecord> Function(Int32, Int32, Double, Double, Double, Pointer<Uint8>, Int32),
+    Pointer<NativeRecord> Function(int, int, double, double, double, Pointer<Uint8>, int)
+  >('sf_event');
+  late final edit = library.lookupFunction<
+    Pointer<NativeRecord> Function(Int32, Int64, Pointer<Uint8>, Int32, Int32, Int32, Int32),
+    Pointer<NativeRecord> Function(int, int, Pointer<Uint8>, int, int, int, int)
+  >('sf_edit');
+  late final phase = library.lookupFunction<Pointer<NativeRecord> Function(Int32), Pointer<NativeRecord> Function(int)>('sf_phase');
+  late final monotonicTime = library.lookupFunction<Double Function(), double Function()>('sf_monotonic_time');
+  late final readPumpStats = library.lookupFunction<Void Function(Pointer<PumpStats>), void Function(Pointer<PumpStats>)>('sf_pump_read_stats');
+  late final readSessionStats = library
+      .lookupFunction<Void Function(Pointer<SessionStats>), void Function(Pointer<SessionStats>)>('sf_read_session_stats');
+  late final _log = library.lookupFunction<Void Function(Pointer<Uint8>), void Function(Pointer<Uint8>)>('sf_log');
+  late final _sendText = library.lookupFunction<
+    Int32 Function(Pointer<Uint8>, Int32, Pointer<Pointer<Uint8>>),
+    int Function(Pointer<Uint8>, int, Pointer<Pointer<Uint8>>)
+  >('sf_text_channel_send');
+
+  void log(String line) {
+    final bytes = utf8.encode(line), text = allocate<Uint8>(bytes.length + 1);
+    text.asTypedList(bytes.length + 1)
+      ..setAll(0, bytes)
+      ..[bytes.length] = 0;
+    _log(text);
+    free(text);
+  }
+
+  /// The reply, or null if the message must go Flutter's way.
+  ByteData? sendTextInput(ByteData message) {
+    final text = allocate<Uint8>(message.lengthInBytes), reply = allocate<Pointer<Uint8>>(sizeOf<Pointer<Uint8>>());
+    try {
+      text.asTypedList(message.lengthInBytes).setAll(0, Uint8List.sublistView(message));
+      final length = _sendText(text, message.lengthInBytes, reply);
+      if (length < 0) return null;
+      return ByteData.sublistView(Uint8List.fromList(length == 0 ? const [] : reply.value.asTypedList(length)));
+    } finally {
+      free(text);
+      free(reply);
+    }
+  }
+}
+
+final _process = Platform.isWindows ? DynamicLibrary.open('ucrtbase.dll') : DynamicLibrary.process();
+final _malloc = _process.lookupFunction<Pointer<Void> Function(IntPtr), Pointer<Void> Function(int)>('malloc');
+final _free = _process.lookupFunction<Void Function(Pointer<Void>), void Function(Pointer<Void>)>('free');
+
+Pointer<T> allocate<T extends NativeType>(int bytes) {
+  final memory = _malloc(bytes == 0 ? 1 : bytes);
+  if (memory == nullptr) throw StateError('out of memory');
+  return memory.cast();
+}
+
+void free(Pointer<NativeType> memory) => _free(memory.cast());
