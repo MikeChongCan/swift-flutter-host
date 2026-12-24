@@ -1,0 +1,405 @@
+// Written like a file of an app: only Foundation is imported. Needs the server in `rust/examples`.
+// On a Mac the same checks run against Apple's own URLSession: they must pass there too.
+import Foundation
+
+struct Failed: Error, CustomStringConvertible { let description: String }
+
+func expect(_ condition: Bool, _ text: @autoclosure () async -> String, line: Int = #line) async throws {
+    if !condition { throw Failed(description: "line \(line): \(await text())") }
+}
+
+let base = "http://127.0.0.1:\(CommandLine.arguments.dropFirst().first ?? "18080")"
+let isOnline = CommandLine.arguments.contains("online")
+func url(_ path: String) -> URL { URL(string: base + path)! }
+func text(_ data: Data) -> String { String(decoding: data, as: UTF8.self) }
+func failure(_ work: () async throws -> Void) async -> URLError.Code? {
+    do { try await work() } catch { return (error as? URLError)?.code }
+    return nil
+}
+
+func reason(_ address: String) async -> String {
+    do { _ = try await URLSession.shared.data(from: URL(string: address)!) } catch { return error.localizedDescription }
+    return "no error"
+}
+
+final class Box<Value>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: Value
+    init(_ value: Value) { self.value = value }
+    func with<R>(_ body: (inout Value) -> R) -> R { lock.withLock { body(&value) } }
+    var now: Value { with { $0 } }
+}
+
+/// Writes down each call.
+final class Recorder: NSObject, URLSessionDataDelegate, URLSessionDownloadDelegate, @unchecked Sendable {
+    let calls = Box<[String]>([])
+    let data = Box(Data())
+    let done = Box(false)
+    var follow: @Sendable (URLRequest) -> URLRequest? = { $0 }
+    var disposition = URLSession.ResponseDisposition.allow
+    var onData: @Sendable (URLSessionDataTask) -> Void = { _ in }
+    func note(_ text: String) { calls.with { $0.append(text) } }
+    func urlSession(_ session: URLSession, didBecomeInvalidWithError error: Error?) { note("invalid"); done.with { $0 = true } }
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
+                    completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+        note("redirect \(response.statusCode)")
+        completionHandler(follow(request))
+    }
+    func urlSession(_ session: URLSession, taskIsWaitingForConnectivity task: URLSessionTask) { note("waiting") }
+    func urlSession(_ session: URLSession, task: URLSessionTask, didSendBodyData bytesSent: Int64, totalBytesSent: Int64, totalBytesExpectedToSend: Int64) {
+        if totalBytesSent == totalBytesExpectedToSend { note("sent \(totalBytesSent)") }
+    }
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
+                    completionHandler: @escaping @Sendable (URLSession.ResponseDisposition) -> Void) {
+        note("response \((response as! HTTPURLResponse).statusCode)")
+        completionHandler(disposition)
+    }
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) { self.data.with { $0.append(data) }; onData(dataTask) }
+    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytesWritten: Int64, totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
+        if totalBytesWritten == totalBytesExpectedToWrite { note("wrote \(totalBytesWritten)") }
+    }
+    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
+        note("file \((try? Data(contentsOf: location).count) ?? -1)")
+    }
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        note("end \((error as? URLError)?.code.rawValue ?? 0)")
+    }
+    func end(_ session: URLSession) async throws {
+        session.finishTasksAndInvalidate()
+        for _ in 0..<1000 where !done.now { try await Task.sleep(for: .milliseconds(10)) }
+        try await expect(done.now, "the session did not end")
+    }
+}
+
+final class Stub: URLProtocol, @unchecked Sendable {
+    override class func canInit(with request: URLRequest) -> Bool { request.url?.host == "stub.test" }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: 201, httpVersion: nil, headerFields: [:])!, cacheStoragePolicy: .notAllowed)
+        for part in ["a\n", "b\n"] { client?.urlProtocol(self, didLoad: Data(part.utf8)) }
+        client?.urlProtocolDidFinishLoading(self)
+    }
+    override func stopLoading() {}
+}
+
+func fresh(_ change: (URLSessionConfiguration) -> Void = { _ in }, _ delegate: URLSessionDelegate? = nil) -> URLSession {
+    let configuration = URLSessionConfiguration.ephemeral
+    change(configuration)
+    return URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
+}
+
+typealias Check = (name: String, run: @Sendable () async throws -> String)
+nonisolated(unsafe) var checks: [Check] = []
+func check(_ name: String, _ run: @escaping @Sendable () async throws -> String) { checks.append((name, run)) }
+
+check("get") {
+    let (data, response) = try await URLSession.shared.data(from: url("/echo?x=1"))
+    let answer = text(data)
+    try await expect(answer.hasPrefix("GET /echo?x=1 HTTP/1.1\n"), answer)
+    try await expect(!answer.lowercased().contains("curl"), "Foundation's curl did this: \(answer)")
+    try await expect((response as? HTTPURLResponse)?.statusCode == 200 && response.mimeType == "text/plain" && response.textEncodingName == "utf-8", "\(response)")
+    return "status, type, no curl"
+}
+check("post") {
+    var request = URLRequest(url: url("/echo"))
+    request.httpMethod = "POST"
+    request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+    request.setValue("a: b", forHTTPHeaderField: "X-Text")
+    request.httpBody = Data(#"{"a":1}"#.utf8)
+    let answer = text(try await URLSession.shared.data(for: request).0)
+    try await expect(answer.hasSuffix(#"{"a":1}"#) && answer.lowercased().contains("content-length: 7\n") && answer.lowercased().contains("x-text: a: b\n"), answer)
+    request.httpBody = Data()
+    let empty = text(try await URLSession.shared.data(for: request).0)
+    try await expect(empty.lowercased().contains("content-length: 0"), empty)
+    return "headers and body"
+}
+check("upload") {
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent("hostnet ü \(UUID()).bin")
+    let data = Data((0..<3_000_000).map { UInt8(truncatingIfNeeded: $0) })
+    try data.write(to: file)
+    defer { try? FileManager.default.removeItem(at: file) }
+    let sum = data.reduce(0) { $0 + UInt64($1) }
+    var request = URLRequest(url: url("/echo"))
+    request.httpMethod = "PUT"
+    let recorder = Recorder()
+    for answer in [try await URLSession.shared.upload(for: request, from: data, delegate: recorder), try await URLSession.shared.upload(for: request, fromFile: file, delegate: recorder)] {
+        try await expect(text(answer.0).hasSuffix("3000000 bytes, sum \(sum)"), text(answer.0))
+    }
+    try await expect(recorder.calls.now == ["sent 3000000", "sent 3000000"], "\(recorder.calls.now)")
+    let sent = text(try await URLSession.shared.upload(for: request, fromFile: file).0).lowercased()
+    try await expect(sent.contains("content-type: application/octet-stream"), sent)
+    #if os(Windows)
+    // Apple's sends an empty body here and tells nobody.
+    let missing = await failure { _ = try await URLSession.shared.upload(for: request, fromFile: file.appendingPathExtension("no")) }
+    try await expect(missing == .fileDoesNotExist, "\(String(describing: missing))")
+    #endif
+    var streamed = request
+    streamed.setValue("13", forHTTPHeaderField: "Content-Length")
+    streamed.httpBodyStream = InputStream(data: Data("from a stream".utf8))
+    let answer = text(try await URLSession.shared.data(for: streamed).0)
+    try await expect(answer.hasSuffix("from a stream"), answer)
+    return "data, file, stream, progress"
+}
+check("status") {
+    let (data, response) = try await URLSession.shared.data(from: url("/status?code=503"))
+    let answer = response as! HTTPURLResponse
+    try await expect(answer.statusCode == 503 && text(data) == "body of the status" && answer.value(forHTTPHeaderField: "x-two") == "one, two", "\(answer)")
+    var head = URLRequest(url: url("/gzip"))
+    head.httpMethod = "HEAD"
+    try await expect(try await URLSession.shared.data(for: head).0.isEmpty, "HEAD has a body")
+    return "503 is an answer; HEAD"
+}
+check("stream") {
+    for path in ["/stream", "/stream-gzip"] {
+        let clock = ContinuousClock(), start = clock.now
+        let (bytes, _) = try await URLSession.shared.bytes(from: url("\(path)?n=5&ms=100"))
+        var lines: [String] = [], first: Duration?
+        for try await line in bytes.lines { first = first ?? (clock.now - start); lines.append(line) }
+        try await expect(lines.count == 10 && lines[9] == #"data: {"n": 4} ä你"#, "\(path) \(lines)")
+        try await expect(first! < .milliseconds(250) && clock.now - start > .milliseconds(450), "\(path): first line after \(first!), all after \(clock.now - start)")
+    }
+    return "lines come while they are sent, also packed"
+}
+check("slow-reader") {
+    let (bytes, _) = try await URLSession.shared.bytes(from: url("/big?n=30000000"))
+    var iterator = bytes.makeAsyncIterator()
+    _ = try await iterator.next()
+    try await Task.sleep(for: .milliseconds(300))
+    try await expect(bytes.task.countOfBytesReceived < 2_000_000, "read ahead: \(bytes.task.countOfBytesReceived)")
+    var count = 1, isRight = true
+    while let byte = try await iterator.next() { isRight = isRight && byte == UInt8(truncatingIfNeeded: count); count += 1 }
+    try await expect(count == 30_000_000 && isRight, "\(count) \(isRight)")
+    return "30 MB, never more than asked for"
+}
+check("dropped-stream") {
+    let task: URLSessionDataTask
+    do { task = try await URLSession.shared.bytes(from: url("/stream?n=100&ms=100")).0.task }
+    try await Task.sleep(for: .milliseconds(50))
+    try await expect(task.state != .running, "\(task.state)")
+    return "a stream that nobody reads stops"
+}
+check("gzip") {
+    let (data, response) = try await URLSession.shared.data(from: url("/gzip"))
+    try await expect(data.count == 12000 && response.expectedContentLength >= -1, "\(data.count)")
+    try await expect(text(try await URLSession.shared.data(from: url("/deflate")).0) == "raw deflate", "deflate")
+    let cut = try await URLSession.shared.data(from: url("/cut-gzip")).0
+    try await expect(cut.count > 10000 && cut.count < 12000, "\(cut.count)")
+    return "gzip, deflate, cut off"
+}
+check("redirect") {
+    let session = fresh()
+    var request = URLRequest(url: url("/redirect?n=3"))
+    request.httpMethod = "POST"
+    request.httpBody = Data("x".utf8)
+    request.setValue("secret", forHTTPHeaderField: "Authorization")
+    var (data, response) = try await session.data(for: request)
+    try await expect(text(data).hasPrefix("GET /echo") && response.url?.path == "/echo" && !text(data).contains("secret"), text(data))
+    try await expect(text(data).contains("hop3=1") && text(data).contains("hop0=1"), "cookies of the way: \(text(data))")
+    request.url = url("/redirect?n=2&code=307")
+    (data, _) = try await session.data(for: request)
+    try await expect(text(data).hasPrefix("POST /echo") && text(data).hasSuffix("\nx"), text(data))
+    request.url = url("/redirect-away")
+    (data, _) = try await session.data(for: request)
+    try await expect(!text(data).contains("secret"), text(data))
+    let loop = await failure { _ = try await session.data(from: url("/loop")) }
+    try await expect(loop == .httpTooManyRedirects, "\(String(describing: loop))")
+    let stop = Recorder()
+    stop.follow = { _ in nil }
+    (data, response) = try await session.data(for: URLRequest(url: url("/redirect?n=1")), delegate: stop)
+    try await expect((response as! HTTPURLResponse).statusCode == 302 && text(data) == "moved" && stop.calls.now == ["redirect 302"], "\(stop.calls.now)")
+    return "302, 307, other server, loop, stopped"
+}
+check("cookies") {
+    let session = fresh(), other = fresh(), never = fresh { $0.httpCookieAcceptPolicy = .never }
+    for session in [session, never] { _ = try await session.data(from: url("/cookies")) }
+    let has = text(try await session.data(from: url("/echo")).0)
+    try await expect(has.contains("a=1") && has.contains("b=2"), has)
+    // Apple's keeps cookies in an ephemeral session also with `.never`.
+    #if os(Windows)
+    let empty = [other, never]
+    #else
+    let empty = [other]
+    #endif
+    for session in empty {
+        let answer = text(try await session.data(from: url("/echo")).0).lowercased()
+        try await expect(!answer.contains("cookie:"), answer)
+    }
+    return "kept in the session, not outside, never when told"
+}
+check("errors") {
+    func code(_ address: String, _ session: URLSession = .shared) async -> URLError.Code? { await failure { _ = try await session.data(from: URL(string: address)!) } }
+    let found = [await code("http://127.0.0.1:9/"), await code("http://no-such-host.invalid/"), await code(base + "/cut"), await code(base + "/hang-up"),
+                 await code("gopher://x/"), await code(base.replacingOccurrences(of: "http:", with: "https:"))]
+    try await expect(found == [.cannotConnectToHost, .cannotFindHost, .networkConnectionLost, .networkConnectionLost, .unsupportedURL, .secureConnectionFailed], "\(found) \(await reason(base.replacingOccurrences(of: "http:", with: "https:")))")
+    do { _ = try await URLSession.shared.data(from: URL(string: "http://127.0.0.1:9/a")!) } catch let error as URLError {
+        try await expect(error.failingURL?.path == "/a", "\(error)")
+    }
+    return "\(found.map { $0!.rawValue })"
+}
+check("timeouts") {
+    let clock = ContinuousClock()
+    var request = URLRequest(url: url("/delay?ms=3000"))
+    request.timeoutInterval = 0.4
+    let start = clock.now
+    let idle = await failure { _ = try await URLSession.shared.data(for: request) }
+    let idleTime = clock.now - start
+    try await expect(idle == .timedOut && idleTime > .milliseconds(390) && idleTime < .milliseconds(900), "\(String(describing: idle)) after \(idleTime)")
+    // Something moves all the time, so only the limit for the whole request counts.
+    let session = fresh { $0.timeoutIntervalForRequest = 0.4; $0.timeoutIntervalForResource = 1 }
+    let ok = try await session.data(from: url("/stream?n=8&ms=100")).0
+    try await expect(ok.count > 100, "\(ok.count)")
+    let total = await failure { _ = try await session.data(from: url("/stream?n=30&ms=100")) }
+    try await expect(total == .timedOut, "\(String(describing: total))")
+    return "idle \(idleTime), whole request"
+}
+check("cancel") {
+    let clock = ContinuousClock()
+    let work = Task { try await URLSession.shared.data(from: url("/delay?ms=5000")) }
+    try await Task.sleep(for: .milliseconds(100))
+    let start = clock.now
+    work.cancel()
+    let code = await failure { _ = try await work.value }
+    try await expect(code == .cancelled && clock.now - start < .milliseconds(100), "\(String(describing: code)) \(clock.now - start)")
+    let early = Task { withUnsafeCurrentTask { $0?.cancel() }; return try await URLSession.shared.data(from: url("/echo")) }
+    let earlyCode = await failure { _ = try await early.value }
+    try await expect(earlyCode == .cancelled, "\(String(describing: earlyCode))")
+    let stream = Task { for try await _ in try await URLSession.shared.bytes(from: url("/stream?n=100&ms=100")).0 {} }
+    try await Task.sleep(for: .milliseconds(150))
+    stream.cancel()
+    let streamCode = await failure { try await stream.value }
+    try await expect(streamCode == .cancelled, "\(String(describing: streamCode))")
+    return "waiting, before the start, while streaming"
+}
+check("suspend") {
+    let recorder = Recorder(), session = fresh({ _ in }, recorder)
+    let task = session.dataTask(with: url("/stream?n=6&ms=50"))
+    recorder.onData = { if recorder.data.now.count < 60 { $0.suspend() } }
+    task.resume()
+    try await Task.sleep(for: .milliseconds(500))
+    let held = recorder.data.now.count
+    try await expect(task.state == .suspended && held > 0, "\(task.state) \(held)")
+    task.resume()
+    try await Task.sleep(for: .milliseconds(50))
+    while task.state == .suspended { task.resume(); try await Task.sleep(for: .milliseconds(20)) }
+    try await recorder.end(session)
+    try await expect(recorder.data.now.count > held && recorder.calls.now == ["response 200", "end 0", "invalid"], "\(recorder.calls.now)")
+    return "nothing comes while suspended"
+}
+check("delegate") {
+    var recorder = Recorder(), session = fresh({ _ in }, recorder)
+    session.dataTask(with: url("/redirect?n=0")).resume()
+    session.downloadTask(with: url("/big?n=200000")).resume()
+    try await recorder.end(session)
+    try await expect(Set(recorder.calls.now) == ["redirect 302", "response 200", "end 0", "wrote 200000", "file 200000", "invalid"] && recorder.calls.now.last == "invalid", "\(recorder.calls.now)")
+    recorder = Recorder()
+    recorder.disposition = .cancel
+    session = fresh({ _ in }, recorder)
+    session.dataTask(with: url("/big?n=200000")).resume()
+    try await recorder.end(session)
+    try await expect(recorder.calls.now == ["response 200", "end -999", "invalid"], "\(recorder.calls.now)")
+    recorder = Recorder()
+    session = fresh({ _ in }, recorder)
+    session.dataTask(with: url("/delay?ms=5000")).resume()
+    session.invalidateAndCancel()
+    for _ in 0..<100 where !recorder.done.now { try await Task.sleep(for: .milliseconds(10)) }
+    try await expect(recorder.calls.now == ["end -999", "invalid"], "\(recorder.calls.now)")
+    return "order of the calls, disposition, invalidate"
+}
+check("download") {
+    let (file, _) = try await URLSession.shared.download(from: url("/big?n=1000000"))
+    try await expect(try Data(contentsOf: file).count == 1_000_000, "size")
+    try FileManager.default.removeItem(at: file)
+    let seen = Box<(URL?, Int)>((nil, 0))
+    URLSession.shared.downloadTask(with: url("/big?n=5000")) { file, _, _ in seen.with { $0 = (file, (try? Data(contentsOf: file!).count) ?? -1) } }.resume()
+    for _ in 0..<200 where seen.now.0 == nil { try await Task.sleep(for: .milliseconds(10)) }
+    try await Task.sleep(for: .milliseconds(50))
+    try await expect(seen.now.1 == 5000 && !FileManager.default.fileExists(atPath: seen.now.0!.path), "\(seen.now)")
+    return "async and handler"
+}
+check("connections") {
+    func numbers() async throws -> [Int] { text(try await fresh().data(from: url("/connections")).0).split(separator: " ").map { Int($0)! } }
+    let session = fresh { $0.httpMaximumConnectionsPerHost = 4 }
+    let before = try await numbers()
+    for _ in 0..<10 { _ = try await session.data(from: url("/redirect?n=2")) }
+    let one = try await numbers()
+    try await expect(one[0] - before[0] <= 4, "\(one[0] - before[0] - 1) connections for 40 requests in a row")
+    try await withThrowingTaskGroup(of: Void.self) { group in
+        for _ in 0..<40 { group.addTask { _ = try await session.data(from: url("/delay?ms=20")) } }
+        try await group.waitForAll()
+    }
+    let many = try await numbers()
+    try await expect(many[0] - one[0] <= 5, "\(many[0] - one[0] - 1) connections, the limit is 4")
+    return "one connection is used again, the limit holds"
+}
+check("protocol-class") {
+    let session = fresh { $0.protocolClasses = [Stub.self] }
+    let (data, response) = try await session.data(from: URL(string: "https://stub.test/")!)
+    try await expect(text(data) == "a\nb\n" && (response as! HTTPURLResponse).statusCode == 201, text(data))
+    var lines: [String] = []
+    for try await line in try await session.bytes(from: URL(string: "https://stub.test/")!).0.lines { lines.append(line) }
+    try await expect(lines == ["a", "b"], "\(lines)")
+    try await expect(text(try await session.data(from: url("/deflate")).0) == "raw deflate", "others go to the network")
+    return "a URLProtocol of the app answers"
+}
+check("no-network") {
+    let recorder = Recorder(), session = fresh({ $0.waitsForConnectivity = true; $0.timeoutIntervalForResource = 1.2 }, recorder)
+    session.dataTask(with: URL(string: "http://no-such-host.invalid/")!).resume()
+    try await recorder.end(session)
+    try await expect(recorder.calls.now.first == "waiting" && recorder.calls.now.suffix(2) == ["end -1001", "invalid"], "\(recorder.calls.now)")
+    return "waits, says so, gives up at the limit"
+}
+check("file") {
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).txt")
+    try Data("in a file".utf8).write(to: file)
+    defer { try? FileManager.default.removeItem(at: file) }
+    try await expect(text(try await URLSession.shared.data(from: file).0) == "in a file", "content")
+    return "file URL"
+}
+if isOnline {
+    check("https") {
+        func code(_ host: String) async -> URLError.Code? { await failure { _ = try await URLSession.shared.data(from: URL(string: "https://\(host)/")!) } }
+        let (_, response) = try await URLSession.shared.data(from: URL(string: "https://example.com/")!)
+        try await expect((response as! HTTPURLResponse).statusCode == 200, "\(response)")
+        let found = [await code("self-signed.badssl.com"), await code("untrusted-root.badssl.com"), await code("wrong.host.badssl.com"), await code("expired.badssl.com")]
+        try await expect(found == Array(repeating: .serverCertificateUntrusted, count: 4), "\(found)")
+        let trace = text(try await URLSession.shared.data(from: URL(string: "https://www.cloudflare.com/cdn-cgi/trace")!).0)
+        try await expect(!trace.contains("http=http/1"), "\(trace.split(separator: "\n").filter { $0.hasPrefix("http=") })")
+        return "system certificates, bad ones are refused, HTTP/2"
+    }
+}
+
+#if os(Windows)
+/// `bursts <ours|foundation> <count> <spacing in s>`: bursts of ten requests. With Foundation's own session this crashes
+/// inside its runtime (0xC000001D) or loses answers. The server answers "ok" to every address.
+if let place = CommandLine.arguments.firstIndex(of: "bursts") {
+    let isOurs = CommandLine.arguments[place + 1] == "ours", bursts = Int(CommandLine.arguments[place + 2])!, spacing = Double(CommandLine.arguments[place + 3])!
+    let good = Box(0), bad = Box(0)
+    let done: @Sendable (Data?, URLResponse?, Error?) -> Void = { data, _, _ in (data == Data("ok".utf8) ? good : bad).with { $0 += 1 } }
+    for burst in 0..<bursts {
+        for index in 1...10 {
+            DispatchQueue.global().asyncAfter(deadline: .now() + spacing * Double(index)) {
+                let address = url("/delay?ms=0&id=\(burst * 10 + index)")
+                if isOurs {
+                    URLSession.shared.dataTask(with: address, completionHandler: done).resume()
+                } else {
+                    FoundationNetworking.URLSession.shared.dataTask(with: address, completionHandler: done).resume()
+                }
+            }
+        }
+        pause(burst)
+    }
+    for _ in 0..<50 where good.now + bad.now < bursts * 10 { try await Task.sleep(for: .milliseconds(100)) }
+    print("good=\(good.now) bad=\(bad.now) of \(bursts * 10)")
+    exit(good.now == bursts * 10 ? 0 : 1)
+}
+
+func pause(_ burst: Int) { Thread.sleep(forTimeInterval: 0.001 * Double(burst % 20 + 5)) }
+#endif
+
+var failed = 0
+let only = CommandLine.arguments.first { $0.hasPrefix("only=") }?.dropFirst(5)
+for check in checks where only == nil || only! == check.name {
+    do { print("PASS \(check.name): \(try await check.run())") } catch { failed += 1; print("FAIL \(check.name): \(error)") }
+}
+print("DONE \(checks.count - failed)/\(checks.count)")
+exit(failed == 0 ? 0 : 1)

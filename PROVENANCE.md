@@ -5,6 +5,10 @@
 | `engine/` | https://github.com/v57/SwiftUI | MIT (`engine/LICENSE`) | commit `05fce18e98ca0f19598b1381f35d78bd4a389a48`, then our changes (see the git log of `engine/`) |
 | `engine/Sources/Combine` | OpenCombine, as vendored by the engine | MIT | see its licence file |
 | Material Symbols (font of the engine's Android host) | Google | Apache-2.0 | see its licence file |
+| `hostnet/rust` | crates.io, versions in `Cargo.lock` | see below | reqwest 0.13.5, hyper 1.13.1, tokio 1.55.0, native-tls 0.2.18, flate2 1.1.11 and what they need |
+
+Licences of the 90 crates in the Windows library: MIT, Apache-2.0, MIT or Apache-2.0, 0BSD, Zlib and Unicode-3.0 (the ICU data for names in
+other scripts). `cargo tree -e normal -f "{p} {l}"` lists them. A published app must ship their texts.
 
 A text comparison of the engine with Apple's public interface files found 156 equal lines of 46,750 (lines of 25 characters or more):
 declarations, plain assignments and 13 one-line bodies. No sign of copied source. Ask a lawyer before publishing.

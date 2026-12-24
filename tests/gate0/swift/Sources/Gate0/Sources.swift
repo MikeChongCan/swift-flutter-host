@@ -2,9 +2,6 @@ import CHost
 import FlutterBackend
 import Foundation
 import _SwiftUICore
-#if canImport(FoundationNetworking)
-import FoundationNetworking
-#endif
 @preconcurrency import Combine
 
 /// Five kinds of work that end on the main actor. Each result has a time when it was due; `late` is how long after it the main actor got it.
