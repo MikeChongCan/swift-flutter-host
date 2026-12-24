@@ -222,8 +222,10 @@ async fn exchange(client: &Client, work: &Work, signals: &Signals, line: &Arc<Li
     };
 
     let mut permit = permit;
-    if response.version() == reqwest::Version::HTTP_2 {
-        host.shares_connection.store(true, Ordering::Relaxed);
+    // The next connection to the same host can speak another version.
+    let shares_connection = response.version() == reqwest::Version::HTTP_2;
+    host.shares_connection.store(shares_connection, Ordering::Relaxed);
+    if shares_connection {
         permit = None;
     }
     let result = answer(response, work, signals, line).await;
@@ -246,8 +248,8 @@ async fn answer(mut response: reqwest::Response, work: &Work, signals: &Signals,
         lines.extend_from_slice(value.as_bytes());
         lines.push(b'\n');
     }
-    let encoding = response.headers().get("content-encoding").and_then(|value| value.to_str().ok()).unwrap_or("");
-    let mut decoder = Decoder::new(encoding);
+    let encodings: Vec<&str> = response.headers().get_all("content-encoding").iter().filter_map(|value| value.to_str().ok()).collect();
+    let mut decoder = Decoder::new(&encodings.join(","));
     let version = match response.version() {
         reqwest::Version::HTTP_2 => c"HTTP/2",
         reqwest::Version::HTTP_10 => c"HTTP/1.0",
@@ -259,11 +261,14 @@ async fn answer(mut response: reqwest::Response, work: &Work, signals: &Signals,
     let activity = Activity::new();
     loop {
         activity.touch();
-        let Some(piece) = activity.guard(work.idle, response.chunk()).await?.map_err(|error| Failure::from_error(&error))? else { break };
-        let piece = decoder.push(piece).map_err(|error| Failure::new(Outcome::CannotDecode, error.to_string()))?;
-        if !piece.is_empty() {
-            line.data(&piece);
-            signals.more.notified().await;
+        let Some(mut piece) = activity.guard(work.idle, response.chunk()).await?.map_err(|error| Failure::from_error(&error))? else { break };
+        while !piece.is_empty() {
+            let part = piece.split_to(piece.len().min(decoder.most_at_once()));
+            let part = decoder.push(part).map_err(|error| Failure::new(Outcome::CannotDecode, error.to_string()))?;
+            if !part.is_empty() {
+                line.data(&part);
+                signals.more.notified().await;
+            }
         }
     }
     Ok(())
@@ -283,9 +288,13 @@ pub unsafe extern "C" fn sf_http_client_new(connections_per_host: usize) -> *mut
         .dns_resolver(Arc::new(Lookup))
         // Servers often close after 60 s. A connection that is too old would fail the next request.
         .pool_idle_timeout(Duration::from_secs(30))
+        // All HTTP/2 requests to a host share one connection. Each may hold 2 MB that nobody has read yet, and a hundred of them together
+        // must not use up what the connection allows: then suspended downloads would stop all others.
+        .http2_initial_stream_window_size(2 << 20)
+        .http2_initial_connection_window_size(256 << 20)
         .build()
         .expect("cannot start TLS");
-    Box::into_raw(Box::new(Arc::new(Client { http, connections_per_host: connections_per_host.max(1), hosts: Mutex::default() })))
+    Box::into_raw(Box::new(Arc::new(Client { http, connections_per_host: connections_per_host.clamp(1, Semaphore::MAX_PERMITS), hosts: Mutex::default() })))
 }
 
 /// # Safety
@@ -355,7 +364,8 @@ pub unsafe extern "C" fn sf_http_request_free(request: *mut Request) {
     let request = unsafe { Box::from_raw(request) };
     // Nobody could ask for the next piece any more.
     request.signals.cancel.notify_one();
-    if let Some((_, line)) = request.start.lock().unwrap().take() {
+    let unstarted = request.start.lock().unwrap().take();
+    if let Some((_, line)) = unstarted {
         line.end(Outcome::Cancelled, "never started");
     }
 }
@@ -394,7 +404,8 @@ mod tests {
         let url = CString::new(format!("http://{}/", silent.local_addr().unwrap())).unwrap();
         let limit = Duration::from_secs(10);
         unsafe {
-            let client = sf_http_client_new(6);
+            // As many connections as possible is a number too.
+            let client = sf_http_client_new(usize::MAX);
             let (never_started, result) = request(client, &url);
             sf_http_request_free(never_started);
             assert_eq!(result.recv_timeout(limit), Ok(Outcome::Cancelled as i32));

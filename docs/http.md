@@ -15,6 +15,7 @@ parts of Foundation.
 - One request: Swift gives it to Rust, Rust sends events back on its own thread, Swift hands them to the delegate queue.
 - After the headers and after each piece Rust waits until Swift asks for more. So `suspend()`, a slow reader and a large download need no memory.
 - `ended` comes exactly once and last, also after a cancel or a panic. After it Rust does not touch Swift's memory.
+- A packed answer is unpacked in small parts, so a tiny answer that becomes huge waits for its reader too.
 - TLS and its certificates are those of Windows. HTTP/1.1 and HTTP/2, the system's proxy.
 
 ## What works
@@ -27,12 +28,18 @@ progress; data, upload and download tasks with a handler, a delegate or `await`;
 - Nothing is cached. `returnCacheDataDontLoad` fails.
 - An upload of a file that does not exist is an error. Apple's sends an empty body.
 - `httpCookieAcceptPolicy = .never` is kept in an ephemeral session too. Apple's keeps cookies there.
-- A redirect to another server also loses a `Cookie` header that the app has set.
+- A redirect to another server also loses a `Cookie` header that the app has set, and `Authorization` and `Cookie` from
+  `httpAdditionalHeaders`. Apple's sends those to every server.
+- `suspend()` while a delegate decides about a redirect holds the next request back. Apple's goes on.
+- The address of a folder is an error (`fileIsDirectory`). Apple's gives a list of the folder.
+- An answer packed with zstd, or packed twice, is an error (`cannotDecodeRawData`). Apple's gives the packed bytes.
 - A request's `timeoutInterval` of 60 seconds counts as not set, because Foundation does not say.
 
 ## What is missing
 Left out, so code that uses it does not compile: background sessions, WebSocket, stream tasks, resume data, turning a data task into a
 download. Compiles, but is never called: delegate methods for authentication challenges, metrics and `willCacheResponse`.
+A body from a stream is read into memory before it is sent. Suspended HTTP/1.1 downloads keep their connections, so six of them (or
+`httpMaximumConnectionsPerHost`) let other requests to the same host wait.
 Not covered, still Foundation's own session: `Data(contentsOf:)` and `String(contentsOf:)` with a web address, the engine's `AsyncImage`,
 and `dataTaskPublisher`.
 

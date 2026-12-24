@@ -13,7 +13,7 @@ use tokio::io::{AsyncRead, ReadBuf};
 use tokio::time::{Instant, sleep_until};
 
 use crate::Line;
-use crate::failure::{Failure, Outcome};
+use crate::failure::{Failure, Outcome, ReadFailed};
 
 const PIECE: usize = 64 * 1024;
 
@@ -34,7 +34,8 @@ impl Activity {
     pub async fn guard<T>(&self, idle: Duration, work: impl Future<Output = T>) -> Result<T, Failure> {
         let quiet = async {
             loop {
-                let limit = *self.0.lock().unwrap() + idle;
+                let last = *self.0.lock().unwrap();
+                let limit = last + idle;
                 if limit <= Instant::now() {
                     return;
                 }
@@ -87,10 +88,10 @@ impl Upload {
             Rest::File(file) => {
                 let mut space = BytesMut::zeroed(size);
                 let mut buffer = ReadBuf::new(&mut space);
-                std::task::ready!(Pin::new(file).poll_read(context, &mut buffer))?;
+                std::task::ready!(Pin::new(file).poll_read(context, &mut buffer)).map_err(|error| std::io::Error::other(ReadFailed(error.to_string())))?;
                 let count = buffer.filled().len();
                 if count == 0 {
-                    return Poll::Ready(Err(std::io::Error::other("the file became shorter while it was sent")));
+                    return Poll::Ready(Err(std::io::Error::other(ReadFailed("it became shorter".into()))));
                 }
                 space.truncate(count);
                 Poll::Ready(Ok(space.freeze()))

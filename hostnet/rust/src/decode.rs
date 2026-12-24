@@ -12,15 +12,26 @@ pub enum Decoder {
     Unsure(Vec<u8>),
     Zlib(Box<ZlibDecoder<Vec<u8>>>),
     Raw(Box<DeflateDecoder<Vec<u8>>>),
+    /// Packed in a way that nobody asked for and that is not unpacked here.
+    Unknown(String),
 }
 
 impl Decoder {
     pub fn new(encoding: &str) -> Self {
-        match encoding.trim().to_ascii_lowercase().as_str() {
-            "gzip" | "x-gzip" => Decoder::Gzip(Box::new(MultiGzDecoder::new(Vec::new()))),
-            "deflate" => Decoder::Unsure(Vec::new()),
-            _ => Decoder::Plain,
+        let encoding = encoding.to_ascii_lowercase();
+        let packings: Vec<&str> = encoding.split(',').map(str::trim).filter(|name| matches!(*name, "gzip" | "x-gzip" | "deflate" | "br" | "zstd")).collect();
+        match packings[..] {
+            // Some servers write other words here, for example the character set, and pack nothing.
+            [] => Decoder::Plain,
+            ["gzip" | "x-gzip"] => Decoder::Gzip(Box::new(MultiGzDecoder::new(Vec::new()))),
+            ["deflate"] => Decoder::Unsure(Vec::new()),
+            _ => Decoder::Unknown(encoding),
         }
+    }
+
+    /// One packed byte can stand for a thousand. In small parts Swift can wait in between, and the memory stays small.
+    pub fn most_at_once(&self) -> usize {
+        if matches!(self, Decoder::Plain) { usize::MAX } else { 1024 }
     }
 
     pub fn push(&mut self, piece: Bytes) -> io::Result<Bytes> {
@@ -31,11 +42,12 @@ impl Decoder {
                 return Ok(Bytes::new());
             }
             input = std::mem::take(start).into();
-            let is_zlib = input[0] & 0x0f == 8 && u16::from_be_bytes([input[0], input[1]]) % 31 == 0;
+            let is_zlib = input[0] & 0x0f == 8 && input[0] >> 4 <= 7 && u16::from_be_bytes([input[0], input[1]]) % 31 == 0;
             *self = if is_zlib { Decoder::Zlib(Box::new(ZlibDecoder::new(Vec::new()))) } else { Decoder::Raw(Box::new(DeflateDecoder::new(Vec::new()))) };
         }
         let output = match self {
             Decoder::Plain | Decoder::Unsure(_) => return Ok(input),
+            Decoder::Unknown(encoding) => return Err(io::Error::other(format!("cannot unpack {encoding}"))),
             Decoder::Gzip(decoder) => unpack(decoder.as_mut(), &input, MultiGzDecoder::get_mut),
             Decoder::Zlib(decoder) => unpack(decoder.as_mut(), &input, ZlibDecoder::get_mut),
             Decoder::Raw(decoder) => unpack(decoder.as_mut(), &input, DeflateDecoder::get_mut),
@@ -73,6 +85,16 @@ mod tests {
                 all.extend_from_slice(&decoder.push(Bytes::copy_from_slice(&[byte])).unwrap());
             }
             assert_eq!(all, b"event: a\n\nevent: b\n\n", "{name}");
+        }
+    }
+
+    #[test]
+    fn an_unknown_packing_fails_and_other_words_do_not() {
+        for encoding in ["br", "zstd", "gzip, br", "gzip, gzip"] {
+            assert!(Decoder::new(encoding).push(Bytes::from_static(b"packed")).is_err(), "{encoding}");
+        }
+        for encoding in ["", "identity", "utf-8"] {
+            assert_eq!(Decoder::new(encoding).push(Bytes::from_static(b"plain")).unwrap(), "plain", "{encoding}");
         }
     }
 

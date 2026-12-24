@@ -35,6 +35,18 @@ impl fmt::Display for LookupFailed {
 
 impl Error for LookupFailed {}
 
+/// The file of an upload.
+#[derive(Debug)]
+pub struct ReadFailed(pub String);
+
+impl fmt::Display for ReadFailed {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "the file cannot be sent: {}", self.0)
+    }
+}
+
+impl Error for ReadFailed {}
+
 #[derive(Debug)]
 pub struct Failure {
     pub outcome: Outcome,
@@ -79,6 +91,9 @@ fn chain<'a>(error: &'a (dyn Error + 'static)) -> Vec<&'a (dyn Error + 'static)>
 fn outcome(error: &(dyn Error + 'static)) -> Option<Outcome> {
     if error.is::<LookupFailed>() {
         return Some(Outcome::HostNotFound);
+    }
+    if error.is::<ReadFailed>() {
+        return Some(Outcome::FileUnreadable);
     }
     if let Some(outcome) = system_code(error).and_then(from_windows) {
         return Some(outcome);

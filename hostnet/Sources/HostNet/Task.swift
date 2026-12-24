@@ -44,9 +44,9 @@ open class URLSessionTask: NSObject, NSCopying, @unchecked Sendable {
         var redirects = 0
         var load: Load?
         /// The last answer before a redirect, read to its end so that its connection can be used again.
-        var leftover: Load?
-        /// The load waits, but the task is suspended.
-        var owesProceed = false
+        var leftover: (attempt: Int, load: Load)?
+        /// What the load waits for while the task is suspended.
+        var whenResumed: (@Sendable () -> Void)?
         var collected = Data()
         var file: TemporaryFile?
     }
@@ -101,9 +101,8 @@ open class URLSessionTask: NSObject, NSCopying, @unchecked Sendable {
                 now.startedAt = Date()
                 return begin
             }
-            guard now.owesProceed, let load = now.load else { return nil }
-            now.owesProceed = false
-            return load.proceed
+            defer { now.whenResumed = nil }
+            return now.whenResumed
         }
         action?()
     }
@@ -131,7 +130,11 @@ open class URLSessionTask: NSObject, NSCopying, @unchecked Sendable {
             nonisolated(unsafe) let stream = stream
             DispatchQueue.global().async { [self] in
                 do {
-                    let data = try stream.readToEnd()
+                    let limit = Date() + job.settings.timeoutIntervalForResource
+                    let data = try stream.readToEnd {
+                        if state == .completed { throw URLError(.cancelled) }
+                        if Date() > limit { throw URLError(.timedOut, for: request.url, "reading the body took too long") }
+                    }
                     lock.withLock { now.body = .data(data) }
                     attempt(request)
                 } catch {
@@ -157,19 +160,21 @@ open class URLSessionTask: NSObject, NSCopying, @unchecked Sendable {
         let handler: LoadHandler = { [weak self] event in self?.handle(event, of: number) }
         let prepared = prepare(request, url, body)
 
+        // A request does not say if its 60 s were set or are the default.
+        let idle = request.timeoutInterval == 60 ? job.settings.timeoutIntervalForRequest : request.timeoutInterval
+        let limits = Limits(idle: idle, total: job.settings.timeoutIntervalForResource + startedAt.timeIntervalSinceNow, waitsForNetwork: job.settings.waitsForConnectivity)
+
         let load: Load
         let kinds = (job.settings.protocolClasses ?? []).lazy.compactMap { $0 as? URLProtocol.Type }
         if let kind = kinds.first(where: { $0.canInit(with: prepared) }) {
-            load = ProtocolLoad(kind, request: prepared, handler: handler)
+            load = ProtocolLoad(kind, request: prepared, limits: limits, handler: handler)
         } else {
             switch url.scheme?.lowercased() {
             case "http", "https":
-                // A request does not say if its 60 s were set or are the default.
-                let idle = request.timeoutInterval == 60 ? job.settings.timeoutIntervalForRequest : request.timeoutInterval
-                let limits = Limits(idle: idle, total: job.settings.timeoutIntervalForResource + startedAt.timeIntervalSinceNow,
-                                    waitsForNetwork: job.settings.waitsForConnectivity)
                 load = WireLoad(client: job.session.client, request: prepared, url: url, body: body, limits: limits, handler: handler)
             case "file":
+                // A server may not send a request to the files of this computer.
+                if number > 1 { return finish(URLError(.noPermissionsToReadFile, for: url, "a redirect to a file")) }
                 load = FileLoad(url: url, handler: handler)
             default:
                 return finish(URLError(.unsupportedURL, for: url, "unsupported URL"))
@@ -178,19 +183,24 @@ open class URLSessionTask: NSObject, NSCopying, @unchecked Sendable {
         let isOpen = lock.withLock {
             guard now.attempt == number, now.state != .canceling, now.state != .completed else { return false }
             now.load = load
-            return true
+            if now.state == .suspended { now.whenResumed = { load.start() } }
+            return now.state == .running
         }
         if isOpen { load.start() }
     }
 
     private func prepare(_ request: URLRequest, _ url: URL, _ body: Body?) -> URLRequest {
         var prepared = request
-        // These follow from the body and the connection.
-        for name in ["Content-Length", "Transfer-Encoding", "Connection"] { prepared.setValue(nil, forHTTPHeaderField: name) }
         func add(_ name: String, _ value: String) {
             if prepared.value(forHTTPHeaderField: name) == nil { prepared.setValue(value, forHTTPHeaderField: name) }
         }
-        for (name, value) in job.settings.httpAdditionalHeaders ?? [:] { add("\(name)", "\(value)") }
+        // What proves who the user is stays with the server that the app has asked.
+        let isAway = origin(url) != origin(job.request.url?.absoluteURL), secrets = ["authorization", "cookie", "proxy-authorization"]
+        for (name, value) in job.settings.httpAdditionalHeaders ?? [:] where !isAway || !secrets.contains("\(name)".lowercased()) {
+            add("\(name)", "\(value)")
+        }
+        // These follow from the body and the connection.
+        for name in ["Content-Length", "Transfer-Encoding", "Connection"] { prepared.setValue(nil, forHTTPHeaderField: name) }
         add("Accept", "*/*")
         add("Accept-Encoding", "gzip, deflate")
         add("User-Agent", ProcessInfo.processInfo.processName)
@@ -218,16 +228,18 @@ open class URLSessionTask: NSObject, NSCopying, @unchecked Sendable {
         return all.prefix(6).enumerated().map { $0 == 0 ? $1 : "\($1);q=0.\(10 - $0)" }.joined(separator: ",")
     }
 
+    private func origin(_ url: URL?) -> [String] { [url?.scheme, url?.host, url?.port.map(String.init)].map { $0?.lowercased() ?? "" } }
+
     private func usesCookies(_ request: URLRequest) -> Bool { job.settings.httpShouldSetCookies && request.httpShouldHandleCookies }
 
     // MARK: The answer
 
     private func handle(_ event: LoadEvent, of attempt: Int) {
-        let (isCurrent, leftover) = lock.withLock { (attempt == now.attempt && now.load != nil, now.leftover) }
+        let (isCurrent, leftover) = lock.withLock { (attempt == now.attempt && now.load != nil, now.leftover?.attempt == attempt ? now.leftover?.load : nil) }
         guard isCurrent else {
             switch event {
             case .data: leftover?.proceed()
-            case .ended: lock.withLock { now.leftover = nil }
+            case .ended: lock.withLock { if now.leftover?.attempt == attempt { now.leftover = nil } }
             default: break
             }
             return
@@ -268,10 +280,12 @@ open class URLSessionTask: NSObject, NSCopying, @unchecked Sendable {
             next.httpMethod = "GET"
             next.httpBody = nil
             for name in ["Content-Type", "Content-Length", "Content-Encoding"] { next.setValue(nil, forHTTPHeaderField: name) }
+        } else if method != "GET", case .data(let data) = lock.withLock({ now.body }) {
+            next.httpBody = data
         }
         // Apple's never sends this one on, also not to the same server.
         next.setValue(nil, forHTTPHeaderField: "Authorization")
-        if (url.scheme, url.host, url.port) != (old.scheme, old.host, old.port) { next.setValue(nil, forHTTPHeaderField: "Cookie") }
+        if origin(url) != origin(old) { next.setValue(nil, forHTTPHeaderField: "Cookie") }
         return next
     }
 
@@ -281,9 +295,16 @@ open class URLSessionTask: NSObject, NSCopying, @unchecked Sendable {
             let (old, isShort, isTooLong) = lock.withLock {
                 defer { now.load = nil }
                 now.redirects += 1
-                if next.httpMethod == "GET" { now.body = nil }
+                // The delegate can have changed it. A file is not in the request, so it stays unless there is something else.
+                if let data = next.httpBody {
+                    now.body = .data(data)
+                } else if case .data = now.body {
+                    now.body = nil
+                } else if ["GET", "HEAD"].contains(next.httpMethod ?? "GET") {
+                    now.body = nil
+                }
                 let isShort = now.load is WireLoad && (0...65536).contains(response.expectedContentLength)
-                now.leftover = isShort ? now.load : nil
+                now.leftover = isShort ? now.load.map { (now.attempt, $0) } : nil
                 return (now.load, isShort, now.redirects > 20)
             }
             isShort ? old?.proceed() : old?.cancel()
@@ -291,7 +312,7 @@ open class URLSessionTask: NSObject, NSCopying, @unchecked Sendable {
             attempt(next)
         }
         guard let delegate = taskDelegate else { return answer(request) }
-        job.session.delegateQueue.addOperation { [self] in
+        tellOpen { [self] in
             delegate.urlSession(job.session, task: self, willPerformHTTPRedirection: response, newRequest: request, completionHandler: answer)
         }
     }
@@ -307,14 +328,20 @@ open class URLSessionTask: NSObject, NSCopying, @unchecked Sendable {
         switch job.sink {
         case .delegate:
             guard let delegate = delegate(for: URLSessionDataDelegate.self), let task = self as? URLSessionDataTask else { return proceed() }
-            job.session.delegateQueue.addOperation { [self] in
+            tellOpen { [self] in
                 delegate.urlSession(job.session, dataTask: task, didReceive: response) { $0 == .allow ? self.proceed() : self.cancel() }
             }
         case .data: proceed()
         case .file:
             do {
                 let file = try TemporaryFile()
-                lock.withLock { now.file = file }
+                let isOpen = lock.withLock {
+                    guard now.state != .completed else { return false }
+                    now.file = file
+                    return true
+                }
+                // Cancelled meanwhile: nobody else removes it.
+                if !isOpen { file.close(); return file.remove() }
                 proceed()
             } catch {
                 finish(URLError(.cannotCreateFile, for: job.request.url, "\(error)"))
@@ -364,7 +391,7 @@ open class URLSessionTask: NSObject, NSCopying, @unchecked Sendable {
     func proceed() {
         let load = lock.withLock { () -> Load? in
             if now.state == .suspended {
-                now.owesProceed = true
+                if let load = now.load { now.whenResumed = { load.proceed() } }
                 return nil
             }
             return now.load
@@ -375,13 +402,16 @@ open class URLSessionTask: NSObject, NSCopying, @unchecked Sendable {
     private func finish(_ error: Error?) {
         let end = lock.withLock { () -> Now? in
             guard now.state != .completed else { return nil }
+            // The last piece can come while the app cancels: it has cancelled.
+            now.error = now.state == .canceling ? URLError(.cancelled, for: job.request.url, "cancelled") : error
             now.state = .completed
-            now.error = error
-            defer { (now.load, now.leftover, now.file, now.collected) = (nil, nil, nil, Data()) }
+            defer { (now.load, now.leftover, now.file, now.collected, now.whenResumed) = (nil, nil, nil, Data(), nil) }
             return now
         }
         guard let end else { return }
+        let error = end.error
         end.load?.cancel()
+        end.leftover?.load.cancel()
         let session = job.session
         if case .bytes(let stream) = job.sink { stream.end(error) }
         session.delegateQueue.addOperation { [self] in
@@ -449,12 +479,13 @@ final class TemporaryFile: @unchecked Sendable {
 }
 
 extension InputStream {
-    fileprivate func readToEnd() throws -> Data {
+    fileprivate func readToEnd(_ mayGoOn: () throws -> Void) throws -> Data {
         open()
         defer { close() }
         var all = Data()
         var piece = [UInt8](repeating: 0, count: 65536)
         while true {
+            try mayGoOn()
             let count = read(&piece, maxLength: piece.count)
             if count < 0 { throw URLError(.requestBodyStreamExhausted, for: nil, "\(streamError.map { "\($0)" } ?? "the body cannot be read")") }
             if count == 0 { return all }

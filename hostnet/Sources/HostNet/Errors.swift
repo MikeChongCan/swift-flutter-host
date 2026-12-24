@@ -25,7 +25,7 @@ extension URLError {
         case SF_HTTP_TLS_FAILED: code = .secureConnectionFailed
         case SF_HTTP_CERTIFICATE_UNTRUSTED: code = .serverCertificateUntrusted
         case SF_HTTP_BAD_RESPONSE: code = .badServerResponse
-        case SF_HTTP_CANNOT_DECODE: code = .cannotDecodeContentData
+        case SF_HTTP_CANNOT_DECODE: code = .cannotDecodeRawData
         case SF_HTTP_FILE_MISSING: code = .fileDoesNotExist
         case SF_HTTP_FILE_UNREADABLE: code = .noPermissionsToReadFile
         default: code = .unknown

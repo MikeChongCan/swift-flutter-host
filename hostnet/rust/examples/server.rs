@@ -125,6 +125,16 @@ async fn serve(stream: TcpStream) -> std::io::Result<()> {
                 };
                 full(out, &format!("{code} Go"), &format!("Location: {to}\r\nSet-Cookie: hop{}=1; Path=/\r\n", number("n")), &method, b"moved").await?
             }
+            "/to" => {
+                let to = query.split_once("to=").unwrap().1;
+                full(out, &format!("{} Go", number("code").max(302)), &format!("Location: {to}\r\n"), &method, b"moved").await?
+            }
+            "/encoded" => full(out, "200 OK", &format!("Content-Encoding: {}\r\n", query.split_once("as=").unwrap().1), &method, b"encoded").await?,
+            "/zeros" => {
+                let mut gzip = GzEncoder::new(Vec::new(), Compression::best());
+                gzip.write_all(&vec![0; number("n") as usize])?;
+                full(out, "200 OK", "Content-Encoding: gzip\r\n", &method, &gzip.finish()?).await?
+            }
             "/redirect-away" => {
                 let port = out.local_addr()?.port();
                 full(out, "302 Go", &format!("Location: http://localhost:{port}/echo\r\n"), &method, b"").await?

@@ -49,9 +49,9 @@ final class WireLoad: Load, @unchecked Sendable {
     init(client: OpaquePointer, request: URLRequest, url: URL, body: Body?, limits: Limits, handler: @escaping LoadHandler) {
         let context = Unmanaged.passRetained(Context(url: url, handler: handler)).toOpaque()
         var headers = ""
-        for (name, value) in request.allHTTPHeaderFields ?? [:] {
-            headers += "\(name): \(value.split(whereSeparator: \.isNewline).joined(separator: " "))\n"
-        }
+        // A line break would start another header, a zero end the text.
+        func oneLine(_ text: String) -> String { text.split { $0.isNewline || $0 == "\0" }.joined(separator: " ") }
+        for (name, value) in request.allHTTPHeaderFields ?? [:] { headers += "\(oneLine(name)): \(oneLine(value))\n" }
         func milliseconds(_ seconds: TimeInterval) -> UInt64 { UInt64(min(max(seconds, 0.001), 3e9) * 1000) }
         func make(_ bytes: UnsafeRawBufferPointer?, _ file: UnsafePointer<CChar>?) -> OpaquePointer {
             url.absoluteString.withCString { address in
@@ -116,16 +116,22 @@ class PacedLoad: NSObject, @unchecked Sendable {
     private var events: [LoadEvent] = []
     private var isWaiting = false
     private var isDelivering = false
+    private var lastMove = Date()
 
     init(handler: @escaping LoadHandler) { self.handler = handler }
 
+    /// When the source has been silent for `idle` seconds. The time in which the task asks for nothing does not count. Nil after the end.
+    func silentUntil(_ idle: TimeInterval) -> Date? {
+        lock.withLock { handler == nil ? nil : (isWaiting || !events.isEmpty ? Date() : lastMove) + idle }
+    }
+
     func send(_ event: LoadEvent) {
-        lock.withLock { events.append(event) }
+        lock.withLock { events.append(event); lastMove = Date() }
         deliver()
     }
 
     func proceed() {
-        lock.withLock { isWaiting = false }
+        lock.withLock { isWaiting = false; lastMove = Date() }
         deliver()
     }
 
@@ -161,18 +167,40 @@ final class ProtocolLoad: PacedLoad, Load, URLProtocolClient, @unchecked Sendabl
     private let kind: URLProtocol.Type
     private let request: URLRequest
     private var source: URLProtocol?
+    /// Used on `queue` only, as `source`.
+    private var isStopped = false
     private let queue = DispatchQueue(label: "hostnet.protocol")
+    private let limits: Limits
+    private let lastTime: Date
+    /// Not `queue`: the class of the app may block that one.
+    private static let clock = DispatchQueue(label: "hostnet.limits")
 
-    init(_ kind: URLProtocol.Type, request: URLRequest, handler: @escaping LoadHandler) {
-        (self.kind, self.request) = (kind, request)
+    init(_ kind: URLProtocol.Type, request: URLRequest, limits: Limits, handler: @escaping LoadHandler) {
+        (self.kind, self.request, self.limits) = (kind, request, limits)
+        lastTime = Date() + limits.total
         super.init(handler: handler)
     }
 
     func start() {
         queue.async {
+            // Cancelled before it could start.
+            if self.isStopped { return }
             let source = self.kind.init(request: self.kind.canonicalRequest(for: self.request), cachedResponse: nil, client: self)
             self.source = source
             source.startLoading()
+        }
+        watch()
+    }
+
+    /// The class of the app has no limits of its own.
+    private func watch() {
+        guard let silent = silentUntil(limits.idle) else { return }
+        let rest = min(silent, lastTime).timeIntervalSinceNow
+        if rest <= 0 {
+            end(URLError(.timedOut, for: request.url, "the request took too long"))
+            stop()
+        } else {
+            Self.clock.asyncAfter(deadline: .now() + rest) { [weak self] in self?.watch() }
         }
     }
 
@@ -183,6 +211,7 @@ final class ProtocolLoad: PacedLoad, Load, URLProtocolClient, @unchecked Sendabl
 
     private func stop() {
         queue.async {
+            self.isStopped = true
             self.source?.stopLoading()
             self.source = nil
         }
@@ -222,7 +251,9 @@ final class FileLoad: PacedLoad, Load, @unchecked Sendable {
                 if !data.isEmpty { send(.data(data)) }
                 send(.ended(nil))
             } catch {
-                send(.ended(URLError(.fileDoesNotExist, for: url, error.localizedDescription)))
+                var isFolder: ObjCBool = false
+                let exists = FileManager.default.fileExists(atPath: url.path, isDirectory: &isFolder)
+                send(.ended(URLError(isFolder.boolValue ? .fileIsDirectory : exists ? .noPermissionsToReadFile : .fileDoesNotExist, for: url, error.localizedDescription)))
             }
         }
     }

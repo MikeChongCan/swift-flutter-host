@@ -56,12 +56,14 @@ open class URLSession: NSObject, @unchecked Sendable {
     func add<T: URLSessionTask>(_ request: URLRequest, as make: (URLSessionTask.Job) -> T, delegate: URLSessionTaskDelegate? = nil,
                                 body: Body? = nil, sink: Sink) -> T {
         let identifier = lock.withLock {
-            precondition(!changing.isInvalid, "Task created in a session that has been invalidated")
             changing.lastIdentifier += 1
             return changing.lastIdentifier
         }
         let task = make(.init(session: self, settings: settings, identifier: identifier, request: request, body: body, delegate: delegate, sink: sink))
-        lock.withLock { changing.tasks[identifier] = task }
+        lock.withLock {
+            precondition(!changing.isInvalid, "Task created in a session that has been invalidated")
+            changing.tasks[identifier] = task
+        }
         (task.delegate ?? self.delegate as? URLSessionTaskDelegate)?.urlSession(self, didCreateTask: task)
         return task
     }
