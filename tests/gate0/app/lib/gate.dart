@@ -142,6 +142,11 @@ class Gate {
     final sources = report()['sources'] as Map<String, dynamic>, parts = <String>[];
     var isPassed = true;
     for (final name in const ['queue', 'task', 'timer', 'publisher', 'http']) {
+      if (name == 'http' && _port == 0) {
+        // GATE_HTTP=0: a run without web requests. It says nothing about them.
+        parts.add('http=off');
+        continue;
+      }
       final source = sources[name] as Map<String, dynamic>? ?? const {'count': 0, 'late': 0.0, 'errors': 0};
       final late = (source['late'] as num) * 1000;
       if (source['count'] != count || source['errors'] != 0 || late > 250) isPassed = false;

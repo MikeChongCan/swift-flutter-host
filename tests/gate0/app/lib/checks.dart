@@ -16,8 +16,14 @@ Future<void> speed() async {
   gate.shown.value = host;
   await gate.frame();
   final cold = host.callTime.elapsedMicroseconds / 1000;
-  final texts = host.scene.nodes.values.where((node) => node.kind == NodeKind.text).length;
-  gate.check('2a-cold', texts == 100 && cold <= 50, '${cold.toStringAsFixed(1)}ms (attach ${attached.toStringAsFixed(1)}ms) texts=$texts');
+  final texts = host.scene.nodes.values.where((node) => node.kind == NodeKind.text), counters = gate.session();
+  // A text that could not be measured has no size.
+  final sized = texts.where((node) => node.frame.width > 0 && node.frame.height > 0).length;
+  gate.check(
+    '2a-cold',
+    texts.length == 100 && sized == 100 && counters.failedMeasures == 0 && cold <= 50,
+    '${cold.toStringAsFixed(1)}ms (attach ${attached.toStringAsFixed(1)}ms) texts=${texts.length} with a size=$sized measures failed=${counters.failedMeasures}',
+  );
 
   if (gate.isTrial) {
     gate.log('GATE G0 info 2b-warm not run: no screen');
@@ -28,9 +34,15 @@ Future<void> speed() async {
   void collect(List<FrameTiming> some) => timings.addAll(some);
   WidgetsBinding.instance.addTimingsCallback(collect);
   final before = gate.session().measures;
+  String shown() => host.scene.nodes.values.where((node) => node.kind == NodeKind.text).map((node) => node.text!.string).join('|');
+  var unchanged = 0, last = shown();
   for (var index = 0; index < warmUp + sample + 1; index++) {
     WidgetsBinding.instance.scheduleFrameCallback((_) => host.perform(gate.changeText));
     await WidgetsBinding.instance.endOfFrame;
+    // Between the frames, so it does not count as their work.
+    final now = shown();
+    if (now == last) unchanged++;
+    last = now;
   }
   // Timings come in groups, about once a second.
   await wait(1500);
@@ -58,8 +70,8 @@ Future<void> speed() async {
   }
   gate.check(
     '2b-warm',
-    late == 0 && double.parse(p(0.95, (f) => f.buildDuration)) <= 8,
-    'late=$late missed=$missed of $sample at ${rate.toStringAsFixed(0)}Hz build p50=${p(0.5, (f) => f.buildDuration)} p95=${p(0.95, (f) => f.buildDuration)} max=${p(1, (f) => f.buildDuration)} '
+    late == 0 && unchanged == 0 && double.parse(p(0.95, (f) => f.buildDuration)) <= 8,
+    'frames without a change=$unchanged late=$late missed=$missed of $sample at ${rate.toStringAsFixed(0)}Hz build p50=${p(0.5, (f) => f.buildDuration)} p95=${p(0.95, (f) => f.buildDuration)} max=${p(1, (f) => f.buildDuration)} '
         'raster p95=${p(0.95, (f) => f.rasterDuration)} max=${p(1, (f) => f.rasterDuration)} total p95=${p(0.95, (f) => f.totalSpan)} measures=${gate.session().measures - before}',
   );
 }
@@ -97,26 +109,30 @@ Future<void> idleAndSources() async {
 Future<void> steadyInput() async {
   gate.startSources(40, 0.1);
   final clock = Stopwatch()..start();
-  var calls = 0, longest = 0, last = 0;
+  // The longest time in which no two calls were 10 ms apart: a timer that waits for a pause must fail in it.
+  var calls = 0, longest = 0, last = 0, steadySince = 0, steady = 0;
   while (clock.elapsedMilliseconds < 5000) {
     gate.host.perform(gate.nothing);
     calls++;
     final now = clock.elapsedMicroseconds;
     if (calls > 1) longest = max(longest, now - last);
+    if (now - last >= 10000) steadySince = now;
+    steady = max(steady, now - steadySince);
     last = now;
     await wait(4);
   }
   final (isPassed, text) = gate.readSources(40);
-  gate.check('3c-steady-input', isPassed && calls > 500, '$text calls=$calls longest gap=${(longest / 1000).toStringAsFixed(1)}ms');
+  gate.check('3c-steady-input', isPassed && steady >= 1000000, '$text calls=$calls longest gap=${(longest / 1000).toStringAsFixed(1)}ms longest steady time=${steady ~/ 1000}ms');
 }
 
 /// Check 3: the last tap starts a timer, then nothing happens.
 Future<void> tapTimer() async {
+  await gate.show(TestScene.life);
   await wait(1000);
   gate.press('tap timer');
   await wait(1500);
   final late = gate.report()['tapTimer'] as num?;
-  gate.check('3d-last-tap-timer', late != null && late <= 0.25, late == null ? 'never' : '${(late * 1000).toStringAsFixed(1)}ms late');
+  gate.check('3d-last-tap-timer', late != null && late >= -0.02 && late <= 0.25, late == null ? 'never' : '${(late * 1000).toStringAsFixed(1)}ms late');
 }
 
 /// Check 3: the same sources behind another activity; the scene phase saves and changes what is visible.
@@ -159,7 +175,8 @@ Future<void> animationAfterIdle() async {
   clock.start();
   while (widths.isEmpty || widths.last < 200) {
     if (clock.elapsedMilliseconds > 3000) break;
-    await gate.frame();
+    // The frames must come from the host's own requests. Without a screen there are none.
+    await (gate.isTrial ? gate.frame() : wait(1));
   }
   clock.stop();
   gate.onFrame = null;
