@@ -27,10 +27,20 @@ class SwiftHostException implements Exception {
 class SwiftHostBinding extends WidgetsFlutterBinding {
   static SwiftHost? host;
   static NativeLibrary? library;
+  static bool _isCreated = false;
 
   static void ensureInitialized() {
-    if (BindingBase.debugBindingType() == null) SwiftHostBinding();
-    if (WidgetsBinding.instance is! SwiftHostBinding) throw SwiftHostException('call SwiftHostBinding.ensureInitialized() before runApp');
+    if (_isCreated) return;
+    // `debugBindingType` is always null in a release build, and a second binding would silently replace the first.
+    WidgetsBinding? other;
+    try {
+      other = WidgetsBinding.instance;
+    } catch (_) {
+      // There is none yet.
+    }
+    if (other != null) throw SwiftHostException('call SwiftHostBinding.ensureInitialized() before runApp');
+    SwiftHostBinding();
+    _isCreated = true;
   }
 
   /// After all tickers, so scroll offsets are final; before the build, so real widgets appear in the same frame (plan, rule 7).
@@ -82,6 +92,9 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
   final scene = Scene();
   final fieldWriters = <int, FieldWrite>{};
   int session = 0;
+
+  /// The time spent in calls to Swift and in applying their results.
+  final callTime = Stopwatch();
 
   late final RawReceivePort _port;
   late final NativeCallable<MeasureNative> _measure;
@@ -163,18 +176,22 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
       return;
     }
     _isCalling = true;
+    callTime.start();
     final Pointer<NativeRecord> record;
     try {
       record = body();
     } finally {
       _isCalling = false;
+      callTime.stop();
     }
     if (record == nullptr) throw SwiftHostException('The Swift library refused to attach: no scene, or another version of the interface');
     _isApplying = true;
+    callTime.start();
     try {
       _apply(record.ref);
     } finally {
       _isApplying = false;
+      callTime.stop();
     }
     while (_waiting.isNotEmpty && !_isCalling && !_isApplying) {
       _waiting.removeFirst()();
@@ -185,6 +202,7 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
     if (session == 0) session = record.session;
     if (record.session != session) {
       // Another engine's session has replaced this one. Nothing happened in Swift.
+      native.log('session $session has ended, ${record.session} is there now');
       close();
       return;
     }
