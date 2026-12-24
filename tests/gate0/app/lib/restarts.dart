@@ -43,8 +43,15 @@ Future<void> afterRestart() async {
   final (isPassed, text) = gate.readSources(10);
   final pump = gate.pump();
   if (!isPassed || pump.maxOutstanding > 1) (progress['failures'] as List).add('#$index $text pump $pump');
+  var order = '';
+  if (kind != 'restart') {
+    // The check is about this order, so another one is a failure.
+    order = await gate.engines();
+    final isFirstEnded = RegExp(r'^end \d+, start \d+$').hasMatch(order), isFirstStarted = RegExp(r'^start \d+, end \d+$').hasMatch(order);
+    if (!(kind == 'recreate' ? isFirstEnded : isFirstStarted)) (progress['failures'] as List).add('#$index order "$order"');
+  }
   progress['index'] = index + 1;
-  gate.log('GATE G0 info $kind ${index + 1}/${_times(kind)} $text');
+  gate.log('GATE G0 info $kind ${index + 1}/${_times(kind)} $text${order.isEmpty ? '' : ' order: $order'}');
   if (index + 1 == _times(kind)) {
     final failures = progress['failures'] as List;
     final name = const {'restart': '4b-hot-restarts', 'recreate': '4d-engine-ends-then-starts', 'replace': '4e-engine-starts-then-ends'}[kind]!;

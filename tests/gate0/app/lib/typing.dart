@@ -35,9 +35,10 @@ Future<void> typing() async {
   await limited.expect('6g-limit', [_commit('123'), _commit('4567')], '12345');
   await limited.expect('6h-limit-key', [_commit('8')], '12345');
   await limited.run([{'do': 'delete', 'count': 2}, _compose('ni')]);
-  await gate.script([_compose('ni ha')]);
-  final composed = limited.state.controller.value.text, kept = gate.report()['limited'];
-  gate.check('6i-composing-over-limit', composed == '123ni ha' && kept == '123ni', 'shown="$composed" binding="$kept"');
+  final platform = await gate.script([_compose('ni ha')]), value = limited.state.controller.value;
+  final isComposing = value.isComposingRangeValid && !value.composing.isCollapsed && (Platform.isWindows || platform['composing'] == true);
+  final composed = value.text, kept = gate.report()['limited'];
+  gate.check('6i-composing-over-limit', isComposing && composed == '123ni ha' && kept == '123ni', 'shown="$composed" binding="$kept" composing=$isComposing');
   await limited.expect('6j-commit-over-limit', [_commit('你好吗')], '123你好');
 
   await note.focus();

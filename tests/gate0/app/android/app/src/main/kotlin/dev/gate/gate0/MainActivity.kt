@@ -19,6 +19,7 @@ import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
     private var connection: InputConnection? = null
+    private var engine = 0
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -29,6 +30,8 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        engine = ++started
+        events += "start $engine"
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "gate0").setMethodCallHandler { call, result ->
             when (call.method) {
                 "info" -> result.success("device=${Build.MODEL.replace(' ', '_')} sdk=${Build.VERSION.SDK_INT}")
@@ -47,10 +50,17 @@ class MainActivity : FlutterActivity() {
                     startActivity(Intent(this, MainActivity::class.java))
                     finish()
                 }
+                // The last two: did the old engine end before the new one started?
+                "engines" -> result.success(events.takeLast(2).joinToString())
                 "script" -> result.success(run(call.arguments as List<Map<String, Any>>))
                 else -> result.notImplemented()
             }
         }
+    }
+
+    override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        events += "end $engine"
+        super.cleanUpFlutterEngine(flutterEngine)
     }
 
     /** Runs all steps in this one turn of the main looper: nothing that anybody posts can come between two of them. */
@@ -95,6 +105,12 @@ class MainActivity : FlutterActivity() {
         beginBatchEdit()
         body()
         endBatchEdit()
+    }
+
+    private companion object {
+        /** Outlives engines and activities. */
+        var started = 0
+        val events = mutableListOf<String>()
     }
 }
 

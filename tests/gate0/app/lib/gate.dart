@@ -187,6 +187,9 @@ class Gate {
   Future<String> info() async => await _channel.invokeMethod<String>('info') ?? '';
   Future<void> cover(Duration time) => _channel.invokeMethod('cover', time.inMilliseconds);
   Future<void> platform(String method) => _channel.invokeMethod(method);
+
+  /// Android: the last two starts and ends of engines, in their real order.
+  Future<String> engines() async => (await _channel.invokeMethod<String>('engines'))!;
   Future<Map<String, dynamic>> script(List<Map<String, Object>> steps) async => (await _channel.invokeMapMethod<String, dynamic>('script', steps))!;
 
   // MARK: The scene
