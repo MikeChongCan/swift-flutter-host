@@ -114,6 +114,11 @@ public struct LayoutSubview: Equatable {
     public nonisolated func sizeThatFits(_ proposal: ProposedViewSize) -> CGSize {
         _onMainActor { computer.sizeThatFits(proposal) }
     }
+    nonisolated func leastLength(along axis: Axis, cross: CGFloat?) -> CGFloat {
+        _onMainActor {
+            axis == .horizontal ? computer.leastWidth(height: cross) : computer.sizeThatFits(ProposedViewSize(width: cross, height: 0)).height
+        }
+    }
     public nonisolated func dimensions(in proposal: ProposedViewSize) -> ViewDimensions {
         _onMainActor { computer.dimensions(in: proposal) }
     }

@@ -251,11 +251,13 @@ public class AnyAttribute {
         let old = inputs
         // Copied, never taken over: an array made of the whole stack would share the stack's buffer, which the next
         // line then leaves to this attribute (with room for the longest list of reads so far) and makes anew.
-        inputs = graph.readStack.withUnsafeBufferPointer { stack in
-            ContiguousArray(unsafeUninitializedCapacity: count) { buffer, initialized in
-                _ = buffer.initialize(fromContentsOf: stack[base...])
-                initialized = count
-            }
+        // A loop: a slice and two closures cost more than the few reads.
+        inputs = ContiguousArray()
+        inputs.reserveCapacity(count)
+        var read = base
+        while read < base + count {
+            inputs.append(graph.readStack[read])
+            read += 1
         }
         graph.readStack.removeLast(count)
         // New inputs that were not inputs before gain this output (once, even when read twice). A destroyed

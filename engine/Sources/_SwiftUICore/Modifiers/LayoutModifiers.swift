@@ -41,6 +41,7 @@ struct _ControlSpacingLayout: UnaryLayoutModifier, Equatable {
 final class ControlSpacingComputer: UnaryLayoutComputer {
     override var computedSpacing: ViewSpacing { .default }
     override func hasSameParameters(as other: LayoutComputer) -> Bool { other is ControlSpacingComputer }
+    override func leastWidth(height: CGFloat?) -> CGFloat { child.leastWidth(height: height) }
 }
 
 // MARK: - Padding
@@ -69,6 +70,10 @@ final class PaddingComputer: UnaryLayoutComputer {
         if let height = inner.height { inner.height = max(0, height - insets.vertical) }
         let size = child.sizeThatFits(inner)
         return CGSize(width: size.width + insets.horizontal, height: size.height + insets.vertical)
+    }
+
+    override func leastWidth(height: CGFloat?) -> CGFloat {
+        insets.horizontal < 0 ? super.leastWidth(height: height) : child.leastWidth(height: height.map { max(0, $0 - insets.vertical) }) + insets.horizontal
     }
 
     override func explicitAlignment(_ key: AlignmentKey, in size: CGSize) -> CGFloat? {
@@ -335,6 +340,7 @@ final class PriorityComputer: UnaryLayoutComputer {
         super.init(child: child, path: path, tracer: tracer)
     }
     override var layoutPriority: Double { priority }
+    override func leastWidth(height: CGFloat?) -> CGFloat { child.leastWidth(height: height) }
     override func hasSameParameters(as other: LayoutComputer) -> Bool { (other as? PriorityComputer)?.priority == priority }
 }
 
@@ -356,6 +362,7 @@ final class LayoutValueComputer<K: LayoutValueKey>: UnaryLayoutComputer {
     override func layoutValue(_ key: ObjectIdentifier) -> Any? {
         key == ObjectIdentifier(K.self) ? value : child.layoutValue(key)
     }
+    override func leastWidth(height: CGFloat?) -> CGFloat { child.leastWidth(height: height) }
     override func hasSameParameters(as other: LayoutComputer) -> Bool {
         guard let other = other as? LayoutValueComputer<K> else { return false }
         return GraphComparison.isIdentical(other.value, value)
@@ -404,6 +411,7 @@ final class OffsetComputer: UnaryLayoutComputer {
     }
 
     override func hasSameParameters(as other: LayoutComputer) -> Bool { (other as? OffsetComputer)?.offset == offset }
+    override func leastWidth(height: CGFloat?) -> CGFloat { child.leastWidth(height: height) }
 
     /// The offset does not change the size: only the child matters to the parent.
     override func isEquivalent(to other: LayoutComputer) -> Bool {

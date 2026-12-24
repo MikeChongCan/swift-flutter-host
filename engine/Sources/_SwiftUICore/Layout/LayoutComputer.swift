@@ -34,6 +34,9 @@ public class LayoutComputer {
 
     func computeSize(_ proposal: ProposedViewSize) -> CGSize { .zero }
 
+    /// The width for an offered width of zero. Stacks ask every child for it; a text knows it without a layout.
+    func leastWidth(height: CGFloat?) -> CGFloat { sizeThatFits(ProposedViewSize(width: 0, height: height)).width }
+
     /// The sizes this computer has answered so far (most recent proposals).
     final var answeredSizes: [(ProposedViewSize, CGSize)] { sizeCache }
 

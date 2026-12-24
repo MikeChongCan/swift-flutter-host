@@ -129,13 +129,12 @@ nonisolated struct StackAlgorithm {
         var maxs = [CGFloat](repeating: 0, count: count)
         var priorities = [Double](repeating: 0, count: count)
         var isSpacer = [Bool](repeating: false, count: count)
-        let minProposal = ProposedViewSize(main: 0, cross: cross, axis: axis)
         let maxProposal = ProposedViewSize(main: .infinity, cross: cross, axis: axis)
         for index in 0..<count {
             if let value = cache?.entries[index].min {
                 mins[index] = value
             } else {
-                mins[index] = subviews[index].sizeThatFits(minProposal)[axis]
+                mins[index] = subviews[index].leastLength(along: axis, cross: cross)
                 cache?.entries[index].min = mins[index]
             }
         }

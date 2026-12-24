@@ -207,39 +207,79 @@ public final class FlutterBackend: RenderBackend {
     // MARK: Sizes
 
     private let measurer: TextMeasuring
-    private var sizes: [TextKey: TextSize] = [:]
+    private var sizes: [TextKey: Sizes] = [:]
     /// Everything outside of the text that changes its layout. Setting it forgets the sizes.
     var textEnvironment = TextEnvironment() {
         didSet { if textEnvironment != oldValue { sizes.removeAll(keepingCapacity: true) } }
     }
 
+    /// All that changes the layout counts, but a hash of the main parts is enough to find it.
     private struct TextKey: Hashable {
         var text: ResolvedText
-        var width: CGFloat
+        init(_ text: ResolvedText) {
+            self.text = text
+            // The colour does not change the layout.
+            self.text.color = Color.Resolved(red: 0, green: 0, blue: 0)
+        }
+        func hash(into hasher: inout Hasher) {
+            hasher.combine(text.string)
+            hasher.combine(text.font.size)
+        }
+    }
+
+    /// The known sizes of one text.
+    private final class Sizes {
+        /// Without a limit of the width.
+        var ideal: TextSize?
+        var limited: [(width: CGFloat, size: TextSize)] = []
+    }
+
+    private func sizes(of text: ResolvedText) -> Sizes {
+        let key = TextKey(text)
+        if let known = sizes[key] { return known }
+        if sizes.count >= 8192 { sizes.removeAll(keepingCapacity: true) }
+        let new = Sizes()
+        sizes[key] = new
+        return new
+    }
+
+    /// Nil: Dart failed. That is counted and not remembered.
+    private func ideal(_ text: ResolvedText) -> TextSize? { ideal(text, sizes(of: text)) }
+
+    private func ideal(_ text: ResolvedText, _ known: Sizes) -> TextSize? {
+        if let ideal = known.ideal { return ideal }
+        // Without a width only a line break makes a second line, so a limit has nothing to cut.
+        if text.lineLimit != nil, text.runs.isEmpty, !text.string.contains(where: \.isNewline) {
+            var unlimited = text
+            unlimited.lineLimit = nil
+            known.ideal = ideal(unlimited)
+        } else {
+            known.ideal = measure(text, width: -1)
+        }
+        return known.ideal
     }
 
     /// Layouts ask for one text with many widths. All that are at least as wide as the text without a limit have that text's size.
     private func size(_ text: ResolvedText, width: CGFloat?) -> TextSize {
-        guard let width, width.isFinite else { return measured(text, width: -1) ?? TextSize() }
-        // Whole points, as Flutter does it: a line of exactly its own width can break by a rounding error.
-        if let ideal = measured(text, width: -1), width >= ideal.width.rounded(.up) { return ideal }
-        return measured(text, width: max(0, width)) ?? TextSize()
+        guard let width, width.isFinite else { return ideal(text) ?? TextSize() }
+        let known = sizes(of: text)
+        // With negative tracking the start of a line can be wider than the whole line, so it can still break.
+        if text.tracking >= 0 {
+            guard let ideal = ideal(text, known) else { return TextSize() }
+            // SwiftUI too gives a text its line from its own width on. Dart paints it with half a point more, so it does not break there.
+            if width >= ideal.width - 0.01 { return ideal }
+        }
+        if let size = known.limited.first(where: { $0.width == width })?.size { return size }
+        guard let size = measure(text, width: max(0, width)) else { return TextSize() }
+        if known.limited.count >= 16 { known.limited.removeFirst() }
+        known.limited.append((width, size))
+        return size
     }
 
-    /// `width` < 0: unbounded. Nil: Dart failed. That is counted and not remembered.
-    private func measured(_ text: ResolvedText, width: CGFloat) -> TextSize? {
-        var key = TextKey(text: text, width: width)
-        // The colour does not change the layout. All other values are part of the key.
-        key.text.color = Color.Resolved(red: 0, green: 0, blue: 0)
-        // Without a width only a line break makes a second line, so a limit has nothing to cut.
-        if width < 0, text.runs.isEmpty, !text.string.contains(where: \.isNewline) { key.text.lineLimit = nil }
-        if let known = sizes[key] { return known }
+    private func measure(_ text: ResolvedText, width: CGFloat) -> TextSize? {
         var writer = ByteWriter()
-        writer.text(key.text)
-        guard let size = measurer.measure(writer.bytes, width: width) else { return nil }
-        if sizes.count >= 8192 { sizes.removeAll(keepingCapacity: true) }
-        sizes[key] = size
-        return size
+        writer.text(text)
+        return measurer.measure(writer.bytes, width: width)
     }
 
     private func toPixel(_ value: CGFloat) -> CGFloat {

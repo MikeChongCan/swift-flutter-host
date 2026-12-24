@@ -7,10 +7,13 @@ import _SwiftUICore
 @MainActor private final class FixedText: TextMeasuring {
     var count = 0
     var widths: [CGFloat] = []
+    var isBroken = false
+    var fixedWidth: CGFloat = 100
     func measure(_ text: [UInt8], width: CGFloat) -> TextSize? {
         count += 1
         widths.append(width)
-        return TextSize(width: 100, height: 20, firstBaseline: 15, lineHeight: 20)
+        if isBroken { return nil }
+        return TextSize(width: fixedWidth, height: 20, firstBaseline: 15, lineHeight: 20)
     }
 }
 
@@ -346,14 +349,16 @@ private struct Batch {
         session.setPhase(.inactive)
         #expect(saved.isEmpty, "a frame follows")
         session.setPhase(.background)
-        #expect(saved == ["background"])
+        #expect(saved == ["inactive", "background"], "without a frame between them the app still sees both")
         #expect(!session.requestFrame())
         #expect(Batch(session.takeBatch() ?? []).texts.values.contains("background"), "Dart gets the change now and paints it later")
-        session.setPhase(.active)
-        #expect(saved == ["background"], "the normal frame does it")
+        session.setPhase(.inactive)
+        #expect(saved.count == 2, "the normal frame does it")
         #expect(session.requestFrame())
-        #expect(frame(session, 130).texts.values.contains("active"))
-        #expect(saved == ["background", "active"])
+        #expect(frame(session, 130).texts.values.contains("inactive"))
+        session.setPhase(.active)
+        #expect(frame(session, 131).texts.values.contains("active"))
+        #expect(saved == ["inactive", "background", "inactive", "active"])
     }
 
     @Test func changesOfAHiddenStepAreNotLost() {
@@ -410,6 +415,31 @@ private struct Batch {
         _ = frame(session, 100)
         #expect(text.widths.filter { $0 < 0 }.count == 3, "each text once without a limit")
         #expect(text.widths.allSatisfy { $0 < 100 }, "FixedText is 100 wide: \(text.widths)")
+    }
+
+    @Test func aRowMeasuresEachTextOnce() {
+        text.fixedWidth = 80.2
+        let session = session(HStack { ForEach(0..<3) { Text("text \($0)").padding(2).layoutPriority(0) } })
+        _ = frame(session, 100)
+        #expect(text.widths == [-1, -1, -1], "not for an offer of nothing, not for its own width in pixels: \(text.widths)")
+    }
+
+    @Test func negativeTrackingIsMeasuredForEachWidth() throws {
+        let session = session(Text("WWW ii").tracking(-10)), id = try #require(frame(session, 100).texts.keys.first)
+        guard case .text(let narrow)? = session.backend.node(id)?.content else { Issue.record("no text"); return }
+        text.widths = []
+        _ = session.backend.measureText(narrow, proposal: .init(width: 150, height: nil))
+        #expect(text.widths == [150], "its start can be wider than all of it")
+    }
+
+    @Test func aFailedMeasureIsNotTriedTwice() throws {
+        let session = session(Text("text")), id = try #require(frame(session, 100).texts.keys.first)
+        guard case .text(var other)? = session.backend.node(id)?.content else { Issue.record("no text"); return }
+        other.string = "another"
+        text.isBroken = true
+        let count = text.count
+        #expect(session.backend.measureText(other, proposal: .init(width: 50, height: nil)) == .zero)
+        #expect(text.count == count + 1)
     }
 
     @Test func aDragGestureDoesNotTakeTheTapsOfItsButton() {

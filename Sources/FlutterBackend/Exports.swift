@@ -51,13 +51,15 @@ public func sf_attach(_ info: UnsafePointer<sf_attach_info>) -> UnsafePointer<sf
     }
     guard isReady else { return nil }
     return call(session: nil) {
+        // Work of the last session, before the app builds its new state.
+        Calls.drain(isAnswer: false)
         let dart = DartTextMeasurer(measure)
         measurer = dart
         nextSession += 1
         Session.current = Session(
             id: nextSession, measurer: dart, size: CGSize(width: info.width, height: info.height), pixelRatio: info.pixel_ratio,
             time: info.time, phase: Session.Phase(rawValue: info.phase) ?? .active) { Session.makeScene!(info.scene, $0) }
-        // Work from before goes first. Only then may the pump's thread wait again.
+        // What the app started just now. Only then may the pump's thread wait again.
         Calls.drain(isAnswer: false)
         sf_pump_attach(post, info.port, info.engine)
     }

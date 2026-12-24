@@ -56,7 +56,13 @@ final class TextLayoutComputer: LayoutComputer {
     /// probe), so one text was measured some twenty times per build.
     private var natural: [(width: CGFloat?, size: CGSize)] = []
 
+    private lazy var ideal = services.measureText(text, proposal: .unspecified)
+    private lazy var firstBaseline = services.firstBaseline(of: text)
+
     private func naturalSize(width: CGFloat?) -> CGSize {
+        guard let width, width.isFinite else { return ideal }
+        // From its own width on a text is as without a limit. Negative tracking can make the start of a line wider than all of it.
+        if text.tracking >= 0, text.runs.isEmpty, width >= ideal.width { return ideal }
         for entry in natural where entry.width == width { return entry.size }
         let size = services.measureText(text, proposal: ProposedViewSize(width: width, height: nil))
         if natural.count >= 8 { natural.removeFirst() }
@@ -91,7 +97,16 @@ final class TextLayoutComputer: LayoutComputer {
         return size
     }
 
+    override func leastWidth(height: CGFloat?) -> CGFloat { 0 }
+
+    /// SwiftUI: a text is never wider than its offer, also when a single letter does not fit (0 for 0). Less than a point is rounding.
     override func computeSize(_ proposal: ProposedViewSize) -> CGSize {
+        var size = sizeOfLines(proposal)
+        if let width = proposal.width, width.isFinite, size.width - width >= 1 { size.width = max(0, width) }
+        return size
+    }
+
+    private func sizeOfLines(_ proposal: ProposedViewSize) -> CGSize {
         let size = naturalSize(width: proposal.width)
         // SwiftUI: text shows only as many lines as fit the proposed height (at least one).
         guard let height = proposal.height, height.isFinite, size.height > height, (text.lineLimit ?? 2) > 1 else { return size }
@@ -110,10 +125,10 @@ final class TextLayoutComputer: LayoutComputer {
     override func explicitAlignment(_ key: AlignmentKey, in size: CGSize) -> CGFloat? {
         guard key.axis == .vertical else { return nil }
         if key == VerticalAlignment.firstTextBaseline.key {
-            return services.firstBaseline(of: text)
+            return firstBaseline
         }
         if key == VerticalAlignment.lastTextBaseline.key {
-            return size.height - (naturalSize(width: nil).height - services.firstBaseline(of: text))
+            return size.height - (ideal.height - firstBaseline)
         }
         return nil
     }
