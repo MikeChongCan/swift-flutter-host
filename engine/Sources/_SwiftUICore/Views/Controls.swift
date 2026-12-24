@@ -868,6 +868,14 @@ struct _TextInput: View {
             guard let field = viewAttribute?.peekValue else { return }
             AnyAttribute.withoutDependencies { field.text.wrappedValue = value }
         }
+        actions.editText = { [weak viewAttribute] value in
+            guard let field = viewAttribute?.peekValue else { return false }
+            return AnyAttribute.withoutDependencies {
+                let selection = field.selection?.wrappedValue, isStyledMoved = field.styledSelection?.watch()
+                field.text.wrappedValue = value
+                return field.selection?.wrappedValue != selection || isStyledMoved?() == true
+            }
+        }
         actions.currentText = { [weak viewAttribute] in
             guard let field = viewAttribute?.peekValue else { return nil }
             return AnyAttribute.withoutDependencies { TextFieldValue(text: field.text.wrappedValue, selection: field.currentSelection) }
@@ -1200,6 +1208,8 @@ struct _FormRowLayout: Layout {
 struct AnyStyledSelection {
     let utf16Range: (AttributedString) -> Range<Int>
     let set: (Range<Int>, AttributedString) -> Void
+    /// Remembers the binding's value. The result tells whether it has another one now.
+    let watch: () -> () -> Bool
 }
 
 public struct TextEditor: View {
@@ -1230,6 +1240,10 @@ public struct TextEditor: View {
             set: { range, text in
                 guard selection.wrappedValue.utf16Range(in: text) != range else { return }
                 selection.wrappedValue = AttributedTextSelection(utf16: range, in: text)
+            },
+            watch: {
+                let before = selection.wrappedValue
+                return { selection.wrappedValue != before }
             })
     }
     public var body: some View {

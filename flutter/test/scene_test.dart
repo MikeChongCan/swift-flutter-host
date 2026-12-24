@@ -77,6 +77,25 @@ void main() {
     expect(scene.buttonAt(const Offset(200, 10)), isNull);
   });
 
+  test('a turned and scaled button gets the tap where it is painted', () {
+    final writer = Writer(), scene = Scene();
+    scene.apply(twoButtons(writer));
+    // Button 1 is 50 x 40 at 10, 0. Turned by 90 degrees about its middle (35, 20) and twice as large, it covers -5...75 by -30...70.
+    void present(double opacity) {
+      writer.op(6, 1);
+      for (final value in [opacity, 2.0, 2.0, 0.5, 0.5, 0.0, 0.0, 90.0]) {
+        writer.f32(value);
+      }
+      scene.apply(writer.batch());
+    }
+
+    present(1);
+    expect(scene.buttonAt(const Offset(-3, 60))?.id, 1);
+    expect(scene.buttonAt(const Offset(-8, 20)), isNull);
+    present(0);
+    expect(scene.buttonAt(const Offset(-3, 60)), isNull);
+  });
+
   test('another major version, a wrong length and an unknown node are errors', () {
     expect(() => Scene().apply(twoButtons(Writer())..[4] = 2), throwsFormatException);
     expect(() => Scene().apply(twoButtons(Writer())..[16] += 1), throwsFormatException);

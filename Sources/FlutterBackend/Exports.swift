@@ -21,13 +21,20 @@ private func call(session: Int32?, _ body: @MainActor () -> Void) -> UnsafePoint
 
 @MainActor private var measurer: DartTextMeasurer?
 @MainActor private var nextSession: Int32 = 0
+/// Flutter's number of the engine that attached.
+@MainActor private var engine: Int64 = 0
 
-/// Ends the session. Nothing of it calls Dart afterwards.
-@MainActor private func detach() {
+/// Nothing of the session calls Dart afterwards.
+@MainActor private func disconnect() {
     sf_pump_detach()
     sf_native_timer_cancel()
     measurer?.close()
     measurer = nil
+}
+
+/// Ends the session, inside a call from Dart.
+@MainActor private func detach() {
+    disconnect()
     let session = Session.current
     Session.current = nil
     session?.tearDown()
@@ -51,9 +58,10 @@ public func sf_attach(_ info: UnsafePointer<sf_attach_info>) -> UnsafePointer<sf
         nextSession += 1
         Session.current = Session(
             id: nextSession, measurer: dart, size: CGSize(width: info.width, height: info.height), pixelRatio: info.pixel_ratio,
-            time: info.time, isVisible: info.visible != 0) { Session.makeScene!(info.scene, $0) }
+            time: info.time, phase: Session.Phase(rawValue: info.phase) ?? .active) { Session.makeScene!(info.scene, $0) }
         // Work from before goes first. Only then may the pump's thread wait again.
-        Calls.drain()
+        Calls.drain(isAnswer: false)
+        engine = info.engine
         sf_pump_attach(post, info.port)
     }
 }
@@ -63,13 +71,20 @@ public func sf_detach(_ session: Int32) {
     MainActor.assumeIsolated { if Session.current?.id == session { detach() } }
 }
 
+/// The engine has gone and took its isolate along, without a call from Dart. App code runs only inside one, so the graph stays as it is
+/// until the next engine attaches, as after a hot restart. The app has saved when it went to the background.
+@_cdecl("sf_engine_ended")
+public func sf_engine_ended(_ ended: Int64) {
+    MainActor.assumeIsolated { if engine == ended { disconnect() } }
+}
+
 @_cdecl("sf_frame")
 public func sf_frame(_ session: Int32, _ time: Double, _ width: Double, _ height: Double, _ pixelRatio: Double) -> UnsafePointer<sf_record> {
     callFromDart(session: session) { Session.current?.frame(time: time, size: CGSize(width: width, height: height), pixelRatio: pixelRatio) }
 }
 
 @_cdecl("sf_drain")
-public func sf_drain(_ session: Int32) -> UnsafePointer<sf_record> { callFromDart(session: session) { Calls.drain() } }
+public func sf_drain(_ session: Int32) -> UnsafePointer<sf_record> { callFromDart(session: session) { Calls.drain(isAnswer: true) } }
 
 @_cdecl("sf_timers")
 public func sf_timers(_ session: Int32) -> UnsafePointer<sf_record> { callFromDart(session: session) {} }

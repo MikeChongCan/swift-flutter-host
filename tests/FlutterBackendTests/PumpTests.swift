@@ -100,6 +100,6 @@ nonisolated(unsafe) private var isolateIsAlive = true
         #expect(reaches { $0.failed == 1 })
         pause(50)
         #expect(stats.failed == 1)
-        #expect(stats.max_outstanding == 1)
+        #expect(stats.extra == 0)
     }
 }

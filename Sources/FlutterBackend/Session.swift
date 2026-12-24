@@ -5,7 +5,10 @@ import _SwiftUICore
 /// One Flutter isolate showing one view graph. Every function runs inside a call from Dart (see `Calls`).
 @MainActor
 public final class Session {
-    public enum Phase: Int32 { case active = 0, inactive, background }
+    public enum Phase: Int32 {
+        case active = 0, inactive, background
+        var value: ScenePhase { self == .active ? .active : self == .inactive ? .inactive : .background }
+    }
 
     /// Makes the graph of the app's scene. The app sets it before Dart attaches; the number is Dart's choice of a scene.
     public static var makeScene: (@MainActor (_ scene: Int32, _ backend: any RenderBackend) -> ViewGraph)?
@@ -27,22 +30,23 @@ public final class Session {
     private var lastSequence: Int64 = 0
     var stats = sf_session_stats()
 
-    init(id: Int32, measurer: TextMeasuring, size: CGSize, pixelRatio: CGFloat, time: Double, isVisible: Bool, makeGraph: (any RenderBackend) -> ViewGraph) {
+    init(id: Int32, measurer: TextMeasuring, size: CGSize, pixelRatio: CGFloat, time: Double, phase: Phase, makeGraph: (any RenderBackend) -> ViewGraph) {
         self.id = id
         self.size = size
-        self.isVisible = isVisible
+        isVisible = phase != .background
         clock = time
         backend = FlutterBackend(measurer: measurer)
         backend.textEnvironment.pixelRatio = pixelRatio
         graph = makeGraph(backend)
         graph.setProposedSize(ProposedViewSize(size))
         graph.setEnvironment {
-            $0.scenePhase = isVisible ? .active : .background
+            $0.scenePhase = phase.value
             $0.displayScale = pixelRatio
         }
-        graph.clock = { [unowned self] in clock }
-        backend.unsupported = { [unowned self] name, node in
-            stats.unsupported += 1
+        // Weak: the app may keep something of the graph after the session has ended.
+        graph.clock = { [weak self] in self?.clock ?? sf_monotonic_time() }
+        backend.unsupported = { [weak self] name, node in
+            self?.stats.unsupported += 1
             HostLog.write("unsupported \(name) at \(node?.path.map { "\($0)" } ?? "?")")
         }
     }
@@ -72,6 +76,10 @@ public final class Session {
         frameNumber &+= 1
         if graph.needsUpdate { graph.update() }
         if graph.hasActiveAnimations { graph.renderAnimationFrame() }
+        if let removed = field?.id, backend.node(removed) == nil {
+            field = nil
+            backend.focusedField = nil
+        }
         guard let changes = backend.takeBatch(session: id, frame: frameNumber) else { return }
         batch = (batch ?? []) + changes
     }
@@ -92,7 +100,7 @@ public final class Session {
 
     /// Leaving the visible state updates once more, because no frame follows: apps save in `onChange(of: scenePhase)`.
     func setPhase(_ phase: Phase) {
-        graph.setEnvironment { $0.scenePhase = phase == .active ? .active : phase == .inactive ? .inactive : .background }
+        graph.setEnvironment { $0.scenePhase = phase.value }
         let wasVisible = isVisible
         isVisible = phase != .background
         if wasVisible && !isVisible { step(at: sf_monotonic_time()) }
@@ -128,9 +136,9 @@ public final class Session {
                 field = nil
                 backend.focusedField = nil
             }
-            // A change that was kept from Flutter during a composition, and batches had left it out.
-            if let value = actions.currentText?() { answer = (id, .write(value)) }
             actions.focusChanged?(false)
+            // A change that was kept from Flutter during a composition, and what the app does when the focus leaves. Batches had left it out.
+            if let value = actions.currentText?() { answer = (id, .write(value)) }
         }
     }
 

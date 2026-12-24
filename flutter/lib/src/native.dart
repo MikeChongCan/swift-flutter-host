@@ -2,10 +2,11 @@ import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io';
 import 'dart:typed_data';
+import 'dart:ui' show PlatformDispatcher;
 
-// The C interface of the Swift library: Sources/CHost/include/host.h, version 1.
+// The C interface of the Swift library: Sources/CHost/include/host.h, version 2.
 
-const abiVersion = 1;
+const abiVersion = 2;
 
 typedef MeasureNative = Int32 Function(Pointer<Uint8>, Int32, Float, Pointer<Float>);
 /// A call that has only the number of the session, also those that an app exports itself (`callFromDart` in Swift).
@@ -31,7 +32,9 @@ final class AttachInfo extends Struct {
   @Double()
   external double time;
   @Int32()
-  external int visible;
+  external int phase;
+  @Int64()
+  external int engine;
 }
 
 final class NativeRecord extends Struct {
@@ -62,17 +65,17 @@ final class PumpStats extends Struct {
   external int state;
   @Int32()
   external int outstanding;
-  @Int32()
-  external int maxOutstanding;
   @Int64()
   external int posted;
   @Int64()
   external int answered;
   @Int64()
   external int failed;
+  @Int64()
+  external int extra;
 
   @override
-  String toString() => 'state=$state max=$maxOutstanding posted=$posted answered=$answered failed=$failed';
+  String toString() => 'state=$state extra=$extra posted=$posted answered=$answered failed=$failed';
 }
 
 final class SessionStats extends Struct {
@@ -134,9 +137,10 @@ class NativeLibrary {
       .lookupFunction<Void Function(Pointer<SessionStats>), void Function(Pointer<SessionStats>)>('sf_read_session_stats');
   late final _log = library.lookupFunction<Void Function(Pointer<Uint8>), void Function(Pointer<Uint8>)>('sf_log');
   late final _sendText = library.lookupFunction<
-    Int32 Function(Pointer<Uint8>, Int32, Pointer<Pointer<Uint8>>),
-    int Function(Pointer<Uint8>, int, Pointer<Pointer<Uint8>>)
+    Int32 Function(Int64, Pointer<Uint8>, Int32, Bool, Pointer<Pointer<Uint8>>),
+    int Function(int, Pointer<Uint8>, int, bool, Pointer<Pointer<Uint8>>)
   >('sf_text_channel_send');
+  late final flushTextInput = library.lookupFunction<Void Function(), void Function()>('sf_text_channel_flush');
 
   void log(String line) {
     final bytes = utf8.encode(line), text = allocate<Uint8>(bytes.length + 1);
@@ -147,12 +151,12 @@ class NativeLibrary {
     free(text);
   }
 
-  /// The reply, or null if the message must go Flutter's way.
-  ByteData? sendTextInput(ByteData message) {
+  /// The reply, or null if the message must go Flutter's way. `isInEdit`: the input method's edit that Dart handles now must end first.
+  ByteData? sendTextInput(ByteData message, {required bool isInEdit}) {
     final text = allocate<Uint8>(message.lengthInBytes), reply = allocate<Pointer<Uint8>>(sizeOf<Pointer<Uint8>>());
     try {
       text.asTypedList(message.lengthInBytes).setAll(0, Uint8List.sublistView(message));
-      final length = _sendText(text, message.lengthInBytes, reply);
+      final length = _sendText(PlatformDispatcher.instance.engineId ?? 0, text, message.lengthInBytes, isInEdit, reply);
       if (length < 0) return null;
       return ByteData.sublistView(Uint8List.fromList(length == 0 ? const [] : reply.value.asTypedList(length)));
     } finally {

@@ -61,7 +61,7 @@ private struct Batch {
 @Suite(.serialized) @MainActor struct SessionTests {
     private let text = FixedText()
     private func session<V: View>(_ view: V, time: Double = 100) -> Session {
-        Session(id: 7, measurer: text, size: CGSize(width: 300, height: 600), pixelRatio: 2, time: time, isVisible: true) {
+        Session(id: 7, measurer: text, size: CGSize(width: 300, height: 600), pixelRatio: 2, time: time, phase: .active) {
             ViewGraph(rootView: view, backend: $0)
         }
     }
@@ -229,6 +229,73 @@ private struct Batch {
         #expect(edit(session, field, 3, "x") == nil)
     }
 
+    private struct Replacing: View {
+        @State private var text = "a\u{E9}b"
+        @State private var selection: TextSelection?
+        var body: some View {
+            TextEditor(text: Binding(get: { text }, set: { text = $0.replacingOccurrences(of: "!", with: "") }), selection: $selection)
+        }
+    }
+
+    /// The old selection has other offsets in the new text, because its indices count bytes. The setter did not touch it.
+    @Test func anotherTextDoesNotLookLikeAMovedSelection() throws {
+        let session = session(Replacing()), field = try #require(frame(session, 100).fields.first)
+        session.handle(.focusGained, node: field, a: 0)
+        _ = session.takeAnswer()
+        session.edit(.init(text: "a\u{E9}b", selection: 1..<2), node: field, sequence: 1)
+        #expect(session.takeAnswer() == nil)
+        session.edit(.init(text: "axyb", selection: 1..<1), node: field, sequence: 2)
+        #expect(session.takeAnswer() == nil)
+        #expect(session.field?.observed == TextFieldValue(text: "axyb", selection: 1..<1))
+    }
+
+    private struct Unselecting: View {
+        @State private var text = "one"
+        @State private var selection: TextSelection?
+        var body: some View { TextEditor(text: Binding(get: { text }, set: { text = $0; selection = nil }), selection: $selection) }
+    }
+
+    @Test func aSetterThatTakesTheSelectionAwayIsRespected() throws {
+        let session = session(Unselecting()), field = try #require(frame(session, 100).fields.first)
+        session.handle(.focusGained, node: field, a: 0)
+        _ = session.takeAnswer()
+        session.edit(.init(text: "one", selection: 1..<2), node: field, sequence: 1)
+        session.edit(.init(text: "oxe", selection: 2..<2), node: field, sequence: 2)
+        #expect(session.field?.observed == TextFieldValue(text: "oxe"))
+    }
+
+    private struct Vanishing: View {
+        @State private var isShown = true
+        var body: some View {
+            VStack {
+                if isShown { TextField("field", text: .constant("x")) }
+                Text("hide").onTapGesture { isShown = false }
+            }
+        }
+    }
+
+    /// Also: a view with a tap gesture is something to tap, not a silent container.
+    @Test func aFieldThatIsRemovedIsNotFocusedAnyMore() throws {
+        let session = session(Vanishing()), first = frame(session, 100)
+        let field = try #require(first.fields.first), hide = try #require(first.buttons.first)
+        session.handle(.focusGained, node: field, a: 0)
+        #expect(session.field != nil)
+        session.handle(.primary, node: hide, a: 0)
+        _ = frame(session, 100.1)
+        #expect(session.field == nil && session.backend.focusedField == nil)
+    }
+
+    @Test func aSceneThatStartsInactiveIsInactive() {
+        struct Phase: View {
+            @Environment(\.scenePhase) private var phase
+            var body: some View { Text("\(phase)") }
+        }
+        let session = Session(id: 7, measurer: text, size: CGSize(width: 300, height: 600), pixelRatio: 2, time: 0, phase: .inactive) {
+            ViewGraph(rootView: Phase(), backend: $0)
+        }
+        #expect(frame(session, 1).texts.values.contains("inactive"))
+    }
+
     @Test func aCallForAnotherSessionDoesNothing() throws {
         let session = session(Form()), first = frame(session, 100), send = try #require(first.buttons.first)
         Session.current = session
@@ -245,7 +312,7 @@ private struct Batch {
     }
 
     @Test func theFirstFrameKnowsTheDisplayScale() {
-        let session = Session(id: 7, measurer: text, size: CGSize(width: 300, height: 600), pixelRatio: 3, time: 0, isVisible: true) {
+        let session = Session(id: 7, measurer: text, size: CGSize(width: 300, height: 600), pixelRatio: 3, time: 0, phase: .active) {
             ViewGraph(rootView: Scale(), backend: $0)
         }
         session.frame(time: 0, size: CGSize(width: 300, height: 600), pixelRatio: 3)

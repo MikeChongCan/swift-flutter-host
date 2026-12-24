@@ -8,27 +8,31 @@
 // The plugin's class dev.swift_host.TextChannel registers itself from the main thread. Everything here runs there.
 static JavaVM *vm;
 static jclass channel_class;
-static jmethodID send_method;
+static jmethodID send_method, flush_method;
 static uint8_t *reply_bytes;
 static jsize reply_capacity;
 
 JNIEXPORT void JNICALL Java_dev_swift_1host_TextChannel_register(JNIEnv *env, jclass class) {
-    (*env)->GetJavaVM(env, &vm);
-    if (channel_class) (*env)->DeleteGlobalRef(env, channel_class);
-    channel_class = (*env)->NewGlobalRef(env, class);
-    send_method = (*env)->GetStaticMethodID(env, class, "send", "(Ljava/nio/ByteBuffer;)[B");
+    jmethodID method = (*env)->GetStaticMethodID(env, class, "send", "(JLjava/nio/ByteBuffer;Z)[B");
+    jmethodID flush = method ? (*env)->GetStaticMethodID(env, class, "flush", "()V") : NULL;
+    // Java has the exception: the plugin's class and this library do not fit.
+    if (!flush) return;
+    if (!channel_class) channel_class = (*env)->NewGlobalRef(env, class);
+    send_method = method;
+    flush_method = flush;
+    if (channel_class) (*env)->GetJavaVM(env, &vm);
 }
 
-void sf_detach(int32_t session);
+void sf_engine_ended(int64_t engine);
 
-JNIEXPORT void JNICALL Java_dev_swift_1host_TextChannel_detach(JNIEnv *env, jclass class, jint session) { sf_detach(session); }
+JNIEXPORT void JNICALL Java_dev_swift_1host_TextChannel_engineEnded(JNIEnv *env, jclass class, jlong engine) { sf_engine_ended(engine); }
 
-int32_t sf_text_channel_send(const uint8_t *message, int32_t length, const uint8_t **reply) {
+int32_t sf_text_channel_send(int64_t engine, const uint8_t *message, int32_t length, bool is_in_edit, const uint8_t **reply) {
     JNIEnv *env = NULL;
     if (!vm || (*vm)->GetEnv(vm, (void **)&env, JNI_VERSION_1_6) != JNI_OK) return -1;
     jobject buffer = (*env)->NewDirectByteBuffer(env, (void *)message, length);
-    jbyteArray result = (*env)->CallStaticObjectMethod(env, channel_class, send_method, buffer);
-    (*env)->DeleteLocalRef(env, buffer);
+    jbyteArray result = buffer ? (*env)->CallStaticObjectMethod(env, channel_class, send_method, (jlong)engine, buffer, (jboolean)is_in_edit) : NULL;
+    if (buffer) (*env)->DeleteLocalRef(env, buffer);
     if ((*env)->ExceptionCheck(env)) {
         (*env)->ExceptionDescribe(env);
         (*env)->ExceptionClear(env);
@@ -37,15 +41,27 @@ int32_t sf_text_channel_send(const uint8_t *message, int32_t length, const uint8
     if (!result) return -1;
     jsize count = (*env)->GetArrayLength(env, result);
     if (count > reply_capacity) {
-        free(reply_bytes);
-        reply_bytes = malloc(count);
+        uint8_t *bytes = realloc(reply_bytes, count);
+        if (!bytes) abort();
+        reply_bytes = bytes;
         reply_capacity = count;
     }
-    (*env)->GetByteArrayRegion(env, result, 0, count, (jbyte *)reply_bytes);
+    if (count > 0) (*env)->GetByteArrayRegion(env, result, 0, count, (jbyte *)reply_bytes);
     (*env)->DeleteLocalRef(env, result);
     *reply = reply_bytes;
     return count;
 }
+
+void sf_text_channel_flush(void) {
+    JNIEnv *env = NULL;
+    if (!vm || (*vm)->GetEnv(vm, (void **)&env, JNI_VERSION_1_6) != JNI_OK) return;
+    (*env)->CallStaticVoidMethod(env, channel_class, flush_method);
+    if ((*env)->ExceptionCheck(env)) {
+        (*env)->ExceptionDescribe(env);
+        (*env)->ExceptionClear(env);
+    }
+}
 #else
-int32_t sf_text_channel_send(const uint8_t *message, int32_t length, const uint8_t **reply) { return -1; }
+int32_t sf_text_channel_send(int64_t engine, const uint8_t *message, int32_t length, bool is_in_edit, const uint8_t **reply) { return -1; }
+void sf_text_channel_flush(void) {}
 #endif

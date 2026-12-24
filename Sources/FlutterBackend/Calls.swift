@@ -96,8 +96,10 @@ enum Calls {
         #endif
     }
 
-    static func drain() {
+    /// `isAnswer`: a wake brought Dart here. Then one must be outstanding, else two were under way.
+    static func drain(isAnswer: Bool) {
         let answers = sf_pump_begin_drain()
+        if isAnswer && !answers { sf_pump_count_extra_wake() }
         runMainQueue(nil)
         sf_pump_end_drain(answers)
     }

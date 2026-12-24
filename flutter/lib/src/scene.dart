@@ -1,5 +1,8 @@
 import 'dart:typed_data';
+import 'dart:math' as math;
 import 'dart:ui' as ui;
+
+import 'package:flutter/foundation.dart' show kDebugMode;
 
 import 'text.dart';
 
@@ -50,6 +53,8 @@ class SceneNode {
   List<SceneNode> children = const [];
   ui.Rect frame = ui.Rect.zero;
   double opacity = 1, scaleX = 1, scaleY = 1, anchorX = 0.5, anchorY = 0.5, offsetX = 0, offsetY = 0, degrees = 0;
+
+  bool get isTransformed => scaleX != 1 || scaleY != 1 || degrees != 0;
 
   WireText? text;
   ui.Color? color;
@@ -174,7 +179,15 @@ class Scene {
   SceneNode? buttonAt(ui.Offset position) => _buttonAt(root, position);
 
   SceneNode? _buttonAt(SceneNode node, ui.Offset position) {
-    final local = position - node.frame.topLeft - ui.Offset(node.offsetX, node.offsetY);
+    if (node.opacity <= 0) return null;
+    var local = position - node.frame.topLeft - ui.Offset(node.offsetX, node.offsetY);
+    if (node.isTransformed) {
+      if (node.scaleX == 0 || node.scaleY == 0) return null;
+      // The way back of what _paint does.
+      final anchor = ui.Offset(node.frame.width * node.anchorX, node.frame.height * node.anchorY), from = local - anchor;
+      final angle = -node.degrees * math.pi / 180, sine = math.sin(angle), cosine = math.cos(angle);
+      local = anchor + ui.Offset((from.dx * cosine - from.dy * sine) / node.scaleX, (from.dx * sine + from.dy * cosine) / node.scaleY);
+    }
     for (final child in node.children.reversed) {
       final hit = _buttonAt(child, local);
       if (hit != null) return hit;
@@ -184,17 +197,34 @@ class Scene {
 
   void paint(ui.Canvas canvas) => _paint(canvas, root);
 
+  static void _paintUnsupported(ui.Canvas canvas, SceneNode node) {
+    const red = ui.Color(0xFFCC0000);
+    canvas.drawRect(
+      (ui.Offset.zero & node.frame.size).deflate(1),
+      ui.Paint()
+        ..color = red
+        ..style = ui.PaintingStyle.stroke
+        ..strokeWidth = 2,
+    );
+    final builder = ui.ParagraphBuilder(ui.ParagraphStyle(fontSize: 10))
+      ..pushStyle(ui.TextStyle(color: red))
+      ..addText(node.unsupported);
+    final name = builder.build()..layout(const ui.ParagraphConstraints(width: 200));
+    canvas.drawParagraph(name, const ui.Offset(3, 2));
+    name.dispose();
+  }
+
   void _paint(ui.Canvas canvas, SceneNode node) {
     if (node.opacity <= 0) return;
     final size = node.frame.size;
     canvas
       ..save()
       ..translate(node.frame.left + node.offsetX, node.frame.top + node.offsetY);
-    if (node.scaleX != 1 || node.scaleY != 1 || node.degrees != 0) {
+    if (node.isTransformed) {
       final x = size.width * node.anchorX, y = size.height * node.anchorY;
       canvas
         ..translate(x, y)
-        ..rotate(node.degrees * 3.141592653589793 / 180)
+        ..rotate(node.degrees * math.pi / 180)
         ..scale(node.scaleX, node.scaleY)
         ..translate(-x, -y);
     }
@@ -205,13 +235,8 @@ class Scene {
       case NodeKind.color:
         canvas.drawRect(ui.Offset.zero & size, ui.Paint()..color = node.color!);
       case NodeKind.unsupported:
-        canvas.drawRect(
-          (ui.Offset.zero & size).deflate(1),
-          ui.Paint()
-            ..color = const ui.Color(0xFFCC0000)
-            ..style = ui.PaintingStyle.stroke
-            ..strokeWidth = 2,
-        );
+        // Swift has logged it. A release build shows nothing.
+        if (kDebugMode) _paintUnsupported(canvas, node);
       case NodeKind.container || NodeKind.textField || NodeKind.button:
         break;
     }

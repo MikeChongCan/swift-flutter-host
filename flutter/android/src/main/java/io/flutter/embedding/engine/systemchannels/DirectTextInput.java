@@ -1,5 +1,6 @@
 package io.flutter.embedding.engine.systemchannels;
 
+import io.flutter.Log;
 import io.flutter.plugin.common.JSONMethodCodec;
 import io.flutter.plugin.common.MethodChannel;
 import java.nio.ByteBuffer;
@@ -11,12 +12,16 @@ import java.nio.ByteBuffer;
 public final class DirectTextInput {
   private DirectTextInput() {}
 
-  /** Returns the reply, empty for none. */
+  /** The reply to a message that is handled later. */
+  public static byte[] success() {
+    return bytes(JSONMethodCodec.INSTANCE.encodeSuccessEnvelope(null));
+  }
+
+  /** Returns the reply, empty if the plugin does not know the message. Without a view nobody handles it: that is an empty success. */
   public static byte[] send(TextInputChannel channel, ByteBuffer message) {
-    byte[][] reply = {new byte[0]};
     JSONMethodCodec codec = JSONMethodCodec.INSTANCE;
-    channel.parsingMethodHandler.onMethodCall(
-        codec.decodeMethodCall(message),
+    byte[][] reply = {success()};
+    MethodChannel.Result result =
         new MethodChannel.Result() {
           @Override
           public void success(Object result) {
@@ -25,12 +30,22 @@ public final class DirectTextInput {
 
           @Override
           public void error(String code, String text, Object details) {
+            Log.e("swift_host", "text input: " + text);
             reply[0] = bytes(codec.encodeErrorEnvelope(code, text, details));
           }
 
           @Override
-          public void notImplemented() {}
-        });
+          public void notImplemented() {
+            reply[0] = new byte[0];
+          }
+        };
+    try {
+      channel.parsingMethodHandler.onMethodCall(codec.decodeMethodCall(message), result);
+    } catch (RuntimeException error) {
+      // As Flutter's own channel does.
+      Log.e("swift_host", "text input", error);
+      result.error("error", error.getMessage(), null);
+    }
     return reply[0];
   }
 

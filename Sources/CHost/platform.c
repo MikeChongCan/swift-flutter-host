@@ -72,9 +72,9 @@ static double due;
 static void (*callback)(void);
 
 static void CALLBACK timer_fired(HWND window, UINT message, UINT_PTR id, DWORD time) {
-    KillTimer(NULL, id);
-    // A message of a timer that was cancelled after it was due
+    // A message of a timer that was cancelled after it was due. Windows may have given its number to somebody else's timer.
     if (id != timer) return;
+    KillTimer(NULL, id);
     timer = 0;
     if (callback) callback();
 }

@@ -52,10 +52,8 @@ struct FocusedField {
             return write
         }
         guard let actions = node?.actions else { return nil }
-        if !Self.isSame(edit.text, observed.text) { actions.setText?(edit.text) }
         // The binding's setter may have moved the selection itself. That one counts.
-        let written = read(), count = written?.text.utf16.count ?? 0
-        let isMoved = written?.selection.map { $0 != observed.selection?.clamped(to: 0..<count) } ?? false
+        let isMoved = !Self.isSame(edit.text, observed.text) && actions.editText?(edit.text) == true
         if !isMoved, let selection = edit.selection { actions.setSelection?(selection) }
         guard let value = read() else { return nil }
         observed = value

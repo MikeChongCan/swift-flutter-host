@@ -12,6 +12,8 @@ class SwiftView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
+    // Another host counts its nodes from 1 again: nothing of the old one may be used for them.
+    key: ObjectKey(host),
     listenable: host,
     builder: (context, _) => Stack(
       children: [
@@ -64,7 +66,12 @@ class SwiftTextField extends StatefulWidget {
 }
 
 class SwiftTextFieldState extends State<SwiftTextField> {
-  late final controller = TextEditingController(text: widget.content.text);
+  late final controller = TextEditingController.fromValue(TextEditingValue(
+    text: widget.content.text,
+    selection: widget.content.selectionStart < 0
+        ? const TextSelection.collapsed(offset: -1)
+        : TextSelection(baseOffset: widget.content.selectionStart, extentOffset: widget.content.selectionEnd),
+  ));
   late final focus = FocusNode();
   late TextEditingValue _known = controller.value;
   bool _isWriting = false;
@@ -89,7 +96,7 @@ class SwiftTextFieldState extends State<SwiftTextField> {
     if (identical(old.content, widget.content)) return;
     final content = widget.content;
     if (content.carriesText) _write(content.text, content.selectionStart, content.selectionEnd, fromApp: true);
-    if (content.wantsFocus && !old.content.wantsFocus) focus.requestFocus();
+    if (content.wantsFocus != old.content.wantsFocus) content.wantsFocus ? focus.requestFocus() : focus.unfocus();
   }
 
   @override
@@ -107,25 +114,39 @@ class SwiftTextFieldState extends State<SwiftTextField> {
     final value = controller.value;
     if (_isWriting || value == _known) return;
     _known = value;
-    widget.host.sendEdit(_id, value);
+    // Flutter clears the composition of a field that has lost the focus. Swift has the text already.
+    if (focus.hasFocus) widget.host.sendEdit(_id, value);
   }
 
   void _write(String text, int start, int end, {required bool fromApp}) {
     final current = controller.value;
     final hasSelection = start >= 0 && end <= text.length;
-    // An equal value never touches the input method.
-    if (current.text == text && (!hasSelection || (current.selection.start == start && current.selection.end == end))) return;
     final composes = current.isComposingRangeValid && !current.composing.isCollapsed;
+    // An equal value never touches the input method, except that a value of the app ends a composition.
+    final isEqual = current.text == text && (!hasSelection || (current.selection.start == start && current.selection.end == end));
+    if (isEqual && !composes) return;
     if (composes) {
       assert(fromApp, 'Swift keeps a transformed value to itself while the user composes');
       endedCompositions++;
     }
     final selection = hasSelection
         ? TextSelection(baseOffset: start, extentOffset: end)
-        : TextSelection.collapsed(offset: current.selection.isValid ? current.selection.end.clamp(0, text.length) : text.length);
+        : TextSelection.collapsed(offset: _caret(current, text, fromApp: fromApp));
     _isWriting = true;
-    controller.value = _known = TextEditingValue(text: text, selection: selection);
-    _isWriting = false;
+    try {
+      controller.value = _known = TextEditingValue(text: text, selection: selection);
+    } finally {
+      _isWriting = false;
+    }
+  }
+
+  /// Where the caret goes in a text that comes without a selection: to the end of what the app writes; in an edit that the binding has
+  /// changed it stays behind the same text, or as far from the end as it was ("1234" becomes "123-4").
+  static int _caret(TextEditingValue current, String text, {required bool fromApp}) {
+    final caret = current.selection.end;
+    if (caret < 0 || (fromApp && current.text != text)) return text.length;
+    if (text.startsWith(current.text.substring(0, caret))) return caret;
+    return (text.length - (current.text.length - caret)).clamp(0, text.length);
   }
 
   @override
@@ -137,7 +158,7 @@ class SwiftTextFieldState extends State<SwiftTextField> {
       readOnly: !content.isEnabled,
       obscureText: content.isSecure,
       maxLines: content.isMultiline ? null : 1,
-      style: TextStyle(color: content.color, fontSize: font.size, fontWeight: font.fontWeight, fontStyle: font.fontStyle, fontFamily: font.family),
+      style: TextStyle(color: content.color, fontSize: font.size, fontWeight: font.fontWeight, fontStyle: font.fontStyle, fontFamily: font.family, fontFeatures: font.features),
       cursorColor: const Color(0xFF007AFF),
       backgroundCursorColor: const Color(0xFF8E8E93),
       onSubmitted: (_) => widget.host.send(HostEvent.submit, _id),
@@ -149,7 +170,7 @@ class SwiftTextFieldState extends State<SwiftTextField> {
     );
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
-      onTap: focus.requestFocus,
+      onTap: content.isEnabled ? focus.requestFocus : null,
       child: Stack(
         children: [
           ListenableBuilder(

@@ -4,7 +4,6 @@ import 'dart:convert';
 import 'dart:ffi';
 import 'dart:isolate';
 
-import 'package:flutter/foundation.dart' show BindingBase;
 import 'package:flutter/services.dart' hide Size;
 import 'package:flutter/widgets.dart' hide Size;
 
@@ -25,6 +24,7 @@ class SwiftHostException implements Exception {
 /// Flutter's binding, with two changes: Swift's step runs in the frame before widgets are built, and messages for the input method go
 /// there by a direct call.
 class SwiftHostBinding extends WidgetsFlutterBinding {
+  SwiftHostBinding._();
   static SwiftHost? host;
   static NativeLibrary? library;
   static bool _isCreated = false;
@@ -39,7 +39,7 @@ class SwiftHostBinding extends WidgetsFlutterBinding {
       // There is none yet.
     }
     if (other != null) throw SwiftHostException('call SwiftHostBinding.ensureInitialized() before runApp');
-    SwiftHostBinding();
+    SwiftHostBinding._();
     _isCreated = true;
   }
 
@@ -58,18 +58,41 @@ class SwiftHostBinding extends WidgetsFlutterBinding {
 class _DirectTextMessenger extends BinaryMessenger {
   _DirectTextMessenger(this._flutter);
   final BinaryMessenger _flutter;
+  bool _isInEdit = false;
 
   @override
   Future<ByteData?>? send(String channel, ByteData? message) {
     if (channel == SystemChannels.textInput.name && message != null) {
-      final reply = SwiftHostBinding.library?.sendTextInput(message);
+      final reply = SwiftHostBinding.library?.sendTextInput(message, isInEdit: _isInEdit);
       if (reply != null) return Future.value(reply.lengthInBytes == 0 ? null : reply);
     }
     return _flutter.send(channel, message);
   }
 
   @override
-  void setMessageHandler(String channel, MessageHandler? handler) => _flutter.setMessageHandler(channel, handler);
+  void setMessageHandler(String channel, MessageHandler? handler) {
+    if (handler == null) {
+      _flutter.setMessageHandler(channel, null);
+    } else if (channel == SystemChannels.textInput.name) {
+      _flutter.setMessageHandler(channel, (message) {
+        final before = _isInEdit;
+        _isInEdit = true;
+        try {
+          return handler(message);
+        } finally {
+          _isInEdit = before;
+        }
+      });
+    } else if (channel == SystemChannels.keyEvent.name) {
+      // Two keys of a real keyboard can come in one turn of the main looper.
+      _flutter.setMessageHandler(channel, (message) {
+        SwiftHostBinding.library?.flushTextInput();
+        return handler(message);
+      });
+    } else {
+      _flutter.setMessageHandler(channel, handler);
+    }
+  }
 
   @override
   // ignore: deprecated_member_use
@@ -83,18 +106,15 @@ typedef FieldWrite = void Function(String text, int selectionStart, int selectio
 
 /// Connects this isolate to the Swift library's view graph. One per isolate.
 class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
-  SwiftHost._(this.native, this.onChange);
+  SwiftHost._(this.native);
 
   final NativeLibrary native;
-
-  /// Called after each record, for tests.
-  final void Function(NativeRecord record)? onChange;
   final scene = Scene();
   final fieldWriters = <int, FieldWrite>{};
   int session = 0;
 
-  /// The time spent in calls to Swift and in applying their results.
-  final callTime = Stopwatch();
+  /// The time spent in calls to Swift and in applying their results, and the second part alone.
+  final callTime = Stopwatch(), applyTime = Stopwatch();
 
   late final RawReceivePort _port;
   late final NativeCallable<MeasureNative> _measure;
@@ -105,7 +125,7 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
   final _waiting = Queue<void Function()>();
 
   /// Checks the threads and shows a scene of the library. Throws if Swift cannot run here.
-  static SwiftHost attach(NativeLibrary native, {int scene = 0, void Function(NativeRecord record)? onChange}) {
+  static SwiftHost attach(NativeLibrary native, {int scene = 0}) {
     SwiftHostBinding.ensureInitialized();
     final threads = native.checkThreads();
     if (threads != 3) {
@@ -114,7 +134,9 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
         'merged threads and do not turn them off.',
       );
     }
-    final host = SwiftHost._(native, onChange);
+    // One view graph per isolate: a new one ends the one before.
+    SwiftHostBinding.host?.close();
+    final host = SwiftHost._(native);
     SwiftHostBinding.library = native;
     host._attach(scene);
     return host;
@@ -136,15 +158,20 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
       ..height = view.physicalSize.height / view.devicePixelRatio
       ..pixelRatio = view.devicePixelRatio
       ..time = native.monotonicTime()
-      ..visible = _phase == 2 ? 0 : 1;
+      ..phase = _phase
+      ..engine = binding.platformDispatcher.engineId ?? 0;
     try {
       _call(() => native.attach(info));
+    } catch (_) {
+      _isClosed = true;
+      _port.close();
+      _measure.close();
+      rethrow;
     } finally {
       free(info);
     }
     SwiftHostBinding.host = this;
     binding.addObserver(this);
-    unawaited(const MethodChannel('swift_host').invokeMethod<void>('attached', session).catchError((Object _) {}, test: (e) => e is MissingPluginException));
     binding.scheduleFrame();
   }
 
@@ -187,11 +214,13 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
     if (record == nullptr) throw SwiftHostException('The Swift library refused to attach: no scene, or another version of the interface');
     _isApplying = true;
     callTime.start();
+    applyTime.start();
     try {
       _apply(record.ref);
     } finally {
       _isApplying = false;
       callTime.stop();
+      applyTime.stop();
     }
     while (_waiting.isNotEmpty && !_isCalling && !_isApplying) {
       _waiting.removeFirst()();
@@ -206,21 +235,17 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
       close();
       return;
     }
-    if (record.batchLength > 0) {
-      scene.apply(Uint8List.fromList(record.batch.asTypedList(record.batchLength)));
-      notifyListeners();
-    }
-    if (record.flags & 2 != 0) {
-      fieldWriters[record.textNode]?.call(
-        utf8.decode(record.text.asTypedList(record.textLength)),
-        record.selectionStart,
-        record.selectionEnd,
-        fromApp: record.textOrigin == 1,
-      );
-    }
+    // Everything first: a listener may end this session or attach another, and Swift uses the memory again.
+    final batch = record.batchLength > 0 ? Uint8List.fromList(record.batch.asTypedList(record.batchLength)) : null;
+    final text = record.flags & 2 != 0 ? utf8.decode(record.text.asTypedList(record.textLength)) : null;
+    final node = record.textNode, start = record.selectionStart, end = record.selectionEnd, isFromApp = record.textOrigin == 1;
     if (record.flags & 1 != 0) WidgetsBinding.instance.scheduleFrame();
     _arm(record.deadline);
-    onChange?.call(record);
+    if (batch != null) {
+      scene.apply(batch);
+      notifyListeners();
+    }
+    if (text != null && !_isClosed) fieldWriters[node]?.call(text, start, end, fromApp: isFromApp);
   }
 
   /// Calls Swift when its next run loop timer is due. An earlier timer that is armed stays.
@@ -242,7 +267,11 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
     });
   }
 
+  /// For tests that look at a start.
+  VoidCallback? onFrameStart;
+
   void _frame() {
+    onFrameStart?.call();
     final view = WidgetsBinding.instance.platformDispatcher.views.first, ratio = view.devicePixelRatio;
     var time = WidgetsBinding.instance.currentSystemFrameTimeStamp.inMicroseconds / 1e6;
     // Flutter's first frame has no vsync and so no timestamp.
@@ -259,10 +288,10 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
   void send(HostEvent event, int node, [double a = 0]) => _call(() => native.event(session, node, event.index + 1, a, 0, 0, nullptr, 0));
 
   void sendEdit(int node, TextEditingValue value) {
-    final bytes = utf8.encode(value.text), text = allocate<Uint8>(bytes.length);
-    text.asTypedList(bytes.length).setAll(0, bytes);
-    final selection = value.selection;
+    final bytes = utf8.encode(value.text), selection = value.selection;
     _call(() {
+      final text = allocate<Uint8>(bytes.length);
+      text.asTypedList(bytes.length).setAll(0, bytes);
       try {
         return native.edit(session, node, ++_sequence, text, bytes.length, selection.start, selection.end, value.composing.isValid && !value.composing.isCollapsed ? 1 : 0);
       } finally {

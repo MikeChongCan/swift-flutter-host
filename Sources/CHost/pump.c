@@ -43,7 +43,6 @@ static void set_state(sf_pump_state next) {
     state = next;
     stats.state = next;
     stats.outstanding = next == SF_PUMP_OUTSTANDING;
-    if (stats.outstanding > stats.max_outstanding) stats.max_outstanding = stats.outstanding;
     SIGNAL_CHANGE();
 }
 
@@ -148,6 +147,12 @@ void sf_pump_end_drain(bool answers) {
         stats.answered++;
         set_state(SF_PUMP_WAITING);
     }
+    UNLOCK();
+}
+
+void sf_pump_count_extra_wake(void) {
+    LOCK();
+    stats.extra++;
     UNLOCK();
 }
 

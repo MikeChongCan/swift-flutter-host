@@ -1,11 +1,11 @@
-// The C interface between Dart and Swift, version 1. Dart calls the sf_ functions that Swift exports (listed at the end);
+// The C interface between Dart and Swift, version 2. Dart calls the sf_ functions that Swift exports (listed at the end);
 // the rest is the native part that Swift itself uses.
 #ifndef SF_HOST_H
 #define SF_HOST_H
 #include <stdbool.h>
 #include <stdint.h>
 
-#define SF_ABI_VERSION 1
+#define SF_ABI_VERSION 2
 
 /// A C function that Dart looks up by name. A Windows DLL shows only what is marked.
 #ifdef _WIN32
@@ -44,8 +44,9 @@ typedef enum { SF_PUMP_NO_PORT = 0, SF_PUMP_WAITING = 1, SF_PUMP_OUTSTANDING = 2
 
 typedef struct {
     int32_t state;
-    int32_t outstanding, max_outstanding;
-    int64_t posted, answered, failed;
+    int32_t outstanding;
+    /// `extra`: wakes that reached Dart while none was outstanding. Always 0.
+    int64_t posted, answered, failed, extra;
 } sf_pump_stats;
 
 /// `handle`: a file descriptor that is readable while there is work, or on Windows an auto-reset event. Starts the thread once.
@@ -57,6 +58,7 @@ void sf_pump_detach(void);
 bool sf_pump_begin_drain(void);
 /// `answers`: what sf_pump_begin_drain returned.
 void sf_pump_end_drain(bool answers);
+void sf_pump_count_extra_wake(void);
 SF_FOR_DART void sf_pump_read_stats(sf_pump_stats *stats);
 
 // MARK: Run loop timer on Windows (plan, rule 6)
@@ -78,7 +80,10 @@ typedef struct {
     int64_t port;
     sf_measure_fn measure;
     double width, height, pixel_ratio, time;
-    int32_t visible;
+    /// 0 active, 1 inactive, 2 background
+    int32_t phase;
+    /// Flutter's number of the engine (PlatformDispatcher.engineId), 0 if it has none.
+    int64_t engine;
 } sf_attach_info;
 
 // MARK: Text input channel on Android (plan, rule 21)
@@ -86,7 +91,12 @@ typedef struct {
 /// Hands a message of `flutter/textinput` to Android's text plugin in this call; Flutter itself would post it to the main looper, and a
 /// key that Android handles before that is made on the old text. Returns the length of the reply (`reply` is valid until the next call),
 /// 0 for an empty reply, -1 if there is no direct way: then send it as Flutter does. Not in the middle of other messages: keep their order.
-SF_FOR_DART int32_t sf_text_channel_send(const uint8_t *message, int32_t length, const uint8_t **reply);
+/// `is_in_edit`: Android's text plugin is telling Dart about an edit right now, so the message waits until that edit has ended. It is handled
+/// before the next key and before the next message. The reply is a success.
+/// `engine`: the caller's own, so that a closing engine cannot reach the text plugin of the next one.
+SF_FOR_DART int32_t sf_text_channel_send(int64_t engine, const uint8_t *message, int32_t length, bool is_in_edit, const uint8_t **reply);
+/// Handles the messages that wait. Call before a key of a real keyboard is handled.
+SF_FOR_DART void sf_text_channel_flush(void);
 
 // MARK: What every call returns (plan, rule 4)
 
@@ -128,6 +138,7 @@ typedef struct {
 //   int32_t          sf_check_threads(void)                       bits: 1 process main thread, 2 Thread.isMainThread. 3 = go on
 //   const sf_record *sf_attach(const sf_attach_info *)            NULL: refused
 //                                                                 the record has the number of the new session
+//   void             sf_engine_ended(int64_t engine)              from the native side: the engine and its isolate are gone
 //   void             sf_detach(int32_t session)                   nothing happens if another session is attached
 //
 // The others name the session that they mean. If another one is attached, nothing happens and the record has that one's number: an engine

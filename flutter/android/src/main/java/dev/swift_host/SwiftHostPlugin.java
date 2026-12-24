@@ -7,18 +7,12 @@ import android.os.Looper;
 import android.os.Process;
 import androidx.annotation.NonNull;
 import io.flutter.embedding.engine.plugins.FlutterPlugin;
-import io.flutter.embedding.engine.systemchannels.TextInputChannel;
-import io.flutter.plugin.common.MethodChannel;
 
 /**
- * Loads the app's Swift library on the main thread and gives it the text input channel. The app names its library in the manifest:
+ * Loads the app's Swift library on the main thread and tells it when the engine has gone. The app names its library in the manifest:
  * {@code <meta-data android:name="dev.swift_host.library" android:value="name" />}.
  */
 public final class SwiftHostPlugin implements FlutterPlugin {
-  private MethodChannel methods;
-  private TextInputChannel textInput;
-  private int session;
-
   @Override
   public void onAttachedToEngine(@NonNull FlutterPluginBinding binding) {
     if (Looper.myLooper() != Looper.getMainLooper() || Process.myTid() != Process.myPid()) {
@@ -26,26 +20,12 @@ public final class SwiftHostPlugin implements FlutterPlugin {
     }
     System.loadLibrary(libraryName(binding.getApplicationContext()));
     TextChannel.register();
-    textInput = binding.getFlutterEngine().getTextInputChannel();
-    TextChannel.channel = textInput;
-    methods = new MethodChannel(binding.getBinaryMessenger(), "swift_host");
-    methods.setMethodCallHandler(
-        (call, result) -> {
-          if (!call.method.equals("attached")) {
-            result.notImplemented();
-            return;
-          }
-          session = (Integer) call.arguments;
-          result.success(null);
-        });
   }
 
   @Override
   public void onDetachedFromEngine(@NonNull FlutterPluginBinding binding) {
-    methods.setMethodCallHandler(null);
-    // Another engine may be attached already.
-    if (TextChannel.channel == textInput) TextChannel.channel = null;
-    TextChannel.detach(session);
+    // Another engine may be attached already: the number says which one has gone.
+    TextChannel.engineEnded(binding.getFlutterEngine().getEngineId());
   }
 
   private static String libraryName(Context context) {

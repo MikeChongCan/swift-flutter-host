@@ -243,6 +243,9 @@ public struct RenderActions {
     public var openURL: (@MainActor (URL) -> Void)?
     public var setBool: (@MainActor (Bool) -> Void)?
     public var setText: (@MainActor (String) -> Void)?
+    /// Like `setText`, for a host that shows text and selection as one value. Returns whether the binding's setter changed the selection
+    /// itself. Its offsets do not tell: the same indices can have other offsets in the new text.
+    public var editText: (@MainActor (String) -> Bool)?
     /// The text view's selection changed (UTF-16 offsets).
     public var setSelection: (@MainActor (Range<Int>) -> Void)?
     /// What the field's bindings hold now, without updating the graph: a state change is seen before the next update.
