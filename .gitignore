@@ -1,0 +1,15 @@
+.build/
+.build-*/
+build/
+.dart_tool/
+.gradle/
+.kotlin/
+.idea/
+*.iml
+.DS_Store
+.flutter-plugins*
+.flutter-plugins-dependencies
+local.properties
+GeneratedPluginRegistrant.java
+jniLibs/
+captures/
