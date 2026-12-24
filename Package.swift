@@ -10,7 +10,13 @@ let package = Package(
         // C interface, wake-up thread, native timer, Android text channel.
         .target(
             name: "CHost",
-            linkerSettings: [.linkedLibrary("log", .when(platforms: [.android])), .linkedLibrary("user32", .when(platforms: [.windows]))]),
+            linkerSettings: [
+                .linkedLibrary("log", .when(platforms: [.android])),
+                // Swift's static URLSession brings curl, but does not name what curl needs. libz is part of Android.
+                .linkedLibrary("ssl", .when(platforms: [.android])), .linkedLibrary("crypto", .when(platforms: [.android])),
+                .linkedLibrary("z", .when(platforms: [.android])),
+                .linkedLibrary("user32", .when(platforms: [.windows])),
+            ]),
         .target(name: "FlutterBackend", dependencies: ["CHost", .product(name: "_SwiftUICore", package: "SwiftUI")]),
         .testTarget(name: "FlutterBackendTests", dependencies: ["FlutterBackend", "CHost"], path: "tests/FlutterBackendTests"),
     ]
