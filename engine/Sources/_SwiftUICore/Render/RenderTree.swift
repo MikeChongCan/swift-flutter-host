@@ -219,6 +219,16 @@ public struct ResolvedShadow: Equatable, Sendable {
     }
 }
 
+/// The text and the selection (UTF-16 offsets; nil: the field has no selection binding, or it holds none) of a text field.
+public struct TextFieldValue: Hashable, Sendable {
+    public var text: String
+    public var selection: Range<Int>?
+    public init(text: String, selection: Range<Int>? = nil) {
+        self.text = text
+        self.selection = selection
+    }
+}
+
 /// Event handlers attached to a platform node. Handlers read the latest view value when they fire.
 public struct RenderActions {
     public var primary: (@MainActor () -> Void)?
@@ -228,6 +238,8 @@ public struct RenderActions {
     public var setText: (@MainActor (String) -> Void)?
     /// The text view's selection changed (UTF-16 offsets).
     public var setSelection: (@MainActor (Range<Int>) -> Void)?
+    /// What the field's bindings hold now, without updating the graph: a state change is seen before the next update.
+    public var currentText: (@MainActor () -> TextFieldValue?)?
     public var setDouble: (@MainActor (Double) -> Void)?
     /// A continuous control's interaction began (true) or ended (false).
     public var editingChanged: (@MainActor (Bool) -> Void)?

@@ -34,7 +34,7 @@ public struct ObservedObject<ObjectType: ObservableObject>: DynamicProperty {
     public struct Wrapper {
         let root: ObjectType
         @MainActor public subscript<Subject>(dynamicMember keyPath: ReferenceWritableKeyPath<ObjectType, Subject>) -> Binding<Subject> {
-            Binding(location: ObjectLocation(root: root, keyPath: keyPath))
+            Binding(location: ObservableObjectLocation(root: root, keyPath: keyPath))
         }
     }
 
@@ -125,7 +125,7 @@ public struct EnvironmentObject<ObjectType: ObservableObject>: DynamicProperty {
     public struct Wrapper {
         let root: ObjectType
         @MainActor public subscript<Subject>(dynamicMember keyPath: ReferenceWritableKeyPath<ObjectType, Subject>) -> Binding<Subject> {
-            Binding(location: ObjectLocation(root: root, keyPath: keyPath))
+            Binding(location: ObservableObjectLocation(root: root, keyPath: keyPath))
         }
     }
 

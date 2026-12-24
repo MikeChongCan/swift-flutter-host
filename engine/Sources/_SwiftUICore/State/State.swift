@@ -88,7 +88,7 @@ final class ProjectedLocation<Base, Value>: AnyLocation<Value> {
 
 /// Location for `@Bindable` / `ObservedObject.Wrapper` projections into a reference type.
 @MainActor
-final class ObjectLocation<Root: AnyObject, Value>: AnyLocation<Value> {
+class ObjectLocation<Root: AnyObject, Value>: AnyLocation<Value> {
     let root: Root
     let keyPath: ReferenceWritableKeyPath<Root, Value>
 
@@ -105,6 +105,24 @@ final class ObjectLocation<Root: AnyObject, Value>: AnyLocation<Value> {
     override func isEqual(to other: AnyLocation<Value>) -> Bool {
         guard let other = other as? ObjectLocation<Root, Value> else { return false }
         return root === other.root && keyPath == other.keyPath
+    }
+}
+
+/// Location for `$model.property` of an `ObservableObject`. Nothing tracks reads of its properties: `objectWillChange` only
+/// makes the owning body run again. So the binding made there must differ from the last one when the value does, or a
+/// control that is handed the binding (text field, toggle, slider) never learns of a change made by the app.
+@MainActor
+final class ObservableObjectLocation<Root: AnyObject, Value>: ObjectLocation<Root, Value> {
+    private let valueWhenMade: Value
+
+    override init(root: Root, keyPath: ReferenceWritableKeyPath<Root, Value>) {
+        valueWhenMade = root[keyPath: keyPath]
+        super.init(root: root, keyPath: keyPath)
+    }
+
+    override func isEqual(to other: AnyLocation<Value>) -> Bool {
+        guard let other = other as? ObservableObjectLocation<Root, Value>, super.isEqual(to: other) else { return false }
+        return GraphComparison.isIdentical(valueWhenMade, other.valueWhenMade)
     }
 }
 

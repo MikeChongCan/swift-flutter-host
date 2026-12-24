@@ -760,6 +760,16 @@ struct _TextInput: View {
 
     var body: Never { primitiveBody(Self.self) }
 
+    /// The selection the binding holds, in UTF-16 offsets.
+    var currentSelection: Range<Int>? {
+        if let styledText, let styledSelection { return styledSelection.utf16Range(styledText.wrappedValue) }
+        guard case .selection(let range)? = selection?.wrappedValue?.indices else { return nil }
+        let text = text.wrappedValue
+        guard let lower = range.lowerBound.samePosition(in: text.utf16), let upper = range.upperBound.samePosition(in: text.utf16) else { return nil }
+        let start = text.utf16.distance(from: text.utf16.startIndex, to: lower)
+        return start..<(start + text.utf16.distance(from: lower, to: upper))
+    }
+
     /// The foreground colors of `text`'s runs, by Unicode scalar offsets.
     static func foregroundRuns(of text: AttributedString, in environment: EnvironmentValues) -> [ResolvedTextField.ForegroundRun] {
         var runs: [ResolvedTextField.ForegroundRun] = []
@@ -846,15 +856,7 @@ struct _TextInput: View {
             if field.kind == .editor { resolved.lineSpacing = env.lineSpacing }
             resolved.showsLineNumbers = field.kind == .editor && env.textEditorLineNumbers == .visible
             resolved.tracksSelection = field.selection != nil || field.styledSelection != nil
-            if let styled = field.styledText, let selection = field.styledSelection {
-                resolved.selection = selection.utf16Range(styled.wrappedValue)
-            } else if let selection = field.selection?.wrappedValue, case .selection(let range) = selection.indices {
-                let text = field.text.wrappedValue
-                if let lower = range.lowerBound.samePosition(in: text.utf16), let upper = range.upperBound.samePosition(in: text.utf16) {
-                    let start = text.utf16.distance(from: text.utf16.startIndex, to: lower)
-                    resolved.selection = start..<(start + text.utf16.distance(from: lower, to: upper))
-                }
-            }
+            resolved.selection = field.currentSelection
             return .textField(resolved)
         }
         let viewAttribute = view.attribute
@@ -862,6 +864,10 @@ struct _TextInput: View {
         actions.setText = { [weak viewAttribute] value in
             guard let viewAttribute else { return }
             AnyAttribute.withoutDependencies { viewAttribute.value.text.wrappedValue = value }
+        }
+        actions.currentText = { [weak viewAttribute] in
+            guard let field = viewAttribute?.peekValue else { return nil }
+            return AnyAttribute.withoutDependencies { TextFieldValue(text: field.text.wrappedValue, selection: field.currentSelection) }
         }
         actions.setSelection = { [weak viewAttribute] offsets in
             guard let viewAttribute else { return }

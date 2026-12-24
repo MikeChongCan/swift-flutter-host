@@ -1,0 +1,19 @@
+#!/bin/bash
+# Builds a Swift package's dynamic library for Android arm64 and puts it in a Flutter app. Runs on Linux with Swift 6.4.4.
+# usage: tools/android-swift <swift package> <flutter app> [swift build arguments]
+# needs: SWIFT_SDKS (folder with the Android SDK bundle), ANDROID_NDK_HOME (NDK 27.1)
+set -euo pipefail
+package=$1 app=$2; shift 2
+sdk=$(ls -d "$SWIFT_SDKS"/*_android.artifactbundle/swift-android)
+[ -e "$sdk/ndk-sysroot/usr/include/jni.h" ] || "$sdk/scripts/setup-android-sdk.sh"
+export SWIFTUI_CROSS_COMPILE=android
+swift build --package-path "$package" --scratch-path "$package/.build-android" -c release --static-swift-stdlib \
+  --swift-sdks-path "$SWIFT_SDKS" --swift-sdk aarch64-unknown-linux-android28 -Xbuild-tools-swiftc -DV57_ANDROID "$@"
+libs=$app/android/app/src/main/jniLibs/arm64-v8a
+rm -rf "$libs"; mkdir -p "$libs"
+cp "$package"/.build-android/out/Products/Release-android-aarch64/lib*.so "$libs/"
+bin=$(ls -d "$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/*/bin)
+"$bin/llvm-strip" --strip-unneeded "$libs"/*.so
+needed=$("$bin/llvm-readelf" -d "$libs"/*.so | grep NEEDED); echo "$needed"
+if grep -q libc++_shared <<<"$needed"; then cp "$bin/../sysroot/usr/lib/aarch64-linux-android/libc++_shared.so" "$libs/"; fi
+ls -l "$libs"
