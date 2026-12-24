@@ -58,6 +58,8 @@ public final class Session {
 
     // MARK: Steps
 
+    /// Set, but no update of the graph has shown it to the app.
+    private var isPhaseUnseen = false
     private var wantsFrame: Bool { isVisible && (graph.needsUpdate || graph.hasActiveAnimations) }
 
     /// For the record that goes to Dart.
@@ -73,6 +75,7 @@ public final class Session {
     private func step(at time: Double) {
         // A frame's timestamp is the time of its vsync, a little ahead of now; the hidden step reads the time itself.
         clock = max(clock, time)
+        isPhaseUnseen = false
         frameNumber &+= 1
         if graph.needsUpdate { graph.update() }
         if graph.hasActiveAnimations { graph.renderAnimationFrame() }
@@ -98,8 +101,12 @@ public final class Session {
         step(at: time)
     }
 
-    /// Leaving the visible state updates once more, because no frame follows: apps save in `onChange(of: scenePhase)`.
+    /// The app sees every phase in its order, as on iOS: active, inactive, background, inactive, active. A platform can send two of them
+    /// without a frame between; then the first is shown to the app here. Leaving the visible state always updates once more, because no
+    /// frame follows: apps save in `onChange(of: scenePhase)`.
     func setPhase(_ phase: Phase) {
+        if isPhaseUnseen { step(at: sf_monotonic_time()) }
+        isPhaseUnseen = true
         graph.setEnvironment { $0.scenePhase = phase.value }
         let wasVisible = isVisible
         isVisible = phase != .background

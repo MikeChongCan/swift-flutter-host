@@ -164,7 +164,8 @@ Future<void> hidden() async {
   final (isPassed, text) = gate.readSources(100);
   gate.check('3e-sources-hidden', isPassed && wasHidden && gate.frames == frames, '$text frames=${gate.frames - frames} states=${states.map((s) => s.name).join(',')}');
   String? first;
-  gate.onFrame = () => first ??= gate.host.scene.nodes.values.map((node) => node.text?.string).firstWhere((text) => text?.startsWith('seen') ?? false, orElse: () => null);
+  String? seen() => gate.host.scene.nodes.values.map((node) => node.text?.string).firstWhere((text) => text?.startsWith('seen') ?? false, orElse: () => null);
+  gate.onFrame = () => first ??= seen();
   await resumed.future.timeout(const Duration(seconds: 10));
   // The host must ask for this frame itself. Without a screen there is none.
   await wait(200);
@@ -174,7 +175,15 @@ Future<void> hidden() async {
     listener.dispose();
     return;
   }
-  gate.check('3f-phase', saved == 'background' && isChanged && (first?.endsWith('background,active') ?? false), 'saved=$saved applied while hidden=$isChanged first frame="$first"');
+  // The order of iOS: a scene passes the inactive state on its way out and on its way back, and the app sees each step once.
+  // The first frame on the way back is never the one of the background.
+  const back = 'seen inactive,background,inactive', all = '$back,active';
+  final last = seen();
+  gate.check(
+    '3f-phase',
+    saved == 'background' && isChanged && (first == back || first == all) && last == all,
+    'saved=$saved applied while hidden=$isChanged first frame="$first" at the end="$last"',
+  );
   listener.dispose();
 }
 
