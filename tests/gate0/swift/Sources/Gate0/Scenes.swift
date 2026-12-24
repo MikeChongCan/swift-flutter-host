@@ -1,0 +1,132 @@
+// Gate 0, checks 2 to 6: what the app shows. All content is invented.
+import FlutterBackend
+import Foundation
+import Observation
+import _SwiftUICore
+
+enum SceneNumber: Int32 { case texts = 0, life, deep, fields }
+
+@MainActor func makeScene(_ number: Int32, _ backend: any RenderBackend) -> ViewGraph {
+    switch SceneNumber(rawValue: number) {
+    case .texts: ViewGraph(rootView: Texts(), backend: backend)
+    case .life, nil: ViewGraph(rootView: Life(), backend: backend)
+    case .deep: ViewGraph(rootView: Deep(), backend: backend)
+    case .fields: ViewGraph(rootView: Fields(), backend: backend)
+    }
+}
+
+// MARK: Check 2: 100 texts, one changes per frame
+
+@MainActor @Observable final class Cell: Identifiable {
+    let id: Int
+    var text: String
+    init(id: Int) {
+        self.id = id
+        text = Cell.words(id)
+    }
+    static func words(_ number: Int) -> String {
+        let words = ["amber", "birch", "cobalt", "delta", "ember", "fjord", "grove", "harbor"]
+        return "\(words[number % 8]) \(words[number / 8 % 8]) \(number)"
+    }
+}
+
+@MainActor enum TextModel {
+    static let cells = (0..<100).map { Cell(id: $0) }
+    static var changes = 100
+    static func change() {
+        cells[changes % 100].text = Cell.words(changes)
+        changes += 1
+    }
+}
+
+private struct Texts: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            ForEach(0..<34) { row in
+                HStack(spacing: 6) {
+                    ForEach(TextModel.cells[(row * 3)..<min(row * 3 + 3, 100)]) { CellView(cell: $0) }
+                }
+            }
+        }
+    }
+}
+
+private struct CellView: View {
+    let cell: Cell
+    var body: some View { Text(cell.text).font(.system(size: 11)) }
+}
+
+// MARK: Checks 3 and 4: phase, timers, animation
+
+@MainActor enum Saved { static var phase = "" }
+
+private struct Life: View {
+    @Environment(\.scenePhase) private var phase
+    @State private var seen: [String] = []
+    @State private var isWide = false
+    var body: some View {
+        VStack(spacing: 20) {
+            Text("seen " + seen.joined(separator: ","))
+            Color.red.frame(width: isWide ? 200 : 100, height: 20)
+            Button("animate") { withAnimation(.linear(duration: 1)) { isWide.toggle() } }
+            Button("tap timer") { Sources.startTapTimer() }
+        }
+        .buttonStyle(.plain)
+        .onChange(of: phase) { _, new in
+            Saved.phase = "\(new)"
+            seen.append("\(new)")
+        }
+    }
+}
+
+// MARK: Check 5: 500 levels
+
+private struct Deep: View {
+    @State private var count = 0
+    var body: some View {
+        VStack {
+            Button("deeper") { count += 1 }.buttonStyle(.plain)
+            Level(left: 500, count: count)
+        }
+    }
+}
+
+private struct Level: View {
+    let left: Int, count: Int
+    var body: some View {
+        if left > 0 {
+            // The tap makes each level a node of its own; plain stacks leave none.
+            VStack { AnyView(Level(left: left - 1, count: count)) }.onTapGesture {}
+        } else {
+            Text("bottom \(count)")
+        }
+    }
+}
+
+// MARK: Check 6: text fields
+
+@MainActor @Observable final class FieldModel {
+    static let shared = FieldModel()
+    var message = ""
+    var limited = ""
+    var note = "one two three"
+    var selection: TextSelection?
+    var sent: [String] = []
+}
+
+private struct Fields: View {
+    @Bindable var model = FieldModel.shared
+    var body: some View {
+        VStack(spacing: 12) {
+            TextField("message", text: $model.message).frame(width: 300, height: 30)
+            Button("send") {
+                model.sent.append(model.message)
+                model.message = ""
+            }
+            TextField("limited", text: Binding { model.limited } set: { model.limited = String($0.prefix(5)) }).frame(width: 300, height: 30)
+            TextEditor(text: $model.note, selection: $model.selection).frame(width: 300, height: 60)
+            Button("select all") { model.selection = TextSelection(range: model.note.startIndex..<model.note.endIndex) }
+        }
+        .buttonStyle(.plain)
+    }
+}

@@ -1,0 +1,192 @@
+import 'dart:async';
+import 'dart:io';
+import 'dart:math';
+import 'dart:ui';
+
+import 'package:flutter/widgets.dart';
+import 'package:swift_host/swift_host.dart';
+
+import 'gate.dart';
+
+/// Check 2: 100 texts, cold and warm.
+Future<void> speed() async {
+  final clock = Stopwatch()..start();
+  final host = SwiftHost.attach(gate.native, scene: TestScene.texts.index);
+  final attached = clock.elapsedMicroseconds / 1000;
+  gate.shown.value = host;
+  await gate.frame();
+  final cold = host.callTime.elapsedMicroseconds / 1000;
+  final texts = host.scene.nodes.values.where((node) => node.kind == NodeKind.text).length;
+  gate.check('2a-cold', texts == 100 && cold <= 50, '${cold.toStringAsFixed(1)}ms (attach ${attached.toStringAsFixed(1)}ms) texts=$texts');
+
+  if (gate.isTrial) {
+    gate.log('GATE G0 info 2b-warm not run: no screen');
+    return;
+  }
+  const warmUp = 120, sample = 600;
+  final timings = <FrameTiming>[];
+  void collect(List<FrameTiming> some) => timings.addAll(some);
+  WidgetsBinding.instance.addTimingsCallback(collect);
+  final before = gate.session().measures;
+  for (var index = 0; index < warmUp + sample + 1; index++) {
+    WidgetsBinding.instance.scheduleFrameCallback((_) => host.perform(gate.changeText));
+    await WidgetsBinding.instance.endOfFrame;
+  }
+  // Timings come in groups, about once a second.
+  await wait(1500);
+  WidgetsBinding.instance.removeTimingsCallback(collect);
+  final measured = timings.skip(max(0, timings.length - sample)).toList();
+  double ms(Duration time) => time.inMicroseconds / 1000;
+  // Work may take 16.67 ms; a gap between two frames is judged by the screen's own rate.
+  const budget = 1000 / 60;
+  final rate = WidgetsBinding.instance.platformDispatcher.views.first.display.refreshRate, interval = 1000 / (rate > 0 ? rate : 60);
+  var late = 0, missed = 0;
+  for (var index = 0; index < measured.length; index++) {
+    final frame = measured[index];
+    final gap = index == 0 ? interval : (frame.timestampInMicroseconds(FramePhase.vsyncStart) - measured[index - 1].timestampInMicroseconds(FramePhase.vsyncStart)) / 1000;
+    if (gap > 1.5 * interval) missed++;
+    if (ms(frame.vsyncOverhead) + ms(frame.buildDuration) > budget || ms(frame.rasterDuration) > budget || gap > 1.5 * interval) late++;
+  }
+  String p(double part, Duration Function(FrameTiming) value) {
+    final sorted = measured.map(value).toList()..sort();
+    return ms(sorted[min(sorted.length - 1, (sorted.length * part).floor())]).toStringAsFixed(1);
+  }
+
+  if (measured.length < sample) {
+    gate.check('2b-warm', false, 'only ${measured.length} frames');
+    return;
+  }
+  gate.check(
+    '2b-warm',
+    late == 0 && double.parse(p(0.95, (f) => f.buildDuration)) <= 8,
+    'late=$late missed=$missed of $sample at ${rate.toStringAsFixed(0)}Hz build p50=${p(0.5, (f) => f.buildDuration)} p95=${p(0.95, (f) => f.buildDuration)} max=${p(1, (f) => f.buildDuration)} '
+        'raster p95=${p(0.95, (f) => f.rasterDuration)} max=${p(1, (f) => f.rasterDuration)} total p95=${p(0.95, (f) => f.totalSpan)} measures=${gate.session().measures - before}',
+  );
+}
+
+/// Check 5: 500 levels.
+Future<void> deep() async {
+  final clock = Stopwatch()..start();
+  await gate.show(TestScene.deep);
+  final first = clock.elapsedMilliseconds;
+  var levels = 0;
+  for (SceneNode? node = gate.shows('bottom 0') ? gate.textNode('bottom 0') : null; node != null; node = node.parent) {
+    levels++;
+  }
+  gate.press('deeper');
+  await gate.frame();
+  gate.check('5-deep', gate.shows('bottom 1') && levels > 500, 'first=${first}ms nodes above the text=$levels');
+}
+
+/// Check 3: idle CPU, then all sources while the app is visible and idle.
+Future<void> idleAndSources() async {
+  await gate.show(TestScene.life);
+  await wait(1000);
+  final before = gate.frames, cpu = await gate.cpuTime();
+  await wait(20000);
+  final percent = (await gate.cpuTime() - cpu) / 20 * 100;
+  gate.check('3a-idle-cpu', percent < 1 && gate.frames == before, '${percent.toStringAsFixed(2)}% frames=${gate.frames - before}');
+  final frames = gate.frames;
+  gate.startSources(100, 0.2);
+  await wait(21000);
+  final (isPassed, text) = gate.readSources(100);
+  gate.check('3b-sources-idle', isPassed && gate.frames == frames, '$text frames=${gate.frames - frames}');
+}
+
+/// Check 3: timers while calls come less than 10 ms apart.
+Future<void> steadyInput() async {
+  gate.startSources(40, 0.1);
+  final clock = Stopwatch()..start();
+  var calls = 0, longest = 0, last = 0;
+  while (clock.elapsedMilliseconds < 5000) {
+    gate.host.perform(gate.nothing);
+    calls++;
+    final now = clock.elapsedMicroseconds;
+    if (calls > 1) longest = max(longest, now - last);
+    last = now;
+    await wait(4);
+  }
+  final (isPassed, text) = gate.readSources(40);
+  gate.check('3c-steady-input', isPassed && calls > 500, '$text calls=$calls longest gap=${(longest / 1000).toStringAsFixed(1)}ms');
+}
+
+/// Check 3: the last tap starts a timer, then nothing happens.
+Future<void> tapTimer() async {
+  await wait(1000);
+  gate.press('tap timer');
+  await wait(1500);
+  final late = gate.report()['tapTimer'] as num?;
+  gate.check('3d-last-tap-timer', late != null && late <= 0.25, late == null ? 'never' : '${(late * 1000).toStringAsFixed(1)}ms late');
+}
+
+/// Check 3: the same sources behind another activity; the scene phase saves and changes what is visible.
+Future<void> hidden() async {
+  await gate.show(TestScene.life);
+  final states = <AppLifecycleState>[], resumed = Completer<void>();
+  final listener = AppLifecycleListener(
+    onStateChange: (state) {
+      states.add(state);
+      if (state == AppLifecycleState.resumed && states.length > 1) resumed.complete();
+    },
+  );
+  gate.startSources(100, 0.2);
+  await gate.cover(const Duration(seconds: 23));
+  await wait(2000);
+  final wasHidden = states.contains(Platform.isWindows ? AppLifecycleState.hidden : AppLifecycleState.paused);
+  final saved = gate.report()['savedPhase'];
+  final isChanged = gate.host.scene.nodes.values.any((node) => node.text?.string.contains('background') ?? false);
+  final frames = gate.frames;
+  await wait(19000);
+  final (isPassed, text) = gate.readSources(100);
+  gate.check('3e-sources-hidden', isPassed && wasHidden && gate.frames == frames, '$text frames=${gate.frames - frames} states=${states.map((s) => s.name).join(',')}');
+  String? first;
+  gate.onFrame = () => first ??= gate.host.scene.nodes.values.map((node) => node.text?.string).firstWhere((text) => text?.startsWith('seen') ?? false, orElse: () => null);
+  await resumed.future.timeout(const Duration(seconds: 10));
+  await gate.frame();
+  gate.onFrame = null;
+  gate.check('3f-phase', saved == 'background' && isChanged && (first?.contains('background') ?? false), 'saved=$saved applied while hidden=$isChanged first frame="$first"');
+  listener.dispose();
+}
+
+/// Check 3: an animation after 20 idle seconds starts at its beginning.
+Future<void> animationAfterIdle() async {
+  await gate.show(TestScene.life);
+  await wait(20000);
+  final widths = <double>[], clock = Stopwatch();
+  final bar = gate.host.scene.nodes.values.firstWhere((node) => node.kind == NodeKind.color);
+  gate.onFrame = () => widths.add(bar.frame.width);
+  gate.press('animate');
+  clock.start();
+  while (widths.isEmpty || widths.last < 200) {
+    if (clock.elapsedMilliseconds > 3000) break;
+    await gate.frame();
+  }
+  clock.stop();
+  gate.onFrame = null;
+  var isSmooth = widths.length > 30;
+  for (var index = 1; index < widths.length; index++) {
+    if (widths[index] < widths[index - 1] || widths[index] - widths[index - 1] > 10) isSmooth = false;
+  }
+  gate.check(
+    '3g-animation-after-idle',
+    isSmooth && widths.first < 110 && widths.last == 200,
+    'first=${widths.firstOrNull} last=${widths.lastOrNull} frames=${widths.length} in ${clock.elapsedMilliseconds}ms',
+  );
+}
+
+/// Check 4: 20 times close and attach, with work in flight.
+Future<void> closes() async {
+  for (var index = 0; index < 20; index++) {
+    await gate.show(TestScene.life);
+    gate.startSources(10, 0.02);
+    gate.host.perform(gate.disturb);
+    await wait(index);
+    gate.log('GATE G0 info close $index session=${gate.host.session} pump ${gate.pump()} ${gate.report()['sources']}');
+  }
+  await gate.show(TestScene.life);
+  gate.startSources(10, 0.1);
+  await wait(1400);
+  final (isPassed, text) = gate.readSources(10);
+  final pump = gate.pump();
+  gate.check('4a-closes', isPassed && pump.maxOutstanding <= 1 && pump.failed == 0, '20 times, then $text pump $pump');
+}

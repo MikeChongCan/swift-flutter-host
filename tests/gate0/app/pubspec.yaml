@@ -1,0 +1,13 @@
+name: gate0
+description: "Gate 0, checks 2 to 6. Runs by itself."
+publish_to: 'none'
+version: 0.1.0+1
+
+environment:
+  sdk: ^3.14.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+  swift_host:
+    path: ../../../flutter

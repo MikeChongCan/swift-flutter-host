@@ -1,0 +1,108 @@
+package dev.gate.gate0
+
+import android.app.Activity
+import android.content.Intent
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.view.MotionEvent
+import android.view.WindowManager
+import android.view.inputmethod.BaseInputConnection
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputConnection
+import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.android.FlutterView
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodChannel
+
+class MainActivity : FlutterActivity() {
+    private var connection: InputConnection? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        // The phone's keyboard stays away: the test types through Flutter's own InputConnection and must be the only one.
+        window.addFlags(WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM)
+    }
+
+    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+        super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "gate0").setMethodCallHandler { call, result ->
+            when (call.method) {
+                "info" -> result.success("device=${Build.MODEL.replace(' ', '_')} sdk=${Build.VERSION.SDK_INT}")
+                // This activity stops, as when the user goes to another app.
+                "cover" -> {
+                    startActivity(Intent(this, CoverActivity::class.java).putExtra("milliseconds", call.arguments as Int))
+                    result.success(null)
+                }
+                // The engine goes away with its activity and a new one starts: first the old one ends, or first the new one starts.
+                "recreate" -> {
+                    result.success(null)
+                    Handler(Looper.getMainLooper()).post { recreate() }
+                }
+                "replace" -> {
+                    result.success(null)
+                    startActivity(Intent(this, MainActivity::class.java))
+                    finish()
+                }
+                "script" -> result.success(run(call.arguments as List<Map<String, Any>>))
+                else -> result.notImplemented()
+            }
+        }
+    }
+
+    /** Runs all steps in this one turn of the main looper: nothing that anybody posts can come between two of them. */
+    private fun run(steps: List<Map<String, Any>>): Map<String, Any> {
+        val view = findViewById<FlutterView>(FLUTTER_VIEW_ID)
+        for (step in steps) {
+            val text = step["text"] as? String ?: ""
+            when (val name = step["do"]) {
+                "connect" -> connection = view.onCreateInputConnection(EditorInfo())
+                "touch" -> {
+                    val now = SystemClock.uptimeMillis()
+                    val x = (step["x"] as Double).toFloat()
+                    val y = (step["y"] as Double).toFloat()
+                    for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+                        val event = MotionEvent.obtain(now, now, action, x, y, 0)
+                        event.source = android.view.InputDevice.SOURCE_TOUCHSCREEN
+                        view.dispatchTouchEvent(event)
+                        event.recycle()
+                    }
+                }
+                "compose" -> input().batch { setComposingText(text, 1) }
+                "commit" -> input().batch { commitText(text, 1) }
+                "finish" -> input().finishComposingText()
+                "delete" -> input().batch { deleteSurroundingText(step["count"] as Int, 0) }
+                "select" -> input().batch { setSelection(step["start"] as Int, step["end"] as Int) }
+                else -> throw IllegalArgumentException("unknown step $name")
+            }
+        }
+        val editable = (connection as? BaseInputConnection)?.editable ?: return mapOf("text" to "no connection", "start" to -1, "end" to -1)
+        return mapOf(
+            "text" to editable.toString(),
+            "start" to android.text.Selection.getSelectionStart(editable),
+            "end" to android.text.Selection.getSelectionEnd(editable),
+            "composing" to (BaseInputConnection.getComposingSpanStart(editable) >= 0),
+        )
+    }
+
+    private fun input() = checkNotNull(connection) { "no input connection: the field has no focus" }
+
+    /** Keyboards group their calls like this. */
+    private fun InputConnection.batch(body: InputConnection.() -> Unit) {
+        beginBatchEdit()
+        body()
+        endBatchEdit()
+    }
+}
+
+/** Covers the app for a time. */
+class CoverActivity : Activity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        Handler(Looper.getMainLooper()).postDelayed({ finish() }, intent.getIntExtra("milliseconds", 1000).toLong())
+    }
+}

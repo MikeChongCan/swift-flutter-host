@@ -1,0 +1,58 @@
+// Gate 0, checks 2 to 6. Runs by itself, logs with the tag GATE. A release build measures speed; a debug build restarts itself.
+// The Swift library outlives isolates and engines, so it keeps the test's progress.
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart' hide Size;
+import 'package:swift_host/swift_host.dart';
+
+import 'checks.dart';
+import 'gate.dart';
+import 'restarts.dart';
+import 'typing.dart';
+
+void main() {
+  SwiftHostBinding.ensureInitialized();
+  // A release build says nothing about them itself.
+  FlutterError.onError = (details) => gate.check('flutter-error', false, '${details.exceptionAsString()} ${details.stack.toString().split('\n').take(4).join(' ')}');
+  runApp(const TestView());
+  WidgetsBinding.instance.addPostFrameCallback((_) => unawaited(_run()));
+}
+
+Future<void> _run() async {
+  try {
+    final step = gate.progress['next'] as String? ?? 'checks';
+    switch (step) {
+      case 'checks':
+        gate.log('GATE G0 info build=${kDebugMode ? 'debug' : 'release'} ${await gate.info()}');
+        await gate.startServer();
+        final only = Platform.environment['GATE_ONLY']?.split(',');
+        for (final (name, isForRelease, check) in <(String, bool, Future<void> Function())>[
+          // First, while nothing is warm.
+          ('speed', true, speed),
+          ('deep', false, deep),
+          ('typing', false, typing),
+          ('idle', true, idleAndSources),
+          ('steady', true, steadyInput),
+          ('tap', true, tapTimer),
+          ('hidden', true, hidden),
+          ('animation', true, animationAfterIdle),
+          ('closes', false, closes),
+        ]) {
+          if (only == null ? isForRelease && kDebugMode : !only.contains(name)) continue;
+          await check();
+        }
+        if (only != null && !only.contains('restarts')) {
+          gate.done();
+          return;
+        }
+        await startRestarts();
+      case 'restarts':
+        await afterRestart();
+    }
+  } catch (error, stack) {
+    gate.check('exception', false, '$error ${stack.toString().split('\n').take(8).join(' ')}');
+    gate.done();
+  }
+}
