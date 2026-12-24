@@ -1,76 +1,94 @@
 # Embedded Flutter views
 
-Status: design, not built, not reviewed. Generator and compile checks come with gate 1, drawing with gate 2, widgets with text with gate 4.
+Status: design, reviewed once by two reviewers and then changed (see the end). Not built. Generator and compile checks come with gate 1, drawing with gate 2, widgets with text with gate 4.
 
-An app can show a widget written in Dart inside its SwiftUI tree. Swift declares it, Dart implements it, and both sides are checked by their compilers.
+An app can show a widget written in Dart inside its SwiftUI tree. Swift declares it, Dart implements it, and both compilers check it.
 
 ```swift
-struct NoteEditor: FlutterViewRepresentable {
-    @Binding var text: String          // both ways
-    var isReadOnly: Bool               // Swift to Dart
-    var onSubmit: (String) -> Void     // Dart to Swift
+@FlutterView
+struct NoteEditor {
+    @Binding var text: String                       // both ways
+    var isReadOnly: Bool                            // Swift to Dart
+    var onSubmit: @MainActor (String) -> Void       // Dart to Swift
+}
+```
+```dart
+abstract interface class FlutterViews {             // generated; the app passes one implementation when it starts
+  Widget noteEditor(BuildContext context, {required FlutterBinding<String> text, required bool isReadOnly, required void Function(String) onSubmit});
 }
 ```
 
-## Generator
+## Two parts
 
-One generator reads the Swift declarations with SwiftSyntax and writes **both** sides, so they cannot differ:
+- **`@FlutterView`, a Swift macro.** It expands inside the declaration, so it sees private properties and cannot be out of date. It writes the main-actor code that encodes the properties, sets a binding and calls a closure, and a schema with a hash. Each property's type must conform to `FlutterValue`: the Swift compiler decides what may cross, also for types of other modules, type aliases and inferred types.
+  `FlutterValue`: `Bool`, `Int`, `Double`, `String`, `Data`, arrays, dictionaries with `String` keys, optionals, and structs and enums marked `@FlutterValue`. No live `@Observable` object: pass a binding to a value in it.
+  Refused with a message at the declaration: generic views, closures that return a value, throw or are `async`, property wrappers other than `@Binding`, stored properties without a written type.
+- **The Dart generator** reads the same declarations and writes the interface and the value classes (immutable, collections unmodifiable). Names carry the Swift module when two views share a name. It runs in the build, before Dart is compiled.
 
-- Swift: an extension that lists the properties, encodes each one, sets a binding and calls a closure.
-- Dart: `NoteEditorProps` with typed fields. A binding becomes an object with `value` (a `ValueListenable`) and `set(value)`. A closure becomes a typed function. And `abstract interface class FlutterViews { Widget noteEditor(BuildContext context, NoteEditorProps props); }`. The app passes one implementation when it starts.
-- A contract hash (names, types, order) in both.
-
-Types that cross: `Bool`, `Int`, `Double`, `String`, `Data`, arrays, dictionaries with `String` keys, optionals, and structs and enums made of these, declared in the same module. The generator reads syntax, not types: a type that it cannot find is an error with file and line.
-Encoding is our wire format, by our C interface. No live `@Observable` object crosses: pass a binding to a value in it.
-
-## What must fail to compile
+## What must fail to build
 
 | Mistake | Caught by |
 |---|---|
-| View declared in Swift, not implemented in Dart | Dart: missing interface method |
-| Property renamed, removed or of another type, and used in Dart | Dart: unknown name or wrong type |
-| Property type that cannot cross | Generator: error with file and line |
-| Old generated files | The build generates again and fails on a difference. At start the hashes are compared too. Debug: red box and banner. Release: log, and that view is refused |
+| Type that cannot cross; generic view; closure that is not allowed | Swift compiler, at the declaration |
+| View not implemented in Dart | Dart compiler: missing method |
+| Property added, removed or renamed | Dart compiler: the method's named parameters no longer match |
+| Property of an incompatible type | Dart compiler |
+| Old generated Dart | Build step: it generates again and fails on a difference |
 
-Not caught by a compiler: a property that was **added** and that the Dart widget ignores. Dart has no way to demand that a field is read. The props object records which properties were read; a debug build reports those that never were.
+Each row and each kind of change has its own failing project with the expected message, and there is one project that must build.
+What no compiler catches: Dart code that also accepts the new type (`Int` read as `num`), and an implementation that forwards everything with `noSuchMethod`.
+At each attach the hash **per view** is compared, because a hot restart can bring new Dart to an old Swift library. Debug: red box and banner. Release: log, and that view is refused.
 
 ## In the app
 
-- `#if os(iOS)` Apple view `#else` `NoteEditor(text: $text)` `#endif` where the Apple view does not compile elsewhere. **Not** `#if canImport(UIKit)`: our stand-in module named `UIKit` makes that true on Android and Windows.
-- `SomeView().flutterView { NoteEditor(text: $text) }` where it does. Apple builds link a small package in which the modifier returns the view itself. The closure is still compiled there, so that package also declares `FlutterViewRepresentable`. Elsewhere the original view is made but never put in the tree.
+- `#if canImport(Darwin)` Apple view `#else` `NoteEditor(...)` `#endif` where the Apple view does not compile elsewhere. Not `canImport(UIKit)`: our stand-in module makes that true on Android and Windows. Not `os(iOS)`: a Mac build would get the Flutter view.
+- `SomeView().flutterView { NoteEditor(...) }` where it does. The result is `some View` on every platform, so no Apple-only modifier can follow it. Elsewhere the original value is made and not shown.
+- Apple builds link a small package without engine, backend or generator. It has the macro's Apple form and the modifier, which returns the original view and never runs the closure. There, `NoteEditor` is **not** a `View`: using it alone on Apple is a compile error, not a crash. The cost on Apple is compile time and this package, nothing at run time.
 - A UIKit view without a replacement keeps the red box and the banner.
 
 ## Data
 
 1. Swift owns each value.
-2. The host reads every property **inside its graph rule, with dependencies**. The engine's `_makePlatformViewHost` does not fit as it is: it calls `update` without dependencies. A test shows that a view that got `$text` is told "a" and never "b" after the app sets it. We add a host function that tracks, with a regression test, and repair the shared one if the test also fails for the other representables.
-3. Each property is encoded and compared with the bytes that were sent last. Only properties that differ go into the batch. No `Equatable` is needed.
-4. `set` in Dart is a direct call to Swift, like a text edit. Swift notes the bytes that it got as "sent last" before it writes the binding, then reads the binding back. If the binding holds the same, nothing returns: no echo. If the app's setter changed the value, the changed one returns in the same call.
-5. `set` during a build, a layout or while a batch is applied is a programming error: an assertion in debug, in release it waits and runs after the batch.
-6. Closures go by property number and node id. They are looked up when called, so the newest closure runs. After the view is gone, a call does nothing and is counted.
+2. The host reads each property in a graph rule that tracks **both** kinds of storage: graph state and `@Observable` objects (`makeObservedAttribute`). The engine's hook for native views tracks neither in its update: a test shows a view that is told "a" and never "b".
+3. Swift keeps per property the bytes that Dart holds. Encoding is always the same for the same value (dictionary keys sorted). Only properties that differ go into the batch.
+4. `set` in Dart is one call to Swift, with the same rule as a text edit:
+   - The app wrote meanwhile: `set` is refused, the app's value returns.
+   - Else the binding is written and read back. The answer is *accepted* or *changed to this value*. "Bytes that Dart holds" is then that value, so nothing comes again with the next batch.
+   - The view is gone or the session is another one: *ignored*, counted, and Dart changes nothing.
+   Bindings belong to the shown state. The registration ends when the view leaves the **graph**, not when its drawing goes after a removal animation. A binding into a collection checks that its element is still there.
+5. Dart gets values by normal rebuilds. `FlutterBinding<T>` is an immutable pair of `value` and `set`. No notifier that someone must dispose, and no listener that runs in the middle of a batch.
+6. `set` and closures may be called from event handlers, timers and futures. During a build or a layout they are an error in debug; in release they run after the frame, in order, and are dropped if the view is gone by then.
 
 ## Size
 
-A widget cannot be measured by the callback for texts. That callback runs in the middle of Swift's layout; it lays out one paragraph, builds no widget and never calls Swift. A widget would have to be built first, and its code may call Swift. So:
+A widget cannot be measured by the callback for texts: that runs in the middle of Swift's layout, builds no widget and never calls Swift.
 
-- Default: the view takes the size that Swift proposes, as `UIViewRepresentable` does without an intrinsic size. Where the proposal is open (in a scroll view), it needs one of the next two.
-- `sizeThatFits(_:)` in Swift, for sizes that Swift can compute.
-- `.measured`: Flutter lays the widget out with Swift's width and an open height and reports its height. Swift uses it in the **next** frame. Before the first report the widget is laid out but not painted, so nothing jumps on screen. A change of height later is one frame late. A widget that reports a new height more than 10 frames in a row is a loop: logged, and the last height stays.
-- A widget that has no size of its own (for example a list with an open height) is an error: red box and banner.
+- Default: the view takes the proposal. Stacks also ask with zero, open and infinite sizes; for these it answers its minimum, ideal and maximum, by default 0, 10 and infinite, like Apple's representables. Only when the **final** place has an open side is it an error: banner and log.
+- `sizeThatFits` in Swift. It runs again when a property changes, also one that Dart has set. So the version for layout and the version for the wire are two values.
+- `.measured(estimate:)`: Flutter lays the widget out with the width that Swift gave and reports its height. The report is a graph input of its own: it names the width it belongs to, and one for an old width is ignored. Swift uses it in the next frame.
+  So the first frame uses the estimate and views below **do** move once. The estimate is required, because a list would otherwise make far too many rows. The width must be known.
+  A height animation in Flutter is followed one frame late. A loop is a height that comes back to an earlier value again and again at the same width: logged with a banner, the larger one stays until a property or the width changes.
+  A widget that takes all height it can get is laid out in a large finite height and reported, not in an infinite one: Flutter cannot recover from that error in the middle of a layout.
 
 ## Identity and drawing
 
-- A node id is the identity. The widget has a key made of it, so Dart's `State` lives as long as the Swift view and `dispose` follows its disappearance. A row that a lazy list drops loses its `State`, as SwiftUI drops `@State`.
-- It is a child of the one host widget, painted at its node's place among the others, with its clips, transforms and opacity. A sheet covers it for the eye and the finger.
-- After a hot restart Swift sends every property again. Dart `State` is gone, as always.
+- The node id is the widget's key. Dart's `State` lives as long as the Swift view. A row that a lazy list drops loses its `State`, as SwiftUI drops `@State`.
+- The widget is a child of the one host widget, at its node's place among the others, with its clips, transforms and opacity. A sheet covers it for the eye and the finger.
+- What a widget opens in Flutter's overlay (menu, tooltip, selection handles) would lie above a sheet. Each presented level therefore has its own overlay in the host.
 
 ## Widgets with text (gate 4)
 
-A plain `TextField` with its own controller would be a second owner of the text. For a `Binding<String>` the props object offers a `textController` that follows the same rules as our own text field: composing, a write by the app, a value changed by the setter. Using `set` from a text field's `onChanged` is allowed, but the rules during composition then do not hold; the documentation says so.
+A plain `TextField` with its own controller is a second owner of the text. `text.field(...)` gives a controller **and** a focus node, owned by a host widget. Both are needed: the text rules depend on focus. The engine's focused field is then named by node **and** property, because one widget can have two text bindings.
+Calling `set` from `onChanged` of a plain text field works, but not during composition. The documentation says so.
 
 ## Tests
 
-- Gate 1: four small projects, one per row of the table, that must **fail** to build with the expected message, and one that must build.
-- Gate 2, on Android and Windows: one widget, value changed from both sides, counted: each change crosses once, no echo; `State` kept over updates and gone after the view; the same in a lazy list; a sheet over the widget; `.measured` in a scroll view.
-- Gate 4: Pinyin in an embedded text field with `textController`.
-- Lines of widget code and of the `#else` branches count as app-specific in the share number.
+- Gate 1: the failing projects and the good one. A view with `private` properties, a value type of another module.
+- Gate 2, on Android and Windows: value changed from both sides, graph state and `@Observable`; each change crosses once; a `set` that meets an app write; a setter that changes the value; `set` on a deleted row; `State` kept and dropped at the right time, also in a lazy list; a sheet over a widget and over its open menu; `.measured` in a list and with a height animation.
+- Gate 4: Pinyin in two text bindings of one widget.
+- Widget code and `#else` branches count as app-specific in the share number.
+
+## Changed after the review
+
+Accepted: macro instead of a syntax-only generator for the Swift side; named parameters instead of a props object with notifiers; the refuse and answer rules of `set`; tracking of `@Observable`; the measured size as a graph input, with an estimate; repeated heights instead of ten frames; `canImport(Darwin)`; no `View` conformance on Apple; field named by node and property; overlay per level; a failing project per claim.
+Declined: compiling the closure on Apple is not avoided. The owner wants the modifier at the call site, and a closure at a call site is always type-checked.
