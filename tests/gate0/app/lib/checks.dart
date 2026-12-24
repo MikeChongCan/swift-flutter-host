@@ -166,15 +166,24 @@ Future<void> hidden() async {
   String? first;
   gate.onFrame = () => first ??= gate.host.scene.nodes.values.map((node) => node.text?.string).firstWhere((text) => text?.startsWith('seen') ?? false, orElse: () => null);
   await resumed.future.timeout(const Duration(seconds: 10));
-  // The host must ask for this frame itself.
-  await (gate.isTrial ? gate.frame() : wait(200));
+  // The host must ask for this frame itself. Without a screen there is none.
+  await wait(200);
   gate.onFrame = null;
+  if (gate.isTrial) {
+    gate.log('GATE G0 info 3f-phase not run: no screen');
+    listener.dispose();
+    return;
+  }
   gate.check('3f-phase', saved == 'background' && isChanged && (first?.endsWith('background,active') ?? false), 'saved=$saved applied while hidden=$isChanged first frame="$first"');
   listener.dispose();
 }
 
 /// Check 3: an animation after 20 idle seconds starts at its beginning.
 Future<void> animationAfterIdle() async {
+  if (gate.isTrial) {
+    gate.log('GATE G0 info 3g-animation-after-idle not run: no screen');
+    return;
+  }
   await gate.show(TestScene.life);
   await wait(20000);
   final widths = <double>[], clock = Stopwatch();
@@ -184,8 +193,8 @@ Future<void> animationAfterIdle() async {
   clock.start();
   while (widths.isEmpty || widths.last < 200) {
     if (clock.elapsedMilliseconds > 3000) break;
-    // The frames must come from the host's own requests. Without a screen there are none.
-    await (gate.isTrial ? gate.frame() : wait(1));
+    // The frames must come from the host's own requests.
+    await wait(1);
   }
   clock.stop();
   gate.onFrame = null;

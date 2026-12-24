@@ -22,6 +22,9 @@ class MainActivity : FlutterActivity() {
     private var connection: InputConnection? = null
     private var engine = 0
 
+    /** Its engine goes on until the next one has attached. */
+    private var previous: MainActivity? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -32,7 +35,8 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         engine = ++started
-        events += "start $engine"
+        previous = replaced
+        replaced = null
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "gate0").setMethodCallHandler { call, result ->
             when (call.method) {
                 "info" -> result.success("device=${Build.MODEL.replace(' ', '_')} sdk=${Build.VERSION.SDK_INT}")
@@ -48,10 +52,17 @@ class MainActivity : FlutterActivity() {
                 }
                 "replace" -> {
                     result.success(null)
+                    replaced = this
                     startActivity(Intent(this, MainActivity::class.java))
-                    finish()
                 }
-                // The last two: did the old engine end before the new one started?
+                // The new session is there. Only now the old engine ends, with all that its plugins do then.
+                "attached" -> {
+                    events += "attach $engine"
+                    previous?.finish()
+                    previous = null
+                    result.success(null)
+                }
+                // The last two: did the old engine end before the new one's session was there?
                 "engines" -> result.success(events.takeLast(2).joinToString())
                 "script" -> run(call.arguments as List<Map<String, Any>>, result)
                 "cold" -> result.success(intent.getStringExtra("cold"))
@@ -60,9 +71,10 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+    override fun onDestroy() {
+        // In here the engine ends and tells its plugins.
+        super.onDestroy()
         events += "end $engine"
-        super.cleanUpFlutterEngine(flutterEngine)
     }
 
     /**
@@ -131,6 +143,7 @@ class MainActivity : FlutterActivity() {
     private companion object {
         /** Outlives engines and activities. */
         var started = 0
+        var replaced: MainActivity? = null
         val events = mutableListOf<String>()
     }
 }

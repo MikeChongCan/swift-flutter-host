@@ -104,7 +104,11 @@ void Typist::OnCall(const Call& call, std::unique_ptr<Result> result) {
     ::QueryPerformanceCounter(&start);
     HWCT session = ::OpenThreadWaitChainSession(0, nullptr);
     ::QueryPerformanceCounter(&end);
-    if (session) ::CloseThreadWaitChainSession(session);
+    if (!session) {
+      result->Error("chain", "OpenThreadWaitChainSession failed");
+      return;
+    }
+    ::CloseThreadWaitChainSession(session);
     result->Success(EncodableValue(1000.0 * (end.QuadPart - start.QuadPart) / frequency.QuadPart));
   } else if (name == "cover") {
     ::ShowWindow(window_, SW_MINIMIZE);

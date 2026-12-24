@@ -27,6 +27,6 @@ if [ -f "$mine" ]; then while read -r old; do rm -f "$libs/$old"; done < "$mine"
 cp "$build"/out/Products/Release-android-aarch64/lib*.so "$libs/"
 bin=$(ls -d "$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/*/bin)
 cp "$bin/../sysroot/usr/lib/aarch64-linux-android/libc++_shared.so" "$libs/"
-"$bin/llvm-strip" --strip-unneeded "$libs"/*.so
+while read -r new; do "$bin/llvm-strip" --strip-unneeded "$libs/$new"; done < "$mine"
 ls -l "$libs"
 "$tools/android-check" "$libs"

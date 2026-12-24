@@ -38,6 +38,7 @@ Future<void> afterRestart() async {
     final left = gate.pump().outstanding;
     await gate.startServer();
     await gate.show(TestScene.life);
+    if (Platform.isAndroid) await gate.platform('attached');
     gate.startSources(10, 0.1);
     await wait(1400);
     final bool isPassed;
@@ -47,7 +48,7 @@ Future<void> afterRestart() async {
     if (kind != 'restart') {
       // The check is about this order, so another one is a failure.
       order = await gate.engines();
-      final isFirstEnded = RegExp(r'^end \d+, start \d+$').hasMatch(order), isFirstStarted = RegExp(r'^start \d+, end \d+$').hasMatch(order);
+      final isFirstEnded = RegExp(r'^end \d+, attach \d+$').hasMatch(order), isFirstStarted = RegExp(r'^attach \d+, end \d+$').hasMatch(order);
       if (!(kind == 'recreate' ? isFirstEnded : isFirstStarted)) failures.add('#$index order "$order"');
     }
     // Only if the new session works with the old one's wake still out.
@@ -117,7 +118,7 @@ Future<void> _hotRestart({required bool force}) async {
   final ready = ReceivePort();
   await Isolate.spawn(_requestRestart, (uri.replace(scheme: 'ws', path: '${uri.path}ws').toString(), kernel.uri.toString(), folder.uri.toString(), ready.sendPort));
   final messages = StreamIterator(ready);
-  await messages.moveNext();
+  if (!await messages.moveNext().timeout(const Duration(seconds: 15))) throw StateError('no helper');
   final go = messages.current as SendPort;
   gate.progress['forced'] = force;
   gate.save();
