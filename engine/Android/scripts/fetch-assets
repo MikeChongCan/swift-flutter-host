@@ -1,0 +1,16 @@
+#!/bin/bash
+# The Material Symbols variable font (Apache 2.0, google/material-design-icons) that the Android and Linux backends use
+# for Image(systemName:), as SF Symbols can't be shipped off Apple's platforms. In git it's cut to the glyphs
+# SymbolNames.swift maps to (Android/tools/symbol-fonts); --full-font downloads the whole one, for cutting it again, to
+# .build/MaterialSymbolsOutlined.ttf.
+set -e
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+DIR="$ROOT/Android/swiftui/src/main/assets"
+if [ "$1" = --full-font ]; then
+  mkdir -p "$ROOT/.build"; FONT="$ROOT/.build/MaterialSymbolsOutlined.ttf"
+  curl -fsSL -o "$FONT.tmp" 'https://raw.githubusercontent.com/google/material-design-icons/master/variablefont/MaterialSymbolsOutlined%5BFILL%2CGRAD%2Copsz%2Cwght%5D.ttf'
+  mv "$FONT.tmp" "$FONT"
+  exit 0
+fi
+[ "$(shasum -a 256 <"$ROOT/Sources/SwiftUIAndroid/SymbolNames.swift" | cut -d' ' -f1)" = "$(cat "$DIR/symbol-fonts.sha256" 2>/dev/null)" ] \
+  || echo "SymbolNames.swift changed since the symbol fonts were cut: run Android/tools/symbol-fonts" >&2
