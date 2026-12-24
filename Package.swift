@@ -15,7 +15,7 @@ let package = Package(
                 // Swift's static URLSession brings curl, but does not name what curl needs. libz is part of Android.
                 .linkedLibrary("ssl", .when(platforms: [.android])), .linkedLibrary("crypto", .when(platforms: [.android])),
                 .linkedLibrary("z", .when(platforms: [.android])),
-                .linkedLibrary("user32", .when(platforms: [.windows])),
+                .linkedLibrary("user32", .when(platforms: [.windows])), .linkedLibrary("advapi32", .when(platforms: [.windows])),
             ]),
         .target(name: "FlutterBackend", dependencies: ["CHost", .product(name: "_SwiftUICore", package: "SwiftUI")]),
         .testTarget(name: "FlutterBackendTests", dependencies: ["FlutterBackend", "CHost"], path: "tests/FlutterBackendTests"),
