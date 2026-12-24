@@ -187,8 +187,9 @@ if standIns {
     ]
 }
 
-#if os(Linux)
-// Native Linux build (GTK backend): the other platforms' backends are left out.
+#if os(Linux) && !V57_ANDROID
+// Native Linux build (GTK backend): the other platforms' backends are left out. A cross build for Android on Linux
+// (`-Xbuild-tools-swiftc -DV57_ANDROID`) needs them.
 let excluded: Set<String> = ["SwiftUIAppKit", "CSwiftUIAndroid", "SwiftUIAndroid"]
 package.targets.removeAll { excluded.contains($0.name) }
 package.products.removeAll { excluded.contains($0.name) }
