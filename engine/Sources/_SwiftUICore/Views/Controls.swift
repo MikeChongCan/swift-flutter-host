@@ -764,8 +764,9 @@ struct _TextInput: View {
     var currentSelection: Range<Int>? {
         if let styledText, let styledSelection { return styledSelection.utf16Range(styledText.wrappedValue) }
         guard case .selection(let range)? = selection?.wrappedValue?.indices else { return nil }
-        let text = text.wrappedValue
-        guard let lower = range.lowerBound.samePosition(in: text.utf16), let upper = range.upperBound.samePosition(in: text.utf16) else { return nil }
+        // The app may have shortened the text and left the selection.
+        let text = text.wrappedValue, end = text.endIndex
+        guard let lower = min(range.lowerBound, end).samePosition(in: text.utf16), let upper = min(range.upperBound, end).samePosition(in: text.utf16) else { return nil }
         let start = text.utf16.distance(from: text.utf16.startIndex, to: lower)
         return start..<(start + text.utf16.distance(from: lower, to: upper))
     }
@@ -861,27 +862,30 @@ struct _TextInput: View {
         }
         let viewAttribute = view.attribute
         var actions = RenderActions()
+        // The three text actions use the field as it is shown. After an app change that hands the field another binding, an edit still
+        // belongs to the old one until the next update; `value` would update the graph here and write old text into the new binding.
         actions.setText = { [weak viewAttribute] value in
-            guard let viewAttribute else { return }
-            AnyAttribute.withoutDependencies { viewAttribute.value.text.wrappedValue = value }
+            guard let field = viewAttribute?.peekValue else { return }
+            AnyAttribute.withoutDependencies { field.text.wrappedValue = value }
         }
         actions.currentText = { [weak viewAttribute] in
             guard let field = viewAttribute?.peekValue else { return nil }
             return AnyAttribute.withoutDependencies { TextFieldValue(text: field.text.wrappedValue, selection: field.currentSelection) }
         }
         actions.setSelection = { [weak viewAttribute] offsets in
-            guard let viewAttribute else { return }
+            guard let field = viewAttribute?.peekValue else { return }
             AnyAttribute.withoutDependencies {
-                let field = viewAttribute.value
                 if let styled = field.styledText, let selection = field.styledSelection {
                     return selection.set(offsets, styled.wrappedValue)
                 }
                 guard let selection = field.selection else { return }
-                let utf16 = field.text.wrappedValue.utf16
-                let count = utf16.count
-                let lower = utf16.index(utf16.startIndex, offsetBy: min(max(0, offsets.lowerBound), count))
-                let upper = utf16.index(utf16.startIndex, offsetBy: min(max(0, offsets.upperBound), count))
-                let range = lower..<upper
+                let text = field.text.wrappedValue, utf16 = text.utf16
+                func index(_ offset: Int) -> String.Index {
+                    let index = utf16.index(utf16.startIndex, offsetBy: min(max(0, offset), utf16.count))
+                    // Not into the middle of a surrogate pair
+                    return index.samePosition(in: text.unicodeScalars) ?? utf16.index(before: index)
+                }
+                let range = index(offsets.lowerBound)..<index(offsets.upperBound)
                 if case .selection(let current)? = selection.wrappedValue?.indices, current == range { return }
                 selection.wrappedValue = TextSelection(range: range)
             }

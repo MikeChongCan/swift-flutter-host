@@ -182,7 +182,12 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   void _apply(NativeRecord record) {
-    session = record.session;
+    if (session == 0) session = record.session;
+    if (record.session != session) {
+      // Another engine's session has replaced this one. Nothing happened in Swift.
+      close();
+      return;
+    }
     if (record.batchLength > 0) {
       scene.apply(Uint8List.fromList(record.batch.asTypedList(record.batchLength)));
       notifyListeners();
@@ -215,7 +220,7 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
     _timer = Timer(Duration(microseconds: (deadline * 1e6).ceil()), () {
       _timer = null;
       _timerDue = double.infinity;
-      _call(native.timers);
+      _call(() => native.timers(session));
     });
   }
 
@@ -225,23 +230,23 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
     // Flutter's first frame has no vsync and so no timestamp.
     final now = native.monotonicTime();
     if (now - time > 0.1) time = now;
-    _call(() => native.frame(time, view.physicalSize.width / ratio, view.physicalSize.height / ratio, ratio));
+    _call(() => native.frame(session, time, view.physicalSize.width / ratio, view.physicalSize.height / ratio, ratio));
   }
 
-  void drain() => _call(native.drain);
+  void drain() => _call(() => native.drain(session));
 
   /// A function of the app's own library that returns a record (`callFromDart` in Swift).
-  void perform(Pointer<NativeRecord> Function() function) => _call(function);
+  void perform(SessionCall function) => _call(() => function(session));
 
-  void send(HostEvent event, int node, [double a = 0]) => _call(() => native.event(node, event.index + 1, a, 0, 0, nullptr, 0));
+  void send(HostEvent event, int node, [double a = 0]) => _call(() => native.event(session, node, event.index + 1, a, 0, 0, nullptr, 0));
 
   void sendEdit(int node, TextEditingValue value) {
     final bytes = utf8.encode(value.text), text = allocate<Uint8>(bytes.length);
     text.asTypedList(bytes.length).setAll(0, bytes);
-    final selection = value.selection.isValid ? value.selection : TextSelection.collapsed(offset: value.text.length);
+    final selection = value.selection;
     _call(() {
       try {
-        return native.edit(node, ++_sequence, text, bytes.length, selection.start, selection.end, value.composing.isValid && !value.composing.isCollapsed ? 1 : 0);
+        return native.edit(session, node, ++_sequence, text, bytes.length, selection.start, selection.end, value.composing.isValid && !value.composing.isCollapsed ? 1 : 0);
       } finally {
         free(text);
       }
@@ -265,6 +270,6 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
     final phase = _phaseOf(state);
     if (phase == _phase) return;
     _phase = phase;
-    _call(() => native.phase(phase));
+    _call(() => native.phase(session, phase));
   }
 }

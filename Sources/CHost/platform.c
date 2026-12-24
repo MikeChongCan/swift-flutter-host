@@ -14,7 +14,7 @@ void sf_log(const char *line) { fprintf(stderr, "%s\n", line); fflush(stderr); }
 
 int64_t sf_thread_id(void) { return GetCurrentThreadId(); }
 
-/// Windows does not name it: it is the oldest thread of the process.
+/// Windows does not name it: it is the oldest thread of the process. Asked once, because thread times follow the wall clock.
 static DWORD oldest_thread(void) {
     HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
     if (snapshot == INVALID_HANDLE_VALUE) return 0;
@@ -36,7 +36,11 @@ static DWORD oldest_thread(void) {
     return oldest;
 }
 
-bool sf_is_process_main_thread(void) { return oldest_thread() == GetCurrentThreadId(); }
+bool sf_is_process_main_thread(void) {
+    static volatile LONG known;
+    if (!known) InterlockedCompareExchange(&known, (LONG)oldest_thread(), 0);
+    return (DWORD)known == GetCurrentThreadId();
+}
 
 double sf_monotonic_time(void) {
     LARGE_INTEGER count, frequency;
@@ -52,6 +56,8 @@ static void (*callback)(void);
 
 static void CALLBACK timer_fired(HWND window, UINT message, UINT_PTR id, DWORD time) {
     KillTimer(NULL, id);
+    // A message of a timer that was cancelled after it was due
+    if (id != timer) return;
     timer = 0;
     if (callback) callback();
 }

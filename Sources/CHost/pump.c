@@ -36,6 +36,8 @@ static sf_pump_state state = SF_PUMP_NO_PORT;
 static sf_post_fn post;
 static int64_t port;
 static sf_pump_stats stats;
+/// The thread saw a signal while there was no session. An auto-reset event is gone after that, so this remembers it.
+static bool is_signaled;
 
 static void set_state(sf_pump_state next) {
     state = next;
@@ -59,11 +61,15 @@ static void run(void) {
     for (;;) {
         LOCK();
         while (state != SF_PUMP_WAITING) WAIT_FOR_CHANGE();
-        UNLOCK();
-        wait_for_work();
-        LOCK();
-        // Without a session the signal may go unanswered: attach drains before it lets this thread wait again.
+        if (!is_signaled) {
+            UNLOCK();
+            wait_for_work();
+            LOCK();
+            is_signaled = true;
+        }
+        // Else the session ended meanwhile: the signal is for the next one.
         if (state == SF_PUMP_WAITING) {
+            is_signaled = false;
             dart_message message = { .type = DART_INT64, .value.as_int64 = 0 };
             if (post(port, &message)) {
                 stats.posted++;
@@ -84,20 +90,23 @@ static unsigned __stdcall thread_main(void *unused) { run(); return 0; }
 static void *thread_main(void *unused) { run(); return NULL; }
 #endif
 
-void sf_pump_start(intptr_t work_handle) {
+bool sf_pump_start(intptr_t work_handle) {
     LOCK();
     if (!started) {
-        started = true;
         handle = work_handle;
 #ifdef _WIN32
-        CloseHandle((HANDLE)_beginthreadex(NULL, 0, thread_main, NULL, 0, NULL));
+        HANDLE thread = (HANDLE)_beginthreadex(NULL, 0, thread_main, NULL, 0, NULL);
+        started = thread != NULL;
+        if (started) CloseHandle(thread);
 #else
         pthread_t thread;
-        pthread_create(&thread, NULL, thread_main, NULL);
-        pthread_detach(thread);
+        started = pthread_create(&thread, NULL, thread_main, NULL) == 0;
+        if (started) pthread_detach(thread);
 #endif
     }
+    bool runs = started;
     UNLOCK();
+    return runs;
 }
 
 void sf_pump_attach(sf_post_fn new_post, int64_t new_port) {
@@ -119,6 +128,7 @@ void sf_pump_detach(void) {
 bool sf_pump_begin_drain(void) {
     LOCK();
     bool answers = state == SF_PUMP_OUTSTANDING;
+    is_signaled = false;
     UNLOCK();
 #ifndef _WIN32
     struct pollfd descriptor = { .fd = (int)handle, .events = POLLIN };

@@ -131,7 +131,7 @@ class SwiftTextFieldState extends State<SwiftTextField> {
   @override
   Widget build(BuildContext context) {
     final content = widget.content, font = content.font;
-    return EditableText(
+    final editor = EditableText(
       controller: controller,
       focusNode: focus,
       readOnly: !content.isEnabled,
@@ -146,6 +146,21 @@ class SwiftTextFieldState extends State<SwiftTextField> {
       autocorrect: true,
       enableSuggestions: true,
       keyboardType: content.isMultiline ? TextInputType.multiline : TextInputType.text,
+    );
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: focus.requestFocus,
+      child: Stack(
+        children: [
+          ListenableBuilder(
+            listenable: controller,
+            builder: (_, _) => controller.text.isEmpty
+                ? Text(content.placeholder, maxLines: 1, style: editor.style.copyWith(color: const Color(0x4D3C3C43)))
+                : const SizedBox.shrink(),
+          ),
+          editor,
+        ],
+      ),
     );
   }
 }

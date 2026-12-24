@@ -15,7 +15,8 @@ struct FocusedField {
 
     struct Edit {
         var text: String
-        var selection: Range<Int>
+        /// Nil: Flutter has none.
+        var selection: Range<Int>?
         var isComposing = false
     }
 
@@ -35,6 +36,8 @@ struct FocusedField {
     /// The app has written since the last call.
     var hasUnseenWrite: Bool { read().map { $0 != observed } ?? false }
 
+    private static func isSame(_ a: String, _ b: String) -> Bool { a.utf8.elementsEqual(b.utf8) }
+
     /// After any call.
     mutating func appWrite() -> Answer? {
         guard let value = read(), value != observed else { return nil }
@@ -49,11 +52,14 @@ struct FocusedField {
             return write
         }
         guard let actions = node?.actions else { return nil }
-        if edit.text != observed.text { actions.setText?(edit.text) }
-        actions.setSelection?(edit.selection)
+        if !Self.isSame(edit.text, observed.text) { actions.setText?(edit.text) }
+        // The binding's setter may have moved the selection itself. That one counts.
+        let written = read(), count = written?.text.utf16.count ?? 0
+        let isMoved = written?.selection.map { $0 != observed.selection?.clamped(to: 0..<count) } ?? false
+        if !isMoved, let selection = edit.selection { actions.setSelection?(selection) }
         guard let value = read() else { return nil }
         observed = value
-        let isKept = value.text == edit.text && (value.selection == nil || value.selection == edit.selection)
+        let isKept = Self.isSame(value.text, edit.text) && (value.selection == nil || edit.selection == nil || value.selection == edit.selection)
         if isKept { return nil }
         if edit.isComposing {
             suppressed = true

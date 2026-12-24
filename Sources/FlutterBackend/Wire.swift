@@ -97,8 +97,50 @@ extension ResolvedText {
         if background != nil { parts.append("text background") }
         if minimumScaleFactor != 1 { parts.append("minimumScaleFactor") }
         if truncationMode != .tail { parts.append("truncationMode") }
-        if font.name != nil { parts.append("custom font") }
-        if font.design == .serif || font.design == .rounded { parts.append("font design") }
+        if isRedacted { parts.append("redacted") }
+        if gradient != nil { parts.append("gradient") }
+        if link != nil { parts.append("link") }
+        if allowsTightening { parts.append("allowsTightening") }
+        if contentTransition != .interpolate { parts.append("contentTransition") }
+        return parts + font.unsupportedParts
+    }
+}
+
+extension Font.Resolved {
+    var unsupportedParts: [String] {
+        (name != nil ? ["custom font"] : []) + (design == .serif || design == .rounded ? ["font design"] : [])
+    }
+}
+
+extension ResolvedTextField {
+    var unsupportedParts: [String] {
+        var parts = font.unsupportedParts
+        if style == .roundedBorder || style == .squareBorder { parts.append("textFieldStyle") }
+        if alignment != .leading { parts.append("multilineTextAlignment") }
+        if keyboardType != 0 { parts.append("keyboardType") }
+        if autocapitalization != nil { parts.append("textInputAutocapitalization") }
+        if isAutocorrectionDisabled { parts.append("autocorrectionDisabled") }
+        if contentType != nil { parts.append("textContentType") }
+        if lineSpacing != 0 { parts.append("lineSpacing") }
+        if !foregroundRuns.isEmpty || !styleRuns.isEmpty { parts.append("styled runs") }
+        if showsLineNumbers { parts.append("line numbers") }
+        if showsFindNavigator { parts.append("findNavigator") }
+        if showsFormattingControls { parts.append("formatting controls") }
+        return parts
+    }
+}
+
+extension ResolvedButton {
+    var unsupportedParts: [String] {
+        var parts: [String] = []
+        switch style {
+        case .plain, .borderless, .link: break
+        case .automatic, .bordered, .borderedProminent: parts.append("buttonStyle \(style)")
+        }
+        if tint != nil { parts.append("tint") }
+        if repeats { parts.append("buttonRepeatBehavior") }
+        if borderShape != .automatic { parts.append("buttonBorderShape") }
+        if isOn { parts.append("selected toggle") }
         return parts
     }
 }

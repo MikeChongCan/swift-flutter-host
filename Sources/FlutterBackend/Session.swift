@@ -21,6 +21,8 @@ public final class Session {
     private var clock: Double
     private var frameNumber: UInt32 = 0
     private var isVisible: Bool
+    /// Dart knows that a frame is wanted and has not made it yet.
+    private var isFrameRequested = false
     private var size: CGSize
     private var lastSequence: Int64 = 0
     var stats = sf_session_stats()
@@ -34,7 +36,10 @@ public final class Session {
         backend.textEnvironment.pixelRatio = pixelRatio
         graph = makeGraph(backend)
         graph.setProposedSize(ProposedViewSize(size))
-        graph.setEnvironment { $0.scenePhase = isVisible ? .active : .background }
+        graph.setEnvironment {
+            $0.scenePhase = isVisible ? .active : .background
+            $0.displayScale = pixelRatio
+        }
         graph.clock = { [unowned self] in clock }
         backend.unsupported = { [unowned self] name, node in
             stats.unsupported += 1
@@ -49,7 +54,16 @@ public final class Session {
 
     // MARK: Steps
 
-    var wantsFrame: Bool { isVisible && (graph.needsUpdate || graph.hasActiveAnimations) }
+    private var wantsFrame: Bool { isVisible && (graph.needsUpdate || graph.hasActiveAnimations) }
+
+    /// For the record that goes to Dart.
+    func requestFrame() -> Bool {
+        isFrameRequested = wantsFrame
+        return isFrameRequested
+    }
+
+    /// Something happened outside of a call from Dart that Dart must know.
+    var mustWake: Bool { (wantsFrame && !isFrameRequested) || (field?.hasUnseenWrite ?? false) }
 
     /// The only place where the graph updates (plan, rule 8).
     private func step(at time: Double) {
@@ -63,6 +77,7 @@ public final class Session {
     }
 
     func frame(time: Double, size: CGSize, pixelRatio: CGFloat) {
+        isFrameRequested = false
         if size != self.size {
             self.size = size
             graph.setProposedSize(ProposedViewSize(size))
@@ -113,25 +128,24 @@ public final class Session {
                 field = nil
                 backend.focusedField = nil
             }
+            // A change that was kept from Flutter during a composition, and batches had left it out.
+            if let value = actions.currentText?() { answer = (id, .write(value)) }
             actions.focusChanged?(false)
         }
     }
 
     func edit(_ edit: FocusedField.Edit, node id: Int32, sequence: Int64) {
         stats.edits += 1
-        if sequence != lastSequence + 1 { stats.order_errors += 1 }
+        let isNext = sequence == lastSequence + 1, isOld = sequence <= lastSequence, isFocused = field?.id == id
+        if !isNext || !isFocused { stats.order_errors += 1 }
+        if isOld { return }
         lastSequence = sequence
-        guard field?.id == id else {
-            stats.order_errors += 1
-            return
-        }
+        guard isFocused else { return }
         var refused = false, suppressed = false
         if let result = field?.apply(edit, refused: &refused, suppressed: &suppressed) { answer = (id, result) }
         if refused { stats.refused_edits += 1 }
         if suppressed { stats.suppressed_transforms += 1 }
     }
-
-    var hasUnseenWrite: Bool { field?.hasUnseenWrite ?? false }
 
     /// After every call: what the app wrote to the focused field meanwhile.
     func observeField() {

@@ -103,6 +103,7 @@ public final class FlutterBackend: RenderBackend {
         case .color(let color):
             operations.color(color)
         case .textField(let field):
+            for part in field.unsupportedParts { unsupported("TextField: \(part)", node) }
             let carriesText = focusedField != view.id
             operations.bool(carriesText)
             operations.string(carriesText ? field.text : "")
@@ -116,6 +117,7 @@ public final class FlutterBackend: RenderBackend {
             operations.bool(field.isMultiline || field.wraps)
             operations.bool(field.wantsFocus)
         case .button(let button):
+            for part in button.unsupportedParts { unsupported("Button: \(part)", node) }
             operations.bool(button.isEnabled)
         case .empty, .effect(.group), .effect(.tapTarget):
             break
@@ -155,6 +157,27 @@ public final class FlutterBackend: RenderBackend {
             operations.f32(value)
         }
     }
+
+    // MARK: Not there yet. The protocol's own versions do nothing without a word.
+
+    public func openURL(_ url: URL) { unsupported("openURL", nil) }
+    public func revealFile(_ url: URL) { unsupported("revealFile", nil) }
+    public func presentFileDialog(_ request: FileDialogRequest, completion: @escaping @MainActor ([URL]?) -> Void) {
+        unsupported("file dialog", nil)
+        completion(nil)
+    }
+    public func share(_ items: [Any]) { unsupported("share", nil) }
+    public func writeToPasteboard(_ items: [Any]) { unsupported("pasteboard, write", nil) }
+    public func readPasteboard() -> [NSItemProvider] { unsupported("pasteboard, read", nil); return [] }
+    public func readPasteboardString() -> String? { unsupported("pasteboard, read", nil); return nil }
+    public func performHapticFeedback(_ feedback: SensoryFeedback) { unsupported("sensoryFeedback", nil) }
+    public func decodeImage(_ data: Data, scale: CGFloat) -> PlatformImage? { unsupported("image data", nil); return nil }
+    public func updateAccessibility(of view: AnyObject, node: RenderNode) {
+        // Asked for each node: one line is enough.
+        if !hasReportedAccessibility { unsupported("accessibility", nil) }
+        hasReportedAccessibility = true
+    }
+    private var hasReportedAccessibility = false
 
     /// The changes since the last batch, nil without any. The caller owns the bytes: nothing here can drop them (plan, rule 8).
     func takeBatch(session: Int32, frame: UInt32) -> [UInt8]? {

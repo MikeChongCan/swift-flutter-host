@@ -11,9 +11,11 @@ public func sf_check_threads() -> Int32 {
 
 /// Runs a call from Dart on the main actor: Dart's thread is the main thread, or `sf_attach` has refused. For the functions of this file
 /// and for those that an app or a test exports to Dart itself.
-public func callFromDart(_ body: @MainActor () -> Void) -> UnsafePointer<sf_record> {
+public func callFromDart(session: Int32, _ body: @MainActor () -> Void) -> UnsafePointer<sf_record> { call(session: session, body) }
+
+private func call(session: Int32?, _ body: @MainActor () -> Void) -> UnsafePointer<sf_record> {
     nonisolated(unsafe) var record: UnsafePointer<sf_record>!
-    MainActor.assumeIsolated { record = Calls.run(body) }
+    MainActor.assumeIsolated { record = Calls.run(session: session, body) }
     return record
 }
 
@@ -40,11 +42,10 @@ public func sf_attach(_ info: UnsafePointer<sf_attach_info>) -> UnsafePointer<sf
         guard Session.makeScene != nil else { return false }
         // A hot restart ends the isolate without a word: its session is still here.
         detach()
-        Calls.startPump()
-        return true
+        return Calls.startPump()
     }
     guard isReady else { return nil }
-    return callFromDart {
+    return call(session: nil) {
         let dart = DartTextMeasurer(measure)
         measurer = dart
         nextSession += 1
@@ -63,19 +64,19 @@ public func sf_detach(_ session: Int32) {
 }
 
 @_cdecl("sf_frame")
-public func sf_frame(_ time: Double, _ width: Double, _ height: Double, _ pixelRatio: Double) -> UnsafePointer<sf_record> {
-    callFromDart { Session.current?.frame(time: time, size: CGSize(width: width, height: height), pixelRatio: pixelRatio) }
+public func sf_frame(_ session: Int32, _ time: Double, _ width: Double, _ height: Double, _ pixelRatio: Double) -> UnsafePointer<sf_record> {
+    callFromDart(session: session) { Session.current?.frame(time: time, size: CGSize(width: width, height: height), pixelRatio: pixelRatio) }
 }
 
 @_cdecl("sf_drain")
-public func sf_drain() -> UnsafePointer<sf_record> { callFromDart { Calls.drain() } }
+public func sf_drain(_ session: Int32) -> UnsafePointer<sf_record> { callFromDart(session: session) { Calls.drain() } }
 
 @_cdecl("sf_timers")
-public func sf_timers() -> UnsafePointer<sf_record> { callFromDart {} }
+public func sf_timers(_ session: Int32) -> UnsafePointer<sf_record> { callFromDart(session: session) {} }
 
 @_cdecl("sf_event")
-public func sf_event(_ node: Int32, _ type: Int32, _ a: Double, _ b: Double, _ c: Double, _ text: UnsafePointer<UInt8>?, _ length: Int32) -> UnsafePointer<sf_record> {
-    callFromDart {
+public func sf_event(_ session: Int32, _ node: Int32, _ type: Int32, _ a: Double, _ b: Double, _ c: Double, _ text: UnsafePointer<UInt8>?, _ length: Int32) -> UnsafePointer<sf_record> {
+    callFromDart(session: session) {
         guard let event = Session.Event(rawValue: type) else {
             HostLog.write("error: unknown event \(type)")
             return
@@ -86,18 +87,24 @@ public func sf_event(_ node: Int32, _ type: Int32, _ a: Double, _ b: Double, _ c
 
 @_cdecl("sf_edit")
 public func sf_edit(
-    _ node: Int32, _ sequence: Int64, _ text: UnsafePointer<UInt8>?, _ length: Int32, _ start: Int32, _ end: Int32, _ composing: Int32
+    _ session: Int32, _ node: Int32, _ sequence: Int64, _ text: UnsafePointer<UInt8>?, _ length: Int32, _ start: Int32, _ end: Int32, _ composing: Int32
 ) -> UnsafePointer<sf_record> {
     let string = String(decoding: UnsafeBufferPointer(start: text, count: Int(length)), as: UTF8.self)
     let count = string.utf16.count, lower = min(max(0, Int(start)), count), upper = min(max(lower, Int(end)), count)
-    return callFromDart {
-        Session.current?.edit(.init(text: string, selection: lower..<upper, isComposing: composing != 0), node: node, sequence: sequence)
+    return callFromDart(session: session) {
+        Session.current?.edit(.init(text: string, selection: start < 0 ? nil : lower..<upper, isComposing: composing != 0), node: node, sequence: sequence)
     }
 }
 
 @_cdecl("sf_phase")
-public func sf_phase(_ phase: Int32) -> UnsafePointer<sf_record> {
-    callFromDart { Session.current?.setPhase(Session.Phase(rawValue: phase) ?? .active) }
+public func sf_phase(_ session: Int32, _ phase: Int32) -> UnsafePointer<sf_record> {
+    callFromDart(session: session) {
+        guard let phase = Session.Phase(rawValue: phase) else {
+            HostLog.write("error: unknown phase \(phase)")
+            return
+        }
+        Session.current?.setPhase(phase)
+    }
 }
 
 @_cdecl("sf_read_session_stats")

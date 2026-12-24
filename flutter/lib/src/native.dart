@@ -8,6 +8,9 @@ import 'dart:typed_data';
 const abiVersion = 1;
 
 typedef MeasureNative = Int32 Function(Pointer<Uint8>, Int32, Float, Pointer<Float>);
+/// A call that has only the number of the session, also those that an app exports itself (`callFromDart` in Swift).
+typedef SessionCallNative = Pointer<NativeRecord> Function(Int32);
+typedef SessionCall = Pointer<NativeRecord> Function(int);
 typedef PostNative = Bool Function(Int64, Pointer<Void>);
 
 final class AttachInfo extends Struct {
@@ -111,20 +114,20 @@ class NativeLibrary {
       .lookupFunction<Pointer<NativeRecord> Function(Pointer<AttachInfo>), Pointer<NativeRecord> Function(Pointer<AttachInfo>)>('sf_attach');
   late final detach = library.lookupFunction<Void Function(Int32), void Function(int)>('sf_detach');
   late final frame = library.lookupFunction<
-    Pointer<NativeRecord> Function(Double, Double, Double, Double),
-    Pointer<NativeRecord> Function(double, double, double, double)
+    Pointer<NativeRecord> Function(Int32, Double, Double, Double, Double),
+    Pointer<NativeRecord> Function(int, double, double, double, double)
   >('sf_frame');
-  late final drain = library.lookupFunction<Pointer<NativeRecord> Function(), Pointer<NativeRecord> Function()>('sf_drain');
-  late final timers = library.lookupFunction<Pointer<NativeRecord> Function(), Pointer<NativeRecord> Function()>('sf_timers');
+  late final drain = library.lookupFunction<SessionCallNative, SessionCall>('sf_drain');
+  late final timers = library.lookupFunction<SessionCallNative, SessionCall>('sf_timers');
   late final event = library.lookupFunction<
-    Pointer<NativeRecord> Function(Int32, Int32, Double, Double, Double, Pointer<Uint8>, Int32),
-    Pointer<NativeRecord> Function(int, int, double, double, double, Pointer<Uint8>, int)
+    Pointer<NativeRecord> Function(Int32, Int32, Int32, Double, Double, Double, Pointer<Uint8>, Int32),
+    Pointer<NativeRecord> Function(int, int, int, double, double, double, Pointer<Uint8>, int)
   >('sf_event');
   late final edit = library.lookupFunction<
-    Pointer<NativeRecord> Function(Int32, Int64, Pointer<Uint8>, Int32, Int32, Int32, Int32),
-    Pointer<NativeRecord> Function(int, int, Pointer<Uint8>, int, int, int, int)
+    Pointer<NativeRecord> Function(Int32, Int32, Int64, Pointer<Uint8>, Int32, Int32, Int32, Int32),
+    Pointer<NativeRecord> Function(int, int, int, Pointer<Uint8>, int, int, int, int)
   >('sf_edit');
-  late final phase = library.lookupFunction<Pointer<NativeRecord> Function(Int32), Pointer<NativeRecord> Function(int)>('sf_phase');
+  late final phase = library.lookupFunction<Pointer<NativeRecord> Function(Int32, Int32), Pointer<NativeRecord> Function(int, int)>('sf_phase');
   late final monotonicTime = library.lookupFunction<Double Function(), double Function()>('sf_monotonic_time');
   late final readPumpStats = library.lookupFunction<Void Function(Pointer<PumpStats>), void Function(Pointer<PumpStats>)>('sf_pump_read_stats');
   late final readSessionStats = library

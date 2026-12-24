@@ -1,10 +1,13 @@
 import CHost
 import Foundation
 import Testing
+#if os(Windows)
+import WinSDK
+#endif
 
 nonisolated(unsafe) private var isolateIsAlive = true
 
-/// The wake-up thread, with a pipe in place of the main queue's handle. One test: there is one pump per process.
+/// The wake-up thread, with a pipe or an auto-reset event in place of the main queue's handle. One test: there is one pump per process.
 @Suite struct PumpTests {
     private var stats: sf_pump_stats { var stats = sf_pump_stats(); sf_pump_read_stats(&stats); return stats }
 
@@ -12,35 +15,47 @@ nonisolated(unsafe) private var isolateIsAlive = true
     private func reaches(_ condition: (sf_pump_stats) -> Bool) -> Bool {
         for _ in 0..<2000 {
             if condition(stats) { return true }
-            usleep(1000)
+            pause(1)
         }
         return false
     }
 
-    @Test func oneWakeAtATimeAcrossRestarts() {
+    private func pause(_ milliseconds: Double) { Thread.sleep(forTimeInterval: milliseconds / 1000) }
+
+    /// The handle that the pump waits on, and what signals it.
+    private func makeHandle() -> (Int, () -> Void) {
+        #if os(Windows)
+        let event = CreateEventW(nil, false, false, nil)!
+        return (Int(bitPattern: event), { SetEvent(event) })
+        #else
         var pipes: [Int32] = [0, 0]
         #expect(pipe(&pipes) == 0)
         let output = pipes[1]
-        func signal() { var value: UInt64 = 1; _ = write(output, &value, 8) }
+        return (Int(pipes[0]), { var value: UInt64 = 1; _ = write(output, &value, 8) })
+        #endif
+    }
+
+    @Test func oneWakeAtATimeAcrossRestarts() {
+        let (handle, signal) = makeHandle()
         let post: sf_post_fn = { _, _ in isolateIsAlive }
 
         // Work before a session: nothing is posted.
-        sf_pump_start(Int(pipes[0]))
+        #expect(sf_pump_start(handle))
         signal()
-        usleep(20_000)
+        pause(20)
         #expect(stats.posted == 0)
 
         // The first drain answers no wake. After it the pump waits, once.
         #expect(!sf_pump_begin_drain())
         sf_pump_end_drain(false)
         sf_pump_attach(post, 1)
-        usleep(20_000)
+        pause(20)
         #expect(stats.posted == 0, "the first drain took the signal")
 
         // The handle stays readable while Dart is slow: still one wake.
         signal(); signal()
         #expect(reaches { $0.posted == 1 })
-        usleep(20_000)
+        pause(20)
         #expect(stats.posted == 1)
         #expect(stats.state == Int32(SF_PUMP_OUTSTANDING.rawValue))
 
@@ -48,8 +63,10 @@ nonisolated(unsafe) private var isolateIsAlive = true
         sf_pump_end_drain(false)
         #expect(stats.outstanding == 1)
 
-        // Two signals, one read each: the second one wakes again after the answer.
-        sf_pump_end_drain(sf_pump_begin_drain())
+        // Work that comes during a drain wakes again after the answer.
+        let isAnswer = sf_pump_begin_drain()
+        signal()
+        sf_pump_end_drain(isAnswer)
         #expect(reaches { $0.posted == 2 && $0.answered == 1 })
 
         // 20 restarts, each between the wake and its drain.
@@ -64,11 +81,24 @@ nonisolated(unsafe) private var isolateIsAlive = true
         }
         sf_pump_end_drain(sf_pump_begin_drain())
 
+        // The session ends while the thread waits. Work that comes after the next session's first drain and before it is attached is not
+        // lost, although the thread has taken the signal.
+        pause(20)
+        sf_pump_detach()
+        sf_pump_end_drain(sf_pump_begin_drain())
+        let posted = stats.posted
+        signal()
+        pause(20)
+        #expect(stats.posted == posted)
+        sf_pump_attach(post, 100)
+        #expect(reaches { $0.posted == posted + 1 })
+        sf_pump_end_drain(sf_pump_begin_drain())
+
         // The isolate is gone without a word: the post fails and the thread rests, it does not spin.
         isolateIsAlive = false
         signal()
         #expect(reaches { $0.failed == 1 })
-        usleep(50_000)
+        pause(50)
         #expect(stats.failed == 1)
         #expect(stats.max_outstanding == 1)
     }

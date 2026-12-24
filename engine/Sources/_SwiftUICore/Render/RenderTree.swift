@@ -227,6 +227,13 @@ public struct TextFieldValue: Hashable, Sendable {
         self.text = text
         self.selection = selection
     }
+
+    /// By code units: "é" as one or as two characters is the same `String`, but the offsets of a selection or an edit differ.
+    public static func == (a: TextFieldValue, b: TextFieldValue) -> Bool { a.selection == b.selection && a.text.utf8.elementsEqual(b.text.utf8) }
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(selection)
+        for unit in text.utf8 { hasher.combine(unit) }
+    }
 }
 
 /// Event handlers attached to a platform node. Handlers read the latest view value when they fire.

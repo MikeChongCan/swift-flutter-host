@@ -136,12 +136,120 @@ private struct Batch {
         #expect(session.takeAnswer()?.answer == .write(TextFieldValue(text: "")))
     }
 
-    @Test func orderErrorsAreCounted() throws {
+    @Test func orderErrorsAreCountedAndOldEditsIgnored() throws {
         let session = session(Form()), field = try #require(frame(session, 100).fields.first)
         session.handle(.focusGained, node: field, a: 0)
         _ = edit(session, field, 1, "a")
         _ = edit(session, field, 3, "b")
         #expect(session.stats.order_errors == 1)
+        _ = edit(session, field, 2, "old")
+        #expect(session.stats.order_errors == 2)
+        #expect(session.field?.observed.text == "b")
+        _ = edit(session, field, 4, "c")
+        #expect(session.stats.order_errors == 2)
+    }
+
+    @Test func aSuppressedChangeIsShownWhenTheFieldLosesFocus() throws {
+        let session = session(Form(limit: 5)), field = try #require(frame(session, 100).fields.first)
+        session.handle(.focusGained, node: field, a: 0)
+        _ = session.takeAnswer()
+        #expect(edit(session, field, 1, "你好世jie", composing: true) == nil)
+        _ = frame(session, 100.1)
+        session.handle(.focusLost, node: field, a: 0)
+        #expect(session.takeAnswer()?.answer == .write(TextFieldValue(text: "你好世ji")))
+    }
+
+    private struct Composed: View {
+        @State private var text = ""
+        var body: some View {
+            TextField("field", text: Binding(get: { text }, set: { text = $0.precomposedStringWithCanonicalMapping }))
+        }
+    }
+
+    @Test func aTextWithOtherCodeUnitsIsAnotherText() throws {
+        let session = session(Composed()), field = try #require(frame(session, 100).fields.first)
+        session.handle(.focusGained, node: field, a: 0)
+        _ = session.takeAnswer()
+        let answer = edit(session, field, 1, "e\u{301}")
+        #expect(answer == .transform(TextFieldValue(text: "\u{E9}")))
+        #expect(answer != .transform(TextFieldValue(text: "e\u{301}")))
+    }
+
+    private struct Choice: View {
+        @State private var items = ["first", "second"]
+        @State private var selected = 0
+        var body: some View {
+            VStack {
+                TextField("field", text: $items[selected])
+                Button("next") { selected = 1 }
+                Text(items.joined(separator: ","))
+            }
+        }
+    }
+
+    @Test func anEditOfTheOldBindingDoesNotReachTheNewOne() throws {
+        let session = session(Choice()), first = frame(session, 100)
+        let field = try #require(first.fields.first), next = try #require(first.buttons.first)
+        session.handle(.focusGained, node: field, a: 0)
+        _ = session.takeAnswer()
+        session.handle(.primary, node: next, a: 0)
+        #expect(edit(session, field, 1, "firstx") == nil)
+        let shown = Batch({ session.frame(time: 100.1, size: CGSize(width: 300, height: 600), pixelRatio: 2); return session.takeBatch() ?? [] }())
+        #expect(shown.texts.values.contains("firstx,second"))
+        session.observeField()
+        #expect(session.takeAnswer()?.answer == .write(TextFieldValue(text: "second")))
+    }
+
+    private struct Selecting: View {
+        @State private var text = "hello"
+        @State private var selection: TextSelection?
+        var body: some View {
+            VStack {
+                TextEditor(text: $text, selection: $selection)
+                Button("clear") { text = "" }
+            }
+        }
+    }
+
+    @Test func aSelectionPastTheEndOfAShorterTextIsItsEnd() throws {
+        let session = session(Selecting()), first = frame(session, 100)
+        let field = try #require(first.fields.first), clear = try #require(first.buttons.first)
+        session.handle(.focusGained, node: field, a: 0)
+        _ = session.takeAnswer()
+        // Equal text, another selection
+        session.edit(.init(text: "hello", selection: 1..<5), node: field, sequence: 1)
+        #expect(session.takeAnswer() == nil)
+        #expect(session.field?.observed.selection == 1..<5)
+        // The selected part is replaced.
+        #expect(edit(session, field, 2, "hx") == nil)
+        #expect(session.field?.observed == TextFieldValue(text: "hx", selection: 2..<2))
+        session.handle(.primary, node: clear, a: 0)
+        session.observeField()
+        #expect(session.takeAnswer()?.answer == .write(TextFieldValue(text: "", selection: 0..<0)))
+        #expect(edit(session, field, 3, "x") == nil)
+    }
+
+    @Test func aCallForAnotherSessionDoesNothing() throws {
+        let session = session(Form()), first = frame(session, 100), send = try #require(first.buttons.first)
+        Session.current = session
+        defer { Session.current = nil }
+        let refused = Calls.run(session: 6) { session.handle(.primary, node: send, a: 0) }
+        #expect(refused.pointee.session == 7 && refused.pointee.flags == 0 && refused.pointee.batch_length == 0)
+        let done = Calls.run(session: 7) { session.handle(.primary, node: send, a: 0) }
+        #expect(done.pointee.flags & UInt32(SF_WANTS_FRAME) != 0)
+    }
+
+    private struct Scale: View {
+        @Environment(\.displayScale) private var scale
+        var body: some View { Text("scale \(Int(scale))") }
+    }
+
+    @Test func theFirstFrameKnowsTheDisplayScale() {
+        let session = Session(id: 7, measurer: text, size: CGSize(width: 300, height: 600), pixelRatio: 3, time: 0, isVisible: true) {
+            ViewGraph(rootView: Scale(), backend: $0)
+        }
+        session.frame(time: 0, size: CGSize(width: 300, height: 600), pixelRatio: 3)
+        #expect(Batch(session.takeBatch() ?? []).texts.values.contains("scale 3"))
     }
 
     private struct Phases: View {
@@ -170,11 +278,11 @@ private struct Batch {
         #expect(saved.isEmpty, "a frame follows")
         session.setPhase(.background)
         #expect(saved == ["background"])
-        #expect(!session.wantsFrame)
+        #expect(!session.requestFrame())
         #expect(Batch(session.takeBatch() ?? []).texts.values.contains("background"), "Dart gets the change now and paints it later")
         session.setPhase(.active)
         #expect(saved == ["background"], "the normal frame does it")
-        #expect(session.wantsFrame)
+        #expect(session.requestFrame())
         #expect(frame(session, 130).texts.values.contains("active"))
         #expect(saved == ["background", "active"])
     }
@@ -192,16 +300,16 @@ private struct Batch {
 
     @Test func anAnimationAfterIdleStartsAtItsBeginning() throws {
         let session = session(Phases { _ in }), button = try #require(frame(session, 100).buttons.first)
-        #expect(!session.wantsFrame)
+        #expect(!session.requestFrame())
         session.handle(.primary, node: button, a: 0)
-        #expect(session.wantsFrame)
+        #expect(session.requestFrame())
         _ = frame(session, 120)
         #expect(session.graph.hasActiveAnimations, "20 idle seconds are not part of the animation")
         _ = frame(session, 120.5)
-        #expect(session.wantsFrame)
+        #expect(session.requestFrame())
         _ = frame(session, 121.1)
         _ = frame(session, 121.2)
-        #expect(!session.wantsFrame)
+        #expect(!session.requestFrame())
     }
 
     @Test func aKnownTextIsMeasuredOnceUntilItsSurroundingsChange() throws {
@@ -228,9 +336,13 @@ private struct Batch {
         defer { HostLog.write = log }
         nonisolated(unsafe) var lines: [String] = []
         HostLog.write = { lines.append($0) }
-        let session = session(VStack { Slider(value: .constant(0.5)); Text("a").underline() })
+        let session = session(VStack { Slider(value: .constant(0.5)); Text("a").underline().redacted(reason: .placeholder)
+            Button("b") {}.tint(.red) })
         _ = frame(session, 100)
         #expect(session.stats.unsupported >= 2)
         #expect(lines.contains { $0.contains("slider") } && lines.contains { $0.contains("underline") })
+        #expect(lines.contains { $0.contains("redacted") } && lines.contains { $0.contains("Button: buttonStyle") })
+        session.backend.share(["a"])
+        #expect(lines.contains { $0.contains("share") })
     }
 }

@@ -42,7 +42,8 @@ typedef struct {
 } sf_pump_stats;
 
 /// `handle`: a file descriptor that is readable while there is work, or on Windows an auto-reset event. Starts the thread once.
-void sf_pump_start(intptr_t handle);
+/// Returns whether it runs.
+bool sf_pump_start(intptr_t handle);
 void sf_pump_attach(sf_post_fn post, int64_t port);
 void sf_pump_detach(void);
 /// Resets the handle. Call before the queue runs, so that work queued meanwhile signals again. Returns whether a wake is outstanding.
@@ -121,12 +122,16 @@ typedef struct {
 //   const sf_record *sf_attach(const sf_attach_info *)            NULL: refused
 //                                                                 the record has the number of the new session
 //   void             sf_detach(int32_t session)                   nothing happens if another session is attached
-//   const sf_record *sf_frame(double time, double width, double height, double pixel_ratio)
-//   const sf_record *sf_drain(void)
-//   const sf_record *sf_timers(void)
-//   const sf_record *sf_event(int32_t node, int32_t type, double a, double b, double c, const uint8_t *text, int32_t length)
-//   const sf_record *sf_edit(int32_t node, int64_t sequence, const uint8_t *text, int32_t length, int32_t start, int32_t end, int32_t composing)
-//   const sf_record *sf_phase(int32_t phase)                      0 active, 1 inactive, 2 background
+//
+// The others name the session that they mean. If another one is attached, nothing happens and the record has that one's number: an engine
+// that is still closing must not act on the session of the next one.
+//   const sf_record *sf_frame(int32_t session, double time, double width, double height, double pixel_ratio)
+//   const sf_record *sf_drain(int32_t session)
+//   const sf_record *sf_timers(int32_t session)
+//   const sf_record *sf_event(int32_t session, int32_t node, int32_t type, double a, double b, double c, const uint8_t *text, int32_t length)
+//   const sf_record *sf_edit(int32_t session, int32_t node, int64_t sequence, const uint8_t *text, int32_t length, int32_t start, int32_t end, int32_t composing)
+//                                                                 start < 0: no selection
+//   const sf_record *sf_phase(int32_t session, int32_t phase)                      0 active, 1 inactive, 2 background
 //   void             sf_read_session_stats(sf_session_stats *)
 
 #ifdef __cplusplus

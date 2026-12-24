@@ -34,11 +34,18 @@ enum Calls {
         }
     }
 
-    static func run(_ body: () -> Void) -> UnsafePointer<sf_record> {
+    /// `id`: the session that Dart means, nil for the call that makes one.
+    static func run(session id: Int32?, _ body: () -> Void) -> UnsafePointer<sf_record> {
         // Dart does not call from a measure, and Swift does not call Dart for anything else.
         precondition(!isInside, "a call from Dart inside a call from Dart")
         isInside = true
         defer { isInside = false }
+        if let id, Session.current?.id != id {
+            record.initialize(to: sf_record())
+            record.pointee.session = Session.current?.id ?? 0
+            record.pointee.deadline = -1
+            return UnsafePointer(record)
+        }
         body()
         let deadline = fireTimers()
         Session.current?.observeField()
@@ -52,7 +59,7 @@ enum Calls {
         result.selection_end = -1
         if let session = Session.current {
             result.session = session.id
-            if session.wantsFrame { result.flags |= UInt32(SF_WANTS_FRAME) }
+            if session.requestFrame() { result.flags |= UInt32(SF_WANTS_FRAME) }
             if let (field, answer) = session.takeAnswer() {
                 let value: TextFieldValue
                 switch answer {
@@ -79,11 +86,13 @@ enum Calls {
 
     // MARK: Main queue
 
-    static func startPump() {
+    static func startPump() -> Bool {
         #if os(Windows)
         sf_pump_start(Int(bitPattern: mainQueueHandle()))
         #elseif !canImport(Darwin)
         sf_pump_start(Int(mainQueueHandle()))
+        #else
+        true
         #endif
     }
 
@@ -97,6 +106,7 @@ enum Calls {
 
     /// Nobody runs `RunLoop.main`, so its timers fire here. Returns the seconds until the next one, negative without any.
     private static func fireTimers() -> Double {
+        guard Session.current != nil else { return -1 }
         #if os(Windows)
         // Foundation handles window messages while it looks at its timers. Inside a call from Dart that would enter Flutter again.
         sf_native_timer_arm(0) { MainActor.assumeIsolated { Calls.nativeTimerFired() } }
@@ -107,20 +117,19 @@ enum Calls {
     }
 
     private static func nextDeadline() -> Double {
-        guard let next = RunLoop.main.limitDate(forMode: .default) else { return -1 }
-        let delay = next.timeIntervalSinceNow
-        return delay > 86_400 ? -1 : max(0, delay)
+        guard let next = RunLoop.main.limitDate(forMode: .default), next != .distantFuture else { return -1 }
+        // A later timer is looked at again after a day.
+        return min(max(0, next.timeIntervalSinceNow), 86_400)
     }
 
     #if os(Windows)
-    /// From the message loop, not from Dart: no layout here, and Dart is only woken if something changed, else idle would spin.
+    /// From the message loop, not from Dart: no layout here, and Dart is only woken if it must know something, else idle would spin.
     private static func nativeTimerFired() {
-        let session = Session.current
-        let before = session.map { $0.graph.needsUpdate } ?? false
+        // Foundation may run what is on the main queue here, and handles window messages: Flutter may call Swift, also to detach.
         let delay = nextDeadline()
+        guard let session = Session.current else { return }
         if delay >= 0 { sf_native_timer_arm(delay) { MainActor.assumeIsolated { Calls.nativeTimerFired() } } }
-        guard let session, (session.graph.needsUpdate && !before) || session.hasUnseenWrite else { return }
-        DispatchQueue.main.async {}
+        if session.mustWake { DispatchQueue.main.async {} }
     }
     #endif
 }

@@ -103,7 +103,7 @@ class ObjectLocation<Root: AnyObject, Value>: AnyLocation<Value> {
     }
 
     override func isEqual(to other: AnyLocation<Value>) -> Bool {
-        guard let other = other as? ObjectLocation<Root, Value> else { return false }
+        guard type(of: other) == type(of: self), let other = other as? ObjectLocation<Root, Value> else { return false }
         return root === other.root && keyPath == other.keyPath
     }
 }
