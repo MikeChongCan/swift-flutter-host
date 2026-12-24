@@ -84,11 +84,11 @@ public final class FlutterBackend: RenderBackend {
 
     private func kind(of node: RenderNode) -> Wire.NodeKind {
         switch node.content {
-        case .empty, .effect(.group), .effect(.tapTarget): .container
+        case .empty, .effect(.group): .container
         case .text: .text
         case .color: .color
         case .textField: .textField
-        case .button: .button
+        case .button, .effect(.tapTarget): .button
         default: .unsupported
         }
     }
@@ -119,7 +119,9 @@ public final class FlutterBackend: RenderBackend {
         case .button(let button):
             for part in button.unsupportedParts { unsupported("Button: \(part)", node) }
             operations.bool(button.isEnabled)
-        case .empty, .effect(.group), .effect(.tapTarget):
+        case .effect(.tapTarget):
+            operations.bool(true)
+        case .empty, .effect(.group):
             break
         default:
             let name = Self.name(of: node.content)
@@ -214,16 +216,25 @@ public final class FlutterBackend: RenderBackend {
         var width: CGFloat
     }
 
+    /// Layouts ask for one text with many widths. All that are at least as wide as the text without a limit have that text's size.
     private func size(_ text: ResolvedText, width: CGFloat?) -> TextSize {
-        let width = width.flatMap { $0.isFinite ? max(0, $0) : nil } ?? -1
+        guard let width, width.isFinite else { return measured(text, width: -1) ?? TextSize() }
+        // Whole points, as Flutter does it: a line of exactly its own width can break by a rounding error.
+        if let ideal = measured(text, width: -1), width >= ideal.width.rounded(.up) { return ideal }
+        return measured(text, width: max(0, width)) ?? TextSize()
+    }
+
+    /// `width` < 0: unbounded. Nil: Dart failed. That is counted and not remembered.
+    private func measured(_ text: ResolvedText, width: CGFloat) -> TextSize? {
         var key = TextKey(text: text, width: width)
         // The colour does not change the layout. All other values are part of the key.
         key.text.color = Color.Resolved(red: 0, green: 0, blue: 0)
+        // Without a width only a line break makes a second line, so a limit has nothing to cut.
+        if width < 0, text.runs.isEmpty, !text.string.contains(where: \.isNewline) { key.text.lineLimit = nil }
         if let known = sizes[key] { return known }
         var writer = ByteWriter()
-        writer.text(text)
-        // A failed layout is counted and not remembered.
-        guard let size = measurer.measure(writer.bytes, width: width) else { return TextSize() }
+        writer.text(key.text)
+        guard let size = measurer.measure(writer.bytes, width: width) else { return nil }
         if sizes.count >= 8192 { sizes.removeAll(keepingCapacity: true) }
         sizes[key] = size
         return size

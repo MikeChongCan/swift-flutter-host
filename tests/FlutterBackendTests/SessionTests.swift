@@ -6,8 +6,10 @@ import _SwiftUICore
 
 @MainActor private final class FixedText: TextMeasuring {
     var count = 0
+    var widths: [CGFloat] = []
     func measure(_ text: [UInt8], width: CGFloat) -> TextSize? {
         count += 1
+        widths.append(width)
         return TextSize(width: 100, height: 20, firstBaseline: 15, lineHeight: 20)
     }
 }
@@ -389,13 +391,25 @@ private struct Batch {
         session.backend.textEnvironment.fontGeneration += 1
         _ = session.backend.measureText(same, proposal: .unspecified)
         #expect(text.count == measured + 1)
+        var oneLine = same
+        oneLine.lineLimit = 1
+        _ = session.backend.measureText(oneLine, proposal: .unspecified)
+        #expect(text.count == measured + 1, "no line to cut without a width")
         // Two texts that differ in one layout input are two entries.
         var other = same
+        other.string = "same\nand more"
         other.lineLimit = 1
         _ = session.backend.measureText(other, proposal: .unspecified)
         other.tracking = 2
         _ = session.backend.measureText(other, proposal: .unspecified)
         #expect(text.count == measured + 3)
+    }
+
+    @Test func aWiderPlaceNeedsNoNewMeasure() {
+        let session = session(HStack { ForEach(0..<3) { Text("text \($0)").frame(maxWidth: 280) } })
+        _ = frame(session, 100)
+        #expect(text.widths.filter { $0 < 0 }.count == 3, "each text once without a limit")
+        #expect(text.widths.allSatisfy { $0 < 100 }, "FixedText is 100 wide: \(text.widths)")
     }
 
     @Test func whatCannotBeDrawnIsReported() {
