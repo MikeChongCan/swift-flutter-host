@@ -18,6 +18,8 @@ final class TextChannel {
   /** Messages from Dart that wait for the end of the edit that caused them, in their order. */
   private static final ArrayDeque<Waiting> waiting = new ArrayDeque<>();
 
+  private static boolean isFlushing;
+
   private static final class Waiting {
     final long engine;
     final ByteBuffer message;
@@ -41,10 +43,11 @@ final class TextChannel {
   static byte[] send(long number, ByteBuffer message, boolean isInEdit) {
     FlutterEngine engine = FlutterEngine.engineForId(number);
     if (engine == null) return null;
-    if (isInEdit) {
+    // A message from inside one that has waited: that one ends first, and the others keep their places.
+    if (isInEdit || isFlushing) {
       ByteBuffer copy = ByteBuffer.allocateDirect(message.remaining());
       copy.put(message).rewind();
-      if (waiting.isEmpty()) handler.postAtFrontOfQueue(TextChannel::flush);
+      if (waiting.isEmpty() && !isFlushing) handler.postAtFrontOfQueue(TextChannel::flush);
       waiting.add(new Waiting(number, copy));
       return DirectTextInput.success();
     }
@@ -55,9 +58,15 @@ final class TextChannel {
   /** Called by the library before a key of a real keyboard, which does not wait in the looper's queue. */
   @Keep
   static void flush() {
-    for (Waiting next = waiting.poll(); next != null; next = waiting.poll()) {
-      FlutterEngine engine = FlutterEngine.engineForId(next.engine);
-      if (engine != null) DirectTextInput.send(engine.getTextInputChannel(), next.message);
+    if (isFlushing) return;
+    isFlushing = true;
+    try {
+      for (Waiting next = waiting.poll(); next != null; next = waiting.poll()) {
+        FlutterEngine engine = FlutterEngine.engineForId(next.engine);
+        if (engine != null) DirectTextInput.send(engine.getTextInputChannel(), next.message);
+      }
+    } finally {
+      isFlushing = false;
     }
   }
 }

@@ -52,8 +52,13 @@ typedef struct {
 /// `handle`: a file descriptor that is readable while there is work, or on Windows an auto-reset event. Starts the thread once.
 /// Returns whether it runs.
 bool sf_pump_start(intptr_t handle);
-void sf_pump_attach(sf_post_fn post, int64_t port);
+/// `engine`: whose isolate the port belongs to, 0 if unknown.
+void sf_pump_attach(sf_post_fn post, int64_t port, int64_t engine);
 void sf_pump_detach(void);
+/// The engine has gone and took its isolate along, without a call from Dart. Nothing is posted to it any more. Swift code runs only inside a
+/// call from Dart, so the graph stays as it is until the next engine attaches, as after a hot restart. The app has saved when it went to the
+/// background. Nothing happens if another engine is attached.
+void sf_engine_ended(int64_t engine);
 /// Resets the handle. Call before the queue runs, so that work queued meanwhile signals again. Returns whether a wake is outstanding.
 bool sf_pump_begin_drain(void);
 /// `answers`: what sf_pump_begin_drain returned.
@@ -138,7 +143,6 @@ typedef struct {
 //   int32_t          sf_check_threads(void)                       bits: 1 process main thread, 2 Thread.isMainThread. 3 = go on
 //   const sf_record *sf_attach(const sf_attach_info *)            NULL: refused
 //                                                                 the record has the number of the new session
-//   void             sf_engine_ended(int64_t engine)              from the native side: the engine and its isolate are gone
 //   void             sf_detach(int32_t session)                   nothing happens if another session is attached
 //
 // The others name the session that they mean. If another one is attached, nothing happens and the record has that one's number: an engine

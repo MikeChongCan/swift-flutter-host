@@ -48,7 +48,7 @@ nonisolated(unsafe) private var isolateIsAlive = true
         // The first drain answers no wake. After it the pump waits, once.
         #expect(!sf_pump_begin_drain())
         sf_pump_end_drain(false)
-        sf_pump_attach(post, 1)
+        sf_pump_attach(post, 1, 7)
         pause(20)
         #expect(stats.posted == 0, "the first drain took the signal")
 
@@ -75,7 +75,7 @@ nonisolated(unsafe) private var isolateIsAlive = true
             let answers = sf_pump_begin_drain()
             #expect(!answers)
             sf_pump_end_drain(answers)
-            sf_pump_attach(post, Int64(restart))
+            sf_pump_attach(post, Int64(restart), 7)
             signal()
             #expect(reaches { $0.posted == Int64(2 + restart) })
         }
@@ -90,8 +90,20 @@ nonisolated(unsafe) private var isolateIsAlive = true
         signal()
         pause(20)
         #expect(stats.posted == posted)
-        sf_pump_attach(post, 100)
+        sf_pump_attach(post, 100, 8)
         #expect(reaches { $0.posted == posted + 1 })
+        sf_pump_end_drain(sf_pump_begin_drain())
+
+        // The engine before ends after this one has attached: nothing happens. Then this one ends, and nothing is posted to it any more.
+        sf_engine_ended(7)
+        #expect(stats.state == Int32(SF_PUMP_WAITING.rawValue))
+        sf_engine_ended(8)
+        #expect(stats.state == Int32(SF_PUMP_NO_PORT.rawValue))
+        signal()
+        pause(20)
+        #expect(stats.posted == posted + 1)
+        sf_pump_attach(post, 101, 9)
+        #expect(reaches { $0.posted == posted + 2 })
         sf_pump_end_drain(sf_pump_begin_drain())
 
         // The isolate is gone without a word: the post fails and the thread rests, it does not spin.

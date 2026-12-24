@@ -412,6 +412,16 @@ private struct Batch {
         #expect(text.widths.allSatisfy { $0 < 100 }, "FixedText is 100 wide: \(text.widths)")
     }
 
+    @Test func aDragGestureDoesNotTakeTheTapsOfItsButton() {
+        let log = HostLog.write
+        defer { HostLog.write = log }
+        nonisolated(unsafe) var lines: [String] = []
+        HostLog.write = { lines.append($0) }
+        let session = session(Button { } label: { Color.red.gesture(DragGesture()) })
+        #expect(frame(session, 100).buttons.count == 1)
+        #expect(lines.contains { $0.contains("gesture") }, "a drag does nothing yet, and says so")
+    }
+
     @Test func whatCannotBeDrawnIsReported() {
         let log = HostLog.write
         defer { HostLog.write = log }

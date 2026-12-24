@@ -131,7 +131,7 @@ class SwiftTextFieldState extends State<SwiftTextField> {
     }
     final selection = hasSelection
         ? TextSelection(baseOffset: start, extentOffset: end)
-        : TextSelection.collapsed(offset: _caret(current, text, fromApp: fromApp));
+        : TextSelection.collapsed(offset: caret(current, text, fromApp: fromApp));
     _isWriting = true;
     try {
       controller.value = _known = TextEditingValue(text: text, selection: selection);
@@ -142,11 +142,14 @@ class SwiftTextFieldState extends State<SwiftTextField> {
 
   /// Where the caret goes in a text that comes without a selection: to the end of what the app writes; in an edit that the binding has
   /// changed it stays behind the same text, or as far from the end as it was ("1234" becomes "123-4").
-  static int _caret(TextEditingValue current, String text, {required bool fromApp}) {
-    final caret = current.selection.end;
-    if (caret < 0 || (fromApp && current.text != text)) return text.length;
-    if (text.startsWith(current.text.substring(0, caret))) return caret;
-    return (text.length - (current.text.length - caret)).clamp(0, text.length);
+  @visibleForTesting
+  static int caret(TextEditingValue current, String text, {required bool fromApp}) {
+    final old = current.selection.end;
+    if (old < 0 || (fromApp && current.text != text)) return text.length;
+    if (text.startsWith(current.text.substring(0, old))) return old;
+    final at = (text.length - (current.text.length - old)).clamp(0, text.length);
+    // Not between the two halves of one character.
+    return at > 0 && at < text.length && text.codeUnitAt(at) & 0xFC00 == 0xDC00 ? at + 1 : at;
   }
 
   @override

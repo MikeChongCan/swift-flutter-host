@@ -137,7 +137,6 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
     // One view graph per isolate: a new one ends the one before.
     SwiftHostBinding.host?.close();
     final host = SwiftHost._(native);
-    SwiftHostBinding.library = native;
     host._attach(scene);
     return host;
   }
@@ -170,6 +169,8 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
     } finally {
       free(info);
     }
+    // Only now it is known that the library has this version of the interface.
+    SwiftHostBinding.library = native;
     SwiftHostBinding.host = this;
     binding.addObserver(this);
     binding.scheduleFrame();

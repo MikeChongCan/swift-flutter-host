@@ -88,7 +88,9 @@ public final class FlutterBackend: RenderBackend {
         case .text: .text
         case .color: .color
         case .textField: .textField
-        case .button, .effect(.tapTarget): .button
+        case .button: .button
+        // Without a tap it is for other gestures, which come later. A button of the app around it still gets the tap.
+        case .effect(.tapTarget): node.actions.primary == nil ? .container : .button
         default: .unsupported
         }
     }
@@ -120,7 +122,7 @@ public final class FlutterBackend: RenderBackend {
             for part in button.unsupportedParts { unsupported("Button: \(part)", node) }
             operations.bool(button.isEnabled)
         case .effect(.tapTarget):
-            operations.bool(true)
+            if node.actions.primary == nil { unsupported("gesture", node) } else { operations.bool(true) }
         case .empty, .effect(.group):
             break
         default:

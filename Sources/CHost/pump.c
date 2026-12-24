@@ -35,7 +35,7 @@ static bool started;
 static intptr_t handle;
 static sf_pump_state state = SF_PUMP_NO_PORT;
 static sf_post_fn post;
-static int64_t port;
+static int64_t port, engine;
 static sf_pump_stats stats;
 /// The thread saw a signal while there was no session. An auto-reset event is gone after that, so this remembers it.
 static bool is_signaled;
@@ -119,19 +119,31 @@ bool sf_pump_start(intptr_t work_handle) {
     return runs;
 }
 
-void sf_pump_attach(sf_post_fn new_post, int64_t new_port) {
+void sf_pump_attach(sf_post_fn new_post, int64_t new_port, int64_t new_engine) {
     LOCK();
     post = new_post;
     port = new_port;
+    engine = new_engine;
     set_state(SF_PUMP_WAITING);
     UNLOCK();
 }
 
-void sf_pump_detach(void) {
-    LOCK();
+/// Under `lock`.
+static void disconnect(void) {
     set_state(SF_PUMP_NO_PORT);
     post = NULL;
-    port = 0;
+    port = engine = 0;
+}
+
+void sf_pump_detach(void) {
+    LOCK();
+    disconnect();
+    UNLOCK();
+}
+
+void sf_engine_ended(int64_t ended) {
+    LOCK();
+    if (ended != 0 && ended == engine) disconnect();
     UNLOCK();
 }
 

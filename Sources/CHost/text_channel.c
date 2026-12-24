@@ -23,8 +23,6 @@ JNIEXPORT void JNICALL Java_dev_swift_1host_TextChannel_register(JNIEnv *env, jc
     if (channel_class) (*env)->GetJavaVM(env, &vm);
 }
 
-void sf_engine_ended(int64_t engine);
-
 JNIEXPORT void JNICALL Java_dev_swift_1host_TextChannel_engineEnded(JNIEnv *env, jclass class, jlong engine) { sf_engine_ended(engine); }
 
 int32_t sf_text_channel_send(int64_t engine, const uint8_t *message, int32_t length, bool is_in_edit, const uint8_t **reply) {

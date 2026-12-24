@@ -21,8 +21,6 @@ private func call(session: Int32?, _ body: @MainActor () -> Void) -> UnsafePoint
 
 @MainActor private var measurer: DartTextMeasurer?
 @MainActor private var nextSession: Int32 = 0
-/// Flutter's number of the engine that attached.
-@MainActor private var engine: Int64 = 0
 
 /// Nothing of the session calls Dart afterwards.
 @MainActor private func disconnect() {
@@ -61,21 +59,13 @@ public func sf_attach(_ info: UnsafePointer<sf_attach_info>) -> UnsafePointer<sf
             time: info.time, phase: Session.Phase(rawValue: info.phase) ?? .active) { Session.makeScene!(info.scene, $0) }
         // Work from before goes first. Only then may the pump's thread wait again.
         Calls.drain(isAnswer: false)
-        engine = info.engine
-        sf_pump_attach(post, info.port)
+        sf_pump_attach(post, info.port, info.engine)
     }
 }
 
 @_cdecl("sf_detach")
 public func sf_detach(_ session: Int32) {
     MainActor.assumeIsolated { if Session.current?.id == session { detach() } }
-}
-
-/// The engine has gone and took its isolate along, without a call from Dart. App code runs only inside one, so the graph stays as it is
-/// until the next engine attaches, as after a hot restart. The app has saved when it went to the background.
-@_cdecl("sf_engine_ended")
-public func sf_engine_ended(_ ended: Int64) {
-    MainActor.assumeIsolated { if engine == ended { disconnect() } }
 }
 
 @_cdecl("sf_frame")
