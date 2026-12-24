@@ -90,6 +90,14 @@ Future<void> deep() async {
   gate.check('5-deep', gate.shows('bottom 1') && levels > 500, 'first=${first}ms nodes above the text=$levels');
 }
 
+/// Check 3, Windows: a session exists before dispatch needs one. Early, because dispatch opens it itself sooner or later.
+Future<void> waitChain() async {
+  await gate.show(TestScene.life);
+  await wait(1000);
+  final time = await gate.waitChainTime();
+  gate.check('3h-no-first-wait-chain', time < 50, '${time.toStringAsFixed(1)}ms');
+}
+
 /// Check 3: idle CPU, then all sources while the app is visible and idle.
 Future<void> idleAndSources() async {
   await gate.show(TestScene.life);
@@ -142,7 +150,7 @@ Future<void> hidden() async {
   final listener = AppLifecycleListener(
     onStateChange: (state) {
       states.add(state);
-      if (state == AppLifecycleState.resumed && states.length > 1) resumed.complete();
+      if (state == AppLifecycleState.resumed && states.length > 1 && !resumed.isCompleted) resumed.complete();
     },
   );
   gate.startSources(100, 0.2);
@@ -158,9 +166,10 @@ Future<void> hidden() async {
   String? first;
   gate.onFrame = () => first ??= gate.host.scene.nodes.values.map((node) => node.text?.string).firstWhere((text) => text?.startsWith('seen') ?? false, orElse: () => null);
   await resumed.future.timeout(const Duration(seconds: 10));
-  await gate.frame();
+  // The host must ask for this frame itself.
+  await (gate.isTrial ? gate.frame() : wait(200));
   gate.onFrame = null;
-  gate.check('3f-phase', saved == 'background' && isChanged && (first?.contains('background') ?? false), 'saved=$saved applied while hidden=$isChanged first frame="$first"');
+  gate.check('3f-phase', saved == 'background' && isChanged && (first?.endsWith('background,active') ?? false), 'saved=$saved applied while hidden=$isChanged first frame="$first"');
   listener.dispose();
 }
 
@@ -205,5 +214,5 @@ Future<void> closes() async {
   await wait(1400);
   final (isPassed, text) = gate.readSources(10);
   final pump = gate.pump();
-  gate.check('4a-closes', isPassed && pump.maxOutstanding <= 1 && pump.failed == 0, '20 times, then $text pump $pump');
+  gate.check('4a-closes', isPassed && pump.extra == 0 && pump.failed == 0, '20 times, then $text pump $pump');
 }

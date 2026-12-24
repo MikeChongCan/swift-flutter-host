@@ -30,55 +30,74 @@ Future<void> startRestarts() async {
 /// In the new isolate.
 Future<void> afterRestart() async {
   final progress = gate.progress, kind = _kinds[progress['kind'] as int], index = progress['index'] as int;
-  // Before the new session: is the old one's wake still out?
-  final left = gate.pump();
-  if (kind == 'restart' && progress['forced'] == true) {
-    gate.check('4c-restart-between-wake-and-drain', left.outstanding == 1, 'outstanding=${left.outstanding}');
-    progress['forced'] = false;
-  }
-  await gate.startServer();
-  await gate.show(TestScene.life);
-  gate.startSources(10, 0.1);
-  await wait(1400);
-  final (isPassed, text) = gate.readSources(10);
-  final pump = gate.pump();
-  if (!isPassed || pump.maxOutstanding > 1) (progress['failures'] as List).add('#$index $text pump $pump');
-  var order = '';
-  if (kind != 'restart') {
-    // The check is about this order, so another one is a failure.
-    order = await gate.engines();
-    final isFirstEnded = RegExp(r'^end \d+, start \d+$').hasMatch(order), isFirstStarted = RegExp(r'^start \d+, end \d+$').hasMatch(order);
-    if (!(kind == 'recreate' ? isFirstEnded : isFirstStarted)) (progress['failures'] as List).add('#$index order "$order"');
+  final failures = progress['failures'] as List, isForced = kind == 'restart' && progress['forced'] == true;
+  progress['forced'] = false;
+  var text = '', order = '';
+  try {
+    // Before the new session: is the old one's wake still out?
+    final left = gate.pump().outstanding;
+    await gate.startServer();
+    await gate.show(TestScene.life);
+    gate.startSources(10, 0.1);
+    await wait(1400);
+    final bool isPassed;
+    (isPassed, text) = gate.readSources(10);
+    final pump = gate.pump(), works = isPassed && pump.extra == 0;
+    if (!works) failures.add('#$index $text pump $pump');
+    if (kind != 'restart') {
+      // The check is about this order, so another one is a failure.
+      order = await gate.engines();
+      final isFirstEnded = RegExp(r'^end \d+, start \d+$').hasMatch(order), isFirstStarted = RegExp(r'^start \d+, end \d+$').hasMatch(order);
+      if (!(kind == 'recreate' ? isFirstEnded : isFirstStarted)) failures.add('#$index order "$order"');
+    }
+    // Only if the new session works with the old one's wake still out.
+    if (isForced) gate.check(_forcedCheck, left == 1 && works, 'outstanding=$left, then $text');
+  } catch (error, stack) {
+    text = 'exception $error ${'$stack'.split('\n').take(4).join(' ')}';
+    failures.add('#$index $text');
+    if (isForced) gate.check(_forcedCheck, false, text);
   }
   progress['index'] = index + 1;
   gate.log('GATE G0 info $kind ${index + 1}/${_times(kind)} $text${order.isEmpty ? '' : ' order: $order'}');
   if (index + 1 == _times(kind)) {
-    final failures = progress['failures'] as List;
-    final name = const {'restart': '4b-hot-restarts', 'recreate': '4d-engine-ends-then-starts', 'replace': '4e-engine-starts-then-ends'}[kind]!;
-    gate.check(name, failures.isEmpty, failures.isEmpty ? '${_times(kind)} times, pump $pump' : failures.join('; '));
-    progress
-      ..['kind'] = (progress['kind'] as int) + 1
-      ..['index'] = 0
-      ..['failures'] = <String>[];
+    gate.check(_checks[kind]!, failures.isEmpty, failures.isEmpty ? '${_times(kind)} times, pump ${gate.pump()}' : failures.join('; '));
+    _nextKind();
   }
   await _next();
 }
 
+const _forcedCheck = '4c-restart-between-wake-and-drain';
+const _checks = {'restart': '4b-hot-restarts', 'recreate': '4d-engine-ends-then-starts', 'replace': '4e-engine-starts-then-ends'};
+
+void _nextKind() => gate.progress
+  ..['kind'] = (gate.progress['kind'] as int) + 1
+  ..['index'] = 0
+  ..['failures'] = <String>[];
+
+/// Ends this isolate and starts the next one. If that cannot be done, this kind is a FAIL and the next kind gets its turn.
 Future<void> _next() async {
-  final kind = gate.progress['kind'] as int;
-  if (kind == _kinds.length) {
-    gate.done();
-    return;
+  while (gate.progress['kind'] as int < _kinds.length) {
+    final kind = _kinds[gate.progress['kind'] as int];
+    try {
+      if (gate.shown.value == null) await gate.show(TestScene.life);
+      gate.save();
+      // Work is in flight when the session ends.
+      gate.startSources(50, 0.01);
+      gate.host.perform(gate.disturb);
+      if (kind == 'restart') {
+        await _hotRestart(force: gate.progress['index'] == _count ~/ 2);
+      } else {
+        await gate.platform(kind);
+      }
+      await Future<void>.delayed(const Duration(seconds: 20));
+      throw StateError('no $kind after 20 seconds');
+    } catch (error, stack) {
+      gate.check(_checks[kind]!, false, 'exception at #${gate.progress['index']} $error ${'$stack'.split('\n').take(4).join(' ')}');
+      gate.progress['forced'] = false;
+      _nextKind();
+    }
   }
-  gate.save();
-  // Work is in flight when the session ends.
-  gate.startSources(50, 0.01);
-  gate.host.perform(gate.disturb);
-  if (_kinds[kind] == 'restart') {
-    await _hotRestart(force: gate.progress['index'] == _count ~/ 2);
-  } else {
-    await gate.platform(_kinds[kind]);
-  }
+  gate.done();
 }
 
 // MARK: Hot restart, as `flutter run` does it: `_flutter.runInView` of the VM service
@@ -114,8 +133,6 @@ Future<void> _hotRestart({required bool force}) async {
   } else {
     go.send(null);
   }
-  await Future<void>.delayed(const Duration(seconds: 20));
-  throw StateError('no restart after 20 seconds');
 }
 
 /// On its own thread: connects, says it is ready, and asks when told.

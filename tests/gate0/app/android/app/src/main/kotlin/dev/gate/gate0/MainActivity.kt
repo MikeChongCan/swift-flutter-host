@@ -7,6 +7,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.util.Log
 import android.view.MotionEvent
 import android.view.WindowManager
 import android.view.inputmethod.BaseInputConnection
@@ -52,7 +53,8 @@ class MainActivity : FlutterActivity() {
                 }
                 // The last two: did the old engine end before the new one started?
                 "engines" -> result.success(events.takeLast(2).joinToString())
-                "script" -> result.success(run(call.arguments as List<Map<String, Any>>))
+                "script" -> run(call.arguments as List<Map<String, Any>>, result)
+                "cold" -> result.success(intent.getStringExtra("cold"))
                 else -> result.notImplemented()
             }
         }
@@ -63,32 +65,51 @@ class MainActivity : FlutterActivity() {
         super.cleanUpFlutterEngine(flutterEngine)
     }
 
-    /** Runs all steps in this one turn of the main looper: nothing that anybody posts can come between two of them. */
-    private fun run(steps: List<Map<String, Any>>): Map<String, Any> {
-        val view = findViewById<FlutterView>(FLUTTER_VIEW_ID)
-        for (step in steps) {
-            val text = step["text"] as? String ?: ""
-            when (val name = step["do"]) {
-                "connect" -> connection = view.onCreateInputConnection(EditorInfo())
-                "touch" -> {
-                    val now = SystemClock.uptimeMillis()
-                    val x = (step["x"] as Double).toFloat()
-                    val y = (step["y"] as Double).toFloat()
-                    for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
-                        val event = MotionEvent.obtain(now, now, action, x, y, 0)
-                        event.source = android.view.InputDevice.SOURCE_TOUCHSCREEN
-                        view.dispatchTouchEvent(event)
-                        event.recycle()
-                    }
-                }
-                "compose" -> input().batch { setComposingText(text, 1) }
-                "commit" -> input().batch { commitText(text, 1) }
-                "finish" -> input().finishComposingText()
-                "delete" -> input().batch { deleteSurroundingText(step["count"] as Int, 0) }
-                "select" -> input().batch { setSelection(step["start"] as Int, step["end"] as Int) }
-                else -> throw IllegalArgumentException("unknown step $name")
+    /**
+     * Runs the steps as a keyboard app's calls arrive: each is its own message, and all are in the looper's queue before the first one runs.
+     * What the app posts in the usual way comes after all of them, so a key that was made on an old text shows.
+     */
+    private fun run(steps: List<Map<String, Any>>, result: MethodChannel.Result) {
+        val handler = Handler(Looper.getMainLooper())
+        var failure: RuntimeException? = null
+        for (step in steps) handler.post {
+            if (failure == null) try { perform(step) } catch (error: RuntimeException) {
+                Log.e("GATE", "step $step", error)
+                failure = error
             }
         }
+        handler.post {
+            val error = failure
+            if (error == null) result.success(state()) else result.error("script", error.toString(), null)
+        }
+    }
+
+    private fun perform(step: Map<String, Any>) {
+        val view = findViewById<FlutterView>(FLUTTER_VIEW_ID)
+        val text = step["text"] as? String ?: ""
+        when (val name = step["do"]) {
+            "connect" -> connection = view.onCreateInputConnection(EditorInfo())
+            "touch" -> {
+                val now = SystemClock.uptimeMillis()
+                val x = (step["x"] as Double).toFloat()
+                val y = (step["y"] as Double).toFloat()
+                for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+                    val event = MotionEvent.obtain(now, now, action, x, y, 0)
+                    event.source = android.view.InputDevice.SOURCE_TOUCHSCREEN
+                    view.dispatchTouchEvent(event)
+                    event.recycle()
+                }
+            }
+            "compose" -> input().batch { setComposingText(text, 1) }
+            "commit" -> input().batch { commitText(text, 1) }
+            "finish" -> input().finishComposingText()
+            "delete" -> input().batch { deleteSurroundingText(step["count"] as Int, 0) }
+            "select" -> input().batch { setSelection(step["start"] as Int, step["end"] as Int) }
+            else -> throw IllegalArgumentException("unknown step $name")
+        }
+    }
+
+    private fun state(): Map<String, Any> {
         val editable = (connection as? BaseInputConnection)?.editable ?: return mapOf("text" to "no connection", "start" to -1, "end" to -1)
         return mapOf(
             "text" to editable.toString(),

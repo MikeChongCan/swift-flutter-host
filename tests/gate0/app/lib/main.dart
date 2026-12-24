@@ -8,6 +8,7 @@ import 'package:flutter/widgets.dart' hide Size;
 import 'package:swift_host/swift_host.dart';
 
 import 'checks.dart';
+import 'cold.dart';
 import 'gate.dart';
 import 'restarts.dart';
 import 'typing.dart';
@@ -16,12 +17,18 @@ void main() {
   SwiftHostBinding.ensureInitialized();
   // A release build says nothing about them itself.
   FlutterError.onError = (details) => gate.check('flutter-error', false, '${details.exceptionAsString()} ${details.stack.toString().split('\n').take(4).join(' ')}');
+  PlatformDispatcher.instance.onError = (error, stack) {
+    gate.check('uncaught-error', false, '$error ${stack.toString().split('\n').take(4).join(' ')}');
+    return true;
+  };
   runApp(const TestView());
   WidgetsBinding.instance.addPostFrameCallback((_) => unawaited(_run()));
 }
 
 Future<void> _run() async {
   try {
+    final kind = await Gate.cold();
+    if (kind != null) return await cold(kind);
     final step = gate.progress['next'] as String? ?? 'checks';
     switch (step) {
       case 'checks':
@@ -31,6 +38,7 @@ Future<void> _run() async {
         for (final (name, isForRelease, check) in <(String, bool, Future<void> Function())>[
           // First, while nothing is warm.
           ('speed', true, speed),
+          if (Platform.isWindows) ('chain', false, waitChain),
           ('deep', false, deep),
           ('typing', false, typing),
           ('idle', true, idleAndSources),
@@ -41,7 +49,7 @@ Future<void> _run() async {
           ('closes', false, closes),
         ]) {
           if (only == null ? isForRelease && kDebugMode : !only.contains(name)) continue;
-          await check();
+          await gate.guard(name, check);
         }
         if (only != null && !only.contains('restarts')) {
           gate.done();

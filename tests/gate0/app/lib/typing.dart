@@ -16,10 +16,12 @@ Future<void> typing() async {
   final note = _Field(fields.firstWhere((node) => node.field!.isMultiline), 'note');
   final before = gate.session();
 
-  await message.focus();
-  for (final text in const ['n', 'ni', 'ni h', 'ni ha', 'ni hao']) {
-    await gate.script([_compose(text)]);
-  }
+  await gate.guard('6-focus-message', message.focus);
+  await gate.guard('6-compose', () async {
+    for (final text in const ['n', 'ni', 'ni h', 'ni ha', 'ni hao']) {
+      await gate.script([_compose(text)]);
+    }
+  });
   await message.expect('6a-pinyin', [_commit('你好')], '你好');
 
   // The tap clears the field; the key comes in the same turn, before anything that was posted.
@@ -31,17 +33,21 @@ Future<void> typing() async {
   final sent = gate.report()['sent'];
   gate.check('6f-sent', '$sent' == '[hello, x and ni, xyz]', sent);
 
-  await limited.focus();
+  await gate.guard('6-focus-limited', limited.focus);
   await limited.expect('6g-limit', [_commit('123'), _commit('4567')], '12345');
   await limited.expect('6h-limit-key', [_commit('8')], '12345');
-  await limited.run([{'do': 'delete', 'count': 2}, _compose('ni')]);
-  final platform = await gate.script([_compose('ni ha')]), value = limited.state.controller.value;
-  final isComposing = value.isComposingRangeValid && !value.composing.isCollapsed && (Platform.isWindows || platform['composing'] == true);
-  final composed = value.text, kept = gate.report()['limited'];
-  gate.check('6i-composing-over-limit', isComposing && composed == '123ni ha' && kept == '123ni', 'shown="$composed" binding="$kept" composing=$isComposing');
+  // The second key deletes from what the app made of the first one. On Windows Flutter itself deletes.
+  if (Platform.isAndroid) await limited.expect('6o-limit-then-delete', [_commit('6'), {'do': 'delete', 'count': 1}], '1234');
+  await gate.guard('6i-composing-over-limit', () async {
+    await limited.run([{'do': 'delete', 'count': Platform.isAndroid ? 1 : 2}, _compose('ni')]);
+    final platform = await gate.script([_compose('ni ha')]), value = limited.state.controller.value;
+    final isComposing = value.isComposingRangeValid && !value.composing.isCollapsed && (Platform.isWindows || platform['composing'] == true);
+    final composed = value.text, kept = gate.report()['limited'];
+    gate.check('6i-composing-over-limit', isComposing && composed == '123ni ha' && kept == '123ni', 'shown="$composed" binding="$kept" composing=$isComposing');
+  });
   await limited.expect('6j-commit-over-limit', [_commit('你好吗')], '123你好');
 
-  await note.focus();
+  await gate.guard('6-focus-note', note.focus);
   await note.expect('6k-selection', [{'do': 'select', 'start': 4, 'end': 7}], 'one two three', start: 4, end: 7);
   await note.expect('6l-replace', [_commit('2')], 'one 2 three', start: 5, end: 5);
   await note.expect('6m-app-selects', [_touch(gate.button('select all'))], 'one 2 three', start: 0, end: 11);
@@ -91,8 +97,11 @@ class _Field {
     await gate.script([{'do': 'connect'}]);
   }
 
-  /// Runs the steps in one turn and compares at its end, and again when everything posted has run.
-  Future<void> expect(String check, List<Map<String, Object>> steps, String text, {int? start, int? end}) async {
+  /// Runs the steps with nothing that the app posts between them, compares, and compares again when everything posted has run.
+  Future<void> expect(String check, List<Map<String, Object>> steps, String text, {int? start, int? end}) =>
+      gate.guard(check, () => _expect(check, steps, text, start: start, end: end));
+
+  Future<void> _expect(String check, List<Map<String, Object>> steps, String text, {int? start, int? end}) async {
     final first = start ?? text.length, last = end ?? text.length;
     final now = await run(steps);
     final atOnce = _compare(now, text, first, last);

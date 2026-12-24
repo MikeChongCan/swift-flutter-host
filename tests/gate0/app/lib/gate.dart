@@ -63,6 +63,15 @@ class Gate {
     save();
   }
 
+  /// Runs one part. An exception is a FAIL of this part and never stops the rest: one run gives all answers.
+  Future<void> guard(String name, Future<void> Function() part) async {
+    try {
+      await part();
+    } catch (error, stack) {
+      check(name, false, 'exception: ${'$error'.split('\n').take(3).join(' ')} ${'$stack'.split('\n').take(5).join(' ')}');
+    }
+  }
+
   void done() {
     final line = 'GATE G0 DONE ${progress['passed']}/${progress['total']}';
     log(line);
@@ -184,6 +193,12 @@ class Gate {
     return (int.parse(fields[11]) + int.parse(fields[12])) / 100;
   }
 
+  /// Windows: how long the first wait chain session of dispatch would hold up all its timers, in milliseconds.
+  Future<double> waitChainTime() async => (await _channel.invokeMethod<double>('chain'))!;
+
+  /// Which part of a cold start this start of the app looks at (cold.dart), null: the checks.
+  static Future<String?> cold() async => Platform.isWindows ? Platform.environment['COLD'] : await _channel.invokeMethod<String>('cold');
+
   Future<String> info() async => await _channel.invokeMethod<String>('info') ?? '';
   Future<void> cover(Duration time) => _channel.invokeMethod('cover', time.inMilliseconds);
   Future<void> platform(String method) => _channel.invokeMethod(method);
@@ -222,7 +237,7 @@ class TestView extends StatelessWidget {
       color: const Color(0xFFFFFFFF),
       child: Stack(
         children: [
-          Positioned.fill(child: ValueListenableBuilder(valueListenable: gate.shown, builder: (_, host, _) => host == null ? const SizedBox() : SwiftView(host, key: ObjectKey(host)))),
+          Positioned.fill(child: ValueListenableBuilder(valueListenable: gate.shown, builder: (_, host, _) => host == null ? const SizedBox() : SwiftView(host))),
           Align(
             alignment: Alignment.bottomCenter,
             child: Padding(

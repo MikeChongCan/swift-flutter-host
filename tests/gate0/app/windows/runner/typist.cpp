@@ -2,6 +2,7 @@
 
 #include <flutter/standard_method_codec.h>
 #include <imm.h>
+#include <wct.h>
 
 #include <algorithm>
 #include <cstring>
@@ -96,6 +97,15 @@ void Typist::OnCall(const Call& call, std::unique_ptr<Result> result) {
     result->Success(EncodableValue("device=Windows session=" + std::to_string(::GetSystemMetrics(SM_REMOTESESSION) ? 1 : 0)));
   } else if (name == "cpu") {
     result->Success(EncodableValue(CpuTime()));
+  } else if (name == "chain") {
+    // What dispatch's manager thread would wait now, in milliseconds.
+    LARGE_INTEGER start, end, frequency;
+    ::QueryPerformanceFrequency(&frequency);
+    ::QueryPerformanceCounter(&start);
+    HWCT session = ::OpenThreadWaitChainSession(0, nullptr);
+    ::QueryPerformanceCounter(&end);
+    if (session) ::CloseThreadWaitChainSession(session);
+    result->Success(EncodableValue(1000.0 * (end.QuadPart - start.QuadPart) / frequency.QuadPart));
   } else if (name == "cover") {
     ::ShowWindow(window_, SW_MINIMIZE);
     ::SetTimer(window_, kRestore, static_cast<UINT>(std::get<int32_t>(*call.arguments())), [](HWND window, UINT, UINT_PTR id, DWORD) {
