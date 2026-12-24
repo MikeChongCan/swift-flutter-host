@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/gestures.dart';
 import 'package:flutter/widgets.dart';
 
@@ -79,7 +81,10 @@ class SwiftTextFieldState extends State<SwiftTextField> {
   /// How often Swift ended a composition with a value of the app. A transform never does.
   int endedCompositions = 0;
 
+  bool _hadFocus = false;
+
   int get _id => widget.node.id;
+  bool get _isInScene => identical(widget.host.scene.nodes[_id], widget.node);
 
   @override
   void initState() {
@@ -99,9 +104,20 @@ class SwiftTextFieldState extends State<SwiftTextField> {
     if (content.wantsFocus != old.content.wantsFocus) content.wantsFocus ? focus.requestFocus() : focus.unfocus();
   }
 
+  /// Before the editor inside goes: that one would give the focus to the field that had it earlier. On iOS no field has it then.
+  @override
+  void deactivate() {
+    _hadFocus = focus.hasFocus;
+    if (!_isInScene) focus.unfocus();
+    super.deactivate();
+  }
+
   @override
   void dispose() {
-    widget.host.fieldWriters.remove(_id);
+    final host = widget.host, id = _id;
+    host.fieldWriters.remove(id);
+    // Only the view has gone, and nobody listens to the focus any more.
+    if (_hadFocus && _isInScene) scheduleMicrotask(() => host.send(HostEvent.focusLost, id));
     controller.dispose();
     focus.dispose();
     super.dispose();
@@ -115,7 +131,8 @@ class SwiftTextFieldState extends State<SwiftTextField> {
     if (_isWriting || value == _known) return;
     _known = value;
     // Flutter clears the composition of a field that has lost the focus. Swift has the text already.
-    if (focus.hasFocus) widget.host.sendEdit(_id, value);
+    // A field that Swift has removed stays until the next frame.
+    if (focus.hasFocus && _isInScene) widget.host.sendEdit(_id, value);
   }
 
   void _write(String text, int start, int end, {required bool fromApp}) {

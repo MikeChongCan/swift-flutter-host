@@ -29,7 +29,7 @@ Future<void> _fromAndroid(String channel, ByteData? message) {
 }
 
 void main() {
-  test('a write from inside an edit waits, and a key of a real keyboard comes after it', () async {
+  test('a write from inside an edit waits', () async {
     SwiftHostBinding.ensureInitialized();
     final library = SwiftHostBinding.library = _Library();
     const codec = JSONMethodCodec(), channel = SystemChannels.textInput;
@@ -40,8 +40,27 @@ void main() {
     });
     await _fromAndroid(channel.name, codec.encodeMethodCall(const MethodCall('TextInputClient.updateEditingState')));
     await channel.invokeMethod<void>('TextInput.show');
-    SystemChannels.keyEvent.setMessageHandler((_) async => library.events.add('key'));
-    await _fromAndroid(SystemChannels.keyEvent.name, SystemChannels.keyEvent.codec.encodeMessage(const {}));
-    expect(library.events, ['TextInput.setEditingState later', 'edited', 'TextInput.show', 'flush', 'key']);
+    expect(library.events, ['TextInput.setEditingState later', 'edited', 'TextInput.show']);
+  });
+
+  test('the answer to a key goes out when Android has done the edit of the key before', () async {
+    SwiftHostBinding.ensureInitialized();
+    final library = SwiftHostBinding.library = _Library(), events = library.events;
+    SystemChannels.keyEvent.setMessageHandler((key) async => events.add('key'));
+    final done = <Future<void>>[];
+    // Both keys come before the first answer. Android makes the edit in a turn of its own after an answer.
+    for (final key in [1, 2]) {
+      final edit = Completer<void>();
+      channelBuffers.push(SystemChannels.keyEvent.name, SystemChannels.keyEvent.codec.encodeMessage(const {}), (_) {
+        events.add('answer $key');
+        Timer.run(() {
+          events.add('edit $key');
+          edit.complete();
+        });
+      });
+      done.add(edit.future);
+    }
+    await Future.wait(done);
+    expect(events, ['key', 'key', 'flush', 'answer 1', 'edit 1', 'flush', 'answer 2', 'edit 2']);
   });
 }

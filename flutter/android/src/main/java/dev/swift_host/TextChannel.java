@@ -15,7 +15,7 @@ final class TextChannel {
 
   private static final Handler handler = new Handler(Looper.getMainLooper());
 
-  /** Messages from Dart that wait for the end of the edit that caused them, in their order. */
+  /** Messages from Dart in their order. They wait for the end of the edit that caused them. */
   private static final ArrayDeque<Waiting> waiting = new ArrayDeque<>();
 
   private static boolean isFlushing;
@@ -23,6 +23,9 @@ final class TextChannel {
   private static final class Waiting {
     final long engine;
     final ByteBuffer message;
+
+    /** Null until it is sent, and if the engine has gone. */
+    byte[] reply;
 
     Waiting(long engine, ByteBuffer message) {
       this.engine = engine;
@@ -41,8 +44,7 @@ final class TextChannel {
    */
   @Keep
   static byte[] send(long number, ByteBuffer message, boolean isInEdit) {
-    FlutterEngine engine = FlutterEngine.engineForId(number);
-    if (engine == null) return null;
+    if (FlutterEngine.engineForId(number) == null) return null;
     // A message from inside one that has waited: that one ends first, and the others keep their places.
     if (isInEdit || isFlushing) {
       ByteBuffer copy = ByteBuffer.allocateDirect(message.remaining());
@@ -51,11 +53,19 @@ final class TextChannel {
       waiting.add(new Waiting(number, copy));
       return DirectTextInput.success();
     }
-    flush();
-    return DirectTextInput.send(engine.getTextInputChannel(), message);
+    // Behind those that wait, and before what Dart answers to one of them.
+    Waiting last = new Waiting(number, message);
+    waiting.add(last);
+    try {
+      flush();
+    } finally {
+      // Its memory belongs to the caller: it may not stay after an error.
+      waiting.remove(last);
+    }
+    return last.reply;
   }
 
-  /** Called by the library before a key of a real keyboard, which does not wait in the looper's queue. */
+  /** Called by the library before Android handles a key of a real keyboard, which does not wait in the looper's queue. */
   @Keep
   static void flush() {
     if (isFlushing) return;
@@ -63,10 +73,12 @@ final class TextChannel {
     try {
       for (Waiting next = waiting.poll(); next != null; next = waiting.poll()) {
         FlutterEngine engine = FlutterEngine.engineForId(next.engine);
-        if (engine != null) DirectTextInput.send(engine.getTextInputChannel(), next.message);
+        if (engine != null) next.reply = DirectTextInput.send(engine.getTextInputChannel(), next.message);
       }
     } finally {
       isFlushing = false;
+      // Only after an error that ended the loop.
+      if (!waiting.isEmpty()) handler.postAtFrontOfQueue(TextChannel::flush);
     }
   }
 }

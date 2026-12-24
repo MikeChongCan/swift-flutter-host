@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'dart:ffi';
 import 'dart:isolate';
 
+import 'package:flutter/foundation.dart' show defaultTargetPlatform, visibleForTesting;
 import 'package:flutter/services.dart' hide Size;
 import 'package:flutter/widgets.dart' hide Size;
 
@@ -43,6 +44,10 @@ class SwiftHostBinding extends WidgetsFlutterBinding {
     _isCreated = true;
   }
 
+  /// Widget tests have a binding of their own. Without this one no frame calls Swift, and text input goes Flutter's way.
+  @visibleForTesting
+  static void acceptTestBinding() => _isCreated = true;
+
   /// After all tickers, so scroll offsets are final; before the build, so real widgets appear in the same frame (plan, rule 7).
   @override
   void drawFrame() {
@@ -59,6 +64,7 @@ class _DirectTextMessenger extends BinaryMessenger {
   _DirectTextMessenger(this._flutter);
   final BinaryMessenger _flutter;
   bool _isInEdit = false;
+  Future<void> _lastKey = Future.value();
 
   @override
   Future<ByteData?>? send(String channel, ByteData? message) {
@@ -83,14 +89,26 @@ class _DirectTextMessenger extends BinaryMessenger {
           _isInEdit = before;
         }
       });
-    } else if (channel == SystemChannels.keyEvent.name) {
-      // Two keys of a real keyboard can come in one turn of the main looper.
-      _flutter.setMessageHandler(channel, (message) {
-        SwiftHostBinding.library?.flushTextInput();
-        return handler(message);
-      });
+    } else if (channel == SystemChannels.keyEvent.name && defaultTargetPlatform == TargetPlatform.android) {
+      _flutter.setMessageHandler(channel, (message) => _key(handler, message));
     } else {
       _flutter.setMessageHandler(channel, handler);
+    }
+  }
+
+  /// Android turns a key that Dart does not use into an edit when it gets the answer. It can get several answers in one turn of the main
+  /// looper, so each one waits until Android has done the edit of the key before and has what Dart wrote in it.
+  Future<ByteData?> _key(MessageHandler handler, ByteData? message) async {
+    final before = _lastKey, done = Completer<void>();
+    _lastKey = done.future;
+    try {
+      final answer = await handler(message);
+      await before;
+      SwiftHostBinding.library?.flushTextInput();
+      return answer;
+    } finally {
+      // The answer is posted to the looper after this function; what is posted a turn later comes behind it.
+      Timer.run(() => Timer.run(done.complete));
     }
   }
 
@@ -163,6 +181,9 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
       _call(() => native.attach(info));
     } catch (_) {
       _isClosed = true;
+      _timer?.cancel();
+      // Swift has attached, but its first scene cannot be shown.
+      if (session != 0) native.detach(session);
       _port.close();
       _measure.close();
       rethrow;

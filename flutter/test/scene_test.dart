@@ -1,40 +1,12 @@
-import 'dart:convert';
-import 'dart:typed_data';
+import 'dart:io';
+import 'dart:math';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:swift_host/src/text.dart';
 import 'package:swift_host/swift_host.dart';
 
-/// Writes batches as Swift does.
-class Writer {
-  final _body = BytesBuilder();
-  int _count = 0;
-  void u8(int value) => _body.addByte(value);
-  void i32(int value) => _body.add((ByteData(4)..setInt32(0, value, Endian.little)).buffer.asUint8List());
-  void f32(double value) => _body.add((ByteData(4)..setFloat32(0, value, Endian.little)).buffer.asUint8List());
-  void string(String value) {
-    final bytes = utf8.encode(value);
-    i32(bytes.length);
-    _body.add(bytes);
-  }
-
-  void op(int code, int id) {
-    _count++;
-    u8(code);
-    i32(id);
-  }
-
-  Uint8List batch({int major = 1}) {
-    final body = _body.takeBytes();
-    final header = ByteData(24)
-      ..setUint32(0, 0x31424653, Endian.little)
-      ..setUint16(4, major, Endian.little)
-      ..setInt32(8, 1, Endian.little)
-      ..setUint32(16, 24 + body.length, Endian.little)
-      ..setUint32(20, _count, Endian.little);
-    _count = 0;
-    return Uint8List.fromList([...header.buffer.asUint8List(), ...body]);
-  }
-}
+import 'writer.dart';
 
 void main() {
   Uint8List twoButtons(Writer writer) {
@@ -104,5 +76,48 @@ void main() {
       writer.f32(0);
     }
     expect(() => Scene().apply(writer.batch()), throwsFormatException);
+  });
+
+  testWidgets('a text is painted with the lines that were measured', (tester) async {
+    // The font of tests has only whole widths.
+    final font = File('${File(Platform.resolvedExecutable).parent.parent.parent.path}/material_fonts/Roboto-Regular.ttf');
+    await tester.runAsync(() => (FontLoader('monospace')..addFont(font.readAsBytes().then(ByteData.sublistView))).load());
+    const words = ['a', 'to', 'the', 'with', 'longer', 'illustrate', 'wrapping,', 'i', 'W.', 'MMM', 'ffi', '1234'];
+    final random = Random(1);
+    var otherLines = 0;
+    for (var i = 0; i < 6000; i++) {
+      final ratio = const [1.0, 1.25, 1.5, 2.0, 2.625, 3.5][random.nextInt(6)], isUnlimited = random.nextInt(4) == 0;
+      final string = List.generate(1 + random.nextInt(14), (_) => words[random.nextInt(words.length)]).join(random.nextInt(9) == 0 ? '\n' : ' ');
+      final writer = Writer()
+        ..op(1, 1)
+        ..op(2, 1)
+        ..u8(1);
+      final content = Writer()
+        ..f32(11 + random.nextInt(240) / 10)
+        ..u8(400 & 0xff)
+        ..u8(400 >> 8)
+        ..u8(0)
+        ..u8(0)
+        ..u8(1)
+        ..i32(0)
+        ..i32(random.nextInt(4))
+        ..u8(random.nextInt(3))
+        ..f32(random.nextInt(3) == 0 ? 0.37 : 0)
+        ..f32(0)
+        ..string(string);
+      final bytes = content.body();
+      final measured = WireText.read(WireReader(bytes)).layout(isUnlimited ? double.infinity : 30 + random.nextDouble() * 300);
+      writer
+        ..bytes(bytes)
+        ..op(3, 1);
+      for (final value in [0.0, 0.0, (measured.longestLine * ratio).ceil() / ratio, measured.height]) {
+        writer.f32(value);
+      }
+      final painted = (Scene()..apply(writer.batch())).nodes[1]!.paragraph!;
+      expect(painted.height, lessThan(measured.height + 0.01), reason: string);
+      if (painted.height < measured.height - 0.01 || painted.didExceedMaxLines != measured.didExceedMaxLines) otherLines++;
+    }
+    // The part of a pixel that Swift adds can hold one more letter. Painting the measured paragraph itself ends that (gate 2).
+    expect(otherLines, lessThan(6));
   });
 }

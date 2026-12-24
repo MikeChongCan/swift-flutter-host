@@ -66,8 +66,9 @@ class SceneNode {
   /// Laid out for the node's own width, as it was measured.
   ui.Paragraph? get paragraph {
     final text = this.text;
-    // Swift rounds sizes up to a pixel; half a point more keeps the last word on its line.
-    return text == null ? null : _paragraph ??= text.layout(frame.width + 0.5);
+    // Swift rounds sizes up to a pixel. The rest is for the rounding of numbers only: with more, a word that was measured on the next line
+    // fits on this one.
+    return text == null ? null : _paragraph ??= text.layout(frame.width + 0.01);
   }
 
   void _forgetParagraph() {
