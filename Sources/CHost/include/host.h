@@ -7,6 +7,13 @@
 
 #define SF_ABI_VERSION 1
 
+/// A C function that Dart looks up by name. A Windows DLL shows only what is marked.
+#ifdef _WIN32
+#define SF_FOR_DART __declspec(dllexport)
+#else
+#define SF_FOR_DART __attribute__((visibility("default")))
+#endif
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -17,10 +24,10 @@ int64_t sf_thread_id(void);
 /// The thread the process started with.
 bool sf_is_process_main_thread(void);
 /// Seconds on the clock of Flutter's frame timestamps (monotonic since boot).
-double sf_monotonic_time(void);
+SF_FOR_DART double sf_monotonic_time(void);
 
 /// Android: the system log, tag GATE. Elsewhere: standard error.
-void sf_log(const char *line);
+SF_FOR_DART void sf_log(const char *line);
 
 // MARK: Pump (plan, rule 5)
 //
@@ -50,7 +57,7 @@ void sf_pump_detach(void);
 bool sf_pump_begin_drain(void);
 /// `answers`: what sf_pump_begin_drain returned.
 void sf_pump_end_drain(bool answers);
-void sf_pump_read_stats(sf_pump_stats *stats);
+SF_FOR_DART void sf_pump_read_stats(sf_pump_stats *stats);
 
 // MARK: Run loop timer on Windows (plan, rule 6)
 
@@ -79,7 +86,7 @@ typedef struct {
 /// Hands a message of `flutter/textinput` to Android's text plugin in this call; Flutter itself would post it to the main looper, and a
 /// key that Android handles before that is made on the old text. Returns the length of the reply (`reply` is valid until the next call),
 /// 0 for an empty reply, -1 if there is no direct way: then send it as Flutter does. Not in the middle of other messages: keep their order.
-int32_t sf_text_channel_send(const uint8_t *message, int32_t length, const uint8_t **reply);
+SF_FOR_DART int32_t sf_text_channel_send(const uint8_t *message, int32_t length, const uint8_t **reply);
 
 // MARK: What every call returns (plan, rule 4)
 

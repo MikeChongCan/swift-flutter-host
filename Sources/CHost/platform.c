@@ -1,11 +1,28 @@
+#ifdef _WIN32
+#define _CRT_SECURE_NO_WARNINGS
+#endif
 #include "host.h"
 #include <stdio.h>
+#include <stdlib.h>
 
 #ifdef __ANDROID__
 #include <android/log.h>
 void sf_log(const char *line) { __android_log_write(ANDROID_LOG_INFO, "GATE", line); }
 #else
-void sf_log(const char *line) { fprintf(stderr, "%s\n", line); fflush(stderr); }
+void sf_log(const char *line) {
+#ifdef _WIN32
+    // A program with a window has no standard error. SWIFT_HOST_LOG names a file.
+    const char *path = getenv("SWIFT_HOST_LOG");
+    FILE *file = path ? fopen(path, "a") : NULL;
+    if (file) {
+        fprintf(file, "%s\n", line);
+        fclose(file);
+        return;
+    }
+#endif
+    fprintf(stderr, "%s\n", line);
+    fflush(stderr);
+}
 #endif
 
 #ifdef _WIN32
@@ -110,4 +127,18 @@ double sf_monotonic_time(void) {
 // Dart's own timer does this on Android.
 void sf_native_timer_arm(double delay, void (*fire)(void)) {}
 void sf_native_timer_cancel(void) {}
+#endif
+
+#ifdef _WIN32
+// The functions that FlutterBackend writes in Swift with @_cdecl. Swift marks them for export only in the module that is the DLL itself.
+#pragma comment(linker, "/EXPORT:sf_attach")
+#pragma comment(linker, "/EXPORT:sf_check_threads")
+#pragma comment(linker, "/EXPORT:sf_detach")
+#pragma comment(linker, "/EXPORT:sf_drain")
+#pragma comment(linker, "/EXPORT:sf_edit")
+#pragma comment(linker, "/EXPORT:sf_event")
+#pragma comment(linker, "/EXPORT:sf_frame")
+#pragma comment(linker, "/EXPORT:sf_phase")
+#pragma comment(linker, "/EXPORT:sf_read_session_stats")
+#pragma comment(linker, "/EXPORT:sf_timers")
 #endif
