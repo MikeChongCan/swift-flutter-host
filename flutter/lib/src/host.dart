@@ -15,13 +15,6 @@ import 'text.dart';
 /// What Swift may be told about a node (Session.Event).
 enum HostEvent { primary, submit, focusGained, focusLost, pressed, setBool, setDouble }
 
-class SwiftHostException implements Exception {
-  SwiftHostException(this.message);
-  final String message;
-  @override
-  String toString() => message;
-}
-
 /// Flutter's binding, with two changes: Swift's step runs in the frame before widgets are built, and messages for the input method go
 /// there by a direct call.
 class SwiftHostBinding extends WidgetsFlutterBinding {

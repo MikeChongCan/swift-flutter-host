@@ -4,6 +4,8 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' show PlatformDispatcher;
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
+
 // The C interface of the Swift library: Sources/CHost/include/host.h, version 2.
 
 const abiVersion = 2;
@@ -102,10 +104,28 @@ final class SessionStats extends Struct {
       'outside=$measuresOutsideCall failed=$failedMeasures unsupported=$unsupported';
 }
 
+class SwiftHostException implements Exception {
+  SwiftHostException(this.message);
+  final String message;
+  @override
+  String toString() => message;
+}
+
 /// The functions of one Swift library.
 class NativeLibrary {
   NativeLibrary(this.library) {
-    library.lookupFunction<Void Function(), void Function()>('sf_prepare')();
+    prepare(library, isNeeded: Platform.isWindows);
+  }
+
+  /// A hot restart brings new Dart code to the library that the process has loaded, which can be older than this function.
+  /// `isNeeded`: on Windows an app without it can crash (Sources/CHost/pump.c); elsewhere it does nothing.
+  @visibleForTesting
+  static void prepare(DynamicLibrary library, {required bool isNeeded}) {
+    if (library.providesSymbol('sf_prepare')) {
+      library.lookupFunction<Void Function(), void Function()>('sf_prepare')();
+    } else if (isNeeded) {
+      throw SwiftHostException('The loaded Swift library is older than this Dart code. A hot restart cannot replace it: end the app and start it again.');
+    }
   }
 
   /// `name` without prefix and ending. On Android the plugin has loaded it already, on the main thread.
