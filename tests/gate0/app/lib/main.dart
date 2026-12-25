@@ -54,6 +54,7 @@ Future<void> _run() async {
           await gate.guard(name, check);
         }
         if (only != null && !only.contains('restarts')) {
+          if (gate.waitMode != null) await gate.guard('4f-nothing-lost', gate.checkLedger);
           gate.done();
           return;
         }

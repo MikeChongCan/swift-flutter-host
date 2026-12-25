@@ -2,6 +2,8 @@
 #include <flutter/flutter_view_controller.h>
 #include <windows.h>
 
+#include <cstring>
+
 #include "dumps.h"
 #include "flutter_window.h"
 #include "utils.h"
@@ -22,7 +24,10 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
 
   // The Swift library, on this thread, because dispatch takes the thread that loads it for the main thread. As early as possible: a part of
   // its preparation takes a quarter of a second on another thread, and the first attach waits for the rest of it.
-  if (HMODULE library = ::LoadLibraryW(L"gate0.dll")) {
+  // Check 3i does without: it needs a first attach that comes before the preparation has ended.
+  char only[64] = "";
+  ::GetEnvironmentVariableA("GATE_ONLY", only, sizeof only);
+  if (HMODULE library = strcmp(only, "prepared") ? ::LoadLibraryW(L"gate0.dll") : nullptr) {
     if (auto prepare = reinterpret_cast<void (*)()>(::GetProcAddress(library, "sf_prepare"))) prepare();
   }
 

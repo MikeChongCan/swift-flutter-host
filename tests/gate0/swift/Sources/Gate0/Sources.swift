@@ -4,9 +4,10 @@ import Foundation
 import _SwiftUICore
 @preconcurrency import Combine
 
-/// Five kinds of work that end on the main actor. Each result has a time when it was due; `late` is how long after it the main actor got it.
+/// Five kinds of work that end on the main actor. Each result has a time when it was due; `late` is how long after it the main actor got it,
+/// `worst` which one that was, from 1. `worker`, only http: how long the request had to wait for a thread of the global queue.
 @MainActor enum Sources {
-    struct Result: Codable { var count = 0, late = 0.0, errors = 0 }
+    struct Result: Codable { var count = 0, late = 0.0, errors = 0, worst = 0, worker = 0.0 }
     static var results: [String: Result] = [:]
     static var tapTimer: Double?
     static var stray = 0
@@ -21,7 +22,7 @@ import _SwiftUICore
     }.merging(errors.mapValues { Ledger(errors: $0) }) { Ledger(asked: $0.asked, came: $0.came, twice: $0.twice, errors: $1.errors) } }
     private static var open: [String: [Int]] = [:], errors: [String: Int] = [:]
     /// GATE_CONTROL=drop: the fifth web answer is thrown away. The ledger must see that.
-    private static let dropped = ProcessInfo.processInfo.environment["GATE_CONTROL"] == "drop" ? 5 : -1
+    private static let dropped = ProcessInfo.processInfo.environment["GATE_CONTROL"] == "drop" ? 4 : -1
 
     /// How far a piece of work has come that is still missing. Written on any thread.
     private final class Stages: @unchecked Sendable {
@@ -50,7 +51,7 @@ import _SwiftUICore
         return open[name]!.count - 1
     }
 
-    private static func record(_ name: String, run: Int, due: Double, number: Int? = nil, isError: Bool = false) {
+    private static func record(_ name: String, run: Int, due: Double, number: Int? = nil, isError: Bool = false, worker: Double = 0) {
         if let number {
             if name == "http", number == dropped { return }
             open[name]![number] += 1
@@ -59,8 +60,10 @@ import _SwiftUICore
         guard run == self.run else { return }
         var result = results[name] ?? Result()
         result.count += 1
-        result.late = max(result.late, sf_monotonic_time() - due)
+        let late = sf_monotonic_time() - due
+        if late > result.late || result.count == 1 { (result.late, result.worst) = (max(0, late), result.count) }
         if isError { result.errors += 1 }
+        result.worker = max(result.worker, worker)
         results[name] = result
     }
 
@@ -77,7 +80,7 @@ import _SwiftUICore
             }
             if port > 0 {
                 let number = ask("http")
-                DispatchQueue.global().asyncAfter(deadline: .now() + interval * Double(index)) { request(port, run: run, number: number) }
+                DispatchQueue.global().asyncAfter(deadline: .now() + interval * Double(index)) { request(port, run: run, number: number, due: due) }
             }
         }
         let steps = (1...count).map { _ in ask("task") }
@@ -106,12 +109,13 @@ import _SwiftUICore
     }
 
     /// Due when the answer has arrived on the session's own thread.
-    private nonisolated static func request(_ port: Int32, run: Int, number: Int) {
+    private nonisolated static func request(_ port: Int32, run: Int, number: Int, due start: Double) {
+        let worker = sf_monotonic_time() - start
         stages.set("http", number, "asked, no answer")
         URLSession.shared.dataTask(with: URL(string: "http://127.0.0.1:\(port)/")!) { data, _, _ in
             let due = sf_monotonic_time(), isError = data != Data("ok".utf8)
             stages.set("http", number, "answered, not on the main queue yet")
-            DispatchQueue.main.async { MainActor.assumeIsolated { record("http", run: run, due: due, number: number, isError: isError) } }
+            DispatchQueue.main.async { MainActor.assumeIsolated { record("http", run: run, due: due, number: number, isError: isError, worker: worker) } }
         }.resume()
     }
 

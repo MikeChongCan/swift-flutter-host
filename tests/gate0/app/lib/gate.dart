@@ -3,10 +3,13 @@ import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io';
 import 'dart:isolate';
+import 'dart:math';
 
 import 'package:flutter/services.dart' hide Size;
 import 'package:flutter/widgets.dart' hide Size;
 import 'package:swift_host/swift_host.dart';
+
+import 'missing.dart';
 
 enum TestScene { texts, life, deep, fields }
 
@@ -39,6 +42,10 @@ class SystemLoad {
     _process(-1, _times + 3, _times + 4, _times + 5, _times + 6);
     return (_times[0], _times[1] + _times[2], _times[5] + _times[6]);
   }
+
+  /// Seconds since the start of this object, and the processor time of this app meanwhile.
+  double get elapsed => _clock.elapsedMilliseconds / 1000;
+  double get ownTime => (_now().$3 - _own) / 1e7;
 
   String read() {
     final (idle, all, own) = _now();
@@ -90,7 +97,11 @@ class Gate {
 
   // MARK: Log
 
-  void log(String line) => native.log(line);
+  /// With GATE_WAIT each line ends with the time and the processor time that this app has used, both since the start of this isolate.
+  void log(String line) {
+    final load = waitMode == null ? null : startLoad;
+    native.log(load == null ? line : '$line [at ${load.elapsed.toStringAsFixed(1)}s, own CPU ${load.ownTime.toStringAsFixed(1)}s]');
+  }
 
   void check(String name, bool isPassed, Object value) {
     progress['total'] = (progress['total'] as int) + 1;
@@ -178,7 +189,14 @@ class Gate {
 
   final bool isTrial = Platform.environment['GATE_TRIAL'] == '1';
 
-  void startSources(int count, double interval) => host.perform((session) => _startSources(session, count, interval, _port));
+  void startSources(int count, double interval) {
+    _sinceSources = Stopwatch()..start();
+    _loadSinceSources = Platform.isWindows ? SystemLoad() : null;
+    host.perform((session) => _startSources(session, count, interval, _port));
+  }
+
+  Stopwatch _sinceSources = Stopwatch();
+  SystemLoad? _loadSinceSources;
 
   void wakeLater(double delay) => host.perform((session) => _wakeLater(session, delay));
 
@@ -206,17 +224,24 @@ class Gate {
   bool get waitsLong => waitMode == 'each';
 
   /// As readSources, but only the number counts, and the last one may take 30 seconds.
+  /// To find out who was slow it also says which of the results came last in time (1 to `count`), the longest time in which this isolate,
+  /// the main thread, did not run although it wanted to, and on Windows the load of the computer.
   Future<(bool, String)> awaitSources(int count) async {
     final clock = Stopwatch()..start();
+    // The caller has waited 1400 ms since the start.
+    var turn = 0, pause = max(0, _sinceSources.elapsedMilliseconds - 1400);
     bool isComplete() {
       final sources = report()['sources'] as Map<String, dynamic>;
       return ['queue', 'task', 'timer', 'publisher', if (_port != 0) 'http'].every((name) => (sources[name] as Map?)?['count'] == count && sources[name]['errors'] == 0);
     }
 
     while (!isComplete() && clock.elapsedMilliseconds < 30000) {
+      turn = clock.elapsedMilliseconds;
       await wait(50);
+      pause = max(pause, clock.elapsedMilliseconds - turn - 50);
     }
-    return (isComplete(), '${readSources(count).$2} after ${clock.elapsedMilliseconds + 1400}ms');
+    final sources = report()['sources'] as Map<String, dynamic>, worst = sources.entries.map((e) => '${e.key} #${e.value['worst']}').join(' ');
+    return (isComplete(), '${readSources(count).$2} after ${_sinceSources.elapsedMilliseconds}ms (latest: $worst; worker thread for http ${((sources['http']?['worker'] as num? ?? 0) * 1000).round()}ms late; main thread away ${pause}ms; load ${_loadSinceSources?.read()})');
   }
 
   /// Did everything of all sessions come, and once? Waits 30 seconds for it, and then a little for a second answer.
@@ -244,20 +269,9 @@ class Gate {
 
   /// The check has failed. Were the missing ones late or are they lost? The script that runs this ends the load when it sees the first line.
   Future<void> _watchMissing(Stopwatch clock) async {
-    List<Object?> missing() => report()['missing'] as List;
     log('GATE G0 info 4f end the load now');
-    final end = clock.elapsedMilliseconds + 300000;
-    var last = '';
-    while (true) {
-      final now = missing().join('; ');
-      if (now != last) log('GATE G0 info 4f ${clock.elapsedMilliseconds}ms after the last restart ${now.isEmpty ? 'all have come: LATE' : 'still missing: $now'}');
-      last = now;
-      if (now.isEmpty) return;
-      if (clock.elapsedMilliseconds > end) break;
-      await wait(50);
-    }
-    log('GATE G0 info 4f five minutes without load, still missing: LOST');
-    await dump('lost');
+    final isLost = await followMissing(missing: () => report()['missing'] as List, log: (line) => log('GATE G0 info 4f $line'), sinceLastRestart: clock);
+    if (isLost) await dump('lost');
   }
 
   // MARK: The local server, on its own thread

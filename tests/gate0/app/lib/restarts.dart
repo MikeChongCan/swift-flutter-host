@@ -13,8 +13,9 @@ import 'gate.dart';
 
 const _count = 20;
 
-/// What is still to do, in order. A release build has no hot restart.
-List<String> get _kinds => [if (kDebugMode) 'restart', if (Platform.isAndroid) ...['recreate', 'replace']];
+/// What is still to do, in order. A release build has no hot restart. GATE_WAIT counts answers of a server that ends with its engine, so it
+/// does not go with new engines.
+List<String> get _kinds => [if (kDebugMode) 'restart', if (Platform.isAndroid && gate.waitMode == null) ...['recreate', 'replace']];
 int _times(String kind) => kind == 'restart' ? _count : _count ~/ 2;
 
 Future<void> startRestarts() async {
