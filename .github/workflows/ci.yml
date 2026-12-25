@@ -63,6 +63,15 @@ jobs:
       - run: flutter analyze
       - run: flutter test
 
+  tools:
+    name: Tool tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - run: sudo apt-get -qq update && sudo apt-get -qq install -y librsvg2-bin
+      - run: python3 tests/tools/image_assets_test.py
+
   http:
     name: Web adapter tests (Rust, Windows)
     runs-on: windows-2022

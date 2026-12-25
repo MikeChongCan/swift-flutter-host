@@ -2,9 +2,10 @@ import 'dart:typed_data';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
-import 'package:flutter/foundation.dart' show kDebugMode;
+import 'package:flutter/foundation.dart' show ValueNotifier, kDebugMode;
 import 'package:flutter/widgets.dart' show Matrix4;
 
+import 'image.dart';
 import 'shape.dart';
 import 'text.dart';
 
@@ -19,6 +20,9 @@ enum NodeKind {
   opacity(6),
   /// Cuts its children to a path.
   clip(7),
+  /// A picture of the asset catalog.
+  image(8),
+  symbol(9),
   unsupported(255);
 
   const NodeKind(this.code);
@@ -67,6 +71,11 @@ class SceneNode {
   ui.Color? color;
   FieldContent? field;
   WireShape? shape;
+  WireSymbol? symbol;
+  WireImage? image;
+
+  /// The file of `image`, null if there is none.
+  ShownImage? shownImage;
 
   /// Of a clip, in its own coordinates.
   ui.Path? clip;
@@ -89,6 +98,14 @@ class SceneNode {
   void _forgetParagraph() {
     _paragraph?.dispose();
     _paragraph = null;
+  }
+
+  /// Gives back what was made for painting. A symbol or a text that is painted again is made again.
+  void _release() {
+    _forgetParagraph();
+    symbol?.dispose();
+    shownImage?.dispose();
+    shownImage = null;
   }
 
   /// From the origin of the scene.
@@ -137,7 +154,48 @@ class SceneNode {
 
 /// The nodes as of the last batch. Batches of hidden steps are applied like all others and painted with the next visible frame.
 class Scene {
+  Scene({this.images = ImageCatalog.empty});
+
   static const magic = 0x31424653, major = 1;
+
+  final ImageCatalog images;
+
+  /// Counts the pictures that came after the batch that shows them.
+  final loadedImages = ValueNotifier(0);
+
+  /// Told when a picture of the catalog cannot be loaded.
+  void Function(String name, Object error) onImageError = (_, _) {};
+
+  /// Pixels per point: which file of a picture is shown.
+  double get pixelRatio => _pixelRatio;
+  double _pixelRatio = 1;
+  set pixelRatio(double value) {
+    if (value == _pixelRatio) return;
+    _pixelRatio = value;
+    nodes.values.forEach(_showImage);
+  }
+
+  void _showImage(SceneNode node) {
+    final name = node.image?.name, file = images.images[name]?.file(pixelRatio);
+    if (file?.$2 == node.shownImage?.key) return;
+    node.shownImage?.dispose();
+    node.shownImage = file == null
+        ? null
+        : ShownImage(
+            file.$2,
+            file.$1,
+            images.bundle,
+            onLoaded: () => loadedImages.value++,
+            onError: (error) => onImageError(name!, error),
+          );
+  }
+
+  /// Gives the pictures back to Flutter. The scene shows no batch afterwards.
+  void dispose() {
+    for (final node in nodes.values) {
+      node._release();
+    }
+  }
 
   final root = SceneNode(0);
   late final Map<int, SceneNode> nodes = {0: root};
@@ -191,7 +249,7 @@ class Scene {
         }
         node.children = children;
       case 5:
-        node._forgetParagraph();
+        node._release();
         nodes.remove(id);
       case 6:
         node
@@ -215,6 +273,12 @@ class Scene {
       ..kind = NodeKind.of(reader.u8())
       ..clip = null
       ..contentOpacity = 1;
+    node.symbol?.dispose();
+    // The file stays while only the colour of a picture changes.
+    if (node.kind != NodeKind.image && node.image != null) {
+      node.image = null;
+      _showImage(node);
+    }
     switch (node.kind) {
       case NodeKind.container:
         break;
@@ -234,6 +298,11 @@ class Scene {
         node.contentOpacity = reader.f32();
       case NodeKind.clip:
         node.clip = readPath(reader);
+      case NodeKind.image:
+        node.image = WireImage.read(reader);
+        _showImage(node);
+      case NodeKind.symbol:
+        node.symbol = WireSymbol.read(reader);
       case NodeKind.unsupported:
         node.unsupported = reader.string();
     }
@@ -306,6 +375,10 @@ class Scene {
         if (kDebugMode) _paintUnsupported(canvas, node);
       case NodeKind.shape:
         node.shape!.paint(canvas, size);
+      case NodeKind.image:
+        if (node.shownImage?.image case final image?) node.image!.paint(canvas, size, image);
+      case NodeKind.symbol:
+        node.symbol!.paint(canvas, size);
       case NodeKind.container || NodeKind.textField || NodeKind.button || NodeKind.opacity || NodeKind.clip:
         break;
     }

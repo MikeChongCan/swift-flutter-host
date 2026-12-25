@@ -1,5 +1,4 @@
 import 'dart:math' as math;
-import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/widgets.dart';
@@ -7,81 +6,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:swift_host/src/shape.dart';
 import 'package:swift_host/swift_host.dart';
 
+import 'drawing.dart';
 import 'writer.dart';
-
-const red = 0xFFFF0000, blue = 0xFF0000FF, clear = 0x00000000;
-
-extension on Writer {
-  void u32(int value) => bytes((ByteData(4)..setUint32(0, value, Endian.little)).buffer.asUint8List());
-  void f32s(List<double> values) => values.forEach(f32);
-
-  void rectangle(double left, double top, double right, double bottom) {
-    i32(5);
-    for (final (index, point) in [(left, top), (right, top), (right, bottom), (left, bottom)].indexed) {
-      u8(index == 0 ? 0 : 1);
-      f32s([point.$1, point.$2]);
-    }
-    u8(4);
-  }
-
-  void color(int? value) {
-    u8(value == null ? 0 : 1);
-    if (value != null) u32(value);
-  }
-
-  /// `numbers`: a point, and two more.
-  void gradient(int kind, List<double> numbers, List<(double, int)> stops) {
-    u8(2);
-    u8(kind);
-    f32s(numbers);
-    i32(stops.length);
-    for (final (at, color) in stops) {
-      f32(at);
-      u32(color);
-    }
-  }
-
-  void line(double width, {List<double> dashes = const [], double phase = 0}) {
-    f32(width);
-    u8(0);
-    u8(0);
-    f32s([10, phase]);
-    i32(dashes.length);
-    f32s(dashes);
-  }
-
-  void node(int id, int kind, List<double> frame, void Function() content) {
-    op(1, id);
-    op(2, id);
-    u8(kind);
-    content();
-    op(3, id);
-    f32s(frame);
-  }
-
-  void children(int id, List<int> ids) {
-    op(4, id);
-    i32(ids.length);
-    ids.forEach(i32);
-  }
-}
-
-/// The colour of one pixel of a scene of 100 x 100.
-Future<int Function(int x, int y)> pixels(Scene scene) async {
-  final recorder = ui.PictureRecorder();
-  scene.paint(ui.Canvas(recorder));
-  final image = await recorder.endRecording().toImage(100, 100);
-  final bytes = (await image.toByteData(format: ui.ImageByteFormat.rawStraightRgba))!;
-  return (x, y) {
-    final at = 4 * (y * 100 + x);
-    return bytes.getUint8(at + 3) << 24 | bytes.getUint8(at) << 16 | bytes.getUint8(at + 1) << 8 | bytes.getUint8(at + 2);
-  };
-}
-
-Matcher near(int color, [int distance = 4]) => predicate<int>(
-  (value) => [0, 8, 16, 24].every((shift) => ((value >> shift & 255) - (color >> shift & 255)).abs() <= distance),
-  'is near 0x${color.toRadixString(16)}',
-);
 
 /// One shape that fills the scene.
 Scene shape(void Function(Writer writer) content, {List<double> frame = const [0, 0, 100, 100]}) {

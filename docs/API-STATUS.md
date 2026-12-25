@@ -19,13 +19,17 @@ A form counts when its name and argument labels are the same. Two forms that dif
 
 ## 2. Drawn by Flutter: does it show?
 
-**38 of 72** often used views and modifiers are taken without a report. This is a sample that we chose, not a share of the whole API. `StatusTests` measures it: it shows each one and collects what the Flutter backend reports as missing. No report does not prove that the picture is right.
+**43 of 76** often used views and modifiers are taken without a report. This is a sample that we chose, not a share of the whole API. `StatusTests` measures it: it shows each one and collects what the Flutter backend reports as missing. No report does not prove that the picture is right.
 
 | View or modifier | Flutter backend |
 |---|---|
 | Text | no report |
-| Image(systemName:) | missing: image |
-| Label | missing: image |
+| Image(systemName:) | no report |
+| Image(systemName:), not in our table | missing: image nothing |
+| Image, in the asset catalog | no report |
+| Image, resizable, aspectRatio | no report |
+| Image, not in the asset catalog | missing: image nothing |
+| Label | no report |
 | Color | no report |
 | Button, automatic style | missing: Button: buttonStyle automatic |
 | Button, plain style | no report |
@@ -34,11 +38,11 @@ A form counts when its name and argument labels are the same. Two forms that dif
 | TextEditor | no report |
 | Toggle | missing: accessibility, toggle |
 | Slider | missing: accessibility, slider |
-| Stepper | missing: image |
-| Picker | missing: Button: buttonStyle bordered, image |
+| Stepper | no report |
+| Picker | missing: Button: buttonStyle bordered |
 | DatePicker | missing: datePicker |
 | ProgressView | no report |
-| Menu | missing: Button: buttonStyle automatic, image |
+| Menu | missing: Button: buttonStyle automatic |
 | Link | no report |
 | Divider | no report |
 | Rectangle | no report |

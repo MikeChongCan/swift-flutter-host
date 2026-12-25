@@ -41,7 +41,8 @@ private func call(session: Int32?, _ body: @MainActor () -> Void) -> UnsafePoint
 @_cdecl("sf_attach")
 public func sf_attach(_ info: UnsafePointer<sf_attach_info>) -> UnsafePointer<sf_record>? {
     guard sf_check_threads() == 3, info.pointee.abi_version == SF_ABI_VERSION else { return nil }
-    let info = info.pointee
+    // It has pointers of Dart, so the compiler cannot know that only this thread reads it.
+    nonisolated(unsafe) let info = info.pointee
     guard let post = info.post, let measure = info.measure else { return nil }
     let isReady = MainActor.assumeIsolated {
         guard Session.makeScene != nil else { return false }
@@ -50,6 +51,7 @@ public func sf_attach(_ info: UnsafePointer<sf_attach_info>) -> UnsafePointer<sf
         return Calls.startPump()
     }
     guard isReady else { return nil }
+    let images = CatalogImage.read(UnsafeBufferPointer(start: info.images, count: Int(info.images_length)))
     return call(session: nil) {
         // Work of the last session, before the app builds its new state.
         Calls.drain(isAnswer: false)
@@ -57,7 +59,8 @@ public func sf_attach(_ info: UnsafePointer<sf_attach_info>) -> UnsafePointer<sf
         measurer = dart
         nextSession += 1
         Session.current = Session(
-            id: nextSession, measurer: dart, size: CGSize(width: info.width, height: info.height), pixelRatio: info.pixel_ratio,
+            id: nextSession, measurer: dart, images: images,
+            size: CGSize(width: info.width, height: info.height), pixelRatio: info.pixel_ratio,
             time: info.time, phase: Session.Phase(rawValue: info.phase) ?? .active) { Session.makeScene!(info.scene, $0) }
         // What the app started just now. Only then may the pump's thread wait again.
         Calls.drain(isAnswer: false)

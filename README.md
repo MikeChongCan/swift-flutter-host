@@ -55,6 +55,10 @@ tools/android-apk tests/gate0/app release
 tools\gate0-windows.cmd release
 ```
 
+Pictures: `tools/image-assets <folder with .xcassets> app/assets/swift_images` copies them out of the asset catalogs. Name that folder under
+`assets:` in the app's `pubspec.yaml` and attach with `images: await ImageCatalog.load()`. Symbols need nothing: `Image(systemName:)` shows
+the nearest glyph of Google's Material Symbols, because SF Symbols may only be used on Apple's systems. A name without a picture is reported.
+
 CI builds the test app for Android and Windows but does not run it: its checks need a real phone and a visible desktop.
 
 ## Credits

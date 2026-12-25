@@ -154,7 +154,7 @@ public static class MergeModule
 $release = $Configuration -eq "release"
 # The symbol fonts (Android/tools/symbol-fonts) are cut to SymbolNames.swift's glyphs: a table changed since
 # shows new symbols as their names.
-$table = [Text.Encoding]::UTF8.GetBytes([IO.File]::ReadAllText("$root\Sources\SwiftUIWinUI\SymbolNames.swift").Replace("`r`n", "`n"))
+$table = [Text.Encoding]::UTF8.GetBytes([IO.File]::ReadAllText("$root\Sources\SwiftUISymbols\SymbolNames.swift").Replace("`r`n", "`n"))
 $tableHash = -join ([Security.Cryptography.SHA256]::Create().ComputeHash($table) | ForEach-Object { $_.ToString("x2") })
 if ($tableHash -ne (Get-Content "$root\Windows\SwiftUIHost\Assets\symbol-fonts.sha256" -ErrorAction SilentlyContinue)) {
     Write-Warning "SymbolNames.swift changed since the symbol fonts were cut: rerun Android/tools/symbol-fonts (on a machine with HarfBuzz)"
