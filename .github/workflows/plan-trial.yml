@@ -1,4 +1,4 @@
-# Temporary: why does planning the archive's build take up to 53 minutes on Windows?
+# Temporary: why does planning the archive's build take up to 53 minutes on Windows? And how is the macro plug-in built alone?
 name: Plan trial
 on:
   push:
@@ -8,21 +8,37 @@ permissions:
   contents: read
 env:
   SWIFT_VERSION: 6.4.4
+  ANDROID_SDK_SHA256: 02cbb6152920de71709c135d21e4b6797ee136825f834ed68396246f4a20f770
   FLUTTER_VERSION: 3.50.1
   RUST_VERSION: 1.99.1
 jobs:
   plan:
-    name: ${{ matrix.variant }} ${{ matrix.try }}
+    name: ${{ matrix.variant }}
     strategy:
       fail-fast: false
       matrix:
-        variant: [as-it-is, same-hashes, target, product-host, product-modules, no-host-product, dynamic]
-        try: [1, 2]
+        variant: [as-it-is, same-hashes, target, no-products, no-products-target, no-products-same-hashes]
     runs-on: windows-2022
-    timeout-minutes: 30
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-windows
         with: { tools: python }
       - shell: cmd
         run: .github\windows-run.cmd python .github\plan-trial.py ${{ matrix.variant }}
+  macro:
+    name: macro ${{ matrix.way }}
+    strategy:
+      fail-fast: false
+      matrix:
+        way: [--product SwiftUIMacros, --target SwiftData]
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-swift
+      - run: |
+          status=0
+          swift build --package-path engine --scratch-path b -c release ${{ matrix.way }} 2>&1 | tail -15 || status=1
+          find b -name 'SwiftUIMacros*' -not -path '*/checkouts/*' -type f -perm +111 -exec ls -l {} +
+          exit $status
