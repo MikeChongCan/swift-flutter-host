@@ -1,0 +1,163 @@
+#!/usr/bin/env python3
+"""Compares the public SwiftUI API of Apple's iOS SDK with our engine and writes docs/API-STATUS.md.
+usage: tools/api-status <folder with Apple's symbol graphs> <folder with ours> [iOS version, default 27.0]
+tools/api-status.sh makes both folders. Only names of declarations are compared and written, no text of Apple's files."""
+import collections, glob, json, os, re, sys
+
+apple_dir, our_dir = sys.argv[1:3]
+version = tuple(int(x) for x in (sys.argv[3] if len(sys.argv) > 3 else "27.0").split("."))
+root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+TYPES = {"swift.struct", "swift.class", "swift.enum", "swift.protocol", "swift.typealias", "swift.macro"}
+
+def number(v): return (v.get("major", 0), v.get("minor", 0))
+def current(symbol):
+    """On iOS in this version, and not deprecated."""
+    for a in symbol.get("availability", []):
+        if a.get("isUnconditionallyUnavailable") and a.get("domain", "iOS") in ("iOS", "*"): return False
+        if a.get("isUnconditionallyDeprecated"): return False
+        if a.get("domain") == "iOS":
+            if "introduced" in a and number(a["introduced"]) > version: return False
+            # 100000 means: some day.
+            if "deprecated" in a: return False
+            if "obsoleted" in a: return False
+    return True
+
+def read(folder, prefixes, is_apple):
+    found = {}
+    for file in glob.glob(folder + "/*.symbols.json"):
+        if not os.path.basename(file).split("@")[0].split(".")[0] in prefixes: continue
+        for s in json.load(open(file))["symbols"]:
+            path = s["pathComponents"]
+            if any(p.startswith("_") for p in path): continue
+            if is_apple and not current(s): continue
+            found.setdefault((s["kind"]["identifier"], ".".join(path)), s)
+    return found
+
+apple = read(apple_dir, {"SwiftUI", "SwiftUICore"}, True)
+ours = read(our_dir, {"_SwiftUICore", "SwiftUIGraph", "SwiftUIPortability"}, False)
+
+def elsewhere():
+    """Declarations that a build for macOS leaves out: whole blocks under `#if !canImport(ObjectiveC)`. Types, and functions of View."""
+    for folder, _, files in os.walk(root + "/engine/Sources/_SwiftUICore"):
+        for file in files:
+            for block in re.findall(r"^#if !canImport\(ObjectiveC\)[^\n]*\n(.*?)^#(?:else|endif)", open(os.path.join(folder, file)).read(), re.S | re.M):
+                for kind, name in re.findall(r"^public (?:final )?(struct|class|enum|protocol|typealias) (\w+)", block, re.M): yield "swift." + kind, name
+                for body in re.findall(r"^(?:public )?extension View \{\n(.*?)^\}", block, re.S | re.M):
+                    for name, parameters in re.findall(r"public func (\w+)(?:<[^(]*>)?\((.*?)\)(?: ->| \{)", body):
+                        labels = [x.split()[0].rstrip(":") for x in re.split(r",(?![^(<\[]*[)>\]])", parameters) if x.strip()]
+                        yield "swift.method", f"View.{name}({''.join(l + ':' for l in labels)})"
+for key in elsewhere(): ours.setdefault(key, None)
+
+our_types = {n for k, n in ours if k in TYPES}
+our_methods = {n for k, n in ours if k == "swift.method"}
+def base(name): return name.split("(")[0]
+our_method_bases = {base(n) for n in our_methods}
+our_members = {n for k, n in ours}
+our_member_bases = {base(n) for n in our_members}
+
+def without_effect():
+    """Modifiers that only give the view back: `func blur(...) -> some View { self }`. In every form that the engine has."""
+    does = collections.defaultdict(set)
+    for folder, _, files in os.walk(root + "/engine/Sources/_SwiftUICore"):
+        for file in files:
+            text = re.sub(r"^\s*//.*$", "", open(os.path.join(folder, file)).read(), flags=re.M)
+            for body in re.findall(r"^(?:@\w+ )*(?:public )?extension View(?: where [^{]*)? \{\n(.*?)^\}", text, re.S | re.M):
+                for f in re.finditer(r"func (\w+)", body):
+                    rest = body[f.end():]
+                    result = re.search(r"\) *(?:async |throws )*-> *(?:some View|Self)[^{\n]*\{", rest)
+                    following = re.search(r"\bfunc \w", rest)
+                    if result and not (following and following.start() < result.start()):
+                        does["View." + f.group(1)].add(bool(re.match(r"\s*(?:return )?self\s*\}", rest[result.end():])))
+    return {n for n, kinds in does.items() if kinds == {True}}
+
+def modifiers(symbols): return sorted({n for k, n in symbols if k == "swift.method" and n.startswith("View.")})
+rows = []
+def part(yes, all_): return f"{len(yes)} of {len(all_)} ({100 * len(yes) / max(1, len(all_)):.0f}%)"
+
+exact = modifiers(apple)
+nothing = without_effect()
+names = sorted({base(n) for n in exact})
+have_names = [n for n in names if n in our_method_bases]
+have_exact = [n for n in exact if n in our_methods]
+types = sorted({n for k, n in apple if k in TYPES and "." not in n})
+have_types = [n for n in types if n in our_types]
+def conforms(folder, prefixes, protocol):
+    """Names of the types that conform to a protocol of SwiftUI."""
+    ids, out = {}, set()
+    files = [f for f in glob.glob(folder + "/*.symbols.json") if os.path.basename(f).split("@")[0].split(".")[0] in prefixes]
+    graphs = [json.load(open(f)) for f in files]
+    for g in graphs:
+        for s in g["symbols"]: ids[s["identifier"]["precise"]] = ".".join(s["pathComponents"])
+    for g in graphs:
+        for r in g["relationships"]:
+            if r["kind"] == "conformsTo" and (ids.get(r["target"]) or r.get("targetFallback", "").split(".")[-1]) == protocol and r["source"] in ids: out.add(ids[r["source"]])
+    return out
+view_types = conforms(apple_dir, {"SwiftUI", "SwiftUICore"}, "View")
+views = [t for t in types if t in view_types]
+have_views = [t for t in views if t in our_types]
+members = sorted({n for k, n in apple if k not in TYPES and k != "swift.associatedtype" and not n.startswith("View.")})
+have_members = [n for n in members if n in our_members]
+
+GROUPS = [
+    ("Accessibility", r"^accessib|^speech"), ("Navigation, tabs, toolbar", r"^navigation|^tab|^toolbar|^searchable|^search|^sidebar"),
+    ("Sheets, alerts, menus, files", r"^sheet|^alert|^popover|^confirmation|^fullScreen|^presentation|^dialog|^file|^contextMenu|^menu|^interactiveDismiss|^inspector|^export|^import|^photos"),
+    ("Lists and scrolling", r"^list|^scroll|^refresh|^swipe|^section|^header|^delete|^move|^safeArea|^contentMargins|^defaultScroll|^onScroll"),
+    ("Text, keyboard, input", r"^text|^font|^bold|^italic|^underline|^strike|^kern|^track|^baseline|^line|^multiline|^truncat|^minimumScale|^monospac|^autocorrect|^keyboard|^submit|^onSubmit|^writing|^typesetting|^allowsTightening|^autocapital|^find|^replace|^dynamicType|^privacy|^redact|^unredact|^invalid"),
+    ("Gestures, focus, drag, hover", r"^gesture|^simultaneous|^highPriority|^on(Tap|LongPress|Hover|Continuous|Drag|Drop|Key|Pencil|Command|Move|Copy|Paste|Cut|Modifier)|^focus|^defaultFocus|^prefersDefaultFocus|^drag|^drop|^hover|^pointer|^allowsHit|^contentShape|^handles|^copyable|^cuttable|^paste|^hand"),
+    ("Animation and transitions", r"^anim|^transition|^transaction|^contentTransition|^matched|^phase|^keyframe|^symbolEffect|^geometryGroup|^sensory|^visualEffect"),
+    ("Drawing and effects", r"^opacity|^shadow|^blur|^mask|^clip|^corner|^border|^overlay|^background|^foreground|^tint|^accent|^color|^hue|^satur|^bright|^contrast|^gray|^lumin|^blend|^compositing|^drawing|^glass|^material|^rotation|^rotation3D|^scale|^projection|^transform|^container(Shape|Background)|^layerEffect|^distortion|^shape|^symbol|^image|^prefersColor|^preferredColor|^buttonBorder|^allowedDynamic"),
+    ("Layout", r"^frame|^padding|^offset|^position|^fixedSize|^layout|^alignment|^aspect|^scaledTo|^zIndex|^grid|^ignoresSafe|^edges|^coordinate|^onGeometry|^container|^flips|^hidden"),
+    ("Control styles", r"Style$|^control|^button|^labels|^label|^disabled|^picker|^toggle|^progress|^gauge|^datePicker|^slider|^horizontalRadio"),
+]
+def group(name):
+    n = name.split(".")[1]
+    if n.endswith("Style") and n not in ("foregroundStyle", "backgroundStyle", "listStyle", "tabViewStyle"): return "Control styles"
+    return next((g for g, p in GROUPS if re.search(p, n)), "Life cycle, data, others")
+
+out = []
+w = out.append
+w("# How much of SwiftUI is there?\n")
+w(f"Made by `tools/api-status.sh`; do not edit by hand. Compared with the public, not deprecated SwiftUI API of iOS {'.'.join(map(str, version))} (SwiftUI and SwiftUICore).\n")
+w("**Two different questions.** A name that is there compiles. That says nothing about whether Flutter draws it, or whether it behaves as Apple's.\n")
+w("## 1. Declared in the engine: does the code compile?\n")
+w("| | Declared |\n|---|---|")
+w(f"| View modifiers, by name (`padding`) | **{part(have_names, names)}** |")
+silent = [n for n in have_names if n in nothing]
+w(f"| of these, modifiers that compile but **do nothing** | {len(silent)} |")
+w(f"| View modifiers, each form (`padding(_:_:)`) | {part(have_exact, exact)} |")
+w(f"| Views (types that conform to `View`) | **{part(have_views, views)}** |")
+w(f"| All types and protocols | {part(have_types, types)} |")
+w(f"| Their members: functions, properties, initializers | {part(have_members, members)} |\n")
+w("A form counts when its name and argument labels are the same. Two forms that differ only in types count as one. Members that the engine gives in another way "
+  "(for example from a protocol) count as missing, so the last row is a lower limit. The engine is read as built for macOS, plus the types and modifiers that it has only on other systems.\n")
+rows = [l.rstrip("\n").split("\t") for l in open(root + "/docs/flutter-status.tsv")][1:]
+good = [r for r in rows if (len(r) < 2 or not r[1]) and 'View.' + r[0] not in silent]
+w("## 2. Drawn by Flutter: does it show?\n")
+w(f"**{len(good)} of {len(rows)}** often used views and modifiers are taken without a report. This is a sample that we chose, not a share of the whole API. "
+  "`StatusTests` measures it: it shows each one and collects what the Flutter backend reports as missing. "
+  "No report does not prove that the picture is right.\n")
+quiet = {n[5:] for n in silent}
+w("| View or modifier | Flutter backend |\n|---|---|")
+for r in rows: w(f"| {r[0]} | {'does nothing, see part 5' if r[0] in quiet else 'no report' if len(r) < 2 or not r[1] else 'missing: ' + r[1]} |")
+w("\n## 3. View modifiers by topic\n")
+w("| Topic | Names declared |\n|---|---|")
+by = collections.defaultdict(list)
+for n in names: by[group(n)].append(n)
+for g in [g for g, _ in GROUPS] + ["Life cycle, data, others"]:
+    if by[g]: w(f"| {g} | {part([n for n in by[g] if n in our_method_bases], by[g])} |")
+w("\n## 4. Not declared\n")
+def fold(title, items):
+    w(f"<details><summary>{title}: {len(items)}</summary>\n\n{', '.join(f'`{i}`' for i in items) or 'none'}\n\n</details>\n")
+for g in [g for g, _ in GROUPS] + ["Life cycle, data, others"]:
+    missing = [n[5:] for n in by[g] if n not in our_method_bases]
+    if missing: fold(f"Modifiers, {g}", missing)
+fold("Views", [t for t in views if t not in our_types])
+fold("Other types", [t for t in types if t not in our_types and t not in view_types])
+partial = [n for n in have_names if any(e not in our_methods for e in exact if base(e) == n)]
+fold("Modifiers that are there, but not in every form", [n[5:] for n in partial])
+w("## 5. Declared, but without any effect\n")
+w("The engine takes these and gives the view back unchanged, without a word. That breaks our rule \"never silent\"; each one needs a report or an implementation. "
+  "On a phone or a PC some of them have nothing to do.\n")
+fold("Modifiers", [n[5:] for n in silent])
+open(root + "/docs/API-STATUS.md", "w").write("\n".join(out).rstrip() + "\n")
+print(f"without effect {len(silent)}, modifiers {part(have_names, names)}, forms {part(have_exact, exact)}, views {part(have_views, views)}, types {part(have_types, types)}, members {part(have_members, members)}, Flutter {len(good)} of {len(rows)}")

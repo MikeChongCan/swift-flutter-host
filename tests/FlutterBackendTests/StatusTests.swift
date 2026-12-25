@@ -1,0 +1,112 @@
+import CHost
+import Foundation
+import Testing
+@testable import FlutterBackend
+import _SwiftUICore
+
+@MainActor private final class AnyText: TextMeasuring {
+    func measure(_ text: [UInt8], width: CGFloat) -> TextSize? { TextSize(width: 100, height: 20, firstBaseline: 15, lineHeight: 20) }
+}
+
+private struct Sample { let name: String, view: @MainActor () -> AnyView }
+
+/// Often used views and modifiers, each alone on the screen. What does the backend itself report as missing?
+/// An empty answer does not prove that the picture is right, only that nothing was refused.
+@MainActor private let samples: [Sample] = {
+    var all: [Sample] = []
+    func add<V: View>(_ name: String, @ViewBuilder _ view: @escaping @MainActor () -> V) { all.append(Sample(name: name) { AnyView(view()) }) }
+    let on = Binding.constant(true), text = Binding.constant("a"), number = Binding.constant(0.5), one = Binding.constant(1), date = Binding.constant(Date(timeIntervalSince1970: 0))
+
+    add("Text") { Text("a") }
+    add("Image(systemName:)") { Image(systemName: "star") }
+    add("Label") { Label("a", systemImage: "star") }
+    add("Color") { Color.red }
+    add("Button, automatic style") { Button("a") {} }
+    add("Button, plain style") { Button("a") {}.buttonStyle(.plain) }
+    add("TextField") { TextField("a", text: text) }
+    add("SecureField") { SecureField("a", text: text) }
+    add("TextEditor") { TextEditor(text: text) }
+    add("Toggle") { Toggle("a", isOn: on) }
+    add("Slider") { Slider(value: number) }
+    add("Stepper") { Stepper("a", value: one) }
+    add("Picker") { Picker("a", selection: one) { Text("1").tag(1); Text("2").tag(2) } }
+    add("DatePicker") { DatePicker("a", selection: date) }
+    add("ProgressView") { ProgressView(value: 0.5) }
+    add("Menu") { Menu("a") { Button("b") {} } }
+    add("Link") { Link("a", destination: URL(string: "https://example.com")!) }
+    add("Divider") { VStack { Text("a"); Divider(); Text("b") } }
+    add("Rectangle") { Rectangle() }
+    add("Circle") { Circle() }
+    add("RoundedRectangle") { RoundedRectangle(cornerRadius: 8) }
+    add("LinearGradient") { LinearGradient(colors: [.red, .blue], startPoint: .top, endPoint: .bottom) }
+    add("Canvas") { Canvas { context, size in context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(.red)) } }
+
+    add("VStack, HStack, ZStack") { VStack { HStack { Text("a"); Spacer(); Text("b") }; ZStack { Color.red; Text("c") } } }
+    add("Grid") { Grid { GridRow { Text("a"); Text("b") } } }
+    add("GeometryReader") { GeometryReader { Text("\($0.size.width)") } }
+    add("ForEach") { ForEach(0..<3) { Text("\($0)") } }
+    add("ScrollView") { ScrollView { Text("a") } }
+    add("LazyVStack in ScrollView") { ScrollView { LazyVStack { ForEach(0..<30) { Text("\($0)") } } } }
+    add("List") { List { Text("a"); Text("b") } }
+    add("Form") { Form { Text("a") } }
+    add("NavigationStack") { NavigationStack { Text("a").navigationTitle("b") } }
+    add("TabView") { TabView { Text("a").tabItem { Text("b") } } }
+
+    add("frame, padding, offset") { Text("a").frame(width: 80, height: 40).padding(8).offset(x: 3, y: 4) }
+    add("background(Color)") { Text("a").background(Color.red) }
+    add("overlay") { Color.red.overlay { Text("a") } }
+    add("foregroundStyle(Color)") { Text("a").foregroundStyle(.red) }
+    add("font, bold") { Text("a").font(.title).bold() }
+    add("italic") { Text("a").italic() }
+    add("underline") { Text("a").underline() }
+    add("lineLimit") { Text("a").lineLimit(1) }
+    add("multilineTextAlignment") { Text("a").multilineTextAlignment(.center) }
+    add("opacity") { Text("a").opacity(0.5) }
+    add("scaleEffect") { Text("a").scaleEffect(2) }
+    add("rotationEffect") { Text("a").rotationEffect(.degrees(20)) }
+    add("clipShape") { Color.red.clipShape(Circle()) }
+    add("cornerRadius") { Color.red.cornerRadius(8) }
+    add("border") { Text("a").border(Color.red) }
+    add("shadow") { Color.red.shadow(radius: 4) }
+    add("blur") { Text("a").blur(radius: 4) }
+    add("mask") { Color.red.mask { Text("a") } }
+    add("disabled") { Button("a") {}.buttonStyle(.plain).disabled(true) }
+    add("hidden") { Text("a").hidden() }
+    add("onTapGesture") { Text("a").onTapGesture {} }
+    add("onLongPressGesture") { Text("a").onLongPressGesture {} }
+    add("gesture(DragGesture)") { Text("a").gesture(DragGesture()) }
+    add("contentShape") { Text("a").contentShape(Rectangle()).onTapGesture {} }
+    add("contextMenu") { Text("a").contextMenu { Button("b") {} } }
+    add("sheet") { Text("a").sheet(isPresented: on) { Text("b") } }
+    add("alert") { Text("a").alert("b", isPresented: on) { Button("c") {} } }
+    add("popover") { Text("a").popover(isPresented: on) { Text("b") } }
+    add("toolbar") { NavigationStack { Text("a").toolbar { Button("b") {} } } }
+    add("searchable") { NavigationStack { Text("a").searchable(text: text) } }
+    add("safeAreaInset") { Text("a").safeAreaInset(edge: .bottom) { Text("b") } }
+    add("accessibilityLabel") { Text("a").accessibilityLabel("b") }
+    return all
+}()
+
+@Suite(.serialized) @MainActor struct StatusTests {
+    /// The file must say what the code does. To write it again: STATUS_FILE=write swift test --filter StatusTests
+    @Test func theStatusFileIsUpToDate() throws {
+        let log = HostLog.write
+        defer { HostLog.write = log }
+        nonisolated(unsafe) var lines: [String] = []
+        HostLog.write = { lines.append($0) }
+        let measurer = AnyText()
+        var result = "view or modifier\treported as missing\n"
+        for sample in samples {
+            lines = []
+            let session = Session(id: 9, measurer: measurer, size: CGSize(width: 300, height: 600), pixelRatio: 2, time: 100, phase: .active) {
+                ViewGraph(rootView: sample.view(), backend: $0)
+            }
+            for time in [100.0, 100.5, 101] { session.frame(time: time, size: CGSize(width: 300, height: 600), pixelRatio: 2) }
+            let missing = Set(lines.compactMap { $0.split(separator: " at ").first.map(String.init) }.filter { $0.hasPrefix("unsupported ") }.map { String($0.dropFirst(12)) })
+            result += "\(sample.name)\t\(missing.sorted().joined(separator: ", "))\n"
+        }
+        let file = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../docs/flutter-status.tsv").standardized
+        if ProcessInfo.processInfo.environment["STATUS_FILE"] == "write" { try result.write(to: file, atomically: true, encoding: .utf8) }
+        #expect(try String(contentsOf: file, encoding: .utf8) == result)
+    }
+}
