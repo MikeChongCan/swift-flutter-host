@@ -35,10 +35,17 @@ class SwiftView extends StatelessWidget {
           ),
         ),
         for (final node in host.scene.fields)
-          Positioned.fromRect(
+          // Always the same widgets, so a field keeps its state while it moves or fades.
+          Positioned(
             key: ValueKey(node.id),
-            rect: node.position & node.frame.size,
-            child: SwiftTextField(host, node, node.field!),
+            left: 0,
+            top: 0,
+            width: node.frame.width,
+            height: node.frame.height,
+            child: Transform(
+              transform: node.toScene,
+              child: IgnorePointer(ignoring: node.visibleOpacity <= 0, child: Opacity(opacity: node.visibleOpacity, child: SwiftTextField(host, node, node.field!))),
+            ),
           ),
       ],
     ),
