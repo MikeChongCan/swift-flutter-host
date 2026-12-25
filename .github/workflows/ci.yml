@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, wip/prebuilt]
+    branches: [main]
     tags: ['v*']
     paths-ignore: ['**.md']
   pull_request:
@@ -108,7 +108,7 @@ jobs:
       - name: What the library offers to Dart and Java
         run: |
           "$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/*/bin/llvm-nm -D --defined-only --format=just-symbols \
-            tests/gate0/app/android/app/src/main/jniLibs/arm64-v8a/libgate0.so | grep -E '^(sf|gate0|Java)_|^JNI_' | sort | tee exports.txt
+            tests/gate0/app/android/app/src/main/jniLibs/arm64-v8a/libgate0.so | grep -E '^(sf|gate0|Java)_|^JNI_' | LC_ALL=C sort | tee exports.txt
       - uses: actions/upload-artifact@v6
         with: { name: exports-android, path: exports.txt, retention-days: 3 }
 
@@ -134,7 +134,7 @@ jobs:
         shell: cmd
         run: .github\windows-run.cmd dumpbin /nologo /exports tests\gate0\app\windows\swift-libraries\gate0.dll > exports-all.txt
       - shell: bash
-        run: grep -oE '\b(sf|gate0)_\w+' exports-all.txt | sort -u | tee exports.txt
+        run: grep -oE '\b(sf|gate0)_\w+' exports-all.txt | LC_ALL=C sort -u | tee exports.txt
       - uses: actions/upload-artifact@v6
         with: { name: exports-windows, path: exports.txt, retention-days: 3 }
 
@@ -259,7 +259,7 @@ jobs:
       - name: It offers the same to Dart and Java as a build from the source
         run: |
           "$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/*/bin/llvm-nm -D --defined-only --format=just-symbols \
-            consumer/app/android/app/src/main/jniLibs/arm64-v8a/libgate0.so | grep -E '^(sf|gate0|Java)_|^JNI_' | sort | grep -vx gate0_umbrella | diff files/exports.txt -
+            consumer/app/android/app/src/main/jniLibs/arm64-v8a/libgate0.so | grep -E '^(sf|gate0|Java)_|^JNI_' | LC_ALL=C sort | grep -vx gate0_umbrella | diff files/exports.txt -
       - name: Each module can be used
         run: framework/tools/android-swift consumer/everything consumer/everything-app
       - uses: subosito/flutter-action@v2
@@ -330,7 +330,7 @@ jobs:
       - name: The same as in a build from the source, and the libraries run
         shell: bash
         run: |
-          grep -oE '\b(sf|gate0)_\w+' exports-all.txt | sort -u | grep -vx gate0_umbrella | diff --strip-trailing-cr files/exports.txt -
+          grep -oE '\b(sf|gate0)_\w+' exports-all.txt | LC_ALL=C sort -u | grep -vx gate0_umbrella | diff --strip-trailing-cr files/exports.txt -
           cat > run.py <<'EOF'
           import ctypes, os, sys
           folder, name, function = sys.argv[1:]
