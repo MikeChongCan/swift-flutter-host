@@ -1,0 +1,5 @@
+# Made by tools/android-rust from the crate
+swift/lib/
+swift/Sources/CProbeCore/include/
+swift/Sources/CRustSQLite/include/sqlite3.h
+swift/Sources/ProbeCore/

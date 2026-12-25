@@ -1,0 +1,31 @@
+#!/bin/bash
+# Builds a UniFFI crate for Android arm64 as a static library for a Swift package, with its C header and Swift file. Runs on Linux.
+# usage: tools/android-rust <crate> <library name> <swift package> <C target> <Swift target>
+# makes: <package>/lib/android-arm64/lib<name>.a, Sources/<C target>/include, Sources/<Swift target>/<name>.swift, and sqlite3.h if there is a target CRustSQLite
+# needs: cargo with the target aarch64-linux-android, ANDROID_NDK_HOME (the NDK of tools/android-ndk-version)
+set -euo pipefail
+tools=$(cd "$(dirname "$0")" && pwd)
+crate=$1 name=$2 package=$3 header=$4 swift=$5
+version=$(<"$tools/android-ndk-version")
+grep -q "^Pkg.Revision = $version\$" "$ANDROID_NDK_HOME/source.properties" || { echo "error: $ANDROID_NDK_HOME is not NDK $version" >&2; exit 1; }
+bin=$(ls -d "$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/*/bin) target=aarch64-linux-android
+# API 28 like the Swift library.
+export CC_aarch64_linux_android=$bin/${target}28-clang AR_aarch64_linux_android=$bin/llvm-ar CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$bin/${target}28-clang
+manifest=$crate/Cargo.toml out=$(cargo metadata --manifest-path "$crate/Cargo.toml" --format-version 1 --no-deps --locked | sed 's/.*"target_directory":"\([^"]*\)".*/\1/')
+cargo build --manifest-path "$manifest" --release --locked --target $target
+generated=$(mktemp -d); trap 'rm -rf "$generated"' EXIT
+# The names of the interface are in the shared library, also after a cross build.
+# It asks cargo about the crate and has to run in its folder for that.
+(cd "$crate" && cargo run --locked --features cli --bin uniffi-bindgen -- generate --library "$out/$target/release/lib$name.so" --language swift --out-dir "$generated")
+mkdir -p "$package/lib/android-arm64" "$package/Sources/$header/include" "$package/Sources/$swift"
+cp "$out/$target/release/lib$name.a" "$package/lib/android-arm64/"
+cp "$generated/${name}FFI.h" "$package/Sources/$header/include/"
+# UniFFI's own module map asks for Apple's modules (`use "Darwin"`), so this one is ours.
+printf 'module %sFFI {\n    header "%sFFI.h"\n    export *\n}\n' "$name" "$name" > "$package/Sources/$header/include/module.modulemap"
+cp "$generated/$name.swift" "$package/Sources/$swift/"
+if [ -d "$package/Sources/CRustSQLite" ]; then
+  # The header of the SQLite that this build has compiled, not of another one in the registry.
+  source=$(cargo metadata --manifest-path "$manifest" --format-version 1 --locked --filter-platform $target | grep -o '"manifest_path":"[^"]*/libsqlite3-sys-[^"]*/Cargo.toml"' | head -1 | sed 's/.*:"\(.*\)\/Cargo.toml"/\1/')
+  cp "$source/sqlite3/sqlite3.h" "$package/Sources/CRustSQLite/include/"
+fi
+ls -l "$package/lib/android-arm64"

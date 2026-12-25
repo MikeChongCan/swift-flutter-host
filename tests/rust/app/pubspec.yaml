@@ -1,0 +1,13 @@
+name: rust_gate
+description: "Gate 1, checks R2 and R3: Rust and Swift in one library. Runs by itself."
+publish_to: 'none'
+version: 0.1.0+1
+
+environment:
+  sdk: ^3.14.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+  swift_host:
+    path: ../../../flutter
