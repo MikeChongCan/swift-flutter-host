@@ -599,6 +599,22 @@ private struct Batch {
         #expect(!frame(session(List { Text("a") }), 100).reports.contains("onKeyPress"))
     }
 
+    /// The colours of iOS 27.3: grey without a colour of its own, half in a plain button, else as it is.
+    @Test func aDisabledLabelLooksAsOnIOSAndItsSymbolLikeItsText() {
+        let grey = frame(session(Text("a").foregroundStyle(Color(.sRGB, red: 60 / 255, green: 60 / 255, blue: 67 / 255, opacity: 0.3))), 100).textColors["a"]!
+        func expect(_ color: UInt32, _ name: Comment, _ view: some View) {
+            let batch = frame(session(view.disabled(true)), 100)
+            #expect(batch.textColors["a"] == color && batch.symbols.map(\.color) == [color], name)
+        }
+        let label = Label("a", systemImage: "star")
+        expect(grey, "automatic", Button {} label: { label })
+        expect(grey, "tinted", Button {} label: { label }.tint(red))
+        expect(grey, "destructive", Button(role: .destructive) {} label: { label })
+        expect(0xFFFF_0000, "its own colour", Button {} label: { label }.foregroundStyle(red))
+        expect(0xFFFF_0000, "no button", label.foregroundStyle(red))
+        expect(0x80FF_0000, "plain", Button {} label: { label }.buttonStyle(.plain).foregroundStyle(red))
+    }
+
     @Test func shapesAreSentWithTheirPaints() throws {
         let green = Color(.sRGB, red: 0, green: 1, blue: 0)
         let batch = frame(session(VStack(spacing: 0) {

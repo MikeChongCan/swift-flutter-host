@@ -169,6 +169,7 @@ struct MinimumLineLimitKey: EnvironmentKey { static let defaultValue: Int? = nil
 struct MultilineTextAlignmentKey: EnvironmentKey { static let defaultValue: TextAlignment = .leading }
 struct LayoutDirectionKey: EnvironmentKey { static let defaultValue: LayoutDirection = .leftToRight }
 struct ButtonStyleKey: EnvironmentKey { static let defaultValue: ButtonStyleKind = .automatic }
+private struct DimsDisabledContentKey: EnvironmentKey { static let defaultValue = true }
 struct AutomaticButtonStyleKey: EnvironmentKey { static let defaultValue: ButtonStyleKind = .automatic }
 struct ToggleStyleKey: EnvironmentKey { static let defaultValue: ToggleStyleKind = .automatic }
 struct DisplayScaleKey: EnvironmentKey { static let defaultValue: CGFloat = 2 }
@@ -236,6 +237,15 @@ extension EnvironmentValues {
         get { self[AutomaticButtonStyleKey.self] }
         set { self[AutomaticButtonStyleKey.self] = newValue }
     }
+
+    /// The backend's `dimsDisabledContent`. A button whose style fades its disabled label turns it on for the label.
+    var dimsDisabledContent: Bool {
+        get { self[DimsDisabledContentKey.self] }
+        set { self[DimsDisabledContentKey.self] = newValue }
+    }
+
+    /// What is left of the colour of a text or a symbol here.
+    var disabledContentOpacity: Float { !isEnabled && dimsDisabledContent ? 0.5 : 1 }
 
     /// The style a button is drawn with.
     var drawnButtonStyle: ButtonStyleKind { buttonStyle == .automatic ? automaticButtonStyle : buttonStyle }
