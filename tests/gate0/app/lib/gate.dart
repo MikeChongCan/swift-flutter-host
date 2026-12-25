@@ -10,6 +10,7 @@ import 'package:flutter/widgets.dart' hide Size;
 import 'package:swift_host/swift_host.dart';
 
 import 'missing.dart';
+import 'verdict.dart';
 
 enum TestScene { texts, life, deep, fields }
 
@@ -130,7 +131,7 @@ class Gate {
     result.value = line;
     progress['next'] = 'nothing';
     save();
-    if (Platform.isWindows) Timer(const Duration(seconds: 1), () => exit(progress['passed'] == progress['total'] ? 0 : 1));
+    if (Platform.isWindows) Timer(const Duration(seconds: 1), () => exit(isGood(passed: progress['passed'] as int, total: progress['total'] as int) ? 0 : 1));
   }
 
   void save() {
