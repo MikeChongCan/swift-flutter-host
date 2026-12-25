@@ -35,10 +35,10 @@ VStack, HStack, ZStack
 Grid	
 GeometryReader	
 ForEach	
-ScrollView	scrollView
-LazyVStack in ScrollView	scrollView
-List	scrollView
-Form	scrollView
+ScrollView	
+LazyVStack in ScrollView	
+List	
+Form	
 NavigationStack	navigationTitle
 TabView	
 frame, padding, offset	
@@ -64,6 +64,7 @@ hidden
 onTapGesture	
 onLongPressGesture	gesture
 gesture(DragGesture)	gesture
+allowsHitTesting	
 contentShape	effect contentShape
 contextMenu	contextMenu
 onHover	onHover
@@ -74,8 +75,8 @@ keyboardShortcut	keyboardShortcut
 help	accessibility, help
 onOpenURL	onOpenURL
 refreshable	refreshable
-List, onMove	onDrag, onDrop, scrollView
-List, swipeActions	contextMenu, scrollView
+List, onMove	onDrag, onDrop
+List, swipeActions	contextMenu
 preferredColorScheme	preferredColorScheme
 sheet	accessibility, effect shadow
 alert	accessibility, effect shadow

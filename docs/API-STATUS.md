@@ -19,7 +19,7 @@ A form counts when its name and argument labels are the same. Two forms that dif
 
 ## 2. Drawn by Flutter: does it show?
 
-**43 of 92** often used views and modifiers are taken without a report. This is a sample that we chose, not a share of the whole API. `StatusTests` measures it: it shows each one and collects what the Flutter backend reports as missing. No report does not prove that the picture is right.
+**48 of 93** often used views and modifiers are taken without a report. This is a sample that we chose, not a share of the whole API. `StatusTests` measures it: it shows each one and collects what the Flutter backend reports as missing. No report does not prove that the picture is right.
 
 | View or modifier | Flutter backend |
 |---|---|
@@ -59,10 +59,10 @@ A form counts when its name and argument labels are the same. Two forms that dif
 | Grid | no report |
 | GeometryReader | no report |
 | ForEach | no report |
-| ScrollView | missing: scrollView |
-| LazyVStack in ScrollView | missing: scrollView |
-| List | missing: scrollView |
-| Form | missing: scrollView |
+| ScrollView | no report |
+| LazyVStack in ScrollView | no report |
+| List | no report |
+| Form | no report |
 | NavigationStack | missing: navigationTitle |
 | TabView | no report |
 | frame, padding, offset | no report |
@@ -88,6 +88,7 @@ A form counts when its name and argument labels are the same. Two forms that dif
 | onTapGesture | no report |
 | onLongPressGesture | missing: gesture |
 | gesture(DragGesture) | missing: gesture |
+| allowsHitTesting | no report |
 | contentShape | missing: effect contentShape |
 | contextMenu | missing: contextMenu |
 | onHover | missing: onHover |
@@ -98,8 +99,8 @@ A form counts when its name and argument labels are the same. Two forms that dif
 | help | missing: accessibility, help |
 | onOpenURL | missing: onOpenURL |
 | refreshable | missing: refreshable |
-| List, onMove | missing: onDrag, onDrop, scrollView |
-| List, swipeActions | missing: contextMenu, scrollView |
+| List, onMove | missing: onDrag, onDrop |
+| List, swipeActions | missing: contextMenu |
 | preferredColorScheme | missing: preferredColorScheme |
 | sheet | missing: accessibility, effect shadow |
 | alert | missing: accessibility, effect shadow |
