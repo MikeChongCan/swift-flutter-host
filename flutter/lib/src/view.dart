@@ -75,7 +75,8 @@ class SwiftTextFieldState extends State<SwiftTextField> {
         : TextSelection(baseOffset: widget.content.selectionStart, extentOffset: widget.content.selectionEnd),
   ));
   late final focus = FocusNode();
-  late TextEditingValue _known = controller.value;
+  /// What Swift knows of this field. The first change is compared with the value that Swift gave.
+  late TextEditingValue _known;
   bool _isWriting = false;
 
   /// How often Swift ended a composition with a value of the app. A transform never does.
@@ -90,6 +91,7 @@ class SwiftTextFieldState extends State<SwiftTextField> {
   void initState() {
     super.initState();
     widget.host.fieldWriters[_id] = _write;
+    _known = controller.value;
     controller.addListener(_edited);
     focus.addListener(_focusChanged);
     if (widget.content.wantsFocus) focus.requestFocus();
