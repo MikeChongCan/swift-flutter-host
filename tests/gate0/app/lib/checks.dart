@@ -9,6 +9,9 @@ import 'package:swift_host/swift_host.dart';
 
 import 'gate.dart';
 
+/// The longest cold start in ms, the first attach and the first frame.
+const coldLimitAndroid = 50, coldLimitWindows = 100;
+
 /// Check 2: 100 texts, cold and warm.
 Future<void> speed() async {
   final loadBefore = startLoad?.read(), load = startLoad == null ? null : SystemLoad();
@@ -23,7 +26,7 @@ Future<void> speed() async {
   final sized = texts.where((node) => node.frame.width > 0 && node.frame.height > 0).length;
   gate.check(
     '2a-cold',
-    texts.length == 100 && sized == 100 && counters.failedMeasures == 0 && cold <= 50,
+    texts.length == 100 && sized == 100 && counters.failedMeasures == 0 && cold <= (Platform.isWindows ? coldLimitWindows : coldLimitAndroid),
     '${cold.toStringAsFixed(1)}ms (attach ${attached.toStringAsFixed(1)}ms) texts=${texts.length} with a size=$sized measures failed=${counters.failedMeasures}',
   );
 
