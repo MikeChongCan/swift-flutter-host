@@ -1,0 +1,24 @@
+name: Set up Swift
+description: Swift from swift.org on Linux and Macs, in the version of SWIFT_VERSION
+runs:
+  using: composite
+  steps:
+    - name: Install Swift (Linux)
+      if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        mkdir -p "$RUNNER_TEMP/swift"
+        curl -fsSL "https://download.swift.org/swift-$SWIFT_VERSION-release/ubuntu2404/swift-$SWIFT_VERSION-RELEASE/swift-$SWIFT_VERSION-RELEASE-ubuntu24.04.tar.gz" | tar xz --strip-components 1 -C "$RUNNER_TEMP/swift"
+        echo "$RUNNER_TEMP/swift/usr/bin" >> "$GITHUB_PATH"
+    - name: Install Swift (Mac)
+      if: runner.os == 'macOS'
+      shell: bash
+      run: |
+        curl -fsSL -o "$RUNNER_TEMP/swift.pkg" "https://download.swift.org/swift-$SWIFT_VERSION-release/xcode/swift-$SWIFT_VERSION-RELEASE/swift-$SWIFT_VERSION-RELEASE-osx.pkg"
+        installer -pkg "$RUNNER_TEMP/swift.pkg" -target CurrentUserHomeDirectory
+        toolchain=$HOME/Library/Developer/Toolchains/swift-$SWIFT_VERSION-RELEASE.xctoolchain
+        id=$(plutil -extract CFBundleIdentifier raw "$toolchain/Info.plist")
+        echo "TOOLCHAINS=$id" >> "$GITHUB_ENV"
+        echo "$toolchain/usr/bin" >> "$GITHUB_PATH"
+    - shell: bash
+      run: swift --version | tee /dev/stderr | grep -q "Swift version $SWIFT_VERSION"
