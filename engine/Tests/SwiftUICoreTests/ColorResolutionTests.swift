@@ -27,6 +27,21 @@ struct ColorResolutionTests {
         #expect(opacities() == [1, 0.5 / 0.85, 0.26 / 0.85, 0.1 / 0.85])
     }
 
+    @Test func aLevelIsOneOfTheStyleAroundIt() {
+        var environment = EnvironmentValues()
+        func set(_ style: some ShapeStyle) { environment.foregroundStyle = _InheritedForegroundStyle.storing(style, over: environment.foregroundStyle) }
+        let red = Color(red: 1, green: 0, blue: 0)
+        set(red)
+        set(HierarchicalShapeStyle.secondary)
+        #expect(ForegroundStyle()._resolveColor(in: environment) == Color.Resolved(red: 1, green: 0, blue: 0, opacity: 0.5 / 0.85))
+        #expect(HierarchicalShapeStyle.primary._resolveColor(in: environment) == red.resolve(in: environment))
+        set(HierarchicalShapeStyle.secondary)
+        #expect(ForegroundStyle()._resolveColor(in: environment).opacity == 0.5 / 0.85)
+        environment.foregroundStyle = nil
+        set(HierarchicalShapeStyle.secondary.opacity(0.5))
+        #expect(ForegroundStyle()._resolveColor(in: environment).opacity == 0.25)
+    }
+
     @Test func explicitTintReplacesTheAccent() {
         var environment = EnvironmentValues()
         environment.tint = .orange
