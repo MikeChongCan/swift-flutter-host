@@ -667,12 +667,14 @@ public struct List<SelectionValue: Hashable, Content: View>: View {
         }
         .environment(\.listContext, ListContext(selection: selection, isForm: false, style: style))
         .environment(\.typeSelectRegistry, typeSelect)
-        .onKeyPress(characters: .alphanumerics, phases: .down) { press in
+        .modifier(_KeyPressModifier(phases: .down, matches: { press in
+            !press.characters.isEmpty && press.characters.unicodeScalars.allSatisfy { CharacterSet.alphanumerics.contains($0) }
+        }, isOptional: true) { press in
             // Type-select: typing a row's equivalent selects it.
             guard press.modifiers.isEmpty, let selection, let tag = typeSelect.match(press.characters) else { return .ignored }
             selection.select(tag)
             return .handled
-        }
+        })
     }
 }
 

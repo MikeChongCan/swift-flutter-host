@@ -43,6 +43,7 @@ struct _KeyPressModifier: PlatformEffectModifier {
     static var hasActions: Bool { true }
     let phases: KeyPress.Phases
     let matches: @MainActor (KeyPress) -> Bool
+    var isOptional = false
     let action: @MainActor (KeyPress) -> KeyPress.Result
 
     static var pathComponent: String { "onKeyPress" }
@@ -50,6 +51,7 @@ struct _KeyPressModifier: PlatformEffectModifier {
 
     func actions(modifier: Attribute<Self>) -> RenderActions {
         var actions = RenderActions()
+        actions.isKeyPressOptional = AnyAttribute.withoutDependencies { modifier.value.isOptional }
         actions.keyPress = { [weak modifier] press in
             guard let modifier else { return .ignored }
             return AnyAttribute.withoutDependencies {

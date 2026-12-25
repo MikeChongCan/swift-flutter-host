@@ -300,6 +300,8 @@ public struct RenderActions {
     /// The backend's raw input over the view (`_onPlatformInput`; GTK: `GtkInputEvent`): every button, the wheel, and
     /// keys while it has focus. Returns whether the view took it.
     public var platformInput: (@MainActor (Any) -> Bool)?
+    /// Keys that a view of the engine takes for an extra of some platforms (typing selects a row of a list). Nothing is missing without them.
+    public var isKeyPressOptional = false
     public init() {}
 }
 
@@ -454,6 +456,8 @@ public protocol RenderBackend: PlatformServices {
     func updateAccessibility(of view: AnyObject, node: RenderNode)
     /// The app uses an API that the engine does not carry out (`_UnsupportedModifier`). For what is no view see `UnsupportedNotes`.
     func reportUnsupported(_ name: String, path: ViewPath)
+    /// The app uses an API that works only if the host sends it an event of the system, and that no render node shows (`onOpenURL`, ...).
+    func usesHostEvent(_ name: String, path: ViewPath)
 }
 
 extension RenderBackend {
@@ -474,6 +478,7 @@ extension RenderBackend {
     public func didCommit() {}
     public func updateAccessibility(of view: AnyObject, node: RenderNode) {}
     public func reportUnsupported(_ name: String, path: ViewPath) {}
+    public func usesHostEvent(_ name: String, path: ViewPath) {}
     public func presentFileDialog(_ request: FileDialogRequest, completion: @escaping @MainActor ([URL]?) -> Void) {
         completion(nil)
     }

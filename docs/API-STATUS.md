@@ -19,7 +19,7 @@ A form counts when its name and argument labels are the same. Two forms that dif
 
 ## 2. Drawn by Flutter: does it show?
 
-**47 of 81** often used views and modifiers are taken without a report. This is a sample that we chose, not a share of the whole API. `StatusTests` measures it: it shows each one and collects what the Flutter backend reports as missing. No report does not prove that the picture is right.
+**43 of 92** often used views and modifiers are taken without a report. This is a sample that we chose, not a share of the whole API. `StatusTests` measures it: it shows each one and collects what the Flutter backend reports as missing. No report does not prove that the picture is right.
 
 | View or modifier | Flutter backend |
 |---|---|
@@ -63,7 +63,7 @@ A form counts when its name and argument labels are the same. Two forms that dif
 | LazyVStack in ScrollView | missing: scrollView |
 | List | missing: scrollView |
 | Form | missing: scrollView |
-| NavigationStack | no report |
+| NavigationStack | missing: navigationTitle |
 | TabView | no report |
 | frame, padding, offset | no report |
 | background(Color) | no report |
@@ -89,12 +89,23 @@ A form counts when its name and argument labels are the same. Two forms that dif
 | onLongPressGesture | missing: gesture |
 | gesture(DragGesture) | missing: gesture |
 | contentShape | missing: effect contentShape |
-| contextMenu | no report |
+| contextMenu | missing: contextMenu |
+| onHover | missing: onHover |
+| onDrag | missing: onDrag |
+| dropDestination | missing: onDrop |
+| onKeyPress | missing: onKeyPress |
+| keyboardShortcut | missing: keyboardShortcut |
+| help | missing: accessibility, help |
+| onOpenURL | missing: onOpenURL |
+| refreshable | missing: refreshable |
+| List, onMove | missing: onDrag, onDrop, scrollView |
+| List, swipeActions | missing: contextMenu, scrollView |
+| preferredColorScheme | missing: preferredColorScheme |
 | sheet | missing: accessibility, effect shadow |
 | alert | missing: accessibility, effect shadow |
 | popover | missing: accessibility, effect contentShape, effect shadow |
-| toolbar | no report |
-| searchable | no report |
+| toolbar | missing: toolbar |
+| searchable | missing: searchable |
 | navigationBarTitleDisplayMode | missing: navigationBarTitleDisplayMode |
 | navigationBarBackButtonHidden | missing: navigationBarBackButtonHidden |
 | presentationDetents | missing: presentationDetents |

@@ -83,6 +83,7 @@ public final class Session {
         frameNumber &+= 1
         if graph.needsUpdate { graph.update() }
         if graph.hasActiveAnimations { graph.renderAnimationFrame() }
+        backend.reportWindow(of: graph)
         if let removed = field?.id, backend.node(removed) == nil {
             field = nil
             backend.focusedField = nil
