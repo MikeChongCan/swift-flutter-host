@@ -1,7 +1,11 @@
 view or modifier	reported as missing
 Text	
-Image(systemName:)	image
-Label	image
+Image(systemName:)	
+Image(systemName:), not in our table	image nothing
+Image, in the asset catalog	
+Image, resizable, aspectRatio	
+Image, not in the asset catalog	image nothing
+Label	
 Color	
 Button, automatic style	Button: buttonStyle automatic
 Button, plain style	
@@ -10,11 +14,11 @@ SecureField
 TextEditor	
 Toggle	accessibility, toggle
 Slider	accessibility, slider
-Stepper	image
-Picker	Button: buttonStyle bordered, image
+Stepper	
+Picker	Button: buttonStyle bordered
 DatePicker	datePicker
 ProgressView	
-Menu	Button: buttonStyle automatic, image
+Menu	Button: buttonStyle automatic
 Link	
 Divider	
 Rectangle	

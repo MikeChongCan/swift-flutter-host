@@ -1,11 +1,11 @@
-// The C interface between Dart and Swift, version 2. Dart calls the sf_ functions that Swift exports (listed at the end);
+// The C interface between Dart and Swift, version 3. Dart calls the sf_ functions that Swift exports (listed at the end);
 // the rest is the native part that Swift itself uses.
 #ifndef SF_HOST_H
 #define SF_HOST_H
 #include <stdbool.h>
 #include <stdint.h>
 
-#define SF_ABI_VERSION 2
+#define SF_ABI_VERSION 3
 
 /// A C function that Dart looks up by name. A Windows DLL shows only what is marked.
 #ifdef _WIN32
@@ -93,6 +93,10 @@ typedef struct {
     int32_t phase;
     /// Flutter's number of the engine (PlatformDispatcher.engineId), 0 if it has none.
     int64_t engine;
+    /// The pictures of the app's asset catalog in the wire format, read during sf_attach only: a count (uint32), then for each its name, width
+    /// and height in points (float) and whether it is a template (one byte). Swift lays out with these sizes. NULL and 0: none.
+    const uint8_t *images;
+    int32_t images_length;
 } sf_attach_info;
 
 // MARK: Text input channel on Android (plan, rule 21)

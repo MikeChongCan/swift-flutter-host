@@ -1,5 +1,6 @@
 import CHost
 import Foundation
+import SwiftUISymbols
 import _SwiftUICore
 #if canImport(CoreGraphics)
 import CoreGraphics
@@ -62,8 +63,12 @@ public final class FlutterBackend: RenderBackend {
 
     public var rootHandle: AnyObject { root }
 
-    init(measurer: TextMeasuring) {
+    /// The pictures of the app's asset catalog. Layout needs their sizes; Dart has the files.
+    private let images: [String: CatalogImage]
+
+    init(measurer: TextMeasuring, images: [String: CatalogImage] = [:]) {
         self.measurer = measurer
+        self.images = images
         root = SceneNode(id: 0, kind: .container, released: released)
         nodes[0] = WeakNode(node: root)
         Font.platformStyleMetrics = { TypeScale.metrics($0) }
@@ -105,11 +110,41 @@ public final class FlutterBackend: RenderBackend {
         case .textField: .textField
         case .button: .button
         case .shape: .shape
+        case .image(let image): picture(of: image).kind
         case .effect(.opacity): .opacity
         case .effect(.clip): .clip
         // Without a tap it is for other gestures, which come later. A button of the app around it still gets the tap.
         case .effect(.tapTarget): node.actions.primary == nil ? .container : .button
         default: .unsupported
+        }
+    }
+
+    private enum Picture {
+        case symbol(SymbolGlyph, isExact: Bool), asset(String, CatalogImage)
+        /// With the name for the report.
+        case missing(String)
+
+        var kind: Wire.NodeKind {
+            switch self {
+            case .symbol: .symbol
+            case .asset: .image
+            case .missing: .unsupported
+            }
+        }
+    }
+
+    private func picture(of image: ResolvedImage) -> Picture {
+        // Never the picture itself: it can be private.
+        if image.redactedColor != nil { return .missing("Image: redacted") }
+        switch image.source {
+        case .system(let name):
+            guard let found = SymbolGlyph.find(name) else { return .missing("image \(name)") }
+            return .symbol(found.glyph, isExact: found.isExact)
+        case .named(let name):
+            guard let found = images[name] else { return .missing("image \(name)") }
+            return .asset(name, found)
+        case .platform:
+            return .missing("image data")
         }
     }
 
@@ -144,6 +179,21 @@ public final class FlutterBackend: RenderBackend {
         case .shape(let shape):
             if shape.shadow != nil { report("Shape: shadow", node) }
             operations.shape(shape)
+        case .image(let image):
+            for part in image.unsupportedParts { report("Image: \(part)", node) }
+            switch picture(of: image) {
+            case .symbol(let glyph, let isExact):
+                if !isExact, case .system(let name) = image.source { report("image \(name), a simpler one is shown", node) }
+                operations.symbol(glyph, of: image)
+            case .asset(let name, let asset):
+                if asset.isTemplate, image.tint == nil { report("Image: template intent of the asset catalog", node) }
+                operations.string(name)
+                operations.bool(image.tint != nil)
+                if let tint = image.tint { operations.color(tint) }
+            case .missing(let name):
+                report(name, node)
+                operations.string(name)
+            }
         case .effect(.opacity(let opacity)):
             operations.f32(CGFloat(opacity))
         case .effect(.clip(let path)):
@@ -325,7 +375,15 @@ public final class FlutterBackend: RenderBackend {
     public func unroundedTextWidth(_ text: ResolvedText) -> CGFloat { size(text, width: nil).width }
     public func firstBaseline(of text: ResolvedText) -> CGFloat { size(text, width: nil).firstBaseline }
 
-    public func imageSize(_ image: ResolvedImage) -> CGSize { CGSize(width: image.pointSize, height: image.pointSize) }
+    public func imageSize(_ image: ResolvedImage) -> CGSize {
+        switch image.source {
+        case .system:
+            let side = image.symbolSize.rounded()
+            return CGSize(width: side, height: side)
+        case .named(let name): return images[name]?.size ?? CGSize(width: image.pointSize, height: image.pointSize)
+        case .platform(let platform): return platform.size
+        }
+    }
 
     public func controlMetrics(_ control: ControlKind) -> ControlMetrics {
         switch control {

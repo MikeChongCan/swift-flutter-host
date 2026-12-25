@@ -20,7 +20,9 @@ import _SwiftUICore
 /// Reads the operations of a batch as Dart does.
 private struct Batch {
     var operations: [Wire.Op] = [], texts: [Int32: String] = [:], fieldCarriesText: [Int32: Bool] = [:], buttons: [Int32] = [], fields: [Int32] = [], reports: [String] = []
-    var kinds: [Int32: Wire.NodeKind] = [:], opacities: [Float] = [], shapes: [Shape] = []
+    var kinds: [Int32: Wire.NodeKind] = [:], opacities: [Float] = [], shapes: [Shape] = [], images: [Image] = [], symbols: [Symbol] = [], frames: [Int32: CGSize] = [:]
+    struct Image: Equatable { var name: String, tint: UInt32? }
+    struct Symbol: Equatable { var glyph: String, isFilled = false, weight: UInt16 = 400, size: Float, isResizable = false, color: UInt32 }
     struct Shape: Equatable { var elements: Int, size: CGSize, fill: UInt32?, stroke: UInt32?, gradientStops: Int, lineWidth: Float, dashes: [Float] }
     init(_ bytes: [UInt8]) {
         var at = 0
@@ -62,7 +64,7 @@ private struct Batch {
                 switch op {
                 case .create, .destroy: break
                 case .report: reports.append(string())
-                case .frame: at += 16
+                case .frame: at += 8; frames[id] = CGSize(width: CGFloat(float()), height: CGFloat(float()))
                 case .presentation: at += 32
                 case .children: let n = Int(integer(Int32.self)); at += 4 * n
                 case .content:
@@ -71,6 +73,11 @@ private struct Batch {
                     switch kind {
                     case .container: break
                     case .opacity: opacities.append(float())
+                    case .image: images.append(Image(name: string(), tint: integer(UInt8.self) == 1 ? integer(UInt32.self) : nil))
+                    case .symbol:
+                        symbols.append(Symbol(
+                            glyph: string(), isFilled: integer(UInt8.self) == 1, weight: integer(UInt16.self), size: float(), isResizable: integer(UInt8.self) == 1,
+                            color: integer(UInt32.self)))
                     case .clip: _ = path()
                     case .shape:
                         let elements = path(), size = CGSize(width: CGFloat(float()), height: CGFloat(float())), fill = paint(), stroke = paint(), width = float()
@@ -95,8 +102,8 @@ private struct Batch {
 
 @Suite(.serialized) @MainActor struct SessionTests {
     private let text = FixedText()
-    private func session<V: View>(_ view: V, time: Double = 100) -> Session {
-        Session(id: 7, measurer: text, size: CGSize(width: 300, height: 600), pixelRatio: 2, time: time, phase: .active) {
+    private func session<V: View>(_ view: V, images: [String: CatalogImage] = [:], time: Double = 100) -> Session {
+        Session(id: 7, measurer: text, images: images, size: CGSize(width: 300, height: 600), pixelRatio: 2, time: time, phase: .active) {
             ViewGraph(rootView: view, backend: $0)
         }
     }
@@ -530,6 +537,52 @@ private struct Batch {
         let batch = frame(session(Color.red.opacity(0.25).overlay { Text("a").opacity(0.5) }.clipShape(Circle())), 100)
         #expect(batch.opacities.contains(0.5) && batch.kinds.values.contains(.clip))
         #expect(batch.reports.isEmpty)
+    }
+
+    private let red = Color(.sRGB, red: 1, green: 0, blue: 0)
+
+    @Test func aSymbolIsAGlyphOfTheFont() throws {
+        let batch = frame(session(VStack {
+            Image(systemName: "star.fill").font(.system(size: 20, weight: .bold)).foregroundStyle(red)
+            Image(systemName: "trash").resizable().frame(width: 40, height: 10).font(.system(size: 10)).foregroundStyle(red)
+        }), 100)
+        #expect(batch.symbols.contains(.init(glyph: "star", isFilled: true, weight: 700, size: 24, color: 0xFFFF_0000)))
+        #expect(batch.symbols.contains(.init(glyph: "delete", size: 12, isResizable: true, color: 0xFFFF_0000)))
+        #expect(batch.frames.values.contains(CGSize(width: 24, height: 24)) && batch.frames.values.contains(CGSize(width: 40, height: 10)))
+        #expect(batch.reports.isEmpty)
+    }
+
+    @Test func aSymbolThatIsNotThereIsReportedByName() {
+        let batch = frame(session(VStack { Image(systemName: "nothing.like.it"); Image(systemName: "star.nothing"); Image(systemName: "star").symbolRenderingMode(.multicolor) }), 100)
+        #expect(batch.reports.sorted() == ["Image: symbolRenderingMode multicolor", "image nothing.like.it", "image star.nothing, a simpler one is shown"])
+        #expect(batch.symbols.count == 2 && batch.kinds.values.contains(.unsupported))
+    }
+
+    @Test func aPictureHasTheSizeOfTheCatalog() throws {
+        let images = ["flag": CatalogImage(size: CGSize(width: 30, height: 20))]
+        let session = session(VStack {
+            Image("flag")
+            Image("flag").renderingMode(.template).foregroundStyle(red)
+            Image("flag").resizable().aspectRatio(contentMode: .fit).frame(width: 90, height: 90)
+        }, images: images), batch = frame(session, 100)
+        #expect(batch.images.filter { $0 == .init(name: "flag", tint: nil) }.count == 2 && batch.images.contains(.init(name: "flag", tint: 0xFFFF_0000)))
+        let sizes = batch.kinds.filter { $0.value == .image }.compactMap { batch.frames[$0.key] }
+        #expect(sizes.filter { $0 == CGSize(width: 30, height: 20) }.count == 2 && sizes.contains(CGSize(width: 90, height: 60)), "\(sizes)")
+        #expect(batch.reports.isEmpty)
+    }
+
+    @Test func aPictureThatCannotBeShownIsReported() {
+        let images = ["icon": CatalogImage(size: CGSize(width: 30, height: 20), isTemplate: true)]
+        let batch = frame(session(VStack { Image("gone"); Image("icon"); Image("icon").redacted(reason: .placeholder) }, images: images), 100)
+        #expect(batch.reports.sorted() == ["Image: redacted", "Image: template intent of the asset catalog", "image gone"])
+        #expect(batch.images == [.init(name: "icon", tint: nil)], "a redacted picture never leaves Swift")
+    }
+
+    @Test func theListOfPicturesIsReadAsDartWritesIt() {
+        // The same bytes as in view_test.dart.
+        let bytes: [UInt8] = [1, 0, 0, 0, 2, 0, 0, 0, 0xC3, 0xA9, 0, 0, 0xA0, 0x41, 0, 0, 0x20, 0x41, 1]
+        #expect(bytes.withUnsafeBufferPointer(CatalogImage.read) == ["\u{E9}": CatalogImage(size: CGSize(width: 20, height: 10), isTemplate: true)])
+        #expect(CatalogImage.read(UnsafeBufferPointer(start: nil, count: 0)).isEmpty)
     }
 
     /// The rule for the inside of a path is not carried to a backend.

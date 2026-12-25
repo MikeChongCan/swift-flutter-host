@@ -121,7 +121,7 @@ class _Area extends CustomClipper<Path> {
 }
 
 class _ScenePainter extends CustomPainter {
-  _ScenePainter(this.host) : super(repaint: host);
+  _ScenePainter(this.host) : super(repaint: Listenable.merge([host, host.scene.loadedImages]));
   final SwiftHost host;
 
   @override

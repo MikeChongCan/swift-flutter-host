@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUISymbols
 import _SwiftUICore
 
 /// Wire format version 1, little-endian, no padding. A batch is a header and operations; see `Op` and `NodeKind`.
@@ -6,7 +7,7 @@ import _SwiftUICore
 enum Wire {
     static let magic: UInt32 = 0x3142_4653 // "SFB1"
     static let major: UInt16 = 1
-    static let minor: UInt16 = 1
+    static let minor: UInt16 = 2
     static let headerLength = 24
 
     enum Op: UInt8 {
@@ -19,6 +20,8 @@ enum Wire {
         case container = 0, text, color, textField, button, shape
         /// Containers: how transparent their children are, and the path that cuts them.
         case opacity, clip
+        /// A picture of the asset catalog, by name, and a glyph of the symbol font.
+        case image, symbol
         /// Drawn as an error box with the name of what is missing.
         case unsupported = 255
     }
@@ -118,6 +121,15 @@ struct ByteWriter {
         for length in style.dash { f32(length) }
     }
 
+    mutating func symbol(_ glyph: SymbolGlyph, of image: ResolvedImage) {
+        string(glyph.text)
+        bool(glyph.filled)
+        integer(image.weight.cssValue)
+        f32(image.symbolSize)
+        bool(image.isResizable)
+        color(image.glyphColor ?? Color.Resolved(red: 0, green: 0, blue: 0))
+    }
+
     mutating func font(_ font: Font.Resolved) {
         f32(font.size)
         integer(font.weight.cssValue)
@@ -134,6 +146,45 @@ struct ByteWriter {
         f32(text.tracking)
         f32(text.lineSpacing)
         string(text.string)
+    }
+}
+
+/// Reads what Dart writes in the same format.
+struct ByteReader {
+    let bytes: UnsafeBufferPointer<UInt8>
+    private var at = 0
+
+    init(_ bytes: UnsafeBufferPointer<UInt8>) { self.bytes = bytes }
+
+    private mutating func take(_ count: Int) -> Slice<UnsafeBufferPointer<UInt8>> {
+        precondition(count >= 0 && at + count <= bytes.count, "a message from Dart ends too early")
+        defer { at += count }
+        return bytes[at..<(at + count)]
+    }
+    mutating func bool() -> Bool { take(1).first != 0 }
+    mutating func u32() -> UInt32 { take(4).reversed().reduce(0) { $0 << 8 | UInt32($1) } }
+    mutating func f32() -> CGFloat { CGFloat(Float(bitPattern: u32())) }
+    mutating func string() -> String {
+        let count = Int(u32())
+        return String(decoding: take(count), as: UTF8.self)
+    }
+}
+
+/// What Swift knows of a picture in the app's asset catalog.
+struct CatalogImage: Equatable, Sendable {
+    var size: CGSize
+    /// The catalog asks for it to be drawn in the foreground colour.
+    var isTemplate = false
+
+    /// Dart's list: a count, then name, width, height and the template mark of each.
+    static func read(_ bytes: UnsafeBufferPointer<UInt8>) -> [String: CatalogImage] {
+        guard !bytes.isEmpty else { return [:] }
+        var reader = ByteReader(bytes), images: [String: CatalogImage] = [:]
+        for _ in 0..<reader.u32() {
+            let name = reader.string(), width = reader.f32(), height = reader.f32()
+            images[name] = CatalogImage(size: CGSize(width: width, height: height), isTemplate: reader.bool())
+        }
+        return images
     }
 }
 
@@ -194,6 +245,18 @@ extension ResolvedTextField {
         if showsLineNumbers { parts.append("line numbers") }
         if showsFindNavigator { parts.append("findNavigator") }
         if showsFormattingControls { parts.append("formatting controls") }
+        return parts
+    }
+}
+
+extension ResolvedImage {
+    var unsupportedParts: [String] {
+        var parts: [String] = []
+        // One glyph has one colour.
+        if let renderingMode, renderingMode != .monochrome { parts.append("symbolRenderingMode \(renderingMode)") }
+        if variableValue != nil { parts.append("variableValue") }
+        if !symbolEffects.isEmpty { parts.append("symbolEffect") }
+        if contentTransition != .interpolate { parts.append("contentTransition") }
         return parts
     }
 }

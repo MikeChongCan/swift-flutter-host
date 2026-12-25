@@ -16,6 +16,10 @@ dev_dependencies:
     sdk: flutter
 
 flutter:
+  fonts:
+    - family: MaterialSymbolsOutlined
+      fonts:
+        - asset: fonts/MaterialSymbolsOutlined.ttf
   plugin:
     platforms:
       android:

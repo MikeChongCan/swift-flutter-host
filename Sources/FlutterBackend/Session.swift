@@ -30,12 +30,15 @@ public final class Session {
     private var lastSequence: Int64 = 0
     var stats = sf_session_stats()
 
-    init(id: Int32, measurer: TextMeasuring, size: CGSize, pixelRatio: CGFloat, time: Double, phase: Phase, makeGraph: (any RenderBackend) -> ViewGraph) {
+    init(
+        id: Int32, measurer: TextMeasuring, images: [String: CatalogImage] = [:], size: CGSize, pixelRatio: CGFloat, time: Double, phase: Phase,
+        makeGraph: (any RenderBackend) -> ViewGraph
+    ) {
         self.id = id
         self.size = size
         isVisible = phase != .background
         clock = time
-        backend = FlutterBackend(measurer: measurer)
+        backend = FlutterBackend(measurer: measurer, images: images)
         backend.textEnvironment.pixelRatio = pixelRatio
         graph = makeGraph(backend)
         graph.setProposedSize(ProposedViewSize(size))

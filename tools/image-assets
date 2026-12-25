@@ -1,0 +1,138 @@
+#!/usr/bin/env python3
+"""Copies the pictures of Xcode asset catalogs into a Flutter app and writes the list that `ImageCatalog.load` reads.
+usage: tools/image-assets <folder with .xcassets, or one of them>... <output folder, e.g. app/assets/swift_images>
+
+The app's pubspec.yaml needs the output folder under `flutter: assets:`. PNG and JPEG are copied. SVG becomes PNG in four scales, with
+`rsvg-convert` (package librsvg2-bin, or librsvg in Homebrew). Everything that is left out is named on stderr, and the exit code is then 2;
+Image("name") without a picture is reported by the running app too."""
+import json, os, re, shutil, struct, subprocess, sys
+
+VERSION = 1
+SCALES = (1, 2, 3, 4)
+IDIOMS = ("universal", "iphone", "ipad")
+left_out = []
+
+
+def leave_out(name, reason):
+    left_out.append(name)
+    print(f"image-assets: {name}: {reason}", file=sys.stderr)
+
+
+def is_turned(exif):
+    """Whether the orientation swaps width and height. Flutter turns the picture, as iOS does."""
+    order = "<" if exif[:2] == b"II" else ">"
+    start = struct.unpack_from(order + "I", exif, 4)[0]
+    for i in range(struct.unpack_from(order + "H", exif, start)[0]):
+        tag, _, _, value = struct.unpack_from(order + "HHIH", exif, start + 2 + 12 * i)
+        if tag == 0x0112: return value >= 5
+    return False
+
+
+def pixel_size(path):
+    data = open(path, "rb").read()
+    if data[:8] == b"\x89PNG\r\n\x1a\n": return struct.unpack_from(">II", data, 16)
+    if data[:2] != b"\xff\xd8": return None
+    at, turned = 2, False
+    while at + 9 < len(data):
+        if data[at] != 0xFF: return None
+        marker, length = data[at + 1], struct.unpack_from(">H", data, at + 2)[0]
+        if marker == 0xFF:  # a fill byte
+            at += 1
+            continue
+        if marker == 0xE1 and data[at + 4 : at + 10] == b"Exif\0\0": turned = is_turned(data[at + 10 : at + 2 + length])
+        if 0xC0 <= marker <= 0xCF and marker not in (0xC4, 0xC8, 0xCC):
+            height, width = struct.unpack_from(">HH", data, at + 5)
+            return (height, width) if turned else (width, height)
+        at += 2 + length
+    return None
+
+
+def image_sets(folder, prefix=""):
+    """Name and folder of each image set. A group of the catalog is part of the name only if it says so."""
+    for entry in sorted(os.listdir(folder)):
+        path = os.path.join(folder, entry)
+        if not os.path.isdir(path): continue
+        if entry.endswith(".imageset"):
+            yield prefix + entry[: -len(".imageset")], path
+        elif "." not in entry or entry.endswith(".xcassets"):
+            contents = os.path.join(path, "Contents.json")
+            named = os.path.exists(contents) and json.load(open(contents)).get("properties", {}).get("provides-namespace", False)
+            yield from image_sets(path, prefix + entry + "/" if named else prefix)
+
+
+def chosen(name, entries):
+    """The files for the usual look, by scale (None: one file for all scales)."""
+    usual = []
+    for entry in entries:
+        if "filename" not in entry: continue
+        special = sorted(set(entry) - {"filename", "idiom", "scale", "resizing"})
+        if special: leave_out(name, f"{entry['filename']} is only for {', '.join(special)}")
+        elif entry.get("idiom", "universal") in IDIOMS: usual.append(entry)
+        # A picture for a watch or a Mac is no loss here.
+    for idiom in IDIOMS:
+        files = {}
+        for entry in usual:
+            if entry.get("idiom", "universal") == idiom: files[int(entry["scale"][:-1]) if "scale" in entry else None] = entry["filename"]
+        if files: return files
+    return {}
+
+
+def convert(name, folder, output, stem):
+    contents = json.load(open(os.path.join(folder, "Contents.json")))
+    files, size = {}, None
+    sources = chosen(name, contents.get("images", []))
+    if not sources: return leave_out(name, "has no picture")
+    for entry in contents["images"]:
+        if "resizing" in entry: leave_out(name, "its slices (resizing) are ignored"); break
+    for scale, file in sorted(sources.items(), key=lambda item: item[0] or 0):
+        path, kind = os.path.join(folder, file), os.path.splitext(file)[1].lower()
+        if not os.path.exists(path): leave_out(name, f"{file} does not exist")
+        elif kind in (".png", ".jpg", ".jpeg"):
+            pixels = pixel_size(path)
+            if not pixels: leave_out(name, f"{file} is no PNG or JPEG"); continue
+            target = f"{stem}@{scale or 1}x{kind}"
+            shutil.copyfile(path, os.path.join(output, target))
+            files[str(scale or 1)], size = target, [value / (scale or 1) for value in pixels]
+        elif kind == ".svg":
+            if not shutil.which("rsvg-convert"): leave_out(name, f"{file} needs rsvg-convert"); continue
+            # A file for one scale has its size in the pixels of that scale.
+            for wanted in SCALES if scale is None else (scale,):
+                target = f"{stem}@{wanted}x.png"
+                made = subprocess.run(["rsvg-convert", "--zoom", str(wanted if scale is None else 1), "--output", os.path.join(output, target), path])
+                if made.returncode != 0: leave_out(name, f"rsvg-convert cannot read {file}"); break
+                files[str(wanted)] = target
+                if size is None: size = [value / wanted for value in pixel_size(os.path.join(output, target))]
+        else: leave_out(name, f"{file}: Flutter cannot show {kind}")
+    if not files: return None
+    is_template = contents.get("properties", {}).get("template-rendering-intent") == "template"
+    return {"width": size[0], "height": size[1], "template": is_template, "files": files}
+
+
+def main(sources, output):
+    os.makedirs(output, exist_ok=True)
+    index = os.path.join(output, "index.json")
+    if os.path.exists(index):
+        # Only what an earlier run has made.
+        for image in json.load(open(index))["images"].values():
+            for file in image["files"].values():
+                if os.path.exists(os.path.join(output, file)): os.remove(os.path.join(output, file))
+    images, stems = {}, set()
+    for source in sources:
+        if not os.path.isdir(source): sys.exit(f"image-assets: {source} is no folder")
+        for name, folder in image_sets(source):
+            if name in images: leave_out(name, f"is there twice, {folder} is not used"); continue
+            # Names can have any character, and some file systems take a and A for one.
+            stem = base = re.sub(r"[^a-z0-9_-]", "_", name.lower()) or "_"
+            number = 2
+            while stem in stems: stem, number = f"{base}-{number}", number + 1
+            stems.add(stem)
+            image = convert(name, folder, output, stem)
+            if image: images[name] = image
+    with open(index, "w") as file: json.dump({"version": VERSION, "images": images}, file, indent=1, sort_keys=True, ensure_ascii=False)
+    print(f"{len(images)} pictures in {output}")
+    return 2 if left_out else 0
+
+
+if __name__ == "__main__":
+    if len(sys.argv) < 3: sys.exit(__doc__)
+    sys.exit(main(sys.argv[1:-1], sys.argv[-1]))

@@ -12,5 +12,5 @@ if [ "$1" = --full-font ]; then
   mv "$FONT.tmp" "$FONT"
   exit 0
 fi
-[ "$(shasum -a 256 <"$ROOT/Sources/SwiftUIAndroid/SymbolNames.swift" | cut -d' ' -f1)" = "$(cat "$DIR/symbol-fonts.sha256" 2>/dev/null)" ] \
+[ "$(shasum -a 256 <"$ROOT/Sources/SwiftUISymbols/SymbolNames.swift" | cut -d' ' -f1)" = "$(cat "$DIR/symbol-fonts.sha256" 2>/dev/null)" ] \
   || echo "SymbolNames.swift changed since the symbol fonts were cut: run Android/tools/symbol-fonts" >&2

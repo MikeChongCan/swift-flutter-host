@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart' show defaultTargetPlatform, visibleForT
 import 'package:flutter/services.dart' hide Size;
 import 'package:flutter/widgets.dart' hide Size;
 
+import 'image.dart';
 import 'native.dart';
 import 'scene.dart';
 import 'text.dart';
@@ -117,10 +118,12 @@ typedef FieldWrite = void Function(String text, int selectionStart, int selectio
 
 /// Connects this isolate to the Swift library's view graph. One per isolate.
 class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
-  SwiftHost._(this.native);
+  SwiftHost._(this.native, ImageCatalog images) : scene = Scene(images: images) {
+    scene.onImageError = _imageFailed;
+  }
 
   final NativeLibrary native;
-  final scene = Scene();
+  final Scene scene;
   final fieldWriters = <int, FieldWrite>{};
   int session = 0;
 
@@ -135,8 +138,8 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
   bool _isCalling = false, _isApplying = false, _isClosed = false;
   final _waiting = Queue<void Function()>();
 
-  /// Checks the threads and shows a scene of the library. Throws if Swift cannot run here.
-  static SwiftHost attach(NativeLibrary native, {int scene = 0}) {
+  /// Checks the threads and shows a scene of the library. Throws if Swift cannot run here. `images`: what `Image("name")` finds.
+  static SwiftHost attach(NativeLibrary native, {int scene = 0, ImageCatalog images = ImageCatalog.empty}) {
     SwiftHostBinding.ensureInitialized();
     final threads = native.checkThreads();
     if (threads != 3) {
@@ -147,7 +150,7 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
     }
     // One view graph per isolate: a new one ends the one before.
     SwiftHostBinding.host?.close();
-    final host = SwiftHost._(native);
+    final host = SwiftHost._(native, images);
     host._attach(scene);
     return host;
   }
@@ -158,6 +161,9 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
     _measure = NativeCallable<MeasureNative>.isolateLocal(measureText, exceptionalReturn: 2);
     _phase = _phaseOf(binding.lifecycleState);
     final view = binding.platformDispatcher.views.first, info = allocate<AttachInfo>(sizeOf<AttachInfo>());
+    final list = this.scene.images.encode(), images = allocate<Uint8>(list.length);
+    images.asTypedList(list.length).setAll(0, list);
+    this.scene.pixelRatio = view.devicePixelRatio;
     info.ref
       ..abiVersion = abiVersion
       ..scene = scene
@@ -169,7 +175,9 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
       ..pixelRatio = view.devicePixelRatio
       ..time = native.monotonicTime()
       ..phase = _phase
-      ..engine = binding.platformDispatcher.engineId ?? 0;
+      ..engine = binding.platformDispatcher.engineId ?? 0
+      ..images = images
+      ..imagesLength = list.length;
     try {
       _call(() => native.attach(info));
     } catch (_) {
@@ -179,9 +187,11 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
       if (session != 0) native.detach(session);
       _port.close();
       _measure.close();
+      this.scene.dispose();
       rethrow;
     } finally {
       free(info);
+      free(images);
     }
     // Only now it is known that the library has this version of the interface.
     SwiftHostBinding.library = native;
@@ -200,6 +210,13 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
     _timer?.cancel();
     _port.close();
     _measure.close();
+    scene.dispose();
+  }
+
+  void _imageFailed(String name, Object error) {
+    native.log('error: the picture $name cannot be loaded: $error');
+    scene.reports.add('image $name');
+    notifyListeners();
   }
 
   @override
@@ -292,6 +309,7 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
     // Flutter's first frame has no vsync and so no timestamp.
     final now = native.monotonicTime();
     if (now - time > 0.1) time = now;
+    scene.pixelRatio = ratio;
     _call(() => native.frame(session, time, view.physicalSize.width / ratio, view.physicalSize.height / ratio, ratio));
   }
 

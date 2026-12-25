@@ -19,6 +19,10 @@ private struct Sample { let name: String, view: @MainActor () -> AnyView }
 
     add("Text") { Text("a") }
     add("Image(systemName:)") { Image(systemName: "star") }
+    add("Image(systemName:), not in our table") { Image(systemName: "nothing") }
+    add("Image, in the asset catalog") { Image("picture") }
+    add("Image, resizable, aspectRatio") { Image("picture").resizable().aspectRatio(contentMode: .fit) }
+    add("Image, not in the asset catalog") { Image("nothing") }
     add("Label") { Label("a", systemImage: "star") }
     add("Color") { Color.red }
     add("Button, automatic style") { Button("a") {} }
@@ -105,7 +109,7 @@ private struct Sample { let name: String, view: @MainActor () -> AnyView }
         var result = "view or modifier\treported as missing\n"
         for sample in samples {
             lines = []
-            let session = Session(id: 9, measurer: measurer, size: CGSize(width: 300, height: 600), pixelRatio: 2, time: 100, phase: .active) {
+            let session = Session(id: 9, measurer: measurer, images: ["picture": CatalogImage(size: CGSize(width: 30, height: 20))], size: CGSize(width: 300, height: 600), pixelRatio: 2, time: 100, phase: .active) {
                 ViewGraph(rootView: sample.view(), backend: $0)
             }
             for time in [100.0, 100.5, 101] { session.frame(time: time, size: CGSize(width: 300, height: 600), pixelRatio: 2) }

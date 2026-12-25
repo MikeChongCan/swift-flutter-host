@@ -1,13 +1,19 @@
 import 'dart:convert';
-import 'dart:ffi';
+import 'dart:ffi' hide Size;
 import 'dart:typed_data';
 
-import 'package:flutter/widgets.dart' hide Size;
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:swift_host/swift_host.dart';
 import 'package:swift_host/src/native.dart' show AttachInfo;
 
 import 'writer.dart';
+
+class _NoFiles implements AssetBundle {
+  const _NoFiles();
+  @override
+  dynamic noSuchMethod(Invocation invocation) => throw StateError('no files');
+}
 
 /// A Swift library whose batches the test writes.
 class _Library implements NativeLibrary {
@@ -55,8 +61,16 @@ class _Library implements NativeLibrary {
   int Function() get checkThreads => () => 3;
   @override
   double Function() get monotonicTime => () => 0;
+  /// The list of pictures that Swift gets, a copy.
+  Uint8List images = Uint8List(0);
   @override
-  Pointer<NativeRecord> Function(Pointer<AttachInfo>) get attach => (_) => _answer();
+  Pointer<NativeRecord> Function(Pointer<AttachInfo>) get attach => (info) {
+    images = Uint8List.fromList(info.ref.images.asTypedList(info.ref.imagesLength));
+    return _answer();
+  };
+  final logs = <String>[];
+  @override
+  void log(String line) => logs.add(line);
   @override
   void Function(int) get detach => (session) => events.add('detach $session');
   @override
@@ -166,6 +180,25 @@ void main() {
     await show(tester);
     await tester.pumpWidget(const SizedBox());
     expect(library.events, ['focusLost 2']);
+  });
+
+  testWidgets('Swift gets the sizes of the pictures, and a picture that cannot be loaded is reported', (tester) async {
+    const catalog = ImageCatalog({'\u{E9}': CatalogImage(size: Size(20, 10), isTemplate: true, files: [(1, 'gone.png')])}, bundle: _NoFiles());
+    final writer = Writer()
+      ..op(1, 1)
+      ..op(2, 1)
+      ..u8(8)
+      ..string('\u{E9}')
+      ..u8(0);
+    library = _Library(writer.batch());
+    host = SwiftHost.attach(library, images: catalog);
+    addTearDown(host.close);
+    expect(library.images, [1, 0, 0, 0, 2, 0, 0, 0, 0xC3, 0xA9, 0, 0, 0xA0, 0x41, 0, 0, 0x20, 0x41, 1]);
+    await tester.pumpWidget(Directionality(textDirection: TextDirection.ltr, child: SwiftView(host)));
+    await tester.pump();
+    expect(host.scene.reports, ['image \u{E9}']);
+    expect(library.logs.single, startsWith('error: the picture \u{E9} cannot be loaded'));
+    expect(find.text('1 not supported'), findsOneWidget);
   });
 
   testWidgets('Swift is detached when its first scene cannot be shown', (_) async {
