@@ -279,7 +279,7 @@ extension Scene {
     public func commands<C: Commands>(@CommandsBuilder content: () -> C) -> some Scene {
         _CommandsScene(base: self, commands: content())
     }
-    public func commandsRemoved() -> some Scene { self }
+    public func commandsRemoved() -> some Scene { _noteUnsupported(self) }
     public func commandsReplaced<C: Commands>(@CommandsBuilder content: () -> C) -> some Scene {
         _CommandsScene(base: self, commands: content())
     }

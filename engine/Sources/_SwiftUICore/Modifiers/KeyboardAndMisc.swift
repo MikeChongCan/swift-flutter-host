@@ -43,6 +43,7 @@ struct _KeyPressModifier: PlatformEffectModifier {
     static var hasActions: Bool { true }
     let phases: KeyPress.Phases
     let matches: @MainActor (KeyPress) -> Bool
+    var isOptional = false
     let action: @MainActor (KeyPress) -> KeyPress.Result
 
     static var pathComponent: String { "onKeyPress" }
@@ -50,6 +51,7 @@ struct _KeyPressModifier: PlatformEffectModifier {
 
     func actions(modifier: Attribute<Self>) -> RenderActions {
         var actions = RenderActions()
+        actions.isKeyPressOptional = AnyAttribute.withoutDependencies { modifier.value.isOptional }
         actions.keyPress = { [weak modifier] press in
             guard let modifier else { return .ignored }
             return AnyAttribute.withoutDependencies {
@@ -348,15 +350,15 @@ extension View {
         glassEffect(glass, in: Capsule())
     }
 
-    public func glassEffectID<ID: Hashable>(_ id: ID?, in namespace: Namespace.ID) -> some View { self }
+    public func glassEffectID<ID: Hashable>(_ id: ID?, in namespace: Namespace.ID) -> some View { _unsupported(id != nil) }
 
     public func scrollPosition<ID: Hashable>(id: Binding<ID?>, anchor: UnitPoint? = nil) -> some View {
         modifier(_ScrollPositionModifier(id: id, anchor: anchor))
     }
 
-    public func scrollTargetLayout(isEnabled: Bool = true) -> some View { self }
+    public func scrollTargetLayout(isEnabled: Bool = true) -> some View { _unsupported(isEnabled) }
 
-    public func matchedTransitionSource<ID: Hashable>(id: ID, in namespace: Namespace.ID) -> some View { self }
+    public func matchedTransitionSource<ID: Hashable>(id: ID, in namespace: Namespace.ID) -> some View { _unsupported() }
 }
 
 /// Scrolls the enclosed scroll view to the bound id whenever it changes (programmatic only).

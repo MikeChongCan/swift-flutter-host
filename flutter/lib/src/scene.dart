@@ -2,9 +2,13 @@ import 'dart:typed_data';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
-import 'package:flutter/foundation.dart' show kDebugMode;
-import 'package:flutter/widgets.dart' show Matrix4;
+import 'package:flutter/foundation.dart' show ValueNotifier, kDebugMode;
+import 'package:flutter/painting.dart' show MatrixUtils;
+import 'package:flutter/widgets.dart' show Axis, Matrix4, VoidCallback;
 
+import 'image.dart';
+import 'semantics.dart';
+import 'shape.dart';
 import 'text.dart';
 
 enum NodeKind {
@@ -13,6 +17,18 @@ enum NodeKind {
   color(2),
   textField(3),
   button(4),
+  shape(5),
+  /// Makes its children transparent.
+  opacity(6),
+  /// Cuts its children to a path.
+  clip(7),
+  /// A picture of the asset catalog.
+  image(8),
+  symbol(9),
+  /// Its children are moved by an offset.
+  scroll(10),
+  /// Nothing in it takes a touch.
+  untouchable(11),
   unsupported(255);
 
   const NodeKind(this.code);
@@ -44,6 +60,41 @@ class FieldContent {
   final bool isEnabled, isSecure, isMultiline, wantsFocus;
 }
 
+/// What Swift says of a scroll view. The offset is not in it: that belongs to Flutter.
+class ScrollContent {
+  ScrollContent.read(WireReader reader)
+    : _flags = reader.u8(),
+      _bounce = reader.u8(),
+      extent = ui.Size(reader.f32(), reader.f32()),
+      request = reader.i32(),
+      requestedOffset = ui.Offset(reader.f32(), reader.f32()),
+      _hasAnchor = reader.flag(),
+      _anchor = ui.Offset(reader.f32(), reader.f32());
+
+  final int _flags, _bounce;
+
+  /// Of the whole content, from the origin of the scroll view.
+  final ui.Size extent;
+
+  /// Counts the `scrollTo` calls. A new number asks for `requestedOffset`.
+  final int request;
+  final ui.Offset requestedOffset, _anchor;
+  final bool _hasAnchor;
+
+  /// Which part of the content is shown first, 0 to 1.
+  ui.Offset? get anchor => _hasAnchor ? _anchor : null;
+
+  bool get isHorizontal => _flags & 1 != 0;
+  bool get isVertical => _flags & 2 != 0;
+  bool get showsHorizontalIndicator => _flags & 4 != 0;
+  bool get showsVerticalIndicator => _flags & 8 != 0;
+  bool get isEnabled => _flags & 16 != 0;
+  bool get clips => _flags & 32 != 0;
+  bool get dismissesKeyboard => _flags & 64 != 0;
+  bool get bouncesOnlyIfLargeHorizontally => _bounce & 1 != 0;
+  bool get bouncesOnlyIfLargeVertically => _bounce & 2 != 0;
+}
+
 /// One node of Swift's render tree. Positions are relative to the parent.
 class SceneNode {
   SceneNode(this.id);
@@ -60,7 +111,59 @@ class SceneNode {
   WireText? text;
   ui.Color? color;
   FieldContent? field;
+  WireShape? shape;
+  WireSymbol? symbol;
+  WireImage? image;
+
+  /// The file of `image`, null if there is none.
+  ShownImage? shownImage;
+
+  /// Of a clip, in its own coordinates.
+  ui.Path? clip;
+
+  ScrollContent? scroll;
+
+  /// How far the children are moved to the left and up. Zero for all but scroll views.
+  ui.Offset scrollOffset = ui.Offset.zero;
+
+  /// The last request that `scrollOffset` follows.
+  int scrollRequest = 0;
+
+  /// The first offset is set (`ScrollContent.anchor`).
+  bool isAnchored = false;
+
+  /// Where the touch that is down has stopped a movement, so it is not a tap.
+  final stoppedByTouch = <Axis>{};
+
+  /// It is held, dragged, flung or animated.
+  bool isMoving = false;
+
+  /// Scroll the content to an offset, as far as it goes.
+  final movers = <Axis, void Function(double offset)>{};
+
+  /// What accessibility modifiers say.
+  WireAccessibility? accessibility;
+
+  /// What a screen reader calls a picture. Empty: nothing.
+  String pictureName = '';
+
+  /// Told when Swift has set `scrollOffset`.
+  final requestListeners = <Axis, VoidCallback>{};
+
+  /// Of an opacity node. `opacity` is the one of a transition or an animation.
+  double contentOpacity = 1;
+  double get totalOpacity => (opacity * contentOpacity).clamp(0.0, 1.0);
+
+  /// Whether the node has a picture of its own, not only that of its children.
+  bool get drawsItself => switch (kind) {
+    NodeKind.text || NodeKind.color || NodeKind.unsupported || NodeKind.shape || NodeKind.image || NodeKind.symbol => true,
+    NodeKind.container || NodeKind.textField || NodeKind.button || NodeKind.opacity || NodeKind.clip || NodeKind.scroll || NodeKind.untouchable => false,
+  };
+
   bool isEnabled = true;
+
+  /// Of a button: it is shown dimmed while it is held, or Swift is told, because the app's own style draws that.
+  bool dimsWhenHeld = false, hearsPress = false;
   String unsupported = '';
   ui.Paragraph? _paragraph;
 
@@ -77,17 +180,31 @@ class SceneNode {
     _paragraph = null;
   }
 
+  /// Gives back what was made for painting. A symbol or a text that is painted again is made again.
+  void _release() {
+    _forgetParagraph();
+    symbol?.dispose();
+    shownImage?.dispose();
+    shownImage = null;
+  }
+
   /// From the origin of the scene.
   ui.Offset get position {
     var result = frame.topLeft + ui.Offset(offsetX, offsetY);
     for (var node = parent; node != null; node = node.parent) {
-      result += node.frame.topLeft + ui.Offset(node.offsetX, node.offsetY);
+      result += node.frame.topLeft + ui.Offset(node.offsetX, node.offsetY) - node.scrollOffset;
     }
     return result;
   }
 
   /// From this node's own coordinates to those of the scene, as _paint does it.
-  Matrix4 get toScene {
+  Matrix4 get toScene => parent == null ? toParent : (parent!.childrenToScene..multiply(toParent));
+
+  /// The same for what is in it: it can be scrolled.
+  Matrix4 get childrenToScene => toScene..multiply(Matrix4.translationValues(-scrollOffset.dx, -scrollOffset.dy, 0));
+
+  /// From this node's own coordinates to those of its parent's children.
+  Matrix4 get toParent {
     final own = Matrix4.translationValues(frame.left + offsetX, frame.top + offsetY, 0);
     if (isTransformed) {
       final x = frame.width * anchorX, y = frame.height * anchorY;
@@ -97,15 +214,86 @@ class SceneNode {
         ..multiply(Matrix4.diagonal3Values(scaleX, scaleY, 1))
         ..multiply(Matrix4.translationValues(-x, -y, 0));
     }
-    final outer = parent;
-    return outer == null ? own : (outer.toScene..multiply(own));
+    return own;
+  }
+
+  /// Scrolls it into view, in all scroll views around it.
+  void reveal() {
+    var target = MatrixUtils.transformRect(toScene, ui.Offset.zero & frame.size);
+    for (var node = parent; node != null; node = node.parent) {
+      final scroll = node.scroll;
+      if (scroll == null) continue;
+      final view = MatrixUtils.transformRect(node.toScene, ui.Offset.zero & node.frame.size);
+      double move(double start, double end, double from, double to) => start < from || end - start > to - from ? start - from : math.max(0, end - to);
+      final dx = move(target.left, target.right, view.left, view.right), dy = move(target.top, target.bottom, view.top, view.bottom);
+      if (scroll.isHorizontal && dx != 0) node.movers[Axis.horizontal]?.call(node.scrollOffset.dx + dx);
+      if (scroll.isVertical && dy != 0) node.movers[Axis.vertical]?.call(node.scrollOffset.dy + dy);
+      // It is somewhere in there then.
+      target = view;
+    }
+  }
+
+  /// The way back of what _paint does, from the coordinates of the parent's children. Null: nothing of it can be there.
+  ui.Offset? toLocal(ui.Offset position) {
+    final local = position - frame.topLeft - ui.Offset(offsetX, offsetY);
+    if (!isTransformed) return local;
+    if (scaleX == 0 || scaleY == 0) return null;
+    final anchor = ui.Offset(frame.width * anchorX, frame.height * anchorY), from = local - anchor;
+    final angle = -degrees * math.pi / 180, sine = math.sin(angle), cosine = math.cos(angle);
+    return anchor + ui.Offset((from.dx * cosine - from.dy * sine) / scaleX, (from.dx * sine + from.dy * cosine) / scaleY);
+  }
+
+  /// What cuts the children, in its own coordinates.
+  ui.Path? get _childClip => scroll?.clips == true ? (ui.Path()..addRect(ui.Offset.zero & frame.size)) : clip;
+
+  ui.Rect? get childClipBounds => _childClip?.getBounds();
+
+  /// Whether a scroll view has a size and content. Without them its first offset is not known yet.
+  bool get hasScrollSizes => scroll?.extent.isEmpty == false && !frame.isEmpty;
+
+  /// Sets the first offset of a scroll view as far as its content is known. Returns whether that has moved it.
+  bool anchor() {
+    final scroll = this.scroll, anchor = scroll?.anchor;
+    if (scroll == null || anchor == null || isAnchored || !hasScrollSizes) return false;
+    final target = ui.Offset(
+      scroll.isHorizontal ? math.max(0, scroll.extent.width - frame.width) * anchor.dx : 0,
+      scroll.isVertical ? math.max(0, scroll.extent.height - frame.height) * anchor.dy : 0,
+    );
+    if (target == scrollOffset) return false;
+    _moveScroll(target);
+    return true;
+  }
+
+  void _moveScroll(ui.Offset offset) {
+    scrollOffset = offset;
+    for (final listener in requestListeners.values) {
+      listener();
+    }
+  }
+
+  /// Whether a touch can reach it.
+  bool get isTouchable {
+    for (SceneNode? node = this; node != null; node = node.parent) {
+      if (node.kind == NodeKind.untouchable || node.totalOpacity <= 0) return false;
+    }
+    return true;
   }
 
   /// With that of everything around it.
   double get visibleOpacity {
-    var result = opacity.clamp(0.0, 1.0);
+    var result = totalOpacity;
     for (var node = parent; node != null; node = node.parent) {
-      result *= node.opacity.clamp(0.0, 1.0);
+      result *= node.totalOpacity;
+    }
+    return result;
+  }
+
+  /// What the clips around this node leave of the scene, null without any.
+  ui.Path? get visibleArea {
+    ui.Path? result;
+    for (var node = parent; node != null; node = node.parent) {
+      final own = node._childClip?.transform(node.toScene.storage);
+      if (own != null) result = result == null ? own : ui.Path.combine(ui.PathOperation.intersect, result, own);
     }
     return result;
   }
@@ -113,10 +301,88 @@ class SceneNode {
 
 /// The nodes as of the last batch. Batches of hidden steps are applied like all others and painted with the next visible frame.
 class Scene {
+  Scene({this.images = ImageCatalog.empty});
+
   static const magic = 0x31424653, major = 1;
+
+  final ImageCatalog images;
+
+  /// Counts the pictures that came after the batch that shows them.
+  final loadedImages = ValueNotifier(0);
+
+  /// The button under the finger.
+  final heldButton = ValueNotifier<SceneNode?>(null);
+
+  /// How much of a held button is left to see. Chosen by eye, not measured on iOS.
+  static const heldOpacity = 0.3;
+
+  /// Told when a picture of the catalog cannot be loaded.
+  void Function(String name, Object error) onImageError = (_, _) {};
+
+  /// Pixels per point: which file of a picture is shown.
+  double get pixelRatio => _pixelRatio;
+  double _pixelRatio = 1;
+  set pixelRatio(double value) {
+    if (value == _pixelRatio) return;
+    _pixelRatio = value;
+    nodes.values.forEach(_showImage);
+  }
+
+  void _showImage(SceneNode node) {
+    final name = node.image?.name, file = images.images[name]?.file(pixelRatio);
+    if (file?.$2 == node.shownImage?.key) return;
+    node.shownImage?.dispose();
+    node.shownImage = file == null
+        ? null
+        : ShownImage(
+            file.$2,
+            file.$1,
+            images.bundle,
+            onLoaded: () => loadedImages.value++,
+            onError: (error) => onImageError(name!, error),
+          );
+  }
+
+  /// Gives the pictures back to Flutter. The scene shows no batch afterwards.
+  void dispose() {
+    for (final node in nodes.values) {
+      node._release();
+    }
+  }
 
   final root = SceneNode(0);
   late final Map<int, SceneNode> nodes = {0: root};
+
+  /// What the app uses and Swift or this package does not support. Swift has logged it.
+  final reports = <String>[];
+
+  /// The scroll views, those around others first.
+  List<SceneNode> get scrolls {
+    int depth(SceneNode node) => node.parent == null ? 0 : 1 + depth(node.parent!);
+    final depths = {for (final node in _scrolls) node: depth(node)};
+    return _scrolls.toList()..sort((a, b) => depths[a]!.compareTo(depths[b]!));
+  }
+
+  final _scrolls = <SceneNode>{};
+
+  /// What a screen reader finds. Made when one asks, from the scene as it was last shown.
+  List<SpokenElement> get spoken => _spoken ??= spokenElements(this);
+  List<SpokenElement>? _spoken;
+
+  /// The text fields among them.
+  Map<int, SpokenElement> get spokenFields => _spokenFields ??= {
+    for (final element in _all(spoken))
+      if (element.node.kind == NodeKind.textField) element.node.id: element,
+  };
+  Map<int, SpokenElement>? _spokenFields;
+
+  static Iterable<SpokenElement> _all(List<SpokenElement> elements) => elements.expand((element) => [element, ..._all(element.children)]);
+
+  /// Something has changed or moved.
+  void changed() {
+    _spoken = null;
+    _spokenFields = null;
+  }
 
   Iterable<SceneNode> get fields => nodes.values.where((node) => node.kind == NodeKind.textField);
 
@@ -164,8 +430,9 @@ class Scene {
         }
         node.children = children;
       case 5:
-        node._forgetParagraph();
+        node._release();
         nodes.remove(id);
+        _scrolls.remove(node);
       case 6:
         node
           ..opacity = reader.f32()
@@ -176,15 +443,37 @@ class Scene {
           ..offsetX = reader.f32()
           ..offsetY = reader.f32()
           ..degrees = reader.f32();
+      case 7:
+        reports.add(reader.string());
+      case 8:
+        node.accessibility = WireAccessibility.read(reader);
+      case 9:
+        node.pictureName = reader.string();
       default:
         throw FormatException('unknown operation $op');
     }
   }
 
   void _content(SceneNode node, WireReader reader) {
-    node.kind = NodeKind.of(reader.u8());
+    node
+      ..kind = NodeKind.of(reader.u8())
+      ..clip = null
+      ..contentOpacity = 1;
+    node.symbol?.dispose();
+    // The file stays while only the colour of a picture changes.
+    if (node.kind != NodeKind.image && node.image != null) {
+      node.image = null;
+      _showImage(node);
+    }
+    if (node.kind == NodeKind.scroll) {
+      _scrolls.add(node);
+    } else if (_scrolls.remove(node)) {
+      node
+        ..scroll = null
+        ..scrollOffset = ui.Offset.zero;
+    }
     switch (node.kind) {
-      case NodeKind.container:
+      case NodeKind.container || NodeKind.untouchable:
         break;
       case NodeKind.text:
         node
@@ -195,30 +484,79 @@ class Scene {
       case NodeKind.textField:
         node.field = FieldContent.read(reader);
       case NodeKind.button:
-        node.isEnabled = reader.flag();
+        final flags = reader.u8();
+        node
+          ..isEnabled = flags & 1 != 0
+          ..dimsWhenHeld = flags & 2 != 0
+          ..hearsPress = flags & 4 != 0;
+      case NodeKind.shape:
+        node.shape = WireShape.read(reader);
+      case NodeKind.opacity:
+        node.contentOpacity = reader.f32();
+      case NodeKind.clip:
+        node.clip = readPath(reader);
+      case NodeKind.image:
+        node.image = WireImage.read(reader);
+        _showImage(node);
+      case NodeKind.symbol:
+        node.symbol = WireSymbol.read(reader);
+      case NodeKind.scroll:
+        final scroll = node.scroll = ScrollContent.read(reader);
+        if (scroll.request != node.scrollRequest) {
+          node
+            ..scrollRequest = scroll.request
+            ..isAnchored = true
+            .._moveScroll(scroll.requestedOffset);
+        }
       case NodeKind.unsupported:
         node.unsupported = reader.string();
     }
   }
 
-  /// The front-most enabled button at a position of the scene.
-  SceneNode? buttonAt(ui.Offset position) => _buttonAt(root, position);
+  /// The front-most enabled button at a position of the scene, unless a text field lies in front of it.
+  SceneNode? buttonAt(ui.Offset position) {
+    final node = _buttonOrFieldAt(root, position);
+    return node?.kind == NodeKind.button ? node : null;
+  }
 
-  SceneNode? _buttonAt(SceneNode node, ui.Offset position) {
-    if (node.opacity <= 0) return null;
-    var local = position - node.frame.topLeft - ui.Offset(node.offsetX, node.offsetY);
-    if (node.isTransformed) {
-      if (node.scaleX == 0 || node.scaleY == 0) return null;
-      // The way back of what _paint does.
-      final anchor = ui.Offset(node.frame.width * node.anchorX, node.frame.height * node.anchorY), from = local - anchor;
-      final angle = -node.degrees * math.pi / 180, sine = math.sin(angle), cosine = math.cos(angle);
-      local = anchor + ui.Offset((from.dx * cosine - from.dy * sine) / node.scaleX, (from.dx * sine + from.dy * cosine) / node.scaleY);
-    }
+  SceneNode? _buttonOrFieldAt(SceneNode node, ui.Offset position) {
+    if (node.totalOpacity <= 0 || node.kind == NodeKind.untouchable) return null;
+    final local = node.toLocal(position);
+    if (local == null || node._childClip?.contains(local) == false) return null;
     for (final child in node.children.reversed) {
-      final hit = _buttonAt(child, local);
+      final hit = _buttonOrFieldAt(child, local + node.scrollOffset);
       if (hit != null) return hit;
     }
-    return node.kind == NodeKind.button && node.isEnabled && (ui.Offset.zero & node.frame.size).contains(local) ? node : null;
+    return (node.kind == NodeKind.textField || (node.kind == NodeKind.button && node.isEnabled)) && (ui.Offset.zero & node.frame.size).contains(local) ? node : null;
+  }
+
+  /// The scroll views at a position, the inner ones first. What covers them, for example a sheet, keeps them still.
+  List<SceneNode> scrollsAt(ui.Offset position) {
+    final result = <SceneNode>[];
+    _isCovered(root, position, result);
+    return result;
+  }
+
+  /// Whether something of the node is at the position. Collects the scroll views around the front-most thing there.
+  bool _isCovered(SceneNode node, ui.Offset position, List<SceneNode> scrolls) {
+    if (node.totalOpacity <= 0 || node.kind == NodeKind.untouchable) return false;
+    final local = node.toLocal(position);
+    if (local == null || node._childClip?.contains(local) == false) return false;
+    final isInside = (ui.Offset.zero & node.frame.size).contains(local);
+    final hit =
+        node.children.reversed.any((child) => _isCovered(child, local + node.scrollOffset, scrolls)) ||
+        (isInside &&
+            switch (node.kind) {
+              NodeKind.container || NodeKind.opacity || NodeKind.clip || NodeKind.untouchable => false,
+              NodeKind.color => node.color!.a > 0,
+              // Not a border: the fingers go through its inside.
+              NodeKind.shape => node.shape!.isFilledAt(local, node.frame.size),
+              // It is only an effect on its children.
+              NodeKind.unsupported => !node.unsupported.startsWith('effect '),
+              _ => true,
+            });
+    if (hit && isInside && node.kind == NodeKind.scroll) scrolls.add(node);
+    return hit;
   }
 
   void paint(ui.Canvas canvas) => _paint(canvas, root);
@@ -240,8 +578,12 @@ class Scene {
     name.dispose();
   }
 
-  void _paint(ui.Canvas canvas, SceneNode node) {
-    if (node.opacity <= 0) return;
+  /// `around` is the opacity of everything around the node. Like SwiftUI, an opacity fades each part of what is in it by itself, so
+  /// where two of them overlap the lower one shines through the upper one.
+  void _paint(ui.Canvas canvas, SceneNode node, [double around = 1]) {
+    final isHeld = node.kind == NodeKind.button && node.dimsWhenHeld && node.isEnabled && identical(node, heldButton.value);
+    final opacity = around * node.totalOpacity * (isHeld ? heldOpacity : 1);
+    if (opacity <= 0) return;
     final size = node.frame.size;
     canvas
       ..save()
@@ -254,7 +596,9 @@ class Scene {
         ..scale(node.scaleX, node.scaleY)
         ..translate(-x, -y);
     }
-    if (node.opacity < 1) canvas.saveLayer(null, ui.Paint()..color = ui.Color.fromRGBO(0, 0, 0, node.opacity));
+    if (node.clip case final clip?) canvas.clipPath(clip);
+    final isFaded = opacity < 1 && node.drawsItself;
+    if (isFaded) canvas.saveLayer(null, ui.Paint()..color = ui.Color.fromRGBO(0, 0, 0, opacity));
     switch (node.kind) {
       case NodeKind.text:
         canvas.drawParagraph(node.paragraph!, ui.Offset.zero);
@@ -263,13 +607,22 @@ class Scene {
       case NodeKind.unsupported:
         // Swift has logged it. A release build shows nothing.
         if (kDebugMode) _paintUnsupported(canvas, node);
-      case NodeKind.container || NodeKind.textField || NodeKind.button:
+      case NodeKind.shape:
+        node.shape!.paint(canvas, size);
+      case NodeKind.image:
+        if (node.shownImage?.image case final image?) node.image!.paint(canvas, size, image);
+      case NodeKind.symbol:
+        node.symbol!.paint(canvas, size);
+      case NodeKind.container || NodeKind.textField || NodeKind.button || NodeKind.opacity || NodeKind.clip || NodeKind.untouchable:
         break;
+      case NodeKind.scroll:
+        if (node.scroll!.clips) canvas.clipRect(ui.Offset.zero & size);
+        canvas.translate(-node.scrollOffset.dx, -node.scrollOffset.dy);
     }
+    if (isFaded) canvas.restore();
     for (final child in node.children) {
-      _paint(canvas, child);
+      _paint(canvas, child, opacity);
     }
-    if (node.opacity < 1) canvas.restore();
     canvas.restore();
   }
 }

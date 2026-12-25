@@ -8,12 +8,13 @@ import 'package:flutter/foundation.dart' show defaultTargetPlatform, visibleForT
 import 'package:flutter/services.dart' hide Size;
 import 'package:flutter/widgets.dart' hide Size;
 
+import 'image.dart';
 import 'native.dart';
 import 'scene.dart';
 import 'text.dart';
 
 /// What Swift may be told about a node (Session.Event).
-enum HostEvent { primary, submit, focusGained, focusLost, pressed, setBool, setDouble }
+enum HostEvent { primary, submit, focusGained, focusLost, pressed, setBool, setDouble, scrolled, scrollPhase, accessibilityAction }
 
 /// Flutter's binding, with two changes: Swift's step runs in the frame before widgets are built, and messages for the input method go
 /// there by a direct call.
@@ -117,10 +118,12 @@ typedef FieldWrite = void Function(String text, int selectionStart, int selectio
 
 /// Connects this isolate to the Swift library's view graph. One per isolate.
 class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
-  SwiftHost._(this.native);
+  SwiftHost._(this.native, ImageCatalog images) : scene = Scene(images: images) {
+    scene.onImageError = _imageFailed;
+  }
 
   final NativeLibrary native;
-  final scene = Scene();
+  final Scene scene;
   final fieldWriters = <int, FieldWrite>{};
   int session = 0;
 
@@ -135,8 +138,8 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
   bool _isCalling = false, _isApplying = false, _isClosed = false;
   final _waiting = Queue<void Function()>();
 
-  /// Checks the threads and shows a scene of the library. Throws if Swift cannot run here.
-  static SwiftHost attach(NativeLibrary native, {int scene = 0}) {
+  /// Checks the threads and shows a scene of the library. Throws if Swift cannot run here. `images`: what `Image("name")` finds.
+  static SwiftHost attach(NativeLibrary native, {int scene = 0, ImageCatalog images = ImageCatalog.empty}) {
     SwiftHostBinding.ensureInitialized();
     final threads = native.checkThreads();
     if (threads != 3) {
@@ -147,7 +150,7 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
     }
     // One view graph per isolate: a new one ends the one before.
     SwiftHostBinding.host?.close();
-    final host = SwiftHost._(native);
+    final host = SwiftHost._(native, images);
     host._attach(scene);
     return host;
   }
@@ -158,6 +161,9 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
     _measure = NativeCallable<MeasureNative>.isolateLocal(measureText, exceptionalReturn: 2);
     _phase = _phaseOf(binding.lifecycleState);
     final view = binding.platformDispatcher.views.first, info = allocate<AttachInfo>(sizeOf<AttachInfo>());
+    final list = this.scene.images.encode(), images = allocate<Uint8>(list.length);
+    images.asTypedList(list.length).setAll(0, list);
+    this.scene.pixelRatio = view.devicePixelRatio;
     info.ref
       ..abiVersion = abiVersion
       ..scene = scene
@@ -169,7 +175,9 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
       ..pixelRatio = view.devicePixelRatio
       ..time = native.monotonicTime()
       ..phase = _phase
-      ..engine = binding.platformDispatcher.engineId ?? 0;
+      ..engine = binding.platformDispatcher.engineId ?? 0
+      ..images = images
+      ..imagesLength = list.length;
     try {
       _call(() => native.attach(info));
     } catch (_) {
@@ -179,9 +187,11 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
       if (session != 0) native.detach(session);
       _port.close();
       _measure.close();
+      this.scene.dispose();
       rethrow;
     } finally {
       free(info);
+      free(images);
     }
     // Only now it is known that the library has this version of the interface.
     SwiftHostBinding.library = native;
@@ -200,6 +210,18 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
     _timer?.cancel();
     _port.close();
     _measure.close();
+    scene.dispose();
+  }
+
+  void _show() {
+    scene.changed();
+    notifyListeners();
+  }
+
+  void _imageFailed(String name, Object error) {
+    native.log('error: the picture $name cannot be loaded: $error');
+    scene.reports.add('image $name');
+    _show();
   }
 
   @override
@@ -258,7 +280,7 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
     _arm(record.deadline);
     if (batch != null) {
       scene.apply(batch);
-      notifyListeners();
+      _show();
     }
     if (text != null && !_isClosed) fieldWriters[node]?.call(text, start, end, fromApp: isFromApp);
   }
@@ -285,6 +307,10 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
   /// For tests that look at a start.
   VoidCallback? onFrameStart;
 
+  /// Tests have a binding of their own, which does not call it.
+  @visibleForTesting
+  void frame() => _frame();
+
   void _frame() {
     onFrameStart?.call();
     final view = WidgetsBinding.instance.platformDispatcher.views.first, ratio = view.devicePixelRatio;
@@ -292,7 +318,13 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
     // Flutter's first frame has no vsync and so no timestamp.
     final now = native.monotonicTime();
     if (now - time > 0.1) time = now;
-    _call(() => native.frame(session, time, view.physicalSize.width / ratio, view.physicalSize.height / ratio, ratio));
+    scene.pixelRatio = ratio;
+    void step() => _call(() => native.frame(session, time, view.physicalSize.width / ratio, view.physicalSize.height / ratio, ratio));
+    final hasMoved = _sendScrolls();
+    step();
+    _anchorScrolls(step);
+    // Often no batch comes, because the same rows are only somewhere else.
+    if (hasMoved && !_isClosed) _show();
   }
 
   void drain() => _call(() => native.drain(session));
@@ -300,7 +332,51 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
   /// A function of the app's own library that returns a record (`callFromDart` in Swift).
   void perform(SessionCall function) => _call(() => function(session));
 
-  void send(HostEvent event, int node, [double a = 0]) => _call(() => native.event(session, node, event.index + 1, a, 0, 0, nullptr, 0));
+  void send(HostEvent event, int node, [double a = 0, double b = 0, double c = 0]) =>
+      _call(() => native.event(session, node, event.index + 1, a, b, c, nullptr, 0));
+
+  final _moved = <SceneNode>{}, _phases = <SceneNode, int>{};
+
+  /// Flutter has moved the content of a scroll view. Swift hears it at the start of the next frame, once for all touches until then.
+  void scrolled(SceneNode node, Offset offset) {
+    node.scrollOffset = offset;
+    _moved.add(node);
+    WidgetsBinding.instance.scheduleFrame();
+  }
+
+  /// The same for what the content does (Session.Event.scrollPhase). It can change during Flutter's layout, when Swift must not be called.
+  void scrollPhase(SceneNode node, int phase) {
+    if (phase == 0 && !node.isMoving && !_phases.containsKey(node)) return;
+    node.isMoving = phase != 0;
+    _phases[node] = phase;
+    WidgetsBinding.instance.scheduleFrame();
+  }
+
+  void _sendOffset(SceneNode node) => send(HostEvent.scrolled, node.id, node.scrollOffset.dx, node.scrollOffset.dy, node.scrollRequest.toDouble());
+
+  /// Before Swift's step, so that it lays out the rows that this frame shows. Returns whether something has moved.
+  bool _sendScrolls() {
+    bool isInScene(SceneNode node) => identical(scene.nodes[node.id], node);
+    final moved = _moved.where(isInScene).toList(), phases = {..._phases}..removeWhere((node, _) => !isInScene(node));
+    _moved.clear();
+    _phases.clear();
+    moved.forEach(_sendOffset);
+    phases.forEach((node, phase) => send(HostEvent.scrollPhase, node.id, phase.toDouble()));
+    return moved.isNotEmpty;
+  }
+
+  /// Scroll views that do not start at the top. Rows get their sizes when they are laid out, so the end of the content can move once more.
+  void _anchorScrolls(void Function() step) {
+    for (var pass = 0; pass < 3; pass++) {
+      final moved = scene.scrolls.where((node) => node.anchor()).toList();
+      if (moved.isEmpty) break;
+      moved.forEach(_sendOffset);
+      step();
+    }
+    for (final node in scene.scrolls) {
+      if (node.hasScrollSizes) node.isAnchored = true;
+    }
+  }
 
   void sendEdit(int node, TextEditingValue value) {
     final bytes = utf8.encode(value.text), selection = value.selection;

@@ -3,6 +3,7 @@
 platforms, to the glyphs SymbolNames.swift maps to: 10.7 MB become 0.3 MB. Writes, for committing:
 
 - Android/swiftui/src/main/assets/MaterialSymbolsOutlined.ttf (Android, Linux): the axes FILL and wght stay,
+- ../flutter/fonts/MaterialSymbolsOutlined.ttf: the same file for the Flutter backend,
 - Windows/SwiftUIHost/Assets/MaterialSymbolsOutlined.ttf and …Filled.ttf: XAML can't set the FILL axis, so one font has
   the outlines (wght stays) and the other the filled glyphs,
 - symbol-fonts.sha256 beside each: SymbolNames.swift's hash, so the build scripts see when the table changed since.
@@ -12,13 +13,14 @@ Android/scripts/fetch-assets downloads once.
 
     Android/tools/symbol-fonts
 """
-import hashlib, os, re, struct, subprocess, sys
+import hashlib, os, re, shutil, struct, subprocess, sys
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-TABLE = os.path.join(ROOT, "Sources", "SwiftUIAndroid", "SymbolNames.swift")
+TABLE = os.path.join(ROOT, "Sources", "SwiftUISymbols", "SymbolNames.swift")
 FULL = os.path.join(ROOT, ".build", "MaterialSymbolsOutlined.ttf")
 ANDROID = os.path.join(ROOT, "Android", "swiftui", "src", "main", "assets")
 WINDOWS = os.path.join(ROOT, "Windows", "SwiftUIHost", "Assets")
+FLUTTER = os.path.join(ROOT, "..", "flutter", "fonts")
 LETTERS = "abcdefghijklmnopqrstuvwxyz0123456789_"
 
 
@@ -80,6 +82,7 @@ def main():
         sys.exit("not in the font: " + ", ".join(missing))
     gids = {ids[0] for ids in shaped.values()}
     cut(os.path.join(ANDROID, "MaterialSymbolsOutlined.ttf"), gids, "GRAD=0 opsz=24")
+    shutil.copy(os.path.join(ANDROID, "MaterialSymbolsOutlined.ttf"), FLUTTER)
     cut(os.path.join(WINDOWS, "MaterialSymbolsOutlined.ttf"), gids, "FILL=0 GRAD=0 opsz=24")
     cut(os.path.join(WINDOWS, "MaterialSymbolsOutlinedFilled.ttf"), gids, "FILL=1 GRAD=0 opsz=24 wght=400")
     rename(os.path.join(WINDOWS, "MaterialSymbolsOutlinedFilled.ttf"), "Material Symbols Outlined", "Material Symbols Outlined Filled")

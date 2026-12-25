@@ -1,0 +1,97 @@
+import 'dart:convert';
+import 'dart:ffi' hide Size;
+import 'dart:typed_data';
+
+import 'package:swift_host/src/native.dart' show AttachInfo;
+import 'package:swift_host/swift_host.dart';
+
+/// A Swift library whose batches the test writes.
+class FakeLibrary implements NativeLibrary {
+  FakeLibrary(this._next);
+  Uint8List? _next;
+  final events = <String>[];
+  final _record = allocate<NativeRecord>(sizeOf<NativeRecord>());
+
+  void batch(Uint8List bytes) => _next = bytes;
+
+  /// What Swift gives the focused field with the next answer.
+  (int, String, int, int)? text;
+  Uint8List lastEdit = Uint8List(0);
+
+  Pointer<NativeRecord> _answer() {
+    final bytes = _next;
+    _next = null;
+    _record.ref
+      ..flags = 0
+      ..session = 1
+      ..deadline = -1
+      ..batchLength = bytes?.length ?? 0;
+    if (bytes != null) {
+      final memory = allocate<Uint8>(bytes.length);
+      memory.asTypedList(bytes.length).setAll(0, bytes);
+      _record.ref.batch = memory;
+    }
+    if (text case (final node, final string, final start, final end)?) {
+      text = null;
+      final units = utf8.encode(string), memory = allocate<Uint8>(units.length);
+      memory.asTypedList(units.length).setAll(0, units);
+      _record.ref
+        ..flags = 2
+        ..textNode = node
+        ..textOrigin = 1
+        ..text = memory
+        ..textLength = units.length
+        ..selectionStart = start
+        ..selectionEnd = end;
+    }
+    return _record;
+  }
+
+  @override
+  int Function() get checkThreads => () => 3;
+  @override
+  double Function() get monotonicTime => () => 0;
+  /// The list of pictures that Swift gets, a copy.
+  Uint8List images = Uint8List(0);
+  @override
+  Pointer<NativeRecord> Function(Pointer<AttachInfo>) get attach => (info) {
+    images = Uint8List.fromList(info.ref.images.asTypedList(info.ref.imagesLength));
+    return _answer();
+  };
+  final logs = <String>[];
+  @override
+  void log(String line) => logs.add(line);
+  @override
+  void Function(int) get detach => (session) => events.add('detach $session');
+  /// What Swift does in a step.
+  void Function()? onFrame;
+  @override
+  Pointer<NativeRecord> Function(int, double, double, double, double) get frame => (_, _, _, _, _) {
+    events.add('frame');
+    onFrame?.call();
+    return _answer();
+  };
+  @override
+  SessionCall get drain => (_) => _answer();
+  @override
+  Pointer<NativeRecord> Function(int, int, int, double, double, double, Pointer<Uint8>, int) get event => (_, node, event, a, b, c, _, _) {
+    final kind = HostEvent.values[event - 1];
+    events.add(switch (kind) {
+      HostEvent.pressed || HostEvent.scrollPhase || HostEvent.accessibilityAction => '${kind.name} $node $a',
+      HostEvent.scrolled => 'scrolled $node $a $b $c',
+      _ => '${kind.name} $node',
+    });
+    return _answer();
+  };
+  @override
+  Pointer<NativeRecord> Function(int, int, int, Pointer<Uint8>, int, int, int, int) get edit => (_, node, _, text, length, start, end, _) {
+    lastEdit = Uint8List.fromList(text.asTypedList(length));
+    events.add('edit $node "${utf8.decode(text.asTypedList(length))}" $start..$end');
+    return _answer();
+  };
+  @override
+  ByteData? sendTextInput(ByteData message, {required bool isInEdit}) => null;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}

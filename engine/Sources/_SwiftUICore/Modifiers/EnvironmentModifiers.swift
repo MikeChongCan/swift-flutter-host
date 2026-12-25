@@ -256,8 +256,8 @@ extension View {
     }
     public func symbolRenderingMode(_ mode: SymbolRenderingMode?) -> some View { environment(\.symbolRenderingMode, mode) }
     public func symbolVariant(_ variant: SymbolVariants) -> some View { environment(\.symbolVariants, variant) }
-    public func ignoresSafeArea(_ regions: SafeAreaRegions = .all, edges: Edge.Set = .all) -> some View { self }
-    public func edgesIgnoringSafeArea(_ edges: Edge.Set) -> some View { self }
+    public func ignoresSafeArea(_ regions: SafeAreaRegions = .all, edges: Edge.Set = .all) -> some View { _unsupported(!edges.isEmpty && !regions.isEmpty) }
+    public func edgesIgnoringSafeArea(_ edges: Edge.Set) -> some View { _unsupported(!edges.isEmpty) }
     /// Android: hides the system's bars, which come back for a moment with a swipe from the edge.
     public func statusBarHidden(_ hidden: Bool = true) -> some View { _windowConfiguration { $0.isStatusBarHidden = hidden } }
     public func persistentSystemOverlays(_ visibility: Visibility) -> some View {

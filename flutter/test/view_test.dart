@@ -1,82 +1,17 @@
-import 'dart:convert';
-import 'dart:ffi';
 import 'dart:typed_data';
 
-import 'package:flutter/widgets.dart' hide Size;
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:swift_host/swift_host.dart';
-import 'package:swift_host/src/native.dart' show AttachInfo;
 
+import 'drawing.dart';
+import 'fake_library.dart';
 import 'writer.dart';
 
-/// A Swift library whose batches the test writes.
-class _Library implements NativeLibrary {
-  _Library(this._next);
-  Uint8List? _next;
-  final events = <String>[];
-  final _record = allocate<NativeRecord>(sizeOf<NativeRecord>());
-
-  void batch(Uint8List bytes) => _next = bytes;
-
-  /// What Swift gives the focused field with the next answer.
-  (int, String, int, int)? text;
-  Uint8List lastEdit = Uint8List(0);
-
-  Pointer<NativeRecord> _answer() {
-    final bytes = _next;
-    _next = null;
-    _record.ref
-      ..flags = 0
-      ..session = 1
-      ..deadline = -1
-      ..batchLength = bytes?.length ?? 0;
-    if (bytes != null) {
-      final memory = allocate<Uint8>(bytes.length);
-      memory.asTypedList(bytes.length).setAll(0, bytes);
-      _record.ref.batch = memory;
-    }
-    if (text case (final node, final string, final start, final end)?) {
-      text = null;
-      final units = utf8.encode(string), memory = allocate<Uint8>(units.length);
-      memory.asTypedList(units.length).setAll(0, units);
-      _record.ref
-        ..flags = 2
-        ..textNode = node
-        ..textOrigin = 1
-        ..text = memory
-        ..textLength = units.length
-        ..selectionStart = start
-        ..selectionEnd = end;
-    }
-    return _record;
-  }
-
+class _NoFiles implements AssetBundle {
+  const _NoFiles();
   @override
-  int Function() get checkThreads => () => 3;
-  @override
-  double Function() get monotonicTime => () => 0;
-  @override
-  Pointer<NativeRecord> Function(Pointer<AttachInfo>) get attach => (_) => _answer();
-  @override
-  void Function(int) get detach => (session) => events.add('detach $session');
-  @override
-  SessionCall get drain => (_) => _answer();
-  @override
-  Pointer<NativeRecord> Function(int, int, int, double, double, double, Pointer<Uint8>, int) get event => (_, node, event, _, _, _, _, _) {
-    events.add('${HostEvent.values[event - 1].name} $node');
-    return _answer();
-  };
-  @override
-  Pointer<NativeRecord> Function(int, int, int, Pointer<Uint8>, int, int, int, int) get edit => (_, node, _, text, length, start, end, _) {
-    lastEdit = Uint8List.fromList(text.asTypedList(length));
-    events.add('edit $node "${utf8.decode(text.asTypedList(length))}" $start..$end');
-    return _answer();
-  };
-  @override
-  ByteData? sendTextInput(ByteData message, {required bool isInEdit}) => null;
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+  dynamic noSuchMethod(Invocation invocation) => throw StateError('no files');
 }
 
 void _children(Writer writer, List<int> ids) {
@@ -125,13 +60,13 @@ void _field(Writer writer, int id, {int caret = -1}) {
 
 void main() {
   setUp(SwiftHostBinding.acceptTestBinding);
-  late _Library library;
+  late FakeLibrary library;
   late SwiftHost host;
   SwiftTextFieldState field(WidgetTester tester, int id) =>
       tester.stateList<SwiftTextFieldState>(find.byType(SwiftTextField)).firstWhere((state) => state.widget.node.id == id);
 
   Future<void> showBatch(WidgetTester tester, Uint8List batch) async {
-    library = _Library(batch);
+    library = FakeLibrary(batch);
     host = SwiftHost.attach(library);
     addTearDown(host.close);
     await tester.pumpWidget(Directionality(textDirection: TextDirection.ltr, child: SwiftView(host)));
@@ -162,14 +97,112 @@ void main() {
     expect(library.events, isEmpty);
   });
 
+  group('a button', () {
+    /// One button of 100 x 40 with red in it.
+    Uint8List button(int flags) {
+      final writer = Writer();
+      writer
+        ..node(1, 4, [0, 0, 100, 40], () => writer.u8(flags))
+        ..node(2, 2, [0, 0, 100, 40], () => writer.u32(red))
+        ..children(1, [2])
+        ..children(0, [1]);
+      return writer.batch();
+    }
+
+    testWidgets('is dimmed while it is held, and Swift gets the tap', (tester) async {
+      await showBatch(tester, button(3));
+      Future<int> color() async => (await tester.runAsync(() async => (await pixels(host.scene))(50, 20)))!;
+      expect(await color(), red);
+      final finger = await tester.startGesture(const Offset(50, 20));
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(await color(), near(0x4DFF0000));
+      expect(library.events, isEmpty);
+      await finger.up();
+      expect(await color(), red);
+      expect(library.events, ['primary 1']);
+    });
+
+    testWidgets('with a style of the app tells Swift, and is not dimmed here', (tester) async {
+      await showBatch(tester, button(5));
+      final finger = await tester.startGesture(const Offset(50, 20));
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(library.events, ['pressed 1 1.0']);
+      expect(await tester.runAsync(() async => (await pixels(host.scene))(50, 20)), red);
+      await finger.up();
+      expect(library.events, ['pressed 1 1.0', 'pressed 1 0.0', 'primary 1']);
+    });
+
+    testWidgets('is let go without a tap when the finger leaves, or the view', (tester) async {
+      await showBatch(tester, button(5));
+      var finger = await tester.startGesture(const Offset(50, 20));
+      await tester.pump(const Duration(milliseconds: 200));
+      await finger.moveBy(const Offset(0, 100));
+      await tester.pump();
+      expect(library.events, ['pressed 1 1.0', 'pressed 1 0.0']);
+      await finger.up();
+      library.events.clear();
+      finger = await tester.startGesture(const Offset(50, 20));
+      await tester.pump(const Duration(milliseconds: 200));
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump();
+      expect(library.events, ['pressed 1 1.0', 'pressed 1 0.0']);
+      await finger.up();
+      expect(library.events, hasLength(2));
+    });
+
+    testWidgets('that is disabled or removed while it is held gets no tap', (tester) async {
+      await showBatch(tester, button(3));
+      var finger = await tester.startGesture(const Offset(50, 20));
+      await tester.pump(const Duration(milliseconds: 200));
+      library.batch((Writer()
+            ..op(2, 1)
+            ..u8(4)
+            ..u8(2))
+          .batch());
+      host.drain();
+      await finger.up();
+      await tester.pump();
+      library.batch(button(5));
+      host.drain();
+      finger = await tester.startGesture(const Offset(50, 20));
+      await tester.pump(const Duration(milliseconds: 200));
+      library.batch((Writer()
+            ..op(5, 1)
+            ..children(0, []))
+          .batch());
+      host.drain();
+      await finger.up();
+      expect(library.events, ['pressed 1 1.0']);
+    });
+  });
+
   testWidgets('Swift hears that the focus has left when the view goes', (tester) async {
     await show(tester);
     await tester.pumpWidget(const SizedBox());
     expect(library.events, ['focusLost 2']);
   });
 
+  testWidgets('Swift gets the sizes of the pictures, and a picture that cannot be loaded is reported', (tester) async {
+    const catalog = ImageCatalog({'\u{E9}': CatalogImage(size: Size(20, 10), isTemplate: true, files: [(1, 'gone.png')])}, bundle: _NoFiles());
+    final writer = Writer()
+      ..op(1, 1)
+      ..op(2, 1)
+      ..u8(8)
+      ..string('\u{E9}')
+      ..u8(0);
+    library = FakeLibrary(writer.batch());
+    host = SwiftHost.attach(library, images: catalog);
+    addTearDown(host.close);
+    expect(library.images, [1, 0, 0, 0, 2, 0, 0, 0, 0xC3, 0xA9, 0, 0, 0xA0, 0x41, 0, 0, 0x20, 0x41, 1]);
+    await tester.pumpWidget(Directionality(textDirection: TextDirection.ltr, child: SwiftView(host)));
+    await tester.pump();
+    expect(host.scene.reports, ['image \u{E9}']);
+    expect(library.logs.single, startsWith('error: the picture \u{E9} cannot be loaded'));
+    expect(find.text('1 not supported'), findsOneWidget);
+  });
+
   testWidgets('Swift is detached when its first scene cannot be shown', (_) async {
-    final broken = _Library(_fields([1])..[4] = 9);
+    final broken = FakeLibrary(_fields([1])..[4] = 9);
     expect(() => SwiftHost.attach(broken), throwsFormatException);
     expect(broken.events, ['detach 1']);
   });
@@ -181,6 +214,20 @@ void main() {
     library.events.clear();
     tester.testTextInput.updateEditingValue(const TextEditingValue(text: 'text 1x', selection: TextSelection.collapsed(offset: 7)));
     expect(library.events, ['edit 1 "text 1x" 7..7']);
+  });
+
+  testWidgets('a debug build shows how much is not supported, and the names after a tap', (tester) async {
+    final writer = Writer();
+    for (final name in ['blur', 'image']) {
+      writer
+        ..op(7, 0)
+        ..string(name);
+    }
+    await showBatch(tester, writer.batch());
+    expect(find.text('2 not supported'), findsOneWidget);
+    await tester.tap(find.byType(UnsupportedBanner));
+    await tester.pump();
+    expect(find.text('Not supported:\nblur\nimage'), findsOneWidget);
   });
 
   testWidgets('a text that starts with U+FEFF keeps it, and its selection', (tester) async {
@@ -254,6 +301,34 @@ void main() {
       await tester.pump();
       expect(field(tester, 2), same(state));
       expect(painted(tester), 0);
+    });
+
+    testWidgets('is cut by a clip around it, gets no tap outside of that, and keeps its state', (tester) async {
+      await showBatch(tester, inside(opacity: 1));
+      final state = field(tester, 2), place = tester.getRect(find.byType(SwiftTextField));
+      // The container becomes a clip of the left half.
+      final writer = Writer()
+        ..op(2, 1)
+        ..u8(7)
+        ..i32(5);
+      final edge = place.width / 2;
+      for (final (index, point) in [(0.0, 0.0), (edge, 0.0), (edge, 1000.0), (0.0, 1000.0)].indexed) {
+        writer
+          ..u8(index == 0 ? 0 : 1)
+          ..f32(point.$1)
+          ..f32(point.$2);
+      }
+      writer.u8(4);
+      library.batch(writer.batch());
+      host.drain();
+      await tester.pump();
+      expect(field(tester, 2), same(state));
+      await tester.tapAt(place.centerRight - const Offset(3, 0));
+      await tester.pump();
+      expect(state.focus.hasFocus, isFalse);
+      await tester.tapAt(host.scene.nodes[1]!.frame.topLeft + host.scene.nodes[2]!.frame.topLeft + const Offset(3, 3));
+      await tester.pump();
+      expect(state.focus.hasFocus, isTrue);
     });
 
     testWidgets('is where the painter would draw it', (tester) async {

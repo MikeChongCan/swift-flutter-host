@@ -230,7 +230,7 @@ struct _DragSessionObserverModifier: ViewModifier {
 
 extension View {
     /// Drags are configured by the backend (move and copy within the app).
-    public func dragConfiguration(_ configuration: DragConfiguration) -> some View { self }
+    public func dragConfiguration(_ configuration: DragConfiguration) -> some View { _unsupported() }
 
     /// Calls `action` as a drag started by this app moves through its phases.
     public func onDragSessionUpdated(_ action: @escaping (DragSession) -> Void) -> some View {
@@ -243,12 +243,12 @@ extension View {
 extension View {
     /// Marks the view as the item `containerItemID` of the drag container around it (`dragContainer`). Backends drag
     /// no containers yet, so the view drags nothing.
-    public func draggable<ItemID: Hashable & Sendable>(containerItemID: ItemID, containerNamespace: Namespace.ID? = nil) -> some View { self }
+    public func draggable<ItemID: Hashable & Sendable>(containerItemID: ItemID, containerNamespace: Namespace.ID? = nil) -> some View { _unsupported() }
 
     /// The ids a drag of a selected item in this container drags together. Backends drag no containers yet.
-    public func dragContainerSelection<ItemID: Hashable & Sendable>(_ selection: @autoclosure @escaping () -> [ItemID], containerNamespace: Namespace.ID? = nil) -> some View { self }
+    public func dragContainerSelection<ItemID: Hashable & Sendable>(_ selection: @autoclosure @escaping () -> [ItemID], containerNamespace: Namespace.ID? = nil) -> some View { _unsupported() }
 
     /// What the container's items (`draggable(containerItemID:)`) drag: `payload` gets the dragged ids. Backends drag
     /// no containers yet.
-    public func dragContainer<ItemID: Hashable & Sendable, Item: Transferable, Data: Collection>(for itemType: Item.Type = Item.self, itemID: KeyPath<Item, ItemID>, in namespace: Namespace.ID? = nil, _ payload: @escaping (_ draggedItemIDs: [ItemID]) -> Data) -> some View where Item == Data.Element { self }
+    public func dragContainer<ItemID: Hashable & Sendable, Item: Transferable, Data: Collection>(for itemType: Item.Type = Item.self, itemID: KeyPath<Item, ItemID>, in namespace: Namespace.ID? = nil, _ payload: @escaping (_ draggedItemIDs: [ItemID]) -> Data) -> some View where Item == Data.Element { _unsupported() }
 }

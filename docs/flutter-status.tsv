@@ -1,39 +1,48 @@
 view or modifier	reported as missing
 Text	
-Image(systemName:)	image
-Label	image
+Image(systemName:)	
+Image(systemName:), not in our table	image nothing
+Image, in the asset catalog	
+Image, resizable, aspectRatio	
+Image, not in the asset catalog	image nothing
+Label	
 Color	
-Button, automatic style	Button: buttonStyle automatic
+Button, automatic style	
+Button, destructive role	
+Button, tint	
+Button, a style of the app	
+Button, bordered style	Button: buttonStyle bordered
+Button, bordered prominent style	Button: buttonStyle borderedProminent
 Button, plain style	
 TextField	
 SecureField	
 TextEditor	
-Toggle	accessibility, toggle
-Slider	accessibility, slider
-Stepper	image, shape
-Picker	Button: buttonStyle bordered, image
+Toggle	toggle
+Slider	slider
+Stepper	
+Picker	Button: buttonStyle bordered
 DatePicker	datePicker
-ProgressView	shape
-Menu	Button: buttonStyle automatic, image
+ProgressView	
+Menu	
 Link	
 Divider	
-Rectangle	shape
-Circle	shape
-RoundedRectangle	shape
-LinearGradient	shape
+Rectangle	
+Circle	
+RoundedRectangle	
+LinearGradient	
 Canvas	drawing
 VStack, HStack, ZStack	
 Grid	
 GeometryReader	
 ForEach	
-ScrollView	scrollView
-LazyVStack in ScrollView	scrollView
-List	effect opacity, scrollView, shape
-Form	scrollView
-NavigationStack	effect opacity
-TabView	shape
+ScrollView	
+LazyVStack in ScrollView	
+List	
+Form	
+NavigationStack	navigationTitle
+TabView	
 frame, padding, offset	
-background(Color)	shape
+background(Color)	
 overlay	
 foregroundStyle(Color)	
 font, bold	
@@ -41,26 +50,53 @@ italic
 underline	Text: strikethrough, underline
 lineLimit	
 multilineTextAlignment	
-opacity	effect opacity
+opacity	
 scaleEffect	effect transform
 rotationEffect	effect transform
-clipShape	effect clip
-cornerRadius	effect clip
-border	shape
+clipShape	
+cornerRadius	
+border	
 shadow	effect shadow
-blur	
+blur	blur
 mask	effect mask, effect maskSource
 disabled	
-hidden	effect opacity
+hidden	
 onTapGesture	
 onLongPressGesture	gesture
 gesture(DragGesture)	gesture
+allowsHitTesting	
 contentShape	effect contentShape
-contextMenu	effect opacity
-sheet	accessibility, effect clip, effect shadow, shape
-alert	Button: buttonStyle automatic, accessibility, effect shadow, shape
-popover	accessibility, effect contentShape, effect opacity, effect shadow, shape
-toolbar	effect opacity
-searchable	effect opacity
+contextMenu	contextMenu
+onHover	onHover
+onDrag	onDrag
+dropDestination	onDrop
+onKeyPress	onKeyPress
+keyboardShortcut	keyboardShortcut
+help	help
+onOpenURL	onOpenURL
+refreshable	refreshable
+List, onMove	onDrag, onDrop
+List, swipeActions	contextMenu
+preferredColorScheme	preferredColorScheme
+sheet	effect shadow
+alert	effect shadow
+popover	effect contentShape, effect shadow
+toolbar	toolbar
+searchable	searchable
+navigationBarTitleDisplayMode	navigationBarTitleDisplayMode
+navigationBarBackButtonHidden	navigationBarBackButtonHidden
+presentationDetents	presentationDetents
+presentationDragIndicator	presentationDragIndicator
+submitLabel	submitLabel
+ignoresSafeArea	ignoresSafeArea
+scrollTargetLayout	scrollTargetLayout
 safeAreaInset	
-accessibilityLabel	accessibility
+accessibilityLabel	
+accessibilityValue, accessibilityHint	
+accessibilityAddTraits	
+accessibilityHidden	
+accessibilityElement	
+accessibilityAction	
+accessibilityAdjustableAction	
+accessibilityCustomContent	accessibilityCustomContent, accessibilityRotor
+accessibilityInputLabels	accessibilityInputLabels

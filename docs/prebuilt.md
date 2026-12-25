@@ -41,6 +41,8 @@ The first line of `SHA256SUMS` names the commit. If a check of canary fails, it 
 flutter build windows
 ```
 
+`tools/image-assets` copies the pictures of Xcode asset catalogs into the Flutter app (needs Python; see its first lines).
+
 On Windows the app's `CMakeLists.txt` must install the folder `windows/swift-libraries`. See `tests/gate0/app` for a complete app, and
 [http.md](https://github.com/MikeChongCan/swift-flutter-host/blob/main/docs/http.md) for the flag that gives your files `URLSession`. If a file
 imports `SwiftUI` and uses `URLSession`, the app also needs the `typealias` from that page.

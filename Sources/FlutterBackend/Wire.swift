@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUISymbols
 import _SwiftUICore
 
 /// Wire format version 1, little-endian, no padding. A batch is a header and operations; see `Op` and `NodeKind`.
@@ -6,15 +7,42 @@ import _SwiftUICore
 enum Wire {
     static let magic: UInt32 = 0x3142_4653 // "SFB1"
     static let major: UInt16 = 1
-    static let minor: UInt16 = 0
+    static let minor: UInt16 = 5
     static let headerLength = 24
 
     enum Op: UInt8 {
         case create = 1, content, frame, children, destroy, presentation
+        /// The name of something that is not supported, once per session. For node 0.
+        case report
+        /// What accessibility modifiers say about a node, all of it each time; and what a screen reader calls a picture (empty: nothing).
+        case accessibility, pictureName
+    }
+
+    /// What Dart can do for a screen reader. It asks for it by the place in the list (Session.Event.accessibilityAction).
+    enum AccessibilityAction: UInt8 {
+        /// It keeps its place in the list, but Dart does nothing with it. Reported.
+        case unsupported = 0
+        case activate, escape, named, showMenu, increment, decrement, scrollTop, scrollBottom, scrollLeading, scrollTrailing
+    }
+
+    enum ButtonFlags {
+        static let enabled: UInt8 = 1
+        /// Dart shows it dimmed while it is held.
+        static let dims: UInt8 = 2
+        /// Swift is told when it is held and let go: the app's own style draws that.
+        static let hearsPress: UInt8 = 4
     }
 
     enum NodeKind: UInt8 {
-        case container = 0, text, color, textField, button
+        case container = 0, text, color, textField, button, shape
+        /// Containers: how transparent their children are, and the path that cuts them.
+        case opacity, clip
+        /// A picture of the asset catalog, by name, and a glyph of the symbol font.
+        case image, symbol
+        /// Its children are moved by the offset, which belongs to Dart.
+        case scroll
+        /// `allowsHitTesting(false)`: nothing in it takes a touch.
+        case untouchable
         /// Drawn as an error box with the name of what is missing.
         case unsupported = 255
     }
@@ -44,10 +72,139 @@ struct ByteWriter {
         withUnsafeBytes(of: value.littleEndian) { for (index, byte) in $0.enumerated() { bytes[offset + index] = byte } }
     }
 
+    mutating func optional(_ value: String?) {
+        bool(value != nil)
+        if let value { string(value) }
+    }
+
+    mutating func accessibility(_ properties: AccessibilityProperties) {
+        u8((properties.isHidden ? 1 : 0) | (properties.isDisabled ? 2 : 0))
+        for text in [properties.label, properties.value, properties.hint, properties.identifier] { optional(text) }
+        i32(properties.addedTraits.rawValue)
+        i32(properties.removedTraits.rawValue)
+        u8(UInt8(properties.headingLevel?.rawValue ?? 0))
+        u8(properties.children.map { $0 == .ignore ? 1 : $0 == .contain ? 2 : 3 } ?? 0)
+        u8(properties.isOn.map { $0 ? 2 : 1 } ?? 0)
+        f32(properties.sortPriority)
+        i32(properties.actions.count)
+        for action in properties.actions {
+            let kind: Wire.AccessibilityAction, name: String
+            (kind, name) = switch action.kind {
+            case .standard(.default): (.activate, "")
+            case .standard(.escape): (.escape, "")
+            case .standard(.showMenu): (.showMenu, "")
+            case .standard(.delete): (.named, "Delete")
+            case .named(let name): (.named, name)
+            case .adjust(.increment): (.increment, "")
+            case .adjust(.decrement): (.decrement, "")
+            case .scroll(.top): (.scrollTop, "")
+            case .scroll(.bottom): (.scrollBottom, "")
+            case .scroll(.leading): (.scrollLeading, "")
+            case .scroll(.trailing): (.scrollTrailing, "")
+            case .standard(.magicTap), .zoom: (.unsupported, "")
+            }
+            u8(kind.rawValue)
+            string(name)
+        }
+    }
+
     /// Alpha, red, green, blue, 8 bits each.
     mutating func color(_ color: Color.Resolved) {
         func channel(_ value: Float) -> UInt32 { UInt32((min(max(value, 0), 1) * 255).rounded()) }
         integer(channel(color.opacity) << 24 | channel(color.red) << 16 | channel(color.green) << 8 | channel(color.blue))
+    }
+
+    mutating func point(_ point: CGPoint) {
+        f32(point.x)
+        f32(point.y)
+    }
+
+    mutating func path(_ path: Path) {
+        i32(path.elements.count)
+        for element in path.elements {
+            switch element {
+            case .move(let to): u8(0); point(to)
+            case .line(let to): u8(1); point(to)
+            case .quadCurve(let to, let control): u8(2); point(control); point(to)
+            case .curve(let to, let control1, let control2): u8(3); point(control1); point(control2); point(to)
+            case .closeSubpath: u8(4)
+            }
+        }
+    }
+
+    /// Nil: nothing is painted.
+    mutating func paint(_ paint: ResolvedPaint?) {
+        switch paint {
+        case nil: u8(0)
+        case .color(let value):
+            u8(1)
+            color(value)
+        case .gradient(let gradient):
+            u8(2)
+            // Points are parts of the node's size. The last two numbers: radii, angles in radians, or parts of the size.
+            func geometry(_ kind: UInt8, _ point: UnitPoint, _ a: CGFloat, _ b: CGFloat) {
+                u8(kind)
+                for value in [point.x, point.y, a, b] { f32(value) }
+            }
+            switch gradient.kind {
+            case .linear(let start, let end): geometry(0, start, end.x, end.y)
+            case .radial(let center, let start, let end): geometry(1, center, start, end)
+            case .angular(let center, let start, let end): geometry(2, center, CGFloat(start), CGFloat(end))
+            case .elliptical(let center, let start, let end): geometry(3, center, start, end)
+            }
+            i32(gradient.stops.count)
+            for stop in gradient.stops {
+                f32(stop.location)
+                color(stop.color)
+            }
+        }
+    }
+
+    mutating func shape(_ shape: ResolvedShape) {
+        path(shape.path)
+        f32(shape.pathSize.width)
+        f32(shape.pathSize.height)
+        // A gradient paints the line if there is a stroke style, else the inside.
+        let gradient = shape.gradient.map(ResolvedPaint.gradient)
+        paint(gradient == nil ? shape.fill.map(ResolvedPaint.color) : shape.strokeStyle == nil ? gradient : nil)
+        paint(gradient == nil ? shape.stroke.map(ResolvedPaint.color) : shape.strokeStyle == nil ? nil : gradient)
+        let style = shape.strokeStyle ?? StrokeStyle(lineWidth: shape.lineWidth)
+        f32(shape.lineWidth)
+        u8(style.lineCap == .butt ? 0 : style.lineCap == .round ? 1 : 2)
+        u8(style.lineJoin == .miter ? 0 : style.lineJoin == .round ? 1 : 2)
+        f32(style.miterLimit)
+        f32(style.dashPhase)
+        i32(style.dash.count)
+        for length in style.dash { f32(length) }
+    }
+
+    mutating func scroll(_ scroll: ResolvedScrollView) {
+        let hidden: Set<ScrollIndicatorVisibility> = [.hidden, .never]
+        let flags = [
+            scroll.axes.contains(.horizontal), scroll.axes.contains(.vertical),
+            scroll.showsIndicators && !hidden.contains(scroll.horizontalIndicator), scroll.showsIndicators && !hidden.contains(scroll.verticalIndicator),
+            scroll.isScrollEnabled, scroll.clipsContent, scroll.dismissesKeyboard,
+        ]
+        u8(flags.enumerated().reduce(0) { $0 | ($1.element ? 1 << UInt8($1.offset) : 0) })
+        u8((scroll.horizontalBounce == .basedOnSize ? 1 : 0) | (scroll.verticalBounce == .basedOnSize ? 2 : 0))
+        // From the origin of the scroll view: the margins before the content are in it.
+        f32(scroll.contentOrigin.x + scroll.contentSize.width)
+        f32(scroll.contentOrigin.y + scroll.contentSize.height)
+        i32(scroll.scrollRequestID)
+        f32(scroll.requestedOffset?.x ?? 0)
+        f32(scroll.requestedOffset?.y ?? 0)
+        bool(scroll.initialAnchor != nil)
+        f32(scroll.initialAnchor?.x ?? 0)
+        f32(scroll.initialAnchor?.y ?? 0)
+    }
+
+    mutating func symbol(_ glyph: SymbolGlyph, of image: ResolvedImage) {
+        string(glyph.text)
+        bool(glyph.filled)
+        integer(image.weight.cssValue)
+        f32(image.symbolSize)
+        bool(image.isResizable)
+        color(image.glyphColor ?? Color.Resolved(red: 0, green: 0, blue: 0))
     }
 
     mutating func font(_ font: Font.Resolved) {
@@ -66,6 +223,45 @@ struct ByteWriter {
         f32(text.tracking)
         f32(text.lineSpacing)
         string(text.string)
+    }
+}
+
+/// Reads what Dart writes in the same format.
+struct ByteReader {
+    let bytes: UnsafeBufferPointer<UInt8>
+    private var at = 0
+
+    init(_ bytes: UnsafeBufferPointer<UInt8>) { self.bytes = bytes }
+
+    private mutating func take(_ count: Int) -> Slice<UnsafeBufferPointer<UInt8>> {
+        precondition(count >= 0 && at + count <= bytes.count, "a message from Dart ends too early")
+        defer { at += count }
+        return bytes[at..<(at + count)]
+    }
+    mutating func bool() -> Bool { take(1).first != 0 }
+    mutating func u32() -> UInt32 { take(4).reversed().reduce(0) { $0 << 8 | UInt32($1) } }
+    mutating func f32() -> CGFloat { CGFloat(Float(bitPattern: u32())) }
+    mutating func string() -> String {
+        let count = Int(u32())
+        return String(decoding: take(count), as: UTF8.self)
+    }
+}
+
+/// What Swift knows of a picture in the app's asset catalog.
+struct CatalogImage: Equatable, Sendable {
+    var size: CGSize
+    /// The catalog asks for it to be drawn in the foreground colour.
+    var isTemplate = false
+
+    /// Dart's list: a count, then name, width, height and the template mark of each.
+    static func read(_ bytes: UnsafeBufferPointer<UInt8>) -> [String: CatalogImage] {
+        guard !bytes.isEmpty else { return [:] }
+        var reader = ByteReader(bytes), images: [String: CatalogImage] = [:]
+        for _ in 0..<reader.u32() {
+            let name = reader.string(), width = reader.f32(), height = reader.f32()
+            images[name] = CatalogImage(size: CGSize(width: width, height: height), isTemplate: reader.bool())
+        }
+        return images
     }
 }
 
@@ -130,16 +326,122 @@ extension ResolvedTextField {
     }
 }
 
+extension ResolvedImage {
+    var unsupportedParts: [String] {
+        var parts: [String] = []
+        // One glyph has one colour.
+        if let renderingMode, renderingMode != .monochrome { parts.append("symbolRenderingMode \(renderingMode)") }
+        if variableValue != nil { parts.append("variableValue") }
+        if !symbolEffects.isEmpty { parts.append("symbolEffect") }
+        if contentTransition != .interpolate { parts.append("contentTransition") }
+        return parts
+    }
+}
+
+extension AccessibilityProperties {
+    var unsupportedParts: [String] {
+        var parts: [String] = []
+        if !inputLabels.isEmpty { parts.append("accessibilityInputLabels") }
+        if respondsToUserInteraction != nil { parts.append("accessibilityRespondsToUserInteraction") }
+        if textContentType != nil { parts.append("accessibilityTextContentType") }
+        // The engine turns the entries of a rotor into custom content.
+        if !customContent.isEmpty { parts.append("accessibilityCustomContent, accessibilityRotor") }
+        if activationPoint != nil { parts.append("accessibilityActivationPoint") }
+        if dragPoint != nil || dropPoint != nil { parts.append("accessibilityDragPoint, accessibilityDropPoint") }
+        if linkedGroup != nil { parts.append("accessibilityLinkedGroup") }
+        if labeledPair != nil { parts.append("accessibilityLabeledPair") }
+        if tracksFocus { parts.append("accessibilityFocused") }
+        let traits: [(AccessibilityTraits, String)] = [
+            (.isSearchField, "isSearchField"), (.playsSound, "playsSound"), (.isSummaryElement, "isSummaryElement"), (.updatesFrequently, "updatesFrequently"),
+            (.startsMediaSession, "startsMediaSession"), (.allowsDirectInteraction, "allowsDirectInteraction"), (.causesPageTurn, "causesPageTurn"), (.isTabBar, "isTabBar"),
+        ]
+        for (trait, name) in traits where self.traits.contains(trait) { parts.append("accessibility trait \(name)") }
+        for action in actions {
+            switch action.kind {
+            case .standard(.magicTap): parts.append("accessibilityAction magicTap")
+            case .zoom(.zoomIn): parts.append("accessibilityZoomAction")
+            default: break
+            }
+        }
+        return parts
+    }
+}
+
+extension ResolvedImage {
+    /// What a screen reader calls it if the app gives it no label. A symbol: the words of its name, without the ones for how it is drawn.
+    var spokenName: String {
+        if isDecorative { return "" }
+        if let accessibilityLabel { return accessibilityLabel }
+        switch source {
+        case .named(let name): return name
+        case .platform: return ""
+        case .system(let name):
+            let words = name.split(separator: "."), spoken = words.filter { $0 != "fill" }
+            return (spoken.isEmpty ? words : spoken).joined(separator: " ")
+        }
+    }
+}
+
+extension RenderActions {
+    /// Actions of events that Dart does not send. (`pointer`: see `.tapTarget`.)
+    var neverSent: [String] {
+        var parts: [String] = []
+        if secondaryClick != nil { parts.append("contextMenu") }
+        if hover != nil || hoverLocation != nil { parts.append("onHover") }
+        if drop != nil { parts.append("onDrop") }
+        if dragItem != nil { parts.append("onDrag") }
+        if keyPress != nil, !isKeyPressOptional { parts.append("onKeyPress") }
+        if paste != nil { parts.append("onPasteCommand") }
+        if !commands.isEmpty { parts.append("onCommand") }
+        if toolTip != nil { parts.append("help") }
+        if platformInput != nil { parts.append("platform input") }
+        return parts
+    }
+}
+
+extension ResolvedScrollView {
+    var unsupportedParts: [String] {
+        var parts: [String] = []
+        if axes == [.horizontal, .vertical] { parts.append("a drag in both directions at once") }
+        if snaps { parts.append("scrollTargetBehavior") }
+        if flashCount > 0 { parts.append("scrollIndicatorsFlash") }
+        return parts
+    }
+}
+
+extension WindowConfiguration {
+    /// A hidden bar is not among them: there is none.
+    var unsupportedParts: [String] {
+        var parts: [String] = []
+        if resizeBehavior != .automatic { parts.append("windowResizeBehavior") }
+        if minimizeBehavior != .automatic { parts.append("windowMinimizeBehavior") }
+        if dismissBehavior != .automatic { parts.append("windowDismissBehavior") }
+        if fullScreenBehavior != .automatic { parts.append("windowFullScreenBehavior") }
+        if resizeAnchor != nil { parts.append("windowResizeAnchor") }
+        if representedURL != nil { parts.append("navigationDocument") }
+        if background != nil { parts.append("containerBackground") }
+        if preferredColorScheme != nil { parts.append("preferredColorScheme") }
+        if isStatusBarHidden == true { parts.append("statusBarHidden") }
+        if areSystemOverlaysHidden == true { parts.append("persistentSystemOverlays") }
+        if allowsActivationEvents != nil { parts.append("allowsWindowActivationEvents") }
+        if !resizeObservers.isEmpty { parts.append("onInteractiveResizeChange") }
+        if closeConfirmation != nil { parts.append("dismissalConfirmationDialog") }
+        return parts
+    }
+}
+
 extension ResolvedButton {
     var unsupportedParts: [String] {
         var parts: [String] = []
         switch style {
+        // The label has the tint already, and there is no border to shape.
         case .plain, .borderless, .link: break
-        case .automatic, .bordered, .borderedProminent: parts.append("buttonStyle \(style)")
+        case .automatic, .bordered, .borderedProminent:
+            parts.append("buttonStyle \(style)")
+            if tint != nil { parts.append("tint") }
+            if borderShape != .automatic { parts.append("buttonBorderShape") }
         }
-        if tint != nil { parts.append("tint") }
         if repeats { parts.append("buttonRepeatBehavior") }
-        if borderShape != .automatic { parts.append("buttonBorderShape") }
         if isOn { parts.append("selected toggle") }
         return parts
     }

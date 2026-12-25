@@ -1,0 +1,546 @@
+import 'dart:math' as math;
+
+import 'package:flutter/rendering.dart';
+import 'package:flutter/widgets.dart';
+
+import 'host.dart';
+import 'scene.dart';
+import 'text.dart';
+
+/// What an action of the app is for (Wire.AccessibilityAction).
+enum SpokenAction { unsupported, activate, escape, named, showMenu, increment, decrement, scrollTop, scrollBottom, scrollLeading, scrollTrailing }
+
+/// What accessibility modifiers say about a node.
+class WireAccessibility {
+  WireAccessibility.read(WireReader reader)
+    : _flags = reader.u8(),
+      label = _text(reader),
+      value = _text(reader),
+      hint = _text(reader),
+      identifier = _text(reader),
+      _added = reader.i32(),
+      _removed = reader.i32(),
+      headingLevel = reader.u8(),
+      _children = reader.u8(),
+      _isOn = reader.u8(),
+      sortPriority = reader.f32(),
+      actions = List.generate(reader.i32(), (_) => (SpokenAction.values[reader.u8()], reader.string()));
+
+  static String? _text(WireReader reader) => reader.flag() ? reader.string() : null;
+
+  final int _flags, _added, _removed, _children, _isOn;
+  final String? label, value, hint, identifier;
+
+  /// 1 to 6, 0 without one.
+  final int headingLevel;
+  final double sortPriority;
+
+  /// In Swift's order: an action is performed by its place.
+  final List<(SpokenAction, String)> actions;
+
+  bool get isHidden => _flags & 1 != 0;
+  bool get isDisabled => _flags & 2 != 0;
+  bool get ignoresChildren => _children == 1;
+  bool get containsChildren => _children == 2;
+  bool get combinesChildren => _children == 3;
+
+  /// Of a switch that the app draws itself.
+  bool? get isOn => _isOn == 0 ? null : _isOn == 2;
+
+  bool adds(int trait) => _added & ~_removed & trait != 0;
+  bool removes(int trait) => _removed & trait != 0;
+}
+
+/// AccessibilityTraits
+abstract final class Trait {
+  static const button = 1 << 0, header = 1 << 1, selected = 1 << 2, link = 1 << 3, image = 1 << 5, keyboardKey = 1 << 7, modal = 1 << 14, toggle = 1 << 15;
+}
+
+/// What to tell Swift: the event, the node, and the event's number.
+typedef Deed = (HostEvent, int, double);
+
+/// One stop of a screen reader, or a group of them.
+class SpokenElement {
+  SpokenElement(this.node, this.rect);
+  final SceneNode node;
+
+  /// In the scene. Of a hidden one: where it would be.
+  final Rect rect;
+
+  /// It is scrolled away. A screen reader can bring it back.
+  bool isScrolledAway = false;
+  String label = '';
+
+  /// What an activation does.
+  Deed? tap;
+
+  /// Of a combined element: what the views in it do besides that.
+  final others = <(SpokenAction, String, Deed)>[];
+
+  /// Of a combined element: the state of the switch in it.
+  bool? innerIsOn;
+  List<SpokenElement> children = const [];
+
+  WireAccessibility? get _said => node.accessibility;
+  bool _is(int trait, {bool byItself = false}) => (byItself || (_said?.adds(trait) ?? false)) && !(_said?.removes(trait) ?? false);
+
+  bool get isButton => _is(Trait.button, byItself: node.isRealButton);
+  bool get isImage => _is(Trait.image, byItself: node.isPicture);
+  bool get isEnabled => node.isEnabled && !(_said?.isDisabled ?? false);
+  bool? get isOn => _said?.isOn ?? innerIsOn;
+
+  SemanticsConfiguration configuration(SwiftHost host, double order) {
+    final config = SemanticsConfiguration(), said = _said;
+    config
+      ..isSemanticBoundary = true
+      ..textDirection = TextDirection.ltr
+      ..sortKey = OrdinalSortKey(order);
+    if (label.isNotEmpty) config.label = label;
+    if (isScrolledAway) config.isHidden = true;
+    if (isButton) config.isButton = true;
+    if (isImage) config.isImage = true;
+    if (_is(Trait.link)) config.isLink = true;
+    if (_is(Trait.keyboardKey)) config.isKeyboardKey = true;
+    if (_is(Trait.selected)) config.isSelected = true;
+    if (_is(Trait.modal)) config.scopesRoute = true;
+    if (_is(Trait.header)) {
+      config.isHeader = true;
+      if (said!.headingLevel > 0) config.headingLevel = said.headingLevel;
+    }
+    if (isButton || _is(Trait.toggle) || isOn != null) config.isEnabled = isEnabled;
+    if (isOn case final isOn?) config.isToggled = isOn;
+    if (node.scroll != null && node.kind == NodeKind.scroll) _scrolls(config, host);
+    if (said != null) {
+      if (said.value case final value?) config.value = value;
+      if (said.hint case final hint?) config.hint = hint;
+      if (said.identifier case final identifier?) config.identifier = identifier;
+    }
+    final deeds = [...node.deeds, ...others];
+    VoidCallback? run(Deed? deed) => deed == null ? null : () => host.send(deed.$1, deed.$2, deed.$3);
+    VoidCallback? own(SpokenAction action) => run(deeds.where((deed) => deed.$1 == action).firstOrNull?.$3);
+    if (own(SpokenAction.activate) ?? run(tap) case final activate? when isEnabled) config.onTap = activate;
+    if (own(SpokenAction.escape) case final escape?) config.onDismiss = escape;
+    if (own(SpokenAction.showMenu) case final showMenu?) config.onLongPress = showMenu;
+    if (own(SpokenAction.increment) case final increment?) {
+      config.onIncrease = increment;
+      // Flutter wants the value after the step too. Only the app knows it, and it says so when the step is done.
+      if (config.value.isNotEmpty) config.increasedValue = config.value;
+    }
+    if (own(SpokenAction.decrement) case final decrement?) {
+      config.onDecrease = decrement;
+      if (config.value.isNotEmpty) config.decreasedValue = config.value;
+    }
+    // Flutter's names say where the content goes, SwiftUI's which end comes nearer.
+    if (own(SpokenAction.scrollBottom) case final scroll?) config.onScrollUp = scroll;
+    if (own(SpokenAction.scrollTop) case final scroll?) config.onScrollDown = scroll;
+    if (own(SpokenAction.scrollTrailing) case final scroll?) config.onScrollLeft = scroll;
+    if (own(SpokenAction.scrollLeading) case final scroll?) config.onScrollRight = scroll;
+    final named = <CustomSemanticsAction, VoidCallback>{};
+    for (final (kind, name, deed) in deeds) {
+      if (kind != SpokenAction.named || name.isEmpty) continue;
+      // Flutter knows them by their names: the second "Delete" would replace the first.
+      var action = CustomSemanticsAction(label: name);
+      for (var count = 2; named.containsKey(action); count++) {
+        action = CustomSemanticsAction(label: '$name $count');
+      }
+      named[action] = run(deed)!;
+    }
+    if (named.isNotEmpty) config.customSemanticsActions = named;
+    return config;
+  }
+
+  void _scrolls(SemanticsConfiguration config, SwiftHost host) {
+    final scroll = node.scroll!, size = node.frame.size, offset = node.scrollOffset;
+    final right = math.max(0.0, scroll.extent.width - size.width), bottom = math.max(0.0, scroll.extent.height - size.height);
+    // Flutter's node has one position. The vertical one is what a reader asks for.
+    config
+      ..hasImplicitScrolling = true
+      ..scrollExtentMin = 0
+      ..scrollExtentMax = scroll.isVertical ? bottom : right
+      ..scrollPosition = (scroll.isVertical ? offset.dy : offset.dx).clamp(0, scroll.isVertical ? bottom : right).toDouble();
+    if (!scroll.isEnabled) return;
+    // A little of the page before stays, as with Flutter's own scroll views.
+    void by(Axis axis, double pages) =>
+        axis == Axis.vertical ? node.movers[axis]?.call(offset.dy + pages * size.height) : node.movers[axis]?.call(offset.dx + pages * size.width);
+    if (scroll.isVertical && offset.dy < bottom) config.onScrollUp = () => by(Axis.vertical, 0.8);
+    if (scroll.isVertical && offset.dy > 0) config.onScrollDown = () => by(Axis.vertical, -0.8);
+    if (scroll.isHorizontal && offset.dx < right) config.onScrollLeft = () => by(Axis.horizontal, 0.8);
+    if (scroll.isHorizontal && offset.dx > 0) config.onScrollRight = () => by(Axis.horizontal, -0.8);
+  }
+}
+
+extension on SceneNode {
+  bool get isPicture => kind == NodeKind.image || kind == NodeKind.symbol || (kind == NodeKind.unsupported && pictureName.isNotEmpty);
+
+  /// Not an area that the app listens to for taps.
+  bool get isRealButton => kind == NodeKind.button && (dimsWhenHeld || hearsPress);
+
+  /// It takes a tap now. A button with a style of the app says in another way that it is disabled.
+  bool get _takesTap => kind == NodeKind.button && isEnabled && !(accessibility?.isDisabled ?? false);
+  Deed get _tap => (HostEvent.primary, id, 0);
+
+  /// The app's own actions.
+  List<(SpokenAction, String, Deed)> get deeds => [
+    for (final (index, (kind, name)) in (accessibility?.actions ?? const <(SpokenAction, String)>[]).indexed)
+      (kind, name, (HostEvent.accessibilityAction, id, index.toDouble())),
+  ];
+  bool get _isSilent => totalOpacity <= 0 || (accessibility?.isHidden ?? false);
+
+  /// What it is called without its children. Null: it says nothing by itself.
+  String? get ownName {
+    final given = accessibility?.label;
+    if (given != null && given.isNotEmpty) return given;
+    return switch (kind) {
+      NodeKind.text => text!.string,
+      NodeKind.textField => field!.placeholder,
+      _ => isPicture ? pictureName : null,
+    };
+  }
+
+  /// It is one stop with all that is in it.
+  bool get isOneStop {
+    final said = accessibility;
+    if (isRealButton || kind == NodeKind.text || isPicture) return true;
+    if (said == null || said.containsChildren || kind == NodeKind.scroll) return false;
+    // A named area with a tap: the tap belongs to the name.
+    if (kind == NodeKind.button && (said.label != null || said.value != null || said.hint != null)) return true;
+    return said.ignoresChildren ||
+        said.combinesChildren ||
+        said.isOn != null ||
+        said.adds(Trait.button) ||
+        said.actions.any((action) => action.$1 == SpokenAction.activate);
+  }
+
+  /// It says something about its children as a group.
+  bool get isGroup {
+    final said = accessibility;
+    if (kind == NodeKind.scroll) return true;
+    return said != null &&
+        (said.containsChildren ||
+            said.label != null ||
+            said.value != null ||
+            said.hint != null ||
+            said.identifier != null ||
+            said.sortPriority != 0 ||
+            said.adds(~0) ||
+            said.actions.isNotEmpty);
+  }
+}
+
+/// What a screen reader finds in a scene, in its order: that of the views in Swift, unless the app gives priorities.
+List<SpokenElement> spokenElements(Scene scene) => _Reader().read(scene.root);
+
+class _Surroundings {
+  const _Surroundings({required this.matrix, this.clip, this.cut, this.isInScroll = false, this.tap, this.takesTouches = true});
+  final Matrix4 matrix;
+
+  /// What all clips leave, and what those leave that no scrolling moves away: the ones inside the innermost scroll view.
+  final Rect? clip, cut;
+  final bool isInScroll, takesTouches;
+  final Deed? tap;
+}
+
+class _Reader {
+  List<SpokenElement> read(SceneNode root) {
+    final modal = _modal(root), start = modal ?? root, parent = start.parent;
+    final result = <SpokenElement>[];
+    _visit(start, _Surroundings(matrix: parent?.childrenToScene ?? Matrix4.identity(), clip: modal?.visibleArea?.getBounds()), result);
+    return _sorted(result);
+  }
+
+  /// The front-most view that lets nothing else be read.
+  SceneNode? _modal(SceneNode node) {
+    if (node._isSilent) return null;
+    for (final child in node.children.reversed) {
+      final found = _modal(child);
+      if (found != null) return found;
+    }
+    return node.accessibility?.adds(Trait.modal) ?? false ? node : null;
+  }
+
+  void _visit(SceneNode node, _Surroundings around, List<SpokenElement> result) {
+    if (node._isSilent) return;
+    // A picture without a name is decoration.
+    if (node.isPicture && node.ownName!.isEmpty) return;
+    final matrix = around.matrix.multiplied(node.toParent), bounds = MatrixUtils.transformRect(matrix, Offset.zero & node.frame.size);
+    final takesTouches = around.takesTouches && node.kind != NodeKind.untouchable;
+    final tap = !takesTouches ? null : node.kind == NodeKind.button ? (node._takesTap ? node._tap : null) : around.tap;
+
+    SpokenElement? element() {
+      final cut = around.cut?.intersect(bounds);
+      if (cut != null && (cut.width <= 0 || cut.height <= 0)) return null;
+      final clip = around.clip, seen = clip == null ? bounds : bounds.intersect(clip), isSeen = seen.width > 0 && seen.height > 0;
+      if (!isSeen && !around.isInScroll) return null;
+      return SpokenElement(node, isSeen ? seen : bounds)
+        ..isScrolledAway = !isSeen
+        ..tap = tap;
+    }
+
+    if (node.kind == NodeKind.textField) {
+      // Its own widget says the rest.
+      if (element() case final field?) result.add(field..label = node.ownName!);
+      return;
+    }
+    if (node.isOneStop) {
+      final stop = element();
+      if (stop == null) return;
+      final said = node.accessibility, others = <SceneNode>[], combines = said?.combinesChildren ?? false;
+      if (said?.ignoresChildren ?? false) {
+        stop.label = node.ownName ?? '';
+      } else {
+        final words = <String>[];
+        for (final child in node.children) {
+          _collect(child, words, others, withControls: combines);
+        }
+        stop.label = node.ownName ?? words.join(', ');
+        if (combines) {
+          _combine(stop, others, takesTouches);
+        } else {
+          // Other controls in a button stay stops of their own.
+          stop.children = _sorted([for (final other in others) ..._elements(other, around, takesTouches)]);
+        }
+      }
+      if (_saysSomething(stop)) result.add(stop);
+      return;
+    }
+
+    final cut = node.childClipBounds;
+    final inner = cut == null ? null : MatrixUtils.transformRect(matrix, cut);
+    final surroundings = _Surroundings(
+      matrix: matrix.multiplied(Matrix4.translationValues(-node.scrollOffset.dx, -node.scrollOffset.dy, 0)),
+      clip: inner == null ? around.clip : around.clip?.intersect(inner) ?? inner,
+      cut: node.kind == NodeKind.scroll ? null : inner == null ? around.cut : around.cut?.intersect(inner) ?? inner,
+      isInScroll: around.isInScroll || node.kind == NodeKind.scroll,
+      tap: tap,
+      takesTouches: takesTouches,
+    );
+    final isGroup = node.isGroup, children = isGroup ? <SpokenElement>[] : result;
+    for (final child in node.children) {
+      _visit(child, surroundings, children);
+    }
+    if (!isGroup) return;
+    final group = element();
+    if (group == null) return;
+    result.add(
+      group
+        ..label = node.accessibility?.label ?? ''
+        // Its children have it.
+        ..tap = null
+        ..children = _sorted(children),
+    );
+  }
+
+  /// The first thing in it that can be activated is what the whole does, the others are its actions, as on iOS.
+  void _combine(SpokenElement stop, List<SceneNode> controls, bool takesTouches) {
+    var hasTap = stop.node.kind == NodeKind.button || stop.node.deeds.any((deed) => deed.$1 == SpokenAction.activate);
+    for (final control in controls) {
+      final deeds = control.deeds, activation = deeds.where((deed) => deed.$1 == SpokenAction.activate).firstOrNull?.$3;
+      final tap = activation ?? (takesTouches && control._takesTap ? control._tap : null);
+      if (tap != null && !hasTap) {
+        hasTap = true;
+        stop
+          ..tap = tap
+          ..innerIsOn = control.accessibility?.isOn;
+      } else if (tap != null) {
+        final words = <String>[];
+        _collect(control, words, null, withControls: true);
+        stop.others.add((SpokenAction.named, words.join(', '), tap));
+      }
+      stop.others.addAll(deeds.where((deed) => deed.$1 != SpokenAction.activate));
+    }
+  }
+
+  /// Elements of a control somewhere in another one.
+  List<SpokenElement> _elements(SceneNode node, _Surroundings around, bool takesTouches) {
+    final result = <SpokenElement>[];
+    _visit(
+      node,
+      _Surroundings(matrix: node.parent!.childrenToScene, clip: around.clip, cut: around.cut, isInScroll: around.isInScroll, takesTouches: takesTouches),
+      result,
+    );
+    return result;
+  }
+
+  static bool _saysSomething(SpokenElement element) {
+    final said = element.node.accessibility;
+    return element.label.trim().isNotEmpty || element.children.isNotEmpty || element.tap != null || (said?.value ?? '').isNotEmpty || (said?.actions.isNotEmpty ?? false);
+  }
+
+  /// The words in a node. Controls go to `controls`; their words count only if asked for.
+  void _collect(SceneNode node, List<String> words, List<SceneNode>? controls, {required bool withControls}) {
+    if (node._isSilent) return;
+    if (withControls) {
+      if (node.kind == NodeKind.button || node.deeds.isNotEmpty) controls?.add(node);
+      // What is in a button belongs to it.
+      if (node.isOneStop) controls = null;
+    } else if (node.isRealButton || node.kind == NodeKind.textField || node.kind == NodeKind.scroll) {
+      controls?.add(node);
+      return;
+    }
+    final own = node.ownName, value = node.accessibility?.value;
+    if (own != null) {
+      if (own.trim().isNotEmpty) words.add(own);
+    } else if (!(node.accessibility?.ignoresChildren ?? false)) {
+      for (final child in node.children) {
+        _collect(child, words, controls, withControls: withControls);
+      }
+    }
+    if (value != null && value.isNotEmpty) words.add(value);
+  }
+
+  static List<SpokenElement> _sorted(List<SpokenElement> elements) {
+    if (elements.every((element) => element.node.accessibility == null || element.node.accessibility!.sortPriority == 0)) return elements;
+    double priority(SpokenElement element) => element.node.accessibility?.sortPriority ?? 0;
+    // Dart's sort does not keep the order of equals.
+    final places = {for (final (place, element) in elements.indexed) element: place};
+    return elements..sort((a, b) => priority(a) == priority(b) ? places[a]!.compareTo(places[b]!) : priority(b).compareTo(priority(a)));
+  }
+}
+
+/// Marks the semantics that a text field's own widgets make, so they get their place among the painted elements.
+class _FieldTag extends SemanticsTag {
+  const _FieldTag(this.node) : super('SwiftTextField');
+  final int node;
+
+  @override
+  bool operator ==(Object other) => other is _FieldTag && other.node == node;
+  @override
+  int get hashCode => node.hashCode;
+}
+
+/// Around the widget of a text field. What a screen reader does not find is left out.
+class FieldSemantics extends SingleChildRenderObjectWidget {
+  const FieldSemantics(this.host, this.node, {super.key, required super.child});
+  final SwiftHost host;
+  final SceneNode node;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) => _RenderFieldSemantics(host, node);
+
+  @override
+  void updateRenderObject(BuildContext context, _RenderFieldSemantics renderObject) => renderObject.markNeedsSemanticsUpdate();
+}
+
+class _RenderFieldSemantics extends RenderProxyBox {
+  _RenderFieldSemantics(this.host, this.node);
+  final SwiftHost host;
+  final SceneNode node;
+
+  @override
+  void describeSemanticsConfiguration(SemanticsConfiguration config) {
+    super.describeSemanticsConfiguration(config);
+    config.addTagForChildren(_FieldTag(node.id));
+  }
+
+  @override
+  void visitChildrenForSemantics(RenderObjectVisitor visitor) {
+    if (host.scene.spokenFields.containsKey(node.id)) super.visitChildrenForSemantics(visitor);
+  }
+
+  /// A reader asks for it, and Flutter when the caret has gone out of sight.
+  @override
+  void showOnScreen({RenderObject? descendant, Rect? rect, Duration duration = Duration.zero, Curve curve = Curves.ease}) {
+    node.reveal();
+    super.showOnScreen(descendant: descendant, rect: rect, duration: duration, curve: curve);
+  }
+}
+
+/// Makes one stop of the widgets of a text field, with the name that Swift gives it.
+class FieldStop extends SingleChildRenderObjectWidget {
+  const FieldStop(this.host, this.node, {super.key, required super.child});
+  final SwiftHost host;
+  final SceneNode node;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) => _RenderFieldStop(host, node);
+
+  @override
+  void updateRenderObject(BuildContext context, _RenderFieldStop renderObject) => renderObject.markNeedsSemanticsUpdate();
+}
+
+class _RenderFieldStop extends RenderProxyBox {
+  _RenderFieldStop(this.host, this.node);
+  final SwiftHost host;
+  final SceneNode node;
+
+  @override
+  void describeSemanticsConfiguration(SemanticsConfiguration config) {
+    super.describeSemanticsConfiguration(config);
+    final said = node.accessibility, stop = host.scene.spokenFields[node.id];
+    config
+      ..isSemanticBoundary = true
+      ..isMergingSemanticsOfDescendants = true
+      ..textDirection = TextDirection.ltr
+      ..isEnabled = node.field?.isEnabled ?? true;
+    if (stop != null && stop.label.isNotEmpty) config.label = stop.label;
+    if (stop?.isScrolledAway ?? false) config.isHidden = true;
+    if (said?.hint case final hint?) config.hint = hint;
+    if (said?.identifier case final identifier?) config.identifier = identifier;
+  }
+}
+
+/// Gives screen readers the scene. The child has the painted scene, which says nothing by itself, and the text fields, which do.
+class SceneSemantics extends SingleChildRenderObjectWidget {
+  const SceneSemantics(this.host, {super.key, required super.child});
+  final SwiftHost host;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) => _RenderSceneSemantics(host);
+
+  /// The host has told its listeners of a change.
+  @override
+  void updateRenderObject(BuildContext context, _RenderSceneSemantics renderObject) => renderObject.markNeedsSemanticsUpdate();
+}
+
+class _RenderSceneSemantics extends RenderProxyBox {
+  _RenderSceneSemantics(this.host);
+  final SwiftHost host;
+
+  /// By Swift's number of the node, so a reader stays where it is when something changes.
+  Map<int, SemanticsNode> _nodes = {};
+
+  @override
+  void describeSemanticsConfiguration(SemanticsConfiguration config) {
+    super.describeSemanticsConfiguration(config);
+    config
+      ..isSemanticBoundary = true
+      ..explicitChildNodes = true;
+  }
+
+  @override
+  void assembleSemanticsNode(SemanticsNode node, SemanticsConfiguration config, Iterable<SemanticsNode> children) {
+    final fields = <int, SemanticsNode>{}, others = <SemanticsNode>[], used = <int, SemanticsNode>{};
+    for (final child in children) {
+      final tag = child.tags?.whereType<_FieldTag>().firstOrNull;
+      tag == null ? others.add(child) : fields[tag.node] = child;
+    }
+    var order = 0.0;
+    SemanticsNode make(SpokenElement element) {
+      final id = element.node.id, place = order++;
+      final result = used[id] = _nodes[id] ?? SemanticsNode(showOnScreen: () => host.scene.nodes[id]?.reveal());
+      result.rect = element.rect;
+      if (element.node.kind == NodeKind.textField) {
+        final field = fields[id];
+        result.updateWith(
+          config: SemanticsConfiguration()
+            ..sortKey = OrdinalSortKey(place),
+          childrenInInversePaintOrder: [?field],
+        );
+      } else {
+        final inner = element.children.map(make).toList();
+        result.updateWith(config: element.configuration(host, place), childrenInInversePaintOrder: inner);
+      }
+      return result;
+    }
+
+    final elements = host.scene.spoken.map(make).toList();
+    _nodes = used;
+    node.updateWith(config: config, childrenInInversePaintOrder: [...elements, ...others]);
+  }
+
+  @override
+  void clearSemantics() {
+    super.clearSemantics();
+    _nodes = {};
+  }
+}

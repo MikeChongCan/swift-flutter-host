@@ -19,9 +19,18 @@ private struct Sample { let name: String, view: @MainActor () -> AnyView }
 
     add("Text") { Text("a") }
     add("Image(systemName:)") { Image(systemName: "star") }
+    add("Image(systemName:), not in our table") { Image(systemName: "nothing") }
+    add("Image, in the asset catalog") { Image("picture") }
+    add("Image, resizable, aspectRatio") { Image("picture").resizable().aspectRatio(contentMode: .fit) }
+    add("Image, not in the asset catalog") { Image("nothing") }
     add("Label") { Label("a", systemImage: "star") }
     add("Color") { Color.red }
     add("Button, automatic style") { Button("a") {} }
+    add("Button, destructive role") { Button("a", role: .destructive) {} }
+    add("Button, tint") { Button("a") {}.tint(.red) }
+    add("Button, a style of the app") { Button("a") {}.buttonStyle(OwnStyle()) }
+    add("Button, bordered style") { Button("a") {}.buttonStyle(.bordered) }
+    add("Button, bordered prominent style") { Button("a") {}.buttonStyle(.borderedProminent) }
     add("Button, plain style") { Button("a") {}.buttonStyle(.plain) }
     add("TextField") { TextField("a", text: text) }
     add("SecureField") { SecureField("a", text: text) }
@@ -75,17 +84,48 @@ private struct Sample { let name: String, view: @MainActor () -> AnyView }
     add("onTapGesture") { Text("a").onTapGesture {} }
     add("onLongPressGesture") { Text("a").onLongPressGesture {} }
     add("gesture(DragGesture)") { Text("a").gesture(DragGesture()) }
+    add("allowsHitTesting") { Text("a").allowsHitTesting(false) }
     add("contentShape") { Text("a").contentShape(Rectangle()).onTapGesture {} }
     add("contextMenu") { Text("a").contextMenu { Button("b") {} } }
+    add("onHover") { Text("a").onHover { _ in } }
+    add("onDrag") { Text("a").onDrag { NSItemProvider() } }
+    add("dropDestination") { Text("a").dropDestination(for: String.self) { _, _ in true } }
+    add("onKeyPress") { Text("a").onKeyPress(.return) { .handled } }
+    add("keyboardShortcut") { Button("a") {}.keyboardShortcut("a") }
+    add("help") { Text("a").help("b") }
+    add("onOpenURL") { Text("a").onOpenURL { _ in } }
+    add("refreshable") { Text("a").refreshable {} }
+    add("List, onMove") { List { ForEach(0..<2) { Text("\($0)") }.onMove { _, _ in } } }
+    add("List, swipeActions") { List { Text("a").swipeActions { Button("b") {} } } }
+    add("preferredColorScheme") { Text("a").preferredColorScheme(.dark) }
     add("sheet") { Text("a").sheet(isPresented: on) { Text("b") } }
     add("alert") { Text("a").alert("b", isPresented: on) { Button("c") {} } }
     add("popover") { Text("a").popover(isPresented: on) { Text("b") } }
     add("toolbar") { NavigationStack { Text("a").toolbar { Button("b") {} } } }
     add("searchable") { NavigationStack { Text("a").searchable(text: text) } }
+    add("navigationBarTitleDisplayMode") { NavigationStack { Text("a").navigationBarTitleDisplayMode(.inline) } }
+    add("navigationBarBackButtonHidden") { NavigationStack { Text("a").navigationBarBackButtonHidden() } }
+    add("presentationDetents") { Text("a").presentationDetents([.medium]) }
+    add("presentationDragIndicator") { Text("a").presentationDragIndicator(.visible) }
+    add("submitLabel") { TextField("a", text: text).submitLabel(.done) }
+    add("ignoresSafeArea") { Color.red.ignoresSafeArea() }
+    add("scrollTargetLayout") { VStack { Text("a") }.scrollTargetLayout() }
     add("safeAreaInset") { Text("a").safeAreaInset(edge: .bottom) { Text("b") } }
     add("accessibilityLabel") { Text("a").accessibilityLabel("b") }
+    add("accessibilityValue, accessibilityHint") { Text("a").accessibilityValue("b").accessibilityHint("c") }
+    add("accessibilityAddTraits") { Text("a").accessibilityAddTraits(.isHeader) }
+    add("accessibilityHidden") { Text("a").accessibilityHidden(true) }
+    add("accessibilityElement") { HStack { Text("a"); Text("b") }.accessibilityElement(children: .combine) }
+    add("accessibilityAction") { Text("a").accessibilityAction(named: "b") {} }
+    add("accessibilityAdjustableAction") { Text("a").accessibilityAdjustableAction { _ in } }
+    add("accessibilityCustomContent") { Text("a").accessibilityCustomContent("b", Text("c")) }
+    add("accessibilityInputLabels") { Text("a").accessibilityInputLabels(["b"]) }
     return all
 }()
+
+private struct OwnStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View { configuration.label.opacity(configuration.isPressed ? 0.5 : 1) }
+}
 
 @Suite(.serialized) @MainActor struct StatusTests {
     /// The file must say what the code does. To write it again: STATUS_FILE=write swift test --filter StatusTests
@@ -98,7 +138,7 @@ private struct Sample { let name: String, view: @MainActor () -> AnyView }
         var result = "view or modifier\treported as missing\n"
         for sample in samples {
             lines = []
-            let session = Session(id: 9, measurer: measurer, size: CGSize(width: 300, height: 600), pixelRatio: 2, time: 100, phase: .active) {
+            let session = Session(id: 9, measurer: measurer, images: ["picture": CatalogImage(size: CGSize(width: 30, height: 20))], size: CGSize(width: 300, height: 600), pixelRatio: 2, time: 100, phase: .active) {
                 ViewGraph(rootView: sample.view(), backend: $0)
             }
             for time in [100.0, 100.5, 101] { session.frame(time: time, size: CGSize(width: 300, height: 600), pixelRatio: 2) }

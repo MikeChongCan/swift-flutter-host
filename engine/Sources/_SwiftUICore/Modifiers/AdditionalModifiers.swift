@@ -52,45 +52,45 @@ public enum ScrollEdgeEffectStyle: Sendable { case automatic, hard, soft }
 public enum InspectorPlacement: Sendable { case automatic }
 
 extension View {
-    public func typesettingLanguage(_ language: Locale.Language, isEnabled: Bool = true) -> some View { self }
-    public func toolbarTitleMenu<C: View>(@ViewBuilder content: () -> C) -> some View { self }
+    public func typesettingLanguage(_ language: Locale.Language, isEnabled: Bool = true) -> some View { _unsupported(isEnabled) }
+    public func toolbarTitleMenu<C: View>(@ViewBuilder content: () -> C) -> some View { _unsupported() }
     public func labelsVisibility(_ visibility: Visibility) -> some View { environment(\.labelsHidden, visibility == .hidden) }
     public func allowsTightening(_ flag: Bool) -> some View { environment(\.allowsTightening, flag) }
-    public func invalidatableContent(_ invalidatable: Bool = true) -> some View { self }
+    public func invalidatableContent(_ invalidatable: Bool = true) -> some View { _unsupported(invalidatable) }
     /// Which external events (URLs, activities) this window prefers to handle (one window per app
     /// here: events go to the registered handlers).
-    public func handlesExternalEvents(preferring: Set<String>, allowing: Set<String>) -> some View { self }
+    public func handlesExternalEvents(preferring: Set<String>, allowing: Set<String>) -> some View { _unsupported() }
 
     /// Advertises an `NSUserActivity` (Handoff, Spotlight) while the view is shown and active;
     /// `update` fills it in and runs again when the view updates.
     public func userActivity(_ activityType: String, isActive: Bool = true, _ update: @escaping (NSUserActivity) -> Void) -> some View {
-        modifier(_UserActivityModifier(activityType: activityType, isActive: isActive, update: update))
+        modifier(_UserActivityModifier(activityType: activityType, isActive: isActive, update: update))._needsHostEvent()
     }
 
     /// Handles a user activity of `activityType` continued from another device or Spotlight.
     public func onContinueUserActivity(_ activityType: String, perform action: @escaping (NSUserActivity) -> Void) -> some View {
-        modifier(_ContinueActivityModifier(activityType: activityType, action: action))
+        modifier(_ContinueActivityModifier(activityType: activityType, action: action))._needsHostEvent()
     }
-    public func hoverEffect(_ effect: HoverEffect = .automatic, isEnabled: Bool = true) -> some View { self }
+    public func hoverEffect(_ effect: HoverEffect = .automatic, isEnabled: Bool = true) -> some View { _unsupported(isEnabled) }
     public func hoverEffectDisabled(_ disabled: Bool = true) -> some View { self }
-    public func indexViewStyle<S>(_ style: S) -> some View { self }
+    public func indexViewStyle<S>(_ style: S) -> some View { _unsupported() }
     public func buttonBorderShape(_ shape: ButtonBorderShape) -> some View { environment(\.buttonBorderShape, shape) }
     public func buttonSizing(_ sizing: ButtonSizing) -> some View { environment(\._buttonSizing, sizing) }
     /// Held buttons repeat their action (`.enabled`).
     public func buttonRepeatBehavior(_ behavior: ButtonRepeatBehavior) -> some View {
         environment(\._buttonRepeats, behavior == .enabled)
     }
-    public func springLoadingBehavior(_ behavior: SpringLoadingBehavior) -> some View { self }
-    public func textScale(_ scale: TextScale, isEnabled: Bool = true) -> some View { self }
+    public func springLoadingBehavior(_ behavior: SpringLoadingBehavior) -> some View { _unsupported(behavior == .enabled) }
+    public func textScale(_ scale: TextScale, isEnabled: Bool = true) -> some View { _unsupported(isEnabled && scale != .default) }
     /// Radio-group pickers lay their options out in a row.
     public func horizontalRadioGroupLayout() -> some View { environment(\._horizontalRadioGroup, true) }
-    public func scrollEdgeEffectStyle(_ style: ScrollEdgeEffectStyle?, for edges: Edge.Set) -> some View { self }
+    public func scrollEdgeEffectStyle(_ style: ScrollEdgeEffectStyle?, for edges: Edge.Set) -> some View { _unsupported(style != nil && style != .automatic) }
     /// Scroll edge effects are the platform's (none on the AppKit backend).
     public func scrollEdgeEffectHidden(_ hidden: Bool = true, for edges: Edge.Set = .all) -> some View { self }
-    public func backgroundExtensionEffect() -> some View { self }
-    public func flipsForRightToLeftLayoutDirection(_ enabled: Bool) -> some View { self }
-    public func symbolVariableValueMode(_ mode: SymbolVariableValueMode?) -> some View { self }
-    public func symbolColorRenderingMode(_ mode: SymbolColorRenderingMode?) -> some View { self }
+    public func backgroundExtensionEffect() -> some View { _unsupported() }
+    public func flipsForRightToLeftLayoutDirection(_ enabled: Bool) -> some View { _unsupported(enabled) }
+    public func symbolVariableValueMode(_ mode: SymbolVariableValueMode?) -> some View { _unsupported(mode != nil) }
+    public func symbolColorRenderingMode(_ mode: SymbolColorRenderingMode?) -> some View { _unsupported(mode != nil) }
 
     /// The style `.background` / `BackgroundStyle` resolves to inside this view.
     public func backgroundStyle<S: ShapeStyle>(_ style: S) -> some View {
@@ -113,7 +113,7 @@ extension View {
 
     /// An async refresh action for the content (`\.refresh`; lists offer it to the user).
     public func refreshable(action: @escaping @Sendable () async -> Void) -> some View {
-        environment(\.refresh, RefreshAction(action: action))
+        environment(\.refresh, RefreshAction(action: action))._needsHostEvent()
     }
 
     /// Sizes the view relative to its container (approximated by filling the offered space).
@@ -131,7 +131,7 @@ extension View {
 
     /// URLs opened in the app (Finder, `open`, custom schemes) while this view is in a window.
     public func onOpenURL(perform action: @escaping @MainActor (URL) -> Void) -> some View {
-        modifier(_OpenURLHandlerModifier(action: action))
+        modifier(_OpenURLHandlerModifier(action: action))._needsHostEvent()
     }
 }
 
