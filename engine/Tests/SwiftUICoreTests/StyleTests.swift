@@ -120,4 +120,19 @@ struct StyleTests {
             #expect(resolved.color == red)
         }
     }
+
+    /// Where the backend does not say otherwise, as on macOS.
+    @Test func aDisabledSymbolFadesLikeItsText() {
+        let label = HStack { Image(systemName: "star"); Text("a") }.foregroundStyle(Color(.sRGB, red: 1, green: 0, blue: 0))
+        for (isDisabled, opacity) in [(false, Float(1)), (true, 0.5)] {
+            let found: [Float] = TestHost(label.disabled(isDisabled)).allViews.compactMap {
+                switch $0.content {
+                case .text(let text): text.color.opacity
+                case .image(let image): image.tint?.opacity
+                default: nil
+                }
+            }
+            #expect(found == [opacity, opacity])
+        }
+    }
 }

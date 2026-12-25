@@ -300,6 +300,9 @@ public struct _PlatformButton<Label: View>: View {
         labelInputs.environment = Attribute<EnvironmentValues>(inputs.subgraph) {
             var env = environment.value
             let role = viewAttribute.value.role
+            // Neither the tint nor a destructive role shows in a disabled borderless button of iOS.
+            let isGrey = !env.isEnabled && !env.dimsDisabledContent && env.drawnButtonStyle == .borderless && env.foregroundStyle == nil
+            if env.drawnButtonStyle != .borderless { env.dimsDisabledContent = true }
             switch env.drawnButtonStyle {
             case .borderedProminent:
                 if env.appearsActive || env.tint != nil || role == .destructive { env.foregroundStyle = AnyShapeStyle(Color.white) }
@@ -311,6 +314,7 @@ public struct _PlatformButton<Label: View>: View {
             if role == .destructive, env.drawnButtonStyle != .borderedProminent {
                 env.foregroundStyle = AnyShapeStyle(Color.red)
             }
+            if isGrey { env.foregroundStyle = AnyShapeStyle(Color.disabledLabel) }
             if env.font == nil, let font = Font.controlFont(env.controlSize) { env.font = font }
             return env
         }

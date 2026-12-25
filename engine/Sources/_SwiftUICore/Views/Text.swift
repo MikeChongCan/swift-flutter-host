@@ -621,7 +621,7 @@ public struct Text: Equatable {
         let strikethrough = strikethroughStyle != nil
         let underline = underlineStyle != nil
         var resolvedColor = color ?? ForegroundStyle()._resolveColor(in: environment)
-        if !environment.isEnabled { resolvedColor.opacity *= 0.5 }
+        resolvedColor.opacity *= environment.disabledContentOpacity
         var string = plainString
         switch environment.textCase {
         case .uppercase?: string = string.uppercased(with: environment.locale)

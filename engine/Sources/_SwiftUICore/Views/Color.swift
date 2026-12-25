@@ -159,6 +159,8 @@ public struct Color: Hashable, Sendable, CustomStringConvertible {
     public static let brown = dynamic(rgb(0.675, 0.498, 0.369), rgb(0.718, 0.541, 0.4))
     public static let primary = dynamic(rgb(0, 0, 0, 0.85), rgb(1, 1, 1, 0.85))
     public static let secondary = dynamic(rgb(0, 0, 0, 0.5), rgb(1, 1, 1, 0.55))
+    /// The label of a disabled borderless button on iOS, measured in light mode on iOS 27.3; dark is UIKit's tertiary label.
+    static let disabledLabel = dynamic(rgb(60 / 255, 60 / 255, 67 / 255, 0.3), rgb(235 / 255, 235 / 255, 245 / 255, 0.3))
     public static let accentColor = Color(storage: .accent)
     /// The second of the alternating content background colors (striped rows).
     static let alternatingRow = dynamic(rgb(0, 0, 0, 0.03), rgb(1, 1, 1, 0.05))

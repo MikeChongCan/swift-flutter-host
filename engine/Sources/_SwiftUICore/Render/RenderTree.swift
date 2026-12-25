@@ -350,12 +350,16 @@ public protocol PlatformServices: AnyObject {
     func unroundedTextWidth(_ text: ResolvedText) -> CGFloat
     /// What a button of the automatic style is on this platform. iOS: `.borderless`, tinted text without a bezel. Read once per view graph.
     var automaticButtonStyle: ButtonStyleKind { get }
+    /// Whether every text and symbol that is disabled fades to half, as on macOS. iOS leaves that to the button style: a borderless label
+    /// without a colour of its own turns grey, a plain one fades, anything else keeps its colour. Read once per view graph.
+    var dimsDisabledContent: Bool { get }
 }
 
 extension PlatformServices {
     public func textSpacing(_ font: Font.Resolved) -> TextSpacing? { nil }
     public func unroundedTextWidth(_ text: ResolvedText) -> CGFloat { measureText(text, proposal: .unspecified).width }
     public var automaticButtonStyle: ButtonStyleKind { .automatic }
+    public var dimsDisabledContent: Bool { true }
 }
 
 public enum ControlKind: Hashable, Sendable {

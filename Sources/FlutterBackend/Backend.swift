@@ -404,6 +404,8 @@ public final class FlutterBackend: RenderBackend {
 
     /// As on iOS: tinted text without a bezel.
     public var automaticButtonStyle: ButtonStyleKind { .borderless }
+    /// As on iOS: the button style decides how a disabled label looks.
+    public var dimsDisabledContent: Bool { false }
 
     public func controlMetrics(_ control: ControlKind) -> ControlMetrics {
         switch control {
