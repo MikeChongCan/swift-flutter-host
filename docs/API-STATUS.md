@@ -19,7 +19,7 @@ A form counts when its name and argument labels are the same. Two forms that dif
 
 ## 2. Drawn by Flutter: does it show?
 
-**43 of 76** often used views and modifiers are taken without a report. This is a sample that we chose, not a share of the whole API. `StatusTests` measures it: it shows each one and collects what the Flutter backend reports as missing. No report does not prove that the picture is right.
+**47 of 81** often used views and modifiers are taken without a report. This is a sample that we chose, not a share of the whole API. `StatusTests` measures it: it shows each one and collects what the Flutter backend reports as missing. No report does not prove that the picture is right.
 
 | View or modifier | Flutter backend |
 |---|---|
@@ -31,7 +31,12 @@ A form counts when its name and argument labels are the same. Two forms that dif
 | Image, not in the asset catalog | missing: image nothing |
 | Label | no report |
 | Color | no report |
-| Button, automatic style | missing: Button: buttonStyle automatic |
+| Button, automatic style | no report |
+| Button, destructive role | no report |
+| Button, tint | no report |
+| Button, a style of the app | missing: accessibility |
+| Button, bordered style | missing: Button: buttonStyle bordered |
+| Button, bordered prominent style | missing: Button: buttonStyle borderedProminent |
 | Button, plain style | no report |
 | TextField | no report |
 | SecureField | no report |
@@ -42,7 +47,7 @@ A form counts when its name and argument labels are the same. Two forms that dif
 | Picker | missing: Button: buttonStyle bordered |
 | DatePicker | missing: datePicker |
 | ProgressView | no report |
-| Menu | missing: Button: buttonStyle automatic |
+| Menu | no report |
 | Link | no report |
 | Divider | no report |
 | Rectangle | no report |
@@ -86,7 +91,7 @@ A form counts when its name and argument labels are the same. Two forms that dif
 | contentShape | missing: effect contentShape |
 | contextMenu | no report |
 | sheet | missing: accessibility, effect shadow |
-| alert | missing: Button: buttonStyle automatic, accessibility, effect shadow |
+| alert | missing: accessibility, effect shadow |
 | popover | missing: accessibility, effect contentShape, effect shadow |
 | toolbar | no report |
 | searchable | no report |

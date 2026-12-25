@@ -26,6 +26,11 @@ private struct Sample { let name: String, view: @MainActor () -> AnyView }
     add("Label") { Label("a", systemImage: "star") }
     add("Color") { Color.red }
     add("Button, automatic style") { Button("a") {} }
+    add("Button, destructive role") { Button("a", role: .destructive) {} }
+    add("Button, tint") { Button("a") {}.tint(.red) }
+    add("Button, a style of the app") { Button("a") {}.buttonStyle(OwnStyle()) }
+    add("Button, bordered style") { Button("a") {}.buttonStyle(.bordered) }
+    add("Button, bordered prominent style") { Button("a") {}.buttonStyle(.borderedProminent) }
     add("Button, plain style") { Button("a") {}.buttonStyle(.plain) }
     add("TextField") { TextField("a", text: text) }
     add("SecureField") { SecureField("a", text: text) }
@@ -97,6 +102,10 @@ private struct Sample { let name: String, view: @MainActor () -> AnyView }
     add("accessibilityLabel") { Text("a").accessibilityLabel("b") }
     return all
 }()
+
+private struct OwnStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View { configuration.label.opacity(configuration.isPressed ? 0.5 : 1) }
+}
 
 @Suite(.serialized) @MainActor struct StatusTests {
     /// The file must say what the code does. To write it again: STATUS_FILE=write swift test --filter StatusTests

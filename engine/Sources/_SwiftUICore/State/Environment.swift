@@ -169,6 +169,7 @@ struct MinimumLineLimitKey: EnvironmentKey { static let defaultValue: Int? = nil
 struct MultilineTextAlignmentKey: EnvironmentKey { static let defaultValue: TextAlignment = .leading }
 struct LayoutDirectionKey: EnvironmentKey { static let defaultValue: LayoutDirection = .leftToRight }
 struct ButtonStyleKey: EnvironmentKey { static let defaultValue: ButtonStyleKind = .automatic }
+struct AutomaticButtonStyleKey: EnvironmentKey { static let defaultValue: ButtonStyleKind = .automatic }
 struct ToggleStyleKey: EnvironmentKey { static let defaultValue: ToggleStyleKind = .automatic }
 struct DisplayScaleKey: EnvironmentKey { static let defaultValue: CGFloat = 2 }
 
@@ -229,6 +230,15 @@ extension EnvironmentValues {
         get { self[ButtonStyleKey.self] }
         set { self[ButtonStyleKey.self] = newValue }
     }
+
+    /// The backend's `automaticButtonStyle`.
+    var automaticButtonStyle: ButtonStyleKind {
+        get { self[AutomaticButtonStyleKey.self] }
+        set { self[AutomaticButtonStyleKey.self] = newValue }
+    }
+
+    /// The style a button is drawn with.
+    var drawnButtonStyle: ButtonStyleKind { buttonStyle == .automatic ? automaticButtonStyle : buttonStyle }
 
     package var toggleStyle: ToggleStyleKind {
         get { self[ToggleStyleKey.self] }

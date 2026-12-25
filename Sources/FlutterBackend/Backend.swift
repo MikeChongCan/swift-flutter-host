@@ -173,9 +173,9 @@ public final class FlutterBackend: RenderBackend {
             operations.bool(field.wantsFocus)
         case .button(let button):
             for part in button.unsupportedParts { report("Button: \(part)", node) }
-            operations.bool(button.isEnabled)
+            operations.u8((button.isEnabled ? Wire.ButtonFlags.enabled : 0) | Wire.ButtonFlags.dims)
         case .effect(.tapTarget):
-            if node.actions.primary == nil { report("gesture", node) } else { operations.bool(true) }
+            if node.actions.primary == nil { report("gesture", node) } else { operations.u8(Wire.ButtonFlags.enabled | (node.actions.pressed == nil ? 0 : Wire.ButtonFlags.hearsPress)) }
         case .shape(let shape):
             if shape.shadow != nil { report("Shape: shadow", node) }
             operations.shape(shape)
@@ -384,6 +384,9 @@ public final class FlutterBackend: RenderBackend {
         case .platform(let platform): return platform.size
         }
     }
+
+    /// As on iOS: tinted text without a bezel.
+    public var automaticButtonStyle: ButtonStyleKind { .borderless }
 
     public func controlMetrics(_ control: ControlKind) -> ControlMetrics {
         switch control {

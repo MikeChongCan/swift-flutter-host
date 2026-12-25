@@ -7,7 +7,12 @@ Image, resizable, aspectRatio
 Image, not in the asset catalog	image nothing
 Label	
 Color	
-Button, automatic style	Button: buttonStyle automatic
+Button, automatic style	
+Button, destructive role	
+Button, tint	
+Button, a style of the app	accessibility
+Button, bordered style	Button: buttonStyle bordered
+Button, bordered prominent style	Button: buttonStyle borderedProminent
 Button, plain style	
 TextField	
 SecureField	
@@ -18,7 +23,7 @@ Stepper
 Picker	Button: buttonStyle bordered
 DatePicker	datePicker
 ProgressView	
-Menu	Button: buttonStyle automatic
+Menu	
 Link	
 Divider	
 Rectangle	
@@ -62,7 +67,7 @@ gesture(DragGesture)	gesture
 contentShape	effect contentShape
 contextMenu	
 sheet	accessibility, effect shadow
-alert	Button: buttonStyle automatic, accessibility, effect shadow
+alert	accessibility, effect shadow
 popover	accessibility, effect contentShape, effect shadow
 toolbar	
 searchable	

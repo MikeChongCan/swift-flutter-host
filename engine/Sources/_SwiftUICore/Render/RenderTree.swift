@@ -346,11 +346,14 @@ public protocol PlatformServices: AnyObject {
     func textSpacing(_ font: Font.Resolved) -> TextSpacing?
     /// Exact (not pixel-rounded) width of a single line of text, e.g. a text field's prompt.
     func unroundedTextWidth(_ text: ResolvedText) -> CGFloat
+    /// What a button of the automatic style is on this platform. iOS: `.borderless`, tinted text without a bezel. Read once per view graph.
+    var automaticButtonStyle: ButtonStyleKind { get }
 }
 
 extension PlatformServices {
     public func textSpacing(_ font: Font.Resolved) -> TextSpacing? { nil }
     public func unroundedTextWidth(_ text: ResolvedText) -> CGFloat { measureText(text, proposal: .unspecified).width }
+    public var automaticButtonStyle: ButtonStyleKind { .automatic }
 }
 
 public enum ControlKind: Hashable, Sendable {

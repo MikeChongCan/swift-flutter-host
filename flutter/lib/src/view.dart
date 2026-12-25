@@ -21,19 +21,7 @@ class SwiftView extends StatelessWidget {
     builder: (context, _) => Stack(
       children: [
         Positioned.fill(
-          child: RawGestureDetector(
-            behavior: HitTestBehavior.opaque,
-            gestures: {
-              TapGestureRecognizer: GestureRecognizerFactoryWithHandlers<TapGestureRecognizer>(
-                TapGestureRecognizer.new,
-                (tap) => tap.onTapUp = (details) {
-                  final button = host.scene.buttonAt(details.localPosition);
-                  if (button != null) host.send(HostEvent.primary, button.id);
-                },
-              ),
-            },
-            child: CustomPaint(painter: _ScenePainter(host)),
-          ),
+          child: _SceneButtons(host, child: CustomPaint(painter: _ScenePainter(host))),
         ),
         for (final node in host.scene.fields)
           // Always the same widgets, so a field keeps its state while it moves or fades.
@@ -65,6 +53,61 @@ class SwiftView extends StatelessWidget {
         if (kDebugMode && host.scene.reports.isNotEmpty) Align(alignment: Alignment.bottomRight, child: UnsupportedBanner(host.scene.reports)),
       ],
     ),
+  );
+}
+
+/// Sends the taps of the painted buttons to Swift, and shows which one is held.
+class _SceneButtons extends StatefulWidget {
+  const _SceneButtons(this.host, {required this.child});
+  final SwiftHost host;
+  final Widget child;
+
+  @override
+  State<_SceneButtons> createState() => _SceneButtonsState();
+}
+
+class _SceneButtonsState extends State<_SceneButtons> {
+  /// Always the same: another host gets another state (see the key above).
+  late final host = widget.host;
+
+  void _hold(SceneNode? button) {
+    final held = host.scene.heldButton, old = held.value;
+    if (identical(old, button)) return;
+    held.value = button;
+    // Swift may have removed the old one.
+    if (old != null && old.hearsPress && identical(host.scene.nodes[old.id], old)) host.send(HostEvent.pressed, old.id, 0);
+    if (button != null && button.hearsPress) host.send(HostEvent.pressed, button.id, 1);
+  }
+
+  /// Not at once: it can be called while the view goes, when nothing may be built.
+  void _letGo() => scheduleMicrotask(() => _hold(null));
+
+  void _tapped(Offset position) {
+    final scene = host.scene, held = scene.heldButton.value;
+    _hold(null);
+    // Not a button that has come under the finger meanwhile, nor one that was disabled or removed.
+    if (held != null && identical(scene.buttonAt(position), held)) host.send(HostEvent.primary, held.id);
+  }
+
+  @override
+  void dispose() {
+    _letGo();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => RawGestureDetector(
+    behavior: HitTestBehavior.opaque,
+    gestures: {
+      TapGestureRecognizer: GestureRecognizerFactoryWithHandlers<TapGestureRecognizer>(
+        TapGestureRecognizer.new,
+        (tap) => tap
+          ..onTapDown = ((details) => _hold(host.scene.buttonAt(details.localPosition)))
+          ..onTapUp = ((details) => _tapped(details.localPosition))
+          ..onTapCancel = _letGo,
+      ),
+    },
+    child: widget.child,
   );
 }
 
@@ -121,7 +164,7 @@ class _Area extends CustomClipper<Path> {
 }
 
 class _ScenePainter extends CustomPainter {
-  _ScenePainter(this.host) : super(repaint: Listenable.merge([host, host.scene.loadedImages]));
+  _ScenePainter(this.host) : super(repaint: Listenable.merge([host, host.scene.loadedImages, host.scene.heldButton]));
   final SwiftHost host;
 
   @override

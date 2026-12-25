@@ -84,6 +84,9 @@ class SceneNode {
   double contentOpacity = 1;
   double get totalOpacity => (opacity * contentOpacity).clamp(0.0, 1.0);
   bool isEnabled = true;
+
+  /// Of a button: it is shown dimmed while it is held, or Swift is told, because the app's own style draws that.
+  bool dimsWhenHeld = false, hearsPress = false;
   String unsupported = '';
   ui.Paragraph? _paragraph;
 
@@ -162,6 +165,12 @@ class Scene {
 
   /// Counts the pictures that came after the batch that shows them.
   final loadedImages = ValueNotifier(0);
+
+  /// The button under the finger.
+  final heldButton = ValueNotifier<SceneNode?>(null);
+
+  /// How much of a held button is left to see. Chosen by eye, not measured on iOS.
+  static const heldOpacity = 0.3;
 
   /// Told when a picture of the catalog cannot be loaded.
   void Function(String name, Object error) onImageError = (_, _) {};
@@ -291,7 +300,11 @@ class Scene {
       case NodeKind.textField:
         node.field = FieldContent.read(reader);
       case NodeKind.button:
-        node.isEnabled = reader.flag();
+        final flags = reader.u8();
+        node
+          ..isEnabled = flags & 1 != 0
+          ..dimsWhenHeld = flags & 2 != 0
+          ..hearsPress = flags & 4 != 0;
       case NodeKind.shape:
         node.shape = WireShape.read(reader);
       case NodeKind.opacity:
@@ -349,7 +362,8 @@ class Scene {
   }
 
   void _paint(ui.Canvas canvas, SceneNode node) {
-    final opacity = node.totalOpacity;
+    final isHeld = node.kind == NodeKind.button && node.dimsWhenHeld && node.isEnabled && identical(node, heldButton.value);
+    final opacity = node.totalOpacity * (isHeld ? heldOpacity : 1);
     if (opacity <= 0) return;
     final size = node.frame.size;
     canvas
