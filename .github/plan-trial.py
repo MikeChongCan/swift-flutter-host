@@ -1,6 +1,7 @@
 """Temporary: measures how long SwiftPM plans the build of tools/prebuilt-modules on Windows, for some variants."""
 import os, subprocess, sys, threading, time
 
+sys.stdout.reconfigure(encoding="utf-8")
 variant = sys.argv[1]
 package = "tools/prebuilt-modules/Package.swift"
 with open(package, encoding="utf-8") as file: text = file.read()
