@@ -247,7 +247,8 @@ jobs:
         with: { pattern: "{archive-windows,consumer,exports-windows}", merge-multiple: true, path: files }
       - shell: bash
         run: |
-          unzip -q files/swift-flutter-host-*.zip
+          # Windows' own tar. Git's bash has no unzip here, and its tar does not read zip files.
+          "$SYSTEMROOT/System32/tar.exe" -xf files/swift-flutter-host-*.zip
           mv swift-flutter-host-*/ framework
           tar xzf files/consumer.tar.gz
           cat framework/manifest.json
