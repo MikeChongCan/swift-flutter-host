@@ -188,6 +188,32 @@ class NativeLibrary {
   }
 }
 
+extension NativeStats on NativeLibrary {
+  /// A copy: it stays as it is.
+  PumpStats pumpStats() {
+    final stats = allocate<PumpStats>(sizeOf<PumpStats>());
+    try {
+      readPumpStats(stats);
+      return Struct.create<PumpStats>(_copy(stats, sizeOf<PumpStats>()));
+    } finally {
+      free(stats);
+    }
+  }
+
+  /// A copy, as `pumpStats`.
+  SessionStats sessionStats() {
+    final stats = allocate<SessionStats>(sizeOf<SessionStats>());
+    try {
+      readSessionStats(stats);
+      return Struct.create<SessionStats>(_copy(stats, sizeOf<SessionStats>()));
+    } finally {
+      free(stats);
+    }
+  }
+}
+
+Uint8List _copy(Pointer<NativeType> memory, int length) => Uint8List.fromList(memory.cast<Uint8>().asTypedList(length));
+
 final _process = Platform.isWindows ? DynamicLibrary.open('ucrtbase.dll') : DynamicLibrary.process();
 final _malloc = _process.lookupFunction<Pointer<Void> Function(IntPtr), Pointer<Void> Function(int)>('malloc');
 final _free = _process.lookupFunction<Void Function(Pointer<Void>), void Function(Pointer<Void>)>('free');
