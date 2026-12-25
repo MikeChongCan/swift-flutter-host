@@ -4,6 +4,8 @@ The goal is in [VISION.md](VISION.md): about 90% shared code for real apps, and 
 checks that a program decides, on a real phone (Pixel 3 XL) and a Windows PC. A gate that fails gets one remedy and one more run; then we
 stop and decide again. There are no dates.
 
+How much of the SwiftUI API is done: [docs/API-STATUS.md](docs/API-STATUS.md).
+
 | Gate | Question | State |
 |---|---|---|
 | 0. Runtime | Do Swift and Flutter live in one process: threads, timers, web requests, text input, hot restart? | Android passed, Windows not yet |

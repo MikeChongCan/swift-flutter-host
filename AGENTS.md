@@ -9,6 +9,7 @@ Read `VISION.md` first. Its three rules are fixed.
 - **The engine is our fork** (`engine/`). Take upstream fixes one by one. Keep `PROVENANCE.md` up to date with every outside file.
 - **Off limits:** no code, names, strings or screenshots of private apps; no Apple source and no text from `.swiftinterface` files.
 - **Clean text:** no machine names, private paths, e-mail addresses or keys in files or commit messages.
+- **API status.** After a change to what the engine declares or the backend draws, run `tools/api-status.sh` and commit `docs/API-STATUS.md`. Never edit it by hand.
 - Small commits. Fix the cause, not the symptom. Put a regression test next to each engine fix.
 
 | Path | Content |

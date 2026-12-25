@@ -33,6 +33,8 @@ Foundation's run loop fire from the message loop of that same thread. The aims a
 | `hostnet/` | `URLSession` for Windows, on Rust ([why](docs/http.md)) |
 | `tests/` | Unit tests and the self-checking test apps |
 
+How much of the SwiftUI API is there, and what does Flutter draw already? [docs/API-STATUS.md](docs/API-STATUS.md), measured against iOS 27.
+
 Known limits: [Windows](docs/windows-limits.md), [web requests](docs/http.md).
 
 ## Build

@@ -1,0 +1,66 @@
+view or modifier	reported as missing
+Text	
+Image(systemName:)	image
+Label	image
+Color	
+Button, automatic style	Button: buttonStyle automatic
+Button, plain style	
+TextField	
+SecureField	
+TextEditor	
+Toggle	accessibility, toggle
+Slider	accessibility, slider
+Stepper	image, shape
+Picker	Button: buttonStyle bordered, image
+DatePicker	datePicker
+ProgressView	shape
+Menu	Button: buttonStyle automatic, image
+Link	
+Divider	
+Rectangle	shape
+Circle	shape
+RoundedRectangle	shape
+LinearGradient	shape
+Canvas	drawing
+VStack, HStack, ZStack	
+Grid	
+GeometryReader	
+ForEach	
+ScrollView	scrollView
+LazyVStack in ScrollView	scrollView
+List	effect opacity, scrollView, shape
+Form	scrollView
+NavigationStack	effect opacity
+TabView	shape
+frame, padding, offset	
+background(Color)	shape
+overlay	
+foregroundStyle(Color)	
+font, bold	
+italic	
+underline	Text: strikethrough, underline
+lineLimit	
+multilineTextAlignment	
+opacity	effect opacity
+scaleEffect	effect transform
+rotationEffect	effect transform
+clipShape	effect clip
+cornerRadius	effect clip
+border	shape
+shadow	effect shadow
+blur	
+mask	effect mask, effect maskSource
+disabled	
+hidden	effect opacity
+onTapGesture	
+onLongPressGesture	gesture
+gesture(DragGesture)	gesture
+contentShape	effect contentShape
+contextMenu	effect opacity
+sheet	accessibility, effect clip, effect shadow, shape
+alert	Button: buttonStyle automatic, accessibility, effect shadow, shape
+popover	accessibility, effect contentShape, effect opacity, effect shadow, shape
+toolbar	effect opacity
+searchable	effect opacity
+safeAreaInset	
+accessibilityLabel	accessibility
