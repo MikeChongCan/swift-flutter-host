@@ -784,6 +784,20 @@ private struct Batch {
         #expect(batch.reports.isEmpty)
     }
 
+    /// Three curves for a corner of Apple's, one for an arc.
+    @Test func cornersAreContinuousAsOnIOS() {
+        func elements(_ shape: some View) -> Int? { frame(session(shape.frame(width: 100, height: 60)), 100).shapes.first?.elements }
+        #expect(elements(RoundedRectangle(cornerRadius: 10)) == 18)
+        #expect(elements(RoundedRectangle(cornerRadius: 10).strokeBorder(red, lineWidth: 2)) == 18)
+        #expect(elements(UnevenRoundedRectangle(topLeadingRadius: 10)) == 18)
+        #expect(elements(Capsule()) == 18)
+        #expect(elements(Path(roundedRect: CGRect(x: 0, y: 0, width: 100, height: 60), cornerRadius: 10)) == 18)
+        #expect(elements(RoundedRectangle(cornerRadius: 10, style: .circular)) == 10)
+        #expect(elements(RoundedRectangle(cornerRadius: 10, style: .circular).strokeBorder(red, lineWidth: 2)) == 10)
+        #expect(elements(Capsule(style: .circular)) == 10)
+        #expect(elements(Circle()) == 10)
+    }
+
     @Test func opacityAndClipAreContainers() {
         let batch = frame(session(Color.red.opacity(0.25).overlay { Text("a").opacity(0.5) }.clipShape(Circle())), 100)
         #expect(batch.opacities.contains(0.5) && batch.kinds.values.contains(.clip))

@@ -71,6 +71,7 @@ public final class ViewGraph: AttributeGraphDelegate {
         var rootEnvironment = environment
         rootEnvironment.automaticButtonStyle = backend.automaticButtonStyle
         rootEnvironment.dimsDisabledContent = backend.dimsDisabledContent
+        CornerRule.isApple = backend.drawsAppleCorners
         rootEnvironment.openURL = OpenURLAction { [weak backend] url in backend?.openURL(url) }
         rootEnvironment._share = ShareAction { [weak backend] items in backend?.share(items) }
         rootEnvironment._pasteboard = PasteboardWriter { [weak backend] items in backend?.writeToPasteboard(items) }

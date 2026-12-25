@@ -23,8 +23,7 @@ public struct Path: Equatable, Sendable {
     }
 
     public init(roundedRect rect: CGRect, cornerRadius: CGFloat, style: RoundedCornerStyle = .continuous) {
-        // Corners are circular whatever the style (like RoundedRectangle here).
-        addRoundedRect(in: rect, cornerSize: CGSize(width: cornerRadius, height: cornerRadius))
+        addRoundedRect(in: rect, cornerSize: CGSize(width: cornerRadius, height: cornerRadius), style: style)
     }
 
     public init(ellipseIn rect: CGRect) {
@@ -60,9 +59,16 @@ public struct Path: Equatable, Sendable {
     }
 
     public mutating func addRoundedRect(in rect: CGRect, cornerSize: CGSize, style: RoundedCornerStyle, transform: CGAffineTransform = .identity) {
-        addRoundedRect(in: rect, cornerSize: cornerSize)
+        var path = Path()
+        if CornerRule.isApple {
+            path.addCorners(of: rect, topLeading: cornerSize, bottomLeading: cornerSize, bottomTrailing: cornerSize, topTrailing: cornerSize, style: style)
+        } else {
+            path.addRoundedRect(in: rect, cornerSize: cornerSize)
+        }
+        addPath(transform == .identity ? path : path.applying(transform))
     }
 
+    /// Corners that are arcs.
     public mutating func addRoundedRect(in rect: CGRect, cornerSize: CGSize) {
         var rx = min(cornerSize.width, rect.width / 2)
         var ry = min(cornerSize.height, rect.height / 2)
@@ -309,7 +315,7 @@ public struct _InsetShape<Base: Shape>: InsettableShape {
     let inset: CGFloat
     public func path(in rect: CGRect) -> Path {
         if let rounded = base as? RoundedRectangle {
-            return RoundedRectangle(cornerSize: CGSize(width: max(0, rounded.cornerSize.width - inset), height: max(0, rounded.cornerSize.height - inset))).path(in: rect.insetBy(dx: inset, dy: inset))
+            return RoundedRectangle(cornerSize: CGSize(width: max(0, rounded.cornerSize.width - inset), height: max(0, rounded.cornerSize.height - inset)), style: rounded.style).path(in: rect.insetBy(dx: inset, dy: inset))
         }
         return base.path(in: rect.insetBy(dx: inset, dy: inset))
     }
@@ -450,7 +456,7 @@ public struct RoundedRectangle: InsettableShape {
     }
     public func path(in rect: CGRect) -> Path {
         var path = Path()
-        path.addRoundedRect(in: rect, cornerSize: cornerSize)
+        path.addRoundedRect(in: rect, cornerSize: cornerSize, style: style)
         return path
     }
     public var animatableData: AnimatablePair<CGFloat, CGFloat> {
@@ -462,14 +468,25 @@ public struct RoundedRectangle: InsettableShape {
 
 public struct UnevenRoundedRectangle: Shape {
     public var cornerRadii: RectangleCornerRadii
-    public init(cornerRadii: RectangleCornerRadii, style: RoundedCornerStyle = .continuous) { self.cornerRadii = cornerRadii }
+    public var style: RoundedCornerStyle
+    public init(cornerRadii: RectangleCornerRadii, style: RoundedCornerStyle = .continuous) {
+        self.cornerRadii = cornerRadii
+        self.style = style
+    }
     public init(topLeadingRadius: CGFloat = 0, bottomLeadingRadius: CGFloat = 0, bottomTrailingRadius: CGFloat = 0, topTrailingRadius: CGFloat = 0, style: RoundedCornerStyle = .continuous) {
         cornerRadii = RectangleCornerRadii(topLeading: topLeadingRadius, bottomLeading: bottomLeadingRadius, bottomTrailing: bottomTrailingRadius, topTrailing: topTrailingRadius)
+        self.style = style
     }
     public func path(in rect: CGRect) -> Path {
         let r = cornerRadii
-        let k: CGFloat = 0.5523
         var path = Path()
+        if CornerRule.isApple {
+            func round(_ radius: CGFloat) -> CGSize { CGSize(width: radius, height: radius) }
+            path.addCorners(of: rect, topLeading: round(r.topLeading), bottomLeading: round(r.bottomLeading),
+                            bottomTrailing: round(r.bottomTrailing), topTrailing: round(r.topTrailing), style: style)
+            return path
+        }
+        let k: CGFloat = 0.5523
         path.move(to: CGPoint(x: rect.minX + r.topLeading, y: rect.minY))
         path.addLine(to: CGPoint(x: rect.maxX - r.topTrailing, y: rect.minY))
         path.addCurve(to: CGPoint(x: rect.maxX, y: rect.minY + r.topTrailing), control1: CGPoint(x: rect.maxX - r.topTrailing * (1 - k), y: rect.minY), control2: CGPoint(x: rect.maxX, y: rect.minY + r.topTrailing * (1 - k)))
@@ -497,10 +514,11 @@ public struct RectangleCornerRadii: Hashable, Sendable {
 public enum RoundedCornerStyle: Hashable, Sendable { case circular, continuous }
 
 public struct Capsule: InsettableShape {
-    public init(style: RoundedCornerStyle = .continuous) {}
+    public var style: RoundedCornerStyle
+    public init(style: RoundedCornerStyle = .continuous) { self.style = style }
     public func path(in rect: CGRect) -> Path {
         let radius = min(rect.width, rect.height) / 2
-        return Path(roundedRect: rect, cornerRadius: radius)
+        return Path(roundedRect: rect, cornerRadius: radius, style: style)
     }
     public func inset(by amount: CGFloat) -> _InsetShape<Capsule> { _InsetShape(base: self, inset: amount) }
 }
