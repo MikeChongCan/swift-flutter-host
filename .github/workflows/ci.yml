@@ -27,11 +27,18 @@ jobs:
         include:
           - { name: engine, path: engine }
           - { name: Flutter backend, path: . }
-    runs-on: xcode-27
+    # GitHub has few runners with Xcode 27, and jobs for them were often cancelled. So: the usual image, and Swift from swift.org.
+    runs-on: macos-26
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
-      - run: echo "DEVELOPER_DIR=/Applications/Xcode_27.3.app/Contents/Developer" >> "$GITHUB_ENV"
+      - name: Install Swift
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/swift.pkg" "https://download.swift.org/swift-$SWIFT_VERSION-release/xcode/swift-$SWIFT_VERSION-RELEASE/swift-$SWIFT_VERSION-RELEASE-osx.pkg"
+          installer -pkg "$RUNNER_TEMP/swift.pkg" -target CurrentUserHomeDirectory
+          id=$(plutil -extract CFBundleIdentifier raw "$HOME/Library/Developer/Toolchains/swift-$SWIFT_VERSION-RELEASE.xctoolchain/Info.plist")
+          echo "TOOLCHAINS=$id" >> "$GITHUB_ENV"
+          TOOLCHAINS=$id swift --version | tee /dev/stderr | grep -q "Swift version $SWIFT_VERSION"
       - run: swift test --package-path ${{ matrix.path }}
 
   dart:
