@@ -12,7 +12,7 @@ import 'package:swift_host/swift_host.dart';
 import 'missing.dart';
 import 'verdict.dart';
 
-enum TestScene { texts, life, deep, fields }
+enum TestScene { texts, life, deep, fields, look }
 
 typedef StartSourcesNative = Pointer<NativeRecord> Function(Int32, Int32, Double, Int32);
 typedef StartSources = Pointer<NativeRecord> Function(int, int, double, int);
@@ -159,9 +159,9 @@ class Gate {
   SessionStats session() => native.sessionStats();
 
   /// Shows a scene in a new session and waits until it is painted.
-  Future<SwiftHost> show(TestScene scene) async {
+  Future<SwiftHost> show(TestScene scene, {ImageCatalog images = ImageCatalog.empty}) async {
     close();
-    final host = SwiftHost.attach(native, scene: scene.index);
+    final host = SwiftHost.attach(native, scene: scene.index, images: images);
     shown.value = host;
     await frame();
     await frame();
@@ -310,7 +310,7 @@ class Gate {
     log('GATE G0 info dump $name: ${await _channel.invokeMethod<bool>('dump', name)}');
   }
 
-  /// Which part of a cold start this start of the app looks at (cold.dart), null: the checks.
+  /// Which part of a cold start this start of the app looks at (cold.dart), `look` for the page of Look.swift, null: the checks.
   static Future<String?> cold() async => Platform.isWindows ? Platform.environment['COLD'] : await _channel.invokeMethod<String>('cold');
 
   Future<String> info() async => await _channel.invokeMethod<String>('info') ?? '';

@@ -1,10 +1,10 @@
-// Gate 0, checks 2 to 6: what the app shows. All content is invented.
+// Gate 0, checks 2 to 6: what the app shows. `look` is no check: see Look.swift. All content is invented.
 import FlutterBackend
 import Foundation
 import Observation
 import _SwiftUICore
 
-enum SceneNumber: Int32 { case texts = 0, life, deep, fields }
+enum SceneNumber: Int32 { case texts = 0, life, deep, fields, look }
 
 @MainActor func makeScene(_ number: Int32, _ backend: any RenderBackend) -> ViewGraph {
     switch SceneNumber(rawValue: number) {
@@ -12,6 +12,7 @@ enum SceneNumber: Int32 { case texts = 0, life, deep, fields }
     case .life, nil: ViewGraph(rootView: Life(), backend: backend)
     case .deep: ViewGraph(rootView: Deep(), backend: backend)
     case .fields: ViewGraph(rootView: Fields(), backend: backend)
+    case .look: ViewGraph(rootView: Look(), backend: backend)
     }
 }
 

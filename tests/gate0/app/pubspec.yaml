@@ -15,3 +15,8 @@ dependencies:
 dev_dependencies:
   flutter_test:
     sdk: flutter
+
+flutter:
+  assets:
+    # From tests/gate0/Look.xcassets: tools/image-assets tests/gate0/Look.xcassets tests/gate0/app/assets/swift_images
+    - assets/swift_images/

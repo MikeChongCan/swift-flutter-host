@@ -1,0 +1,15 @@
+{
+ "images": {
+  "flag": {
+   "files": {
+    "1": "flag@1x.png",
+    "2": "flag@2x.png",
+    "3": "flag@3x.png"
+   },
+   "height": 40.0,
+   "template": false,
+   "width": 60.0
+  }
+ },
+ "version": 1
+}
