@@ -5,7 +5,7 @@ Read `VISION.md` first. Its three rules are fixed.
 - **No fakes.** Do not stub a feature and call it done. If something is impossible, prove it with a minimal case.
 - **Never silent.** An API that is not supported, or only partly, must say so: compiler message, debug banner, release log.
 - **Real numbers.** A check that did not run is "not run", never PASS.
-- **Threads.** Swift main-actor code runs only inside a direct call from Dart, on the OS main thread. If Dart's UI thread is another thread, refuse to start.
+- **Threads.** Swift main-actor code runs only on the OS main thread, inside a direct call from Dart. One exception: on Windows, timers of Foundation's run loop fire from the message loop of that thread, without a layout. If Dart's UI thread is another thread, refuse to start.
 - **The engine is our fork** (`engine/`). Take upstream fixes one by one. Keep `PROVENANCE.md` up to date with every outside file.
 - **Off limits:** no code, names, strings or screenshots of private apps; no Apple source and no text from `.swiftinterface` files.
 - **Clean text:** no machine names, private paths, e-mail addresses or keys in files or commit messages.

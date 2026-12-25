@@ -59,9 +59,9 @@ bool sf_pump_start(intptr_t handle);
 /// `engine`: whose isolate the port belongs to, 0 if unknown.
 void sf_pump_attach(sf_post_fn post, int64_t port, int64_t engine);
 void sf_pump_detach(void);
-/// The engine has gone and took its isolate along, without a call from Dart. Nothing is posted to it any more. Swift code runs only inside a
-/// call from Dart, so the graph stays as it is until the next engine attaches, as after a hot restart. The app has saved when it went to the
-/// background. Nothing happens if another engine is attached.
+/// The engine has gone and took its isolate along, without a call from Dart. Nothing is posted to it any more. Used on Android,
+/// where Swift code runs only inside a call from Dart: the graph stays as it is until the next engine attaches, as after a hot restart. The app
+/// has saved when it went to the background. Nothing happens if another engine is attached.
 void sf_engine_ended(int64_t engine);
 /// Resets the handle. Call before the queue runs, so that work queued meanwhile signals again. Returns whether a wake is outstanding.
 bool sf_pump_begin_drain(void);
