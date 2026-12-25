@@ -155,8 +155,8 @@ extension View {
         if kind.contains(.interaction) { modifier(_ContentShapeEffect(shape: shape)) } else { self }
     }
 
-    public func compositingGroup() -> some View { self }
-    public func drawingGroup(opaque: Bool = false, colorMode: ColorRenderingMode = .nonLinear) -> some View { self }
+    public func compositingGroup() -> some View { _unsupported() }
+    public func drawingGroup(opaque: Bool = false, colorMode: ColorRenderingMode = .nonLinear) -> some View { _unsupported() }
 
     public func clipped(antialiased: Bool = false) -> some View { modifier(_ClipEffect(shape: Rectangle())) }
 

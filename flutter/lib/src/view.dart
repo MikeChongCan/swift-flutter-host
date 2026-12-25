@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/widgets.dart';
 
@@ -47,7 +48,39 @@ class SwiftView extends StatelessWidget {
               child: IgnorePointer(ignoring: node.visibleOpacity <= 0, child: Opacity(opacity: node.visibleOpacity, child: SwiftTextField(host, node, node.field!))),
             ),
           ),
+        // A release build only has the log.
+        if (kDebugMode && host.scene.reports.isNotEmpty) Align(alignment: Alignment.bottomRight, child: UnsupportedBanner(host.scene.reports)),
       ],
+    ),
+  );
+}
+
+/// Debug builds: how many APIs the app uses that are not supported. A tap shows their names.
+class UnsupportedBanner extends StatefulWidget {
+  const UnsupportedBanner(this.names, {super.key});
+  final List<String> names;
+
+  @override
+  State<UnsupportedBanner> createState() => _UnsupportedBannerState();
+}
+
+class _UnsupportedBannerState extends State<UnsupportedBanner> {
+  bool _isOpen = false;
+
+  @override
+  Widget build(BuildContext context) => GestureDetector(
+    behavior: HitTestBehavior.opaque,
+    onTap: () => setState(() => _isOpen = !_isOpen),
+    child: Container(
+      color: const Color(0xFFCC0000),
+      padding: const EdgeInsets.all(6),
+      child: SingleChildScrollView(
+        child: Text(
+          _isOpen ? 'Not supported:\n${widget.names.join('\n')}' : '${widget.names.length} not supported',
+          textDirection: TextDirection.ltr,
+          style: const TextStyle(color: Color(0xFFFFFFFF), fontSize: 12),
+        ),
+      ),
     ),
   );
 }

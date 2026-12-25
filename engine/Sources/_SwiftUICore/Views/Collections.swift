@@ -778,7 +778,7 @@ extension ForEach where Content: View {
     public func onMove(perform action: (@MainActor (IndexSet, Int) -> Void)?) -> _DeletableForEach<Data, ID, Content> {
         _DeletableForEach(base: self, action: nil, moveAction: action)
     }
-    public func onInsert(of types: [String], perform action: @escaping (Int, [Any]) -> Void) -> ForEach { self }
+    public func onInsert(of types: [String], perform action: @escaping (Int, [Any]) -> Void) -> ForEach { _noteUnsupported(self) }
 }
 
 public struct _DeletableForEach<Data: RandomAccessCollection, ID: Hashable, Content: View>: View {

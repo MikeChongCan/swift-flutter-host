@@ -82,6 +82,13 @@ private struct Sample { let name: String, view: @MainActor () -> AnyView }
     add("popover") { Text("a").popover(isPresented: on) { Text("b") } }
     add("toolbar") { NavigationStack { Text("a").toolbar { Button("b") {} } } }
     add("searchable") { NavigationStack { Text("a").searchable(text: text) } }
+    add("navigationBarTitleDisplayMode") { NavigationStack { Text("a").navigationBarTitleDisplayMode(.inline) } }
+    add("navigationBarBackButtonHidden") { NavigationStack { Text("a").navigationBarBackButtonHidden() } }
+    add("presentationDetents") { Text("a").presentationDetents([.medium]) }
+    add("presentationDragIndicator") { Text("a").presentationDragIndicator(.visible) }
+    add("submitLabel") { TextField("a", text: text).submitLabel(.done) }
+    add("ignoresSafeArea") { Color.red.ignoresSafeArea() }
+    add("scrollTargetLayout") { VStack { Text("a") }.scrollTargetLayout() }
     add("safeAreaInset") { Text("a").safeAreaInset(edge: .bottom) { Text("b") } }
     add("accessibilityLabel") { Text("a").accessibilityLabel("b") }
     return all

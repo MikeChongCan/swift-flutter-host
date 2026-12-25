@@ -72,8 +72,8 @@ public struct Image: Equatable {
         isTemplate = false
     }
 
-    public func interpolation(_ interpolation: Interpolation) -> Image { self }
-    public func antialiased(_ isAntialiased: Bool) -> Image { self }
+    public func interpolation(_ interpolation: Interpolation) -> Image { _noteUnsupported(self, interpolation == .none) }
+    public func antialiased(_ isAntialiased: Bool) -> Image { _noteUnsupported(self, !isAntialiased) }
 
     var source: ResolvedImage.Source
     var isResizable = false

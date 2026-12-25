@@ -183,6 +183,20 @@ void main() {
     expect(library.events, ['edit 1 "text 1x" 7..7']);
   });
 
+  testWidgets('a debug build shows how much is not supported, and the names after a tap', (tester) async {
+    final writer = Writer();
+    for (final name in ['blur', 'image']) {
+      writer
+        ..op(7, 0)
+        ..string(name);
+    }
+    await showBatch(tester, writer.batch());
+    expect(find.text('2 not supported'), findsOneWidget);
+    await tester.tap(find.byType(UnsupportedBanner));
+    await tester.pump();
+    expect(find.text('Not supported:\nblur\nimage'), findsOneWidget);
+  });
+
   testWidgets('a text that starts with U+FEFF keeps it, and its selection', (tester) async {
     await showBatch(tester, _fields([1], caret: 6));
     field(tester, 1).focus.requestFocus();
