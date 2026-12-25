@@ -83,6 +83,13 @@ class SceneNode {
   /// Of an opacity node. `opacity` is the one of a transition or an animation.
   double contentOpacity = 1;
   double get totalOpacity => (opacity * contentOpacity).clamp(0.0, 1.0);
+
+  /// Whether the node has a picture of its own, not only that of its children.
+  bool get drawsItself => switch (kind) {
+    NodeKind.text || NodeKind.color || NodeKind.unsupported || NodeKind.shape || NodeKind.image || NodeKind.symbol => true,
+    NodeKind.container || NodeKind.textField || NodeKind.button || NodeKind.opacity || NodeKind.clip => false,
+  };
+
   bool isEnabled = true;
 
   /// Of a button: it is shown dimmed while it is held, or Swift is told, because the app's own style draws that.
@@ -361,9 +368,11 @@ class Scene {
     name.dispose();
   }
 
-  void _paint(ui.Canvas canvas, SceneNode node) {
+  /// `around` is the opacity of everything around the node. Like SwiftUI, an opacity fades each part of what is in it by itself, so
+  /// where two of them overlap the lower one shines through the upper one.
+  void _paint(ui.Canvas canvas, SceneNode node, [double around = 1]) {
     final isHeld = node.kind == NodeKind.button && node.dimsWhenHeld && node.isEnabled && identical(node, heldButton.value);
-    final opacity = node.totalOpacity * (isHeld ? heldOpacity : 1);
+    final opacity = around * node.totalOpacity * (isHeld ? heldOpacity : 1);
     if (opacity <= 0) return;
     final size = node.frame.size;
     canvas
@@ -378,7 +387,8 @@ class Scene {
         ..translate(-x, -y);
     }
     if (node.clip case final clip?) canvas.clipPath(clip);
-    if (opacity < 1) canvas.saveLayer(null, ui.Paint()..color = ui.Color.fromRGBO(0, 0, 0, opacity));
+    final isFaded = opacity < 1 && node.drawsItself;
+    if (isFaded) canvas.saveLayer(null, ui.Paint()..color = ui.Color.fromRGBO(0, 0, 0, opacity));
     switch (node.kind) {
       case NodeKind.text:
         canvas.drawParagraph(node.paragraph!, ui.Offset.zero);
@@ -396,10 +406,10 @@ class Scene {
       case NodeKind.container || NodeKind.textField || NodeKind.button || NodeKind.opacity || NodeKind.clip:
         break;
     }
+    if (isFaded) canvas.restore();
     for (final child in node.children) {
-      _paint(canvas, child);
+      _paint(canvas, child, opacity);
     }
-    if (opacity < 1) canvas.restore();
     canvas.restore();
   }
 }

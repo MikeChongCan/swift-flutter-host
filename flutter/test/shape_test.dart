@@ -135,6 +135,21 @@ void main() {
     expect(none.buttonAt(const Offset(30, 30)), isNull);
   });
 
+  test('an opacity fades each part by itself, so the lower one shines through the upper one', () async {
+    final writer = Writer();
+    writer
+      ..node(1, 6, [10, 10, 60, 60], () => writer.f32(0.5))
+      ..node(2, 2, [0, 0, 40, 40], () => writer.u32(blue))
+      ..node(3, 2, [20, 20, 40, 40], () => writer.u32(red))
+      ..children(1, [2, 3])
+      ..children(0, [1]);
+    final at = await pixels(Scene()..apply(writer.batch()));
+    expect(at(15, 15), near(0x800000FF));
+    expect(at(60, 60), near(0x80FF0000));
+    // Half red over half blue: three quarters are covered, two of them by the red one.
+    expect(at(40, 40), near(0xBFAA0055));
+  });
+
   test('a clip cuts what is in it, also for taps', () async {
     final scene = inside(7, (writer) => writer.rectangle(0, 0, 30, 60)), at = await pixels(scene);
     expect(at(30, 30), red);
