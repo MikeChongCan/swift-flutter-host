@@ -20,6 +20,7 @@ runs:
         echo "$ANDROID_SDK_SHA256  $RUNNER_TEMP/sdk.tar.gz" | shasum -a 256 -c
         tar xzf "$RUNNER_TEMP/sdk.tar.gz" -C "$RUNNER_TEMP/sdks"
         ndk=$(cat "${{ inputs.tools }}/android-ndk-version")
-        yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$ndk" > /dev/null
+        # Not `yes |`: this shell takes its broken pipe for a failure.
+        "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$ndk" <<< "$(printf 'y\n%.0s' {1..20})" > /dev/null
         echo "SWIFT_SDKS=$RUNNER_TEMP/sdks" >> "$GITHUB_ENV"
         echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$ndk" >> "$GITHUB_ENV"

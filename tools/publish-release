@@ -22,7 +22,7 @@ esac
 # The files: complete, unchanged, of this version and this commit.
 cd "$folder"
 [ "$(head -1 SHA256SUMS)" = "# $version $commit" ] || fail "SHA256SUMS is not of $version $commit"
-sha256sum --quiet --strict -c SHA256SUMS
+grep -v '^#' SHA256SUMS | sha256sum --quiet --strict -c -
 for target in android-arm64 windows-x64; do
   grep -q " swift-flutter-host-$version-$target-" SHA256SUMS || fail "no archive for $target"
 done
