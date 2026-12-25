@@ -152,8 +152,9 @@ struct ByteWriter {
             case .angular(let center, let start, let end): geometry(2, center, CGFloat(start), CGFloat(end))
             case .elliptical(let center, let start, let end): geometry(3, center, start, end)
             }
-            i32(gradient.stops.count)
-            for stop in gradient.stops {
+            let stops = gradient.stopsInSRGB
+            i32(stops.count)
+            for stop in stops {
                 f32(stop.location)
                 color(stop.color)
             }

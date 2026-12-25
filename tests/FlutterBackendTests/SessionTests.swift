@@ -21,7 +21,7 @@ import _SwiftUICore
 private struct Batch {
     var operations: [Wire.Op] = [], texts: [Int32: String] = [:], fieldCarriesText: [Int32: Bool] = [:], buttons: [Int32] = [], buttonFlags: [Int32: UInt8] = [:], textColors: [String: UInt32] = [:], fields: [Int32] = [], reports: [String] = []
     var kinds: [Int32: Wire.NodeKind] = [:], opacities: [Float] = [], shapes: [Shape] = [], images: [Image] = [], symbols: [Symbol] = [], frames: [Int32: CGSize] = [:], scrolls: [Int32: Scroll] = [:]
-    var spoken: [Int32: Spoken] = [:], pictureNames: [String] = []
+    var spoken: [Int32: Spoken] = [:], pictureNames: [String] = [], gradients: [[(location: Float, color: UInt32)]] = []
     struct Spoken: Equatable {
         var flags: UInt8 = 0, label: String?, value: String?, hint: String?, identifier: String?, added = 0, removed = 0, level: UInt8 = 0, children: UInt8 = 0, isOn: UInt8 = 0
         var priority: Float = 0, actions: [String] = []
@@ -54,9 +54,8 @@ private struct Batch {
             case 1: return (integer(UInt32.self), 0)
             default:
                 at += 17
-                let stops = Int(integer(Int32.self))
-                at += 8 * stops
-                return (nil, stops)
+                gradients.append((0..<integer(Int32.self)).map { _ in (float(), integer(UInt32.self)) })
+                return (nil, gradients.last!.count)
             }
         }
         while at < bytes.count {
@@ -775,13 +774,51 @@ private struct Batch {
         let batch = frame(session(VStack(spacing: 0) {
             Rectangle().fill(green).frame(width: 40, height: 20)
             Rectangle().stroke(green, style: StrokeStyle(lineWidth: 3, dash: [4, 2])).frame(width: 40, height: 20)
-            LinearGradient(colors: [.red, .blue, green], startPoint: .top, endPoint: .bottom).frame(width: 40, height: 20)
+            LinearGradient(gradient: Gradient(colors: [.red, .blue, green]).colorSpace(.device), startPoint: .top, endPoint: .bottom).frame(width: 40, height: 20)
         }), 100)
         let size = CGSize(width: 40, height: 20)
         #expect(batch.shapes.contains(.init(elements: 5, size: size, fill: 0xFF00FF00, stroke: nil, gradientStops: 0, lineWidth: batch.shapes[0].lineWidth, dashes: [])))
         #expect(batch.shapes.contains(.init(elements: 5, size: size, fill: nil, stroke: 0xFF00FF00, gradientStops: 0, lineWidth: 3, dashes: [4, 2])))
         #expect(batch.shapes.contains { $0.gradientStops == 3 && $0.fill == nil })
         #expect(batch.reports.isEmpty)
+    }
+
+    /// The middles that iOS 27.3 shows. Flutter mixes in sRGB, so Swift sends stops in between.
+    @Test func gradientsMixTheirColoursAsOnIOS() throws {
+        func color(_ red: Double, _ green: Double, _ blue: Double, _ opacity: Double = 1) -> Color { Color(.sRGB, red: red, green: green, blue: blue, opacity: opacity) }
+        func stops(_ gradient: Gradient) -> [(location: Float, color: UInt32)] {
+            let batch = frame(session(LinearGradient(gradient: gradient, startPoint: .leading, endPoint: .trailing)), 100)
+            #expect(batch.reports.isEmpty)
+            return batch.gradients[0]
+        }
+        /// Alpha, red, green, blue at a place, mixed as Flutter does it.
+        func mixed(_ stops: [(location: Float, color: UInt32)], _ place: Float) -> [Double] {
+            let next = stops.firstIndex { $0.location > place }!, (low, high) = (stops[next - 1], stops[next])
+            let part = Double((place - low.location) / (high.location - low.location))
+            return [24, 16, 8, 0].map { shift in
+                let (a, b) = (Double(low.color >> shift & 255), Double(high.color >> shift & 255))
+                return a + (b - a) * part
+            }
+        }
+        func expect(_ gradient: Gradient, _ expected: [Double], at place: Float = 0.5, _ name: Comment) {
+            let sent = stops(gradient), found = mixed(sent, place)
+            #expect(zip(found, expected).allSatisfy { abs($0 - $1) <= 2 }, "\(name): \(found)")
+            #expect(sent.count <= 65 && zip(sent, sent.dropFirst()).allSatisfy { $0.location <= $1.location }, name)
+        }
+        let redToBlue = Gradient(colors: [color(1, 0, 0), color(0, 0, 1)])
+        expect(redToBlue, [255, 139, 83, 162], "red to blue")
+        expect(redToBlue.colorSpace(.perceptual), [255, 139, 83, 162], "perceptual")
+        expect(redToBlue.colorSpace(.device), [255, 127, 0, 129], "device")
+        #expect(stops(redToBlue.colorSpace(.device)).count == 2)
+        expect(Gradient(colors: [color(0, 0, 0), color(1, 1, 1)]), [255, 100, 99, 100], "black to white")
+        expect(Gradient(colors: [color(1, 0.8, 0), color(0.9, 0.1, 0.3)]), [255, 248, 130, 66], "yellow to red")
+        // Half red over white is 255, 128, 128.
+        expect(Gradient(colors: [color(1, 0, 0), color(0, 0, 1, 0)]), [128, 255, 0, 0], "red to clear blue")
+        let through = Gradient(colors: [color(1, 0, 0), .clear, color(0, 0, 1)])
+        expect(through, [128, 255, 0, 0], at: 0.25, "red to clear")
+        expect(through, [128, 0, 0, 255], at: 0.75, "clear to blue")
+        #expect(stops(Gradient(colors: [color(1, 0, 0), color(1, 0, 0)])).count == 2)
+        #expect(stops(Gradient(colors: [])).isEmpty)
     }
 
     /// Three curves for a corner of Apple's, one for an arc.

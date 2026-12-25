@@ -20,6 +20,8 @@ public struct ResolvedGradient: Hashable, Sendable {
 
     public var kind: Kind
     public var stops: [Stop]
+    /// Where the colours between the stops are mixed: a backend has to do it.
+    public var colorSpace = Gradient.ColorSpace.perceptual
 
     /// Interpolates matching gradients (same kind and stop count): points, radii, angles and stop
     /// colors/locations; others jump to `b`.
@@ -68,6 +70,7 @@ public struct Gradient: Hashable, Sendable {
     }
 
     public var stops: [Stop]
+    var space = ColorSpace.perceptual
 
     public init(stops: [Stop]) { self.stops = stops }
 
@@ -125,7 +128,7 @@ public struct LinearGradient: ShapeStyle {
     }
 
     public func _resolvePaint(in environment: EnvironmentValues) -> ResolvedPaint {
-        .gradient(ResolvedGradient(kind: .linear(start: startPoint, end: endPoint), stops: gradient.resolve(in: environment)))
+        .gradient(ResolvedGradient(kind: .linear(start: startPoint, end: endPoint), stops: gradient.resolve(in: environment), colorSpace: gradient.space))
     }
 }
 
@@ -147,7 +150,7 @@ public struct RadialGradient: ShapeStyle {
     }
 
     public func _resolvePaint(in environment: EnvironmentValues) -> ResolvedPaint {
-        .gradient(ResolvedGradient(kind: .radial(center: center, startRadius: startRadius, endRadius: endRadius), stops: gradient.resolve(in: environment)))
+        .gradient(ResolvedGradient(kind: .radial(center: center, startRadius: startRadius, endRadius: endRadius), stops: gradient.resolve(in: environment), colorSpace: gradient.space))
     }
 }
 
@@ -169,7 +172,7 @@ public struct AngularGradient: ShapeStyle {
     }
 
     public func _resolvePaint(in environment: EnvironmentValues) -> ResolvedPaint {
-        .gradient(ResolvedGradient(kind: .angular(center: center, startAngle: startAngle.degrees, endAngle: endAngle.degrees), stops: gradient.resolve(in: environment)))
+        .gradient(ResolvedGradient(kind: .angular(center: center, startAngle: startAngle.degrees, endAngle: endAngle.degrees), stops: gradient.resolve(in: environment), colorSpace: gradient.space))
     }
 }
 
@@ -191,7 +194,7 @@ public struct EllipticalGradient: ShapeStyle {
     }
 
     public func _resolvePaint(in environment: EnvironmentValues) -> ResolvedPaint {
-        .gradient(ResolvedGradient(kind: .elliptical(center: center, startFraction: startRadiusFraction, endFraction: endRadiusFraction), stops: gradient.resolve(in: environment)))
+        .gradient(ResolvedGradient(kind: .elliptical(center: center, startFraction: startRadiusFraction, endFraction: endRadiusFraction), stops: gradient.resolve(in: environment), colorSpace: gradient.space))
     }
 }
 
