@@ -87,7 +87,8 @@ void main() {
       final at = await painted(1, [0.5, 0.5, 20, 40]);
       expect(at(50, 50), red);
       expect(at(66, 50), red);
-      expect(at(80, 50), near(0xFF7F0080));
+      // The middle of this pixel is 30.5 from the centre: 52.5 % of the way from 20 to 40.
+      expect(at(80, 50), near(0xFF790086, 2));
       expect(at(95, 50), blue);
     });
 
