@@ -3,9 +3,11 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart' show ValueNotifier, kDebugMode;
+import 'package:flutter/painting.dart' show MatrixUtils;
 import 'package:flutter/widgets.dart' show Axis, Matrix4, VoidCallback;
 
 import 'image.dart';
+import 'semantics.dart';
 import 'shape.dart';
 import 'text.dart';
 
@@ -136,6 +138,15 @@ class SceneNode {
   /// It is held, dragged, flung or animated.
   bool isMoving = false;
 
+  /// Scroll the content to an offset, as far as it goes.
+  final movers = <Axis, void Function(double offset)>{};
+
+  /// What accessibility modifiers say.
+  WireAccessibility? accessibility;
+
+  /// What a screen reader calls a picture. Empty: nothing.
+  String pictureName = '';
+
   /// Told when Swift has set `scrollOffset`.
   final requestListeners = <Axis, VoidCallback>{};
 
@@ -187,7 +198,13 @@ class SceneNode {
   }
 
   /// From this node's own coordinates to those of the scene, as _paint does it.
-  Matrix4 get toScene {
+  Matrix4 get toScene => parent == null ? toParent : (parent!.childrenToScene..multiply(toParent));
+
+  /// The same for what is in it: it can be scrolled.
+  Matrix4 get childrenToScene => toScene..multiply(Matrix4.translationValues(-scrollOffset.dx, -scrollOffset.dy, 0));
+
+  /// From this node's own coordinates to those of its parent's children.
+  Matrix4 get toParent {
     final own = Matrix4.translationValues(frame.left + offsetX, frame.top + offsetY, 0);
     if (isTransformed) {
       final x = frame.width * anchorX, y = frame.height * anchorY;
@@ -197,11 +214,23 @@ class SceneNode {
         ..multiply(Matrix4.diagonal3Values(scaleX, scaleY, 1))
         ..multiply(Matrix4.translationValues(-x, -y, 0));
     }
-    final outer = parent;
-    if (outer == null) return own;
-    return outer.toScene
-      ..multiply(Matrix4.translationValues(-outer.scrollOffset.dx, -outer.scrollOffset.dy, 0))
-      ..multiply(own);
+    return own;
+  }
+
+  /// Scrolls it into view, in all scroll views around it.
+  void reveal() {
+    var target = MatrixUtils.transformRect(toScene, ui.Offset.zero & frame.size);
+    for (var node = parent; node != null; node = node.parent) {
+      final scroll = node.scroll;
+      if (scroll == null) continue;
+      final view = MatrixUtils.transformRect(node.toScene, ui.Offset.zero & node.frame.size);
+      double move(double start, double end, double from, double to) => start < from || end - start > to - from ? start - from : math.max(0, end - to);
+      final dx = move(target.left, target.right, view.left, view.right), dy = move(target.top, target.bottom, view.top, view.bottom);
+      if (scroll.isHorizontal && dx != 0) node.movers[Axis.horizontal]?.call(node.scrollOffset.dx + dx);
+      if (scroll.isVertical && dy != 0) node.movers[Axis.vertical]?.call(node.scrollOffset.dy + dy);
+      // It is somewhere in there then.
+      target = view;
+    }
   }
 
   /// The way back of what _paint does, from the coordinates of the parent's children. Null: nothing of it can be there.
@@ -216,6 +245,8 @@ class SceneNode {
 
   /// What cuts the children, in its own coordinates.
   ui.Path? get _childClip => scroll?.clips == true ? (ui.Path()..addRect(ui.Offset.zero & frame.size)) : clip;
+
+  ui.Rect? get childClipBounds => _childClip?.getBounds();
 
   /// Whether a scroll view has a size and content. Without them its first offset is not known yet.
   bool get hasScrollSizes => scroll?.extent.isEmpty == false && !frame.isEmpty;
@@ -334,6 +365,25 @@ class Scene {
 
   final _scrolls = <SceneNode>{};
 
+  /// What a screen reader finds. Made when one asks, from the scene as it was last shown.
+  List<SpokenElement> get spoken => _spoken ??= spokenElements(this);
+  List<SpokenElement>? _spoken;
+
+  /// The text fields among them.
+  Map<int, SpokenElement> get spokenFields => _spokenFields ??= {
+    for (final element in _all(spoken))
+      if (element.node.kind == NodeKind.textField) element.node.id: element,
+  };
+  Map<int, SpokenElement>? _spokenFields;
+
+  static Iterable<SpokenElement> _all(List<SpokenElement> elements) => elements.expand((element) => [element, ..._all(element.children)]);
+
+  /// Something has changed or moved.
+  void changed() {
+    _spoken = null;
+    _spokenFields = null;
+  }
+
   Iterable<SceneNode> get fields => nodes.values.where((node) => node.kind == NodeKind.textField);
 
   /// Applies one or more batches, in order.
@@ -395,6 +445,10 @@ class Scene {
           ..degrees = reader.f32();
       case 7:
         reports.add(reader.string());
+      case 8:
+        node.accessibility = WireAccessibility.read(reader);
+      case 9:
+        node.pictureName = reader.string();
       default:
         throw FormatException('unknown operation $op');
     }

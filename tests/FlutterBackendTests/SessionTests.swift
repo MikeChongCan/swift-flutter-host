@@ -21,6 +21,11 @@ import _SwiftUICore
 private struct Batch {
     var operations: [Wire.Op] = [], texts: [Int32: String] = [:], fieldCarriesText: [Int32: Bool] = [:], buttons: [Int32] = [], buttonFlags: [Int32: UInt8] = [:], textColors: [String: UInt32] = [:], fields: [Int32] = [], reports: [String] = []
     var kinds: [Int32: Wire.NodeKind] = [:], opacities: [Float] = [], shapes: [Shape] = [], images: [Image] = [], symbols: [Symbol] = [], frames: [Int32: CGSize] = [:], scrolls: [Int32: Scroll] = [:]
+    var spoken: [Int32: Spoken] = [:], pictureNames: [String] = []
+    struct Spoken: Equatable {
+        var flags: UInt8 = 0, label: String?, value: String?, hint: String?, identifier: String?, added = 0, removed = 0, level: UInt8 = 0, children: UInt8 = 0, isOn: UInt8 = 0
+        var priority: Float = 0, actions: [String] = []
+    }
     struct Scroll: Equatable { var flags: UInt8, bounce: UInt8 = 0, extent: CGSize, request: Int32 = 0, offset = CGPoint.zero, anchor: CGPoint? }
     struct Image: Equatable { var name: String, tint: UInt32? }
     struct Symbol: Equatable { var glyph: String, isFilled = false, weight: UInt16 = 400, size: Float, isResizable = false, color: UInt32 }
@@ -65,6 +70,16 @@ private struct Batch {
                 switch op {
                 case .create, .destroy: break
                 case .report: reports.append(string())
+                case .pictureName: pictureNames.append(string())
+                case .accessibility:
+                    func text() -> String? { integer(UInt8.self) == 1 ? string() : nil }
+                    var it = Spoken(flags: integer(UInt8.self))
+                    it.label = text(); it.value = text(); it.hint = text(); it.identifier = text()
+                    it.added = Int(integer(Int32.self)); it.removed = Int(integer(Int32.self))
+                    it.level = integer(UInt8.self); it.children = integer(UInt8.self); it.isOn = integer(UInt8.self)
+                    it.priority = float()
+                    for _ in 0..<integer(Int32.self) { it.actions.append("\(Wire.AccessibilityAction(rawValue: integer(UInt8.self))!) \(string())") }
+                    spoken[id] = it
                 case .frame: at += 8; frames[id] = CGSize(width: CGFloat(float()), height: CGFloat(float()))
                 case .presentation: at += 32
                 case .children: let n = Int(integer(Int32.self)); at += 4 * n
@@ -590,8 +605,7 @@ private struct Batch {
             Button("e") {}.keyboardShortcut("e")
             Button("no shortcut") {}
         }.onOpenURL { _ in }.refreshable {}), 100)
-        // `help` is a label for accessibility too.
-        #expect(batch.reports.sorted() == ["accessibility", "contextMenu", "help", "keyboardShortcut", "onDrag", "onDrop", "onHover", "onKeyPress", "onOpenURL", "refreshable"])
+        #expect(batch.reports.sorted() == ["contextMenu", "help", "keyboardShortcut", "onDrag", "onDrop", "onHover", "onKeyPress", "onOpenURL", "refreshable"])
     }
 
     @Test func whatTheRootTellsItsWindowIsReported() {
@@ -619,6 +633,65 @@ private struct Batch {
         expect(0xFFFF_0000, "its own colour", Button {} label: { label }.foregroundStyle(red))
         expect(0xFFFF_0000, "no button", label.foregroundStyle(red))
         expect(0x80FF_0000, "plain", Button {} label: { label }.buttonStyle(.plain).foregroundStyle(red))
+    }
+
+    @Test func dartHearsWhatAScreenReaderSays() throws {
+        var log: [String] = []
+        let session = session(VStack {
+            Text("5").accessibilityLabel("Count").accessibilityValue("five").accessibilityHint("Items").accessibilityIdentifier("n")
+                .accessibilityAddTraits(.isSelected).accessibilityRemoveTraits(.isImage).accessibilityHeading(.h2).accessibilitySortPriority(2)
+                .accessibilityAction(named: "Bump") { log.append("bump") }.accessibilityAdjustableAction { log.append("\($0)") }
+            HStack { Text("a"); Text("b") }.accessibilityElement(children: .combine)
+            Text("secret").accessibilityHidden(true)
+        })
+        let batch = frame(session, 100)
+        let (node, count) = try #require(batch.spoken.first { $0.value.label == "Count" })
+        #expect(count == .init(
+            label: "Count", value: "five", hint: "Items", identifier: "n", added: 0b110, removed: 0b10_0000, level: 2, priority: 2,
+            actions: ["increment ", "decrement ", "named Bump"]), "the engine begins with the outer modifier")
+        #expect(batch.spoken.values.contains { $0.children == 3 } && batch.spoken.values.contains { $0.flags == 1 })
+        #expect(batch.reports.isEmpty)
+        for index in [0.0, 2, 3, -1] { session.handle(.accessibilityAction, node: node, a: index) }
+        #expect(log == ["increment", "bump"])
+    }
+
+    @Test func aPictureHasAName() {
+        let batch = frame(session(VStack {
+            Image(systemName: "star.fill")
+            Image("flag")
+            Image(decorative: "flag")
+            Image("flag", label: Text("Our flag"))
+            Label("Delete", systemImage: "trash")
+        }, images: ["flag": CatalogImage(size: CGSize(width: 6, height: 4))]), 100)
+        #expect(batch.pictureNames.sorted() == ["", "Our flag", "flag", "star", "trash"])
+        #expect(batch.spoken.values.map(\.flags) == [1], "the title says what the icon shows")
+    }
+
+    @Test func aScreenReaderCanCloseAPopover() throws {
+        var isShown = true
+        let session = session(Text("page").popover(isPresented: Binding(get: { isShown }, set: { isShown = $0 })) { Text("content") })
+        var batch = frame(session, 100)
+        for time in [100.5, 101] where batch.spoken.values.allSatisfy({ $0.label != "Dismiss" }) { batch = frame(session, time) }
+        let (area, _) = try #require(batch.spoken.first { $0.value.label == "Dismiss" })
+        #expect(batch.buttons.contains(area) && batch.spoken.values.contains { $0.actions == ["escape "] })
+        session.handle(.primary, node: area, a: 0)
+        #expect(!isShown)
+    }
+
+    @Test func theEnginesOwnSymbolsSayWhatTheyDo() {
+        let batch = frame(session(Stepper("Count", onIncrement: {}, onDecrement: {})), 100)
+        #expect(Set(batch.spoken.values.compactMap(\.label)).isSuperset(of: ["Increment", "Decrement"]))
+    }
+
+    @Test func whatAScreenReaderCannotDoIsReported() {
+        let batch = frame(session(VStack {
+            Text("a").accessibilityInputLabels(["b"]).accessibilityCustomContent("c", Text("d")).accessibilityAddTraits(.playsSound)
+            Text("e").accessibilityAction(.magicTap) {}.accessibilityZoomAction { _ in }.accessibilityActivationPoint(.center)
+        }), 100)
+        #expect(batch.reports.sorted() == [
+            "accessibility trait playsSound", "accessibilityAction magicTap", "accessibilityActivationPoint", "accessibilityCustomContent, accessibilityRotor",
+            "accessibilityInputLabels", "accessibilityZoomAction",
+        ])
     }
 
     @Test func dartHearsWhatTakesNoTouch() {
@@ -691,10 +764,10 @@ private struct Batch {
         #expect(Array(frame(session, 101).texts.values) == ["seen tracking interacting decelerating idle"])
     }
 
-    /// The page to compare with iOS (tests/gate0) uses only what is drawn. Accessibility comes with item 6.
+    /// The page to compare with iOS (tests/gate0) uses only what is there.
     @Test func theComparisonPageHasNothingMissing() {
         let session = session(Look(), images: ["flag": CatalogImage(size: CGSize(width: 60, height: 40))])
-        #expect(Set(frame(session, 100).reports).subtracting(["accessibility"]) == [])
+        #expect(frame(session, 100).reports == [])
     }
 
     @Test func shapesAreSentWithTheirPaints() throws {

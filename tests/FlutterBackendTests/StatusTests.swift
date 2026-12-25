@@ -112,6 +112,14 @@ private struct Sample { let name: String, view: @MainActor () -> AnyView }
     add("scrollTargetLayout") { VStack { Text("a") }.scrollTargetLayout() }
     add("safeAreaInset") { Text("a").safeAreaInset(edge: .bottom) { Text("b") } }
     add("accessibilityLabel") { Text("a").accessibilityLabel("b") }
+    add("accessibilityValue, accessibilityHint") { Text("a").accessibilityValue("b").accessibilityHint("c") }
+    add("accessibilityAddTraits") { Text("a").accessibilityAddTraits(.isHeader) }
+    add("accessibilityHidden") { Text("a").accessibilityHidden(true) }
+    add("accessibilityElement") { HStack { Text("a"); Text("b") }.accessibilityElement(children: .combine) }
+    add("accessibilityAction") { Text("a").accessibilityAction(named: "b") {} }
+    add("accessibilityAdjustableAction") { Text("a").accessibilityAdjustableAction { _ in } }
+    add("accessibilityCustomContent") { Text("a").accessibilityCustomContent("b", Text("c")) }
+    add("accessibilityInputLabels") { Text("a").accessibilityInputLabels(["b"]) }
     return all
 }()
 

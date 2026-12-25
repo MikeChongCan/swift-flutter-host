@@ -19,7 +19,7 @@ A form counts when its name and argument labels are the same. Two forms that dif
 
 ## 2. Drawn by Flutter: does it show?
 
-**48 of 93** often used views and modifiers are taken without a report. This is a sample that we chose, not a share of the whole API. `StatusTests` measures it: it shows each one and collects what the Flutter backend reports as missing. No report does not prove that the picture is right.
+**56 of 101** often used views and modifiers are taken without a report. This is a sample that we chose, not a share of the whole API. `StatusTests` measures it: it shows each one and collects what the Flutter backend reports as missing. No report does not prove that the picture is right.
 
 | View or modifier | Flutter backend |
 |---|---|
@@ -34,15 +34,15 @@ A form counts when its name and argument labels are the same. Two forms that dif
 | Button, automatic style | no report |
 | Button, destructive role | no report |
 | Button, tint | no report |
-| Button, a style of the app | missing: accessibility |
+| Button, a style of the app | no report |
 | Button, bordered style | missing: Button: buttonStyle bordered |
 | Button, bordered prominent style | missing: Button: buttonStyle borderedProminent |
 | Button, plain style | no report |
 | TextField | no report |
 | SecureField | no report |
 | TextEditor | no report |
-| Toggle | missing: accessibility, toggle |
-| Slider | missing: accessibility, slider |
+| Toggle | missing: toggle |
+| Slider | missing: slider |
 | Stepper | no report |
 | Picker | missing: Button: buttonStyle bordered |
 | DatePicker | missing: datePicker |
@@ -96,15 +96,15 @@ A form counts when its name and argument labels are the same. Two forms that dif
 | dropDestination | missing: onDrop |
 | onKeyPress | missing: onKeyPress |
 | keyboardShortcut | missing: keyboardShortcut |
-| help | missing: accessibility, help |
+| help | missing: help |
 | onOpenURL | missing: onOpenURL |
 | refreshable | missing: refreshable |
 | List, onMove | missing: onDrag, onDrop |
 | List, swipeActions | missing: contextMenu |
 | preferredColorScheme | missing: preferredColorScheme |
-| sheet | missing: accessibility, effect shadow |
-| alert | missing: accessibility, effect shadow |
-| popover | missing: accessibility, effect contentShape, effect shadow |
+| sheet | missing: effect shadow |
+| alert | missing: effect shadow |
+| popover | missing: effect contentShape, effect shadow |
 | toolbar | missing: toolbar |
 | searchable | missing: searchable |
 | navigationBarTitleDisplayMode | missing: navigationBarTitleDisplayMode |
@@ -115,7 +115,15 @@ A form counts when its name and argument labels are the same. Two forms that dif
 | ignoresSafeArea | missing: ignoresSafeArea |
 | scrollTargetLayout | missing: scrollTargetLayout |
 | safeAreaInset | no report |
-| accessibilityLabel | missing: accessibility |
+| accessibilityLabel | no report |
+| accessibilityValue, accessibilityHint | no report |
+| accessibilityAddTraits | no report |
+| accessibilityHidden | no report |
+| accessibilityElement | no report |
+| accessibilityAction | no report |
+| accessibilityAdjustableAction | no report |
+| accessibilityCustomContent | missing: accessibilityCustomContent, accessibilityRotor |
+| accessibilityInputLabels | missing: accessibilityInputLabels |
 
 ## 3. View modifiers by topic
 

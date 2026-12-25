@@ -52,11 +52,13 @@ class _ScrollerState extends State<_Scroller> {
     super.initState();
     _controller.addListener(_moved);
     widget.node.requestListeners[widget.axis] = _adopt;
+    widget.node.movers[widget.axis] = _moveTo;
   }
 
   @override
   void dispose() {
     widget.node.requestListeners.remove(widget.axis);
+    widget.node.movers.remove(widget.axis);
     _controller.dispose();
     super.dispose();
   }
@@ -64,6 +66,13 @@ class _ScrollerState extends State<_Scroller> {
   /// Swift has moved the content.
   void _adopt() {
     if (_controller.hasClients) (_controller.position as _Position).adopt(_offset);
+  }
+
+  /// For a screen reader.
+  void _moveTo(double offset) {
+    if (!_controller.hasClients) return;
+    final position = _controller.position;
+    position.animateTo(offset.clamp(position.minScrollExtent, position.maxScrollExtent), duration: const Duration(milliseconds: 300), curve: Curves.ease);
   }
 
   void _moved() {

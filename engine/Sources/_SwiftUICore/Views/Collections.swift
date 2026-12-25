@@ -1152,7 +1152,7 @@ public struct Picker<Label: View, SelectionValue: Hashable, Content: View>: View
                         } else {
                             Color.clear.frame(width: isInForm || design == .classic ? 7.5 : 15, height: 0)
                         }
-                        Image(systemName: "chevron.up.chevron.down").font(.system(size: 9, weight: .semibold))
+                        Image(systemName: "chevron.up.chevron.down").font(.system(size: 9, weight: .semibold)).accessibilityHidden(true)
                     }
                 }
                 .modifier(_PickerButtonStyle(borderless: isInForm))
@@ -1228,7 +1228,7 @@ struct _MenuOptionModifier: ViewModifier {
     @Environment(\.buttonDismissAction) private var dismiss
     func body(content: Content) -> some View {
         HStack(spacing: 6) {
-            Image(systemName: "checkmark").font(.system(size: 10, weight: .bold)).opacity(isSelected ? 1 : 0)
+            Image(systemName: "checkmark").font(.system(size: 10, weight: .bold)).opacity(isSelected ? 1 : 0).accessibilityHidden(true)
             content
             Spacer(minLength: 0)
         }
@@ -1239,6 +1239,7 @@ struct _MenuOptionModifier: ViewModifier {
             select()
             dismiss?()
         }
+        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
     }
 }
 

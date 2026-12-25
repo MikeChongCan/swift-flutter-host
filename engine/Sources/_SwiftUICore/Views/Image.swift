@@ -30,6 +30,9 @@ public struct ResolvedImage: Hashable, Sendable {
     /// Symbol effects to run (`symbolEffect`).
     public var symbolEffects: [_SymbolEffectRequest] = []
     public var contentTransition = ContentTransition.interpolate
+    /// What the app calls the picture for a screen reader (nil: its name says it), and whether it is only decoration.
+    public var accessibilityLabel: String?
+    public var isDecorative = false
 
     /// The one color a backend draws a symbol in when its symbols are single-color glyphs. With a palette that is the
     /// mark's, except in a filled shape (`checkmark.circle.fill`): its glyph is the shape with the mark cut out, so it
@@ -79,6 +82,8 @@ public struct Image: Equatable {
     var isResizable = false
     var isTemplate: Bool
     var variableValue: Double?
+    var accessibilityLabel: String?
+    var isDecorative = false
 
     public init(systemName: String) {
         source = .system(systemName)
@@ -107,11 +112,13 @@ public struct Image: Equatable {
 
     public init(_ name: String, bundle: Bundle? = nil, label: Text) {
         self.init(name)
+        accessibilityLabel = label.plainString
     }
 
     /// An image ignored by accessibility.
     public init(decorative name: String, bundle: Bundle? = nil) {
         self.init(name)
+        isDecorative = true
     }
 
     public func resizable() -> Image {
@@ -140,6 +147,8 @@ public struct Image: Equatable {
             if !missing.isEmpty { source = .system(([name] + missing).joined(separator: ".")) }
         }
         var resolved = ResolvedImage(source: source, isResizable: isResizable, pointSize: font.size, weight: font.weight, tint: tint, scale: environment.imageScale, variableValue: variableValue)
+        resolved.accessibilityLabel = accessibilityLabel
+        resolved.isDecorative = isDecorative
         if environment._isRedacted { resolved.redactedColor = ForegroundStyle()._resolveColor(in: environment) }
         if case .system = source {
             let levels = environment.foregroundStyleLevels
@@ -212,11 +221,13 @@ extension Image {
     public init(_ cgImage: CGImage, scale: CGFloat, orientation: Image.Orientation = .up, label: Text) {
         let size = CGSize(width: CGFloat(cgImage.width) / scale, height: CGFloat(cgImage.height) / scale)
         self.init(_platformImage: PlatformImage(object: cgImage, size: size))
+        accessibilityLabel = label.plainString
     }
 
     public init(decorative cgImage: CGImage, scale: CGFloat, orientation: Image.Orientation = .up) {
         let size = CGSize(width: CGFloat(cgImage.width) / scale, height: CGFloat(cgImage.height) / scale)
         self.init(_platformImage: PlatformImage(object: cgImage, size: size))
+        isDecorative = true
     }
 }
 

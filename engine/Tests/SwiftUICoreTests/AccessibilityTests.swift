@@ -68,6 +68,13 @@ struct AccessibilityTests {
         #expect(host.allViews.contains { $0.accessibility?.hint == "Push" })
     }
 
+    @Test func aPictureKeepsItsLabel() {
+        let host = TestHost(VStack { Image("flag", bundle: nil, label: Text("Our flag")); Image(decorative: "line"); Label("Delete", systemImage: "trash") })
+        let images = host.allViews.compactMap { if case .image(let image) = $0.content { (image, $0.accessibility) } else { nil } }
+        #expect(images.map(\.0.accessibilityLabel) == ["Our flag", nil, nil] && images.map(\.0.isDecorative) == [false, true, false])
+        #expect(images.last?.1?.isHidden == true, "the title says it")
+    }
+
     /// Controls an app draws itself say what they stand for, with their state, and do it.
     @Test func representedControls() throws {
         struct DrawnSwitch: ToggleStyle {

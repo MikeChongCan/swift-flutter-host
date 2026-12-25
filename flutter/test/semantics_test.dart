@@ -1,0 +1,363 @@
+import 'dart:ui' show Tristate;
+
+import 'package:flutter/semantics.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:swift_host/swift_host.dart';
+
+import 'drawing.dart';
+import 'fake_library.dart';
+import 'writer.dart';
+
+const _header = 2, _modal = 1 << 14;
+
+extension on Writer {
+  void text(int id, List<double> frame, String text) => node(id, 1, frame, () {
+    f32(16);
+    u16(400);
+    u8(0);
+    u8(0);
+    u8(0);
+    u32(red);
+    i32(0);
+    u8(0);
+    f32s([0, 0]);
+    string(text);
+  });
+
+  void button(int id, List<double> frame, {int flags = 3}) => node(id, 4, frame, () => u8(flags));
+
+  void field(int id, List<double> frame, String text, String placeholder) => node(id, 3, frame, () {
+    u8(1);
+    string(text);
+    i32(-1);
+    i32(-1);
+    string(placeholder);
+    f32(16);
+    u16(400);
+    u8(0);
+    u8(0);
+    u8(0);
+    u32(red);
+    u8(1);
+    u8(0);
+    u8(0);
+    u8(0);
+  });
+
+  void picture(int id, List<double> frame, String name) {
+    node(id, 2, frame, () => u32(red));
+    // The kind of a picture that is missing: it needs no file here.
+    op(2, id);
+    u8(255);
+    string('image');
+    op(9, id);
+    string(name);
+  }
+
+  void says(
+    int id, {
+    int flags = 0,
+    String? label,
+    String? value,
+    String? hint,
+    String? identifier,
+    int added = 0,
+    int removed = 0,
+    int level = 0,
+    int children = 0,
+    int isOn = 0,
+    double priority = 0,
+    List<(int, String)> actions = const [],
+  }) {
+    op(8, id);
+    u8(flags);
+    for (final text in [label, value, hint, identifier]) {
+      u8(text == null ? 0 : 1);
+      if (text != null) string(text);
+    }
+    i32(added);
+    i32(removed);
+    u8(level);
+    u8(children);
+    u8(isOn);
+    f32(priority);
+    i32(actions.length);
+    for (final (kind, name) in actions) {
+      u8(kind);
+      string(name);
+    }
+  }
+}
+
+void main() {
+  setUp(SwiftHostBinding.acceptTestBinding);
+  late FakeLibrary library;
+  late SwiftHost host;
+
+  Future<void> show(WidgetTester tester, void Function(Writer writer) write) async {
+    final writer = Writer();
+    write(writer);
+    library = FakeLibrary(writer.batch());
+    host = SwiftHost.attach(library);
+    addTearDown(host.close);
+    await tester.pumpWidget(Directionality(textDirection: TextDirection.ltr, child: SwiftView(host)));
+  }
+
+  Future<void> change(WidgetTester tester, void Function(Writer writer) write) async {
+    final writer = Writer();
+    write(writer);
+    library.batch(writer.batch());
+    host.frame();
+    await tester.pump();
+  }
+
+  /// What a reader finds in its order, groups in brackets.
+  Iterable<SemanticsNode> nodes(SemanticsNode node) sync* {
+    yield node;
+    for (final child in node.debugListChildrenInOrder(DebugSemanticsDumpOrder.traversalOrder)) {
+      yield* nodes(child);
+    }
+  }
+
+  SemanticsNode root(WidgetTester tester) => tester.getSemantics(find.byType(SwiftView));
+  SemanticsNode find1(WidgetTester tester, String label) => nodes(root(tester)).singleWhere((node) => node.label == label);
+  List<String> labels(WidgetTester tester) => [
+    for (final node in nodes(root(tester)))
+      if (node.label.isNotEmpty) node.label,
+  ];
+  void perform(SemanticsNode node, SemanticsAction action, [Object? argument]) => node.owner!.performAction(node.id, action, argument);
+
+  testWidgets('texts, pictures and buttons in the order of Swift, a button as one stop', (tester) async {
+    final handle = tester.ensureSemantics();
+    await show(tester, (writer) => writer
+      // Two columns: the first one is read first.
+      ..text(1, [0, 0, 50, 20], 'a')
+      ..text(2, [0, 40, 50, 20], 'b')
+      ..text(3, [100, 0, 50, 20], 'c')
+      ..picture(4, [100, 40, 20, 20], 'star')
+      ..picture(5, [130, 40, 20, 20], '')
+      ..button(6, [0, 100, 200, 40])
+      ..text(7, [0, 0, 50, 20], 'Delete')
+      ..text(8, [60, 0, 50, 20], 'all')
+      ..children(6, [7, 8])
+      ..button(9, [0, 150, 200, 40], flags: 2)
+      ..text(10, [0, 0, 50, 20], 'Off')
+      ..children(9, [10])
+      ..children(0, [1, 2, 3, 4, 5, 6, 9]));
+    expect(labels(tester), ['a', 'b', 'c', 'star', 'Delete, all', 'Off']);
+    final button = find1(tester, 'Delete, all').getSemanticsData();
+    expect((button.flagsCollection.isButton, button.flagsCollection.isEnabled, button.rect), (true, Tristate.isTrue, const Rect.fromLTWH(0, 100, 200, 40)));
+    final off = find1(tester, 'Off').getSemanticsData();
+    expect((off.flagsCollection.isEnabled, off.hasAction(SemanticsAction.tap)), (Tristate.isFalse, false));
+    expect(find1(tester, 'star').getSemanticsData().flagsCollection.isImage, isTrue);
+    perform(find1(tester, 'Delete, all'), SemanticsAction.tap);
+    expect(library.events.last, 'primary 6');
+    handle.dispose();
+  });
+
+  testWidgets('a text in an area with a tap takes the tap', (tester) async {
+    final handle = tester.ensureSemantics();
+    await show(tester, (writer) => writer
+      ..button(1, [0, 0, 200, 40], flags: 1)
+      ..text(2, [0, 0, 50, 20], 'a')
+      ..text(3, [60, 0, 50, 20], 'b')
+      ..children(1, [2, 3])
+      ..children(0, [1]));
+    expect(labels(tester), ['a', 'b']);
+    expect(find1(tester, 'b').getSemanticsData().flagsCollection.isButton, isFalse);
+    perform(find1(tester, 'b'), SemanticsAction.tap);
+    expect(library.events.last, 'primary 1');
+    handle.dispose();
+  });
+
+  testWidgets('a named area with a tap is one stop', (tester) async {
+    final handle = tester.ensureSemantics();
+    await show(tester, (writer) => writer
+      ..button(1, [0, 0, 40, 40], flags: 1)
+      ..says(1, label: 'Delete')
+      ..picture(2, [0, 0, 40, 40], 'trash')
+      ..children(1, [2])
+      ..children(0, [1]));
+    expect(labels(tester), ['Delete']);
+    perform(find1(tester, 'Delete'), SemanticsAction.tap);
+    expect(library.events.last, 'primary 1');
+    handle.dispose();
+  });
+
+  testWidgets('a combined row has the switch and the actions of what is in it, and leaves out disabled buttons', (tester) async {
+    final handle = tester.ensureSemantics();
+    await show(tester, (writer) => writer
+      ..node(1, 0, [0, 0, 300, 40], () {})
+      ..says(1, children: 3)
+      ..button(2, [0, 0, 50, 20], flags: 5)
+      ..says(2, flags: 2)
+      ..text(3, [0, 0, 50, 20], 'off')
+      ..children(2, [3])
+      ..node(4, 2, [60, 0, 50, 20], () => writer.u32(red))
+      ..says(4, label: 'Wi-Fi', children: 1, isOn: 1, actions: [(1, '')])
+      ..text(5, [120, 0, 50, 20], 'x')
+      ..says(5, actions: [(3, 'Delete')])
+      ..text(6, [180, 0, 50, 20], 'y')
+      ..says(6, actions: [(3, 'Delete')])
+      ..children(1, [2, 4, 5, 6])
+      ..children(0, [1]));
+    final row = find1(tester, 'off, Wi-Fi, x, y');
+    expect(row.getSemanticsData().flagsCollection.isToggled, Tristate.isFalse);
+    perform(row, SemanticsAction.tap);
+    expect(library.events.last, 'accessibilityAction 4 0.0');
+    perform(row, SemanticsAction.customAction, CustomSemanticsAction.getIdentifier(const CustomSemanticsAction(label: 'Delete')));
+    expect(library.events.last, 'accessibilityAction 5 0.0');
+    perform(row, SemanticsAction.customAction, CustomSemanticsAction.getIdentifier(const CustomSemanticsAction(label: 'Delete 2')));
+    expect(library.events.last, 'accessibilityAction 6 0.0');
+    handle.dispose();
+  });
+
+  testWidgets('what the modifiers say', (tester) async {
+    final handle = tester.ensureSemantics();
+    await show(tester, (writer) => writer
+      ..text(1, [0, 0, 50, 20], '5')
+      ..says(1, label: 'Count', value: 'five', hint: 'Items', identifier: 'n', added: _header, level: 2, actions: [(3, 'Bump'), (5, ''), (6, ''), (2, '')])
+      ..text(2, [0, 30, 50, 20], 'secret')
+      ..says(2, flags: 1)
+      ..node(3, 0, [0, 60, 200, 20], () {})
+      ..says(3, children: 3)
+      ..text(4, [0, 0, 50, 20], 'x')
+      ..text(5, [60, 0, 50, 20], 'y')
+      ..children(3, [4, 5])
+      ..node(6, 2, [0, 90, 50, 20], () => writer.u32(red))
+      ..says(6, label: 'Wi-Fi', children: 1, isOn: 2, actions: [(1, '')])
+      ..text(7, [0, 120, 50, 20], 'last')
+      ..text(8, [0, 150, 50, 20], 'first')
+      ..says(8, priority: 1)
+      ..children(0, [1, 2, 3, 6, 7, 8]));
+    expect(labels(tester), ['first', 'Count', 'x, y', 'Wi-Fi', 'last']);
+    final count = find1(tester, 'Count').getSemanticsData();
+    expect((count.value, count.hint, count.identifier, count.headingLevel, count.flagsCollection.isHeader), ('five', 'Items', 'n', 2, true));
+    perform(find1(tester, 'Count'), SemanticsAction.customAction, CustomSemanticsAction.getIdentifier(const CustomSemanticsAction(label: 'Bump')));
+    expect(library.events.last, 'accessibilityAction 1 0.0');
+    perform(find1(tester, 'Count'), SemanticsAction.increase);
+    expect(library.events.last, 'accessibilityAction 1 1.0');
+    perform(find1(tester, 'Count'), SemanticsAction.decrease);
+    expect(library.events.last, 'accessibilityAction 1 2.0');
+    perform(find1(tester, 'Count'), SemanticsAction.dismiss);
+    expect(library.events.last, 'accessibilityAction 1 3.0');
+    expect(find1(tester, 'Wi-Fi').getSemanticsData().flagsCollection.isToggled, Tristate.isTrue);
+    perform(find1(tester, 'Wi-Fi'), SemanticsAction.tap);
+    expect(library.events.last, 'accessibilityAction 6 0.0');
+    // The same stop after a change, so a reader stays on it.
+    final id = find1(tester, 'Count').id;
+    await change(tester, (writer) => writer.says(1, label: 'New'));
+    expect(find1(tester, 'New').id, id);
+    handle.dispose();
+  });
+
+  testWidgets('a combined row does what its first button does, the others are its actions', (tester) async {
+    final handle = tester.ensureSemantics();
+    await show(tester, (writer) => writer
+      ..node(1, 0, [0, 0, 200, 40], () {})
+      ..says(1, children: 3)
+      ..text(2, [0, 0, 50, 20], 'row')
+      ..button(3, [60, 0, 50, 20])
+      ..text(4, [0, 0, 50, 20], 'open')
+      ..children(3, [4])
+      ..button(5, [120, 0, 50, 20])
+      ..text(6, [0, 0, 50, 20], 'delete')
+      ..children(5, [6])
+      ..children(1, [2, 3, 5])
+      ..children(0, [1]));
+    final row = find1(tester, 'row, open, delete');
+    expect(labels(tester), ['row, open, delete']);
+    perform(row, SemanticsAction.tap);
+    expect(library.events.last, 'primary 3');
+    perform(row, SemanticsAction.customAction, CustomSemanticsAction.getIdentifier(const CustomSemanticsAction(label: 'delete')));
+    expect(library.events.last, 'primary 5');
+    handle.dispose();
+  });
+
+  testWidgets('behind a modal view and in a view without opacity nothing is read', (tester) async {
+    final handle = tester.ensureSemantics();
+    await show(tester, (writer) => writer
+      ..text(1, [0, 0, 50, 20], 'page')
+      ..field(2, [0, 30, 100, 20], '', 'name')
+      ..node(3, 0, [0, 0, 200, 200], () {})
+      ..says(3, added: _modal)
+      ..text(4, [0, 0, 50, 20], 'sheet')
+      ..node(5, 6, [0, 50, 100, 20], () => writer.f32(0))
+      ..text(6, [0, 0, 50, 20], 'gone')
+      ..children(5, [6])
+      ..children(3, [4, 5])
+      ..children(0, [1, 2, 3]));
+    expect(labels(tester), ['sheet']);
+    await change(tester, (writer) => writer.says(3));
+    expect(labels(tester), ['page', 'name', 'sheet']);
+    handle.dispose();
+  });
+
+  testWidgets('a text field is one stop in its place, with its name and Flutter\'s own editing', (tester) async {
+    final handle = tester.ensureSemantics();
+    await show(tester, (writer) => writer
+      ..text(1, [0, 0, 50, 20], 'before')
+      ..field(2, [0, 30, 100, 20], 'Ada', 'name')
+      ..text(3, [0, 60, 50, 20], 'after')
+      ..children(0, [1, 2, 3]));
+    expect(labels(tester), ['before', 'name', 'after']);
+    final field = find1(tester, 'name').getSemanticsData();
+    expect((field.flagsCollection.isTextField, field.value), (true, 'Ada'));
+    perform(find1(tester, 'name'), SemanticsAction.tap);
+    await tester.pump();
+    expect(library.events, contains('focusGained 2'));
+    await change(tester, (writer) => writer.says(2, label: 'First name'));
+    expect(labels(tester), ['before', 'First name', 'after']);
+    handle.dispose();
+  });
+
+  testWidgets('a reader scrolls, and finds what is scrolled away', (tester) async {
+    final handle = tester.ensureSemantics();
+    await show(tester, (writer) {
+      writer.node(1, 10, [0, 100, 200, 100], () => writer.scroll([200, 1000]));
+      for (var row = 0; row < 5; row++) {
+        writer.text(row + 2, [0, row * 40, 200, 40], 'row $row');
+      }
+      writer
+        ..field(7, [0, 500, 200, 40], '', 'far')
+        // Cut away inside of the list: no scrolling shows it.
+        ..node(8, 7, [0, 600, 200, 0], () => writer.rectangle(0, 0, 200, 0))
+        ..text(9, [0, 0, 200, 40], 'folded')
+        ..children(8, [9])
+        ..children(1, [2, 3, 4, 5, 6, 7, 8])
+        ..children(0, [1]);
+    });
+    SemanticsNode list() => nodes(root(tester)).singleWhere((node) => node.scrollExtentMax != null);
+    expect((list().scrollPosition, list().scrollExtentMax), (0, 900));
+    expect(list().getSemanticsData().hasAction(SemanticsAction.scrollDown), isFalse);
+    expect(find1(tester, 'row 2').rect, const Rect.fromLTWH(0, 180, 200, 20), reason: 'what is seen of it');
+    expect(find1(tester, 'row 4').flagsCollection.isHidden, isTrue);
+    Future<void> settle() async {
+      for (var i = 0; i < 40; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+        host.frame();
+      }
+      await tester.pump();
+    }
+
+    perform(find1(tester, 'row 4'), SemanticsAction.showOnScreen);
+    await settle();
+    expect(host.scene.nodes[1]!.scrollOffset.dy, moreOrLessEquals(100, epsilon: 0.01));
+    expect(find1(tester, 'row 4').flagsCollection.isHidden, isFalse);
+    expect(find1(tester, 'row 0').flagsCollection.isHidden, isTrue);
+    perform(list(), SemanticsAction.scrollUp);
+    await settle();
+    expect(list().scrollPosition, moreOrLessEquals(180, epsilon: 0.01));
+    perform(list(), SemanticsAction.scrollDown);
+    await settle();
+    expect(list().scrollPosition, moreOrLessEquals(100, epsilon: 0.01));
+    expect(labels(tester), isNot(contains('folded')));
+    expect(find1(tester, 'far').flagsCollection.isHidden, isTrue);
+    perform(find1(tester, 'far'), SemanticsAction.showOnScreen);
+    await settle();
+    expect(list().scrollPosition, moreOrLessEquals(440, epsilon: 0.01));
+    expect(find1(tester, 'far').flagsCollection.isHidden, isFalse);
+    handle.dispose();
+  });
+}

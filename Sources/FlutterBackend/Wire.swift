@@ -7,13 +7,22 @@ import _SwiftUICore
 enum Wire {
     static let magic: UInt32 = 0x3142_4653 // "SFB1"
     static let major: UInt16 = 1
-    static let minor: UInt16 = 4
+    static let minor: UInt16 = 5
     static let headerLength = 24
 
     enum Op: UInt8 {
         case create = 1, content, frame, children, destroy, presentation
         /// The name of something that is not supported, once per session. For node 0.
         case report
+        /// What accessibility modifiers say about a node, all of it each time; and what a screen reader calls a picture (empty: nothing).
+        case accessibility, pictureName
+    }
+
+    /// What Dart can do for a screen reader. It asks for it by the place in the list (Session.Event.accessibilityAction).
+    enum AccessibilityAction: UInt8 {
+        /// It keeps its place in the list, but Dart does nothing with it. Reported.
+        case unsupported = 0
+        case activate, escape, named, showMenu, increment, decrement, scrollTop, scrollBottom, scrollLeading, scrollTrailing
     }
 
     enum ButtonFlags {
@@ -61,6 +70,42 @@ struct ByteWriter {
     }
     mutating func overwrite(_ value: UInt32, at offset: Int) {
         withUnsafeBytes(of: value.littleEndian) { for (index, byte) in $0.enumerated() { bytes[offset + index] = byte } }
+    }
+
+    mutating func optional(_ value: String?) {
+        bool(value != nil)
+        if let value { string(value) }
+    }
+
+    mutating func accessibility(_ properties: AccessibilityProperties) {
+        u8((properties.isHidden ? 1 : 0) | (properties.isDisabled ? 2 : 0))
+        for text in [properties.label, properties.value, properties.hint, properties.identifier] { optional(text) }
+        i32(properties.addedTraits.rawValue)
+        i32(properties.removedTraits.rawValue)
+        u8(UInt8(properties.headingLevel?.rawValue ?? 0))
+        u8(properties.children.map { $0 == .ignore ? 1 : $0 == .contain ? 2 : 3 } ?? 0)
+        u8(properties.isOn.map { $0 ? 2 : 1 } ?? 0)
+        f32(properties.sortPriority)
+        i32(properties.actions.count)
+        for action in properties.actions {
+            let kind: Wire.AccessibilityAction, name: String
+            (kind, name) = switch action.kind {
+            case .standard(.default): (.activate, "")
+            case .standard(.escape): (.escape, "")
+            case .standard(.showMenu): (.showMenu, "")
+            case .standard(.delete): (.named, "Delete")
+            case .named(let name): (.named, name)
+            case .adjust(.increment): (.increment, "")
+            case .adjust(.decrement): (.decrement, "")
+            case .scroll(.top): (.scrollTop, "")
+            case .scroll(.bottom): (.scrollBottom, "")
+            case .scroll(.leading): (.scrollLeading, "")
+            case .scroll(.trailing): (.scrollTrailing, "")
+            case .standard(.magicTap), .zoom: (.unsupported, "")
+            }
+            u8(kind.rawValue)
+            string(name)
+        }
     }
 
     /// Alpha, red, green, blue, 8 bits each.
@@ -290,6 +335,50 @@ extension ResolvedImage {
         if !symbolEffects.isEmpty { parts.append("symbolEffect") }
         if contentTransition != .interpolate { parts.append("contentTransition") }
         return parts
+    }
+}
+
+extension AccessibilityProperties {
+    var unsupportedParts: [String] {
+        var parts: [String] = []
+        if !inputLabels.isEmpty { parts.append("accessibilityInputLabels") }
+        if respondsToUserInteraction != nil { parts.append("accessibilityRespondsToUserInteraction") }
+        if textContentType != nil { parts.append("accessibilityTextContentType") }
+        // The engine turns the entries of a rotor into custom content.
+        if !customContent.isEmpty { parts.append("accessibilityCustomContent, accessibilityRotor") }
+        if activationPoint != nil { parts.append("accessibilityActivationPoint") }
+        if dragPoint != nil || dropPoint != nil { parts.append("accessibilityDragPoint, accessibilityDropPoint") }
+        if linkedGroup != nil { parts.append("accessibilityLinkedGroup") }
+        if labeledPair != nil { parts.append("accessibilityLabeledPair") }
+        if tracksFocus { parts.append("accessibilityFocused") }
+        let traits: [(AccessibilityTraits, String)] = [
+            (.isSearchField, "isSearchField"), (.playsSound, "playsSound"), (.isSummaryElement, "isSummaryElement"), (.updatesFrequently, "updatesFrequently"),
+            (.startsMediaSession, "startsMediaSession"), (.allowsDirectInteraction, "allowsDirectInteraction"), (.causesPageTurn, "causesPageTurn"), (.isTabBar, "isTabBar"),
+        ]
+        for (trait, name) in traits where self.traits.contains(trait) { parts.append("accessibility trait \(name)") }
+        for action in actions {
+            switch action.kind {
+            case .standard(.magicTap): parts.append("accessibilityAction magicTap")
+            case .zoom(.zoomIn): parts.append("accessibilityZoomAction")
+            default: break
+            }
+        }
+        return parts
+    }
+}
+
+extension ResolvedImage {
+    /// What a screen reader calls it if the app gives it no label. A symbol: the words of its name, without the ones for how it is drawn.
+    var spokenName: String {
+        if isDecorative { return "" }
+        if let accessibilityLabel { return accessibilityLabel }
+        switch source {
+        case .named(let name): return name
+        case .platform: return ""
+        case .system(let name):
+            let words = name.split(separator: "."), spoken = words.filter { $0 != "fill" }
+            return (spoken.isEmpty ? words : spoken).joined(separator: " ")
+        }
     }
 }
 
