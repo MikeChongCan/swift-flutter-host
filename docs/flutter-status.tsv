@@ -10,17 +10,17 @@ SecureField
 TextEditor	
 Toggle	accessibility, toggle
 Slider	accessibility, slider
-Stepper	image, shape
+Stepper	image
 Picker	Button: buttonStyle bordered, image
 DatePicker	datePicker
-ProgressView	shape
+ProgressView	
 Menu	Button: buttonStyle automatic, image
 Link	
 Divider	
-Rectangle	shape
-Circle	shape
-RoundedRectangle	shape
-LinearGradient	shape
+Rectangle	
+Circle	
+RoundedRectangle	
+LinearGradient	
 Canvas	drawing
 VStack, HStack, ZStack	
 Grid	
@@ -28,12 +28,12 @@ GeometryReader
 ForEach	
 ScrollView	scrollView
 LazyVStack in ScrollView	scrollView
-List	effect opacity, scrollView, shape
+List	scrollView
 Form	scrollView
-NavigationStack	effect opacity
-TabView	shape
+NavigationStack	
+TabView	
 frame, padding, offset	
-background(Color)	shape
+background(Color)	
 overlay	
 foregroundStyle(Color)	
 font, bold	
@@ -41,26 +41,33 @@ italic
 underline	Text: strikethrough, underline
 lineLimit	
 multilineTextAlignment	
-opacity	effect opacity
+opacity	
 scaleEffect	effect transform
 rotationEffect	effect transform
-clipShape	effect clip
-cornerRadius	effect clip
-border	shape
+clipShape	
+cornerRadius	
+border	
 shadow	effect shadow
-blur	
+blur	blur
 mask	effect mask, effect maskSource
 disabled	
-hidden	effect opacity
+hidden	
 onTapGesture	
 onLongPressGesture	gesture
 gesture(DragGesture)	gesture
 contentShape	effect contentShape
-contextMenu	effect opacity
-sheet	accessibility, effect clip, effect shadow, shape
-alert	Button: buttonStyle automatic, accessibility, effect shadow, shape
-popover	accessibility, effect contentShape, effect opacity, effect shadow, shape
-toolbar	effect opacity
-searchable	effect opacity
+contextMenu	
+sheet	accessibility, effect shadow
+alert	Button: buttonStyle automatic, accessibility, effect shadow
+popover	accessibility, effect contentShape, effect shadow
+toolbar	
+searchable	
+navigationBarTitleDisplayMode	navigationBarTitleDisplayMode
+navigationBarBackButtonHidden	navigationBarBackButtonHidden
+presentationDetents	presentationDetents
+presentationDragIndicator	presentationDragIndicator
+submitLabel	submitLabel
+ignoresSafeArea	ignoresSafeArea
+scrollTargetLayout	scrollTargetLayout
 safeAreaInset	
 accessibilityLabel	accessibility
