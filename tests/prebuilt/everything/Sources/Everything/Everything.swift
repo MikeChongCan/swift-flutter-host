@@ -32,6 +32,6 @@ public func everything() -> Int32 {
     Logger(subsystem: "everything", category: "test").info("linked")
     let connection = NWConnection(to: .hostPort(host: "localhost", port: 80), using: .tcp)
     connection.cancel()
-    result += MainActor.assumeIsolated { Int32(MemoryLayout.size(ofValue: Everything().body)) + (Session.current == nil ? 0 : 1) }
+    result += MainActor.assumeIsolated { Int32(MemoryLayout.size(ofValue: Everything().body)) + Int32(String(describing: FlutterBackend.self).count) }
     return result
 }
