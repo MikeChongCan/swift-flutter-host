@@ -7,6 +7,8 @@
 #include <algorithm>
 #include <cstring>
 
+#include "dumps.h"
+
 using flutter::EncodableList;
 using flutter::EncodableMap;
 using flutter::EncodableValue;
@@ -55,6 +57,12 @@ bool Replace(const wchar_t* module_name, const char* function, void* replacement
     }
   }
   return false;
+}
+
+// The first wait chain session of the Swift library's preparation, 2 s late: so an attach that does not wait for it is seen.
+HWCT WINAPI OpenLateSession(DWORD flags, PWAITCHAINCALLBACK callback) {
+  ::Sleep(2000);
+  return ::OpenThreadWaitChainSession(flags, callback);
 }
 
 std::wstring Wide(const std::string& text) {
@@ -110,6 +118,18 @@ void Typist::OnCall(const Call& call, std::unique_ptr<Result> result) {
     }
     ::CloseThreadWaitChainSession(session);
     result->Success(EncodableValue(1000.0 * (end.QuadPart - start.QuadPart) / frequency.QuadPart));
+  } else if (name == "delay") {
+    result->Success(EncodableValue(::LoadLibraryW(L"gate0.dll") &&
+                                   Replace(L"gate0.dll", "OpenThreadWaitChainSession", reinterpret_cast<void*>(OpenLateSession))));
+  } else if (name == "dump") {
+    result->Success(EncodableValue(WriteDump(std::get<std::string>(*call.arguments()))));
+  } else if (name == "focus") {
+    // Windows lets a program that was started in the background take the focus only with a window that comes back.
+    if (!::SetForegroundWindow(window_) || ::GetForegroundWindow() != window_) {
+      ::ShowWindow(window_, SW_MINIMIZE);
+      ::ShowWindow(window_, SW_RESTORE);
+    }
+    result->Success();
   } else if (name == "cover") {
     ::ShowWindow(window_, SW_MINIMIZE);
     ::SetTimer(window_, kRestore, static_cast<UINT>(std::get<int32_t>(*call.arguments())), [](HWND window, UINT, UINT_PTR id, DWORD) {

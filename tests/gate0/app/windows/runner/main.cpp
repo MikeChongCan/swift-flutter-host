@@ -2,11 +2,16 @@
 #include <flutter/flutter_view_controller.h>
 #include <windows.h>
 
+#include <cstring>
+
+#include "dumps.h"
 #include "flutter_window.h"
 #include "utils.h"
 
 int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
                       _In_ wchar_t *command_line, _In_ int show_command) {
+  StartDumps();
+
   // Attach to console when present (e.g., 'flutter run') or create a
   // new console when running with a debugger.
   if (!::AttachConsole(ATTACH_PARENT_PROCESS) && ::IsDebuggerPresent()) {
@@ -16,6 +21,15 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   // Initialize COM, so that it is available for use in the library and/or
   // plugins.
   ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+
+  // The Swift library, on this thread, because dispatch takes the thread that loads it for the main thread. As early as possible: a part of
+  // its preparation takes a quarter of a second on another thread, and the first attach waits for the rest of it.
+  // Check 3i does without: it makes the preparation late before it starts.
+  char only[64] = "";
+  ::GetEnvironmentVariableA("GATE_ONLY", only, sizeof only);
+  if (HMODULE library = strcmp(only, "prepared") ? ::LoadLibraryW(L"gate0.dll") : nullptr) {
+    if (auto prepare = reinterpret_cast<void (*)()>(::GetProcAddress(library, "sf_prepare"))) prepare();
+  }
 
   flutter::DartProject project(L"data");
 

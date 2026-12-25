@@ -13,7 +13,8 @@ import 'gate.dart';
 import 'restarts.dart';
 import 'typing.dart';
 
-void main() {
+Future<void> main() async {
+  if (Platform.isWindows) startLoad ??= SystemLoad();
   SwiftHostBinding.ensureInitialized();
   // A release build says nothing about them itself.
   FlutterError.onError = (details) => gate.check('flutter-error', false, '${details.exceptionAsString()} ${details.stack.toString().split('\n').take(4).join(' ')}');
@@ -21,6 +22,14 @@ void main() {
     gate.check('uncaught-error', false, '$error ${stack.toString().split('\n').take(4).join(' ')}');
     return true;
   };
+  // Before the first use of `gate`, which TestView makes: it opens the library, and the preparation starts.
+  if (Platform.isWindows && Platform.environment['GATE_ONLY'] == 'prepared') {
+    try {
+      await prepared();
+    } catch (error) {
+      gate.check('3i-wait-chain-before-attach', false, '$error');
+    }
+  }
   runApp(const TestView());
   WidgetsBinding.instance.addPostFrameCallback((_) => unawaited(_run()));
 }
@@ -52,6 +61,7 @@ Future<void> _run() async {
           await gate.guard(name, check);
         }
         if (only != null && !only.contains('restarts')) {
+          if (gate.waitMode != null) await gate.guard('4f-nothing-lost', gate.checkLedger);
           gate.done();
           return;
         }

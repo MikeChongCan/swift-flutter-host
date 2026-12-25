@@ -104,7 +104,9 @@ final class SessionStats extends Struct {
 
 /// The functions of one Swift library.
 class NativeLibrary {
-  NativeLibrary(this.library);
+  NativeLibrary(this.library) {
+    library.lookupFunction<Void Function(), void Function()>('sf_prepare')();
+  }
 
   /// `name` without prefix and ending. On Android the plugin has loaded it already, on the main thread.
   factory NativeLibrary.open(String name) =>
