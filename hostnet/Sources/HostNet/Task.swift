@@ -375,7 +375,9 @@ open class URLSessionTask: NSObject, NSCopying, @unchecked Sendable {
                 delegate.urlSession(job.session, downloadTask: task, didWriteData: count, totalBytesWritten: received, totalBytesExpectedToWrite: expected)
                 proceed()
             }
-        case .bytes(let stream): stream.push(data)
+        case .bytes(let stream):
+            // Nobody reads before the answer has come, so nobody would ask for the next piece.
+            response == nil ? finish(URLError.noAnswer(for: job.request.url)) : stream.push(data)
         }
     }
 
@@ -413,7 +415,7 @@ open class URLSessionTask: NSObject, NSCopying, @unchecked Sendable {
         end.load?.cancel()
         end.leftover?.load.cancel()
         let session = job.session
-        if case .bytes(let stream) = job.sink { stream.end(error) }
+        if case .bytes(let stream) = job.sink { stream.end(end.response == nil ? error ?? URLError.noAnswer(for: job.request.url) : error) }
         session.delegateQueue.addOperation { [self] in
             end.file?.close()
             switch job.sink {
@@ -445,7 +447,8 @@ open class URLSessionTask: NSObject, NSCopying, @unchecked Sendable {
         tellOpen { [self] in call(delegate, job.session, self) }
     }
 
-    /// Not after the task has ended: `didCompleteWithError` is the last call.
+    /// Not after the task has ended: `didCompleteWithError` is the last call. As with Apple's that holds only on a serial queue, which Apple asks
+    /// for: on another one a call that takes long is overtaken.
     private func tellOpen(_ call: @escaping @Sendable () -> Void) {
         job.session.delegateQueue.addOperation { [self] in if state != .completed || error == nil { call() } }
     }

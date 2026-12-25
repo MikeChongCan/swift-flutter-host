@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:math';
 
+import 'package:flutter/painting.dart' show MatrixUtils;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:swift_host/src/text.dart';
@@ -66,6 +67,26 @@ void main() {
     expect(scene.buttonAt(const Offset(-8, 20)), isNull);
     present(0);
     expect(scene.buttonAt(const Offset(-3, 60)), isNull);
+  });
+
+  test('the way of a node to the scene is the one of the painter, from the root on', () {
+    final writer = Writer(), scene = Scene();
+    scene.apply(twoButtons(writer));
+    writer.op(3, 0);
+    for (final value in [5.0, 7.0, 300.0, 300.0]) {
+      writer.f32(value);
+    }
+    writer.op(6, 1);
+    // Turned by 90 degrees about its middle (25, 20) and twice as large, moved by 1, 2.
+    for (final value in [0.5, 2.0, 2.0, 0.5, 0.5, 1.0, 2.0, 90.0]) {
+      writer.f32(value);
+    }
+    scene.apply(writer.batch());
+    final node = scene.nodes[1]!, corner = MatrixUtils.transformPoint(node.toScene, Offset.zero);
+    // 5 + 10 + 1 + 25 + 40, 7 + 0 + 2 + 20 - 50
+    expect(corner, within(distance: 0.001, from: const Offset(81, -21)));
+    expect(node.visibleOpacity, 0.5);
+    expect(MatrixUtils.transformPoint(scene.root.toScene, Offset.zero), const Offset(5, 7));
   });
 
   test('another major version, a wrong length and an unknown node are errors', () {

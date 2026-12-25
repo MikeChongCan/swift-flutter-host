@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:ffi';
 import 'dart:typed_data';
 
@@ -17,6 +18,10 @@ class _Library implements NativeLibrary {
 
   void batch(Uint8List bytes) => _next = bytes;
 
+  /// What Swift gives the focused field with the next answer.
+  (int, String, int, int)? text;
+  Uint8List lastEdit = Uint8List(0);
+
   Pointer<NativeRecord> _answer() {
     final bytes = _next;
     _next = null;
@@ -29,6 +34,19 @@ class _Library implements NativeLibrary {
       final memory = allocate<Uint8>(bytes.length);
       memory.asTypedList(bytes.length).setAll(0, bytes);
       _record.ref.batch = memory;
+    }
+    if (text case (final node, final string, final start, final end)?) {
+      text = null;
+      final units = utf8.encode(string), memory = allocate<Uint8>(units.length);
+      memory.asTypedList(units.length).setAll(0, units);
+      _record.ref
+        ..flags = 2
+        ..textNode = node
+        ..textOrigin = 1
+        ..text = memory
+        ..textLength = units.length
+        ..selectionStart = start
+        ..selectionEnd = end;
     }
     return _record;
   }
@@ -49,8 +67,9 @@ class _Library implements NativeLibrary {
     return _answer();
   };
   @override
-  Pointer<NativeRecord> Function(int, int, int, Pointer<Uint8>, int, int, int, int) get edit => (_, node, _, _, _, _, _, _) {
-    events.add('edit $node');
+  Pointer<NativeRecord> Function(int, int, int, Pointer<Uint8>, int, int, int, int) get edit => (_, node, _, text, length, start, end, _) {
+    lastEdit = Uint8List.fromList(text.asTypedList(length));
+    events.add('edit $node "${utf8.decode(text.asTypedList(length))}" $start..$end');
     return _answer();
   };
   @override
@@ -67,36 +86,41 @@ void _children(Writer writer, List<int> ids) {
   ids.forEach(writer.i32);
 }
 
-Uint8List _fields(List<int> ids) {
+/// `caret`: the selection that Swift gives each field, -1 for none.
+Uint8List _fields(List<int> ids, {int caret = -1}) {
   final writer = Writer();
   for (final id in ids) {
-    writer
-      ..op(1, id)
-      ..op(2, id)
-      ..u8(3)
-      ..u8(1)
-      ..string('text $id')
-      ..i32(-1)
-      ..i32(-1)
-      ..string('')
-      ..f32(16)
-      ..u8(400 & 0xff)
-      ..u8(400 >> 8);
-    for (var i = 0; i < 3 + 4; i++) {
-      writer.u8(0);
-    }
-    writer
-      ..u8(1)
-      ..u8(0)
-      ..u8(0)
-      ..u8(0)
-      ..op(3, id);
+    _field(writer, id, caret: caret);
+    writer.op(3, id);
     for (final value in [0.0, 50.0 * id, 200.0, 40.0]) {
       writer.f32(value);
     }
   }
   _children(writer, ids);
   return writer.batch();
+}
+
+void _field(Writer writer, int id, {int caret = -1}) {
+  writer
+    ..op(1, id)
+    ..op(2, id)
+    ..u8(3)
+    ..u8(1)
+    ..string('text $id')
+    ..i32(caret)
+    ..i32(caret)
+    ..string('')
+    ..f32(16)
+    ..u8(400 & 0xff)
+    ..u8(400 >> 8);
+  for (var i = 0; i < 3 + 4; i++) {
+    writer.u8(0);
+  }
+  writer
+    ..u8(1)
+    ..u8(0)
+    ..u8(0)
+    ..u8(0);
 }
 
 void main() {
@@ -106,16 +130,21 @@ void main() {
   SwiftTextFieldState field(WidgetTester tester, int id) =>
       tester.stateList<SwiftTextFieldState>(find.byType(SwiftTextField)).firstWhere((state) => state.widget.node.id == id);
 
-  Future<void> show(WidgetTester tester) async {
-    library = _Library(_fields([1, 2]));
+  Future<void> showBatch(WidgetTester tester, Uint8List batch) async {
+    library = _Library(batch);
     host = SwiftHost.attach(library);
     addTearDown(host.close);
     await tester.pumpWidget(Directionality(textDirection: TextDirection.ltr, child: SwiftView(host)));
+  }
+
+  Future<void> show(WidgetTester tester) async {
+    await showBatch(tester, _fields([1, 2]));
     for (final id in [1, 2]) {
       field(tester, id).focus.requestFocus();
       await tester.pump();
     }
-    expect(library.events, ['focusGained 1', 'focusLost 1', 'focusGained 2']);
+    // Flutter puts the caret at the end of a field that has none.
+    expect(library.events, ['focusGained 1', 'edit 1 "text 1" 6..6', 'focusLost 1', 'focusGained 2', 'edit 2 "text 2" 6..6']);
     library.events.clear();
   }
 
@@ -143,5 +172,102 @@ void main() {
     final broken = _Library(_fields([1])..[4] = 9);
     expect(() => SwiftHost.attach(broken), throwsFormatException);
     expect(broken.events, ['detach 1']);
+  });
+
+  testWidgets('the first key in a field with a caret reaches Swift', (tester) async {
+    await showBatch(tester, _fields([1], caret: 6));
+    field(tester, 1).focus.requestFocus();
+    await tester.pump();
+    library.events.clear();
+    tester.testTextInput.updateEditingValue(const TextEditingValue(text: 'text 1x', selection: TextSelection.collapsed(offset: 7)));
+    expect(library.events, ['edit 1 "text 1x" 7..7']);
+  });
+
+  testWidgets('a text that starts with U+FEFF keeps it, and its selection', (tester) async {
+    await showBatch(tester, _fields([1], caret: 6));
+    field(tester, 1).focus.requestFocus();
+    await tester.pump();
+    library.text = (1, '\uFEFF\uFEFFA', 3, 3);
+    host.drain();
+    final controller = field(tester, 1).controller;
+    expect(controller.text.codeUnits, [0xFEFF, 0xFEFF, 0x41]);
+    expect(controller.selection, const TextSelection.collapsed(offset: 3));
+    library.events.clear();
+    tester.testTextInput.updateEditingValue(const TextEditingValue(text: '\uFEFF\uFEFFAB', selection: TextSelection.collapsed(offset: 4)));
+    expect(library.lastEdit, [0xEF, 0xBB, 0xBF, 0xEF, 0xBB, 0xBF, 0x41, 0x42]);
+    expect(library.events.single, endsWith('4..4'));
+  });
+
+  group('a field in a container', () {
+    /// Container 1 at 100, 100, 200 x 100, with field 2 at 10, 20 in it.
+    Uint8List inside({double opacity = 1, double scale = 1, double degrees = 0}) {
+      final writer = Writer();
+      _field(writer, 2);
+      for (final (id, x, y, width, height) in [(1, 100.0, 100.0, 200.0, 100.0), (2, 10.0, 20.0, 100.0, 40.0)]) {
+        if (id == 1) {
+          writer
+            ..op(1, 1)
+            ..op(2, 1)
+            ..u8(0);
+        }
+        writer.op(3, id);
+        for (final value in [x, y, width, height]) {
+          writer.f32(value);
+        }
+      }
+      writer
+        ..op(4, 1)
+        ..i32(1)
+        ..i32(2)
+        ..op(6, 1);
+      for (final value in [opacity, scale, scale, 0.0, 0.0, 0.0, 0.0, degrees]) {
+        writer.f32(value);
+      }
+      _children(writer, [1]);
+      return writer.batch();
+    }
+
+    double painted(WidgetTester tester) => tester.widgetList<Opacity>(find.ancestor(of: find.byType(SwiftTextField), matching: find.byType(Opacity))).fold(1, (a, b) => a * b.opacity);
+
+    testWidgets('is not seen and gets no tap when that is transparent', (tester) async {
+      await showBatch(tester, inside(opacity: 0));
+      expect(painted(tester), 0);
+      await tester.tapAt(const Offset(130, 140));
+      await tester.pump();
+      expect(field(tester, 2).focus.hasFocus, isFalse);
+      expect(library.events, isEmpty);
+    });
+
+    testWidgets('keeps its state when that becomes transparent', (tester) async {
+      await showBatch(tester, inside(opacity: 0.5));
+      expect(painted(tester), 0.5);
+      final state = field(tester, 2);
+      await tester.tapAt(const Offset(130, 140));
+      await tester.pump();
+      expect(state.focus.hasFocus, isTrue);
+      final writer = Writer()..op(6, 1);
+      for (final value in [0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0]) {
+        writer.f32(value);
+      }
+      library.batch(writer.batch());
+      host.drain();
+      await tester.pump();
+      expect(field(tester, 2), same(state));
+      expect(painted(tester), 0);
+    });
+
+    testWidgets('is where the painter would draw it', (tester) async {
+      await showBatch(tester, inside(scale: 2));
+      expect(tester.getRect(find.byType(SwiftTextField)), const Rect.fromLTWH(120, 140, 200, 80));
+      await tester.tapAt(const Offset(310, 210));
+      await tester.pump();
+      expect(field(tester, 2).focus.hasFocus, isTrue);
+    });
+
+    testWidgets('turns with it', (tester) async {
+      await showBatch(tester, inside(degrees: 90));
+      // 10, 20 turned by 90 degrees about 100, 100 is 80, 110.
+      expect(tester.getTopLeft(find.byType(SwiftTextField)), within(distance: 0.01, from: const Offset(80, 110)));
+    });
   });
 }
