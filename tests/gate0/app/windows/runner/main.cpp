@@ -20,6 +20,12 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   // plugins.
   ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
 
+  // The Swift library, on this thread, because dispatch takes the thread that loads it for the main thread. As early as possible: a part of
+  // its preparation takes a quarter of a second on another thread, and the first attach waits for the rest of it.
+  if (HMODULE library = ::LoadLibraryW(L"gate0.dll")) {
+    if (auto prepare = reinterpret_cast<void (*)()>(::GetProcAddress(library, "sf_prepare"))) prepare();
+  }
+
   flutter::DartProject project(L"data");
 
   std::vector<std::string> command_line_arguments =

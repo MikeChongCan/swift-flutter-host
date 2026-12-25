@@ -89,16 +89,36 @@ static unsigned __stdcall thread_main(void *unused) { run(); return 0; }
 
 /// Once a second dispatch's manager thread looks at its busy worker threads, and all timers of dispatch wait for it: asyncAfter,
 /// Task.sleep. Its first look opens a wait chain session, and the first one of a process takes a quarter of a second. Later ones are free.
-static unsigned __stdcall open_first_wait_chain_session(void *unused) {
+///
+/// Two threads must not open their first session at the same time: the second one empties Windows' list of sessions (WctInitPackage looks
+/// whether that was done only before it waits for its lock). The first session is then unknown: closing it is an access violation, and
+/// GetThreadWaitChain refuses it for ever. Dispatch looks for the first time when it has its first worker thread, so sf_pump_start waits
+/// until this has ended, before any code of the app runs.
+static BOOL CALLBACK open_first_wait_chain_session(INIT_ONCE *once, void *unused, void **result) {
     HWCT session = OpenThreadWaitChainSession(0, NULL);
     if (session) CloseThreadWaitChainSession(session);
-    return 0;
+    return TRUE;
+}
+
+static void finish_preparation(void) {
+    static INIT_ONCE once = INIT_ONCE_STATIC_INIT;
+    InitOnceExecuteOnce(&once, open_first_wait_chain_session, NULL, NULL);
+}
+
+static unsigned __stdcall prepare_main(void *unused) { finish_preparation(); return 0; }
+
+void sf_prepare(void) {
+    HANDLE thread = (HANDLE)_beginthreadex(NULL, 0, prepare_main, NULL, 0, NULL);
+    if (thread) CloseHandle(thread);
 }
 #else
 static void *thread_main(void *unused) { run(); return NULL; }
+static void finish_preparation(void) {}
+void sf_prepare(void) {}
 #endif
 
 bool sf_pump_start(intptr_t work_handle) {
+    finish_preparation();
     LOCK();
     if (!started) {
         handle = work_handle;
@@ -106,8 +126,6 @@ bool sf_pump_start(intptr_t work_handle) {
         HANDLE thread = (HANDLE)_beginthreadex(NULL, 0, thread_main, NULL, 0, NULL);
         started = thread != NULL;
         if (started) CloseHandle(thread);
-        thread = (HANDLE)_beginthreadex(NULL, 0, open_first_wait_chain_session, NULL, 0, NULL);
-        if (thread) CloseHandle(thread);
 #else
         pthread_t thread;
         started = pthread_create(&thread, NULL, thread_main, NULL) == 0;

@@ -49,6 +49,10 @@ typedef struct {
     int64_t posted, answered, failed, extra;
 } sf_pump_stats;
 
+/// Starts slow work on a thread of its own; the first sf_attach waits until it has ended. Windows only: a quarter of a second (pump.c).
+/// Dart calls it when it opens the library. A Windows app that must show its first frame early also calls it at the start of the process.
+/// Code of the app that uses global queues must not run before sf_attach.
+SF_FOR_DART void sf_prepare(void);
 /// `handle`: a file descriptor that is readable while there is work, or on Windows an auto-reset event. Starts the thread once.
 /// Returns whether it runs.
 bool sf_pump_start(intptr_t handle);
