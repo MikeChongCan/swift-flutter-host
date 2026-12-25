@@ -481,7 +481,7 @@ public struct Text: Equatable {
                 if intent.contains(.strikethrough) { part = part.strikethrough() }
             }
             if let link = run.link { part.modifiers.append(.link(link)) }
-            #if !canImport(AppKit) && !canImport(UIKit)
+            #if os(Android) || os(Linux) || os(Windows)
             if let tracking = run[TextAttributes.TrackingAttribute.self] ?? run[TextAttributes.KerningAttribute.self] {
                 part = part.tracking(tracking)
             }
@@ -677,8 +677,8 @@ public enum TextAttributes {
     public enum FontAttribute: AttributedStringKey { public typealias Value = Font; public static let name = "SwiftUI.Font" }
     public enum ForegroundColorAttribute: AttributedStringKey { public typealias Value = Color; public static let name = "SwiftUI.ForegroundColor" }
     public enum BackgroundColorAttribute: AttributedStringKey { public typealias Value = Color; public static let name = "SwiftUI.BackgroundColor" }
-    #if !canImport(AppKit) && !canImport(UIKit)
-    // Where no AppKit or UIKit scope declares them (Windows, Linux), as Apple's SwiftUI scope has them.
+    #if os(Android) || os(Linux) || os(Windows)
+    // Where no AppKit or UIKit scope declares them, as Apple's SwiftUI scope has them.
     public enum TrackingAttribute: AttributedStringKey { public typealias Value = CGFloat; public static let name = "SwiftUI.Tracking" }
     public enum KerningAttribute: AttributedStringKey { public typealias Value = CGFloat; public static let name = "SwiftUI.Kerning" }
     public enum BaselineOffsetAttribute: AttributedStringKey { public typealias Value = CGFloat; public static let name = "SwiftUI.BaselineOffset" }
@@ -711,7 +711,7 @@ extension AttributeScopes {
         public let font: TextAttributes.FontAttribute
         public let foregroundColor: TextAttributes.ForegroundColorAttribute
         public let backgroundColor: TextAttributes.BackgroundColorAttribute
-        #if !canImport(AppKit) && !canImport(UIKit)
+        #if os(Android) || os(Linux) || os(Windows)
         public let tracking: TextAttributes.TrackingAttribute
         public let kern: TextAttributes.KerningAttribute
         public let baselineOffset: TextAttributes.BaselineOffsetAttribute
