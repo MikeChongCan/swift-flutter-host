@@ -1,0 +1,28 @@
+# Temporary: why does planning the archive's build take up to 53 minutes on Windows?
+name: Plan trial
+on:
+  push:
+    branches: [wip/prebuilt]
+    paths: [.github/plan-trial.py, .github/workflows/plan-trial.yml]
+permissions:
+  contents: read
+env:
+  SWIFT_VERSION: 6.4.4
+  FLUTTER_VERSION: 3.50.1
+  RUST_VERSION: 1.99.1
+jobs:
+  plan:
+    name: ${{ matrix.variant }} ${{ matrix.try }}
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [as-it-is, same-hashes, target, product-host, product-modules, no-host-product, dynamic]
+        try: [1, 2]
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-windows
+        with: { tools: python }
+      - shell: cmd
+        run: .github\windows-run.cmd python .github\plan-trial.py ${{ matrix.variant }}
