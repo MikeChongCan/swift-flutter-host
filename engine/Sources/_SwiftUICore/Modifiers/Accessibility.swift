@@ -232,7 +232,7 @@ extension View {
         _accessibility { if isDirectTouchArea { $0.addedTraits.insert(.allowsDirectInteraction) } }
     }
     /// Charts audio graphs are iOS-only; the descriptor is not used on macOS.
-    public func accessibilityChartDescriptor<R>(_ representable: R) -> some View { self }
+    public func accessibilityChartDescriptor<R>(_ representable: R) -> some View { _unsupported() }
     public func accessibilityScrollStatus(_ status: Text, isEnabled: Bool = true) -> some View { _accessibility { if isEnabled { $0.value = status.plainString } } }
 }
 

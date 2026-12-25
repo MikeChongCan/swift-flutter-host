@@ -413,7 +413,7 @@ public struct ScrollTransitionConfiguration: Sendable {
         return copy
     }
 
-    public func animation(_ animation: Animation) -> ScrollTransitionConfiguration { self }
+    public func animation(_ animation: Animation) -> ScrollTransitionConfiguration { _noteUnsupported(self) }
 }
 
 public struct ScrollTransitionThreshold: Sendable {

@@ -6,11 +6,13 @@ import _SwiftUICore
 enum Wire {
     static let magic: UInt32 = 0x3142_4653 // "SFB1"
     static let major: UInt16 = 1
-    static let minor: UInt16 = 0
+    static let minor: UInt16 = 1
     static let headerLength = 24
 
     enum Op: UInt8 {
         case create = 1, content, frame, children, destroy, presentation
+        /// The name of something that is not supported, once per session. For node 0.
+        case report
     }
 
     enum NodeKind: UInt8 {

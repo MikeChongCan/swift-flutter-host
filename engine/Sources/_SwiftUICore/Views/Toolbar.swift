@@ -137,7 +137,7 @@ public protocol ToolbarContent {
 
 extension ToolbarContent {
     /// The toolbar's shared glass is the platform's; items draw as given.
-    public func sharedBackgroundVisibility(_ visibility: Visibility) -> some ToolbarContent { self }
+    public func sharedBackgroundVisibility(_ visibility: Visibility) -> some ToolbarContent { _noteUnsupported(self, visibility != .automatic) }
 
     public func _toolbarItems(into items: inout [(ToolbarItemPlacement, any View)]) {
         body._toolbarItems(into: &items)
@@ -391,8 +391,8 @@ extension View {
         toolbar(content: content)
     }
 
-    public func toolbarRole(_ role: ToolbarRole) -> some View { self }
-    public func toolbarTitleDisplayMode(_ mode: ToolbarTitleDisplayMode) -> some View { self }
+    public func toolbarRole(_ role: ToolbarRole) -> some View { _unsupported(role != .automatic) }
+    public func toolbarTitleDisplayMode(_ mode: ToolbarTitleDisplayMode) -> some View { _unsupported(mode != .automatic) }
 }
 
 public enum ToolbarRole: Sendable { case automatic, navigationStack, browser, editor }

@@ -22,9 +22,9 @@ extension Text {
         public static let `default` = layoutBased
     }
 
-    public func textScale(_ scale: Text.Scale, isEnabled: Bool = true) -> Text { self }
-    public func typesettingLanguage(_ language: Locale.Language, isEnabled: Bool = true) -> Text { self }
-    public func typesettingLanguage(_ language: TypesettingLanguage, isEnabled: Bool = true) -> Text { self }
+    public func textScale(_ scale: Text.Scale, isEnabled: Bool = true) -> Text { _noteUnsupported(self, isEnabled && scale != .default) }
+    public func typesettingLanguage(_ language: Locale.Language, isEnabled: Bool = true) -> Text { _noteUnsupported(self, isEnabled) }
+    public func typesettingLanguage(_ language: TypesettingLanguage, isEnabled: Bool = true) -> Text { _noteUnsupported(self, isEnabled && language.language != nil) }
 }
 
 /// The language used for line breaking and hyphenation (layout uses the system's rules).
@@ -40,12 +40,12 @@ extension View {
         transformEnvironment(\.font) { font in font = (font ?? .body).width(width ?? .standard) }
     }
 
-    public func typesettingLanguage(_ language: TypesettingLanguage, isEnabled: Bool = true) -> some View { self }
+    public func typesettingLanguage(_ language: TypesettingLanguage, isEnabled: Bool = true) -> some View { _unsupported(isEnabled && language.language != nil) }
 
     /// Text alignment follows the layout direction (left-to-right here).
-    public func multilineTextAlignment(strategy: Text.AlignmentStrategy) -> some View { self }
+    public func multilineTextAlignment(strategy: Text.AlignmentStrategy) -> some View { _unsupported(strategy != .default) }
 
-    public func writingDirection(strategy: Text.WritingDirectionStrategy) -> some View { self }
+    public func writingDirection(strategy: Text.WritingDirectionStrategy) -> some View { _unsupported(strategy != .default) }
 
     /// Updates a preference from an anchor of this view.
     public func transformAnchorPreference<A, K: PreferenceKey>(key: K.Type = K.self, value: Anchor<A>.Source, transform: @escaping (inout K.Value, Anchor<A>) -> Void) -> some View {

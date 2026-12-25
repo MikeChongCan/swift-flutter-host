@@ -66,9 +66,9 @@ public struct TableColumn<RowValue> {
         return copy
     }
 
-    public func defaultVisibility(_ visibility: Visibility) -> TableColumn { self }
-    public func customizationID(_ id: String) -> TableColumn { self }
-    public func alignment(_ alignment: TextAlignment) -> TableColumn { self }
+    public func defaultVisibility(_ visibility: Visibility) -> TableColumn { _noteUnsupported(self, visibility != .automatic) }
+    public func customizationID(_ id: String) -> TableColumn { _noteUnsupported(self) }
+    public func alignment(_ alignment: TextAlignment) -> TableColumn { _noteUnsupported(self) }
 }
 
 /// Columns generated from data (`TableColumnForEach`).

@@ -59,9 +59,9 @@ extension View {
 
     /// Focus sections and default-focus preferences steer the tvOS/visionOS focus engine; macOS
     /// moves keyboard focus through the key-view loop instead.
-    public func focusSection() -> some View { self }
-    public func prefersDefaultFocus(_ prefersDefaultFocus: Bool = true, in namespace: Namespace.ID) -> some View { self }
-    public func focusScope(_ namespace: Namespace.ID) -> some View { self }
+    public func focusSection() -> some View { _unsupported() }
+    public func prefersDefaultFocus(_ prefersDefaultFocus: Bool = true, in namespace: Namespace.ID) -> some View { _unsupported(prefersDefaultFocus) }
+    public func focusScope(_ namespace: Namespace.ID) -> some View { _unsupported() }
 }
 
 public struct DefaultFocusEvaluationPriority: Hashable, Sendable {
@@ -505,7 +505,7 @@ public struct MenuActionDismissBehavior: Hashable, Sendable {
 
 extension View {
     /// macOS menus always list items in declaration order (priority ordering is an iOS layout).
-    public func menuOrder(_ order: MenuOrder) -> some View { self }
+    public func menuOrder(_ order: MenuOrder) -> some View { _unsupported(order != .automatic) }
     /// NSMenu closes after an action; menus that stay open are an iOS/visionOS behavior.
-    public func menuActionDismissBehavior(_ behavior: MenuActionDismissBehavior) -> some View { self }
+    public func menuActionDismissBehavior(_ behavior: MenuActionDismissBehavior) -> some View { _unsupported(behavior != .automatic) }
 }

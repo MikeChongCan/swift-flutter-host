@@ -238,7 +238,7 @@ extension View {
         }
     }
 
-    public func submitLabel(_ label: SubmitLabel) -> some View { self }
+    public func submitLabel(_ label: SubmitLabel) -> some View { _unsupported(label != .return) }
 }
 
 public struct SubmitTriggers: OptionSet, Sendable {

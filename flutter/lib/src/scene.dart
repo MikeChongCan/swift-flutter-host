@@ -118,6 +118,9 @@ class Scene {
   final root = SceneNode(0);
   late final Map<int, SceneNode> nodes = {0: root};
 
+  /// What the app uses and Swift or this package does not support. Swift has logged it.
+  final reports = <String>[];
+
   Iterable<SceneNode> get fields => nodes.values.where((node) => node.kind == NodeKind.textField);
 
   /// Applies one or more batches, in order.
@@ -176,6 +179,8 @@ class Scene {
           ..offsetX = reader.f32()
           ..offsetY = reader.f32()
           ..degrees = reader.f32();
+      case 7:
+        reports.add(reader.string());
       default:
         throw FormatException('unknown operation $op');
     }

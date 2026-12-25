@@ -56,7 +56,8 @@ our_members = {n for k, n in ours}
 our_member_bases = {base(n) for n in our_members}
 
 def without_effect():
-    """Modifiers that only give the view back: `func blur(...) -> some View { self }`. In every form that the engine has."""
+    """Modifiers that only give the view back, in every form that the engine has: `func blur(...) -> some View { _unsupported(...) }`, which the
+    app is told about, or `{ self }`, which is silent. Returns name -> whether it is reported."""
     does = collections.defaultdict(set)
     for folder, _, files in os.walk(root + "/engine/Sources/_SwiftUICore"):
         for file in files:
@@ -67,8 +68,9 @@ def without_effect():
                     result = re.search(r"\) *(?:async |throws )*-> *(?:some View|Self)[^{\n]*\{", rest)
                     following = re.search(r"\bfunc \w", rest)
                     if result and not (following and following.start() < result.start()):
-                        does["View." + f.group(1)].add(bool(re.match(r"\s*(?:return )?self\s*\}", rest[result.end():])))
-    return {n for n, kinds in does.items() if kinds == {True}}
+                        inside = rest[result.end():]
+                        does["View." + f.group(1)].add("reported" if re.match(r"\s*_unsupported\(", inside) else "silent" if re.match(r"\s*(?:return )?self\s*\}", inside) else "works")
+    return {n: "silent" not in kinds for n, kinds in does.items() if "works" not in kinds}
 
 def modifiers(symbols): return sorted({n for k, n in symbols if k == "swift.method" and n.startswith("View.")})
 rows = []
@@ -122,8 +124,9 @@ w("**Two different questions.** A name that is there compiles. That says nothing
 w("## 1. Declared in the engine: does the code compile?\n")
 w("| | Declared |\n|---|---|")
 w(f"| View modifiers, by name (`padding`) | **{part(have_names, names)}** |")
-silent = [n for n in have_names if n in nothing]
-w(f"| of these, modifiers that compile but **do nothing** | {len(silent)} |")
+idle = [n for n in have_names if n in nothing]
+silent = [n for n in idle if not nothing[n]]
+w(f"| of these, modifiers that compile but **do nothing** | {len(idle)}, of which {len(idle) - len(silent)} are reported to the app |")
 w(f"| View modifiers, each form (`padding(_:_:)`) | {part(have_exact, exact)} |")
 w(f"| Views (types that conform to `View`) | **{part(have_views, views)}** |")
 w(f"| All types and protocols | {part(have_types, types)} |")
@@ -131,14 +134,13 @@ w(f"| Their members: functions, properties, initializers | {part(have_members, m
 w("A form counts when its name and argument labels are the same. Two forms that differ only in types count as one. Members that the engine gives in another way "
   "(for example from a protocol) count as missing, so the last row is a lower limit. The engine is read as built for macOS, plus the types and modifiers that it has only on other systems.\n")
 rows = [l.rstrip("\n").split("\t") for l in open(root + "/docs/flutter-status.tsv")][1:]
-good = [r for r in rows if (len(r) < 2 or not r[1]) and 'View.' + r[0] not in silent]
+good = [r for r in rows if (len(r) < 2 or not r[1]) and 'View.' + r[0] not in idle]
 w("## 2. Drawn by Flutter: does it show?\n")
 w(f"**{len(good)} of {len(rows)}** often used views and modifiers are taken without a report. This is a sample that we chose, not a share of the whole API. "
   "`StatusTests` measures it: it shows each one and collects what the Flutter backend reports as missing. "
   "No report does not prove that the picture is right.\n")
-quiet = {n[5:] for n in silent}
 w("| View or modifier | Flutter backend |\n|---|---|")
-for r in rows: w(f"| {r[0]} | {'does nothing, see part 5' if r[0] in quiet else 'no report' if len(r) < 2 or not r[1] else 'missing: ' + r[1]} |")
+for r in rows: w(f"| {r[0]} | {'no report' if len(r) < 2 or not r[1] else 'missing: ' + r[1]} |")
 w("\n## 3. View modifiers by topic\n")
 w("| Topic | Names declared |\n|---|---|")
 by = collections.defaultdict(list)
@@ -156,8 +158,10 @@ fold("Other types", [t for t in types if t not in our_types and t not in view_ty
 partial = [n for n in have_names if any(e not in our_methods for e in exact if base(e) == n)]
 fold("Modifiers that are there, but not in every form", [n[5:] for n in partial])
 w("## 5. Declared, but without any effect\n")
-w("The engine takes these and gives the view back unchanged, without a word. That breaks our rule \"never silent\"; each one needs a report or an implementation. "
-  "On a phone or a PC some of them have nothing to do.\n")
-fold("Modifiers", [n[5:] for n in silent])
+w("The engine takes these and gives the view back unchanged. A debug build shows a banner with their names, a release build logs each one once. "
+  "A value that asks for what happens anyway, like `navigationBarBackButtonHidden(false)`, is not reported.\n")
+fold("Modifiers, reported", [n[5:] for n in idle if nothing[n]])
+w("These say nothing. They turn off an effect that the engine does not have, so there is nothing to report.\n")
+fold("Modifiers, silent", [n[5:] for n in silent])
 open(root + "/docs/API-STATUS.md", "w").write("\n".join(out).rstrip() + "\n")
-print(f"without effect {len(silent)}, modifiers {part(have_names, names)}, forms {part(have_exact, exact)}, views {part(have_views, views)}, types {part(have_types, types)}, members {part(have_members, members)}, Flutter {len(good)} of {len(rows)}")
+print(f"without effect {len(idle)}, silent {len(silent)}, modifiers {part(have_names, names)}, forms {part(have_exact, exact)}, views {part(have_views, views)}, types {part(have_types, types)}, members {part(have_members, members)}, Flutter {len(good)} of {len(rows)}")

@@ -480,5 +480,5 @@ extension Gradient {
         public static let perceptual = ColorSpace(value: 1)
     }
 
-    public func colorSpace(_ space: ColorSpace) -> Gradient { self }
+    public func colorSpace(_ space: ColorSpace) -> Gradient { _noteUnsupported(self) }
 }

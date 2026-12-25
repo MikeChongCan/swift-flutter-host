@@ -449,6 +449,8 @@ public protocol RenderBackend: PlatformServices {
     func didCommit()
     /// Applies `node.accessibility` to the node's view.
     func updateAccessibility(of view: AnyObject, node: RenderNode)
+    /// The app uses an API that the engine does not carry out (`_UnsupportedModifier`). For what is no view see `UnsupportedNotes`.
+    func reportUnsupported(_ name: String, path: ViewPath)
 }
 
 extension RenderBackend {
@@ -468,6 +470,7 @@ extension RenderBackend {
     public func willCommit() {}
     public func didCommit() {}
     public func updateAccessibility(of view: AnyObject, node: RenderNode) {}
+    public func reportUnsupported(_ name: String, path: ViewPath) {}
     public func presentFileDialog(_ request: FileDialogRequest, completion: @escaping @MainActor ([URL]?) -> Void) {
         completion(nil)
     }

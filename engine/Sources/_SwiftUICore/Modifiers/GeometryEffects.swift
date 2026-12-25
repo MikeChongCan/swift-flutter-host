@@ -256,5 +256,5 @@ extension View {
 
     /// Isolates the view's geometry from its parent's animations (subviews animate from their
     /// own previous frames, which is how this renderer already animates).
-    public func geometryGroup() -> some View { self }
+    public func geometryGroup() -> some View { _unsupported() }
 }

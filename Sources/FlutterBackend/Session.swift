@@ -45,9 +45,10 @@ public final class Session {
         }
         // Weak: the app may keep something of the graph after the session has ended.
         graph.clock = { [weak self] in self?.clock ?? sf_monotonic_time() }
-        backend.unsupported = { [weak self] name, node in
+        backend.unsupported = { [weak self] name, place, isNew in
             self?.stats.unsupported += 1
-            HostLog.write("unsupported \(name) at \(node?.path.map { "\($0)" } ?? "?")")
+            // Every use counts; the log has each name once, with the first place.
+            if isNew { HostLog.write("unsupported \(name) at \(place ?? "?")") }
         }
     }
 

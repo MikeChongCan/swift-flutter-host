@@ -459,8 +459,8 @@ extension View {
         alert(Text(title), isPresented: isPresented, actions: actions, message: message)
     }
 
-    public func presentationDetents(_ detents: Set<PresentationDetent>) -> some View { self }
-    public func presentationDragIndicator(_ visibility: Visibility) -> some View { self }
+    public func presentationDetents(_ detents: Set<PresentationDetent>) -> some View { _unsupported(!detents.isEmpty && detents != [.large]) }
+    public func presentationDragIndicator(_ visibility: Visibility) -> some View { _unsupported(visibility == .visible) }
 }
 
 public enum Visibility: Hashable, Sendable { case automatic, visible, hidden }

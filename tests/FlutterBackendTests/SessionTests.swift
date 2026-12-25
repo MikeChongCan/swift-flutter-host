@@ -19,7 +19,7 @@ import _SwiftUICore
 
 /// Reads the operations of a batch as Dart does.
 private struct Batch {
-    var operations: [Wire.Op] = [], texts: [Int32: String] = [:], fieldCarriesText: [Int32: Bool] = [:], buttons: [Int32] = [], fields: [Int32] = []
+    var operations: [Wire.Op] = [], texts: [Int32: String] = [:], fieldCarriesText: [Int32: Bool] = [:], buttons: [Int32] = [], fields: [Int32] = [], reports: [String] = []
     init(_ bytes: [UInt8]) {
         var at = 0
         func integer<T: FixedWidthInteger>(_: T.Type) -> T {
@@ -41,6 +41,7 @@ private struct Batch {
                 operations.append(op)
                 switch op {
                 case .create, .destroy: break
+                case .report: reports.append(string())
                 case .frame: at += 16
                 case .presentation: at += 32
                 case .children: let n = Int(integer(Int32.self)); at += 4 * n
@@ -465,5 +466,20 @@ private struct Batch {
         #expect(lines.contains { $0.contains("redacted") } && lines.contains { $0.contains("Button: buttonStyle") })
         session.backend.share(["a"])
         #expect(lines.contains { $0.contains("share") })
+    }
+
+    /// The log and Dart's banner get each name once, the counter every use. A report never lands inside another operation.
+    @Test func aModifierWithoutEffectIsReportedOnce() {
+        let log = HostLog.write
+        defer { HostLog.write = log }
+        nonisolated(unsafe) var lines: [String] = []
+        HostLog.write = { lines.append($0) }
+        let session = session(VStack { Text("a").underline().blur(radius: 2); Text("b").underline().blur(radius: 2) })
+        let batch = frame(session, 100)
+        #expect(batch.reports.sorted() == ["Text: strikethrough, underline", "blur"])
+        #expect(Set(batch.texts.values) == ["a", "b"])
+        #expect(lines.filter { $0.hasPrefix("unsupported blur at ") }.count == 1)
+        #expect(session.stats.unsupported >= 4)
+        #expect(frame(session, 101).reports.isEmpty)
     }
 }
