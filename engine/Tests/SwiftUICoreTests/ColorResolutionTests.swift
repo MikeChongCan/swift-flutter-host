@@ -36,7 +36,8 @@ struct ColorResolutionTests {
         #expect(ForegroundStyle()._resolveColor(in: environment) == Color.Resolved(red: 1, green: 0, blue: 0, opacity: 0.5 / 0.85))
         #expect(HierarchicalShapeStyle.primary._resolveColor(in: environment) == red.resolve(in: environment))
         set(HierarchicalShapeStyle.secondary)
-        #expect(ForegroundStyle()._resolveColor(in: environment).opacity == 0.5 / 0.85)
+        let half: Float = 0.5 / 0.85
+        #expect(ForegroundStyle()._resolveColor(in: environment).opacity == half)
         environment.foregroundStyle = nil
         set(HierarchicalShapeStyle.secondary.opacity(0.5))
         #expect(ForegroundStyle()._resolveColor(in: environment).opacity == 0.25)
