@@ -273,8 +273,8 @@ def archive(target, version, folder, plug_ins):
 
     shutil.copytree(os.path.join(root, "flutter"), out + "/flutter",
                     ignore=shutil.ignore_patterns(".dart_tool", ".gradle", "build", "test", "pubspec.lock"))
-    tools = ["windows-swift.cmd", "windows-prebuilt.ps1"] if is_windows else \
-            ["android-swift", "android-build.sh", "check-swift", "android-apk", "android-check", "android-ndk-version"]
+    tools = ["windows-swift.cmd", "windows-prebuilt.ps1", "image-assets"] if is_windows else \
+            ["android-swift", "android-build.sh", "check-swift", "android-apk", "android-check", "android-ndk-version", "image-assets"]
     for tool in tools: copy(os.path.join(root, "tools", tool), f"{out}/tools/{tool}")
     copy(os.path.join(root, "docs", "prebuilt.md"), out + "/README.md")
     add_licences(products, out, target)

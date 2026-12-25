@@ -88,6 +88,10 @@ public final class HeadlessBackend: RenderBackend {
 
     public init() {}
 
+    /// The APIs that the engine does not carry out, one entry for each use.
+    public private(set) var unsupported: [String] = []
+    public func reportUnsupported(_ name: String, path: ViewPath) { unsupported.append(name) }
+
     // MARK: Rendering
 
     public func makeView(for node: RenderNode) -> AnyObject {

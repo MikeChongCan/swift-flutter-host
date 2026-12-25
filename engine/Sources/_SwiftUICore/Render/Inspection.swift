@@ -66,13 +66,14 @@ public enum _Inspection {
         case .colorWell:
             return .element(role: "colorwell", label: label(""), value: givenValue, leaf: true)
         case .image(let image):
+            if image.isDecorative, given == nil { return .hidden }
             let name: String
             switch image.source {
             case .system(let symbol): name = symbol
             case .named(let named): name = named
             case .platform: name = ""
             }
-            return .element(role: "image", label: label(name), value: givenValue, leaf: true)
+            return .element(role: "image", label: label(image.accessibilityLabel ?? name), value: givenValue, leaf: true)
         case .scrollView:
             return .element(role: "scrollarea", label: label(""), value: givenValue, leaf: false)
         case .effect(.tapTarget):

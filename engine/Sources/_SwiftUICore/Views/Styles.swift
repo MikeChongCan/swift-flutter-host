@@ -230,10 +230,12 @@ public struct AutomaticDisclosureGroupStyle: DisclosureGroupStyle {
                     Image(systemName: "chevron.right")
                         .font(.system(size: 10, weight: .semibold))
                         .rotationEffect(.degrees(configuration.isExpanded ? 90 : 0))
+                        .accessibilityHidden(true)
                     configuration.label
                 }
             }
             .buttonStyle(.plain)
+            .accessibilityValue(configuration.isExpanded ? "Expanded" : "Collapsed")
             if configuration.isExpanded {
                 VStack(alignment: .leading) { configuration.content }
                     .padding(.leading, 16)

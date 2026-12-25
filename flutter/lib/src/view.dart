@@ -1,10 +1,13 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/widgets.dart';
 
 import 'host.dart';
 import 'scene.dart';
+import 'scroll.dart';
+import 'semantics.dart';
 
 /// Shows the host's scene. Minimal host for gate 0: text fields lie on top of the painted nodes. The one host widget with the scene's
 /// z-order (plan, rule 29) replaces it at gate 2.
@@ -17,43 +20,183 @@ class SwiftView extends StatelessWidget {
     // Another host counts its nodes from 1 again: nothing of the old one may be used for them.
     key: ObjectKey(host),
     listenable: host,
-    builder: (context, _) => Stack(
-      children: [
-        Positioned.fill(
-          child: RawGestureDetector(
-            behavior: HitTestBehavior.opaque,
-            gestures: {
-              TapGestureRecognizer: GestureRecognizerFactoryWithHandlers<TapGestureRecognizer>(
-                TapGestureRecognizer.new,
-                (tap) => tap.onTapUp = (details) {
-                  final button = host.scene.buttonAt(details.localPosition);
-                  if (button != null) host.send(HostEvent.primary, button.id);
-                },
+    builder: (context, _) => SceneSemantics(
+      host,
+      child: Stack(
+        children: [
+          Positioned.fill(
+            child: _SceneButtons(host, child: CustomPaint(painter: _ScenePainter(host))),
+          ),
+          for (final node in host.scene.scrolls)
+            _Placed(node, key: ValueKey(node.id), accepts: (position) => host.scene.scrollsAt(position).contains(node), child: SceneScroll(host, node)),
+          for (final node in host.scene.fields)
+            _Placed(
+              node,
+              key: ValueKey(node.id),
+              child: IgnorePointer(
+                ignoring: !node.isTouchable,
+                child: Opacity(opacity: node.visibleOpacity, child: FieldSemantics(host, node, child: SwiftTextField(host, node, node.field!))),
               ),
-            },
-            child: CustomPaint(painter: _ScenePainter(host)),
-          ),
-        ),
-        for (final node in host.scene.fields)
-          // Always the same widgets, so a field keeps its state while it moves or fades.
-          Positioned(
-            key: ValueKey(node.id),
-            left: 0,
-            top: 0,
-            width: node.frame.width,
-            height: node.frame.height,
-            child: Transform(
-              transform: node.toScene,
-              child: IgnorePointer(ignoring: node.visibleOpacity <= 0, child: Opacity(opacity: node.visibleOpacity, child: SwiftTextField(host, node, node.field!))),
             ),
-          ),
-      ],
+          // A release build only has the log.
+          if (kDebugMode && host.scene.reports.isNotEmpty) Align(alignment: Alignment.bottomRight, child: UnsupportedBanner(host.scene.reports)),
+        ],
+      ),
     ),
   );
 }
 
+/// Puts a widget where the scene has its node, cut like it. Always the same widgets, so the child keeps its state while it moves or fades.
+class _Placed extends StatelessWidget {
+  const _Placed(this.node, {super.key, this.accepts, required this.child});
+  final SceneNode node;
+  final bool Function(Offset position)? accepts;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Positioned.fill(
+    child: PassOn(
+      accepts: accepts,
+      child: _Clipped(
+        node.visibleArea,
+        child: Stack(
+          clipBehavior: Clip.none,
+          children: [
+            Positioned(
+              left: 0,
+              top: 0,
+              width: node.frame.width,
+              height: node.frame.height,
+              child: Transform(transform: node.toScene, child: child),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+}
+
+/// Sends the taps of the painted buttons to Swift, and shows which one is held.
+class _SceneButtons extends StatefulWidget {
+  const _SceneButtons(this.host, {required this.child});
+  final SwiftHost host;
+  final Widget child;
+
+  @override
+  State<_SceneButtons> createState() => _SceneButtonsState();
+}
+
+class _SceneButtonsState extends State<_SceneButtons> {
+  /// Always the same: another host gets another state (see the key above).
+  late final host = widget.host;
+
+  void _hold(SceneNode? button) {
+    final held = host.scene.heldButton, old = held.value;
+    if (identical(old, button)) return;
+    held.value = button;
+    // Swift may have removed the old one.
+    if (old != null && old.hearsPress && identical(host.scene.nodes[old.id], old)) host.send(HostEvent.pressed, old.id, 0);
+    if (button != null && button.hearsPress) host.send(HostEvent.pressed, button.id, 1);
+  }
+
+  /// Not at once: it can be called while the view goes, when nothing may be built.
+  void _letGo() => scheduleMicrotask(() => _hold(null));
+
+  void _touched(Offset position) {
+    final button = host.scene.buttonAt(position);
+    var hasStopped = false;
+    for (var node = button; node != null; node = node.parent) {
+      hasStopped |= node.stoppedByTouch.isNotEmpty;
+      node.stoppedByTouch.clear();
+    }
+    _hold(hasStopped ? null : button);
+  }
+
+  void _tapped(Offset position) {
+    final scene = host.scene, held = scene.heldButton.value;
+    _hold(null);
+    // Not a button that has come under the finger meanwhile, nor one that was disabled or removed.
+    if (held != null && identical(scene.buttonAt(position), held)) host.send(HostEvent.primary, held.id);
+  }
+
+  @override
+  void dispose() {
+    _letGo();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => RawGestureDetector(
+    behavior: HitTestBehavior.opaque,
+    // The buttons say it themselves.
+    excludeFromSemantics: true,
+    gestures: {
+      TapGestureRecognizer: GestureRecognizerFactoryWithHandlers<TapGestureRecognizer>(
+        TapGestureRecognizer.new,
+        (tap) => tap
+          ..onTapDown = ((details) => _touched(details.localPosition))
+          ..onTapUp = ((details) => _tapped(details.localPosition))
+          ..onTapCancel = _letGo,
+      ),
+    },
+    child: widget.child,
+  );
+}
+
+/// Debug builds: how many APIs the app uses that are not supported. A tap shows their names.
+class UnsupportedBanner extends StatefulWidget {
+  const UnsupportedBanner(this.names, {super.key});
+  final List<String> names;
+
+  @override
+  State<UnsupportedBanner> createState() => _UnsupportedBannerState();
+}
+
+class _UnsupportedBannerState extends State<UnsupportedBanner> {
+  bool _isOpen = false;
+
+  @override
+  Widget build(BuildContext context) => GestureDetector(
+    behavior: HitTestBehavior.opaque,
+    onTap: () => setState(() => _isOpen = !_isOpen),
+    child: Container(
+      color: const Color(0xFFCC0000),
+      padding: const EdgeInsets.all(6),
+      child: SingleChildScrollView(
+        child: Text(
+          _isOpen ? 'Not supported:\n${widget.names.join('\n')}' : '${widget.names.length} not supported',
+          textDirection: TextDirection.ltr,
+          style: const TextStyle(color: Color(0xFFFFFFFF), fontSize: 12),
+        ),
+      ),
+    ),
+  );
+}
+
+/// Cuts its child to an area of the scene, also for touches. Without an area it does nothing, but it is there, so the child keeps its state.
+class _Clipped extends StatelessWidget {
+  const _Clipped(this.area, {required this.child});
+  final Path? area;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) =>
+      ClipPath(clipper: area == null ? null : _Area(area!), clipBehavior: area == null ? Clip.none : Clip.antiAlias, child: child);
+}
+
+class _Area extends CustomClipper<Path> {
+  const _Area(this.path);
+  final Path path;
+
+  @override
+  Path getClip(Size size) => path;
+
+  @override
+  bool shouldReclip(_Area old) => old.path != path;
+}
+
 class _ScenePainter extends CustomPainter {
-  _ScenePainter(this.host) : super(repaint: host);
+  _ScenePainter(this.host) : super(repaint: Listenable.merge([host, host.scene.loadedImages, host.scene.heldButton]));
   final SwiftHost host;
 
   @override
@@ -197,19 +340,23 @@ class SwiftTextFieldState extends State<SwiftTextField> {
       enableSuggestions: true,
       keyboardType: content.isMultiline ? TextInputType.multiline : TextInputType.text,
     );
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: content.isEnabled ? focus.requestFocus : null,
-      child: Stack(
-        children: [
-          ListenableBuilder(
-            listenable: controller,
-            builder: (_, _) => controller.text.isEmpty
-                ? Text(content.placeholder, maxLines: 1, style: editor.style.copyWith(color: const Color(0x4D3C3C43)))
-                : const SizedBox.shrink(),
-          ),
-          editor,
-        ],
+    return FieldStop(
+      widget.host,
+      widget.node,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: content.isEnabled ? focus.requestFocus : null,
+        child: Stack(
+          children: [
+            ListenableBuilder(
+              listenable: controller,
+              builder: (_, _) => controller.text.isEmpty
+                  ? ExcludeSemantics(child: Text(content.placeholder, maxLines: 1, style: editor.style.copyWith(color: const Color(0x4D3C3C43))))
+                  : const SizedBox.shrink(),
+            ),
+            editor,
+          ],
+        ),
       ),
     );
   }

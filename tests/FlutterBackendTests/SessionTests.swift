@@ -19,7 +19,17 @@ import _SwiftUICore
 
 /// Reads the operations of a batch as Dart does.
 private struct Batch {
-    var operations: [Wire.Op] = [], texts: [Int32: String] = [:], fieldCarriesText: [Int32: Bool] = [:], buttons: [Int32] = [], fields: [Int32] = []
+    var operations: [Wire.Op] = [], texts: [Int32: String] = [:], fieldCarriesText: [Int32: Bool] = [:], buttons: [Int32] = [], buttonFlags: [Int32: UInt8] = [:], textColors: [String: UInt32] = [:], fields: [Int32] = [], reports: [String] = []
+    var kinds: [Int32: Wire.NodeKind] = [:], opacities: [Float] = [], shapes: [Shape] = [], images: [Image] = [], symbols: [Symbol] = [], frames: [Int32: CGSize] = [:], scrolls: [Int32: Scroll] = [:]
+    var spoken: [Int32: Spoken] = [:], pictureNames: [String] = []
+    struct Spoken: Equatable {
+        var flags: UInt8 = 0, label: String?, value: String?, hint: String?, identifier: String?, added = 0, removed = 0, level: UInt8 = 0, children: UInt8 = 0, isOn: UInt8 = 0
+        var priority: Float = 0, actions: [String] = []
+    }
+    struct Scroll: Equatable { var flags: UInt8, bounce: UInt8 = 0, extent: CGSize, request: Int32 = 0, offset = CGPoint.zero, anchor: CGPoint? }
+    struct Image: Equatable { var name: String, tint: UInt32? }
+    struct Symbol: Equatable { var glyph: String, isFilled = false, weight: UInt16 = 400, size: Float, isResizable = false, color: UInt32 }
+    struct Shape: Equatable { var elements: Int, size: CGSize, fill: UInt32?, stroke: UInt32?, gradientStops: Int, lineWidth: Float, dashes: [Float] }
     init(_ bytes: [UInt8]) {
         var at = 0
         func integer<T: FixedWidthInteger>(_: T.Type) -> T {
@@ -31,6 +41,24 @@ private struct Batch {
             defer { at += count }
             return String(decoding: bytes[at..<(at + count)], as: UTF8.self)
         }
+        func float() -> Float { Float(bitPattern: integer(UInt32.self)) }
+        func path() -> Int {
+            let count = Int(integer(Int32.self))
+            for _ in 0..<count { at += [8, 8, 16, 24, 0][Int(integer(UInt8.self))] }
+            return count
+        }
+        /// A colour, or the number of a gradient's stops.
+        func paint() -> (color: UInt32?, stops: Int) {
+            switch integer(UInt8.self) {
+            case 0: return (nil, 0)
+            case 1: return (integer(UInt32.self), 0)
+            default:
+                at += 17
+                let stops = Int(integer(Int32.self))
+                at += 8 * stops
+                return (nil, stops)
+            }
+        }
         while at < bytes.count {
             #expect(integer(UInt32.self) == Wire.magic)
             #expect(integer(UInt16.self) == Wire.major)
@@ -41,16 +69,52 @@ private struct Batch {
                 operations.append(op)
                 switch op {
                 case .create, .destroy: break
-                case .frame: at += 16
+                case .report: reports.append(string())
+                case .pictureName: pictureNames.append(string())
+                case .accessibility:
+                    func text() -> String? { integer(UInt8.self) == 1 ? string() : nil }
+                    var it = Spoken(flags: integer(UInt8.self))
+                    it.label = text(); it.value = text(); it.hint = text(); it.identifier = text()
+                    it.added = Int(integer(Int32.self)); it.removed = Int(integer(Int32.self))
+                    it.level = integer(UInt8.self); it.children = integer(UInt8.self); it.isOn = integer(UInt8.self)
+                    it.priority = float()
+                    for _ in 0..<integer(Int32.self) { it.actions.append("\(Wire.AccessibilityAction(rawValue: integer(UInt8.self))!) \(string())") }
+                    spoken[id] = it
+                case .frame: at += 8; frames[id] = CGSize(width: CGFloat(float()), height: CGFloat(float()))
                 case .presentation: at += 32
                 case .children: let n = Int(integer(Int32.self)); at += 4 * n
                 case .content:
-                    switch Wire.NodeKind(rawValue: integer(UInt8.self))! {
-                    case .container: break
+                    let kind = Wire.NodeKind(rawValue: integer(UInt8.self))!
+                    kinds[id] = kind
+                    switch kind {
+                    case .container, .untouchable: break
+                    case .opacity: opacities.append(float())
+                    case .image: images.append(Image(name: string(), tint: integer(UInt8.self) == 1 ? integer(UInt32.self) : nil))
+                    case .symbol:
+                        symbols.append(Symbol(
+                            glyph: string(), isFilled: integer(UInt8.self) == 1, weight: integer(UInt16.self), size: float(), isResizable: integer(UInt8.self) == 1,
+                            color: integer(UInt32.self)))
+                    case .clip: _ = path()
+                    case .scroll:
+                        func point() -> CGPoint { CGPoint(x: CGFloat(float()), y: CGFloat(float())) }
+                        let flags = integer(UInt8.self), bounce = integer(UInt8.self), extent = point(), request = integer(Int32.self), offset = point()
+                        let hasAnchor = integer(UInt8.self) == 1, anchor = point()
+                        scrolls[id] = Scroll(flags: flags, bounce: bounce, extent: CGSize(width: extent.x, height: extent.y), request: request, offset: offset, anchor: hasAnchor ? anchor : nil)
+                    case .shape:
+                        let elements = path(), size = CGSize(width: CGFloat(float()), height: CGFloat(float())), fill = paint(), stroke = paint(), width = float()
+                        at += 10
+                        let dashes = (0..<Int(integer(Int32.self))).map { _ in float() }
+                        shapes.append(Shape(elements: elements, size: size, fill: fill.color, stroke: stroke.color, gradientStops: fill.stops + stroke.stops, lineWidth: width, dashes: dashes))
                     case .color: at += 4
-                    case .button: at += 1; buttons.append(id)
+                    case .button: buttonFlags[id] = integer(UInt8.self); buttons.append(id)
                     case .unsupported: _ = string()
-                    case .text: at += 9 + 4 + 4 + 1 + 8; texts[id] = string()
+                    case .text:
+                        at += 9
+                        let color = integer(UInt32.self)
+                        at += 4 + 1 + 8
+                        let string = string()
+                        texts[id] = string
+                        textColors[string] = color
                     case .textField:
                         fieldCarriesText[id] = integer(UInt8.self) == 1
                         texts[id] = string(); at += 8; _ = string(); at += 9 + 4 + 4
@@ -65,8 +129,8 @@ private struct Batch {
 
 @Suite(.serialized) @MainActor struct SessionTests {
     private let text = FixedText()
-    private func session<V: View>(_ view: V, time: Double = 100) -> Session {
-        Session(id: 7, measurer: text, size: CGSize(width: 300, height: 600), pixelRatio: 2, time: time, phase: .active) {
+    private func session<V: View>(_ view: V, images: [String: CatalogImage] = [:], time: Double = 100) -> Session {
+        Session(id: 7, measurer: text, images: images, size: CGSize(width: 300, height: 600), pixelRatio: 2, time: time, phase: .active) {
             ViewGraph(rootView: view, backend: $0)
         }
     }
@@ -452,18 +516,329 @@ private struct Batch {
         #expect(lines.contains { $0.contains("gesture") }, "a drag does nothing yet, and says so")
     }
 
+    /// As on iOS: tinted text without a bezel, as large as its label.
+    @Test func anAutomaticButtonIsItsTintedLabel() throws {
+        let green = Color(.sRGB, red: 0, green: 1, blue: 0), black = Color(.sRGB, red: 0, green: 0, blue: 0)
+        let batch = frame(session(VStack {
+            Text("accent").foregroundStyle(Color.accentColor)
+            Text("red").foregroundStyle(Color.red)
+            Button("automatic") {}
+            Button("named") {}.buttonStyle(.automatic)
+            Button("tinted") {}.tint(green)
+            Button("own colour") {}.foregroundStyle(black)
+            Button("destructive", role: .destructive) {}
+            Button("plain") {}.buttonStyle(.plain)
+            Text("text")
+        }), 100)
+        let colors = batch.textColors
+        #expect(colors["accent"] != colors["text"])
+        #expect(colors["automatic"] == colors["accent"] && colors["named"] == colors["accent"])
+        #expect(colors["tinted"] == 0xFF00FF00 && colors["own colour"] == 0xFF000000)
+        #expect(colors["destructive"] == colors["red"] && colors["plain"] == colors["text"])
+        #expect(batch.reports.isEmpty)
+        #expect(batch.buttons.count == 6 && batch.buttons.allSatisfy { batch.frames[$0] == CGSize(width: 100, height: 20) && batch.buttonFlags[$0] == 3 })
+    }
+
+    /// As on iOS: only the label, without the arrow of a pull-down button.
+    @Test func anAutomaticMenuIsItsTintedLabel() {
+        let batch = frame(session(VStack { Menu("menu") { Button("item") {} }; Text("accent").foregroundStyle(Color.accentColor) }), 100)
+        #expect(batch.textColors["menu"] == batch.textColors["accent"])
+        #expect(batch.symbols.isEmpty && batch.reports.isEmpty)
+        #expect(batch.buttons.count == 1 && batch.buttons.allSatisfy { batch.frames[$0] == CGSize(width: 100, height: 20) })
+    }
+
+    private struct ShowsPress: ButtonStyle {
+        func makeBody(configuration: Configuration) -> some View { Text(configuration.isPressed ? "held" : "free") }
+    }
+
+    @Test func aStyleOfTheAppSeesThatItsButtonIsHeld() throws {
+        let session = session(Button("a") {}.buttonStyle(ShowsPress())), first = frame(session, 100)
+        let button = try #require(first.buttons.first)
+        #expect(first.buttonFlags[button] == 5 && Array(first.texts.values) == ["free"])
+        session.handle(.pressed, node: button, a: 1)
+        #expect(Array(frame(session, 101).texts.values) == ["held"])
+        session.handle(.pressed, node: button, a: 0)
+        #expect(Array(frame(session, 102).texts.values) == ["free"])
+    }
+
+    @Test func aDisabledButtonIsNeverHeld() throws {
+        let session = session(Button("a") {}.buttonStyle(ShowsPress()).disabled(true)), button = try #require(frame(session, 100).buttons.first)
+        session.handle(.pressed, node: button, a: 1)
+        #expect(frame(session, 101).texts.isEmpty)
+    }
+
     @Test func whatCannotBeDrawnIsReported() {
         let log = HostLog.write
         defer { HostLog.write = log }
         nonisolated(unsafe) var lines: [String] = []
         HostLog.write = { lines.append($0) }
         let session = session(VStack { Slider(value: .constant(0.5)); Text("a").underline().redacted(reason: .placeholder)
-            Button("b") {}.tint(.red) })
+            Button("b") {}.buttonStyle(.bordered).tint(.red) })
         _ = frame(session, 100)
         #expect(session.stats.unsupported >= 2)
         #expect(lines.contains { $0.contains("slider") } && lines.contains { $0.contains("underline") })
-        #expect(lines.contains { $0.contains("redacted") } && lines.contains { $0.contains("Button: buttonStyle") })
+        #expect(lines.contains { $0.contains("redacted") } && lines.contains { $0.contains("Button: buttonStyle bordered") } && lines.contains { $0.contains("Button: tint") })
         session.backend.share(["a"])
         #expect(lines.contains { $0.contains("share") })
+    }
+
+    /// The log and Dart's banner get each name once, the counter every use. A report never lands inside another operation.
+    @Test func aModifierWithoutEffectIsReportedOnce() {
+        let log = HostLog.write
+        defer { HostLog.write = log }
+        nonisolated(unsafe) var lines: [String] = []
+        HostLog.write = { lines.append($0) }
+        let session = session(VStack { Text("a").underline().blur(radius: 2); Text("b").underline().blur(radius: 2) })
+        let batch = frame(session, 100)
+        #expect(batch.reports.sorted() == ["Text: strikethrough, underline", "blur"])
+        #expect(Set(batch.texts.values) == ["a", "b"])
+        #expect(lines.filter { $0.hasPrefix("unsupported blur at ") }.count == 1)
+        #expect(session.stats.unsupported >= 4)
+        #expect(frame(session, 101).reports.isEmpty)
+    }
+
+    /// Dart sends no long press, no pointer, no key and nothing of the system: what waits for them says so.
+    @Test func whatWaitsForAnEventThatDartDoesNotSendIsReported() {
+        let batch = frame(session(VStack {
+            Text("a").contextMenu { Button("b") {} }.onHover { _ in }.help("c").onKeyPress(.return) { .handled }
+            Text("d").onDrag { NSItemProvider() }.dropDestination(for: String.self) { _, _ in true }
+            Button("e") {}.keyboardShortcut("e")
+            Button("no shortcut") {}
+        }.onOpenURL { _ in }.refreshable {}), 100)
+        #expect(batch.reports.sorted() == ["contextMenu", "help", "keyboardShortcut", "onDrag", "onDrop", "onHover", "onKeyPress", "onOpenURL", "refreshable"])
+    }
+
+    @Test func whatTheRootTellsItsWindowIsReported() {
+        let batch = frame(session(NavigationStack { Text("a").navigationTitle("b").toolbar { Button("c") {} } }.preferredColorScheme(.dark)), 100)
+        #expect(batch.reports.sorted() == ["navigationTitle", "preferredColorScheme", "toolbar"])
+        #expect(frame(session(NavigationStack { Text("a") }), 100).reports.isEmpty)
+    }
+
+    /// Typing selects a row where there is a keyboard. An app that shows a list has not asked for it.
+    @Test func aListDoesNotReportItsTypeSelect() {
+        #expect(!frame(session(List { Text("a") }), 100).reports.contains("onKeyPress"))
+    }
+
+    /// The colours of iOS 27.3: grey without a colour of its own, half in a plain button, else as it is.
+    @Test func aDisabledLabelLooksAsOnIOSAndItsSymbolLikeItsText() {
+        let grey = frame(session(Text("a").foregroundStyle(Color(.sRGB, red: 60 / 255, green: 60 / 255, blue: 67 / 255, opacity: 0.3))), 100).textColors["a"]!
+        func expect(_ color: UInt32, _ name: Comment, _ view: some View) {
+            let batch = frame(session(view.disabled(true)), 100)
+            #expect(batch.textColors["a"] == color && batch.symbols.map(\.color) == [color], name)
+        }
+        let label = Label("a", systemImage: "star")
+        expect(grey, "automatic", Button {} label: { label })
+        expect(grey, "tinted", Button {} label: { label }.tint(red))
+        expect(grey, "destructive", Button(role: .destructive) {} label: { label })
+        expect(0xFFFF_0000, "its own colour", Button {} label: { label }.foregroundStyle(red))
+        expect(0xFFFF_0000, "no button", label.foregroundStyle(red))
+        expect(0x80FF_0000, "plain", Button {} label: { label }.buttonStyle(.plain).foregroundStyle(red))
+    }
+
+    @Test func dartHearsWhatAScreenReaderSays() throws {
+        var log: [String] = []
+        let session = session(VStack {
+            Text("5").accessibilityLabel("Count").accessibilityValue("five").accessibilityHint("Items").accessibilityIdentifier("n")
+                .accessibilityAddTraits(.isSelected).accessibilityRemoveTraits(.isImage).accessibilityHeading(.h2).accessibilitySortPriority(2)
+                .accessibilityAction(named: "Bump") { log.append("bump") }.accessibilityAdjustableAction { log.append("\($0)") }
+            HStack { Text("a"); Text("b") }.accessibilityElement(children: .combine)
+            Text("secret").accessibilityHidden(true)
+        })
+        let batch = frame(session, 100)
+        let (node, count) = try #require(batch.spoken.first { $0.value.label == "Count" })
+        #expect(count == .init(
+            label: "Count", value: "five", hint: "Items", identifier: "n", added: 0b110, removed: 0b10_0000, level: 2, priority: 2,
+            actions: ["increment ", "decrement ", "named Bump"]), "the engine begins with the outer modifier")
+        #expect(batch.spoken.values.contains { $0.children == 3 } && batch.spoken.values.contains { $0.flags == 1 })
+        #expect(batch.reports.isEmpty)
+        for index in [0.0, 2, 3, -1] { session.handle(.accessibilityAction, node: node, a: index) }
+        #expect(log == ["increment", "bump"])
+    }
+
+    @Test func aPictureHasAName() {
+        let batch = frame(session(VStack {
+            Image(systemName: "star.fill")
+            Image("flag")
+            Image(decorative: "flag")
+            Image("flag", label: Text("Our flag"))
+            Label("Delete", systemImage: "trash")
+        }, images: ["flag": CatalogImage(size: CGSize(width: 6, height: 4))]), 100)
+        #expect(batch.pictureNames.sorted() == ["", "Our flag", "flag", "star", "trash"])
+        #expect(batch.spoken.values.map(\.flags) == [1], "the title says what the icon shows")
+    }
+
+    @Test func aScreenReaderCanCloseAPopover() throws {
+        var isShown = true
+        let session = session(Text("page").popover(isPresented: Binding(get: { isShown }, set: { isShown = $0 })) { Text("content") })
+        var batch = frame(session, 100)
+        for time in [100.5, 101] where batch.spoken.values.allSatisfy({ $0.label != "Dismiss" }) { batch = frame(session, time) }
+        let (area, _) = try #require(batch.spoken.first { $0.value.label == "Dismiss" })
+        #expect(batch.buttons.contains(area) && batch.spoken.values.contains { $0.actions == ["escape "] })
+        session.handle(.primary, node: area, a: 0)
+        #expect(!isShown)
+    }
+
+    @Test func theEnginesOwnSymbolsSayWhatTheyDo() {
+        let batch = frame(session(Stepper("Count", onIncrement: {}, onDecrement: {})), 100)
+        #expect(Set(batch.spoken.values.compactMap(\.label)).isSuperset(of: ["Increment", "Decrement"]))
+    }
+
+    @Test func whatAScreenReaderCannotDoIsReported() {
+        let batch = frame(session(VStack {
+            Text("a").accessibilityInputLabels(["b"]).accessibilityCustomContent("c", Text("d")).accessibilityAddTraits(.playsSound)
+            Text("e").accessibilityAction(.magicTap) {}.accessibilityZoomAction { _ in }.accessibilityActivationPoint(.center)
+        }), 100)
+        #expect(batch.reports.sorted() == [
+            "accessibility trait playsSound", "accessibilityAction magicTap", "accessibilityActivationPoint", "accessibilityCustomContent, accessibilityRotor",
+            "accessibilityInputLabels", "accessibilityZoomAction",
+        ])
+    }
+
+    @Test func dartHearsWhatTakesNoTouch() {
+        let batch = frame(session(ZStack { Button("a") {}; Color.red.allowsHitTesting(false) }), 100)
+        #expect(batch.kinds.values.contains(.untouchable) && batch.reports.isEmpty)
+    }
+
+    /// Rows of 20 points without a space between them.
+    private struct Rows: View {
+        var id: Int?
+        var body: some View {
+            ScrollViewReader { proxy in
+                Button("jump") { proxy.scrollTo(500, anchor: .top) }.frame(height: 20)
+                Button("lost") { proxy.scrollTo("nowhere") }.frame(height: 20)
+                ScrollView { LazyVStack(spacing: 0) { ForEach(0..<1000) { Text("row \($0)").frame(height: 20) } } }
+            }
+        }
+    }
+
+    @Test func aScrollViewShowsTheRowsOfTheOffsetThatDartSends() throws {
+        let session = session(Rows()), first = frame(session, 100), (node, scroll) = try #require(first.scrolls.first)
+        // vertical, both indicators, enabled, clips
+        #expect(scroll.flags == 0b0111110 && scroll.extent.height == 20_000 && scroll.request == 0 && scroll.anchor == nil)
+        #expect(first.texts.values.contains("row 0") && !first.texts.values.contains("row 100"))
+        #expect(first.reports.isEmpty)
+        session.handle(.scrolled, node: node, a: 0, b: 2000)
+        #expect(session.requestFrame())
+        let second = frame(session, 101)
+        #expect(second.texts.values.contains("row 100") && !second.texts.values.contains("row 90"))
+        #expect(second.operations.contains(.destroy), "the rows that have gone are given back")
+    }
+
+    @Test func aFlingDoesNotUndoAScrollRequest() throws {
+        let session = session(Rows()), first = frame(session, 100), node = try #require(first.scrolls.keys.first)
+        session.handle(.primary, node: first.buttons[0], a: 0)
+        // Dart does not know of the request yet.
+        session.handle(.scrolled, node: node, a: 0, b: 40)
+        let second = frame(session, 101), scroll = try #require(second.scrolls[node])
+        #expect(scroll.request == 1 && scroll.offset == CGPoint(x: 0, y: 10_000))
+        #expect(second.texts.values.contains("row 500") && !second.texts.values.contains("row 3"))
+        // Now it does, and the finger moves on from there.
+        session.handle(.scrolled, node: node, a: 0, b: 10_400, c: 1)
+        #expect(frame(session, 102).texts.values.contains("row 545"))
+    }
+
+    @Test func aScrollRequestForNothingIsReported() {
+        let session = session(Rows()), first = frame(session, 100)
+        session.handle(.primary, node: first.buttons[1], a: 0)
+        #expect(frame(session, 101).reports == ["scrollTo: no scroll view here knows the id"])
+    }
+
+    @Test func whatAScrollViewAsksForIsSent() throws {
+        let batch = frame(session(ScrollView(.horizontal, showsIndicators: false) { Color.red.frame(width: 900, height: 50) }
+            .contentMargins(.horizontal, 10).scrollBounceBehavior(.basedOnSize, axes: .horizontal).scrollDisabled(true).defaultScrollAnchor(.trailing)), 100)
+        let scroll = try #require(batch.scrolls.values.first)
+        #expect(scroll == .init(flags: 0b0100001, bounce: 1, extent: CGSize(width: 920, height: scroll.extent.height), anchor: CGPoint(x: 1, y: 0.5)))
+        #expect(batch.reports.isEmpty)
+        let other = frame(session(ScrollView([.horizontal, .vertical]) { Text("a") }.scrollTargetBehavior(.paging)), 100)
+        #expect(other.reports.sorted() == ["ScrollView: a drag in both directions at once", "ScrollView: scrollTargetBehavior"])
+    }
+
+    private struct Phase: View {
+        @State private var seen = ""
+        var body: some View { ScrollView { Text("seen\(seen)") }.onScrollPhaseChange { _, new in seen += " \(new)" } }
+    }
+
+    @Test func theAppSeesThePhasesOfAScroll() throws {
+        let session = session(Phase()), node = try #require(frame(session, 100).scrolls.keys.first)
+        for phase in [1.0, 2, 3, 0] { session.handle(.scrollPhase, node: node, a: phase) }
+        #expect(Array(frame(session, 101).texts.values) == ["seen tracking interacting decelerating idle"])
+    }
+
+    /// The page to compare with iOS (tests/gate0) uses only what is there.
+    @Test func theComparisonPageHasNothingMissing() {
+        let session = session(Look(), images: ["flag": CatalogImage(size: CGSize(width: 60, height: 40))])
+        #expect(frame(session, 100).reports == [])
+    }
+
+    @Test func shapesAreSentWithTheirPaints() throws {
+        let green = Color(.sRGB, red: 0, green: 1, blue: 0)
+        let batch = frame(session(VStack(spacing: 0) {
+            Rectangle().fill(green).frame(width: 40, height: 20)
+            Rectangle().stroke(green, style: StrokeStyle(lineWidth: 3, dash: [4, 2])).frame(width: 40, height: 20)
+            LinearGradient(colors: [.red, .blue, green], startPoint: .top, endPoint: .bottom).frame(width: 40, height: 20)
+        }), 100)
+        let size = CGSize(width: 40, height: 20)
+        #expect(batch.shapes.contains(.init(elements: 5, size: size, fill: 0xFF00FF00, stroke: nil, gradientStops: 0, lineWidth: batch.shapes[0].lineWidth, dashes: [])))
+        #expect(batch.shapes.contains(.init(elements: 5, size: size, fill: nil, stroke: 0xFF00FF00, gradientStops: 0, lineWidth: 3, dashes: [4, 2])))
+        #expect(batch.shapes.contains { $0.gradientStops == 3 && $0.fill == nil })
+        #expect(batch.reports.isEmpty)
+    }
+
+    @Test func opacityAndClipAreContainers() {
+        let batch = frame(session(Color.red.opacity(0.25).overlay { Text("a").opacity(0.5) }.clipShape(Circle())), 100)
+        #expect(batch.opacities.contains(0.5) && batch.kinds.values.contains(.clip))
+        #expect(batch.reports.isEmpty)
+    }
+
+    private let red = Color(.sRGB, red: 1, green: 0, blue: 0)
+
+    @Test func aSymbolIsAGlyphOfTheFont() throws {
+        let batch = frame(session(VStack {
+            Image(systemName: "star.fill").font(.system(size: 20, weight: .bold)).foregroundStyle(red)
+            Image(systemName: "trash").resizable().frame(width: 40, height: 10).font(.system(size: 10)).foregroundStyle(red)
+        }), 100)
+        #expect(batch.symbols.contains(.init(glyph: "star", isFilled: true, weight: 700, size: 24, color: 0xFFFF_0000)))
+        #expect(batch.symbols.contains(.init(glyph: "delete", size: 12, isResizable: true, color: 0xFFFF_0000)))
+        #expect(batch.frames.values.contains(CGSize(width: 24, height: 24)) && batch.frames.values.contains(CGSize(width: 40, height: 10)))
+        #expect(batch.reports.isEmpty)
+    }
+
+    @Test func aSymbolThatIsNotThereIsReportedByName() {
+        let batch = frame(session(VStack { Image(systemName: "nothing.like.it"); Image(systemName: "star.nothing"); Image(systemName: "star").symbolRenderingMode(.multicolor) }), 100)
+        #expect(batch.reports.sorted() == ["Image: symbolRenderingMode multicolor", "image nothing.like.it", "image star.nothing, a simpler one is shown"])
+        #expect(batch.symbols.count == 2 && batch.kinds.values.contains(.unsupported))
+    }
+
+    @Test func aPictureHasTheSizeOfTheCatalog() throws {
+        let images = ["flag": CatalogImage(size: CGSize(width: 30, height: 20))]
+        let session = session(VStack {
+            Image("flag")
+            Image("flag").renderingMode(.template).foregroundStyle(red)
+            Image("flag").resizable().aspectRatio(contentMode: .fit).frame(width: 90, height: 90)
+        }, images: images), batch = frame(session, 100)
+        #expect(batch.images.filter { $0 == .init(name: "flag", tint: nil) }.count == 2 && batch.images.contains(.init(name: "flag", tint: 0xFFFF_0000)))
+        let sizes = batch.kinds.filter { $0.value == .image }.compactMap { batch.frames[$0.key] }
+        #expect(sizes.filter { $0 == CGSize(width: 30, height: 20) }.count == 2 && sizes.contains(CGSize(width: 90, height: 60)), "\(sizes)")
+        #expect(batch.reports.isEmpty)
+    }
+
+    @Test func aPictureThatCannotBeShownIsReported() {
+        let images = ["icon": CatalogImage(size: CGSize(width: 30, height: 20), isTemplate: true)]
+        let batch = frame(session(VStack { Image("gone"); Image("icon"); Image("icon").redacted(reason: .placeholder) }, images: images), 100)
+        #expect(batch.reports.sorted() == ["Image: redacted", "Image: template intent of the asset catalog", "image gone"])
+        #expect(batch.images == [.init(name: "icon", tint: nil)], "a redacted picture never leaves Swift")
+    }
+
+    @Test func theListOfPicturesIsReadAsDartWritesIt() {
+        // The same bytes as in view_test.dart.
+        let bytes: [UInt8] = [1, 0, 0, 0, 2, 0, 0, 0, 0xC3, 0xA9, 0, 0, 0xA0, 0x41, 0, 0, 0x20, 0x41, 1]
+        #expect(bytes.withUnsafeBufferPointer(CatalogImage.read) == ["\u{E9}": CatalogImage(size: CGSize(width: 20, height: 10), isTemplate: true)])
+        #expect(CatalogImage.read(UnsafeBufferPointer(start: nil, count: 0)).isEmpty)
+    }
+
+    /// The rule for the inside of a path is not carried to a backend.
+    @Test func anEvenOddFillIsReported() {
+        let batch = frame(session(VStack { Color.red.clipShape(Circle(), style: FillStyle(eoFill: true)); Circle().fill(.red, style: FillStyle(eoFill: true)) }), 100)
+        #expect(batch.reports.sorted() == ["clipShape", "fill"])
     }
 }

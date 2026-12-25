@@ -667,12 +667,14 @@ public struct List<SelectionValue: Hashable, Content: View>: View {
         }
         .environment(\.listContext, ListContext(selection: selection, isForm: false, style: style))
         .environment(\.typeSelectRegistry, typeSelect)
-        .onKeyPress(characters: .alphanumerics, phases: .down) { press in
+        .modifier(_KeyPressModifier(phases: .down, matches: { press in
+            !press.characters.isEmpty && press.characters.unicodeScalars.allSatisfy { CharacterSet.alphanumerics.contains($0) }
+        }, isOptional: true) { press in
             // Type-select: typing a row's equivalent selects it.
             guard press.modifiers.isEmpty, let selection, let tag = typeSelect.match(press.characters) else { return .ignored }
             selection.select(tag)
             return .handled
-        }
+        })
     }
 }
 
@@ -778,7 +780,7 @@ extension ForEach where Content: View {
     public func onMove(perform action: (@MainActor (IndexSet, Int) -> Void)?) -> _DeletableForEach<Data, ID, Content> {
         _DeletableForEach(base: self, action: nil, moveAction: action)
     }
-    public func onInsert(of types: [String], perform action: @escaping (Int, [Any]) -> Void) -> ForEach { self }
+    public func onInsert(of types: [String], perform action: @escaping (Int, [Any]) -> Void) -> ForEach { _noteUnsupported(self) }
 }
 
 public struct _DeletableForEach<Data: RandomAccessCollection, ID: Hashable, Content: View>: View {
@@ -1150,7 +1152,7 @@ public struct Picker<Label: View, SelectionValue: Hashable, Content: View>: View
                         } else {
                             Color.clear.frame(width: isInForm || design == .classic ? 7.5 : 15, height: 0)
                         }
-                        Image(systemName: "chevron.up.chevron.down").font(.system(size: 9, weight: .semibold))
+                        Image(systemName: "chevron.up.chevron.down").font(.system(size: 9, weight: .semibold)).accessibilityHidden(true)
                     }
                 }
                 .modifier(_PickerButtonStyle(borderless: isInForm))
@@ -1226,7 +1228,7 @@ struct _MenuOptionModifier: ViewModifier {
     @Environment(\.buttonDismissAction) private var dismiss
     func body(content: Content) -> some View {
         HStack(spacing: 6) {
-            Image(systemName: "checkmark").font(.system(size: 10, weight: .bold)).opacity(isSelected ? 1 : 0)
+            Image(systemName: "checkmark").font(.system(size: 10, weight: .bold)).opacity(isSelected ? 1 : 0).accessibilityHidden(true)
             content
             Spacer(minLength: 0)
         }
@@ -1237,6 +1239,7 @@ struct _MenuOptionModifier: ViewModifier {
             select()
             dismiss?()
         }
+        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
     }
 }
 

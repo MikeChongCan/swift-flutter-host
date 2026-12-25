@@ -21,7 +21,7 @@ public struct PresentationSizing: Hashable, Sendable {
     public func fitted(horizontal: Bool, vertical: Bool) -> PresentationSizing {
         PresentationSizing(minimumSize: CGSize(width: horizontal ? 0 : minimumSize.width, height: vertical ? 0 : minimumSize.height), idealSize: idealSize)
     }
-    public func sticky(horizontal: Bool = false, vertical: Bool = false) -> PresentationSizing { self }
+    public func sticky(horizontal: Bool = false, vertical: Bool = false) -> PresentationSizing { _noteUnsupported(self) }
 }
 
 /// What a sheet's content asks of its presentation.
@@ -90,10 +90,10 @@ extension View {
     }
 
     // iOS sheet behaviors without a macOS counterpart (sheets are window-modal panels).
-    public func presentationBackgroundInteraction(_ interaction: PresentationBackgroundInteraction) -> some View { self }
-    public func presentationCompactAdaptation(_ adaptation: PresentationAdaptation) -> some View { self }
-    public func presentationCompactAdaptation(horizontal: PresentationAdaptation, vertical: PresentationAdaptation) -> some View { self }
-    public func presentationContentInteraction(_ behavior: PresentationContentInteraction) -> some View { self }
+    public func presentationBackgroundInteraction(_ interaction: PresentationBackgroundInteraction) -> some View { _unsupported() }
+    public func presentationCompactAdaptation(_ adaptation: PresentationAdaptation) -> some View { _unsupported(adaptation != .automatic) }
+    public func presentationCompactAdaptation(horizontal: PresentationAdaptation, vertical: PresentationAdaptation) -> some View { _unsupported(horizontal != .automatic || vertical != .automatic) }
+    public func presentationContentInteraction(_ behavior: PresentationContentInteraction) -> some View { _unsupported(behavior != .automatic) }
 }
 
 public struct PresentationBackgroundInteraction: Sendable {
@@ -162,8 +162,8 @@ extension View {
     public func dialogSuppressionToggle(_ label: Text, isSuppressed: Binding<Bool>) -> some View {
         environment(\.dialogSuppression, (label, isSuppressed))
     }
-    public func dialogPreventsAppTermination(_ prevents: Bool?) -> some View { self }
-    public func presentationPreventsAppTermination(_ prevents: Bool?) -> some View { self }
+    public func dialogPreventsAppTermination(_ prevents: Bool?) -> some View { _unsupported(prevents != nil) }
+    public func presentationPreventsAppTermination(_ prevents: Bool?) -> some View { _unsupported(prevents != nil) }
 }
 
 /// Observable holder of a presentation's appearance.

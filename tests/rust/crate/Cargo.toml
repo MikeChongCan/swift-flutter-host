@@ -1,0 +1,32 @@
+[package]
+name = "probe-core"
+description = "Test crate of gate 1: Rust and UniFFI in one library with Swift."
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+# staticlib: linked into the app's Swift library. cdylib: uniffi-bindgen reads the interface from it.
+crate-type = ["staticlib", "cdylib"]
+name = "probe_core"
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi-bindgen.rs"
+required-features = ["cli"]
+
+[features]
+cli = ["uniffi/cli"]
+
+[dependencies]
+rusqlite = { version = "0.40", features = ["bundled"] }
+thiserror = "2"
+uniffi = "=0.32.2"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+
+[workspace]

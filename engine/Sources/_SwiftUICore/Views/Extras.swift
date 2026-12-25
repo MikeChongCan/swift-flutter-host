@@ -384,7 +384,7 @@ extension View {
     }
 
     // Blur needs a platform blur filter (excluded from this implementation, like shaders).
-    public func blur(radius: CGFloat, opaque: Bool = false) -> some View { self }
+    public func blur(radius: CGFloat, opaque: Bool = false) -> some View { _unsupported(radius > 0) }
     public func contentTransition(_ transition: ContentTransition) -> some View { environment(\.contentTransition, transition) }
     public func monospaced(_ isActive: Bool = true) -> some View {
         transformEnvironment(\.font) { font in if isActive { font = (font ?? .body).monospaced() } }

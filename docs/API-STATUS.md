@@ -9,7 +9,7 @@ Made by `tools/api-status.sh`; do not edit by hand. Compared with the public, no
 | | Declared |
 |---|---|
 | View modifiers, by name (`padding`) | **348 of 403 (86%)** |
-| of these, modifiers that compile but **do nothing** | 44 |
+| of these, modifiers that compile but **do nothing** | 44, of which 42 are reported to the app |
 | View modifiers, each form (`padding(_:_:)`) | 446 of 556 (80%) |
 | Views (types that conform to `View`) | **90 of 120 (75%)** |
 | All types and protocols | 485 of 726 (67%) |
@@ -19,45 +19,54 @@ A form counts when its name and argument labels are the same. Two forms that dif
 
 ## 2. Drawn by Flutter: does it show?
 
-**22 of 65** often used views and modifiers are taken without a report. This is a sample that we chose, not a share of the whole API. `StatusTests` measures it: it shows each one and collects what the Flutter backend reports as missing. No report does not prove that the picture is right.
+**56 of 101** often used views and modifiers are taken without a report. This is a sample that we chose, not a share of the whole API. `StatusTests` measures it: it shows each one and collects what the Flutter backend reports as missing. No report does not prove that the picture is right.
 
 | View or modifier | Flutter backend |
 |---|---|
 | Text | no report |
-| Image(systemName:) | missing: image |
-| Label | missing: image |
+| Image(systemName:) | no report |
+| Image(systemName:), not in our table | missing: image nothing |
+| Image, in the asset catalog | no report |
+| Image, resizable, aspectRatio | no report |
+| Image, not in the asset catalog | missing: image nothing |
+| Label | no report |
 | Color | no report |
-| Button, automatic style | missing: Button: buttonStyle automatic |
+| Button, automatic style | no report |
+| Button, destructive role | no report |
+| Button, tint | no report |
+| Button, a style of the app | no report |
+| Button, bordered style | missing: Button: buttonStyle bordered |
+| Button, bordered prominent style | missing: Button: buttonStyle borderedProminent |
 | Button, plain style | no report |
 | TextField | no report |
 | SecureField | no report |
 | TextEditor | no report |
-| Toggle | missing: accessibility, toggle |
-| Slider | missing: accessibility, slider |
-| Stepper | missing: image, shape |
-| Picker | missing: Button: buttonStyle bordered, image |
+| Toggle | missing: toggle |
+| Slider | missing: slider |
+| Stepper | no report |
+| Picker | missing: Button: buttonStyle bordered |
 | DatePicker | missing: datePicker |
-| ProgressView | missing: shape |
-| Menu | missing: Button: buttonStyle automatic, image |
+| ProgressView | no report |
+| Menu | no report |
 | Link | no report |
 | Divider | no report |
-| Rectangle | missing: shape |
-| Circle | missing: shape |
-| RoundedRectangle | missing: shape |
-| LinearGradient | missing: shape |
+| Rectangle | no report |
+| Circle | no report |
+| RoundedRectangle | no report |
+| LinearGradient | no report |
 | Canvas | missing: drawing |
 | VStack, HStack, ZStack | no report |
 | Grid | no report |
 | GeometryReader | no report |
 | ForEach | no report |
-| ScrollView | missing: scrollView |
-| LazyVStack in ScrollView | missing: scrollView |
-| List | missing: effect opacity, scrollView, shape |
-| Form | missing: scrollView |
-| NavigationStack | missing: effect opacity |
-| TabView | missing: shape |
+| ScrollView | no report |
+| LazyVStack in ScrollView | no report |
+| List | no report |
+| Form | no report |
+| NavigationStack | missing: navigationTitle |
+| TabView | no report |
 | frame, padding, offset | no report |
-| background(Color) | missing: shape |
+| background(Color) | no report |
 | overlay | no report |
 | foregroundStyle(Color) | no report |
 | font, bold | no report |
@@ -65,29 +74,56 @@ A form counts when its name and argument labels are the same. Two forms that dif
 | underline | missing: Text: strikethrough, underline |
 | lineLimit | no report |
 | multilineTextAlignment | no report |
-| opacity | missing: effect opacity |
+| opacity | no report |
 | scaleEffect | missing: effect transform |
 | rotationEffect | missing: effect transform |
-| clipShape | missing: effect clip |
-| cornerRadius | missing: effect clip |
-| border | missing: shape |
+| clipShape | no report |
+| cornerRadius | no report |
+| border | no report |
 | shadow | missing: effect shadow |
-| blur | does nothing, see part 5 |
+| blur | missing: blur |
 | mask | missing: effect mask, effect maskSource |
 | disabled | no report |
-| hidden | missing: effect opacity |
+| hidden | no report |
 | onTapGesture | no report |
 | onLongPressGesture | missing: gesture |
 | gesture(DragGesture) | missing: gesture |
+| allowsHitTesting | no report |
 | contentShape | missing: effect contentShape |
-| contextMenu | missing: effect opacity |
-| sheet | missing: accessibility, effect clip, effect shadow, shape |
-| alert | missing: Button: buttonStyle automatic, accessibility, effect shadow, shape |
-| popover | missing: accessibility, effect contentShape, effect opacity, effect shadow, shape |
-| toolbar | missing: effect opacity |
-| searchable | missing: effect opacity |
+| contextMenu | missing: contextMenu |
+| onHover | missing: onHover |
+| onDrag | missing: onDrag |
+| dropDestination | missing: onDrop |
+| onKeyPress | missing: onKeyPress |
+| keyboardShortcut | missing: keyboardShortcut |
+| help | missing: help |
+| onOpenURL | missing: onOpenURL |
+| refreshable | missing: refreshable |
+| List, onMove | missing: onDrag, onDrop |
+| List, swipeActions | missing: contextMenu |
+| preferredColorScheme | missing: preferredColorScheme |
+| sheet | missing: effect shadow |
+| alert | missing: effect shadow |
+| popover | missing: effect contentShape, effect shadow |
+| toolbar | missing: toolbar |
+| searchable | missing: searchable |
+| navigationBarTitleDisplayMode | missing: navigationBarTitleDisplayMode |
+| navigationBarBackButtonHidden | missing: navigationBarBackButtonHidden |
+| presentationDetents | missing: presentationDetents |
+| presentationDragIndicator | missing: presentationDragIndicator |
+| submitLabel | missing: submitLabel |
+| ignoresSafeArea | missing: ignoresSafeArea |
+| scrollTargetLayout | missing: scrollTargetLayout |
 | safeAreaInset | no report |
-| accessibilityLabel | missing: accessibility |
+| accessibilityLabel | no report |
+| accessibilityValue, accessibilityHint | no report |
+| accessibilityAddTraits | no report |
+| accessibilityHidden | no report |
+| accessibilityElement | no report |
+| accessibilityAction | no report |
+| accessibilityAdjustableAction | no report |
+| accessibilityCustomContent | missing: accessibilityCustomContent, accessibilityRotor |
+| accessibilityInputLabels | missing: accessibilityInputLabels |
 
 ## 3. View modifiers by topic
 
@@ -181,10 +217,18 @@ A form counts when its name and argument labels are the same. Two forms that dif
 
 ## 5. Declared, but without any effect
 
-The engine takes these and gives the view back unchanged, without a word. That breaks our rule "never silent"; each one needs a report or an implementation. On a phone or a PC some of them have nothing to do.
+The engine takes these and gives the view back unchanged. A debug build shows a banner with their names, a release build logs each one once. A value that asks for what happens anyway, like `navigationBarBackButtonHidden(false)`, is not reported.
 
-<details><summary>Modifiers: 44</summary>
+<details><summary>Modifiers, reported: 42</summary>
 
-`accessibilityChartDescriptor`, `backgroundExtensionEffect`, `blur`, `compositingGroup`, `dragConfiguration`, `dragContainer`, `dragContainerSelection`, `drawingGroup`, `flipsForRightToLeftLayoutDirection`, `geometryGroup`, `glassEffectID`, `handlesExternalEvents`, `hoverEffect`, `hoverEffectDisabled`, `ignoresSafeArea`, `indexViewStyle`, `invalidatableContent`, `matchedTransitionSource`, `menuActionDismissBehavior`, `menuOrder`, `navigationBarBackButtonHidden`, `navigationBarTitleDisplayMode`, `presentationBackgroundInteraction`, `presentationCompactAdaptation`, `presentationContentInteraction`, `presentationDetents`, `presentationDragIndicator`, `scrollEdgeEffectHidden`, `scrollEdgeEffectStyle`, `scrollTargetLayout`, `searchPresentationToolbarBehavior`, `searchSelection`, `searchToolbarBehavior`, `springLoadingBehavior`, `submitLabel`, `symbolColorRenderingMode`, `symbolVariableValueMode`, `textScale`, `textSelectionAffinity`, `toolbarRole`, `toolbarTitleDisplayMode`, `toolbarTitleMenu`, `typesettingLanguage`, `writingDirection`
+`accessibilityChartDescriptor`, `backgroundExtensionEffect`, `blur`, `compositingGroup`, `dragConfiguration`, `dragContainer`, `dragContainerSelection`, `drawingGroup`, `flipsForRightToLeftLayoutDirection`, `geometryGroup`, `glassEffectID`, `handlesExternalEvents`, `hoverEffect`, `ignoresSafeArea`, `indexViewStyle`, `invalidatableContent`, `matchedTransitionSource`, `menuActionDismissBehavior`, `menuOrder`, `navigationBarBackButtonHidden`, `navigationBarTitleDisplayMode`, `presentationBackgroundInteraction`, `presentationCompactAdaptation`, `presentationContentInteraction`, `presentationDetents`, `presentationDragIndicator`, `scrollEdgeEffectStyle`, `scrollTargetLayout`, `searchPresentationToolbarBehavior`, `searchSelection`, `searchToolbarBehavior`, `springLoadingBehavior`, `submitLabel`, `symbolColorRenderingMode`, `symbolVariableValueMode`, `textScale`, `textSelectionAffinity`, `toolbarRole`, `toolbarTitleDisplayMode`, `toolbarTitleMenu`, `typesettingLanguage`, `writingDirection`
+
+</details>
+
+These say nothing. They turn off an effect that the engine does not have, so there is nothing to report.
+
+<details><summary>Modifiers, silent: 2</summary>
+
+`hoverEffectDisabled`, `scrollEdgeEffectHidden`
 
 </details>

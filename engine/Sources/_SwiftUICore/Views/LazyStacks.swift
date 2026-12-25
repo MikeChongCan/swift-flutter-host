@@ -70,7 +70,10 @@ public struct ScrollViewProxy {
 
     @MainActor
     public func scrollTo<ID: Hashable>(_ id: ID, anchor: UnitPoint? = nil) {
-        guard let targets = box.targets, let frame = targets.frame(for: AnyHashable(id)) else { return }
+        guard let targets = box.targets, let frame = targets.frame(for: AnyHashable(id)) else {
+            UnsupportedNotes.shared.add("scrollTo: no scroll view here knows the id")
+            return
+        }
         targets.scroll?(frame, anchor)
     }
 }
@@ -440,6 +443,7 @@ public struct LazyVStack<Content: View>: View {
     let content: Content
 
     public init(alignment: HorizontalAlignment = .center, spacing: CGFloat? = nil, pinnedViews: PinnedScrollableViews = [], @ViewBuilder content: () -> Content) {
+        if !pinnedViews.isEmpty { UnsupportedNotes.shared.add("pinnedViews") }
         self.alignment = alignment
         self.spacing = spacing
         self.content = content()
@@ -462,6 +466,7 @@ public struct LazyHStack<Content: View>: View {
     let content: Content
 
     public init(alignment: VerticalAlignment = .center, spacing: CGFloat? = nil, pinnedViews: PinnedScrollableViews = [], @ViewBuilder content: () -> Content) {
+        if !pinnedViews.isEmpty { UnsupportedNotes.shared.add("pinnedViews") }
         self.alignment = alignment
         self.spacing = spacing
         self.content = content()

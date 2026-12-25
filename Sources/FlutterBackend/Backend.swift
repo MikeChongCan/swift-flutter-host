@@ -1,5 +1,6 @@
 import CHost
 import Foundation
+import SwiftUISymbols
 import _SwiftUICore
 #if canImport(CoreGraphics)
 import CoreGraphics
@@ -11,6 +12,8 @@ final class SceneNode {
     weak var node: RenderNode?
     var kind: Wire.NodeKind
     var children: [Int32] = []
+    /// The last `scrollTo` that Dart was told of.
+    var scrollRequest = 0
     private let released: ReleasedNodes
 
     init(id: Int32, kind: Wire.NodeKind, released: ReleasedNodes) {
@@ -40,18 +43,53 @@ public final class FlutterBackend: RenderBackend {
     private var operations = ByteWriter()
     private var operationCount: UInt32 = 0
     private struct WeakNode { weak var node: SceneNode? }
+    /// Whether they have a shortcut can be asked only after the update.
+    private var newButtons: [WeakNode] = []
 
     /// The field whose text Dart and Swift exchange directly: batches do not carry its text (plan, rule 20).
     var focusedField: Int32?
-    var unsupported: (String, RenderNode?) -> Void = { _, _ in }
+    /// Called for every use of what is missing: its name, where, and whether it is the first one with this name.
+    var unsupported: (_ name: String, _ place: String?, _ isNew: Bool) -> Void = { _, _, _ in }
+    private var reported: Set<String> = []
+    /// Not in a batch yet. A report can come in the middle of another operation.
+    private var newReports: [String] = []
+
+    private func report(_ name: String, _ node: RenderNode?) { report(name, at: node?.path.map { "\($0)" }) }
+
+    private func report(_ name: String, at place: String?) {
+        let isNew = reported.insert(name).inserted
+        if isNew { newReports.append(name) }
+        unsupported(name, place, isNew)
+    }
+
+    /// Modifiers that the engine takes but does not carry out.
+    public func reportUnsupported(_ name: String, path: ViewPath) { report(name, at: "\(path)") }
+
+    /// Dart sends none of them.
+    public func usesHostEvent(_ name: String, path: ViewPath) { report(name, at: "\(path)") }
+
+    /// What the root says to its window, or to the bars of one. Nothing here shows it.
+    func reportWindow(of graph: ViewGraph) {
+        if graph.navigationTitle != nil { report("navigationTitle", nil) }
+        if graph.navigationSubtitle != nil { report("navigationSubtitle", nil) }
+        for item in graph.windowToolbar.items { report(item.id == "navigation.back" ? "back button" : item.search != nil ? "searchable" : "toolbar", nil) }
+        for part in graph.windowConfiguration.unsupportedParts { report(part, nil) }
+    }
 
     public var rootHandle: AnyObject { root }
 
-    init(measurer: TextMeasuring) {
+    /// The pictures of the app's asset catalog. Layout needs their sizes; Dart has the files.
+    private let images: [String: CatalogImage]
+
+    init(measurer: TextMeasuring, images: [String: CatalogImage] = [:]) {
         self.measurer = measurer
+        self.images = images
         root = SceneNode(id: 0, kind: .container, released: released)
         nodes[0] = WeakNode(node: root)
         Font.platformStyleMetrics = { TypeScale.metrics($0) }
+        #if !canImport(Accessibility)
+        AccessibilityNotification.poster = { _ in UnsupportedNotes.shared.add("AccessibilityNotification") }
+        #endif
     }
 
     func node(_ id: Int32) -> RenderNode? { nodes[id]?.node?.node }
@@ -69,6 +107,8 @@ public final class FlutterBackend: RenderBackend {
         nextID += 1
         view.node = node
         nodes[view.id] = WeakNode(node: view)
+        for name in node.actions.neverSent { report(name, node) }
+        if node.actions.keyboardShortcut != nil { newButtons.append(WeakNode(node: view)) }
         begin(.create, view.id)
         writeContent(of: view, node: node)
         setFrame(of: view, node: node)
@@ -89,9 +129,44 @@ public final class FlutterBackend: RenderBackend {
         case .color: .color
         case .textField: .textField
         case .button: .button
+        case .shape: .shape
+        case .image(let image): picture(of: image).kind
+        case .scrollView: .scroll
+        case .effect(.opacity): .opacity
+        case .effect(.clip): .clip
+        case .effect(.contentShape(let path)) where path.isEmpty: .untouchable
         // Without a tap it is for other gestures, which come later. A button of the app around it still gets the tap.
         case .effect(.tapTarget): node.actions.primary == nil ? .container : .button
         default: .unsupported
+        }
+    }
+
+    private enum Picture {
+        case symbol(SymbolGlyph, isExact: Bool), asset(String, CatalogImage)
+        /// With the name for the report.
+        case missing(String)
+
+        var kind: Wire.NodeKind {
+            switch self {
+            case .symbol: .symbol
+            case .asset: .image
+            case .missing: .unsupported
+            }
+        }
+    }
+
+    private func picture(of image: ResolvedImage) -> Picture {
+        // Never the picture itself: it can be private.
+        if image.redactedColor != nil { return .missing("Image: redacted") }
+        switch image.source {
+        case .system(let name):
+            guard let found = SymbolGlyph.find(name) else { return .missing("image \(name)") }
+            return .symbol(found.glyph, isExact: found.isExact)
+        case .named(let name):
+            guard let found = images[name] else { return .missing("image \(name)") }
+            return .asset(name, found)
+        case .platform:
+            return .missing("image data")
         }
     }
 
@@ -100,12 +175,12 @@ public final class FlutterBackend: RenderBackend {
         operations.u8(view.kind.rawValue)
         switch node.content {
         case .text(let text):
-            for part in text.unsupportedParts { unsupported("Text: \(part)", node) }
+            for part in text.unsupportedParts { report("Text: \(part)", node) }
             operations.text(text)
         case .color(let color):
             operations.color(color)
         case .textField(let field):
-            for part in field.unsupportedParts { unsupported("TextField: \(part)", node) }
+            for part in field.unsupportedParts { report("TextField: \(part)", node) }
             let carriesText = focusedField != view.id
             operations.bool(carriesText)
             operations.string(carriesText ? field.text : "")
@@ -119,16 +194,49 @@ public final class FlutterBackend: RenderBackend {
             operations.bool(field.isMultiline || field.wraps)
             operations.bool(field.wantsFocus)
         case .button(let button):
-            for part in button.unsupportedParts { unsupported("Button: \(part)", node) }
-            operations.bool(button.isEnabled)
+            for part in button.unsupportedParts { report("Button: \(part)", node) }
+            operations.u8((button.isEnabled ? Wire.ButtonFlags.enabled : 0) | Wire.ButtonFlags.dims)
         case .effect(.tapTarget):
-            if node.actions.primary == nil { unsupported("gesture", node) } else { operations.bool(true) }
+            if node.actions.primary == nil { report("gesture", node) } else { operations.u8(Wire.ButtonFlags.enabled | (node.actions.pressed == nil ? 0 : Wire.ButtonFlags.hearsPress)) }
+        case .shape(let shape):
+            if shape.shadow != nil { report("Shape: shadow", node) }
+            operations.shape(shape)
+        case .image(let image):
+            for part in image.unsupportedParts { report("Image: \(part)", node) }
+            switch picture(of: image) {
+            case .symbol(let glyph, let isExact):
+                if !isExact, case .system(let name) = image.source { report("image \(name), a simpler one is shown", node) }
+                operations.symbol(glyph, of: image)
+            case .asset(let name, let asset):
+                if asset.isTemplate, image.tint == nil { report("Image: template intent of the asset catalog", node) }
+                operations.string(name)
+                operations.bool(image.tint != nil)
+                if let tint = image.tint { operations.color(tint) }
+            case .missing(let name):
+                report(name, node)
+                operations.string(name)
+            }
+        case .scrollView(let scroll):
+            for part in scroll.unsupportedParts { report("ScrollView: \(part)", node) }
+            if scroll.scrollRequestID != view.scrollRequest, node.contentAnimation != nil { report("scrollTo: its animation", node) }
+            view.scrollRequest = scroll.scrollRequestID
+            operations.scroll(scroll)
+        case .effect(.opacity(let opacity)):
+            operations.f32(CGFloat(opacity))
+        case .effect(.clip(let path)):
+            operations.path(path)
         case .empty, .effect(.group):
+            break
+        case .effect(.contentShape(let path)) where path.isEmpty:
             break
         default:
             let name = Self.name(of: node.content)
-            unsupported(name, node)
+            report(name, node)
             operations.string(name)
+        }
+        if case .image(let image) = node.content {
+            begin(.pictureName, view.id)
+            operations.string(image.spokenName)
         }
     }
 
@@ -164,24 +272,24 @@ public final class FlutterBackend: RenderBackend {
 
     // MARK: Not there yet. The protocol's own versions do nothing without a word.
 
-    public func openURL(_ url: URL) { unsupported("openURL", nil) }
-    public func revealFile(_ url: URL) { unsupported("revealFile", nil) }
+    public func openURL(_ url: URL) { report("openURL", nil) }
+    public func revealFile(_ url: URL) { report("revealFile", nil) }
     public func presentFileDialog(_ request: FileDialogRequest, completion: @escaping @MainActor ([URL]?) -> Void) {
-        unsupported("file dialog", nil)
+        report("file dialog", nil)
         completion(nil)
     }
-    public func share(_ items: [Any]) { unsupported("share", nil) }
-    public func writeToPasteboard(_ items: [Any]) { unsupported("pasteboard, write", nil) }
-    public func readPasteboard() -> [NSItemProvider] { unsupported("pasteboard, read", nil); return [] }
-    public func readPasteboardString() -> String? { unsupported("pasteboard, read", nil); return nil }
-    public func performHapticFeedback(_ feedback: SensoryFeedback) { unsupported("sensoryFeedback", nil) }
-    public func decodeImage(_ data: Data, scale: CGFloat) -> PlatformImage? { unsupported("image data", nil); return nil }
+    public func share(_ items: [Any]) { report("share", nil) }
+    public func writeToPasteboard(_ items: [Any]) { report("pasteboard, write", nil) }
+    public func readPasteboard() -> [NSItemProvider] { report("pasteboard, read", nil); return [] }
+    public func readPasteboardString() -> String? { report("pasteboard, read", nil); return nil }
+    public func performHapticFeedback(_ feedback: SensoryFeedback) { report("sensoryFeedback", nil) }
+    public func decodeImage(_ data: Data, scale: CGFloat) -> PlatformImage? { report("image data", nil); return nil }
     public func updateAccessibility(of view: AnyObject, node: RenderNode) {
-        // Asked for each node: one line is enough.
-        if !hasReportedAccessibility { unsupported("accessibility", nil) }
-        hasReportedAccessibility = true
+        guard let properties = node.accessibility else { return }
+        for part in properties.unsupportedParts { report(part, node) }
+        begin(.accessibility, (view as! SceneNode).id)
+        operations.accessibility(properties)
     }
-    private var hasReportedAccessibility = false
 
     /// The changes since the last batch, nil without any. The caller owns the bytes: nothing here can drop them (plan, rule 8).
     func takeBatch(session: Int32, frame: UInt32) -> [UInt8]? {
@@ -189,6 +297,14 @@ public final class FlutterBackend: RenderBackend {
             nodes[id] = nil
             begin(.destroy, id)
         }
+        for name in UnsupportedNotes.shared.take() { report(name, at: nil) }
+        for button in newButtons { if let node = button.node?.node, node.actions.keyboardShortcut?() != nil { report("keyboardShortcut", node) } }
+        newButtons = []
+        for name in newReports {
+            begin(.report, 0)
+            operations.string(name)
+        }
+        newReports = []
         guard operationCount > 0 else { return nil }
         var batch = ByteWriter()
         batch.integer(Wire.magic)
@@ -296,7 +412,20 @@ public final class FlutterBackend: RenderBackend {
     public func unroundedTextWidth(_ text: ResolvedText) -> CGFloat { size(text, width: nil).width }
     public func firstBaseline(of text: ResolvedText) -> CGFloat { size(text, width: nil).firstBaseline }
 
-    public func imageSize(_ image: ResolvedImage) -> CGSize { CGSize(width: image.pointSize, height: image.pointSize) }
+    public func imageSize(_ image: ResolvedImage) -> CGSize {
+        switch image.source {
+        case .system:
+            let side = image.symbolSize.rounded()
+            return CGSize(width: side, height: side)
+        case .named(let name): return images[name]?.size ?? CGSize(width: image.pointSize, height: image.pointSize)
+        case .platform(let platform): return platform.size
+        }
+    }
+
+    /// As on iOS: tinted text without a bezel.
+    public var automaticButtonStyle: ButtonStyleKind { .borderless }
+    /// As on iOS: the button style decides how a disabled label looks.
+    public var dimsDisabledContent: Bool { false }
 
     public func controlMetrics(_ control: ControlKind) -> ControlMetrics {
         switch control {

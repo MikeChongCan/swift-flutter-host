@@ -42,6 +42,7 @@ let package = Package(
         .library(name: "SwiftUI", targets: ["SwiftUI"]),
         .library(name: "_SwiftUICore", targets: ["_SwiftUICore"]),
         .library(name: "SwiftUICharts", targets: ["SwiftUICharts"]),
+        .library(name: "SwiftUISymbols", targets: ["SwiftUISymbols"]),
         .library(name: "SwiftUIHeadless", targets: ["SwiftUIHeadless"]),
         .executable(name: "Demo", targets: ["Demo"]),
         .executable(name: "ReferenceApp2", targets: ["ReferenceApp2"]),
@@ -71,6 +72,8 @@ let package = Package(
             ] + standIns("UniformTypeIdentifiers", "Combine")
         ),
         .target(name: "SwiftUIHeadless", dependencies: ["_SwiftUICore"]),
+        // SF Symbol names → Material Symbols, for backends off Apple platforms.
+        .target(name: "SwiftUISymbols", dependencies: ["_SwiftUICore"]),
         // MemberImportVisibility keeps Apple's SwiftUICore extensions (which leak in through AppKit) out of
         // this module, so names shared with Apple's API such as AttributeScopes.SwiftUIAttributes stay unambiguous.
         .target(
@@ -84,12 +87,12 @@ let package = Package(
         ),
         .target(
             name: "SwiftUIAndroid",
-            dependencies: ["_SwiftUICore", "CSwiftUIAndroid", .target(name: "SwiftUIPortability", condition: .when(platforms: nonApple))]),
+            dependencies: ["_SwiftUICore", "SwiftUISymbols", "CSwiftUIAndroid", .target(name: "SwiftUIPortability", condition: .when(platforms: nonApple))]),
         // Windows backend: Swift renderer + C exports; the C# WinUI 3 host lives in Windows/.
         .target(name: "CSwiftUIWinUI"),
-        .target(name: "SwiftUIWinUI", dependencies: ["_SwiftUICore", "CSwiftUIWinUI"]),
+        .target(name: "SwiftUIWinUI", dependencies: ["_SwiftUICore", "SwiftUISymbols", "CSwiftUIWinUI"]),
         // GTK 3 backend (Linux). Its sources are Linux-only; CGtk3 is added below when building on Linux.
-        .target(name: "SwiftUIGtk", dependencies: ["_SwiftUICore"]),
+        .target(name: "SwiftUIGtk", dependencies: ["_SwiftUICore", "SwiftUISymbols"]),
         // A Swift Charts subset (import SwiftUICharts instead of Charts).
         .target(name: "SwiftUICharts", dependencies: ["_SwiftUICore"]),
         // SwiftData's SwiftUI integration (@Query, .modelContainer) on Apple platforms.
@@ -120,7 +123,7 @@ let package = Package(
         .executableTarget(name: "Demo", dependencies: ["SwiftUI"]),
 
         .testTarget(name: "SwiftUIGraphTests", dependencies: ["SwiftUIGraph"]),
-        .testTarget(name: "SwiftUICoreTests", dependencies: ["_SwiftUICore", "SwiftUICharts", "SwiftUIHeadless"]),
+        .testTarget(name: "SwiftUICoreTests", dependencies: ["_SwiftUICore", "SwiftUISymbols", "SwiftUICharts", "SwiftUIHeadless"]),
         .testTarget(
             name: "ParityTests",
             dependencies: ["ParityScenarios", "SwiftUIHeadless"],

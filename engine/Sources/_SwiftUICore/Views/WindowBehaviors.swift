@@ -108,7 +108,7 @@ extension View {
 
     /// The window represents this file (proxy icon and path menu in the title).
     public func navigationDocument(_ url: URL) -> some View { _windowConfiguration { $0.representedURL = url } }
-    public func navigationDocument<D>(_ document: D) -> some View { self }
+    public func navigationDocument<D>(_ document: D) -> some View { _unsupported() }
 
     /// Clicks in an inactive window also act on the view (click-through).
     public func allowsWindowActivationEvents(_ value: Bool? = true) -> some View { _windowConfiguration { $0.allowsActivationEvents = value } }

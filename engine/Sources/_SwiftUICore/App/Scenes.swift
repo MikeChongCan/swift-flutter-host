@@ -84,9 +84,9 @@ extension Scene {
         _ModifiedScene(base: self) { $0.launchBehavior = behavior }
     }
     /// Window frames are restored between launches unless disabled.
-    public func restorationBehavior(_ behavior: SceneRestorationBehavior) -> some Scene { self }
+    public func restorationBehavior(_ behavior: SceneRestorationBehavior) -> some Scene { _noteUnsupported(self, behavior != .automatic) }
     /// External events (opened files and URLs) go to the open windows' `onOpenURL` handlers.
-    public func handlesExternalEvents(matching conditions: Set<String>) -> some Scene { self }
+    public func handlesExternalEvents(matching conditions: Set<String>) -> some Scene { _noteUnsupported(self) }
     public func windowLevel(_ level: WindowLevel) -> some Scene {
         _ModifiedScene(base: self) { $0.level = level }
     }
@@ -109,7 +109,7 @@ extension Scene {
         return self
     }
     /// Keyboard shortcut of the window's "Show" command (Window menu).
-    public func keyboardShortcut(_ key: KeyEquivalent, modifiers: EventModifiers = .command) -> some Scene { self }
+    public func keyboardShortcut(_ key: KeyEquivalent, modifiers: EventModifiers = .command) -> some Scene { _noteUnsupported(self) }
 }
 
 /// A kind of background work, by the identifier it's scheduled under.

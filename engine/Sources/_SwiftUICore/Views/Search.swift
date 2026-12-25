@@ -66,7 +66,7 @@ extension View {
         containerValue(\.searchCompletion, String(completion))
     }
 
-    public func searchCompletion(_ token: some Identifiable) -> some View { self }
+    public func searchCompletion(_ token: some Identifiable) -> some View { _unsupported() }
 
     /// Scopes shown as a segmented control below the search field.
     public func searchScopes<V: Hashable, S: View>(_ scope: Binding<V>, @ViewBuilder scopes: () -> S) -> some View {
@@ -78,10 +78,10 @@ extension View {
     }
 
     /// The search field's text selection (`TextSelection`); recorded only.
-    public func searchSelection(_ selection: Binding<TextSelection?>) -> some View { self }
+    public func searchSelection(_ selection: Binding<TextSelection?>) -> some View { _unsupported() }
     /// Toolbar-collapsing search presentation is an iOS behavior.
-    public func searchPresentationToolbarBehavior(_ behavior: SearchPresentationToolbarBehavior) -> some View { self }
-    public func searchToolbarBehavior(_ behavior: SearchToolbarBehavior) -> some View { self }
+    public func searchPresentationToolbarBehavior(_ behavior: SearchPresentationToolbarBehavior) -> some View { _unsupported(behavior != .automatic) }
+    public func searchToolbarBehavior(_ behavior: SearchToolbarBehavior) -> some View { _unsupported(behavior != .automatic) }
 
     /// Suggestions under a text field while it is edited (`textInputCompletion` rows fill it).
     public func textInputSuggestions<S: View>(@ViewBuilder _ suggestions: () -> S) -> some View {
@@ -198,7 +198,7 @@ public struct AttributedTextSelection: Equatable, Sendable {
 
 extension View {
     /// Which side of a line break the caret prefers; recorded only (AppKit picks it).
-    public func textSelectionAffinity(_ affinity: TextSelectionAffinity) -> some View { self }
+    public func textSelectionAffinity(_ affinity: TextSelectionAffinity) -> some View { _unsupported(affinity != .automatic) }
 }
 
 // MARK: - Searchable container
@@ -308,7 +308,7 @@ struct _SearchField: View {
         // Classic fields draw their icons in the label color (measured), modern ones secondary.
         let iconStyle = modern ? HierarchicalShapeStyle.secondary : .primary
         HStack(spacing: modern ? 5 : 4) {
-            Image(systemName: "magnifyingglass").foregroundStyle(iconStyle)
+            Image(systemName: "magnifyingglass").foregroundStyle(iconStyle).accessibilityHidden(true)
             _SearchFieldInput(prompt: prompt, text: text)
             if !text.wrappedValue.isEmpty {
                 Button { text.wrappedValue = "" } label: {

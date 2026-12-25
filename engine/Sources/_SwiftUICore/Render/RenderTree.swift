@@ -272,6 +272,8 @@ public struct RenderActions {
     public var secondaryClick: (@MainActor (CGPoint?) -> Void)?
     /// Scroll views report their content offset.
     public var scrolled: (@MainActor (CGPoint) -> Void)?
+    /// Scroll views: the number of the newest scroll request, also of one that the backend has not been given yet. An offset from before it is old.
+    public var newestScrollRequest: (@MainActor () -> Int)?
     /// Responder-chain actions handled by the view (selector name → handler; false = not handled).
     public var commands: [String: @MainActor () -> Bool] = [:]
     /// Scroll views: the user's scroll phase changed (backends report tracking/interacting/idle).
@@ -300,6 +302,8 @@ public struct RenderActions {
     /// The backend's raw input over the view (`_onPlatformInput`; GTK: `GtkInputEvent`): every button, the wheel, and
     /// keys while it has focus. Returns whether the view took it.
     public var platformInput: (@MainActor (Any) -> Bool)?
+    /// Keys that a view of the engine takes for an extra of some platforms (typing selects a row of a list). Nothing is missing without them.
+    public var isKeyPressOptional = false
     public init() {}
 }
 
@@ -346,11 +350,18 @@ public protocol PlatformServices: AnyObject {
     func textSpacing(_ font: Font.Resolved) -> TextSpacing?
     /// Exact (not pixel-rounded) width of a single line of text, e.g. a text field's prompt.
     func unroundedTextWidth(_ text: ResolvedText) -> CGFloat
+    /// What a button of the automatic style is on this platform. iOS: `.borderless`, tinted text without a bezel. Read once per view graph.
+    var automaticButtonStyle: ButtonStyleKind { get }
+    /// Whether every text and symbol that is disabled fades to half, as on macOS. iOS leaves that to the button style: a borderless label
+    /// without a colour of its own turns grey, a plain one fades, anything else keeps its colour. Read once per view graph.
+    var dimsDisabledContent: Bool { get }
 }
 
 extension PlatformServices {
     public func textSpacing(_ font: Font.Resolved) -> TextSpacing? { nil }
     public func unroundedTextWidth(_ text: ResolvedText) -> CGFloat { measureText(text, proposal: .unspecified).width }
+    public var automaticButtonStyle: ButtonStyleKind { .automatic }
+    public var dimsDisabledContent: Bool { true }
 }
 
 public enum ControlKind: Hashable, Sendable {
@@ -449,6 +460,10 @@ public protocol RenderBackend: PlatformServices {
     func didCommit()
     /// Applies `node.accessibility` to the node's view.
     func updateAccessibility(of view: AnyObject, node: RenderNode)
+    /// The app uses an API that the engine does not carry out (`_UnsupportedModifier`). For what is no view see `UnsupportedNotes`.
+    func reportUnsupported(_ name: String, path: ViewPath)
+    /// The app uses an API that works only if the host sends it an event of the system, and that no render node shows (`onOpenURL`, ...).
+    func usesHostEvent(_ name: String, path: ViewPath)
 }
 
 extension RenderBackend {
@@ -468,6 +483,8 @@ extension RenderBackend {
     public func willCommit() {}
     public func didCommit() {}
     public func updateAccessibility(of view: AnyObject, node: RenderNode) {}
+    public func reportUnsupported(_ name: String, path: ViewPath) {}
+    public func usesHostEvent(_ name: String, path: ViewPath) {}
     public func presentFileDialog(_ request: FileDialogRequest, completion: @escaping @MainActor ([URL]?) -> Void) {
         completion(nil)
     }

@@ -154,7 +154,7 @@ struct _PressableButton<S: ButtonStyle>: View {
 
     var body: some View {
         style.makeBody(configuration: ButtonStyleConfiguration(role: role, label: .init(content: label), isPressed: isPressed))
-            .modifier(_PressModifier(isPressed: $isPressed, keyboardShortcut: isEnabled ? keyboardShortcut : nil, action: {
+            .modifier(_PressModifier(isPressed: $isPressed, isEnabled: isEnabled, keyboardShortcut: isEnabled ? keyboardShortcut : nil, action: {
                 guard isEnabled else { return }
                 action()
                 dismissAfterAction?()
@@ -166,6 +166,7 @@ struct _PressableButton<S: ButtonStyle>: View {
 struct _PressModifier: PlatformEffectModifier {
     static var hasActions: Bool { true }
     let isPressed: Binding<Bool>
+    let isEnabled: Bool
     var keyboardShortcut: KeyboardShortcut?
     let action: @MainActor () -> Void
     static var pathComponent: String { "pressable" }
@@ -179,7 +180,8 @@ struct _PressModifier: PlatformEffectModifier {
         }
         actions.pressed = { [weak modifier] pressed in
             guard let modifier else { return }
-            AnyAttribute.withoutDependencies { modifier.value.isPressed.wrappedValue = pressed }
+            // A disabled button never looks pressed; one that is disabled while it is held can still be let go.
+            AnyAttribute.withoutDependencies { if !pressed || modifier.value.isEnabled { modifier.value.isPressed.wrappedValue = pressed } }
         }
         actions.keyboardShortcut = { [weak modifier] in
             AnyAttribute.withoutDependencies { modifier?.value.keyboardShortcut }
@@ -264,7 +266,7 @@ public struct _PlatformButton<Label: View>: View {
     public static func _makeView(view: _GraphValue<Self>, inputs: _ViewInputs) -> _ViewOutputs {
         let inputs = inputs.with(path: "Button")
         let environment = inputs.environment
-        let style = Attribute<ButtonStyleKind>(inputs.subgraph, isEqual: { $0 == $1 }) { environment.value.buttonStyle }
+        let style = Attribute<ButtonStyleKind>(inputs.subgraph, isEqual: { $0 == $1 }) { environment.value.drawnButtonStyle }
         let content = makeObservedAttribute(inputs.subgraph, of: RenderContent.self, isEqual: { $0 == $1 }) {
             let env = environment.value
             let isDestructive = view.attribute.value.role == .destructive
@@ -298,7 +300,10 @@ public struct _PlatformButton<Label: View>: View {
         labelInputs.environment = Attribute<EnvironmentValues>(inputs.subgraph) {
             var env = environment.value
             let role = viewAttribute.value.role
-            switch env.buttonStyle {
+            // Neither the tint nor a destructive role shows in a disabled borderless button of iOS.
+            let isGrey = !env.isEnabled && !env.dimsDisabledContent && env.drawnButtonStyle == .borderless && env.foregroundStyle == nil
+            if env.drawnButtonStyle != .borderless { env.dimsDisabledContent = true }
+            switch env.drawnButtonStyle {
             case .borderedProminent:
                 if env.appearsActive || env.tint != nil || role == .destructive { env.foregroundStyle = AnyShapeStyle(Color.white) }
             case .link: env.foregroundStyle = AnyShapeStyle(env.tint ?? .link)
@@ -306,9 +311,10 @@ public struct _PlatformButton<Label: View>: View {
                 if env.foregroundStyle == nil, role != .destructive { env.foregroundStyle = AnyShapeStyle(env.tint ?? .accentColor) }
             default: break
             }
-            if role == .destructive, env.buttonStyle != .borderedProminent {
+            if role == .destructive, env.drawnButtonStyle != .borderedProminent {
                 env.foregroundStyle = AnyShapeStyle(Color.red)
             }
+            if isGrey { env.foregroundStyle = AnyShapeStyle(Color.disabledLabel) }
             if env.font == nil, let font = Font.controlFont(env.controlSize) { env.font = font }
             return env
         }

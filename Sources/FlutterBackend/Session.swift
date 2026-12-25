@@ -30,12 +30,15 @@ public final class Session {
     private var lastSequence: Int64 = 0
     var stats = sf_session_stats()
 
-    init(id: Int32, measurer: TextMeasuring, size: CGSize, pixelRatio: CGFloat, time: Double, phase: Phase, makeGraph: (any RenderBackend) -> ViewGraph) {
+    init(
+        id: Int32, measurer: TextMeasuring, images: [String: CatalogImage] = [:], size: CGSize, pixelRatio: CGFloat, time: Double, phase: Phase,
+        makeGraph: (any RenderBackend) -> ViewGraph
+    ) {
         self.id = id
         self.size = size
         isVisible = phase != .background
         clock = time
-        backend = FlutterBackend(measurer: measurer)
+        backend = FlutterBackend(measurer: measurer, images: images)
         backend.textEnvironment.pixelRatio = pixelRatio
         graph = makeGraph(backend)
         graph.setProposedSize(ProposedViewSize(size))
@@ -45,9 +48,10 @@ public final class Session {
         }
         // Weak: the app may keep something of the graph after the session has ended.
         graph.clock = { [weak self] in self?.clock ?? sf_monotonic_time() }
-        backend.unsupported = { [weak self] name, node in
+        backend.unsupported = { [weak self] name, place, isNew in
             self?.stats.unsupported += 1
-            HostLog.write("unsupported \(name) at \(node?.path.map { "\($0)" } ?? "?")")
+            // Every use counts; the log has each name once, with the first place.
+            if isNew { HostLog.write("unsupported \(name) at \(place ?? "?")") }
         }
     }
 
@@ -79,6 +83,7 @@ public final class Session {
         frameNumber &+= 1
         if graph.needsUpdate { graph.update() }
         if graph.hasActiveAnimations { graph.renderAnimationFrame() }
+        backend.reportWindow(of: graph)
         if let removed = field?.id, backend.node(removed) == nil {
             field = nil
             backend.focusedField = nil
@@ -121,9 +126,9 @@ public final class Session {
 
     // MARK: Events
 
-    enum Event: Int32 { case primary = 1, submit, focusGained, focusLost, pressed, setBool, setDouble }
+    enum Event: Int32 { case primary = 1, submit, focusGained, focusLost, pressed, setBool, setDouble, scrolled, scrollPhase, accessibilityAction }
 
-    func handle(_ event: Event, node id: Int32, a: Double) {
+    func handle(_ event: Event, node id: Int32, a: Double, b: Double = 0, c: Double = 0) {
         guard let node = backend.node(id) else { return }
         let actions = node.actions
         switch event {
@@ -132,6 +137,15 @@ public final class Session {
         case .pressed: actions.pressed?(a != 0)
         case .setBool: actions.setBool?(a != 0)
         case .setDouble: actions.setDouble?(a)
+        case .scrolled:
+            // An offset from before the newest `scrollTo` would undo it.
+            if Double(actions.newestScrollRequest?() ?? 0) == c { actions.scrolled?(CGPoint(x: a, y: b)) }
+        case .scrollPhase:
+            let phases: [ScrollPhase] = [.idle, .tracking, .interacting, .decelerating, .animating]
+            if phases.indices.contains(Int(a)) { actions.scrollPhase?(phases[Int(a)]) }
+        case .accessibilityAction:
+            let handlers = node.accessibility?.actions ?? []
+            if a >= 0, a < Double(handlers.count) { handlers[Int(a)].perform() }
         case .focusGained:
             field = FocusedField(id: id, node: node)
             backend.focusedField = field?.id

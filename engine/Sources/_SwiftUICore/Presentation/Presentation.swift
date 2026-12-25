@@ -241,7 +241,7 @@ struct _PresentationChrome: View {
     var isCovered = false
 
     var body: some View {
-        chrome.accessibilityHidden(isCovered).accessibilityAddTraits(.isModal)
+        chrome.accessibilityHidden(isCovered).accessibilityAddTraits(.isModal).accessibilityAction(.escape) { entry.interactiveDismiss() }
     }
 
     @ViewBuilder private var chrome: some View {
@@ -295,6 +295,8 @@ struct _PresentationChrome: View {
             let isCard = appearance.background == nil
             _AnchoredLayout(anchor: anchor ?? .zero, gap: entry.kind == .menu ? 2 : 8) {
                 Color.clear.contentShape(Rectangle()).onTapGesture { entry.interactiveDismiss() }
+                    // The way out for who does not see that there is an outside. After the content.
+                    .accessibilityLabel("Dismiss").accessibilityAddTraits(.isButton).accessibilitySortPriority(-1)
                 _PresentationContent(entry: entry)
                     .padding(!isCard ? 0 : entry.kind == .menu ? 4 : 12)
                     .background(RoundedRectangle(cornerRadius: 8).fill(appearance.background ?? AnyShapeStyle(Color.controlBackground)))
@@ -459,8 +461,8 @@ extension View {
         alert(Text(title), isPresented: isPresented, actions: actions, message: message)
     }
 
-    public func presentationDetents(_ detents: Set<PresentationDetent>) -> some View { self }
-    public func presentationDragIndicator(_ visibility: Visibility) -> some View { self }
+    public func presentationDetents(_ detents: Set<PresentationDetent>) -> some View { _unsupported(!detents.isEmpty && detents != [.large]) }
+    public func presentationDragIndicator(_ visibility: Visibility) -> some View { _unsupported(visibility == .visible) }
 }
 
 public enum Visibility: Hashable, Sendable { case automatic, visible, hidden }
@@ -492,9 +494,9 @@ struct _DialogContent: View {
         VStack(spacing: 12) {
             if icon != nil || severity == .critical {
                 ZStack(alignment: .bottomTrailing) {
-                    (icon ?? Image(systemName: "app.dashed")).resizable().scaledToFit().frame(width: 56, height: 56)
+                    (icon ?? Image(systemName: "app.dashed")).resizable().scaledToFit().frame(width: 56, height: 56).accessibilityHidden(true)
                     if severity == .critical {
-                        Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 22)).foregroundStyle(Color.yellow)
+                        Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 22)).foregroundStyle(Color.yellow).accessibilityHidden(true)
                     }
                 }
             }
@@ -526,6 +528,7 @@ public struct Menu<Label: View, Content: View>: View {
     @Environment(\.menuIsBorderless) private var isBorderless
     @Environment(\.menuIndicatorVisibility) private var indicator
     @Environment(\.buttonStyle) private var buttonStyle
+    @Environment(\.automaticButtonStyle) private var automaticStyle
     @Environment(\.customButtonStyle) private var customStyle
     @Environment(\.customMenuStyle) private var customMenuStyle
     /// Menus created from a style configuration render natively (not through the style again).
@@ -566,8 +569,9 @@ public struct Menu<Label: View, Content: View>: View {
     /// macOS SwiftUI: with a plain or custom button style the menu is just its label, drawn by that
     /// style; borderless buttons add the indicator; otherwise it is a pull-down button showing the
     /// label's title and symbol, filling the proposed width (its label's own layout is ignored).
+    /// Where automatic buttons are borderless (iOS) it is just its label too, in the button's tint.
     @ViewBuilder private var menuLabel: some View {
-        if customStyle != nil || buttonStyle == .plain {
+        if customStyle != nil || buttonStyle == .plain || (automaticStyle == .borderless && [.automatic, .borderless].contains(buttonStyle)) {
             label
         } else if buttonStyle == .borderless && !isBorderless {
             // Unlike borderless buttons, the menu's label keeps the primary color.
@@ -594,7 +598,7 @@ public struct Menu<Label: View, Content: View>: View {
 
 struct _MenuIndicator: View {
     var body: some View {
-        Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
+        Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold)).accessibilityHidden(true)
     }
 }
 
