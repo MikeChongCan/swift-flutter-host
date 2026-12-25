@@ -13,7 +13,7 @@ Made by `tools/api-status.sh`; do not edit by hand. Compared with the public, no
 | View modifiers, each form (`padding(_:_:)`) | 446 of 556 (80%) |
 | Views (types that conform to `View`) | **90 of 120 (75%)** |
 | All types and protocols | 485 of 726 (67%) |
-| Their members: functions, properties, initializers | 2132 of 4645 (46%) |
+| Their members: functions, properties, initializers | 2134 of 4645 (46%) |
 
 A form counts when its name and argument labels are the same. Two forms that differ only in types count as one. Members that the engine gives in another way (for example from a protocol) count as missing, so the last row is a lower limit. The engine is read as built for macOS, plus the types and modifiers that it has only on other systems.
 

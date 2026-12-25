@@ -854,6 +854,32 @@ private struct Batch {
             == [light[0], light[1], light[0], light[0], light[0]])
     }
 
+    /// A level belongs to the last style around it that is not a level. Measured on iOS 27.3, for shapes and symbols alike.
+    @Test func aLevelIsOneOfTheStyleAroundIt() {
+        let green = Color(.sRGB, red: 0, green: 1, blue: 0), (full, half, quarter): (UInt32, UInt32, UInt32) = (0xFFFF_0000, 0x80FF_0000, 0x40FF_0000)
+        func expect(_ color: UInt32, _ name: Comment, _ view: (AnyView) -> some View) {
+            let shape = frame(session(view(AnyView(Rectangle()))), 100).shapes.first?.fill
+            let symbol = frame(session(view(AnyView(Image(systemName: "star")))), 100).symbols.first?.color
+            #expect(shape == color && symbol == color, "\(name): \(String(shape ?? 0, radix: 16)), \(String(symbol ?? 0, radix: 16))")
+        }
+        expect(half, "secondary in red") { $0.foregroundStyle(.secondary).foregroundStyle(red) }
+        expect(half, "secondary in foregroundColor") { $0.foregroundStyle(.secondary).foregroundColor(red) }
+        expect(full, "primary in red") { $0.foregroundStyle(.primary).foregroundStyle(red) }
+        expect(half, "secondary in secondary in red") { $0.foregroundStyle(.secondary).foregroundStyle(.secondary).foregroundStyle(red) }
+        expect(full, "primary in secondary in red") { $0.foregroundStyle(.primary).foregroundStyle(.secondary).foregroundStyle(red) }
+        expect(quarter, "tertiary in secondary in red") { $0.foregroundStyle(.tertiary).foregroundStyle(.secondary).foregroundStyle(red) }
+        expect(0x993C_3C43, "secondary in secondary") { $0.foregroundStyle(.secondary).foregroundStyle(.secondary) }
+        expect(0xFF00_0000, "primary in secondary") { $0.foregroundStyle(.primary).foregroundStyle(.secondary) }
+        expect(0x993C_3C43, "Color.secondary in red") { $0.foregroundStyle(Color.secondary).foregroundStyle(red) }
+        expect(quarter, "red.tertiary") { $0.foregroundStyle(red.tertiary) }
+        expect(0xFF00_FF00, "secondary of two styles") { $0.foregroundStyle(.secondary).foregroundStyle(red, green) }
+        expect(0xFF00_FF00, "tertiary of two styles") { $0.foregroundStyle(.tertiary).foregroundStyle(red, green) }
+        expect(0x8000_FF00, "secondary in a tinted button") { label in Button {} label: { label.foregroundStyle(.secondary) }.tint(green) }
+        // Not measured: these asked for themselves without end.
+        expect(quarter, "half of secondary in red") { $0.foregroundStyle(.secondary.opacity(0.5)).foregroundStyle(red) }
+        expect(quarter, "placeholder in red") { $0.foregroundStyle(.placeholder).foregroundStyle(red) }
+    }
+
     @Test func opacityAndClipAreContainers() {
         let batch = frame(session(Color.red.opacity(0.25).overlay { Text("a").opacity(0.5) }.clipShape(Circle())), 100)
         #expect(batch.opacities.contains(0.5) && batch.kinds.values.contains(.clip))

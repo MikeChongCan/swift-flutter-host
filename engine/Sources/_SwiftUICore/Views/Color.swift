@@ -337,7 +337,7 @@ public struct ForegroundStyle: ShapeStyle, Hashable {
     }
 }
 
-/// A foreground style that refers to the foreground (`.foreground`, `.foreground.opacity(0.5)`) set
+/// A foreground style that refers to the foreground (`.foreground.opacity(0.5)`, `.secondary`, `.placeholder`) set
 /// as the foreground: it resolves against the style it replaced, not against itself.
 struct _InheritedForegroundStyle: ShapeStyle, Equatable {
     let style: AnyShapeStyle
@@ -352,20 +352,28 @@ struct _InheritedForegroundStyle: ShapeStyle, Equatable {
     /// The value `.foregroundStyle(style)` stores over `current`.
     static func storing<S: ShapeStyle>(_ style: S, over current: AnyShapeStyle?) -> AnyShapeStyle? {
         if style is ForegroundStyle || (style as? AnyShapeStyle)?.base is ForegroundStyle { return current }
-        let erased = AnyShapeStyle(style)
-        guard String(reflecting: type(of: erased.base)).contains("ForegroundStyle") else { return erased }
-        return AnyShapeStyle(_InheritedForegroundStyle(style: erased, parent: current))
+        let erased = AnyShapeStyle(style), name = String(reflecting: type(of: erased.base))
+        guard ["ForegroundStyle", "HierarchicalShapeStyle", "PlaceholderTextShapeStyle"].contains(where: name.contains) else { return erased }
+        return AnyShapeStyle(_InheritedForegroundStyle(style: erased, parent: erased.base is HierarchicalShapeStyle ? ofLevels(in: current) : current))
+    }
+
+    /// The style whose levels `.secondary` and the others are, where `current` is the foreground: the last one that is not a level itself.
+    /// So levels do not add up. Nil: the text colours.
+    static func ofLevels(in current: AnyShapeStyle?) -> AnyShapeStyle? {
+        if current?.base is HierarchicalShapeStyle { return nil }
+        guard let inherited = current?.base as? _InheritedForegroundStyle, inherited.style.base is HierarchicalShapeStyle else { return current }
+        return inherited.parent
     }
 }
 
 public struct HierarchicalShapeStyle: ShapeStyle, Hashable {
     let level: Int
     public func _resolvePaint(in environment: EnvironmentValues) -> ResolvedPaint {
-        // Explicit levels (`foregroundStyle(_:_:_:)`) win.
+        // Explicit levels (`foregroundStyle(_:_:_:)`) win. The last one holds for those after it.
         let levels = environment.foregroundStyleLevels
-        if level < levels.count { return levels[level]._resolvePaint(in: environment) }
+        if !levels.isEmpty { return levels[min(level, levels.count - 1)]._resolvePaint(in: environment) }
         let labels = environment.labelColors, scheme = environment.colorScheme
-        if let style = environment.foregroundStyle, !(style.base is HierarchicalShapeStyle) {
+        if let style = _InheritedForegroundStyle.ofLevels(in: environment.foregroundStyle) {
             var base = style._resolveColor(in: environment)
             base.opacity *= labels.opacity(ofOwnColor: level, in: scheme)
             return .color(base)
@@ -474,7 +482,8 @@ public struct _ShapeStyleLevel<Base: ShapeStyle>: ShapeStyle {
         }
         let factors: [Float] = [1, 0.5, 0.3, 0.18, 0.1]
         var color = base._resolvePaint(in: environment).color
-        color.opacity *= factors[min(level, factors.count - 1)]
+        let measured = environment.labelColors.ownColor ?? []
+        color.opacity *= level < measured.count ? measured[level] : factors[min(level, factors.count - 1)]
         return .color(color)
     }
 }
