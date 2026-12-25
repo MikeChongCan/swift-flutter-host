@@ -7,6 +7,7 @@ variant = sys.argv[1]
 package = "tools/prebuilt-modules"
 arguments, env = [], dict(os.environ)
 if "same-hashes" in variant: env["SWIFT_DETERMINISTIC_HASHING"] = "1"
+if "one-thread" in variant: env["LIBDISPATCH_COOPERATIVE_POOL_STRICT"] = "1"
 if "target" in variant: arguments = ["--target", "Modules"]
 if "no-products" in variant:
     file = package + "/Package.swift"
