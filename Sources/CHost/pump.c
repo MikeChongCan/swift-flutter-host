@@ -97,6 +97,8 @@ static unsigned __stdcall thread_main(void *unused) { run(); return 0; }
 static BOOL CALLBACK open_first_wait_chain_session(INIT_ONCE *once, void *unused, void **result) {
     HWCT session = OpenThreadWaitChainSession(0, NULL);
     if (session) CloseThreadWaitChainSession(session);
+    // Done also if it has failed. This thread is out of the function, so dispatch's first call is alone. A second try, with the next attach,
+    // could run at the same time as dispatch's: that is the crash which this prevents.
     return TRUE;
 }
 

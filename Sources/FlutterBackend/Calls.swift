@@ -13,8 +13,9 @@ private func mainQueueHandle() -> UnsafeMutableRawPointer
 private func mainQueueHandle() -> Int32
 #endif
 
-/// A direct call from Dart into Swift (plan, rules 3 and 4): the only time when main-actor code runs and Dart can be asked for a
-/// text size. Each call ends the same way: due timers fire, the focused field is read, and one record goes back.
+/// A direct call from Dart into Swift (plan, rules 3 and 4): the only time when Dart can be asked for a text size, and when main-actor code
+/// runs, except for run loop timers on Windows (`nativeTimerFired`). Each call ends the same way: due timers fire, the focused field is
+/// read, and one record goes back.
 @MainActor
 enum Calls {
     private(set) static var isInside = false

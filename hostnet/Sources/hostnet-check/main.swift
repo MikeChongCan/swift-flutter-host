@@ -92,6 +92,25 @@ final class Silent: URLProtocol, @unchecked Sendable {
     override func stopLoading() {}
 }
 
+/// Ends without an answer, or gives only data.
+final class Headless: URLProtocol, @unchecked Sendable {
+    override class func canInit(with request: URLRequest) -> Bool { request.url?.host == "headless.test" }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        if request.url?.path == "/data" { client?.urlProtocol(self, didLoad: Data("x".utf8)) }
+        client?.urlProtocolDidFinishLoading(self)
+    }
+    override func stopLoading() {}
+}
+
+/// Nil if the work does not end in time. It goes on then.
+func within(_ limit: Duration, _ work: @escaping @Sendable () async -> String) async -> String? {
+    let answer = Box<String?>(nil), clock = ContinuousClock(), start = clock.now
+    Task { let text = await work(); answer.with { $0 = text } }
+    while answer.now == nil, clock.now - start < limit { try? await Task.sleep(for: .milliseconds(10)) }
+    return answer.now
+}
+
 func fresh(_ change: (URLSessionConfiguration) -> Void = { _ in }, _ delegate: URLSessionDelegate? = nil) -> URLSession {
     let configuration = URLSessionConfiguration.ephemeral
     change(configuration)
@@ -452,6 +471,26 @@ check("protocol-class") {
     }
     return "a URLProtocol of the app answers, a silent one ends at both limits"
 }
+check("no-answer") {
+    // A class of the app that never says what the answer is. Without `async` that is an end like any other, as Apple's has it.
+    let recorder = Recorder(), session = fresh({ $0.protocolClasses = [Headless.self] }, recorder), address = URL(string: "https://headless.test/")!
+    session.dataTask(with: address).resume()
+    session.dataTask(with: address) { data, response, error in recorder.note("\(data?.count ?? -1) \(response == nil) \(error == nil)") }.resume()
+    try await recorder.end(session)
+    try await expect(recorder.calls.now.sorted() == ["0 true true", "end 0", "invalid"], "\(recorder.calls.now)")
+    #if os(Windows)
+    // With `async` there must be an answer or an error. Apple's `data` and `download` crash here, `bytes` throws.
+    let other = fresh { $0.protocolClasses = [Headless.self] }
+    for path in ["/", "/data"] {
+        let address = URL(string: "https://headless.test\(path)")!
+        func code(_ work: @escaping @Sendable () async throws -> Void) async -> String? { await within(.seconds(3)) { "\(await failure(work)?.rawValue ?? 0)" } }
+        let found = [await code { for try await _ in try await other.bytes(from: address).0 {} }, await code { _ = try await other.data(from: address) },
+                     await code { _ = try await other.download(from: address) }]
+        try await expect(found == ["-1011", "-1011", "-1011"], "\(path) \(found.map { $0 ?? "no end" })")
+    }
+    #endif
+    return "an end without an error, or an error where an answer must be"
+}
 check("no-network") {
     let recorder = Recorder(), session = fresh({ $0.waitsForConnectivity = true; $0.timeoutIntervalForResource = 1.2 }, recorder)
     session.dataTask(with: URL(string: "http://no-such-host.invalid/")!).resume()
@@ -535,8 +574,9 @@ func pause(_ burst: Int) { Thread.sleep(forTimeInterval: 0.001 * Double(burst % 
 
 var failed = 0
 let only = CommandLine.arguments.first { $0.hasPrefix("only=") }?.dropFirst(5)
-for check in checks where only == nil || only! == check.name {
+let chosen = checks.filter { only == nil || only! == $0.name }
+for check in chosen {
     do { print("PASS \(check.name): \(try await check.run())") } catch { failed += 1; print("FAIL \(check.name): \(error)") }
 }
-print("DONE \(checks.count - failed)/\(checks.count)")
-exit(failed == 0 ? 0 : 1)
+print("DONE \(chosen.count - failed)/\(chosen.count)")
+exit(failed == 0 && !chosen.isEmpty ? 0 : 1)

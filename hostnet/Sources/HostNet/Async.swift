@@ -33,10 +33,17 @@ private final class Later<Value: Sendable>: @unchecked Sendable {
     }
 }
 
+/// A URLProtocol of the app can end well and never say what the answer is. Who waits for an answer gets an error.
+private func whole<Value>(_ value: Value?, _ response: URLResponse?, _ error: Error?, _ url: URL?) -> Result<(Value, URLResponse), Error> {
+    if let error { return .failure(error) }
+    guard let value, let response else { return .failure(URLError.noAnswer(for: url)) }
+    return .success((value, response))
+}
+
 extension URLSession {
     private func load(_ request: URLRequest, _ body: Body?, _ delegate: URLSessionTaskDelegate?) async throws -> (Data, URLResponse) {
         let answer = Later<(Data, URLResponse)>()
-        let sink = Sink.data { data, response, error in answer.set(error.map { .failure($0) } ?? .success((data!, response!))) }
+        let sink = Sink.data { data, response, error in answer.set(whole(data, response, error, request.url)) }
         let task: URLSessionDataTask = body == nil ? add(request, as: URLSessionDataTask.init, delegate: delegate, sink: sink)
             : add(request, as: URLSessionUploadTask.init, delegate: delegate, body: body, sink: sink)
         return try await answer.get(from: task)
@@ -61,7 +68,7 @@ extension URLSession {
     /// The caller removes the file.
     public func download(for request: URLRequest, delegate: URLSessionTaskDelegate? = nil) async throws -> (URL, URLResponse) {
         let answer = Later<(URL, URLResponse)>()
-        let sink = Sink.file { file, response, error in answer.set(error.map { .failure($0) } ?? .success((file!, response!))) }
+        let sink = Sink.file { file, response, error in answer.set(whole(file, response, error, request.url)) }
         return try await answer.get(from: add(request, as: URLSessionDownloadTask.init, delegate: delegate, sink: sink))
     }
 

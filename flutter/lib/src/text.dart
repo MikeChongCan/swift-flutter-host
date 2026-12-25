@@ -5,6 +5,15 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart' show listEquals;
 
+/// Text from Swift. Dart's decoder takes a U+FEFF at the start for a mark and drops it; then every selection behind it would be wrong.
+String decodeText(Uint8List bytes) {
+  var start = 0;
+  while (bytes.length - start >= 3 && bytes[start] == 0xEF && bytes[start + 1] == 0xBB && bytes[start + 2] == 0xBF) {
+    start += 3;
+  }
+  return start == 0 ? utf8.decode(bytes) : '\uFEFF' * (start ~/ 3) + utf8.decode(Uint8List.sublistView(bytes, start));
+}
+
 /// Reads the wire format: little-endian, no padding.
 class WireReader {
   WireReader(this._bytes) : _data = ByteData.sublistView(_bytes);
@@ -27,7 +36,7 @@ class WireReader {
   double f32() => _data.getFloat32(_advance(4), Endian.little);
   String string() {
     final count = i32(), at = _advance(count);
-    return utf8.decode(Uint8List.sublistView(_bytes, at, at + count));
+    return decodeText(Uint8List.sublistView(_bytes, at, at + count));
   }
 }
 

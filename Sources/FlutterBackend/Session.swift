@@ -2,7 +2,7 @@ import CHost
 import Foundation
 import _SwiftUICore
 
-/// One Flutter isolate showing one view graph. Every function runs inside a call from Dart (see `Calls`).
+/// One Flutter isolate showing one view graph. Every function runs inside a call from Dart (see `Calls`), except `mustWake`.
 @MainActor
 public final class Session {
     public enum Phase: Int32 {

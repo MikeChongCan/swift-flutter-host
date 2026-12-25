@@ -12,6 +12,7 @@ import 'cold.dart';
 import 'gate.dart';
 import 'restarts.dart';
 import 'typing.dart';
+import 'verdict.dart';
 
 Future<void> main() async {
   if (Platform.isWindows) startLoad ??= SystemLoad();
@@ -43,24 +44,27 @@ Future<void> _run() async {
       case 'checks':
         gate.log('GATE G0 info build=${kDebugMode ? 'debug' : 'release'} ${await gate.info()}');
         await gate.startServer();
-        final only = Platform.environment['GATE_ONLY']?.split(',');
-        for (final (name, isForRelease, check) in <(String, bool, Future<void> Function())>[
+        final only = Platform.environment['GATE_ONLY'];
+        // The name, does only a release build run it by itself, and the check.
+        final parts = <String, (bool, Future<void> Function())>{
+          // It has run already, see main().
+          if (Platform.isWindows && only == 'prepared') 'prepared': (false, () async {}),
           // First, while nothing is warm.
-          ('speed', true, speed),
-          if (Platform.isWindows) ('chain', false, waitChain),
-          ('deep', false, deep),
-          ('typing', false, typing),
-          ('idle', true, idleAndSources),
-          ('steady', true, steadyInput),
-          ('tap', true, tapTimer),
-          ('hidden', true, hidden),
-          ('animation', true, animationAfterIdle),
-          ('closes', false, closes),
-        ]) {
-          if (only == null ? isForRelease && kDebugMode : !only.contains(name)) continue;
-          await gate.guard(name, check);
+          'speed': (true, speed),
+          if (Platform.isWindows) 'chain': (false, waitChain),
+          'deep': (false, deep),
+          'typing': (false, typing),
+          'idle': (true, idleAndSources),
+          'steady': (true, steadyInput),
+          'tap': (true, tapTimer),
+          'hidden': (true, hidden),
+          'animation': (true, animationAfterIdle),
+          'closes': (false, closes),
+        };
+        for (final name in selectParts(only, parts.map((name, part) => MapEntry(name, part.$1)), isDebug: kDebugMode, canRestart: canRestart)) {
+          await gate.guard(name, parts[name]!.$2);
         }
-        if (only != null && !only.contains('restarts')) {
+        if (only != null && !only.split(',').contains('restarts')) {
           if (gate.waitMode != null) await gate.guard('4f-nothing-lost', gate.checkLedger);
           gate.done();
           return;

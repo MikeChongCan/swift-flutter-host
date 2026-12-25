@@ -10,6 +10,7 @@ import 'package:flutter/widgets.dart' hide Size;
 import 'package:swift_host/swift_host.dart';
 
 import 'missing.dart';
+import 'verdict.dart';
 
 enum TestScene { texts, life, deep, fields }
 
@@ -27,7 +28,7 @@ class SystemLoad {
         Int32 Function(IntPtr, Pointer<Int64>, Pointer<Int64>, Pointer<Int64>, Pointer<Int64>),
         int Function(int, Pointer<Int64>, Pointer<Int64>, Pointer<Int64>, Pointer<Int64>)
       >('GetProcessTimes');
-  final _times = allocate<Int64>(7 * 8), _clock = Stopwatch()..start();
+  final _clock = Stopwatch()..start();
   late final int _idle, _all, _own;
   SystemLoad() {
     final (idle, all, own) = _now();
@@ -38,9 +39,14 @@ class SystemLoad {
 
   (int, int, int) _now() {
     // -1 is this process. Kernel time contains the idle time.
-    _system(_times, _times + 1, _times + 2);
-    _process(-1, _times + 3, _times + 4, _times + 5, _times + 6);
-    return (_times[0], _times[1] + _times[2], _times[5] + _times[6]);
+    final times = allocate<Int64>(7 * 8);
+    try {
+      _system(times, times + 1, times + 2);
+      _process(-1, times + 3, times + 4, times + 5, times + 6);
+      return (times[0], times[1] + times[2], times[5] + times[6]);
+    } finally {
+      free(times);
+    }
   }
 
   /// Seconds since the start of this object, and the processor time of this app meanwhile.
@@ -125,7 +131,7 @@ class Gate {
     result.value = line;
     progress['next'] = 'nothing';
     save();
-    if (Platform.isWindows) Timer(const Duration(seconds: 1), () => exit(progress['passed'] == progress['total'] ? 0 : 1));
+    if (Platform.isWindows) Timer(const Duration(seconds: 1), () => exit(isGood(passed: progress['passed'] as int, total: progress['total'] as int) ? 0 : 1));
   }
 
   void save() {
@@ -149,17 +155,8 @@ class Gate {
 
   Map<String, dynamic> report() => jsonDecode(_read(_report())) as Map<String, dynamic>;
 
-  PumpStats pump() {
-    final stats = allocate<PumpStats>(sizeOf<PumpStats>());
-    native.readPumpStats(stats);
-    return stats.ref;
-  }
-
-  SessionStats session() {
-    final stats = allocate<SessionStats>(sizeOf<SessionStats>());
-    native.readSessionStats(stats);
-    return stats.ref;
-  }
+  PumpStats pump() => native.pumpStats();
+  SessionStats session() => native.sessionStats();
 
   /// Shows a scene in a new session and waits until it is painted.
   Future<SwiftHost> show(TestScene scene) async {
@@ -218,7 +215,7 @@ class Gate {
     return (isPassed, parts.join(' '));
   }
 
-  /// GATE_WAIT looks for lost answers on a busy computer, not for late ones. `each`: every new session may take 30 s. `end`: the usual times,
+  /// GATE_WAIT looks for lost answers on a busy computer, not for late ones. (A debug run without it counts them once too, after its hot restarts.) `each`: every new session may take 30 s. `end`: the usual times,
   /// so work of many sessions piles up. Both count at the end what has come of all that was asked for.
   final String? waitMode = Platform.environment['GATE_WAIT'];
   bool get waitsLong => waitMode == 'each';
@@ -261,10 +258,10 @@ class Gate {
     final parts = ledger();
     check(
       '4f-nothing-lost',
-      !isLate && parts.length == (_port == 0 ? 2 : 3) && isComplete() && parts.values.every((part) => part['twice'] == 0 && part['errors'] == 0),
+      !isLate && isNothingLost(parts, ['queue', 'task', if (_port != 0) 'http']),
       '${parts.entries.map((e) => '${e.key}: asked ${e.value['asked']} came ${e.value['came']} twice ${e.value['twice']} errors ${e.value['errors']}').join(', ')}; the last one ${took}ms after the last restart',
     );
-    if (isLate) await _watchMissing(clock);
+    if (isLate && waitMode != null) await _watchMissing(clock);
   }
 
   /// The check has failed. Were the missing ones late or are they lost? The script that runs this ends the load when it sees the first line.

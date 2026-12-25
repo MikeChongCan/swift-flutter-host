@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart' show kDebugMode;
+import 'package:flutter/widgets.dart' show Matrix4;
 
 import 'text.dart';
 
@@ -81,6 +82,30 @@ class SceneNode {
     var result = frame.topLeft + ui.Offset(offsetX, offsetY);
     for (var node = parent; node != null; node = node.parent) {
       result += node.frame.topLeft + ui.Offset(node.offsetX, node.offsetY);
+    }
+    return result;
+  }
+
+  /// From this node's own coordinates to those of the scene, as _paint does it.
+  Matrix4 get toScene {
+    final own = Matrix4.translationValues(frame.left + offsetX, frame.top + offsetY, 0);
+    if (isTransformed) {
+      final x = frame.width * anchorX, y = frame.height * anchorY;
+      own
+        ..multiply(Matrix4.translationValues(x, y, 0))
+        ..multiply(Matrix4.rotationZ(degrees * math.pi / 180))
+        ..multiply(Matrix4.diagonal3Values(scaleX, scaleY, 1))
+        ..multiply(Matrix4.translationValues(-x, -y, 0));
+    }
+    final outer = parent;
+    return outer == null ? own : (outer.toScene..multiply(own));
+  }
+
+  /// With that of everything around it.
+  double get visibleOpacity {
+    var result = opacity.clamp(0.0, 1.0);
+    for (var node = parent; node != null; node = node.parent) {
+      result *= node.opacity.clamp(0.0, 1.0);
     }
     return result;
   }
