@@ -41,6 +41,8 @@ public final class FlutterBackend: RenderBackend {
     private var operations = ByteWriter()
     private var operationCount: UInt32 = 0
     private struct WeakNode { weak var node: SceneNode? }
+    /// Whether they have a shortcut can be asked only after the update.
+    private var newButtons: [WeakNode] = []
 
     /// The field whose text Dart and Swift exchange directly: batches do not carry its text (plan, rule 20).
     var focusedField: Int32?
@@ -60,6 +62,17 @@ public final class FlutterBackend: RenderBackend {
 
     /// Modifiers that the engine takes but does not carry out.
     public func reportUnsupported(_ name: String, path: ViewPath) { report(name, at: "\(path)") }
+
+    /// Dart sends none of them.
+    public func usesHostEvent(_ name: String, path: ViewPath) { report(name, at: "\(path)") }
+
+    /// What the root says to its window, or to the bars of one. Nothing here shows it.
+    func reportWindow(of graph: ViewGraph) {
+        if graph.navigationTitle != nil { report("navigationTitle", nil) }
+        if graph.navigationSubtitle != nil { report("navigationSubtitle", nil) }
+        for item in graph.windowToolbar.items { report(item.id == "navigation.back" ? "back button" : item.search != nil ? "searchable" : "toolbar", nil) }
+        for part in graph.windowConfiguration.unsupportedParts { report(part, nil) }
+    }
 
     public var rootHandle: AnyObject { root }
 
@@ -89,6 +102,8 @@ public final class FlutterBackend: RenderBackend {
         nextID += 1
         view.node = node
         nodes[view.id] = WeakNode(node: view)
+        for name in node.actions.neverSent { report(name, node) }
+        if node.actions.keyboardShortcut != nil { newButtons.append(WeakNode(node: view)) }
         begin(.create, view.id)
         writeContent(of: view, node: node)
         setFrame(of: view, node: node)
@@ -263,6 +278,8 @@ public final class FlutterBackend: RenderBackend {
             begin(.destroy, id)
         }
         for name in UnsupportedNotes.shared.take() { report(name, at: nil) }
+        for button in newButtons { if let node = button.node?.node, node.actions.keyboardShortcut?() != nil { report("keyboardShortcut", node) } }
+        newButtons = []
         for name in newReports {
             begin(.report, 0)
             operations.string(name)

@@ -86,6 +86,17 @@ private struct Sample { let name: String, view: @MainActor () -> AnyView }
     add("gesture(DragGesture)") { Text("a").gesture(DragGesture()) }
     add("contentShape") { Text("a").contentShape(Rectangle()).onTapGesture {} }
     add("contextMenu") { Text("a").contextMenu { Button("b") {} } }
+    add("onHover") { Text("a").onHover { _ in } }
+    add("onDrag") { Text("a").onDrag { NSItemProvider() } }
+    add("dropDestination") { Text("a").dropDestination(for: String.self) { _, _ in true } }
+    add("onKeyPress") { Text("a").onKeyPress(.return) { .handled } }
+    add("keyboardShortcut") { Button("a") {}.keyboardShortcut("a") }
+    add("help") { Text("a").help("b") }
+    add("onOpenURL") { Text("a").onOpenURL { _ in } }
+    add("refreshable") { Text("a").refreshable {} }
+    add("List, onMove") { List { ForEach(0..<2) { Text("\($0)") }.onMove { _, _ in } } }
+    add("List, swipeActions") { List { Text("a").swipeActions { Button("b") {} } } }
+    add("preferredColorScheme") { Text("a").preferredColorScheme(.dark) }
     add("sheet") { Text("a").sheet(isPresented: on) { Text("b") } }
     add("alert") { Text("a").alert("b", isPresented: on) { Button("c") {} } }
     add("popover") { Text("a").popover(isPresented: on) { Text("b") } }

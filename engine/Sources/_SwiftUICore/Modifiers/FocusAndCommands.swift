@@ -302,7 +302,7 @@ struct _ModifierKeysRegistration: ViewModifier {
 
 extension View {
     public func onModifierKeysChanged(mask: EventModifiers = .all, initial: Bool = true, _ action: @escaping @MainActor (_ old: EventModifiers, _ new: EventModifiers) -> Void) -> some View {
-        modifier(_ModifierKeysModifier(mask: mask, initial: initial, action: action))
+        modifier(_ModifierKeysModifier(mask: mask, initial: initial, action: action))._needsHostEvent()
     }
 
     /// Shows `alternate` instead of this view while `modifiers` are held (menu items show it as

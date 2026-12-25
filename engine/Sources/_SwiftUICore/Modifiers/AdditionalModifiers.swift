@@ -64,12 +64,12 @@ extension View {
     /// Advertises an `NSUserActivity` (Handoff, Spotlight) while the view is shown and active;
     /// `update` fills it in and runs again when the view updates.
     public func userActivity(_ activityType: String, isActive: Bool = true, _ update: @escaping (NSUserActivity) -> Void) -> some View {
-        modifier(_UserActivityModifier(activityType: activityType, isActive: isActive, update: update))
+        modifier(_UserActivityModifier(activityType: activityType, isActive: isActive, update: update))._needsHostEvent()
     }
 
     /// Handles a user activity of `activityType` continued from another device or Spotlight.
     public func onContinueUserActivity(_ activityType: String, perform action: @escaping (NSUserActivity) -> Void) -> some View {
-        modifier(_ContinueActivityModifier(activityType: activityType, action: action))
+        modifier(_ContinueActivityModifier(activityType: activityType, action: action))._needsHostEvent()
     }
     public func hoverEffect(_ effect: HoverEffect = .automatic, isEnabled: Bool = true) -> some View { _unsupported(isEnabled) }
     public func hoverEffectDisabled(_ disabled: Bool = true) -> some View { self }
@@ -113,7 +113,7 @@ extension View {
 
     /// An async refresh action for the content (`\.refresh`; lists offer it to the user).
     public func refreshable(action: @escaping @Sendable () async -> Void) -> some View {
-        environment(\.refresh, RefreshAction(action: action))
+        environment(\.refresh, RefreshAction(action: action))._needsHostEvent()
     }
 
     /// Sizes the view relative to its container (approximated by filling the offered space).
@@ -131,7 +131,7 @@ extension View {
 
     /// URLs opened in the app (Finder, `open`, custom schemes) while this view is in a window.
     public func onOpenURL(perform action: @escaping @MainActor (URL) -> Void) -> some View {
-        modifier(_OpenURLHandlerModifier(action: action))
+        modifier(_OpenURLHandlerModifier(action: action))._needsHostEvent()
     }
 }
 

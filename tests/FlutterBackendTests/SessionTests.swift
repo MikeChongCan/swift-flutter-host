@@ -576,6 +576,29 @@ private struct Batch {
         #expect(frame(session, 101).reports.isEmpty)
     }
 
+    /// Dart sends no long press, no pointer, no key and nothing of the system: what waits for them says so.
+    @Test func whatWaitsForAnEventThatDartDoesNotSendIsReported() {
+        let batch = frame(session(VStack {
+            Text("a").contextMenu { Button("b") {} }.onHover { _ in }.help("c").onKeyPress(.return) { .handled }
+            Text("d").onDrag { NSItemProvider() }.dropDestination(for: String.self) { _, _ in true }
+            Button("e") {}.keyboardShortcut("e")
+            Button("no shortcut") {}
+        }.onOpenURL { _ in }.refreshable {}), 100)
+        // `help` is a label for accessibility too.
+        #expect(batch.reports.sorted() == ["accessibility", "contextMenu", "help", "keyboardShortcut", "onDrag", "onDrop", "onHover", "onKeyPress", "onOpenURL", "refreshable"])
+    }
+
+    @Test func whatTheRootTellsItsWindowIsReported() {
+        let batch = frame(session(NavigationStack { Text("a").navigationTitle("b").toolbar { Button("c") {} } }.preferredColorScheme(.dark)), 100)
+        #expect(batch.reports.sorted() == ["navigationTitle", "preferredColorScheme", "toolbar"])
+        #expect(frame(session(NavigationStack { Text("a") }), 100).reports.isEmpty)
+    }
+
+    /// Typing selects a row where there is a keyboard. An app that shows a list has not asked for it.
+    @Test func aListDoesNotReportItsTypeSelect() {
+        #expect(!frame(session(List { Text("a") }), 100).reports.contains("onKeyPress"))
+    }
+
     @Test func shapesAreSentWithTheirPaints() throws {
         let green = Color(.sRGB, red: 0, green: 1, blue: 0)
         let batch = frame(session(VStack(spacing: 0) {

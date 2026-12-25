@@ -39,7 +39,7 @@ ScrollView	scrollView
 LazyVStack in ScrollView	scrollView
 List	scrollView
 Form	scrollView
-NavigationStack	
+NavigationStack	navigationTitle
 TabView	
 frame, padding, offset	
 background(Color)	
@@ -65,12 +65,23 @@ onTapGesture
 onLongPressGesture	gesture
 gesture(DragGesture)	gesture
 contentShape	effect contentShape
-contextMenu	
+contextMenu	contextMenu
+onHover	onHover
+onDrag	onDrag
+dropDestination	onDrop
+onKeyPress	onKeyPress
+keyboardShortcut	keyboardShortcut
+help	accessibility, help
+onOpenURL	onOpenURL
+refreshable	refreshable
+List, onMove	onDrag, onDrop, scrollView
+List, swipeActions	contextMenu, scrollView
+preferredColorScheme	preferredColorScheme
 sheet	accessibility, effect shadow
 alert	accessibility, effect shadow
 popover	accessibility, effect contentShape, effect shadow
-toolbar	
-searchable	
+toolbar	toolbar
+searchable	searchable
 navigationBarTitleDisplayMode	navigationBarTitleDisplayMode
 navigationBarBackButtonHidden	navigationBarBackButtonHidden
 presentationDetents	presentationDetents

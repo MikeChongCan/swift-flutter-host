@@ -269,6 +269,44 @@ extension ResolvedImage {
     }
 }
 
+extension RenderActions {
+    /// Actions of events that Dart does not send. (`pointer`: see `.tapTarget`.)
+    var neverSent: [String] {
+        var parts: [String] = []
+        if secondaryClick != nil { parts.append("contextMenu") }
+        if hover != nil || hoverLocation != nil { parts.append("onHover") }
+        if drop != nil { parts.append("onDrop") }
+        if dragItem != nil { parts.append("onDrag") }
+        if keyPress != nil, !isKeyPressOptional { parts.append("onKeyPress") }
+        if paste != nil { parts.append("onPasteCommand") }
+        if !commands.isEmpty { parts.append("onCommand") }
+        if toolTip != nil { parts.append("help") }
+        if platformInput != nil { parts.append("platform input") }
+        return parts
+    }
+}
+
+extension WindowConfiguration {
+    /// A hidden bar is not among them: there is none.
+    var unsupportedParts: [String] {
+        var parts: [String] = []
+        if resizeBehavior != .automatic { parts.append("windowResizeBehavior") }
+        if minimizeBehavior != .automatic { parts.append("windowMinimizeBehavior") }
+        if dismissBehavior != .automatic { parts.append("windowDismissBehavior") }
+        if fullScreenBehavior != .automatic { parts.append("windowFullScreenBehavior") }
+        if resizeAnchor != nil { parts.append("windowResizeAnchor") }
+        if representedURL != nil { parts.append("navigationDocument") }
+        if background != nil { parts.append("containerBackground") }
+        if preferredColorScheme != nil { parts.append("preferredColorScheme") }
+        if isStatusBarHidden == true { parts.append("statusBarHidden") }
+        if areSystemOverlaysHidden == true { parts.append("persistentSystemOverlays") }
+        if allowsActivationEvents != nil { parts.append("allowsWindowActivationEvents") }
+        if !resizeObservers.isEmpty { parts.append("onInteractiveResizeChange") }
+        if closeConfirmation != nil { parts.append("dismissalConfirmationDialog") }
+        return parts
+    }
+}
+
 extension ResolvedButton {
     var unsupportedParts: [String] {
         var parts: [String] = []
