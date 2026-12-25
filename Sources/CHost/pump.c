@@ -108,6 +108,8 @@ static void finish_preparation(void) {
 static unsigned __stdcall prepare_main(void *unused) { finish_preparation(); return 0; }
 
 void sf_prepare(void) {
+    static LONG is_called;
+    if (InterlockedExchange(&is_called, 1)) return;
     HANDLE thread = (HANDLE)_beginthreadex(NULL, 0, prepare_main, NULL, 0, NULL);
     if (thread) CloseHandle(thread);
 }
