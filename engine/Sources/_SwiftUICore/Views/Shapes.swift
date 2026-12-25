@@ -248,11 +248,11 @@ extension Shape {
     public var body: _ShapeView<Self, ForegroundStyle> { _ShapeView(shape: self, style: ForegroundStyle(), stroke: nil) }
 
     public func fill<S: ShapeStyle>(_ style: S, style fillStyle: FillStyle = FillStyle()) -> _ShapeView<Self, S> {
-        _ShapeView(shape: self, style: style, stroke: nil)
+        _noteUnsupported(_ShapeView(shape: self, style: style, stroke: nil), fillStyle.isEOFilled)
     }
 
     public func fill(style fillStyle: FillStyle = FillStyle()) -> _ShapeView<Self, ForegroundStyle> {
-        _ShapeView(shape: self, style: ForegroundStyle(), stroke: nil)
+        _noteUnsupported(_ShapeView(shape: self, style: ForegroundStyle(), stroke: nil), fillStyle.isEOFilled)
     }
 
     public func stroke<S: ShapeStyle>(_ style: S, lineWidth: CGFloat = 1) -> _ShapeView<Self, S> {

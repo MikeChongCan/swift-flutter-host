@@ -5,6 +5,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/widgets.dart' show Matrix4;
 
+import 'shape.dart';
 import 'text.dart';
 
 enum NodeKind {
@@ -13,6 +14,11 @@ enum NodeKind {
   color(2),
   textField(3),
   button(4),
+  shape(5),
+  /// Makes its children transparent.
+  opacity(6),
+  /// Cuts its children to a path.
+  clip(7),
   unsupported(255);
 
   const NodeKind(this.code);
@@ -60,6 +66,14 @@ class SceneNode {
   WireText? text;
   ui.Color? color;
   FieldContent? field;
+  WireShape? shape;
+
+  /// Of a clip, in its own coordinates.
+  ui.Path? clip;
+
+  /// Of an opacity node. `opacity` is the one of a transition or an animation.
+  double contentOpacity = 1;
+  double get totalOpacity => (opacity * contentOpacity).clamp(0.0, 1.0);
   bool isEnabled = true;
   String unsupported = '';
   ui.Paragraph? _paragraph;
@@ -103,9 +117,19 @@ class SceneNode {
 
   /// With that of everything around it.
   double get visibleOpacity {
-    var result = opacity.clamp(0.0, 1.0);
+    var result = totalOpacity;
     for (var node = parent; node != null; node = node.parent) {
-      result *= node.opacity.clamp(0.0, 1.0);
+      result *= node.totalOpacity;
+    }
+    return result;
+  }
+
+  /// What the clips around this node leave of the scene, null without any.
+  ui.Path? get visibleArea {
+    ui.Path? result;
+    for (var node = parent; node != null; node = node.parent) {
+      final own = node.clip?.transform(node.toScene.storage);
+      if (own != null) result = result == null ? own : ui.Path.combine(ui.PathOperation.intersect, result, own);
     }
     return result;
   }
@@ -187,7 +211,10 @@ class Scene {
   }
 
   void _content(SceneNode node, WireReader reader) {
-    node.kind = NodeKind.of(reader.u8());
+    node
+      ..kind = NodeKind.of(reader.u8())
+      ..clip = null
+      ..contentOpacity = 1;
     switch (node.kind) {
       case NodeKind.container:
         break;
@@ -201,6 +228,12 @@ class Scene {
         node.field = FieldContent.read(reader);
       case NodeKind.button:
         node.isEnabled = reader.flag();
+      case NodeKind.shape:
+        node.shape = WireShape.read(reader);
+      case NodeKind.opacity:
+        node.contentOpacity = reader.f32();
+      case NodeKind.clip:
+        node.clip = readPath(reader);
       case NodeKind.unsupported:
         node.unsupported = reader.string();
     }
@@ -210,7 +243,7 @@ class Scene {
   SceneNode? buttonAt(ui.Offset position) => _buttonAt(root, position);
 
   SceneNode? _buttonAt(SceneNode node, ui.Offset position) {
-    if (node.opacity <= 0) return null;
+    if (node.totalOpacity <= 0) return null;
     var local = position - node.frame.topLeft - ui.Offset(node.offsetX, node.offsetY);
     if (node.isTransformed) {
       if (node.scaleX == 0 || node.scaleY == 0) return null;
@@ -219,6 +252,7 @@ class Scene {
       final angle = -node.degrees * math.pi / 180, sine = math.sin(angle), cosine = math.cos(angle);
       local = anchor + ui.Offset((from.dx * cosine - from.dy * sine) / node.scaleX, (from.dx * sine + from.dy * cosine) / node.scaleY);
     }
+    if (node.clip?.contains(local) == false) return null;
     for (final child in node.children.reversed) {
       final hit = _buttonAt(child, local);
       if (hit != null) return hit;
@@ -246,7 +280,8 @@ class Scene {
   }
 
   void _paint(ui.Canvas canvas, SceneNode node) {
-    if (node.opacity <= 0) return;
+    final opacity = node.totalOpacity;
+    if (opacity <= 0) return;
     final size = node.frame.size;
     canvas
       ..save()
@@ -259,7 +294,8 @@ class Scene {
         ..scale(node.scaleX, node.scaleY)
         ..translate(-x, -y);
     }
-    if (node.opacity < 1) canvas.saveLayer(null, ui.Paint()..color = ui.Color.fromRGBO(0, 0, 0, node.opacity));
+    if (node.clip case final clip?) canvas.clipPath(clip);
+    if (opacity < 1) canvas.saveLayer(null, ui.Paint()..color = ui.Color.fromRGBO(0, 0, 0, opacity));
     switch (node.kind) {
       case NodeKind.text:
         canvas.drawParagraph(node.paragraph!, ui.Offset.zero);
@@ -268,13 +304,15 @@ class Scene {
       case NodeKind.unsupported:
         // Swift has logged it. A release build shows nothing.
         if (kDebugMode) _paintUnsupported(canvas, node);
-      case NodeKind.container || NodeKind.textField || NodeKind.button:
+      case NodeKind.shape:
+        node.shape!.paint(canvas, size);
+      case NodeKind.container || NodeKind.textField || NodeKind.button || NodeKind.opacity || NodeKind.clip:
         break;
     }
     for (final child in node.children) {
       _paint(canvas, child);
     }
-    if (node.opacity < 1) canvas.restore();
+    if (opacity < 1) canvas.restore();
     canvas.restore();
   }
 }

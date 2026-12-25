@@ -20,6 +20,8 @@ import _SwiftUICore
 /// Reads the operations of a batch as Dart does.
 private struct Batch {
     var operations: [Wire.Op] = [], texts: [Int32: String] = [:], fieldCarriesText: [Int32: Bool] = [:], buttons: [Int32] = [], fields: [Int32] = [], reports: [String] = []
+    var kinds: [Int32: Wire.NodeKind] = [:], opacities: [Float] = [], shapes: [Shape] = []
+    struct Shape: Equatable { var elements: Int, size: CGSize, fill: UInt32?, stroke: UInt32?, gradientStops: Int, lineWidth: Float, dashes: [Float] }
     init(_ bytes: [UInt8]) {
         var at = 0
         func integer<T: FixedWidthInteger>(_: T.Type) -> T {
@@ -30,6 +32,24 @@ private struct Batch {
             let count = Int(integer(Int32.self))
             defer { at += count }
             return String(decoding: bytes[at..<(at + count)], as: UTF8.self)
+        }
+        func float() -> Float { Float(bitPattern: integer(UInt32.self)) }
+        func path() -> Int {
+            let count = Int(integer(Int32.self))
+            for _ in 0..<count { at += [8, 8, 16, 24, 0][Int(integer(UInt8.self))] }
+            return count
+        }
+        /// A colour, or the number of a gradient's stops.
+        func paint() -> (color: UInt32?, stops: Int) {
+            switch integer(UInt8.self) {
+            case 0: return (nil, 0)
+            case 1: return (integer(UInt32.self), 0)
+            default:
+                at += 17
+                let stops = Int(integer(Int32.self))
+                at += 8 * stops
+                return (nil, stops)
+            }
         }
         while at < bytes.count {
             #expect(integer(UInt32.self) == Wire.magic)
@@ -46,8 +66,17 @@ private struct Batch {
                 case .presentation: at += 32
                 case .children: let n = Int(integer(Int32.self)); at += 4 * n
                 case .content:
-                    switch Wire.NodeKind(rawValue: integer(UInt8.self))! {
+                    let kind = Wire.NodeKind(rawValue: integer(UInt8.self))!
+                    kinds[id] = kind
+                    switch kind {
                     case .container: break
+                    case .opacity: opacities.append(float())
+                    case .clip: _ = path()
+                    case .shape:
+                        let elements = path(), size = CGSize(width: CGFloat(float()), height: CGFloat(float())), fill = paint(), stroke = paint(), width = float()
+                        at += 10
+                        let dashes = (0..<Int(integer(Int32.self))).map { _ in float() }
+                        shapes.append(Shape(elements: elements, size: size, fill: fill.color, stroke: stroke.color, gradientStops: fill.stops + stroke.stops, lineWidth: width, dashes: dashes))
                     case .color: at += 4
                     case .button: at += 1; buttons.append(id)
                     case .unsupported: _ = string()
@@ -481,5 +510,31 @@ private struct Batch {
         #expect(lines.filter { $0.hasPrefix("unsupported blur at ") }.count == 1)
         #expect(session.stats.unsupported >= 4)
         #expect(frame(session, 101).reports.isEmpty)
+    }
+
+    @Test func shapesAreSentWithTheirPaints() throws {
+        let green = Color(.sRGB, red: 0, green: 1, blue: 0)
+        let batch = frame(session(VStack(spacing: 0) {
+            Rectangle().fill(green).frame(width: 40, height: 20)
+            Rectangle().stroke(green, style: StrokeStyle(lineWidth: 3, dash: [4, 2])).frame(width: 40, height: 20)
+            LinearGradient(colors: [.red, .blue, green], startPoint: .top, endPoint: .bottom).frame(width: 40, height: 20)
+        }), 100)
+        let size = CGSize(width: 40, height: 20)
+        #expect(batch.shapes.contains(.init(elements: 5, size: size, fill: 0xFF00FF00, stroke: nil, gradientStops: 0, lineWidth: batch.shapes[0].lineWidth, dashes: [])))
+        #expect(batch.shapes.contains(.init(elements: 5, size: size, fill: nil, stroke: 0xFF00FF00, gradientStops: 0, lineWidth: 3, dashes: [4, 2])))
+        #expect(batch.shapes.contains { $0.gradientStops == 3 && $0.fill == nil })
+        #expect(batch.reports.isEmpty)
+    }
+
+    @Test func opacityAndClipAreContainers() {
+        let batch = frame(session(Color.red.opacity(0.25).overlay { Text("a").opacity(0.5) }.clipShape(Circle())), 100)
+        #expect(batch.opacities.contains(0.5) && batch.kinds.values.contains(.clip))
+        #expect(batch.reports.isEmpty)
+    }
+
+    /// The rule for the inside of a path is not carried to a backend.
+    @Test func anEvenOddFillIsReported() {
+        let batch = frame(session(VStack { Color.red.clipShape(Circle(), style: FillStyle(eoFill: true)); Circle().fill(.red, style: FillStyle(eoFill: true)) }), 100)
+        #expect(batch.reports.sorted() == ["clipShape", "fill"])
     }
 }

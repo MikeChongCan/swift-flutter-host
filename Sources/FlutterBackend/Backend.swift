@@ -104,6 +104,9 @@ public final class FlutterBackend: RenderBackend {
         case .color: .color
         case .textField: .textField
         case .button: .button
+        case .shape: .shape
+        case .effect(.opacity): .opacity
+        case .effect(.clip): .clip
         // Without a tap it is for other gestures, which come later. A button of the app around it still gets the tap.
         case .effect(.tapTarget): node.actions.primary == nil ? .container : .button
         default: .unsupported
@@ -138,6 +141,13 @@ public final class FlutterBackend: RenderBackend {
             operations.bool(button.isEnabled)
         case .effect(.tapTarget):
             if node.actions.primary == nil { report("gesture", node) } else { operations.bool(true) }
+        case .shape(let shape):
+            if shape.shadow != nil { report("Shape: shadow", node) }
+            operations.shape(shape)
+        case .effect(.opacity(let opacity)):
+            operations.f32(CGFloat(opacity))
+        case .effect(.clip(let path)):
+            operations.path(path)
         case .empty, .effect(.group):
             break
         default:

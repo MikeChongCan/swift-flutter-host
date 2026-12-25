@@ -37,15 +37,28 @@ class SwiftView extends StatelessWidget {
         ),
         for (final node in host.scene.fields)
           // Always the same widgets, so a field keeps its state while it moves or fades.
-          Positioned(
+          Positioned.fill(
             key: ValueKey(node.id),
-            left: 0,
-            top: 0,
-            width: node.frame.width,
-            height: node.frame.height,
-            child: Transform(
-              transform: node.toScene,
-              child: IgnorePointer(ignoring: node.visibleOpacity <= 0, child: Opacity(opacity: node.visibleOpacity, child: SwiftTextField(host, node, node.field!))),
+            child: _Clipped(
+              node.visibleArea,
+              child: Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  Positioned(
+                    left: 0,
+                    top: 0,
+                    width: node.frame.width,
+                    height: node.frame.height,
+                    child: Transform(
+                      transform: node.toScene,
+                      child: IgnorePointer(
+                        ignoring: node.visibleOpacity <= 0,
+                        child: Opacity(opacity: node.visibleOpacity, child: SwiftTextField(host, node, node.field!)),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
         // A release build only has the log.
@@ -83,6 +96,28 @@ class _UnsupportedBannerState extends State<UnsupportedBanner> {
       ),
     ),
   );
+}
+
+/// Cuts its child to an area of the scene, also for touches. Without an area it does nothing, but it is there, so the child keeps its state.
+class _Clipped extends StatelessWidget {
+  const _Clipped(this.area, {required this.child});
+  final Path? area;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) =>
+      ClipPath(clipper: area == null ? null : _Area(area!), clipBehavior: area == null ? Clip.none : Clip.antiAlias, child: child);
+}
+
+class _Area extends CustomClipper<Path> {
+  const _Area(this.path);
+  final Path path;
+
+  @override
+  Path getClip(Size size) => path;
+
+  @override
+  bool shouldReclip(_Area old) => old.path != path;
 }
 
 class _ScenePainter extends CustomPainter {

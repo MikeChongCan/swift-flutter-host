@@ -270,6 +270,34 @@ void main() {
       expect(painted(tester), 0);
     });
 
+    testWidgets('is cut by a clip around it, gets no tap outside of that, and keeps its state', (tester) async {
+      await showBatch(tester, inside(opacity: 1));
+      final state = field(tester, 2), place = tester.getRect(find.byType(SwiftTextField));
+      // The container becomes a clip of the left half.
+      final writer = Writer()
+        ..op(2, 1)
+        ..u8(7)
+        ..i32(5);
+      final edge = place.width / 2;
+      for (final (index, point) in [(0.0, 0.0), (edge, 0.0), (edge, 1000.0), (0.0, 1000.0)].indexed) {
+        writer
+          ..u8(index == 0 ? 0 : 1)
+          ..f32(point.$1)
+          ..f32(point.$2);
+      }
+      writer.u8(4);
+      library.batch(writer.batch());
+      host.drain();
+      await tester.pump();
+      expect(field(tester, 2), same(state));
+      await tester.tapAt(place.centerRight - const Offset(3, 0));
+      await tester.pump();
+      expect(state.focus.hasFocus, isFalse);
+      await tester.tapAt(host.scene.nodes[1]!.frame.topLeft + host.scene.nodes[2]!.frame.topLeft + const Offset(3, 3));
+      await tester.pump();
+      expect(state.focus.hasFocus, isTrue);
+    });
+
     testWidgets('is where the painter would draw it', (tester) async {
       await showBatch(tester, inside(scale: 2));
       expect(tester.getRect(find.byType(SwiftTextField)), const Rect.fromLTWH(120, 140, 200, 80));
