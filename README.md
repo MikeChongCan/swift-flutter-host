@@ -10,6 +10,11 @@ Windows the same Swift view code runs on an open SwiftUI engine, and **Flutter d
 > That one unchanged view file compiles on all systems is not shown yet: the test app imports the engine directly. Interfaces change without
 > notice, and nothing is on pub.dev.
 
+<img src="https://github.com/MikeChongCan/swift-flutter-host/releases/download/media/demo-android.webp" width="280" alt="The test app on a phone: 100 texts change, then text is typed into fields">
+
+The test app on a Pixel 3 XL, release build. First 100 SwiftUI texts, one changes in each frame. Then the checks of the text fields, with
+Chinese input and a limit of 5 characters; this part plays at half speed. [Video (H.265)](https://github.com/MikeChongCan/swift-flutter-host/releases/download/media/demo-android.mp4)
+
 ## How it works
 
 ```
