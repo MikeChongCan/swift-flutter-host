@@ -11,6 +11,8 @@ extension URLError {
         self.init(_nsError: NSError(domain: NSURLErrorDomain, code: code.rawValue, userInfo: info))
     }
 
+    static func noAnswer(for url: URL?) -> URLError { URLError(.badServerResponse, for: url, "the request has ended without an answer") }
+
     static func from(_ result: sf_http_result, _ reason: String, for url: URL?) -> URLError? {
         let code: Code
         switch result {

@@ -15,13 +15,6 @@ import 'text.dart';
 /// What Swift may be told about a node (Session.Event).
 enum HostEvent { primary, submit, focusGained, focusLost, pressed, setBool, setDouble }
 
-class SwiftHostException implements Exception {
-  SwiftHostException(this.message);
-  final String message;
-  @override
-  String toString() => message;
-}
-
 /// Flutter's binding, with two changes: Swift's step runs in the frame before widgets are built, and messages for the input method go
 /// there by a direct call.
 class SwiftHostBinding extends WidgetsFlutterBinding {
@@ -259,7 +252,7 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
     }
     // Everything first: a listener may end this session or attach another, and Swift uses the memory again.
     final batch = record.batchLength > 0 ? Uint8List.fromList(record.batch.asTypedList(record.batchLength)) : null;
-    final text = record.flags & 2 != 0 ? utf8.decode(record.text.asTypedList(record.textLength)) : null;
+    final text = record.flags & 2 != 0 ? decodeText(record.text.asTypedList(record.textLength)) : null;
     final node = record.textNode, start = record.selectionStart, end = record.selectionEnd, isFromApp = record.textOrigin == 1;
     if (record.flags & 1 != 0) WidgetsBinding.instance.scheduleFrame();
     _arm(record.deadline);
