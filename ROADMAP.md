@@ -15,8 +15,7 @@ stop and decide again. There are no dates.
 | 6. Whole flows | Do two real apps work from start to end, with at least 90% shared code? | planned |
 
 ## Now: gate 0 on Windows
-- Fix of a crash at the start: two threads opened Windows' first wait chain session at the same time. Written and tested on Windows, comes to
-  `main` after a run on Android.
+- Done: a crash at the start, when two threads opened Windows' first wait chain session at the same time.
 - Open: in some release runs an animation got fewer than 60 frames a second, results came late, or the window had no focus. The cause is not known.
 - Known limit: timers can be late on a busy PC ([docs/windows-limits.md](docs/windows-limits.md)).
 

@@ -52,8 +52,7 @@ jobs:
           flutter-version: ${{ env.FLUTTER_VERSION }}
       - run: flutter pub get
       - run: flutter analyze
-      - if: matrix.path == 'flutter'
-        run: flutter test
+      - run: flutter test
 
   http:
     name: Web adapter tests (Rust, Windows)
@@ -108,7 +107,6 @@ jobs:
         with:
           swift-version: swift-6.4.4-release
           swift-build: 6.4.4-RELEASE
-      - uses: ilammy/msvc-dev-cmd@v1
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
@@ -119,5 +117,7 @@ jobs:
           core=$(which swiftCore.dll)
           runtime=$(dirname "$core")
           echo "SWIFT_RUNTIME=$(cygpath -w "$runtime")" | tee -a "$GITHUB_ENV"
+      # Last, so that Microsoft's link.exe comes before the one of Git.
+      - uses: ilammy/msvc-dev-cmd@v1
       - run: tools\gate0-windows.cmd release
         shell: cmd

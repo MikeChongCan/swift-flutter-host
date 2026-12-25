@@ -18,7 +18,28 @@ So it does not come from the web requests or from `HostNet`.
 
 What that means for the gate checks 4a and 4b, whose limit is 250 ms: on a quiet computer (load under 50%) all runs passed, the latest
 result 193 ms late. On a busy one (54 to 77%) two of four runs were over it: 255 to 283 ms in one; in the other up to 2.7 s, and some
-results had not come when the check stopped to wait after 1.4 s. **Whether those were only late is not proven yet.**
+results had not come when the check stopped to wait after 1.4 s.
 
-What we do: the host opens the first wait chain session itself at the start, which otherwise costs 234 ms once. What we do not do: change
-Apple's library. What an app can do: use the global queues less.
+Later runs waited for every answer. Computer fully busy (48 threads of idle priority, the app idle too), six runs with 1410 answers of each kind:
+**all came, each once**, also without web requests. 4a or 4b were over the limit in the runs that did not wait. In runs that waited, the
+worker thread for a request started up to 1.2 s late. Once, before the host was changed as below, 24 web answers came only after more than
+35 s. So on a busy computer expect late answers. One older run (before the change) ended with 70 `Task.sleep` and 70 web answers missing
+after 30 s; it did not come again, and whether they were late or lost is not known.
+
+What we do: the host opens the first wait chain session itself (next part). What we do not do: change Apple's library. What an app can do:
+use the global queues less.
+
+## The first attach can wait up to a quarter of a second
+The first wait chain session of a process takes about 220 ms, 200 of them two fixed sleeps in Windows, more on a busy computer. Dispatch
+opens one on its timer thread as soon as its first worker thread runs. Windows loses a session when two threads open their first one at the
+same time: closing the lost one is an access violation (`0xC0000005` in `advapi32.dll`), and asking with it fails for ever.
+
+So the host opens the first one before any code of the app runs, and the first attach waits until that has ended:
+- `NativeLibrary.open` starts it. An app that attaches right after that can wait for nearly all of the 220 ms.
+- Better: load the library and call `sf_prepare` at the start of `wWinMain`, on the main thread, as `tests/gate0/app/windows/runner/main.cpp`
+  does. Then the open runs while Flutter starts.
+
+Measured with the release build of the gate app, which does that, on a quiet computer: a cold start (the first attach and the first frame,
+100 texts) takes 54 to 69 ms. It was 22 to 25 ms when the host did not wait. The limit of gate check 2a is 100 ms on Windows, 50 ms on Android.
+
+Do not run code of the app that uses `DispatchQueue.global()` before the first attach.
