@@ -42,7 +42,8 @@ flutter build windows
 ```
 
 On Windows the app's `CMakeLists.txt` must install the folder `windows/swift-libraries`. See `tests/gate0/app` for a complete app, and
-[http.md](http.md) for the flag that gives your files `URLSession`.
+[http.md](https://github.com/MikeChongCan/swift-flutter-host/blob/main/docs/http.md) for the flag that gives your files `URLSession`. If a file
+imports `SwiftUI` and uses `URLSession`, the app also needs the `typealias` from that page.
 
 On Apple's systems your views use Apple's SwiftUI. There you need nothing of this.
 
@@ -60,5 +61,8 @@ part of the framework is compiled there. Only if every job is green, `tools/publ
 - a push to `main`: `canary`. The files go into a hidden draft first; then the draft takes the place of the old release. For a moment there is no
   canary, but never one with files of two commits. An older commit never replaces a newer one.
 - a pushed tag such as `v1.2.3`: a normal release with this version. If it exists already, the job fails and changes nothing.
+
+On Windows SwiftPM 6.4.4 plans the build of the archive in about 5 seconds, but in about one of five runs in minutes, once in 53. The cause is in
+SwiftPM. `tools/prebuilt` stops such a plan after a minute and starts it again.
 
 `tools/publish-release --dry-run` checks the files and prints what it would change. A new Swift version needs a new archive.
