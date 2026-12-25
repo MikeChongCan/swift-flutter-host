@@ -2,22 +2,26 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, wip/prebuilt]
+    tags: ['v*']
     paths-ignore: ['**.md']
   pull_request:
 
 permissions:
   contents: read
 
+# A run on main or for a tag may be publishing, so nothing stops it. The next run waits, and of several that wait only the newest stays.
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   SWIFT_VERSION: 6.4.4
   ANDROID_SDK_SHA256: 02cbb6152920de71709c135d21e4b6797ee136825f834ed68396246f4a20f770
   FLUTTER_VERSION: 3.50.1
   RUST_VERSION: 1.99.1
+  # The version of the prebuilt archives (docs/prebuilt.md).
+  RELEASE: ${{ github.ref_type == 'tag' && github.ref_name || 'canary' }}
 
 jobs:
   swift:
@@ -33,13 +37,7 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
-      - name: Install Swift
-        run: |
-          curl -fsSL -o "$RUNNER_TEMP/swift.pkg" "https://download.swift.org/swift-$SWIFT_VERSION-release/xcode/swift-$SWIFT_VERSION-RELEASE/swift-$SWIFT_VERSION-RELEASE-osx.pkg"
-          installer -pkg "$RUNNER_TEMP/swift.pkg" -target CurrentUserHomeDirectory
-          id=$(plutil -extract CFBundleIdentifier raw "$HOME/Library/Developer/Toolchains/swift-$SWIFT_VERSION-RELEASE.xctoolchain/Info.plist")
-          echo "TOOLCHAINS=$id" >> "$GITHUB_ENV"
-          TOOLCHAINS=$id swift --version | tee /dev/stderr | grep -q "Swift version $SWIFT_VERSION"
+      - uses: ./.github/actions/setup-swift
       - run: swift test --package-path ${{ matrix.path }}
 
   dart:
@@ -80,62 +78,264 @@ jobs:
     name: Android build
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    outputs:
+      seconds: ${{ steps.build.outputs.seconds }}
     steps:
       - uses: actions/checkout@v7
-      - name: Free disk space
-        run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /opt/hostedtoolcache/CodeQL
-      - name: Install Swift, its Android SDK and the NDK
-        run: |
-          mkdir -p "$RUNNER_TEMP/swift" "$RUNNER_TEMP/sdks"
-          base=https://download.swift.org/swift-$SWIFT_VERSION-release
-          curl -fsSL "$base/ubuntu2404/swift-$SWIFT_VERSION-RELEASE/swift-$SWIFT_VERSION-RELEASE-ubuntu24.04.tar.gz" | tar xz --strip-components 1 -C "$RUNNER_TEMP/swift"
-          curl -fsSL -o "$RUNNER_TEMP/sdk.tar.gz" "$base/android-sdk/swift-$SWIFT_VERSION-RELEASE/swift-$SWIFT_VERSION-RELEASE_android.artifactbundle.tar.gz"
-          echo "$ANDROID_SDK_SHA256  $RUNNER_TEMP/sdk.tar.gz" | sha256sum -c
-          tar xzf "$RUNNER_TEMP/sdk.tar.gz" -C "$RUNNER_TEMP/sdks"
-          ndk=$(<tools/android-ndk-version)
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$ndk" > /dev/null
-          echo "$RUNNER_TEMP/swift/usr/bin" >> "$GITHUB_PATH"
-          echo "SWIFT_SDKS=$RUNNER_TEMP/sdks" >> "$GITHUB_ENV"
-          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$ndk" >> "$GITHUB_ENV"
+      - uses: ./.github/actions/setup-android
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
-      - run: tools/android-swift tests/gate0/swift tests/gate0/app
+      - id: build
+        run: |
+          SECONDS=0
+          tools/android-swift tests/gate0/swift tests/gate0/app
+          echo "seconds=$SECONDS" >> "$GITHUB_OUTPUT"
       - run: tools/android-apk tests/gate0/app release
       - name: The app's Swift library is in the APK
         run: unzip -l tests/gate0/app/build/app/outputs/flutter-apk/app-release.apk | grep lib/arm64-v8a/libgate0.so
+      - name: What the library offers to Dart and Java
+        run: |
+          "$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/*/bin/llvm-nm -D --defined-only --format=just-symbols \
+            tests/gate0/app/android/app/src/main/jniLibs/arm64-v8a/libgate0.so | grep -E '^(sf|gate0|Java)_|^JNI_' | sort | tee exports.txt
+      - uses: actions/upload-artifact@v6
+        with: { name: exports-android, path: exports.txt, retention-days: 3 }
 
   windows:
     name: Windows build
     runs-on: windows-2022
     timeout-minutes: 75
+    outputs:
+      seconds: ${{ steps.time.outputs.seconds }}
     steps:
       - uses: actions/checkout@v7
-      - uses: compnerd/gha-setup-swift@v0.5.1
-        with:
-          swift-version: swift-6.4.4-release
-          swift-build: 6.4.4-RELEASE
-      - uses: subosito/flutter-action@v2
-        with:
-          flutter-version: ${{ env.FLUTTER_VERSION }}
-      - name: Install Rust and find the tools
-        shell: bash
-        run: |
-          rustup toolchain install $RUST_VERSION --profile minimal && rustup default $RUST_VERSION
-          core=$(which swiftCore.dll)
-          echo "SWIFT_RUNTIME=$(cygpath -w "$(dirname "$core")")" >> "$GITHUB_ENV"
-          tools=
-          for tool in swift swiftCore.dll flutter cargo; do
-            path=$(which $tool)
-            tools="$tools$(cygpath -w "$(dirname "$path")");"
-          done
-          echo "TOOLS=$tools" | tee -a "$GITHUB_ENV"
-      # A short PATH: the runner's own is so long that batch files fail, and it has Git's link.exe before Microsoft's.
+      - uses: ./.github/actions/setup-windows
+        with: { tools: cargo }
+      - shell: bash
+        run: echo "START=$(date +%s)" >> "$GITHUB_ENV"
       - name: Build
         shell: cmd
+        run: .github\windows-run.cmd tools\gate0-windows.cmd release
+      - id: time
+        shell: bash
+        run: echo "seconds=$(($(date +%s) - START))" >> "$GITHUB_OUTPUT"
+      - name: What the library offers to Dart
+        shell: cmd
+        run: .github\windows-run.cmd dumpbin /nologo /exports tests\gate0\app\windows\swift-libraries\gate0.dll > exports-all.txt
+      - shell: bash
+        run: grep -oE '\b(sf|gate0)_\w+' exports-all.txt | sort -u | tee exports.txt
+      - uses: actions/upload-artifact@v6
+        with: { name: exports-windows, path: exports.txt, retention-days: 3 }
+
+  # Prebuilt archives. First they are made, then small apps are built on computers that have only the archive.
+  prebuilt-mac:
+    name: Prebuilt macro plug-in (Mac)
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-swift
+      - run: tools/prebuilt macro out/SwiftUIMacros
+      - run: file out/SwiftUIMacros && otool -L out/SwiftUIMacros
+      - uses: actions/upload-artifact@v6
+        with: { name: macro-macos-arm64, path: out/SwiftUIMacros, retention-days: 3 }
+
+  prebuilt-android:
+    name: Prebuilt archive (Android)
+    needs: prebuilt-mac
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-android
+      - uses: actions/download-artifact@v7
+        with: { name: macro-macos-arm64, path: "${{ runner.temp }}/macro" }
+      - run: tools/prebuilt archive android-arm64 "$RELEASE" "$RUNNER_TEMP/out" "macos-arm64=$RUNNER_TEMP/macro/SwiftUIMacros"
+      - uses: actions/upload-artifact@v6
+        with: { name: archive-android, path: "${{ runner.temp }}/out/*", compression-level: 0, retention-days: 7 }
+
+  prebuilt-windows:
+    name: Prebuilt archive (Windows)
+    runs-on: windows-2022
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-windows
+        with: { tools: cargo python }
+      - shell: cmd
+        run: .github\windows-run.cmd python tools\prebuilt archive windows-x64 %RELEASE% "%RUNNER_TEMP%\out"
+      - uses: actions/upload-artifact@v6
+        with: { name: archive-windows, path: "${{ runner.temp }}/out/*", compression-level: 0, retention-days: 7 }
+
+  consumer:
+    name: Small apps without the repository
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      # A tar file, because an artifact loses which files are programs.
+      - run: tests/prebuilt/make-consumer consumer && tar czf consumer.tar.gz consumer
+      - uses: actions/upload-artifact@v6
+        with: { name: consumer, path: consumer.tar.gz, retention-days: 3 }
+
+  use-android:
+    name: App with the archive (Android, ${{ matrix.on }})
+    needs: [prebuilt-android, consumer, android]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { on: Linux, image: ubuntu-24.04 }
+          - { on: Mac, image: macos-26 }
+    runs-on: ${{ matrix.image }}
+    timeout-minutes: 40
+    steps:
+      # Only the set-up steps, no code of the framework.
+      - uses: actions/checkout@v7
+        with: { sparse-checkout: .github, sparse-checkout-cone-mode: false }
+      - uses: actions/download-artifact@v7
+        with: { pattern: "{archive-android,consumer,exports-android}", merge-multiple: true, path: files }
+      - run: |
+          mkdir framework
+          tar xzf files/swift-flutter-host-*.tar.gz --strip-components 1 -C framework
+          tar xzf files/consumer.tar.gz
+          cat framework/manifest.json
+          du -sh files/*.tar.gz framework
+      - uses: ./.github/actions/setup-android
+        with: { tools: framework/tools }
+      - name: Another Swift version gives a clear error at once
         run: |
-          set "PATH=%TOOLS%%SystemRoot%\System32;%SystemRoot%;%SystemRoot%\System32\WindowsPowerShell\v1.0;%ProgramFiles%\Git\cmd"
-          for /f "usebackq delims=" %%v in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath`) do set "VS=%%v"
-          call "%VS%\Common7\Tools\VsDevCmd.bat" -arch=x64 -host_arch=x64 -no_logo || exit /b 1
-          where link.exe
-          tools\gate0-windows.cmd release
+          mkdir other
+          printf '#!/bin/sh\necho "Swift version 6.4.3 (swift-6.4.3-RELEASE)"\n' > other/swift
+          chmod +x other/swift
+          if PATH=$PWD/other:$PATH framework/tools/android-swift consumer/swift consumer/app > error.txt 2>&1; then cat error.txt; exit 1; fi
+          cat error.txt
+          grep -q "made with swift-$SWIFT_VERSION-RELEASE" error.txt
+          [ "$(wc -l < error.txt)" -le 4 ]
+      - name: Build the Swift library
+        run: |
+          SECONDS=0
+          framework/tools/android-swift consumer/swift consumer/app -v > log.txt 2>&1 || { tail -c 30000 log.txt; exit 1; }
+          seconds=$SECONDS
+          tail -5 log.txt
+          consumer/check-build framework log.txt Gate0
+          echo "Swift library for Android on ${{ matrix.on }}: $seconds s with the archive, ${{ needs.android.outputs.seconds }} s from the source (Linux)" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: It was built with the right NDK
+        run: |
+          grep -oE 'ndk/[0-9.]+' log.txt | sort | uniq -c
+          [ "$(grep -oE 'ndk/[0-9]+\.[0-9]+\.[0-9]+' log.txt | sort -u)" = "ndk/$(cat framework/tools/android-ndk-version)" ]
+      - name: It offers the same to Dart and Java as a build from the source
+        run: |
+          "$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/*/bin/llvm-nm -D --defined-only --format=just-symbols \
+            consumer/app/android/app/src/main/jniLibs/arm64-v8a/libgate0.so | grep -E '^(sf|gate0|Java)_|^JNI_' | sort | grep -vx gate0_umbrella | diff files/exports.txt -
+      - name: Each module can be used
+        run: framework/tools/android-swift consumer/everything consumer/everything-app
+      - uses: subosito/flutter-action@v2
+        if: matrix.on == 'Linux'
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+      - name: Build the APK
+        if: matrix.on == 'Linux'
+        run: |
+          framework/tools/android-apk consumer/app release
+          unzip -l consumer/app/build/app/outputs/flutter-apk/app-release.apk | grep lib/arm64-v8a/libgate0.so
+
+  use-windows:
+    name: App with the archive (Windows)
+    needs: [prebuilt-windows, consumer, windows]
+    runs-on: windows-2022
+    timeout-minutes: 40
+    steps:
+      # Only the set-up steps, no code of the framework.
+      - uses: actions/checkout@v7
+        with: { sparse-checkout: .github, sparse-checkout-cone-mode: false }
+      - uses: actions/download-artifact@v7
+        with: { pattern: "{archive-windows,consumer,exports-windows}", merge-multiple: true, path: files }
+      - shell: bash
+        run: |
+          unzip -q files/swift-flutter-host-*.zip
+          mv swift-flutter-host-*/ framework
+          tar xzf files/consumer.tar.gz
+          cat framework/manifest.json
+          du -sh files/*.zip framework
+      # Without Rust: an app with the archive does not need it.
+      - uses: ./.github/actions/setup-windows
+      - name: Another Swift version gives a clear error at once
+        shell: cmd
+        run: |
+          mkdir other
+          (echo @echo Swift version 6.4.3 ^(swift-6.4.3-RELEASE^))> other\swift.cmd
+          setlocal
+          set "TOOLS=%CD%\other;%TOOLS%"
+          call .github\windows-run.cmd framework\tools\windows-swift.cmd consumer\swift consumer\app gate0 > error.txt 2>&1 && exit /b 1
+          type error.txt
+          findstr /c:"made with swift-%SWIFT_VERSION%-RELEASE" error.txt || exit /b 1
+      - shell: bash
+        run: echo "START=$(date +%s)" >> "$GITHUB_ENV"
+      - name: Build the Swift library
+        shell: cmd
+        run: |
+          call .github\windows-run.cmd framework\tools\windows-swift.cmd consumer\swift consumer\app gate0 -v > log.txt 2>&1 || (powershell -c "Get-Content log.txt -Tail 60" & exit /b 1)
+      - shell: bash
+        run: |
+          echo "SWIFT_SECONDS=$(($(date +%s) - START))" >> "$GITHUB_ENV"
+          consumer/check-build framework log.txt Gate0
+      - name: Build the app
+        shell: cmd
+        run: |
+          cd consumer\app
+          ..\..\.github\windows-run.cmd flutter build windows --release
+      - shell: bash
+        run: |
+          echo "Whole app for Windows: $(($(date +%s) - START)) s with the archive ($SWIFT_SECONDS s of it Swift), ${{ needs.windows.outputs.seconds }} s from the source" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Each module can be used
+        shell: cmd
+        run: .github\windows-run.cmd framework\tools\windows-swift.cmd consumer\everything consumer\everything-app everything
+      - name: What the library offers to Dart
+        shell: cmd
+        run: .github\windows-run.cmd dumpbin /nologo /exports consumer\app\build\windows\x64\runner\Release\gate0.dll > exports-all.txt
+      - name: The same as in a build from the source, and the libraries run
+        shell: bash
+        run: |
+          grep -oE '\b(sf|gate0)_\w+' exports-all.txt | sort -u | grep -vx gate0_umbrella | diff --strip-trailing-cr files/exports.txt -
+          cat > run.py <<'EOF'
+          import ctypes, os, sys
+          folder, name, function = sys.argv[1:]
+          os.add_dll_directory(os.path.abspath(folder))
+          print(function, "->", getattr(ctypes.CDLL(os.path.abspath(f"{folder}/{name}.dll")), function)())
+          EOF
+          python run.py consumer/app/build/windows/x64/runner/Release gate0 gate0_umbrella
+          python run.py consumer/everything-app/windows/swift-libraries everything everything
+
+  # What a release would get. Runs always, so that a mistake is seen before the release.
+  release-files:
+    name: Release files (nothing is published)
+    needs: [prebuilt-android, prebuilt-windows]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v7
+        with: { pattern: "archive-*", merge-multiple: true, path: files }
+      - run: tools/prebuilt sums "$RELEASE" files
+      - run: tools/publish-release --dry-run "$RELEASE" "$(git rev-parse HEAD)" files
+        env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+      - uses: actions/upload-artifact@v6
+        with: { name: SHA256SUMS, path: files/SHA256SUMS, retention-days: 7 }
+
+  publish:
+    name: Publish ${{ github.ref_type == 'tag' && github.ref_name || 'canary' }}
+    needs: [swift, dart, http, android, windows, use-android, use-windows, release-files]
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v7
+        with: { pattern: "{archive-*,SHA256SUMS}", merge-multiple: true, path: files }
+      - run: tools/publish-release "$RELEASE" "$GITHUB_SHA" files
+        env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
