@@ -259,7 +259,7 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
     }
     // Everything first: a listener may end this session or attach another, and Swift uses the memory again.
     final batch = record.batchLength > 0 ? Uint8List.fromList(record.batch.asTypedList(record.batchLength)) : null;
-    final text = record.flags & 2 != 0 ? utf8.decode(record.text.asTypedList(record.textLength)) : null;
+    final text = record.flags & 2 != 0 ? decodeText(record.text.asTypedList(record.textLength)) : null;
     final node = record.textNode, start = record.selectionStart, end = record.selectionEnd, isFromApp = record.textOrigin == 1;
     if (record.flags & 1 != 0) WidgetsBinding.instance.scheduleFrame();
     _arm(record.deadline);

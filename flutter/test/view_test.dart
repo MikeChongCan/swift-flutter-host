@@ -182,4 +182,19 @@ void main() {
     tester.testTextInput.updateEditingValue(const TextEditingValue(text: 'text 1x', selection: TextSelection.collapsed(offset: 7)));
     expect(library.events, ['edit 1 "text 1x" 7..7']);
   });
+
+  testWidgets('a text that starts with U+FEFF keeps it, and its selection', (tester) async {
+    await showBatch(tester, _fields([1], caret: 6));
+    field(tester, 1).focus.requestFocus();
+    await tester.pump();
+    library.text = (1, '\uFEFF\uFEFFA', 3, 3);
+    host.drain();
+    final controller = field(tester, 1).controller;
+    expect(controller.text.codeUnits, [0xFEFF, 0xFEFF, 0x41]);
+    expect(controller.selection, const TextSelection.collapsed(offset: 3));
+    library.events.clear();
+    tester.testTextInput.updateEditingValue(const TextEditingValue(text: '\uFEFF\uFEFFAB', selection: TextSelection.collapsed(offset: 4)));
+    expect(library.lastEdit, [0xEF, 0xBB, 0xBF, 0xEF, 0xBB, 0xBF, 0x41, 0x42]);
+    expect(library.events.single, endsWith('4..4'));
+  });
 }
