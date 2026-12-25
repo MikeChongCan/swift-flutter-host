@@ -355,6 +355,8 @@ public protocol PlatformServices: AnyObject {
     /// Whether every text and symbol that is disabled fades to half, as on macOS. iOS leaves that to the button style: a borderless label
     /// without a colour of its own turns grey, a plain one fades, anything else keeps its colour. Read once per view graph.
     var dimsDisabledContent: Bool { get }
+    /// The colours of text and symbols. Read once per view graph.
+    var labelColors: LabelColors { get }
     /// Whether rounded shapes have Apple's corners: the continuous curve unless an app asks for `.circular`. If not, all corners are arcs.
     /// Read once per view graph, for all paths of the process.
     var drawsAppleCorners: Bool { get }
@@ -365,6 +367,7 @@ extension PlatformServices {
     public func unroundedTextWidth(_ text: ResolvedText) -> CGFloat { measureText(text, proposal: .unspecified).width }
     public var automaticButtonStyle: ButtonStyleKind { .automatic }
     public var dimsDisabledContent: Bool { true }
+    public var labelColors: LabelColors { .macOS }
     public var drawsAppleCorners: Bool { false }
 }
 

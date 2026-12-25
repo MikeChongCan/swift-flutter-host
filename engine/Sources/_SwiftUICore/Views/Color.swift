@@ -24,6 +24,8 @@ public struct Color: Hashable, Sendable, CustomStringConvertible {
         case resolved(Resolved)
         case dynamic(light: Resolved, dark: Resolved)
         case accent
+        /// The text colour of a level, 0 for primary (`LabelColors`).
+        case label(Int)
         case opacity(Storage, Double)
         case mix(Storage, Storage, Double)
     }
@@ -109,6 +111,7 @@ public struct Color: Hashable, Sendable, CustomStringConvertible {
         switch storage {
         case .resolved(let resolved): return resolved
         case let .dynamic(light, dark): return environment.colorScheme == .dark ? dark : light
+        case .label(let level): return environment.labelColors.color(level, in: environment.colorScheme)
         case .accent:
             // The system accent is gray in inactive windows (explicit tints keep their color).
             guard let tint = environment.tint else {
@@ -157,10 +160,10 @@ public struct Color: Hashable, Sendable, CustomStringConvertible {
     public static let purple = dynamic(rgb(0.796, 0.188, 0.878), rgb(0.859, 0.204, 0.949))
     public static let pink = dynamic(rgb(1, 0.176, 0.333), rgb(1, 0.216, 0.373))
     public static let brown = dynamic(rgb(0.675, 0.498, 0.369), rgb(0.718, 0.541, 0.4))
-    public static let primary = dynamic(rgb(0, 0, 0, 0.85), rgb(1, 1, 1, 0.85))
-    public static let secondary = dynamic(rgb(0, 0, 0, 0.5), rgb(1, 1, 1, 0.55))
-    /// The label of a disabled borderless button on iOS, measured in light mode on iOS 27.3; dark is UIKit's tertiary label.
-    static let disabledLabel = dynamic(rgb(60 / 255, 60 / 255, 67 / 255, 0.3), rgb(235 / 255, 235 / 255, 245 / 255, 0.3))
+    public static let primary = Color(storage: .label(0))
+    public static let secondary = Color(storage: .label(1))
+    /// The label of a disabled borderless button on iOS (measured in light mode on iOS 27.3): the tertiary text colour.
+    static let disabledLabel = Color(storage: .label(2))
     public static let accentColor = Color(storage: .accent)
     /// The second of the alternating content background colors (striped rows).
     static let alternatingRow = dynamic(rgb(0, 0, 0, 0.03), rgb(1, 1, 1, 0.05))
@@ -197,6 +200,33 @@ public struct Color: Hashable, Sendable, CustomStringConvertible {
     static let splitDivider = dynamic(rgb(0, 0, 0, 0.12), rgb(0, 0, 0, 1))
     static let segmentedTrack = dynamic(rgb(0, 0, 0, 0.06), rgb(1, 1, 1, 0.065))
     static let segmentedSelection = dynamic(rgb(1, 1, 1), rgb(1, 1, 1, 0.33))
+}
+
+/// The colours of text and symbols on a platform, from primary to quaternary, and what is left of a colour of the app's own at each level.
+public struct LabelColors: Hashable, Sendable {
+    var light: [Color.Resolved], dark: [Color.Resolved]
+    /// Nil: the opacities of the text colours, as parts of the first one.
+    var ownColor: [Float]?
+
+    public static let macOS = LabelColors(
+        light: [0.85, 0.5, 0.26, 0.1].map { Color.rgb(0, 0, 0, $0) },
+        dark: [0.85, 0.55, 0.25, 0.1].map { Color.rgb(1, 1, 1, $0) })
+
+    /// Measured on iOS 27.3.
+    public static let iOS = LabelColors(
+        light: [Color.rgb(0, 0, 0)] + [0.6, 0.3, 0.18].map { Color.rgb(60 / 255, 60 / 255, 67 / 255, $0) },
+        dark: [Color.rgb(1, 1, 1)] + [0.6, 0.3, 0.16].map { Color.rgb(235 / 255, 235 / 255, 245 / 255, $0) },
+        ownColor: [1, 0.5, 0.25, 0.18])
+
+    func color(_ level: Int, in scheme: ColorScheme) -> Color.Resolved {
+        let colors = scheme == .dark ? dark : light
+        return colors[min(level, colors.count - 1)]
+    }
+
+    func opacity(ofOwnColor level: Int, in scheme: ColorScheme) -> Float {
+        if let ownColor { return ownColor[min(level, ownColor.count - 1)] }
+        return color(level, in: scheme).opacity / color(0, in: scheme).opacity
+    }
 }
 
 // MARK: - ShapeStyle
@@ -334,19 +364,13 @@ public struct HierarchicalShapeStyle: ShapeStyle, Hashable {
         // Explicit levels (`foregroundStyle(_:_:_:)`) win.
         let levels = environment.foregroundStyleLevels
         if level < levels.count { return levels[level]._resolvePaint(in: environment) }
-        // macOS label colors: primary .85, secondary .5 (.55 dark), tertiary .26 (.25 dark),
-        // quaternary .1; a custom foreground style is scaled by the same ratios.
-        let isDark = environment.colorScheme == .dark
-        let alphas: [Float] = isDark ? [0.85, 0.55, 0.25, 0.1] : [0.85, 0.5, 0.26, 0.1]
-        let alpha = alphas[min(level, alphas.count - 1)]
+        let labels = environment.labelColors, scheme = environment.colorScheme
         if let style = environment.foregroundStyle, !(style.base is HierarchicalShapeStyle) {
             var base = style._resolveColor(in: environment)
-            base.opacity *= alpha / alphas[0]
+            base.opacity *= labels.opacity(ofOwnColor: level, in: scheme)
             return .color(base)
         }
-        var base = Color.primary.resolve(in: environment)
-        base.opacity = alpha
-        return .color(base)
+        return .color(labels.color(level, in: scheme))
     }
 
     public static let primary = HierarchicalShapeStyle(level: 0)

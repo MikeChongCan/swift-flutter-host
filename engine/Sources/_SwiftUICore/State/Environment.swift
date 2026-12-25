@@ -169,6 +169,7 @@ struct MinimumLineLimitKey: EnvironmentKey { static let defaultValue: Int? = nil
 struct MultilineTextAlignmentKey: EnvironmentKey { static let defaultValue: TextAlignment = .leading }
 struct LayoutDirectionKey: EnvironmentKey { static let defaultValue: LayoutDirection = .leftToRight }
 struct ButtonStyleKey: EnvironmentKey { static let defaultValue: ButtonStyleKind = .automatic }
+private struct LabelColorsKey: EnvironmentKey { static let defaultValue = LabelColors.macOS }
 private struct DimsDisabledContentKey: EnvironmentKey { static let defaultValue = true }
 struct AutomaticButtonStyleKey: EnvironmentKey { static let defaultValue: ButtonStyleKind = .automatic }
 struct ToggleStyleKey: EnvironmentKey { static let defaultValue: ToggleStyleKind = .automatic }
@@ -242,6 +243,12 @@ extension EnvironmentValues {
     var dimsDisabledContent: Bool {
         get { self[DimsDisabledContentKey.self] }
         set { self[DimsDisabledContentKey.self] = newValue }
+    }
+
+    /// The backend's `labelColors`.
+    var labelColors: LabelColors {
+        get { self[LabelColorsKey.self] }
+        set { self[LabelColorsKey.self] = newValue }
     }
 
     /// What is left of the colour of a text or a symbol here.
