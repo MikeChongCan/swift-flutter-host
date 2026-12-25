@@ -24,6 +24,8 @@ def write(path, text):
 def copy(source, target):
     os.makedirs(os.path.dirname(target), exist_ok=True)
     shutil.copy(source, target)
+    # SwiftPM's checkouts are read-only, and Windows does not delete such files.
+    os.chmod(target, os.stat(target).st_mode | 0o200)
 def one(paths, what):
     if len(paths) != 1: fail(f"{what}: expected one, found {paths}")
     return paths[0]
@@ -147,7 +149,7 @@ def add_modules(products, out, modules):
             continue
         c_modules.append(module)
         target = f"{out}/include/{module}"
-        shutil.copytree(header_folder(module, products), target)
+        shutil.copytree(header_folder(module, products), target, copy_function=copy)
         if not os.path.exists(target + "/module.modulemap"):
             # The same as SwiftPM makes.
             umbrella = f'umbrella header "{module}.h"' if os.path.exists(f"{target}/{module}.h") else 'umbrella "."'

@@ -7,6 +7,7 @@
 | Material Symbols (font of the engine's Android host) | Google | Apache-2.0 | see its licence file |
 | Runners, Gradle files and icons of the test apps (`tests/*/app/android`, `tests/*/app/windows`) | `flutter create`, Flutter 3.50.1, then our changes | BSD-3-Clause (`licenses/Flutter-LICENSE.txt`) | see `.metadata` |
 | `hostnet/rust` | crates.io, versions in `Cargo.lock` | see below | reqwest 0.13.5, hyper 1.13.1, tokio 1.55.0, native-tls 0.2.18, flate2 1.1.11 and what they need |
+| Only in the prebuilt archives (`docs/prebuilt.md`): swift-crypto with BoringSSL, swift-toolchain-sqlite, and swift-syntax in the macro plug-in | https://github.com/apple/swift-crypto, https://github.com/swiftlang/swift-toolchain-sqlite, https://github.com/swiftlang/swift-syntax | Apache-2.0; BoringSSL and SQLite: see the texts in the archive | `tools/prebuilt-modules/Package.resolved` |
 
 Licences of the 90 crates in the Windows library: MIT, Apache-2.0, MIT or Apache-2.0, 0BSD, Zlib and Unicode-3.0 (the ICU data for names in
 other scripts). `cargo tree -e normal -f "{p} {l}"` lists them. A published app must ship their texts.
