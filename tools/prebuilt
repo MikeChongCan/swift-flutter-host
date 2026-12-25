@@ -4,7 +4,7 @@ usage: tools/prebuilt archive <android-arm64 | windows-x64> <version> <output fo
        tools/prebuilt macro <output file>                       the macro plug-in for this computer
        tools/prebuilt sums <version> <folder with archives>     checks that all are of one commit, writes SHA256SUMS
 needs: what tools/android-swift (Linux or Mac) or tools/windows-swift.cmd (Windows, with Rust) needs"""
-import glob, hashlib, json, os, platform, re, shutil, subprocess, sys, tarfile, zipfile
+import glob, hashlib, json, os, platform, re, shutil, subprocess, sys, tarfile, threading, zipfile
 
 root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 modules_package = os.path.join(root, "tools", "prebuilt-modules")
@@ -41,7 +41,8 @@ def swift_version():
 def macro(target):
     """The plug-in runs on the developer's computer. A build for Android makes only that of the computer it runs on."""
     scratch = os.path.join(root, "engine", ".build-macro")
-    run("swift", "build", "--package-path", os.path.join(root, "engine"), "--scratch-path", scratch, "-c", "release", "--target", "SwiftUIMacros")
+    # SwiftPM does not build a macro by its name ("multiple targets named SwiftUIMacros"). This is a target that needs it on each system.
+    run("swift", "build", "--package-path", os.path.join(root, "engine"), "--scratch-path", scratch, "-c", "release", "--target", "_SwiftUICore")
     found = {os.path.realpath(p) for p in glob.glob(scratch + "/**/SwiftUIMacros*", recursive=True)
              if os.path.isfile(p) and os.path.basename(p) in ("SwiftUIMacros", "SwiftUIMacros-tool") and ".dSYM" not in p}
     copy(one(sorted(found), "macro plug-in"), target)
@@ -51,11 +52,36 @@ def strip_plug_in(file):
     if HOST == "linux-x64": run("strip", "-s", file)
     if HOST == "macos-arm64": run("strip", "-x", file)
 
+def swift_build_on_windows(*arguments, seconds=60, tries=10):
+    """SwiftPM 6.4.4 on Windows plans this build in 5 seconds, but in about one of five runs the same plan takes minutes, up to an hour (measured
+    in CI, docs/prebuilt.md). So a plan that takes too long is stopped and started again. The last try has no limit."""
+    command = ("swift", "build", *arguments)
+    for number in range(1, tries + 1):
+        print("+", *command, file=sys.stderr, flush=True)
+        process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        stopped = threading.Event()
+        def stop():
+            stopped.set()
+            subprocess.run(["taskkill", "/f", "/t", "/pid", str(process.pid)], stdout=subprocess.DEVNULL)
+        timer = threading.Timer(seconds, stop)
+        for line in process.stdout:
+            sys.stdout.buffer.write(line)
+            sys.stdout.buffer.flush()
+            # Before this line SwiftPM loads packages, and that may take long.
+            if b"Building for" in line and number < tries and not timer.ident: timer.start()
+            if b"[Constructing 1 /" in line or b"[Planning deferred" in line: timer.cancel()
+        timer.cancel()
+        status = process.wait()
+        if not stopped.is_set():
+            if status: fail(f"swift build ended with {status}")
+            return
+        print(f"SwiftPM planned for more than {seconds} s. Try {number} of {tries} is stopped, the next one starts.", file=sys.stderr, flush=True)
+
 def build(target):
     """Builds all modules. Returns the folders with the results for the target and for this computer."""
     if target == "windows-x64":
         run("cargo", "build", "--release", "--lib", "--locked", cwd=os.path.join(root, "hostnet", "rust"))
-        run("swift", "build", "--package-path", modules_package, "-c", "release")
+        swift_build_on_windows("--package-path", modules_package, "-c", "release")
         products = output("swift", "build", "--package-path", modules_package, "-c", "release", "--show-bin-path").splitlines()[-1]
         return products, products
     script = '. "$1/tools/android-build.sh" && android_build "$2" >&2 && cd "$products" && pwd -P'

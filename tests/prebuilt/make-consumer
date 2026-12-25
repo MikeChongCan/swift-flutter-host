@@ -11,7 +11,7 @@ mkdir "$1"
 mkdir "$1/swift"
 cp -R "$gate0/swift/Sources" "$1/swift/"
 cp "$here/gate0-Package.swift" "$1/swift/Package.swift"
-cp "$here/Umbrella.swift" "$1/swift/Sources/Gate0/"
+cp "$here/Umbrella.swift" "$here/URLSession.swift" "$1/swift/Sources/Gate0/"
 cp -R "$here/everything" "$here/check-build" "$1/"
 cp -R "$gate0/app" "$1/"
 
