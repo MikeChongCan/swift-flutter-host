@@ -499,12 +499,17 @@ extension Color {
 }
 
 extension Gradient {
-    /// The space colors are interpolated in (interpolation here is in sRGB).
+    /// The space colors are interpolated in: `device` is sRGB, `perceptual` (the default) OKLab. The Flutter backend does it; the others
+    /// interpolate in sRGB.
     public struct ColorSpace: Hashable, Sendable {
         let value: Int
         public static let device = ColorSpace(value: 0)
         public static let perceptual = ColorSpace(value: 1)
     }
 
-    public func colorSpace(_ space: ColorSpace) -> Gradient { _noteUnsupported(self) }
+    public func colorSpace(_ space: ColorSpace) -> Gradient {
+        var gradient = self
+        gradient.space = space
+        return gradient
+    }
 }

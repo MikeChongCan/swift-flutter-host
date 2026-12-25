@@ -5,6 +5,7 @@
 | `engine/` | https://github.com/v57/SwiftUI | MIT (`engine/LICENSE`) | commit `05fce18e98ca0f19598b1381f35d78bd4a389a48`, then our changes (see the git log of `engine/`) |
 | `engine/Sources/Combine` | OpenCombine, as vendored by the engine | MIT | see its licence file |
 | Material Symbols (font of the engine's Android and Windows hosts, and `flutter/fonts`) | Google, cut to the glyphs we use by `engine/Android/tools/symbol-fonts` | Apache-2.0 | see its licence file; for Flutter in `flutter/LICENSE` |
+| The numbers of the OKLab conversion in `Sources/FlutterBackend/Gradients.swift` | Björn Ottosson, https://bottosson.github.io/posts/oklab/ | public domain | 2020-12-23 |
 | Runners, Gradle files and icons of the test apps (`tests/*/app/android`, `tests/*/app/windows`) | `flutter create`, Flutter 3.50.1, then our changes | BSD-3-Clause (`licenses/Flutter-LICENSE.txt`) | see `.metadata` |
 | `hostnet/rust` | crates.io, versions in `Cargo.lock` | see below | reqwest 0.13.5, hyper 1.13.1, tokio 1.55.0, native-tls 0.2.18, flate2 1.1.11 and what they need |
 | Crates of the test `tests/rust` (not in the host or its package) | crates.io, versions in `Cargo.lock` | rusqlite MIT, SQLite public domain, thiserror MIT or Apache-2.0, UniFFI MPL-2.0 | made by `tools/android-rust`, not in git |
