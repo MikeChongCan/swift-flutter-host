@@ -88,6 +88,8 @@ public struct AccessibilityProperties: Equatable, @unchecked Sendable {
     public var linkedGroup: AnyHashable?
     public var labeledPair: AnyHashable?
     public var isDefaultFocus = false
+    /// The app wants to know or to set which element a screen reader is on.
+    public var tracksFocus = false
     /// A switch's or checkbox's state, for one an app draws itself (nil: not one).
     public var isOn: Bool?
     /// A button an app draws itself (a custom button style) that takes no taps now.
@@ -225,7 +227,7 @@ extension View {
         _accessibility { $0.labeledPair = AnyHashable(id) }
     }
     public func accessibilityDefaultFocus<Value: Hashable>(_ binding: AccessibilityFocusState<Value>.Binding, _ value: Value) -> some View {
-        _accessibility { $0.isDefaultFocus = true }
+        _accessibility { $0.isDefaultFocus = true; $0.tracksFocus = true }
     }
     /// macOS has no direct-touch areas (iOS only); the trait is recorded.
     public func accessibilityDirectTouch(_ isDirectTouchArea: Bool = true, options: AccessibilityDirectTouchOptions = []) -> some View {
@@ -440,11 +442,11 @@ public struct AccessibilityTechnologies: OptionSet, Sendable {
 
 extension View {
     public func accessibilityFocused<Value: Hashable>(_ binding: AccessibilityFocusState<Value>.Binding, equals value: Value) -> some View {
-        _accessibility { $0.isDefaultFocus = binding.wrappedValue == value }
+        _accessibility { $0.isDefaultFocus = binding.wrappedValue == value; $0.tracksFocus = true }
     }
 
     public func accessibilityFocused(_ condition: AccessibilityFocusState<Bool>.Binding) -> some View {
-        _accessibility { $0.isDefaultFocus = condition.wrappedValue }
+        _accessibility { $0.isDefaultFocus = condition.wrappedValue; $0.tracksFocus = true }
     }
 }
 

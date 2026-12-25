@@ -126,7 +126,7 @@ public final class Session {
 
     // MARK: Events
 
-    enum Event: Int32 { case primary = 1, submit, focusGained, focusLost, pressed, setBool, setDouble, scrolled, scrollPhase }
+    enum Event: Int32 { case primary = 1, submit, focusGained, focusLost, pressed, setBool, setDouble, scrolled, scrollPhase, accessibilityAction }
 
     func handle(_ event: Event, node id: Int32, a: Double, b: Double = 0, c: Double = 0) {
         guard let node = backend.node(id) else { return }
@@ -143,6 +143,9 @@ public final class Session {
         case .scrollPhase:
             let phases: [ScrollPhase] = [.idle, .tracking, .interacting, .decelerating, .animating]
             if phases.indices.contains(Int(a)) { actions.scrollPhase?(phases[Int(a)]) }
+        case .accessibilityAction:
+            let handlers = node.accessibility?.actions ?? []
+            if a >= 0, a < Double(handlers.count) { handlers[Int(a)].perform() }
         case .focusGained:
             field = FocusedField(id: id, node: node)
             backend.focusedField = field?.id

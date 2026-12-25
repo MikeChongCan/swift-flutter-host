@@ -59,7 +59,7 @@ public final class UnsupportedNotes: @unchecked Sendable {
     public static let shared = UnsupportedNotes()
     private let lock = NSLock()
     private var names: Set<String> = []
-    func add(_ name: String) { lock.withLock { _ = names.insert(name) } }
+    public func add(_ name: String) { lock.withLock { _ = names.insert(name) } }
     /// What was used since the last call.
     public func take() -> [String] { lock.withLock { defer { names.removeAll() }; return names.sorted() } }
 }

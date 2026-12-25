@@ -308,7 +308,7 @@ struct _SearchField: View {
         // Classic fields draw their icons in the label color (measured), modern ones secondary.
         let iconStyle = modern ? HierarchicalShapeStyle.secondary : .primary
         HStack(spacing: modern ? 5 : 4) {
-            Image(systemName: "magnifyingglass").foregroundStyle(iconStyle)
+            Image(systemName: "magnifyingglass").foregroundStyle(iconStyle).accessibilityHidden(true)
             _SearchFieldInput(prompt: prompt, text: text)
             if !text.wrappedValue.isEmpty {
                 Button { text.wrappedValue = "" } label: {

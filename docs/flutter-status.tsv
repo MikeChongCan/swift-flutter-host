@@ -10,15 +10,15 @@ Color
 Button, automatic style	
 Button, destructive role	
 Button, tint	
-Button, a style of the app	accessibility
+Button, a style of the app	
 Button, bordered style	Button: buttonStyle bordered
 Button, bordered prominent style	Button: buttonStyle borderedProminent
 Button, plain style	
 TextField	
 SecureField	
 TextEditor	
-Toggle	accessibility, toggle
-Slider	accessibility, slider
+Toggle	toggle
+Slider	slider
 Stepper	
 Picker	Button: buttonStyle bordered
 DatePicker	datePicker
@@ -72,15 +72,15 @@ onDrag	onDrag
 dropDestination	onDrop
 onKeyPress	onKeyPress
 keyboardShortcut	keyboardShortcut
-help	accessibility, help
+help	help
 onOpenURL	onOpenURL
 refreshable	refreshable
 List, onMove	onDrag, onDrop
 List, swipeActions	contextMenu
 preferredColorScheme	preferredColorScheme
-sheet	accessibility, effect shadow
-alert	accessibility, effect shadow
-popover	accessibility, effect contentShape, effect shadow
+sheet	effect shadow
+alert	effect shadow
+popover	effect contentShape, effect shadow
 toolbar	toolbar
 searchable	searchable
 navigationBarTitleDisplayMode	navigationBarTitleDisplayMode
@@ -91,4 +91,12 @@ submitLabel	submitLabel
 ignoresSafeArea	ignoresSafeArea
 scrollTargetLayout	scrollTargetLayout
 safeAreaInset	
-accessibilityLabel	accessibility
+accessibilityLabel	
+accessibilityValue, accessibilityHint	
+accessibilityAddTraits	
+accessibilityHidden	
+accessibilityElement	
+accessibilityAction	
+accessibilityAdjustableAction	
+accessibilityCustomContent	accessibilityCustomContent, accessibilityRotor
+accessibilityInputLabels	accessibilityInputLabels

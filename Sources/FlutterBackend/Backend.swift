@@ -87,6 +87,9 @@ public final class FlutterBackend: RenderBackend {
         root = SceneNode(id: 0, kind: .container, released: released)
         nodes[0] = WeakNode(node: root)
         Font.platformStyleMetrics = { TypeScale.metrics($0) }
+        #if !canImport(Accessibility)
+        AccessibilityNotification.poster = { _ in UnsupportedNotes.shared.add("AccessibilityNotification") }
+        #endif
     }
 
     func node(_ id: Int32) -> RenderNode? { nodes[id]?.node?.node }
@@ -231,6 +234,10 @@ public final class FlutterBackend: RenderBackend {
             report(name, node)
             operations.string(name)
         }
+        if case .image(let image) = node.content {
+            begin(.pictureName, view.id)
+            operations.string(image.spokenName)
+        }
     }
 
     /// The case's name, without its values.
@@ -278,8 +285,10 @@ public final class FlutterBackend: RenderBackend {
     public func performHapticFeedback(_ feedback: SensoryFeedback) { report("sensoryFeedback", nil) }
     public func decodeImage(_ data: Data, scale: CGFloat) -> PlatformImage? { report("image data", nil); return nil }
     public func updateAccessibility(of view: AnyObject, node: RenderNode) {
-        // Asked for each node, also for those that ask for nothing: counted once.
-        if !reported.contains("accessibility") { report("accessibility", nil) }
+        guard let properties = node.accessibility else { return }
+        for part in properties.unsupportedParts { report(part, node) }
+        begin(.accessibility, (view as! SceneNode).id)
+        operations.accessibility(properties)
     }
 
     /// The changes since the last batch, nil without any. The caller owns the bytes: nothing here can drop them (plan, rule 8).

@@ -7,6 +7,7 @@ import 'package:flutter/widgets.dart';
 import 'host.dart';
 import 'scene.dart';
 import 'scroll.dart';
+import 'semantics.dart';
 
 /// Shows the host's scene. Minimal host for gate 0: text fields lie on top of the painted nodes. The one host widget with the scene's
 /// z-order (plan, rule 29) replaces it at gate 2.
@@ -19,25 +20,28 @@ class SwiftView extends StatelessWidget {
     // Another host counts its nodes from 1 again: nothing of the old one may be used for them.
     key: ObjectKey(host),
     listenable: host,
-    builder: (context, _) => Stack(
-      children: [
-        Positioned.fill(
-          child: _SceneButtons(host, child: CustomPaint(painter: _ScenePainter(host))),
-        ),
-        for (final node in host.scene.scrolls)
-          _Placed(node, key: ValueKey(node.id), accepts: (position) => host.scene.scrollsAt(position).contains(node), child: SceneScroll(host, node)),
-        for (final node in host.scene.fields)
-          _Placed(
-            node,
-            key: ValueKey(node.id),
-            child: IgnorePointer(
-              ignoring: !node.isTouchable,
-              child: Opacity(opacity: node.visibleOpacity, child: SwiftTextField(host, node, node.field!)),
-            ),
+    builder: (context, _) => SceneSemantics(
+      host,
+      child: Stack(
+        children: [
+          Positioned.fill(
+            child: _SceneButtons(host, child: CustomPaint(painter: _ScenePainter(host))),
           ),
-        // A release build only has the log.
-        if (kDebugMode && host.scene.reports.isNotEmpty) Align(alignment: Alignment.bottomRight, child: UnsupportedBanner(host.scene.reports)),
-      ],
+          for (final node in host.scene.scrolls)
+            _Placed(node, key: ValueKey(node.id), accepts: (position) => host.scene.scrollsAt(position).contains(node), child: SceneScroll(host, node)),
+          for (final node in host.scene.fields)
+            _Placed(
+              node,
+              key: ValueKey(node.id),
+              child: IgnorePointer(
+                ignoring: !node.isTouchable,
+                child: Opacity(opacity: node.visibleOpacity, child: FieldSemantics(host, node, child: SwiftTextField(host, node, node.field!))),
+              ),
+            ),
+          // A release build only has the log.
+          if (kDebugMode && host.scene.reports.isNotEmpty) Align(alignment: Alignment.bottomRight, child: UnsupportedBanner(host.scene.reports)),
+        ],
+      ),
     ),
   );
 }
@@ -124,6 +128,8 @@ class _SceneButtonsState extends State<_SceneButtons> {
   @override
   Widget build(BuildContext context) => RawGestureDetector(
     behavior: HitTestBehavior.opaque,
+    // The buttons say it themselves.
+    excludeFromSemantics: true,
     gestures: {
       TapGestureRecognizer: GestureRecognizerFactoryWithHandlers<TapGestureRecognizer>(
         TapGestureRecognizer.new,
@@ -334,19 +340,23 @@ class SwiftTextFieldState extends State<SwiftTextField> {
       enableSuggestions: true,
       keyboardType: content.isMultiline ? TextInputType.multiline : TextInputType.text,
     );
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: content.isEnabled ? focus.requestFocus : null,
-      child: Stack(
-        children: [
-          ListenableBuilder(
-            listenable: controller,
-            builder: (_, _) => controller.text.isEmpty
-                ? Text(content.placeholder, maxLines: 1, style: editor.style.copyWith(color: const Color(0x4D3C3C43)))
-                : const SizedBox.shrink(),
-          ),
-          editor,
-        ],
+    return FieldStop(
+      widget.host,
+      widget.node,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: content.isEnabled ? focus.requestFocus : null,
+        child: Stack(
+          children: [
+            ListenableBuilder(
+              listenable: controller,
+              builder: (_, _) => controller.text.isEmpty
+                  ? ExcludeSemantics(child: Text(content.placeholder, maxLines: 1, style: editor.style.copyWith(color: const Color(0x4D3C3C43))))
+                  : const SizedBox.shrink(),
+            ),
+            editor,
+          ],
+        ),
       ),
     );
   }

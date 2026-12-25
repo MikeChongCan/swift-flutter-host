@@ -77,7 +77,7 @@ class FakeLibrary implements NativeLibrary {
   Pointer<NativeRecord> Function(int, int, int, double, double, double, Pointer<Uint8>, int) get event => (_, node, event, a, b, c, _, _) {
     final kind = HostEvent.values[event - 1];
     events.add(switch (kind) {
-      HostEvent.pressed || HostEvent.scrollPhase => '${kind.name} $node $a',
+      HostEvent.pressed || HostEvent.scrollPhase || HostEvent.accessibilityAction => '${kind.name} $node $a',
       HostEvent.scrolled => 'scrolled $node $a $b $c',
       _ => '${kind.name} $node',
     });

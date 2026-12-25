@@ -374,7 +374,8 @@ struct _IconAndTitle<Icon: View, Title: View>: View {
 
     var body: some View {
         HStack(spacing: spacing) {
-            if let reservedWidth { icon.frame(width: reservedWidth) } else { icon }
+            // The title says it already.
+            Group { if let reservedWidth { icon.frame(width: reservedWidth) } else { icon } }.accessibilityHidden(true)
             title
         }
     }
@@ -610,9 +611,11 @@ public struct Stepper<Label: View>: View {
             Button { onIncrement?() } label: { Image(systemName: "chevron.up").font(.system(size: symbolSize, weight: .bold)).frame(width: width, height: height) }
                 .buttonStyle(.plain)
                 .disabled(onIncrement == nil)
+                .accessibilityLabel("Increment")
             Button { onDecrement?() } label: { Image(systemName: "chevron.down").font(.system(size: symbolSize, weight: .bold)).frame(width: width, height: height) }
                 .buttonStyle(.plain)
                 .disabled(onDecrement == nil)
+                .accessibilityLabel("Decrement")
         }
         .background(RoundedRectangle(cornerRadius: 4).fill(Color.gray.opacity(0.2)))
     }

@@ -14,7 +14,7 @@ import 'scene.dart';
 import 'text.dart';
 
 /// What Swift may be told about a node (Session.Event).
-enum HostEvent { primary, submit, focusGained, focusLost, pressed, setBool, setDouble, scrolled, scrollPhase }
+enum HostEvent { primary, submit, focusGained, focusLost, pressed, setBool, setDouble, scrolled, scrollPhase, accessibilityAction }
 
 /// Flutter's binding, with two changes: Swift's step runs in the frame before widgets are built, and messages for the input method go
 /// there by a direct call.
@@ -213,10 +213,15 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
     scene.dispose();
   }
 
+  void _show() {
+    scene.changed();
+    notifyListeners();
+  }
+
   void _imageFailed(String name, Object error) {
     native.log('error: the picture $name cannot be loaded: $error');
     scene.reports.add('image $name');
-    notifyListeners();
+    _show();
   }
 
   @override
@@ -275,7 +280,7 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
     _arm(record.deadline);
     if (batch != null) {
       scene.apply(batch);
-      notifyListeners();
+      _show();
     }
     if (text != null && !_isClosed) fieldWriters[node]?.call(text, start, end, fromApp: isFromApp);
   }
@@ -319,7 +324,7 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
     step();
     _anchorScrolls(step);
     // Often no batch comes, because the same rows are only somewhere else.
-    if (hasMoved && !_isClosed) notifyListeners();
+    if (hasMoved && !_isClosed) _show();
   }
 
   void drain() => _call(() => native.drain(session));
