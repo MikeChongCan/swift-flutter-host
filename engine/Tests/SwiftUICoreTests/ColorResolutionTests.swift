@@ -11,6 +11,22 @@ struct ColorResolutionTests {
         #expect(Color.accentColor.resolve(in: environment).opacity == Color.blue.resolve(in: environment).opacity * 0.5)
     }
 
+    /// Where the backend does not say otherwise.
+    @Test func textColorsAreThoseOfMacOS() {
+        var environment = EnvironmentValues()
+        let styles: [HierarchicalShapeStyle] = [.primary, .secondary, .tertiary, .quaternary]
+        func opacities() -> [Float] { styles.map { $0._resolveColor(in: environment).opacity } }
+        #expect(opacities() == [0.85, 0.5, 0.26, 0.1])
+        #expect(Color.primary.resolve(in: environment) == Color.Resolved(red: 0, green: 0, blue: 0, opacity: 0.85))
+        #expect(Color.secondary.resolve(in: environment).opacity == 0.5)
+        environment.colorScheme = .dark
+        #expect(opacities() == [0.85, 0.55, 0.25, 0.1])
+        #expect(Color.primary.resolve(in: environment) == Color.Resolved(red: 1, green: 1, blue: 1, opacity: 0.85))
+        environment.colorScheme = .light
+        environment.foregroundStyle = AnyShapeStyle(Color(red: 1, green: 0, blue: 0))
+        #expect(opacities() == [1, 0.5 / 0.85, 0.26 / 0.85, 0.1 / 0.85])
+    }
+
     @Test func explicitTintReplacesTheAccent() {
         var environment = EnvironmentValues()
         environment.tint = .orange

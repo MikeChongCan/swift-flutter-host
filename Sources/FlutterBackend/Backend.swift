@@ -426,6 +426,7 @@ public final class FlutterBackend: RenderBackend {
     public var automaticButtonStyle: ButtonStyleKind { .borderless }
     /// As on iOS: the button style decides how a disabled label looks.
     public var dimsDisabledContent: Bool { false }
+    public var labelColors: LabelColors { .iOS }
     public var drawsAppleCorners: Bool { true }
 
     public func controlMetrics(_ control: ControlKind) -> ControlMetrics {

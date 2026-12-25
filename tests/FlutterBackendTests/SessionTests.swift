@@ -798,6 +798,25 @@ private struct Batch {
         #expect(elements(Circle()) == 10)
     }
 
+    /// Alpha, red, green, blue, as iOS 27.3 mixes them.
+    @Test func textAndSymbolsHaveTheColoursOfIOS() {
+        func colors(_ view: some View) -> [UInt32] { let batch = frame(session(view), 100); return ["1", "2", "3", "4"].map { batch.textColors[$0]! } + batch.symbols.map(\.color) }
+        let levels = VStack {
+            Text("1").foregroundStyle(.primary)
+            Text("2").foregroundStyle(.secondary)
+            Text("3").foregroundStyle(.tertiary)
+            Text("4").foregroundStyle(.quaternary)
+            Image(systemName: "star").foregroundStyle(.secondary)
+        }
+        let light: [UInt32] = [0xFF00_0000, 0x993C_3C43, 0x4D3C_3C43, 0x2E3C_3C43, 0x993C_3C43]
+        #expect(colors(levels) == light)
+        #expect(colors(levels.environment(\.colorScheme, .dark)) == [0xFFFF_FFFF, 0x99EB_EBF5, 0x4DEB_EBF5, 0x29EB_EBF5, 0x99EB_EBF5])
+        #expect(colors(levels.foregroundStyle(red)) == [0xFFFF_0000, 0x80FF_0000, 0x40FF_0000, 0x2EFF_0000, 0x80FF_0000])
+        // Without a style of its own, and as colours.
+        #expect(colors(VStack { Text("1"); Text("2").foregroundStyle(Color.secondary); Text("3").foregroundStyle(Color.primary); Text("4"); Image(systemName: "star") })
+            == [light[0], light[1], light[0], light[0], light[0]])
+    }
+
     @Test func opacityAndClipAreContainers() {
         let batch = frame(session(Color.red.opacity(0.25).overlay { Text("a").opacity(0.5) }.clipShape(Circle())), 100)
         #expect(batch.opacities.contains(0.5) && batch.kinds.values.contains(.clip))
