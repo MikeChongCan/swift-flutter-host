@@ -16,7 +16,9 @@ enum Wire {
     }
 
     enum NodeKind: UInt8 {
-        case container = 0, text, color, textField, button
+        case container = 0, text, color, textField, button, shape
+        /// Containers: how transparent their children are, and the path that cuts them.
+        case opacity, clip
         /// Drawn as an error box with the name of what is missing.
         case unsupported = 255
     }
@@ -50,6 +52,70 @@ struct ByteWriter {
     mutating func color(_ color: Color.Resolved) {
         func channel(_ value: Float) -> UInt32 { UInt32((min(max(value, 0), 1) * 255).rounded()) }
         integer(channel(color.opacity) << 24 | channel(color.red) << 16 | channel(color.green) << 8 | channel(color.blue))
+    }
+
+    mutating func point(_ point: CGPoint) {
+        f32(point.x)
+        f32(point.y)
+    }
+
+    mutating func path(_ path: Path) {
+        i32(path.elements.count)
+        for element in path.elements {
+            switch element {
+            case .move(let to): u8(0); point(to)
+            case .line(let to): u8(1); point(to)
+            case .quadCurve(let to, let control): u8(2); point(control); point(to)
+            case .curve(let to, let control1, let control2): u8(3); point(control1); point(control2); point(to)
+            case .closeSubpath: u8(4)
+            }
+        }
+    }
+
+    /// Nil: nothing is painted.
+    mutating func paint(_ paint: ResolvedPaint?) {
+        switch paint {
+        case nil: u8(0)
+        case .color(let value):
+            u8(1)
+            color(value)
+        case .gradient(let gradient):
+            u8(2)
+            // Points are parts of the node's size. The last two numbers: radii, angles in radians, or parts of the size.
+            func geometry(_ kind: UInt8, _ point: UnitPoint, _ a: CGFloat, _ b: CGFloat) {
+                u8(kind)
+                for value in [point.x, point.y, a, b] { f32(value) }
+            }
+            switch gradient.kind {
+            case .linear(let start, let end): geometry(0, start, end.x, end.y)
+            case .radial(let center, let start, let end): geometry(1, center, start, end)
+            case .angular(let center, let start, let end): geometry(2, center, CGFloat(start), CGFloat(end))
+            case .elliptical(let center, let start, let end): geometry(3, center, start, end)
+            }
+            i32(gradient.stops.count)
+            for stop in gradient.stops {
+                f32(stop.location)
+                color(stop.color)
+            }
+        }
+    }
+
+    mutating func shape(_ shape: ResolvedShape) {
+        path(shape.path)
+        f32(shape.pathSize.width)
+        f32(shape.pathSize.height)
+        // A gradient paints the line if there is a stroke style, else the inside.
+        let gradient = shape.gradient.map(ResolvedPaint.gradient)
+        paint(gradient == nil ? shape.fill.map(ResolvedPaint.color) : shape.strokeStyle == nil ? gradient : nil)
+        paint(gradient == nil ? shape.stroke.map(ResolvedPaint.color) : shape.strokeStyle == nil ? nil : gradient)
+        let style = shape.strokeStyle ?? StrokeStyle(lineWidth: shape.lineWidth)
+        f32(shape.lineWidth)
+        u8(style.lineCap == .butt ? 0 : style.lineCap == .round ? 1 : 2)
+        u8(style.lineJoin == .miter ? 0 : style.lineJoin == .round ? 1 : 2)
+        f32(style.miterLimit)
+        f32(style.dashPhase)
+        i32(style.dash.count)
+        for length in style.dash { f32(length) }
     }
 
     mutating func font(_ font: Font.Resolved) {
