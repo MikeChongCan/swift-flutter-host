@@ -1,0 +1,123 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  SWIFT_VERSION: 6.4.4
+  ANDROID_SDK_SHA256: 02cbb6152920de71709c135d21e4b6797ee136825f834ed68396246f4a20f770
+  FLUTTER_VERSION: 3.50.1
+  RUST_VERSION: 1.99.1
+
+jobs:
+  swift:
+    name: Swift tests (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: engine, path: engine }
+          - { name: Flutter backend, path: . }
+    runs-on: xcode-27
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - run: echo "DEVELOPER_DIR=/Applications/Xcode_27.3.app/Contents/Developer" >> "$GITHUB_ENV"
+      - run: swift test --package-path ${{ matrix.path }}
+
+  dart:
+    name: Dart tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        path: [flutter, tests/gate0/app]
+    defaults:
+      run:
+        working-directory: ${{ matrix.path }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+      - run: flutter pub get
+      - run: flutter analyze
+      - if: matrix.path == 'flutter'
+        run: flutter test
+
+  http:
+    name: Web adapter tests (Rust, Windows)
+    runs-on: windows-2022
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: hostnet/rust
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install $RUST_VERSION --profile minimal && rustup default $RUST_VERSION
+      - run: cargo test --lib --release --locked
+
+  # The checks of the gate app need a real phone. Here: it builds, and every symbol of its libraries exists on Android 9.
+  android:
+    name: Android build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - name: Free disk space
+        run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /opt/hostedtoolcache/CodeQL
+      - name: Install Swift, its Android SDK and the NDK
+        run: |
+          mkdir -p "$RUNNER_TEMP/swift" "$RUNNER_TEMP/sdks"
+          base=https://download.swift.org/swift-$SWIFT_VERSION-release
+          curl -fsSL "$base/ubuntu2404/swift-$SWIFT_VERSION-RELEASE/swift-$SWIFT_VERSION-RELEASE-ubuntu24.04.tar.gz" | tar xz --strip-components 1 -C "$RUNNER_TEMP/swift"
+          curl -fsSL -o "$RUNNER_TEMP/sdk.tar.gz" "$base/android-sdk/swift-$SWIFT_VERSION-RELEASE/swift-$SWIFT_VERSION-RELEASE_android.artifactbundle.tar.gz"
+          echo "$ANDROID_SDK_SHA256  $RUNNER_TEMP/sdk.tar.gz" | sha256sum -c
+          tar xzf "$RUNNER_TEMP/sdk.tar.gz" -C "$RUNNER_TEMP/sdks"
+          ndk=$(<tools/android-ndk-version)
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$ndk" > /dev/null
+          echo "$RUNNER_TEMP/swift/usr/bin" >> "$GITHUB_PATH"
+          echo "SWIFT_SDKS=$RUNNER_TEMP/sdks" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$ndk" >> "$GITHUB_ENV"
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+      - run: tools/android-swift tests/gate0/swift tests/gate0/app
+      - run: tools/android-apk tests/gate0/app release
+      - name: The app's Swift library is in the APK
+        run: unzip -l tests/gate0/app/build/app/outputs/flutter-apk/app-release.apk | grep lib/arm64-v8a/libgate0.so
+
+  windows:
+    name: Windows build
+    runs-on: windows-2022
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v7
+      - uses: compnerd/gha-setup-swift@v0.5.1
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+      - uses: ilammy/msvc-dev-cmd@v1
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+      - name: Install Rust and find the Swift runtime
+        shell: bash
+        run: |
+          rustup toolchain install $RUST_VERSION --profile minimal && rustup default $RUST_VERSION
+          core=$(which swiftCore.dll)
+          runtime=$(dirname "$core")
+          echo "SWIFT_RUNTIME=$(cygpath -w "$runtime")" | tee -a "$GITHUB_ENV"
+      - run: tools\gate0-windows.cmd release
+        shell: cmd

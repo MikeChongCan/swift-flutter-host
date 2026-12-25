@@ -1,0 +1,36 @@
+# Roadmap
+
+The goal is in [VISION.md](VISION.md): about 90% shared code for real apps, and never a silent failure. The work goes in gates. Each gate has
+checks that a program decides, on a real phone (Pixel 3 XL) and a Windows PC. A gate that fails gets one remedy and one more run; then we
+stop and decide again. There are no dates.
+
+| Gate | Question | State |
+|---|---|---|
+| 0. Runtime | Do Swift and Flutter live in one process: threads, timers, web requests, text input, hot restart? | Android passed, Windows not yet |
+| 1. Compile | Do real SwiftUI apps compile unchanged, at least 90% of the lines? | next |
+| 2. First real screen | List, sheet, navigation, menu, text field: drawn and touched correctly, 60 frames a second? | planned |
+| 3. Long list | 10,000 uneven rows, jumps, `scrollTo`, swipe, reorder: no blank frame, no drift? | planned |
+| 4. Text input | Pinyin while the app changes state: nothing lost, doubled or ended early? | planned |
+| 5. iOS layout | Do 30 screens match Apple's layout within 2 pt? | planned |
+| 6. Whole flows | Do two real apps work from start to end, with at least 90% shared code? | planned |
+
+## Now: gate 0 on Windows
+- Fix of a crash at the start: two threads opened Windows' first wait chain session at the same time. Written and tested on Windows, comes to
+  `main` after a run on Android.
+- Open: in some release runs an animation got fewer than 60 frames a second, results came late, or the window had no focus. The cause is not known.
+- Known limit: timers can be late on a busy PC ([docs/windows-limits.md](docs/windows-limits.md)).
+
+## Gate 1
+- Close the gaps in the API that real apps use. What is missing is reported: compiler message, banner in debug builds, log in release builds.
+- **Logic in Rust:** a Rust core (rules, SQLite, sync) through UniFFI to Swift, on Android and Windows as on iOS.
+- **Flutter widgets inside SwiftUI views,** typed on both sides and checked by the compilers ([docs/flutter-views.md](docs/flutter-views.md)).
+
+## After that
+- **Examples.** First a to-do list: a Tuist project for iOS and a Flutter host for Android and Windows that use the same Swift packages, with
+  the measured share of common code.
+- **Command line tool,** in the style of `rails` and `artisan`: `new`, `init`, `doctor`, `run`, `generate`, `check`, `share`. Its template is the
+  to-do example, once that runs on all three systems.
+- **Packages** on pub.dev: only when the interfaces are stable.
+
+## Not planned
+Other UI frameworks than Flutter on Android and Windows. A changed Swift runtime: we use the official one.
