@@ -10,12 +10,13 @@ import 'gate.dart';
 
 /// Check 2: 100 texts, cold and warm.
 Future<void> speed() async {
+  final loadBefore = startLoad?.read(), load = startLoad == null ? null : SystemLoad();
   final clock = Stopwatch()..start();
   final host = SwiftHost.attach(gate.native, scene: TestScene.texts.index);
   final attached = clock.elapsedMicroseconds / 1000;
   gate.shown.value = host;
   await gate.frame();
-  final cold = host.callTime.elapsedMicroseconds / 1000;
+  final cold = host.callTime.elapsedMicroseconds / 1000, loadDuring = load?.read();
   final texts = host.scene.nodes.values.where((node) => node.kind == NodeKind.text), counters = gate.session();
   // A text that could not be measured has no size.
   final sized = texts.where((node) => node.frame.width > 0 && node.frame.height > 0).length;
@@ -25,6 +26,8 @@ Future<void> speed() async {
     '${cold.toStringAsFixed(1)}ms (attach ${attached.toStringAsFixed(1)}ms) texts=${texts.length} with a size=$sized measures failed=${counters.failedMeasures}',
   );
 
+  if (load != null) gate.log('GATE G0 info 2a load of the PC: from the start of the app to 2a $loadBefore, during 2a $loadDuring');
+
   if (gate.isTrial) {
     gate.log('GATE G0 info 2b-warm not run: no screen');
     return;
@@ -33,7 +36,7 @@ Future<void> speed() async {
   final timings = <FrameTiming>[];
   void collect(List<FrameTiming> some) => timings.addAll(some);
   WidgetsBinding.instance.addTimingsCallback(collect);
-  final before = gate.session().measures;
+  final measuresBefore = gate.session().measures;
   String shown() => host.scene.nodes.values.where((node) => node.kind == NodeKind.text).map((node) => node.text!.string).join('|');
   var unchanged = 0, last = shown();
   for (var index = 0; index < warmUp + sample + 1; index++) {
@@ -72,7 +75,7 @@ Future<void> speed() async {
     '2b-warm',
     late == 0 && unchanged == 0 && double.parse(p(0.95, (f) => f.buildDuration)) <= 8,
     'frames without a change=$unchanged late=$late missed=$missed of $sample at ${rate.toStringAsFixed(0)}Hz build p50=${p(0.5, (f) => f.buildDuration)} p95=${p(0.95, (f) => f.buildDuration)} max=${p(1, (f) => f.buildDuration)} '
-        'raster p95=${p(0.95, (f) => f.rasterDuration)} max=${p(1, (f) => f.rasterDuration)} total p95=${p(0.95, (f) => f.totalSpan)} measures=${gate.session().measures - before}',
+        'raster p95=${p(0.95, (f) => f.rasterDuration)} max=${p(1, (f) => f.rasterDuration)} total p95=${p(0.95, (f) => f.totalSpan)} measures=${gate.session().measures - measuresBefore}',
   );
 }
 
@@ -145,6 +148,14 @@ Future<void> tapTimer() async {
 
 /// Check 3: the same sources behind another activity; the scene phase saves and changes what is visible.
 Future<void> hidden() async {
+  if (Platform.isWindows) {
+    // The scene starts as the active one, as on a phone.
+    await gate.platform('focus');
+    for (var i = 0; i < 100 && WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed; i++) {
+      await wait(50);
+    }
+  }
+  gate.log('GATE G0 info 3f starts from ${WidgetsBinding.instance.lifecycleState?.name}');
   await gate.show(TestScene.life);
   final states = <AppLifecycleState>[], resumed = Completer<void>();
   final listener = AppLifecycleListener(
@@ -230,7 +241,7 @@ Future<void> closes() async {
   await gate.show(TestScene.life);
   gate.startSources(10, 0.1);
   await wait(1400);
-  final (isPassed, text) = gate.readSources(10);
+  final (isPassed, text) = gate.waitsLong ? await gate.awaitSources(10) : gate.readSources(10);
   final pump = gate.pump();
   gate.check('4a-closes', isPassed && pump.extra == 0 && pump.failed == 0, '20 times, then $text pump $pump');
 }

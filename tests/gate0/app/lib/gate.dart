@@ -15,6 +15,42 @@ typedef StartSources = Pointer<NativeRecord> Function(int, int, double, int);
 
 final gate = Gate._();
 
+/// Windows: how busy all processors are between two calls, and how much of that is this app.
+class SystemLoad {
+  static final _kernel = DynamicLibrary.open('kernel32.dll');
+  static final _system = _kernel.lookupFunction<Int32 Function(Pointer<Int64>, Pointer<Int64>, Pointer<Int64>), int Function(Pointer<Int64>, Pointer<Int64>, Pointer<Int64>)>('GetSystemTimes');
+  static final _process = _kernel
+      .lookupFunction<
+        Int32 Function(IntPtr, Pointer<Int64>, Pointer<Int64>, Pointer<Int64>, Pointer<Int64>),
+        int Function(int, Pointer<Int64>, Pointer<Int64>, Pointer<Int64>, Pointer<Int64>)
+      >('GetProcessTimes');
+  final _times = allocate<Int64>(7 * 8), _clock = Stopwatch()..start();
+  late final int _idle, _all, _own;
+  SystemLoad() {
+    final (idle, all, own) = _now();
+    _idle = idle;
+    _all = all;
+    _own = own;
+  }
+
+  (int, int, int) _now() {
+    // -1 is this process. Kernel time contains the idle time.
+    _system(_times, _times + 1, _times + 2);
+    _process(-1, _times + 3, _times + 4, _times + 5, _times + 6);
+    return (_times[0], _times[1] + _times[2], _times[5] + _times[6]);
+  }
+
+  String read() {
+    final (idle, all, own) = _now();
+    final total = all - _all;
+    if (total <= 0) return 'not measured';
+    return '${(100 * (1 - (idle - _idle) / total)).round()}% (this app ${(100 * (own - _own) / total).round()}%) in ${_clock.elapsedMilliseconds}ms';
+  }
+}
+
+/// Since the start of the app. Null: not on Windows.
+SystemLoad? startLoad;
+
 /// The Swift library, the log, the scene on screen and the count of passed checks.
 class Gate {
   Gate._() {
@@ -162,6 +198,43 @@ class Gate {
       parts.add('$name=${source['count']}/$count,${late.toStringAsFixed(1)}ms${source['errors'] == 0 ? '' : ',errors=${source['errors']}'}');
     }
     return (isPassed, parts.join(' '));
+  }
+
+  /// GATE_WAIT looks for lost answers on a busy computer, not for late ones. `each`: every new session may take 30 s. `end`: the usual times,
+  /// so work of many sessions piles up. Both count at the end what has come of all that was asked for.
+  final String? waitMode = Platform.environment['GATE_WAIT'];
+  bool get waitsLong => waitMode == 'each';
+
+  /// As readSources, but only the number counts, and the last one may take 30 seconds.
+  Future<(bool, String)> awaitSources(int count) async {
+    final clock = Stopwatch()..start();
+    bool isComplete() {
+      final sources = report()['sources'] as Map<String, dynamic>;
+      return ['queue', 'task', 'timer', 'publisher', if (_port != 0) 'http'].every((name) => (sources[name] as Map?)?['count'] == count && sources[name]['errors'] == 0);
+    }
+
+    while (!isComplete() && clock.elapsedMilliseconds < 30000) {
+      await wait(50);
+    }
+    return (isComplete(), '${readSources(count).$2} after ${clock.elapsedMilliseconds + 1400}ms');
+  }
+
+  /// Did everything of all sessions come, and once? Waits 30 seconds for it, and then a little for a second answer.
+  Future<void> checkLedger() async {
+    final clock = Stopwatch()..start();
+    Map<String, dynamic> ledger() => report()['ledger'] as Map<String, dynamic>;
+    bool isComplete() => ledger().values.every((part) => part['asked'] == part['came']);
+    while (!isComplete() && clock.elapsedMilliseconds < 30000) {
+      await wait(50);
+    }
+    final took = clock.elapsedMilliseconds;
+    await wait(3000);
+    final parts = ledger();
+    check(
+      '4f-nothing-lost',
+      parts.length == (_port == 0 ? 2 : 3) && isComplete() && parts.values.every((part) => part['twice'] == 0 && part['errors'] == 0),
+      '${parts.entries.map((e) => '${e.key}: asked ${e.value['asked']} came ${e.value['came']} twice ${e.value['twice']} errors ${e.value['errors']}').join(', ')}; the last one ${took}ms after the last restart',
+    );
   }
 
   // MARK: The local server, on its own thread

@@ -42,6 +42,7 @@ public func clearFields(_ session: Int32) -> UnsafePointer<sf_record> {
 private struct Report: Codable {
     struct Field: Codable { var text: String, start: Int, end: Int }
     var sources: [String: Sources.Result]
+    var ledger: [String: Sources.Ledger]
     var tapTimer: Double?
     var savedPhase: String
     var stray: Int
@@ -64,7 +65,7 @@ public func report() -> UnsafePointer<CChar> {
             note.end = model.note.utf16.distance(from: model.note.startIndex, to: min(range.upperBound, model.note.endIndex))
         }
         let report = Report(
-            sources: Sources.results, tapTimer: Sources.tapTimer, savedPhase: Saved.phase, stray: Sources.stray, message: model.message,
+            sources: Sources.results, ledger: Sources.ledger, tapTimer: Sources.tapTimer, savedPhase: Saved.phase, stray: Sources.stray, message: model.message,
             limited: model.limited, note: note, sent: model.sent)
         result = keep(String(decoding: (try? JSONEncoder().encode(report)) ?? Data(), as: UTF8.self), in: &reportText)
     }

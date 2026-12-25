@@ -14,7 +14,26 @@ import _SwiftUICore
     private static var timer: Timer?
     private static var publisher: AnyCancellable?
 
-    private static func record(_ name: String, run: Int, due: Double, isError: Bool = false) {
+    /// Everything that was ever asked for, with its own number, also in sessions that have ended: how often did it come?
+    struct Ledger: Codable { var asked = 0, came = 0, twice = 0, errors = 0 }
+    static var ledger: [String: Ledger] { open.mapValues { times in
+        Ledger(asked: times.count, came: times.count { $0 > 0 }, twice: times.count { $0 > 1 })
+    }.merging(errors.mapValues { Ledger(errors: $0) }) { Ledger(asked: $0.asked, came: $0.came, twice: $0.twice, errors: $1.errors) } }
+    private static var open: [String: [Int]] = [:], errors: [String: Int] = [:]
+    /// GATE_CONTROL=drop: the fifth web answer is thrown away. The ledger must see that.
+    private static let dropped = ProcessInfo.processInfo.environment["GATE_CONTROL"] == "drop" ? 5 : -1
+
+    private static func ask(_ name: String) -> Int {
+        open[name, default: []].append(0)
+        return open[name]!.count - 1
+    }
+
+    private static func record(_ name: String, run: Int, due: Double, number: Int? = nil, isError: Bool = false) {
+        if let number {
+            if name == "http", number == dropped { return }
+            open[name]![number] += 1
+            if isError { errors[name, default: 0] += 1 }
+        }
         guard run == self.run else { return }
         var result = results[name] ?? Result()
         result.count += 1
@@ -30,14 +49,21 @@ import _SwiftUICore
         let run = run, start = sf_monotonic_time()
         for index in 1...count {
             let due = start + interval * Double(index)
-            DispatchQueue.main.asyncAfter(deadline: .now() + interval * Double(index)) { MainActor.assumeIsolated { record("queue", run: run, due: due) } }
-            if port > 0 { DispatchQueue.global().asyncAfter(deadline: .now() + interval * Double(index)) { request(port, run: run) } }
+            let block = ask("queue")
+            DispatchQueue.main.asyncAfter(deadline: .now() + interval * Double(index)) {
+                MainActor.assumeIsolated { record("queue", run: run, due: due, number: block) }
+            }
+            if port > 0 {
+                let number = ask("http")
+                DispatchQueue.global().asyncAfter(deadline: .now() + interval * Double(index)) { request(port, run: run, number: number) }
+            }
         }
+        let steps = (1...count).map { _ in ask("task") }
         Task { @MainActor in
             for index in 1...count {
                 let due = start + interval * Double(index)
                 try? await Task.sleep(for: .seconds(max(0, due - sf_monotonic_time())))
-                record("task", run: run, due: due)
+                record("task", run: run, due: due, number: steps[index - 1])
             }
         }
         var scheduled = 0, published = 0
@@ -57,10 +83,10 @@ import _SwiftUICore
     }
 
     /// Due when the answer has arrived on the session's own thread.
-    private nonisolated static func request(_ port: Int32, run: Int) {
+    private nonisolated static func request(_ port: Int32, run: Int, number: Int) {
         URLSession.shared.dataTask(with: URL(string: "http://127.0.0.1:\(port)/")!) { data, _, _ in
             let due = sf_monotonic_time(), isError = data != Data("ok".utf8)
-            DispatchQueue.main.async { MainActor.assumeIsolated { record("http", run: run, due: due, isError: isError) } }
+            DispatchQueue.main.async { MainActor.assumeIsolated { record("http", run: run, due: due, number: number, isError: isError) } }
         }.resume()
     }
 

@@ -14,6 +14,7 @@ import 'restarts.dart';
 import 'typing.dart';
 
 void main() {
+  if (Platform.isWindows) startLoad ??= SystemLoad();
   SwiftHostBinding.ensureInitialized();
   // A release build says nothing about them itself.
   FlutterError.onError = (details) => gate.check('flutter-error', false, '${details.exceptionAsString()} ${details.stack.toString().split('\n').take(4).join(' ')}');

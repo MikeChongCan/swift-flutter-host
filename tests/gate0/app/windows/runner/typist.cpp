@@ -110,6 +110,13 @@ void Typist::OnCall(const Call& call, std::unique_ptr<Result> result) {
     }
     ::CloseThreadWaitChainSession(session);
     result->Success(EncodableValue(1000.0 * (end.QuadPart - start.QuadPart) / frequency.QuadPart));
+  } else if (name == "focus") {
+    // Windows lets a program that was started in the background take the focus only with a window that comes back.
+    if (!::SetForegroundWindow(window_) || ::GetForegroundWindow() != window_) {
+      ::ShowWindow(window_, SW_MINIMIZE);
+      ::ShowWindow(window_, SW_RESTORE);
+    }
+    result->Success();
   } else if (name == "cover") {
     ::ShowWindow(window_, SW_MINIMIZE);
     ::SetTimer(window_, kRestore, static_cast<UINT>(std::get<int32_t>(*call.arguments())), [](HWND window, UINT, UINT_PTR id, DWORD) {
