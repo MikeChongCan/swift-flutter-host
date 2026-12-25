@@ -51,6 +51,8 @@ On Apple's systems your views use Apple's SwiftUI. There you need nothing of thi
 - On Windows, a module that not every app needs (`Network`, `CryptoKit`, `SwiftData`, `Charts`, …) is linked in parts: only what your code names. If
   a cast such as `value as? any SomeProtocol` fails there but not in a build from the source, link the module as a whole: add
   `-Xlinker /WHOLEARCHIVE:<archive>/lib/<module>.lib` to the command.
+- On Android, TLS of `NWConnection` and the keys of `SecureEnclave` need the Java part of the engine's own backend. It is not in a Flutter app, so
+  they return errors there. Use `URLSession` for HTTPS.
 - The licences of everything inside are in `LICENSE`, `licenses/` and `PROVENANCE.md`. A published app must ship these texts.
 
 ## How a release is made
