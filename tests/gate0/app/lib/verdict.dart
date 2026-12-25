@@ -12,3 +12,11 @@ List<String> selectParts(String? only, Map<String, bool> parts, {required bool i
 }
 
 bool isGood({required int passed, required int total}) => total > 0 && passed == total;
+
+/// Has everything come that was asked for in all sessions, each once and without an error? `kinds`: what must have been asked for.
+bool isNothingLost(Map<String, dynamic> ledger, Iterable<String> kinds) =>
+    kinds.isNotEmpty &&
+    kinds.every((kind) {
+      final part = ledger[kind] as Map<String, dynamic>?;
+      return part != null && part['asked'] as int > 0 && part['came'] == part['asked'] && part['twice'] == 0 && part['errors'] == 0;
+    });

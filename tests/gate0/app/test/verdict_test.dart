@@ -24,4 +24,16 @@ void main() {
     expect(isGood(passed: 1, total: 2), isFalse);
     expect(isGood(passed: 2, total: 2), isTrue);
   });
+
+  test('one lost, doubled, wrong or never asked answer is seen', () {
+    Map<String, dynamic> part({int asked = 60, int came = 60, int twice = 0, int errors = 0}) => {'asked': asked, 'came': came, 'twice': twice, 'errors': errors};
+    bool judge(Map<String, dynamic> http) => isNothingLost({'queue': part(), 'http': http}, ['queue', 'http']);
+    expect(judge(part()), isTrue);
+    expect(judge(part(came: 59)), isFalse, reason: 'GATE_CONTROL=drop');
+    expect(judge(part(twice: 1)), isFalse);
+    expect(judge(part(errors: 1)), isFalse);
+    expect(judge(part(asked: 0, came: 0)), isFalse);
+    expect(isNothingLost({'queue': part()}, ['queue', 'http']), isFalse);
+    expect(isNothingLost({}, []), isFalse);
+  });
 }

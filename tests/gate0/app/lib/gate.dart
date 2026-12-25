@@ -215,7 +215,7 @@ class Gate {
     return (isPassed, parts.join(' '));
   }
 
-  /// GATE_WAIT looks for lost answers on a busy computer, not for late ones. `each`: every new session may take 30 s. `end`: the usual times,
+  /// GATE_WAIT looks for lost answers on a busy computer, not for late ones. (A debug run without it counts them once too, after its hot restarts.) `each`: every new session may take 30 s. `end`: the usual times,
   /// so work of many sessions piles up. Both count at the end what has come of all that was asked for.
   final String? waitMode = Platform.environment['GATE_WAIT'];
   bool get waitsLong => waitMode == 'each';
@@ -258,10 +258,10 @@ class Gate {
     final parts = ledger();
     check(
       '4f-nothing-lost',
-      !isLate && parts.length == (_port == 0 ? 2 : 3) && isComplete() && parts.values.every((part) => part['twice'] == 0 && part['errors'] == 0),
+      !isLate && isNothingLost(parts, ['queue', 'task', if (_port != 0) 'http']),
       '${parts.entries.map((e) => '${e.key}: asked ${e.value['asked']} came ${e.value['came']} twice ${e.value['twice']} errors ${e.value['errors']}').join(', ')}; the last one ${took}ms after the last restart',
     );
-    if (isLate) await _watchMissing(clock);
+    if (isLate && waitMode != null) await _watchMissing(clock);
   }
 
   /// The check has failed. Were the missing ones late or are they lost? The script that runs this ends the load when it sees the first line.

@@ -25,7 +25,8 @@ Future<void> startRestarts() async {
     ..['kind'] = 0
     ..['index'] = 0
     ..['failures'] = <String>[]
-    ..['worst'] = '';
+    ..['worst'] = ''
+    ..['isCounted'] = false;
   await _next();
 }
 
@@ -79,6 +80,7 @@ void _nextKind() => gate.progress
 
 /// Ends this isolate and starts the next one. If that cannot be done, this kind is a FAIL and the next kind gets its turn.
 Future<void> _next() async {
+  await _countAfterHotRestarts();
   while (gate.progress['kind'] as int < _kinds.length) {
     final kind = _kinds[gate.progress['kind'] as int];
     try {
@@ -98,10 +100,20 @@ Future<void> _next() async {
       gate.check(_checks[kind]!, false, 'exception at #${gate.progress['index']} $error ${'$stack'.split('\n').take(4).join(' ')}');
       gate.progress['forced'] = false;
       _nextKind();
+      await _countAfterHotRestarts();
     }
   }
-  if (gate.waitMode != null) await gate.guard('4f-nothing-lost', gate.checkLedger);
+  // A release build has no hot restarts, but GATE_WAIT always counts.
+  if (gate.waitMode != null && gate.progress['isCounted'] != true) await gate.guard('4f-nothing-lost', gate.checkLedger);
   gate.done();
+}
+
+/// 4b only asks whether the new session works: it counts its own answers. Here everything that the sessions before had asked for must have
+/// come too. Before the first new engine, because the server for the web answers ends with its engine.
+Future<void> _countAfterHotRestarts() async {
+  if (!kDebugMode || gate.progress['kind'] != 1 || gate.progress['isCounted'] == true) return;
+  gate.progress['isCounted'] = true;
+  await gate.guard('4f-nothing-lost', gate.checkLedger);
 }
 
 // MARK: Hot restart, as `flutter run` does it: `_flutter.runInView` of the VM service
