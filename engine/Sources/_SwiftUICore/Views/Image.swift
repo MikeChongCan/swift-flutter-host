@@ -151,7 +151,7 @@ public struct Image: Equatable {
         resolved.isDecorative = isDecorative
         if environment._isRedacted { resolved.redactedColor = ForegroundStyle()._resolveColor(in: environment) }
         if case .system = source {
-            let levels = environment.foregroundStyleLevels
+            let levels = environment.foregroundStyles.count > 1 ? environment.foregroundStyles : []
             resolved.renderingMode = environment.symbolRenderingMode ?? (levels.count > 1 ? .palette : nil)
             if resolved.renderingMode == .palette || resolved.renderingMode == .hierarchical {
                 resolved.paletteColors = levels.isEmpty ? (tint.map { [$0] } ?? []) : levels.compactMap { $0._resolveColor(in: environment) }

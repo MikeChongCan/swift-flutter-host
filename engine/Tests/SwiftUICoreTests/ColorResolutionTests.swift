@@ -29,7 +29,7 @@ struct ColorResolutionTests {
 
     @Test func aLevelIsOneOfTheStyleAroundIt() {
         var environment = EnvironmentValues()
-        func set(_ style: some ShapeStyle) { environment.foregroundStyle = _InheritedForegroundStyle.storing(style, over: environment.foregroundStyle) }
+        func set(_ style: some ShapeStyle) { environment.foregroundStyles.setForeground(style) }
         let red = Color(red: 1, green: 0, blue: 0)
         set(red)
         set(HierarchicalShapeStyle.secondary)

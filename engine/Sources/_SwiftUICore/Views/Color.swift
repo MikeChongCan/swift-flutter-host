@@ -341,39 +341,47 @@ public struct ForegroundStyle: ShapeStyle, Hashable {
 /// as the foreground: it resolves against the style it replaced, not against itself.
 struct _InheritedForegroundStyle: ShapeStyle, Equatable {
     let style: AnyShapeStyle
-    let parent: AnyShapeStyle?
+    let outer: [AnyShapeStyle]
 
     func _resolvePaint(in environment: EnvironmentValues) -> ResolvedPaint {
-        var outer = environment
-        outer.foregroundStyle = parent
-        return style._resolvePaint(in: outer)
+        var environment = environment
+        environment.foregroundStyles = outer
+        return style._resolvePaint(in: environment)
+    }
+}
+
+/// `EnvironmentValues.foregroundStyles`
+extension [AnyShapeStyle] {
+    /// What `.foregroundStyle(_:)` with one to three styles does: they take the place of all that were there.
+    mutating func setForeground(_ styles: any ShapeStyle...) {
+        let erased = styles.map { AnyShapeStyle($0) }
+        if erased.count == 1, erased[0].base is ForegroundStyle { return }
+        let outer = self, ofLevels = self.ofLevels
+        self = erased.map { style in
+            let name = String(reflecting: type(of: style.base))
+            guard ["ForegroundStyle", "HierarchicalShapeStyle", "PlaceholderTextShapeStyle"].contains(where: name.contains) else { return style }
+            return AnyShapeStyle(_InheritedForegroundStyle(style: style, outer: style.base is HierarchicalShapeStyle ? ofLevels : outer))
+        }
     }
 
-    /// The value `.foregroundStyle(style)` stores over `current`.
-    static func storing<S: ShapeStyle>(_ style: S, over current: AnyShapeStyle?) -> AnyShapeStyle? {
-        if style is ForegroundStyle || (style as? AnyShapeStyle)?.base is ForegroundStyle { return current }
-        let erased = AnyShapeStyle(style), name = String(reflecting: type(of: erased.base))
-        guard ["ForegroundStyle", "HierarchicalShapeStyle", "PlaceholderTextShapeStyle"].contains(where: name.contains) else { return erased }
-        return AnyShapeStyle(_InheritedForegroundStyle(style: erased, parent: erased.base is HierarchicalShapeStyle ? ofLevels(in: current) : current))
-    }
-
-    /// The style whose levels `.secondary` and the others are, where `current` is the foreground: the last one that is not a level itself.
-    /// So levels do not add up. Nil: the text colours.
-    static func ofLevels(in current: AnyShapeStyle?) -> AnyShapeStyle? {
-        if current?.base is HierarchicalShapeStyle { return nil }
-        guard let inherited = current?.base as? _InheritedForegroundStyle, inherited.style.base is HierarchicalShapeStyle else { return current }
-        return inherited.parent
+    /// What `.secondary` and the others are levels of: the last foreground that is not a level itself, so levels do not add up.
+    /// Empty: the text colours.
+    var ofLevels: [AnyShapeStyle] {
+        guard count == 1 else { return self }
+        if self[0].base is HierarchicalShapeStyle { return [] }
+        guard let inherited = self[0].base as? _InheritedForegroundStyle, inherited.style.base is HierarchicalShapeStyle else { return self }
+        return inherited.outer
     }
 }
 
 public struct HierarchicalShapeStyle: ShapeStyle, Hashable {
     let level: Int
     public func _resolvePaint(in environment: EnvironmentValues) -> ResolvedPaint {
+        let styles = environment.foregroundStyles.ofLevels
         // Explicit levels (`foregroundStyle(_:_:_:)`) win. The last one holds for those after it.
-        let levels = environment.foregroundStyleLevels
-        if !levels.isEmpty { return levels[min(level, levels.count - 1)]._resolvePaint(in: environment) }
+        if styles.count > 1 { return styles[min(level, styles.count - 1)]._resolvePaint(in: environment) }
         let labels = environment.labelColors, scheme = environment.colorScheme
-        if let style = _InheritedForegroundStyle.ofLevels(in: environment.foregroundStyle) {
+        if let style = styles.first {
             var base = style._resolveColor(in: environment)
             base.opacity *= labels.opacity(ofOwnColor: level, in: scheme)
             return .color(base)

@@ -649,8 +649,8 @@ public struct List<SelectionValue: Hashable, Content: View>: View {
                 // Sidebar rows use the body text style (stacked texts get its leading).
                 .transformEnvironment(\.font) { font in if style.isSidebar, font == nil { font = .body } }
                 // Sidebar rows dim in inactive windows (measured: secondary label color).
-                .transformEnvironment(\.foregroundStyle) { foreground in
-                    if style.isSidebar, !appearsActive, foreground == nil { foreground = AnyShapeStyle(HierarchicalShapeStyle.secondary) }
+                .transformEnvironment(\.foregroundStyles) { styles in
+                    if style.isSidebar, !appearsActive, styles.isEmpty { styles = [AnyShapeStyle(HierarchicalShapeStyle.secondary)] }
                 }
         }
         .background(background)

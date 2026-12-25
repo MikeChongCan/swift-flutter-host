@@ -160,7 +160,7 @@ final class EnvironmentStorage<Value> {
 // MARK: - Built-in keys
 
 struct FontKey: EnvironmentKey { static let defaultValue: Font? = nil }
-struct ForegroundStyleKey: EnvironmentKey { static let defaultValue: AnyShapeStyle? = nil }
+struct ForegroundStylesKey: EnvironmentKey { static let defaultValue: [AnyShapeStyle] = [] }
 struct TintKey: EnvironmentKey { static let defaultValue: Color? = nil }
 struct ColorSchemeKey: EnvironmentKey { static let defaultValue: ColorScheme = .light }
 struct IsEnabledKey: EnvironmentKey { static let defaultValue = true }
@@ -218,9 +218,16 @@ extension EnvironmentValues {
         set { self[DisplayScaleKey.self] = newValue }
     }
 
+    /// Empty: the default. More than one: the levels that `foregroundStyle(_:_:_:)` gives.
+    var foregroundStyles: [AnyShapeStyle] {
+        get { self[ForegroundStylesKey.self] }
+        set { self[ForegroundStylesKey.self] = newValue }
+    }
+
+    /// The first of the foreground styles. Setting it takes the place of all of them.
     var foregroundStyle: AnyShapeStyle? {
-        get { self[ForegroundStyleKey.self] }
-        set { self[ForegroundStyleKey.self] = newValue }
+        get { foregroundStyles.first }
+        set { foregroundStyles = newValue.map { [$0] } ?? [] }
     }
 
     var tint: Color? {
