@@ -117,7 +117,11 @@ jobs:
           core=$(which swiftCore.dll)
           runtime=$(dirname "$core")
           echo "SWIFT_RUNTIME=$(cygpath -w "$runtime")" | tee -a "$GITHUB_ENV"
-      # Last, so that Microsoft's link.exe comes before the one of Git.
       - uses: ilammy/msvc-dev-cmd@v1
-      - run: tools\gate0-windows.cmd release
+      # Git's own link.exe comes first in PATH, and Rust would take it.
+      - name: Build
         shell: cmd
+        run: |
+          set "PATH=%VCToolsInstallDir%bin\Hostx64\x64;%PATH%"
+          where link.exe
+          tools\gate0-windows.cmd release
