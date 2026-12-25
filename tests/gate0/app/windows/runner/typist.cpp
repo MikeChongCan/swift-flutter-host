@@ -59,6 +59,12 @@ bool Replace(const wchar_t* module_name, const char* function, void* replacement
   return false;
 }
 
+// The first wait chain session of the Swift library's preparation, 2 s late: so an attach that does not wait for it is seen.
+HWCT WINAPI OpenLateSession(DWORD flags, PWAITCHAINCALLBACK callback) {
+  ::Sleep(2000);
+  return ::OpenThreadWaitChainSession(flags, callback);
+}
+
 std::wstring Wide(const std::string& text) {
   std::wstring result(::MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0), L'\0');
   ::MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), result.data(), static_cast<int>(result.size()));
@@ -112,6 +118,9 @@ void Typist::OnCall(const Call& call, std::unique_ptr<Result> result) {
     }
     ::CloseThreadWaitChainSession(session);
     result->Success(EncodableValue(1000.0 * (end.QuadPart - start.QuadPart) / frequency.QuadPart));
+  } else if (name == "delay") {
+    result->Success(EncodableValue(::LoadLibraryW(L"gate0.dll") &&
+                                   Replace(L"gate0.dll", "OpenThreadWaitChainSession", reinterpret_cast<void*>(OpenLateSession))));
   } else if (name == "dump") {
     result->Success(EncodableValue(WriteDump(std::get<std::string>(*call.arguments()))));
   } else if (name == "focus") {

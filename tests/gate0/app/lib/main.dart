@@ -13,7 +13,7 @@ import 'gate.dart';
 import 'restarts.dart';
 import 'typing.dart';
 
-void main() {
+Future<void> main() async {
   if (Platform.isWindows) startLoad ??= SystemLoad();
   SwiftHostBinding.ensureInitialized();
   // A release build says nothing about them itself.
@@ -22,6 +22,14 @@ void main() {
     gate.check('uncaught-error', false, '$error ${stack.toString().split('\n').take(4).join(' ')}');
     return true;
   };
+  // Before the first use of `gate`, which TestView makes: it opens the library, and the preparation starts.
+  if (Platform.isWindows && Platform.environment['GATE_ONLY'] == 'prepared') {
+    try {
+      await prepared();
+    } catch (error) {
+      gate.check('3i-wait-chain-before-attach', false, '$error');
+    }
+  }
   runApp(const TestView());
   WidgetsBinding.instance.addPostFrameCallback((_) => unawaited(_run()));
 }
@@ -39,7 +47,6 @@ Future<void> _run() async {
         for (final (name, isForRelease, check) in <(String, bool, Future<void> Function())>[
           // First, while nothing is warm.
           ('speed', true, speed),
-          if (Platform.isWindows && only?.contains('prepared') == true) ('prepared', false, prepared),
           if (Platform.isWindows) ('chain', false, waitChain),
           ('deep', false, deep),
           ('typing', false, typing),

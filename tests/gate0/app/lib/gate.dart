@@ -304,7 +304,8 @@ class Gate {
   }
 
   /// Windows: how long the first wait chain session of dispatch would hold up all its timers, in milliseconds.
-  Future<double> waitChainTime() async => (await _channel.invokeMethod<double>('chain'))!;
+  static Future<bool> delayPreparation() async => (await _channel.invokeMethod<bool>('delay'))!;
+  static Future<double> waitChainTime() async => (await _channel.invokeMethod<double>('chain'))!;
 
   /// Windows, GATE_DUMPS: writes the memory of the app to a file.
   Future<void> dump(String name) async {

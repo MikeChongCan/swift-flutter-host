@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ffi' hide Size;
 import 'dart:io';
 import 'dart:math';
 import 'dart:ui';
@@ -97,17 +98,23 @@ Future<void> deep() async {
 Future<void> waitChain() async {
   await gate.show(TestScene.life);
   await wait(1000);
-  final time = await gate.waitChainTime();
+  final time = await Gate.waitChainTime();
   gate.check('3h-no-first-wait-chain', time < 50, '${time.toStringAsFixed(1)}ms');
 }
 
-/// Only with GATE_ONLY=prepared, because it must be the first attach of the process: when Swift is attached, the first wait chain session has
-/// been opened. Windows loses a session, or crashes when it is closed, if two threads open their first one at the same time.
+/// Only with GATE_ONLY=prepared, before the first use of `gate`: the first wait chain session is opened 2 s late, and the first attach must
+/// wait for it. When it returns, the first wait chain session has been opened. Windows loses a session, or crashes when it is closed, if two
+/// threads open their first one at the same time.
 Future<void> prepared() async {
-  final clock = Stopwatch()..start();
-  SwiftHost.attach(gate.native, scene: TestScene.life.index).close();
-  final attached = clock.elapsedMicroseconds / 1000, time = await gate.waitChainTime();
-  gate.check('3i-wait-chain-before-attach', time < 50, '${time.toStringAsFixed(1)}ms (attach ${attached.toStringAsFixed(1)}ms)');
+  final isLate = await Gate.delayPreparation(), clock = Stopwatch()..start();
+  final library = DynamicLibrary.open('gate0.dll')..lookupFunction<Void Function(), void Function()>('gate0_setup')();
+  SwiftHost.attach(NativeLibrary(library), scene: TestScene.life.index).close();
+  final attached = clock.elapsedMicroseconds / 1000, time = await Gate.waitChainTime();
+  gate.check(
+    '3i-wait-chain-before-attach',
+    isLate && attached > 1500 && time < 50,
+    '${time.toStringAsFixed(1)}ms (attach ${attached.toStringAsFixed(1)}ms, preparation 2000ms late=$isLate)',
+  );
 }
 
 /// Check 3: idle CPU, then all sources while the app is visible and idle.
