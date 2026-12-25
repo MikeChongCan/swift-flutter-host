@@ -38,6 +38,13 @@ Future<void> main() async {
 Future<void> _run() async {
   try {
     final kind = await Gate.cold();
+    if (kind == 'look') {
+      // For the eye, beside a screenshot of tests/gate0/ios. It stays until the app is closed.
+      await gate.show(TestScene.look, images: await ImageCatalog.load());
+      gate.result.value = '';
+      gate.log('GATE LOOK shown, not supported: ${gate.host.scene.reports}');
+      return;
+    }
     if (kind != null) return await cold(kind);
     final step = gate.progress['next'] as String? ?? 'checks';
     switch (step) {

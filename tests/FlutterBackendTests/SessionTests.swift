@@ -691,6 +691,11 @@ private struct Batch {
         #expect(Array(frame(session, 101).texts.values) == ["seen tracking interacting decelerating idle"])
     }
 
+    /// The page to compare with iOS (tests/gate0) uses only what is drawn. Accessibility comes with item 6.
+    @Test func theComparisonPageHasNothingMissing() {
+        let session = session(Look(), images: ["flag": CatalogImage(size: CGSize(width: 60, height: 40))])
+        #expect(Set(frame(session, 100).reports).subtracting(["accessibility"]) == [])
+    }
 
     @Test func shapesAreSentWithTheirPaints() throws {
         let green = Color(.sRGB, red: 0, green: 1, blue: 0)
