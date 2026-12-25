@@ -98,23 +98,26 @@ def scratch_of(products):
 # MARK: Libraries and modules
 
 def android_libraries(products, out):
-    """One object for each module: a module is linked as a whole or not at all."""
+    """One object for each module: a module is linked as a whole or not at all. Swift's Android SDK links with `--exclude-libs ALL`: what comes
+    from a library is not visible from outside. But Dart and Java call functions of the modules in Sources/. So these stay objects."""
     ndk = one(glob.glob(os.environ["ANDROID_NDK_HOME"] + "/toolchains/llvm/prebuilt/*/bin"), "NDK tools")
     objects = {os.path.basename(p)[:-2]: p for p in glob.glob(products + "/*.o")}
     modules = sorted(set(objects) - EMPTY)
     work = os.path.join(out, "objects")
     os.makedirs(work)
     os.makedirs(out + "/lib")
+    visible = [m for m in modules if os.path.isdir(os.path.join(root, "Sources", m))]
+    if "FlutterBackend" not in visible: fail("FlutterBackend is not among the modules of Sources/")
     linked = []
     for module in modules:
-        file = f"{work}/{module}.o"
+        file = f"{out}/lib/{module}.o" if module in visible else f"{work}/{module}.o"
         run(ndk + "/llvm-strip", "--strip-debug", "-o", file, objects[module])
         # What a Swift object wants to be linked with, for example Foundation. In a library the compiler does not look for this.
         run("swift-autolink-extract", file, "-o", work + "/flags")
         linked += read(work + "/flags").split()
-    run(ndk + "/llvm-ar", "rcs", out + "/lib/libswift-flutter-host.a", *(f"{work}/{m}.o" for m in modules))
+    run(ndk + "/llvm-ar", "rcs", out + "/lib/libswift-flutter-host.a", *(f"{work}/{m}.o" for m in modules if m not in visible))
     shutil.rmtree(work)
-    return modules, ["@ROOT@/lib/libswift-flutter-host.a", *dict.fromkeys(linked)]
+    return modules, [*(f"@ROOT@/lib/{m}.o" for m in visible), "@ROOT@/lib/libswift-flutter-host.a", *dict.fromkeys(linked)]
 
 def windows_libraries(products, out):
     """A module is many objects here, and the linker takes only those that something names. But a conformance is found at run time, without a
