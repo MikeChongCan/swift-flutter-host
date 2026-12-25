@@ -6,6 +6,7 @@ import 'package:flutter/widgets.dart';
 
 import 'host.dart';
 import 'scene.dart';
+import 'scroll.dart';
 
 /// Shows the host's scene. Minimal host for gate 0: text fields lie on top of the painted nodes. The one host widget with the scene's
 /// z-order (plan, rule 29) replaces it at gate 2.
@@ -23,35 +24,50 @@ class SwiftView extends StatelessWidget {
         Positioned.fill(
           child: _SceneButtons(host, child: CustomPaint(painter: _ScenePainter(host))),
         ),
+        for (final node in host.scene.scrolls)
+          _Placed(node, key: ValueKey(node.id), accepts: (position) => host.scene.scrollsAt(position).contains(node), child: SceneScroll(host, node)),
         for (final node in host.scene.fields)
-          // Always the same widgets, so a field keeps its state while it moves or fades.
-          Positioned.fill(
+          _Placed(
+            node,
             key: ValueKey(node.id),
-            child: _Clipped(
-              node.visibleArea,
-              child: Stack(
-                clipBehavior: Clip.none,
-                children: [
-                  Positioned(
-                    left: 0,
-                    top: 0,
-                    width: node.frame.width,
-                    height: node.frame.height,
-                    child: Transform(
-                      transform: node.toScene,
-                      child: IgnorePointer(
-                        ignoring: node.visibleOpacity <= 0,
-                        child: Opacity(opacity: node.visibleOpacity, child: SwiftTextField(host, node, node.field!)),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
+            child: IgnorePointer(
+              ignoring: !node.isTouchable,
+              child: Opacity(opacity: node.visibleOpacity, child: SwiftTextField(host, node, node.field!)),
             ),
           ),
         // A release build only has the log.
         if (kDebugMode && host.scene.reports.isNotEmpty) Align(alignment: Alignment.bottomRight, child: UnsupportedBanner(host.scene.reports)),
       ],
+    ),
+  );
+}
+
+/// Puts a widget where the scene has its node, cut like it. Always the same widgets, so the child keeps its state while it moves or fades.
+class _Placed extends StatelessWidget {
+  const _Placed(this.node, {super.key, this.accepts, required this.child});
+  final SceneNode node;
+  final bool Function(Offset position)? accepts;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Positioned.fill(
+    child: PassOn(
+      accepts: accepts,
+      child: _Clipped(
+        node.visibleArea,
+        child: Stack(
+          clipBehavior: Clip.none,
+          children: [
+            Positioned(
+              left: 0,
+              top: 0,
+              width: node.frame.width,
+              height: node.frame.height,
+              child: Transform(transform: node.toScene, child: child),
+            ),
+          ],
+        ),
+      ),
     ),
   );
 }
@@ -82,6 +98,16 @@ class _SceneButtonsState extends State<_SceneButtons> {
   /// Not at once: it can be called while the view goes, when nothing may be built.
   void _letGo() => scheduleMicrotask(() => _hold(null));
 
+  void _touched(Offset position) {
+    final button = host.scene.buttonAt(position);
+    var hasStopped = false;
+    for (var node = button; node != null; node = node.parent) {
+      hasStopped |= node.stoppedByTouch.isNotEmpty;
+      node.stoppedByTouch.clear();
+    }
+    _hold(hasStopped ? null : button);
+  }
+
   void _tapped(Offset position) {
     final scene = host.scene, held = scene.heldButton.value;
     _hold(null);
@@ -102,7 +128,7 @@ class _SceneButtonsState extends State<_SceneButtons> {
       TapGestureRecognizer: GestureRecognizerFactoryWithHandlers<TapGestureRecognizer>(
         TapGestureRecognizer.new,
         (tap) => tap
-          ..onTapDown = ((details) => _hold(host.scene.buttonAt(details.localPosition)))
+          ..onTapDown = ((details) => _touched(details.localPosition))
           ..onTapUp = ((details) => _tapped(details.localPosition))
           ..onTapCancel = _letGo,
       ),

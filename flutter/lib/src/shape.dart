@@ -55,6 +55,7 @@ class WirePaint {
   };
 
   final ui.Color color;
+  bool get isVisible => _gradient >= 0 || color.a > 0;
 
   /// 0 linear, 1 radial, 2 angular, 3 elliptical, -1 for a colour.
   final int _gradient;
@@ -148,11 +149,14 @@ class WireShape {
   final ui.StrokeJoin join;
   final List<double> dashes;
 
+  ui.Path _pathIn(ui.Size size) => pathSize.width > 0 && pathSize.height > 0 && pathSize != size
+      ? path.transform(WirePaint._moved(ui.Offset.zero, size.width / pathSize.width, size.height / pathSize.height))
+      : path;
+
+  bool isFilledAt(ui.Offset position, ui.Size size) => fill?.isVisible == true && _pathIn(size).contains(position);
+
   void paint(ui.Canvas canvas, ui.Size size) {
-    var path = this.path;
-    if (pathSize.width > 0 && pathSize.height > 0 && pathSize != size) {
-      path = path.transform(WirePaint._moved(ui.Offset.zero, size.width / pathSize.width, size.height / pathSize.height));
-    }
+    final path = _pathIn(size);
     if (fill case final fill?) {
       final paint = ui.Paint();
       fill.applyTo(paint, size);

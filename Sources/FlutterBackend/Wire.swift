@@ -7,7 +7,7 @@ import _SwiftUICore
 enum Wire {
     static let magic: UInt32 = 0x3142_4653 // "SFB1"
     static let major: UInt16 = 1
-    static let minor: UInt16 = 3
+    static let minor: UInt16 = 4
     static let headerLength = 24
 
     enum Op: UInt8 {
@@ -30,6 +30,10 @@ enum Wire {
         case opacity, clip
         /// A picture of the asset catalog, by name, and a glyph of the symbol font.
         case image, symbol
+        /// Its children are moved by the offset, which belongs to Dart.
+        case scroll
+        /// `allowsHitTesting(false)`: nothing in it takes a touch.
+        case untouchable
         /// Drawn as an error box with the name of what is missing.
         case unsupported = 255
     }
@@ -127,6 +131,26 @@ struct ByteWriter {
         f32(style.dashPhase)
         i32(style.dash.count)
         for length in style.dash { f32(length) }
+    }
+
+    mutating func scroll(_ scroll: ResolvedScrollView) {
+        let hidden: Set<ScrollIndicatorVisibility> = [.hidden, .never]
+        let flags = [
+            scroll.axes.contains(.horizontal), scroll.axes.contains(.vertical),
+            scroll.showsIndicators && !hidden.contains(scroll.horizontalIndicator), scroll.showsIndicators && !hidden.contains(scroll.verticalIndicator),
+            scroll.isScrollEnabled, scroll.clipsContent, scroll.dismissesKeyboard,
+        ]
+        u8(flags.enumerated().reduce(0) { $0 | ($1.element ? 1 << UInt8($1.offset) : 0) })
+        u8((scroll.horizontalBounce == .basedOnSize ? 1 : 0) | (scroll.verticalBounce == .basedOnSize ? 2 : 0))
+        // From the origin of the scroll view: the margins before the content are in it.
+        f32(scroll.contentOrigin.x + scroll.contentSize.width)
+        f32(scroll.contentOrigin.y + scroll.contentSize.height)
+        i32(scroll.scrollRequestID)
+        f32(scroll.requestedOffset?.x ?? 0)
+        f32(scroll.requestedOffset?.y ?? 0)
+        bool(scroll.initialAnchor != nil)
+        f32(scroll.initialAnchor?.x ?? 0)
+        f32(scroll.initialAnchor?.y ?? 0)
     }
 
     mutating func symbol(_ glyph: SymbolGlyph, of image: ResolvedImage) {
@@ -282,6 +306,16 @@ extension RenderActions {
         if !commands.isEmpty { parts.append("onCommand") }
         if toolTip != nil { parts.append("help") }
         if platformInput != nil { parts.append("platform input") }
+        return parts
+    }
+}
+
+extension ResolvedScrollView {
+    var unsupportedParts: [String] {
+        var parts: [String] = []
+        if axes == [.horizontal, .vertical] { parts.append("a drag in both directions at once") }
+        if snaps { parts.append("scrollTargetBehavior") }
+        if flashCount > 0 { parts.append("scrollIndicatorsFlash") }
         return parts
     }
 }

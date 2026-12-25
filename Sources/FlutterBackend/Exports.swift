@@ -91,7 +91,7 @@ public func sf_event(_ session: Int32, _ node: Int32, _ type: Int32, _ a: Double
             HostLog.write("error: unknown event \(type)")
             return
         }
-        Session.current?.handle(event, node: node, a: a)
+        Session.current?.handle(event, node: node, a: a, b: b, c: c)
     }
 }
 

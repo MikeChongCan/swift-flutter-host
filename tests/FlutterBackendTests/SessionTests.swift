@@ -20,7 +20,8 @@ import _SwiftUICore
 /// Reads the operations of a batch as Dart does.
 private struct Batch {
     var operations: [Wire.Op] = [], texts: [Int32: String] = [:], fieldCarriesText: [Int32: Bool] = [:], buttons: [Int32] = [], buttonFlags: [Int32: UInt8] = [:], textColors: [String: UInt32] = [:], fields: [Int32] = [], reports: [String] = []
-    var kinds: [Int32: Wire.NodeKind] = [:], opacities: [Float] = [], shapes: [Shape] = [], images: [Image] = [], symbols: [Symbol] = [], frames: [Int32: CGSize] = [:]
+    var kinds: [Int32: Wire.NodeKind] = [:], opacities: [Float] = [], shapes: [Shape] = [], images: [Image] = [], symbols: [Symbol] = [], frames: [Int32: CGSize] = [:], scrolls: [Int32: Scroll] = [:]
+    struct Scroll: Equatable { var flags: UInt8, bounce: UInt8 = 0, extent: CGSize, request: Int32 = 0, offset = CGPoint.zero, anchor: CGPoint? }
     struct Image: Equatable { var name: String, tint: UInt32? }
     struct Symbol: Equatable { var glyph: String, isFilled = false, weight: UInt16 = 400, size: Float, isResizable = false, color: UInt32 }
     struct Shape: Equatable { var elements: Int, size: CGSize, fill: UInt32?, stroke: UInt32?, gradientStops: Int, lineWidth: Float, dashes: [Float] }
@@ -71,7 +72,7 @@ private struct Batch {
                     let kind = Wire.NodeKind(rawValue: integer(UInt8.self))!
                     kinds[id] = kind
                     switch kind {
-                    case .container: break
+                    case .container, .untouchable: break
                     case .opacity: opacities.append(float())
                     case .image: images.append(Image(name: string(), tint: integer(UInt8.self) == 1 ? integer(UInt32.self) : nil))
                     case .symbol:
@@ -79,6 +80,11 @@ private struct Batch {
                             glyph: string(), isFilled: integer(UInt8.self) == 1, weight: integer(UInt16.self), size: float(), isResizable: integer(UInt8.self) == 1,
                             color: integer(UInt32.self)))
                     case .clip: _ = path()
+                    case .scroll:
+                        func point() -> CGPoint { CGPoint(x: CGFloat(float()), y: CGFloat(float())) }
+                        let flags = integer(UInt8.self), bounce = integer(UInt8.self), extent = point(), request = integer(Int32.self), offset = point()
+                        let hasAnchor = integer(UInt8.self) == 1, anchor = point()
+                        scrolls[id] = Scroll(flags: flags, bounce: bounce, extent: CGSize(width: extent.x, height: extent.y), request: request, offset: offset, anchor: hasAnchor ? anchor : nil)
                     case .shape:
                         let elements = path(), size = CGSize(width: CGFloat(float()), height: CGFloat(float())), fill = paint(), stroke = paint(), width = float()
                         at += 10
@@ -614,6 +620,77 @@ private struct Batch {
         expect(0xFFFF_0000, "no button", label.foregroundStyle(red))
         expect(0x80FF_0000, "plain", Button {} label: { label }.buttonStyle(.plain).foregroundStyle(red))
     }
+
+    @Test func dartHearsWhatTakesNoTouch() {
+        let batch = frame(session(ZStack { Button("a") {}; Color.red.allowsHitTesting(false) }), 100)
+        #expect(batch.kinds.values.contains(.untouchable) && batch.reports.isEmpty)
+    }
+
+    /// Rows of 20 points without a space between them.
+    private struct Rows: View {
+        var id: Int?
+        var body: some View {
+            ScrollViewReader { proxy in
+                Button("jump") { proxy.scrollTo(500, anchor: .top) }.frame(height: 20)
+                Button("lost") { proxy.scrollTo("nowhere") }.frame(height: 20)
+                ScrollView { LazyVStack(spacing: 0) { ForEach(0..<1000) { Text("row \($0)").frame(height: 20) } } }
+            }
+        }
+    }
+
+    @Test func aScrollViewShowsTheRowsOfTheOffsetThatDartSends() throws {
+        let session = session(Rows()), first = frame(session, 100), (node, scroll) = try #require(first.scrolls.first)
+        // vertical, both indicators, enabled, clips
+        #expect(scroll.flags == 0b0111110 && scroll.extent.height == 20_000 && scroll.request == 0 && scroll.anchor == nil)
+        #expect(first.texts.values.contains("row 0") && !first.texts.values.contains("row 100"))
+        #expect(first.reports.isEmpty)
+        session.handle(.scrolled, node: node, a: 0, b: 2000)
+        #expect(session.requestFrame())
+        let second = frame(session, 101)
+        #expect(second.texts.values.contains("row 100") && !second.texts.values.contains("row 90"))
+        #expect(second.operations.contains(.destroy), "the rows that have gone are given back")
+    }
+
+    @Test func aFlingDoesNotUndoAScrollRequest() throws {
+        let session = session(Rows()), first = frame(session, 100), node = try #require(first.scrolls.keys.first)
+        session.handle(.primary, node: first.buttons[0], a: 0)
+        // Dart does not know of the request yet.
+        session.handle(.scrolled, node: node, a: 0, b: 40)
+        let second = frame(session, 101), scroll = try #require(second.scrolls[node])
+        #expect(scroll.request == 1 && scroll.offset == CGPoint(x: 0, y: 10_000))
+        #expect(second.texts.values.contains("row 500") && !second.texts.values.contains("row 3"))
+        // Now it does, and the finger moves on from there.
+        session.handle(.scrolled, node: node, a: 0, b: 10_400, c: 1)
+        #expect(frame(session, 102).texts.values.contains("row 545"))
+    }
+
+    @Test func aScrollRequestForNothingIsReported() {
+        let session = session(Rows()), first = frame(session, 100)
+        session.handle(.primary, node: first.buttons[1], a: 0)
+        #expect(frame(session, 101).reports == ["scrollTo: no scroll view here knows the id"])
+    }
+
+    @Test func whatAScrollViewAsksForIsSent() throws {
+        let batch = frame(session(ScrollView(.horizontal, showsIndicators: false) { Color.red.frame(width: 900, height: 50) }
+            .contentMargins(.horizontal, 10).scrollBounceBehavior(.basedOnSize, axes: .horizontal).scrollDisabled(true).defaultScrollAnchor(.trailing)), 100)
+        let scroll = try #require(batch.scrolls.values.first)
+        #expect(scroll == .init(flags: 0b0100001, bounce: 1, extent: CGSize(width: 920, height: scroll.extent.height), anchor: CGPoint(x: 1, y: 0.5)))
+        #expect(batch.reports.isEmpty)
+        let other = frame(session(ScrollView([.horizontal, .vertical]) { Text("a") }.scrollTargetBehavior(.paging)), 100)
+        #expect(other.reports.sorted() == ["ScrollView: a drag in both directions at once", "ScrollView: scrollTargetBehavior"])
+    }
+
+    private struct Phase: View {
+        @State private var seen = ""
+        var body: some View { ScrollView { Text("seen\(seen)") }.onScrollPhaseChange { _, new in seen += " \(new)" } }
+    }
+
+    @Test func theAppSeesThePhasesOfAScroll() throws {
+        let session = session(Phase()), node = try #require(frame(session, 100).scrolls.keys.first)
+        for phase in [1.0, 2, 3, 0] { session.handle(.scrollPhase, node: node, a: phase) }
+        #expect(Array(frame(session, 101).texts.values) == ["seen tracking interacting decelerating idle"])
+    }
+
 
     @Test func shapesAreSentWithTheirPaints() throws {
         let green = Color(.sRGB, red: 0, green: 1, blue: 0)

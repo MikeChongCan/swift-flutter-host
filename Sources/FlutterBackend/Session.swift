@@ -126,9 +126,9 @@ public final class Session {
 
     // MARK: Events
 
-    enum Event: Int32 { case primary = 1, submit, focusGained, focusLost, pressed, setBool, setDouble }
+    enum Event: Int32 { case primary = 1, submit, focusGained, focusLost, pressed, setBool, setDouble, scrolled, scrollPhase }
 
-    func handle(_ event: Event, node id: Int32, a: Double) {
+    func handle(_ event: Event, node id: Int32, a: Double, b: Double = 0, c: Double = 0) {
         guard let node = backend.node(id) else { return }
         let actions = node.actions
         switch event {
@@ -137,6 +137,12 @@ public final class Session {
         case .pressed: actions.pressed?(a != 0)
         case .setBool: actions.setBool?(a != 0)
         case .setDouble: actions.setDouble?(a)
+        case .scrolled:
+            // An offset from before the newest `scrollTo` would undo it.
+            if Double(actions.newestScrollRequest?() ?? 0) == c { actions.scrolled?(CGPoint(x: a, y: b)) }
+        case .scrollPhase:
+            let phases: [ScrollPhase] = [.idle, .tracking, .interacting, .decelerating, .animating]
+            if phases.indices.contains(Int(a)) { actions.scrollPhase?(phases[Int(a)]) }
         case .focusGained:
             field = FocusedField(id: id, node: node)
             backend.focusedField = field?.id

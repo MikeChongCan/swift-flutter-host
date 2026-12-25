@@ -1,98 +1,17 @@
-import 'dart:convert';
-import 'dart:ffi' hide Size;
 import 'dart:typed_data';
 
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:swift_host/swift_host.dart';
-import 'package:swift_host/src/native.dart' show AttachInfo;
 
 import 'drawing.dart';
+import 'fake_library.dart';
 import 'writer.dart';
 
 class _NoFiles implements AssetBundle {
   const _NoFiles();
   @override
   dynamic noSuchMethod(Invocation invocation) => throw StateError('no files');
-}
-
-/// A Swift library whose batches the test writes.
-class _Library implements NativeLibrary {
-  _Library(this._next);
-  Uint8List? _next;
-  final events = <String>[];
-  final _record = allocate<NativeRecord>(sizeOf<NativeRecord>());
-
-  void batch(Uint8List bytes) => _next = bytes;
-
-  /// What Swift gives the focused field with the next answer.
-  (int, String, int, int)? text;
-  Uint8List lastEdit = Uint8List(0);
-
-  Pointer<NativeRecord> _answer() {
-    final bytes = _next;
-    _next = null;
-    _record.ref
-      ..flags = 0
-      ..session = 1
-      ..deadline = -1
-      ..batchLength = bytes?.length ?? 0;
-    if (bytes != null) {
-      final memory = allocate<Uint8>(bytes.length);
-      memory.asTypedList(bytes.length).setAll(0, bytes);
-      _record.ref.batch = memory;
-    }
-    if (text case (final node, final string, final start, final end)?) {
-      text = null;
-      final units = utf8.encode(string), memory = allocate<Uint8>(units.length);
-      memory.asTypedList(units.length).setAll(0, units);
-      _record.ref
-        ..flags = 2
-        ..textNode = node
-        ..textOrigin = 1
-        ..text = memory
-        ..textLength = units.length
-        ..selectionStart = start
-        ..selectionEnd = end;
-    }
-    return _record;
-  }
-
-  @override
-  int Function() get checkThreads => () => 3;
-  @override
-  double Function() get monotonicTime => () => 0;
-  /// The list of pictures that Swift gets, a copy.
-  Uint8List images = Uint8List(0);
-  @override
-  Pointer<NativeRecord> Function(Pointer<AttachInfo>) get attach => (info) {
-    images = Uint8List.fromList(info.ref.images.asTypedList(info.ref.imagesLength));
-    return _answer();
-  };
-  final logs = <String>[];
-  @override
-  void log(String line) => logs.add(line);
-  @override
-  void Function(int) get detach => (session) => events.add('detach $session');
-  @override
-  SessionCall get drain => (_) => _answer();
-  @override
-  Pointer<NativeRecord> Function(int, int, int, double, double, double, Pointer<Uint8>, int) get event => (_, node, event, a, _, _, _, _) {
-    final kind = HostEvent.values[event - 1];
-    events.add(kind == HostEvent.pressed ? 'pressed $node $a' : '${kind.name} $node');
-    return _answer();
-  };
-  @override
-  Pointer<NativeRecord> Function(int, int, int, Pointer<Uint8>, int, int, int, int) get edit => (_, node, _, text, length, start, end, _) {
-    lastEdit = Uint8List.fromList(text.asTypedList(length));
-    events.add('edit $node "${utf8.decode(text.asTypedList(length))}" $start..$end');
-    return _answer();
-  };
-  @override
-  ByteData? sendTextInput(ByteData message, {required bool isInEdit}) => null;
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 void _children(Writer writer, List<int> ids) {
@@ -141,13 +60,13 @@ void _field(Writer writer, int id, {int caret = -1}) {
 
 void main() {
   setUp(SwiftHostBinding.acceptTestBinding);
-  late _Library library;
+  late FakeLibrary library;
   late SwiftHost host;
   SwiftTextFieldState field(WidgetTester tester, int id) =>
       tester.stateList<SwiftTextFieldState>(find.byType(SwiftTextField)).firstWhere((state) => state.widget.node.id == id);
 
   Future<void> showBatch(WidgetTester tester, Uint8List batch) async {
-    library = _Library(batch);
+    library = FakeLibrary(batch);
     host = SwiftHost.attach(library);
     addTearDown(host.close);
     await tester.pumpWidget(Directionality(textDirection: TextDirection.ltr, child: SwiftView(host)));
@@ -271,7 +190,7 @@ void main() {
       ..u8(8)
       ..string('\u{E9}')
       ..u8(0);
-    library = _Library(writer.batch());
+    library = FakeLibrary(writer.batch());
     host = SwiftHost.attach(library, images: catalog);
     addTearDown(host.close);
     expect(library.images, [1, 0, 0, 0, 2, 0, 0, 0, 0xC3, 0xA9, 0, 0, 0xA0, 0x41, 0, 0, 0x20, 0x41, 1]);
@@ -283,7 +202,7 @@ void main() {
   });
 
   testWidgets('Swift is detached when its first scene cannot be shown', (_) async {
-    final broken = _Library(_fields([1])..[4] = 9);
+    final broken = FakeLibrary(_fields([1])..[4] = 9);
     expect(() => SwiftHost.attach(broken), throwsFormatException);
     expect(broken.events, ['detach 1']);
   });

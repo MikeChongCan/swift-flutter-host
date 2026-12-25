@@ -12,6 +12,8 @@ final class SceneNode {
     weak var node: RenderNode?
     var kind: Wire.NodeKind
     var children: [Int32] = []
+    /// The last `scrollTo` that Dart was told of.
+    var scrollRequest = 0
     private let released: ReleasedNodes
 
     init(id: Int32, kind: Wire.NodeKind, released: ReleasedNodes) {
@@ -126,8 +128,10 @@ public final class FlutterBackend: RenderBackend {
         case .button: .button
         case .shape: .shape
         case .image(let image): picture(of: image).kind
+        case .scrollView: .scroll
         case .effect(.opacity): .opacity
         case .effect(.clip): .clip
+        case .effect(.contentShape(let path)) where path.isEmpty: .untouchable
         // Without a tap it is for other gestures, which come later. A button of the app around it still gets the tap.
         case .effect(.tapTarget): node.actions.primary == nil ? .container : .button
         default: .unsupported
@@ -209,11 +213,18 @@ public final class FlutterBackend: RenderBackend {
                 report(name, node)
                 operations.string(name)
             }
+        case .scrollView(let scroll):
+            for part in scroll.unsupportedParts { report("ScrollView: \(part)", node) }
+            if scroll.scrollRequestID != view.scrollRequest, node.contentAnimation != nil { report("scrollTo: its animation", node) }
+            view.scrollRequest = scroll.scrollRequestID
+            operations.scroll(scroll)
         case .effect(.opacity(let opacity)):
             operations.f32(CGFloat(opacity))
         case .effect(.clip(let path)):
             operations.path(path)
         case .empty, .effect(.group):
+            break
+        case .effect(.contentShape(let path)) where path.isEmpty:
             break
         default:
             let name = Self.name(of: node.content)

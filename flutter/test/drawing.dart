@@ -57,6 +57,17 @@ extension Drawing on Writer {
     f32s(frame);
   }
 
+  /// `flags`: vertical, with indicators, enabled, cuts its content.
+  void scroll(List<double> extent, {int flags = 0x3E, int bounce = 0, int request = 0, List<double> offset = const [0, 0], List<double>? anchor}) {
+    u8(flags);
+    u8(bounce);
+    f32s(extent);
+    i32(request);
+    f32s(offset);
+    u8(anchor == null ? 0 : 1);
+    f32s(anchor ?? [0, 0]);
+  }
+
   void children(int id, List<int> ids) {
     op(4, id);
     i32(ids.length);

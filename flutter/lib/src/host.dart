@@ -14,7 +14,7 @@ import 'scene.dart';
 import 'text.dart';
 
 /// What Swift may be told about a node (Session.Event).
-enum HostEvent { primary, submit, focusGained, focusLost, pressed, setBool, setDouble }
+enum HostEvent { primary, submit, focusGained, focusLost, pressed, setBool, setDouble, scrolled, scrollPhase }
 
 /// Flutter's binding, with two changes: Swift's step runs in the frame before widgets are built, and messages for the input method go
 /// there by a direct call.
@@ -302,6 +302,10 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
   /// For tests that look at a start.
   VoidCallback? onFrameStart;
 
+  /// Tests have a binding of their own, which does not call it.
+  @visibleForTesting
+  void frame() => _frame();
+
   void _frame() {
     onFrameStart?.call();
     final view = WidgetsBinding.instance.platformDispatcher.views.first, ratio = view.devicePixelRatio;
@@ -310,7 +314,12 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
     final now = native.monotonicTime();
     if (now - time > 0.1) time = now;
     scene.pixelRatio = ratio;
-    _call(() => native.frame(session, time, view.physicalSize.width / ratio, view.physicalSize.height / ratio, ratio));
+    void step() => _call(() => native.frame(session, time, view.physicalSize.width / ratio, view.physicalSize.height / ratio, ratio));
+    final hasMoved = _sendScrolls();
+    step();
+    _anchorScrolls(step);
+    // Often no batch comes, because the same rows are only somewhere else.
+    if (hasMoved && !_isClosed) notifyListeners();
   }
 
   void drain() => _call(() => native.drain(session));
@@ -318,7 +327,51 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
   /// A function of the app's own library that returns a record (`callFromDart` in Swift).
   void perform(SessionCall function) => _call(() => function(session));
 
-  void send(HostEvent event, int node, [double a = 0]) => _call(() => native.event(session, node, event.index + 1, a, 0, 0, nullptr, 0));
+  void send(HostEvent event, int node, [double a = 0, double b = 0, double c = 0]) =>
+      _call(() => native.event(session, node, event.index + 1, a, b, c, nullptr, 0));
+
+  final _moved = <SceneNode>{}, _phases = <SceneNode, int>{};
+
+  /// Flutter has moved the content of a scroll view. Swift hears it at the start of the next frame, once for all touches until then.
+  void scrolled(SceneNode node, Offset offset) {
+    node.scrollOffset = offset;
+    _moved.add(node);
+    WidgetsBinding.instance.scheduleFrame();
+  }
+
+  /// The same for what the content does (Session.Event.scrollPhase). It can change during Flutter's layout, when Swift must not be called.
+  void scrollPhase(SceneNode node, int phase) {
+    if (phase == 0 && !node.isMoving && !_phases.containsKey(node)) return;
+    node.isMoving = phase != 0;
+    _phases[node] = phase;
+    WidgetsBinding.instance.scheduleFrame();
+  }
+
+  void _sendOffset(SceneNode node) => send(HostEvent.scrolled, node.id, node.scrollOffset.dx, node.scrollOffset.dy, node.scrollRequest.toDouble());
+
+  /// Before Swift's step, so that it lays out the rows that this frame shows. Returns whether something has moved.
+  bool _sendScrolls() {
+    bool isInScene(SceneNode node) => identical(scene.nodes[node.id], node);
+    final moved = _moved.where(isInScene).toList(), phases = {..._phases}..removeWhere((node, _) => !isInScene(node));
+    _moved.clear();
+    _phases.clear();
+    moved.forEach(_sendOffset);
+    phases.forEach((node, phase) => send(HostEvent.scrollPhase, node.id, phase.toDouble()));
+    return moved.isNotEmpty;
+  }
+
+  /// Scroll views that do not start at the top. Rows get their sizes when they are laid out, so the end of the content can move once more.
+  void _anchorScrolls(void Function() step) {
+    for (var pass = 0; pass < 3; pass++) {
+      final moved = scene.scrolls.where((node) => node.anchor()).toList();
+      if (moved.isEmpty) break;
+      moved.forEach(_sendOffset);
+      step();
+    }
+    for (final node in scene.scrolls) {
+      if (node.hasScrollSizes) node.isAnchored = true;
+    }
+  }
 
   void sendEdit(int node, TextEditingValue value) {
     final bytes = utf8.encode(value.text), selection = value.selection;

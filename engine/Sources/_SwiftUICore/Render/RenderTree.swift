@@ -272,6 +272,8 @@ public struct RenderActions {
     public var secondaryClick: (@MainActor (CGPoint?) -> Void)?
     /// Scroll views report their content offset.
     public var scrolled: (@MainActor (CGPoint) -> Void)?
+    /// Scroll views: the number of the newest scroll request, also of one that the backend has not been given yet. An offset from before it is old.
+    public var newestScrollRequest: (@MainActor () -> Int)?
     /// Responder-chain actions handled by the view (selector name → handler; false = not handled).
     public var commands: [String: @MainActor () -> Bool] = [:]
     /// Scroll views: the user's scroll phase changed (backends report tracking/interacting/idle).

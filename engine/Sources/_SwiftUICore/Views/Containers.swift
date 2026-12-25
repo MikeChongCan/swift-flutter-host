@@ -62,6 +62,7 @@ public struct ScrollView<Content: View>: View {
             host.hoverTracker.contentScrolled()
             offset.setValue(point)
         }
+        actions.newestScrollRequest = { request.peekValue?.id ?? 0 }
         actions.scrollPhase = { phase in
             let (observers, scrollGeometry) = AnyAttribute.withoutDependencies {
                 (environment.value.scrollPhaseObservers,
