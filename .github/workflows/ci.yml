@@ -110,18 +110,24 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
-      - name: Install Rust and find the Swift runtime
+      - name: Install Rust and find the tools
         shell: bash
         run: |
           rustup toolchain install $RUST_VERSION --profile minimal && rustup default $RUST_VERSION
           core=$(which swiftCore.dll)
-          runtime=$(dirname "$core")
-          echo "SWIFT_RUNTIME=$(cygpath -w "$runtime")" | tee -a "$GITHUB_ENV"
-      - uses: ilammy/msvc-dev-cmd@v1
-      # Git's own link.exe comes first in PATH, and Rust would take it.
+          echo "SWIFT_RUNTIME=$(cygpath -w "$(dirname "$core")")" >> "$GITHUB_ENV"
+          tools=
+          for tool in swift swiftCore.dll flutter cargo; do
+            path=$(which $tool)
+            tools="$tools$(cygpath -w "$(dirname "$path")");"
+          done
+          echo "TOOLS=$tools" | tee -a "$GITHUB_ENV"
+      # A short PATH: the runner's own is so long that batch files fail, and it has Git's link.exe before Microsoft's.
       - name: Build
         shell: cmd
         run: |
-          set "PATH=%VCToolsInstallDir%bin\Hostx64\x64;%PATH%"
+          set "PATH=%TOOLS%%SystemRoot%\System32;%SystemRoot%;%SystemRoot%\System32\WindowsPowerShell\v1.0;%ProgramFiles%\Git\cmd"
+          for /f "usebackq delims=" %%v in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath`) do set "VS=%%v"
+          call "%VS%\Common7\Tools\VsDevCmd.bat" -arch=x64 -host_arch=x64 -no_logo || exit /b 1
           where link.exe
           tools\gate0-windows.cmd release
