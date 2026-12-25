@@ -101,6 +101,15 @@ Future<void> waitChain() async {
   gate.check('3h-no-first-wait-chain', time < 50, '${time.toStringAsFixed(1)}ms');
 }
 
+/// Only with GATE_ONLY=prepared, because it must be the first attach of the process: when Swift is attached, the first wait chain session has
+/// been opened. Windows loses a session, or crashes when it is closed, if two threads open their first one at the same time.
+Future<void> prepared() async {
+  final clock = Stopwatch()..start();
+  SwiftHost.attach(gate.native, scene: TestScene.life.index).close();
+  final attached = clock.elapsedMicroseconds / 1000, time = await gate.waitChainTime();
+  gate.check('3i-wait-chain-before-attach', time < 50, '${time.toStringAsFixed(1)}ms (attach ${attached.toStringAsFixed(1)}ms)');
+}
+
 /// Check 3: idle CPU, then all sources while the app is visible and idle.
 Future<void> idleAndSources() async {
   await gate.show(TestScene.life);

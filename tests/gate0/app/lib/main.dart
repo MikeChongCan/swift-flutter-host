@@ -39,6 +39,7 @@ Future<void> _run() async {
         for (final (name, isForRelease, check) in <(String, bool, Future<void> Function())>[
           // First, while nothing is warm.
           ('speed', true, speed),
+          if (Platform.isWindows && only?.contains('prepared') == true) ('prepared', false, prepared),
           if (Platform.isWindows) ('chain', false, waitChain),
           ('deep', false, deep),
           ('typing', false, typing),

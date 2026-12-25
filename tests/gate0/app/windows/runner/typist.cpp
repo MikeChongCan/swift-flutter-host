@@ -7,6 +7,8 @@
 #include <algorithm>
 #include <cstring>
 
+#include "dumps.h"
+
 using flutter::EncodableList;
 using flutter::EncodableMap;
 using flutter::EncodableValue;
@@ -110,6 +112,8 @@ void Typist::OnCall(const Call& call, std::unique_ptr<Result> result) {
     }
     ::CloseThreadWaitChainSession(session);
     result->Success(EncodableValue(1000.0 * (end.QuadPart - start.QuadPart) / frequency.QuadPart));
+  } else if (name == "dump") {
+    result->Success(EncodableValue(WriteDump(std::get<std::string>(*call.arguments()))));
   } else if (name == "focus") {
     // Windows lets a program that was started in the background take the focus only with a window that comes back.
     if (!::SetForegroundWindow(window_) || ::GetForegroundWindow() != window_) {

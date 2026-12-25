@@ -227,14 +227,37 @@ class Gate {
     while (!isComplete() && clock.elapsedMilliseconds < 30000) {
       await wait(50);
     }
-    final took = clock.elapsedMilliseconds;
+    final took = clock.elapsedMilliseconds, isLate = !isComplete();
+    if (isLate) {
+      log('GATE G0 info 4f missing after ${took}ms: ${(report()['missing'] as List).join('; ')}');
+      await dump('missing');
+    }
     await wait(3000);
     final parts = ledger();
     check(
       '4f-nothing-lost',
-      parts.length == (_port == 0 ? 2 : 3) && isComplete() && parts.values.every((part) => part['twice'] == 0 && part['errors'] == 0),
+      !isLate && parts.length == (_port == 0 ? 2 : 3) && isComplete() && parts.values.every((part) => part['twice'] == 0 && part['errors'] == 0),
       '${parts.entries.map((e) => '${e.key}: asked ${e.value['asked']} came ${e.value['came']} twice ${e.value['twice']} errors ${e.value['errors']}').join(', ')}; the last one ${took}ms after the last restart',
     );
+    if (isLate) await _watchMissing(clock);
+  }
+
+  /// The check has failed. Were the missing ones late or are they lost? The script that runs this ends the load when it sees the first line.
+  Future<void> _watchMissing(Stopwatch clock) async {
+    List<Object?> missing() => report()['missing'] as List;
+    log('GATE G0 info 4f end the load now');
+    final end = clock.elapsedMilliseconds + 300000;
+    var last = '';
+    while (true) {
+      final now = missing().join('; ');
+      if (now != last) log('GATE G0 info 4f ${clock.elapsedMilliseconds}ms after the last restart ${now.isEmpty ? 'all have come: LATE' : 'still missing: $now'}');
+      last = now;
+      if (now.isEmpty) return;
+      if (clock.elapsedMilliseconds > end) break;
+      await wait(50);
+    }
+    log('GATE G0 info 4f five minutes without load, still missing: LOST');
+    await dump('lost');
   }
 
   // MARK: The local server, on its own thread
@@ -268,6 +291,12 @@ class Gate {
 
   /// Windows: how long the first wait chain session of dispatch would hold up all its timers, in milliseconds.
   Future<double> waitChainTime() async => (await _channel.invokeMethod<double>('chain'))!;
+
+  /// Windows, GATE_DUMPS: writes the memory of the app to a file.
+  Future<void> dump(String name) async {
+    if (!Platform.isWindows) return;
+    log('GATE G0 info dump $name: ${await _channel.invokeMethod<bool>('dump', name)}');
+  }
 
   /// Which part of a cold start this start of the app looks at (cold.dart), null: the checks.
   static Future<String?> cold() async => Platform.isWindows ? Platform.environment['COLD'] : await _channel.invokeMethod<String>('cold');

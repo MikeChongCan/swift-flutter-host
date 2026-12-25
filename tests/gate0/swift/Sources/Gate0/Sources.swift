@@ -23,6 +23,28 @@ import _SwiftUICore
     /// GATE_CONTROL=drop: the fifth web answer is thrown away. The ledger must see that.
     private static let dropped = ProcessInfo.processInfo.environment["GATE_CONTROL"] == "drop" ? 5 : -1
 
+    /// How far a piece of work has come that is still missing. Written on any thread.
+    private final class Stages: @unchecked Sendable {
+        private let lock = NSLock()
+        private var reached: [String: [Int: String]] = [:]
+        func set(_ name: String, _ number: Int, _ stage: String) { lock.withLock { reached[name, default: [:]][number] = stage } }
+        func get(_ name: String, _ number: Int) -> String { lock.withLock { reached[name]?[number] ?? "not started" } }
+    }
+    private nonisolated static let stages = Stages()
+
+    /// Everything that has not come, by the place where it was last seen: "http, not started: 1340-1349".
+    static var missing: [String] {
+        var places: [String: [Int]] = [:]
+        for (name, times) in open { for (number, count) in times.enumerated() where count == 0 { places["\(name), \(stages.get(name, number))", default: []].append(number) } }
+        return places.map { place, numbers in
+            var ranges: [ClosedRange<Int>] = []
+            for number in numbers {
+                if let last = ranges.last, last.upperBound + 1 == number { ranges[ranges.count - 1] = last.lowerBound...number } else { ranges.append(number...number) }
+            }
+            return "\(place): \(ranges.map { $0.count == 1 ? "\($0.lowerBound)" : "\($0.lowerBound)-\($0.upperBound)" }.joined(separator: " "))"
+        }.sorted()
+    }
+
     private static func ask(_ name: String) -> Int {
         open[name, default: []].append(0)
         return open[name]!.count - 1
@@ -62,6 +84,7 @@ import _SwiftUICore
         Task { @MainActor in
             for index in 1...count {
                 let due = start + interval * Double(index)
+                stages.set("task", steps[index - 1], "sleeps or waits for the main actor")
                 try? await Task.sleep(for: .seconds(max(0, due - sf_monotonic_time())))
                 record("task", run: run, due: due, number: steps[index - 1])
             }
@@ -84,8 +107,10 @@ import _SwiftUICore
 
     /// Due when the answer has arrived on the session's own thread.
     private nonisolated static func request(_ port: Int32, run: Int, number: Int) {
+        stages.set("http", number, "asked, no answer")
         URLSession.shared.dataTask(with: URL(string: "http://127.0.0.1:\(port)/")!) { data, _, _ in
             let due = sf_monotonic_time(), isError = data != Data("ok".utf8)
+            stages.set("http", number, "answered, not on the main queue yet")
             DispatchQueue.main.async { MainActor.assumeIsolated { record("http", run: run, due: due, number: number, isError: isError) } }
         }.resume()
     }
