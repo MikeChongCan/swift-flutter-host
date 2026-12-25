@@ -7,13 +7,21 @@ import _SwiftUICore
 enum Wire {
     static let magic: UInt32 = 0x3142_4653 // "SFB1"
     static let major: UInt16 = 1
-    static let minor: UInt16 = 2
+    static let minor: UInt16 = 3
     static let headerLength = 24
 
     enum Op: UInt8 {
         case create = 1, content, frame, children, destroy, presentation
         /// The name of something that is not supported, once per session. For node 0.
         case report
+    }
+
+    enum ButtonFlags {
+        static let enabled: UInt8 = 1
+        /// Dart shows it dimmed while it is held.
+        static let dims: UInt8 = 2
+        /// Swift is told when it is held and let go: the app's own style draws that.
+        static let hearsPress: UInt8 = 4
     }
 
     enum NodeKind: UInt8 {
@@ -265,12 +273,14 @@ extension ResolvedButton {
     var unsupportedParts: [String] {
         var parts: [String] = []
         switch style {
+        // The label has the tint already, and there is no border to shape.
         case .plain, .borderless, .link: break
-        case .automatic, .bordered, .borderedProminent: parts.append("buttonStyle \(style)")
+        case .automatic, .bordered, .borderedProminent:
+            parts.append("buttonStyle \(style)")
+            if tint != nil { parts.append("tint") }
+            if borderShape != .automatic { parts.append("buttonBorderShape") }
         }
-        if tint != nil { parts.append("tint") }
         if repeats { parts.append("buttonRepeatBehavior") }
-        if borderShape != .automatic { parts.append("buttonBorderShape") }
         if isOn { parts.append("selected toggle") }
         return parts
     }

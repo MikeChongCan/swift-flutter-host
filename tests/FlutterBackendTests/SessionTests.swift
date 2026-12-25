@@ -19,7 +19,7 @@ import _SwiftUICore
 
 /// Reads the operations of a batch as Dart does.
 private struct Batch {
-    var operations: [Wire.Op] = [], texts: [Int32: String] = [:], fieldCarriesText: [Int32: Bool] = [:], buttons: [Int32] = [], fields: [Int32] = [], reports: [String] = []
+    var operations: [Wire.Op] = [], texts: [Int32: String] = [:], fieldCarriesText: [Int32: Bool] = [:], buttons: [Int32] = [], buttonFlags: [Int32: UInt8] = [:], textColors: [String: UInt32] = [:], fields: [Int32] = [], reports: [String] = []
     var kinds: [Int32: Wire.NodeKind] = [:], opacities: [Float] = [], shapes: [Shape] = [], images: [Image] = [], symbols: [Symbol] = [], frames: [Int32: CGSize] = [:]
     struct Image: Equatable { var name: String, tint: UInt32? }
     struct Symbol: Equatable { var glyph: String, isFilled = false, weight: UInt16 = 400, size: Float, isResizable = false, color: UInt32 }
@@ -85,9 +85,15 @@ private struct Batch {
                         let dashes = (0..<Int(integer(Int32.self))).map { _ in float() }
                         shapes.append(Shape(elements: elements, size: size, fill: fill.color, stroke: stroke.color, gradientStops: fill.stops + stroke.stops, lineWidth: width, dashes: dashes))
                     case .color: at += 4
-                    case .button: at += 1; buttons.append(id)
+                    case .button: buttonFlags[id] = integer(UInt8.self); buttons.append(id)
                     case .unsupported: _ = string()
-                    case .text: at += 9 + 4 + 4 + 1 + 8; texts[id] = string()
+                    case .text:
+                        at += 9
+                        let color = integer(UInt32.self)
+                        at += 4 + 1 + 8
+                        let string = string()
+                        texts[id] = string
+                        textColors[string] = color
                     case .textField:
                         fieldCarriesText[id] = integer(UInt8.self) == 1
                         texts[id] = string(); at += 8; _ = string(); at += 9 + 4 + 4
@@ -489,17 +495,68 @@ private struct Batch {
         #expect(lines.contains { $0.contains("gesture") }, "a drag does nothing yet, and says so")
     }
 
+    /// As on iOS: tinted text without a bezel, as large as its label.
+    @Test func anAutomaticButtonIsItsTintedLabel() throws {
+        let green = Color(.sRGB, red: 0, green: 1, blue: 0), black = Color(.sRGB, red: 0, green: 0, blue: 0)
+        let batch = frame(session(VStack {
+            Text("accent").foregroundStyle(Color.accentColor)
+            Text("red").foregroundStyle(Color.red)
+            Button("automatic") {}
+            Button("named") {}.buttonStyle(.automatic)
+            Button("tinted") {}.tint(green)
+            Button("own colour") {}.foregroundStyle(black)
+            Button("destructive", role: .destructive) {}
+            Button("plain") {}.buttonStyle(.plain)
+            Text("text")
+        }), 100)
+        let colors = batch.textColors
+        #expect(colors["accent"] != colors["text"])
+        #expect(colors["automatic"] == colors["accent"] && colors["named"] == colors["accent"])
+        #expect(colors["tinted"] == 0xFF00FF00 && colors["own colour"] == 0xFF000000)
+        #expect(colors["destructive"] == colors["red"] && colors["plain"] == colors["text"])
+        #expect(batch.reports.isEmpty)
+        #expect(batch.buttons.count == 6 && batch.buttons.allSatisfy { batch.frames[$0] == CGSize(width: 100, height: 20) && batch.buttonFlags[$0] == 3 })
+    }
+
+    /// As on iOS: only the label, without the arrow of a pull-down button.
+    @Test func anAutomaticMenuIsItsTintedLabel() {
+        let batch = frame(session(VStack { Menu("menu") { Button("item") {} }; Text("accent").foregroundStyle(Color.accentColor) }), 100)
+        #expect(batch.textColors["menu"] == batch.textColors["accent"])
+        #expect(batch.symbols.isEmpty && batch.reports.isEmpty)
+        #expect(batch.buttons.count == 1 && batch.buttons.allSatisfy { batch.frames[$0] == CGSize(width: 100, height: 20) })
+    }
+
+    private struct ShowsPress: ButtonStyle {
+        func makeBody(configuration: Configuration) -> some View { Text(configuration.isPressed ? "held" : "free") }
+    }
+
+    @Test func aStyleOfTheAppSeesThatItsButtonIsHeld() throws {
+        let session = session(Button("a") {}.buttonStyle(ShowsPress())), first = frame(session, 100)
+        let button = try #require(first.buttons.first)
+        #expect(first.buttonFlags[button] == 5 && Array(first.texts.values) == ["free"])
+        session.handle(.pressed, node: button, a: 1)
+        #expect(Array(frame(session, 101).texts.values) == ["held"])
+        session.handle(.pressed, node: button, a: 0)
+        #expect(Array(frame(session, 102).texts.values) == ["free"])
+    }
+
+    @Test func aDisabledButtonIsNeverHeld() throws {
+        let session = session(Button("a") {}.buttonStyle(ShowsPress()).disabled(true)), button = try #require(frame(session, 100).buttons.first)
+        session.handle(.pressed, node: button, a: 1)
+        #expect(frame(session, 101).texts.isEmpty)
+    }
+
     @Test func whatCannotBeDrawnIsReported() {
         let log = HostLog.write
         defer { HostLog.write = log }
         nonisolated(unsafe) var lines: [String] = []
         HostLog.write = { lines.append($0) }
         let session = session(VStack { Slider(value: .constant(0.5)); Text("a").underline().redacted(reason: .placeholder)
-            Button("b") {}.tint(.red) })
+            Button("b") {}.buttonStyle(.bordered).tint(.red) })
         _ = frame(session, 100)
         #expect(session.stats.unsupported >= 2)
         #expect(lines.contains { $0.contains("slider") } && lines.contains { $0.contains("underline") })
-        #expect(lines.contains { $0.contains("redacted") } && lines.contains { $0.contains("Button: buttonStyle") })
+        #expect(lines.contains { $0.contains("redacted") } && lines.contains { $0.contains("Button: buttonStyle bordered") } && lines.contains { $0.contains("Button: tint") })
         session.backend.share(["a"])
         #expect(lines.contains { $0.contains("share") })
     }

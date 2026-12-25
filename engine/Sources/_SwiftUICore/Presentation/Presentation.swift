@@ -526,6 +526,7 @@ public struct Menu<Label: View, Content: View>: View {
     @Environment(\.menuIsBorderless) private var isBorderless
     @Environment(\.menuIndicatorVisibility) private var indicator
     @Environment(\.buttonStyle) private var buttonStyle
+    @Environment(\.automaticButtonStyle) private var automaticStyle
     @Environment(\.customButtonStyle) private var customStyle
     @Environment(\.customMenuStyle) private var customMenuStyle
     /// Menus created from a style configuration render natively (not through the style again).
@@ -566,8 +567,9 @@ public struct Menu<Label: View, Content: View>: View {
     /// macOS SwiftUI: with a plain or custom button style the menu is just its label, drawn by that
     /// style; borderless buttons add the indicator; otherwise it is a pull-down button showing the
     /// label's title and symbol, filling the proposed width (its label's own layout is ignored).
+    /// Where automatic buttons are borderless (iOS) it is just its label too, in the button's tint.
     @ViewBuilder private var menuLabel: some View {
-        if customStyle != nil || buttonStyle == .plain {
+        if customStyle != nil || buttonStyle == .plain || (automaticStyle == .borderless && [.automatic, .borderless].contains(buttonStyle)) {
             label
         } else if buttonStyle == .borderless && !isBorderless {
             // Unlike borderless buttons, the menu's label keeps the primary color.

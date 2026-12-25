@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:swift_host/swift_host.dart';
 import 'package:swift_host/src/native.dart' show AttachInfo;
 
+import 'drawing.dart';
 import 'writer.dart';
 
 class _NoFiles implements AssetBundle {
@@ -76,8 +77,9 @@ class _Library implements NativeLibrary {
   @override
   SessionCall get drain => (_) => _answer();
   @override
-  Pointer<NativeRecord> Function(int, int, int, double, double, double, Pointer<Uint8>, int) get event => (_, node, event, _, _, _, _, _) {
-    events.add('${HostEvent.values[event - 1].name} $node');
+  Pointer<NativeRecord> Function(int, int, int, double, double, double, Pointer<Uint8>, int) get event => (_, node, event, a, _, _, _, _) {
+    final kind = HostEvent.values[event - 1];
+    events.add(kind == HostEvent.pressed ? 'pressed $node $a' : '${kind.name} $node');
     return _answer();
   };
   @override
@@ -174,6 +176,85 @@ void main() {
     expect(find.byType(SwiftTextField), findsOneWidget);
     expect(field(tester, 1).focus.hasFocus, isFalse);
     expect(library.events, isEmpty);
+  });
+
+  group('a button', () {
+    /// One button of 100 x 40 with red in it.
+    Uint8List button(int flags) {
+      final writer = Writer();
+      writer
+        ..node(1, 4, [0, 0, 100, 40], () => writer.u8(flags))
+        ..node(2, 2, [0, 0, 100, 40], () => writer.u32(red))
+        ..children(1, [2])
+        ..children(0, [1]);
+      return writer.batch();
+    }
+
+    testWidgets('is dimmed while it is held, and Swift gets the tap', (tester) async {
+      await showBatch(tester, button(3));
+      Future<int> color() async => (await tester.runAsync(() async => (await pixels(host.scene))(50, 20)))!;
+      expect(await color(), red);
+      final finger = await tester.startGesture(const Offset(50, 20));
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(await color(), near(0x4DFF0000));
+      expect(library.events, isEmpty);
+      await finger.up();
+      expect(await color(), red);
+      expect(library.events, ['primary 1']);
+    });
+
+    testWidgets('with a style of the app tells Swift, and is not dimmed here', (tester) async {
+      await showBatch(tester, button(5));
+      final finger = await tester.startGesture(const Offset(50, 20));
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(library.events, ['pressed 1 1.0']);
+      expect(await tester.runAsync(() async => (await pixels(host.scene))(50, 20)), red);
+      await finger.up();
+      expect(library.events, ['pressed 1 1.0', 'pressed 1 0.0', 'primary 1']);
+    });
+
+    testWidgets('is let go without a tap when the finger leaves, or the view', (tester) async {
+      await showBatch(tester, button(5));
+      var finger = await tester.startGesture(const Offset(50, 20));
+      await tester.pump(const Duration(milliseconds: 200));
+      await finger.moveBy(const Offset(0, 100));
+      await tester.pump();
+      expect(library.events, ['pressed 1 1.0', 'pressed 1 0.0']);
+      await finger.up();
+      library.events.clear();
+      finger = await tester.startGesture(const Offset(50, 20));
+      await tester.pump(const Duration(milliseconds: 200));
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump();
+      expect(library.events, ['pressed 1 1.0', 'pressed 1 0.0']);
+      await finger.up();
+      expect(library.events, hasLength(2));
+    });
+
+    testWidgets('that is disabled or removed while it is held gets no tap', (tester) async {
+      await showBatch(tester, button(3));
+      var finger = await tester.startGesture(const Offset(50, 20));
+      await tester.pump(const Duration(milliseconds: 200));
+      library.batch((Writer()
+            ..op(2, 1)
+            ..u8(4)
+            ..u8(2))
+          .batch());
+      host.drain();
+      await finger.up();
+      await tester.pump();
+      library.batch(button(5));
+      host.drain();
+      finger = await tester.startGesture(const Offset(50, 20));
+      await tester.pump(const Duration(milliseconds: 200));
+      library.batch((Writer()
+            ..op(5, 1)
+            ..children(0, []))
+          .batch());
+      host.drain();
+      await finger.up();
+      expect(library.events, ['pressed 1 1.0']);
+    });
   });
 
   testWidgets('Swift hears that the focus has left when the view goes', (tester) async {
