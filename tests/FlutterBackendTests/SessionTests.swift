@@ -874,9 +874,16 @@ private struct Batch {
         expect(quarter, "red.tertiary") { $0.foregroundStyle(red.tertiary) }
         expect(0xFF00_FF00, "secondary of two styles") { $0.foregroundStyle(.secondary).foregroundStyle(red, green) }
         expect(0xFF00_FF00, "tertiary of two styles") { $0.foregroundStyle(.tertiary).foregroundStyle(red, green) }
+        expect(full, "two styles") { $0.foregroundStyle(red, green) }
+        expect(0xFF00_FF00, "third of two styles, around a level") { $0.foregroundStyle(.tertiary).foregroundStyle(.secondary).foregroundStyle(red, green) }
+        expect(0xFF00_FF00, "one style in two") { $0.foregroundStyle(green).foregroundStyle(red, red) }
+        expect(0x8000_FF00, "secondary in one style in two") { $0.foregroundStyle(.secondary).foregroundStyle(green).foregroundStyle(red, red) }
+        expect(quarter, "tertiary of three styles") { $0.foregroundStyle(.tertiary).foregroundStyle(green, green, red.opacity(0.25)) }
         expect(0x8000_FF00, "secondary in a tinted button") { label in Button {} label: { label.foregroundStyle(.secondary) }.tint(green) }
         // Not measured: these asked for themselves without end.
         expect(quarter, "half of secondary in red") { $0.foregroundStyle(.secondary.opacity(0.5)).foregroundStyle(red) }
+        expect(half, "secondary of two levels in red") { $0.foregroundStyle(.secondary).foregroundStyle(.primary, .secondary).foregroundStyle(red) }
+        expect(full, "two levels in red") { $0.foregroundStyle(.primary, .secondary).foregroundStyle(red) }
         expect(quarter, "placeholder in red") { $0.foregroundStyle(.placeholder).foregroundStyle(red) }
     }
 
