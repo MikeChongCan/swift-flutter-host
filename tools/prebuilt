@@ -84,7 +84,8 @@ def build(target):
         swift_build_on_windows("--package-path", modules_package, "-c", "release")
         products = output("swift", "build", "--package-path", modules_package, "-c", "release", "--show-bin-path").splitlines()[-1]
         return products, products
-    script = '. "$1/tools/android-build.sh" && android_build "$2" >&2 && cd "$products" && pwd -P'
+    # The name that the engine has for "Swift and Foundation are in the app's library". See REAL_FUNCTIONS.
+    script = '. "$1/tools/android-build.sh" && android_build "$2" -Xcc -DSWIFTUI_STATIC_RUNTIME >&2 && cd "$products" && pwd -P'
     products = output("bash", "-c", script, "bash", root, modules_package)
     return products, one([p for p in glob.glob(os.path.dirname(products) + "/Release*") if p != products], "results for this computer")
 
@@ -96,6 +97,11 @@ def scratch_of(products):
     return folder
 
 # MARK: Libraries and modules
+
+# The engine's Java bridge (CSwiftUIAndroid) puts itself in front of these functions of Foundation, for apps with the engine's own Java part. To them
+# it calls `__real_<name>`, which exists only in a link with `--wrap=<name>`. That option would bring the bridge into each app. CryptoKit and Network
+# need the bridge's file, but apps of this framework do not have its Java part. So the functions stay Foundation's own, and `__real_<name>` is them.
+REAL_FUNCTIONS = ("CFURLCreateWithFileSystemPathRelativeToBase", "CFURLSession_multi_setopt_sf")
 
 def android_libraries(products, out):
     """One object for each module: a module is linked as a whole or not at all. Swift's Android SDK links with `--exclude-libs ALL`: what comes
@@ -117,7 +123,8 @@ def android_libraries(products, out):
         linked += read(work + "/flags").split()
     run(ndk + "/llvm-ar", "rcs", out + "/lib/libswift-flutter-host.a", *(f"{work}/{m}.o" for m in modules if m not in visible))
     shutil.rmtree(work)
-    return modules, [*(f"@ROOT@/lib/{m}.o" for m in visible), "@ROOT@/lib/libswift-flutter-host.a", *dict.fromkeys(linked)]
+    return modules, [*(f"@ROOT@/lib/{m}.o" for m in visible), "@ROOT@/lib/libswift-flutter-host.a", *dict.fromkeys(linked),
+                     *(f"--defsym=__real_{name}={name}" for name in REAL_FUNCTIONS)]
 
 def windows_libraries(products, out):
     """A module is many objects here, and the linker takes only those that something names. But a conformance is found at run time, without a
