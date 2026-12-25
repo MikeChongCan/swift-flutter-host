@@ -1,4 +1,4 @@
-# Temporary: why does planning the archive's build take up to 53 minutes on Windows? And how is the macro plug-in built alone?
+# Temporary: why does planning the archive's build take up to 53 minutes on Windows?
 name: Plan trial
 on:
   push:
@@ -17,7 +17,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        variant: [as-it-is, same-hashes, target, no-products, no-products-target, no-products-same-hashes]
+        variant: [one-thread-a, one-thread-b, one-thread-c]
     runs-on: windows-2022
     timeout-minutes: 20
     steps:
@@ -26,19 +26,3 @@ jobs:
         with: { tools: python }
       - shell: cmd
         run: .github\windows-run.cmd python .github\plan-trial.py ${{ matrix.variant }}
-  macro:
-    name: macro ${{ matrix.way }}
-    strategy:
-      fail-fast: false
-      matrix:
-        way: [--product SwiftUIMacros, --target SwiftData]
-    runs-on: macos-26
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v7
-      - uses: ./.github/actions/setup-swift
-      - run: |
-          status=0
-          swift build --package-path engine --scratch-path b -c release ${{ matrix.way }} 2>&1 | tail -15 || status=1
-          find b -name 'SwiftUIMacros*' -not -path '*/checkouts/*' -type f -perm +111 -exec ls -l {} +
-          exit $status
