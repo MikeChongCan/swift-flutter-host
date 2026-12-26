@@ -29,6 +29,9 @@ struct Batch {
     }
     struct Scroll: Equatable { var flags: UInt8, bounce: UInt8 = 0, extent: CGSize, request: Int32 = 0, offset = CGPoint.zero, anchor: CGPoint? }
     struct Image: Equatable { var name: String, tint: UInt32? }
+    var symbolGeometry: [[Float]] = []
+    var mirrored: [Bool] = []
+    var origins: [Int32: CGPoint] = [:]
     struct Symbol: Equatable { var glyph: String, isFilled = false, weight: UInt16 = 400, size: Float, isResizable = false, color: UInt32 }
     struct Shape: Equatable { var elements: Int, size: CGSize, fill: UInt32?, stroke: UInt32?, gradientStops: Int, lineWidth: Float, dashes: [Float] }
     init(_ bytes: [UInt8]) {
@@ -43,6 +46,15 @@ struct Batch {
             return String(decoding: bytes[at..<(at + count)], as: UTF8.self)
         }
         func float() -> Float { Float(bitPattern: integer(UInt32.self)) }
+        func readSymbol() {
+            let glyph = string(), filled = integer(UInt8.self) == 1, weight = integer(UInt16.self)
+            symbols.append(Symbol(glyph: glyph, isFilled: filled, weight: weight & 0x7FFF,
+                                  size: float(), isResizable: integer(UInt8.self) == 1, color: integer(UInt32.self)))
+            if weight & 0x8000 != 0 {
+                symbolGeometry.append((0..<7).map { _ in float() })
+                mirrored.append(integer(UInt8.self) == 1)
+            }
+        }
         func path() -> Int {
             let start = at
             let count = Int(integer(Int32.self))
@@ -83,7 +95,9 @@ struct Batch {
                     it.priority = float()
                     for _ in 0..<integer(Int32.self) { it.actions.append("\(Wire.AccessibilityAction(rawValue: integer(UInt8.self))!) \(string())") }
                     spoken[id] = it
-                case .frame: at += 8; frames[id] = CGSize(width: CGFloat(float()), height: CGFloat(float()))
+                case .frame:
+                    origins[id] = CGPoint(x: CGFloat(float()), y: CGFloat(float()))
+                    frames[id] = CGSize(width: CGFloat(float()), height: CGFloat(float()))
                 case .presentation: at += 32
                 case .children: let n = Int(integer(Int32.self)); at += 4 * n
                 case .content:
@@ -93,10 +107,7 @@ struct Batch {
                     case .container, .untouchable: break
                     case .opacity: opacities.append(float())
                     case .image: images.append(Image(name: string(), tint: integer(UInt8.self) == 1 ? integer(UInt32.self) : nil))
-                    case .symbol:
-                        symbols.append(Symbol(
-                            glyph: string(), isFilled: integer(UInt8.self) == 1, weight: integer(UInt16.self), size: float(), isResizable: integer(UInt8.self) == 1,
-                            color: integer(UInt32.self)))
+                    case .symbol: readSymbol()
                     case .clip: _ = path()
                     case .scroll:
                         func point() -> CGPoint { CGPoint(x: CGFloat(float()), y: CGFloat(float())) }
@@ -114,10 +125,15 @@ struct Batch {
                     case .text:
                         at += 9
                         let color = integer(UInt32.self)
-                        at += 4 + 1 + 8
+                        at += 4
+                        let flags = integer(UInt8.self)
+                        at += 8
                         let string = string()
                         texts[id] = string
                         textColors[string] = color
+                        if flags & 0x80 != 0 {
+                            for _ in 0..<integer(Int32.self) { at += 4; readSymbol() }
+                        }
                     case .textField:
                         fieldCarriesText[id] = integer(UInt8.self) == 1
                         texts[id] = string(); at += 8; _ = string(); at += 9 + 4 + 4
@@ -1042,8 +1058,74 @@ struct Batch {
         }), 100)
         #expect(batch.symbols.contains(.init(glyph: "star", isFilled: true, weight: 700, size: 24, color: 0xFFFF_0000)))
         #expect(batch.symbols.contains(.init(glyph: "delete", size: 12, isResizable: true, color: 0xFFFF_0000)))
-        #expect(batch.frames.values.contains(CGSize(width: 24, height: 24)) && batch.frames.values.contains(CGSize(width: 40, height: 10)))
+        #expect(batch.frames.values.contains { abs($0.width - 80.0 / 3) < 0.001 && abs($0.height - 76.0 / 3) < 0.001 })
+        #expect(batch.frames.values.contains(CGSize(width: 40, height: 10)))
         #expect(batch.reports.isEmpty)
+    }
+
+    // iOS 27.3, 3x. The wire carries points for both the box and its visible ink.
+    @Test func symbolMeasurementsIncludeScaleWeightAndInk() throws {
+        func check(_ view: some View, _ pixels: [Int], exact: Bool = false) throws {
+            let batch = frame(session(view), 100)
+            let geometry = try #require(batch.symbolGeometry.first)
+            let actual = geometry.map { Int(($0 * 3).rounded()) }
+            for i in 0..<3 { #expect(abs(actual[i] - pixels[i]) <= (exact ? 0 : 1)) }
+            // Each edge can differ by one pixel. Opposite errors can add in the span.
+            for i in 3...4 {
+                #expect(abs(actual[i] - pixels[i]) <= 1)
+                #expect(abs(actual[i] + actual[i + 2] - pixels[i] - pixels[i + 2]) <= 1)
+            }
+            let id = try #require(batch.kinds.first { $0.value == .symbol }?.key)
+            let box = try #require(batch.frames[id])
+            #expect(abs(box.width - CGFloat(geometry[0])) < 0.001)
+            #expect(abs(box.height - CGFloat(geometry[1])) < 0.001)
+        }
+        try check(Image(systemName: "star.fill").font(.system(size: 17)), [66, 62, 52, 5, 4, 56, 54], exact: true)
+        try check(Image(systemName: "trash").font(.system(size: 28, weight: .bold)), [96, 109, 88, 6, 7, 84, 95], exact: true)
+        try check(Image(systemName: "house").font(.system(size: 40)), [170, 144, 115, 15, 10, 140, 124])
+        try check(Image(systemName: "bell").symbolVariant(.fill).font(.system(size: 40)), [135, 144, 115, 12, 10, 111, 124])
+        try check(Image(systemName: "star.fill").font(.system(size: 8, weight: .ultraLight)).imageScale(.small), [24, 23, 21, 2, 2, 20, 19])
+        try check(Image(systemName: "star.fill").font(.system(size: 60, weight: .black)).imageScale(.large), [314, 298, 223, 23, 20, 268, 256])
+    }
+
+    @Test func symbolsInControlsAndTextUseTheSameBox() throws {
+        let views = [
+            AnyView(Label("a", systemImage: "star.fill")),
+            AnyView(Button {} label: { Image(systemName: "star.fill") }),
+            AnyView(Text("a\(Image(systemName: "star.fill"))")),
+        ]
+        for view in views {
+            let batch = frame(session(view.font(.system(size: 17))), 100)
+            #expect(batch.symbolGeometry.contains { $0.prefix(3).map { Int(($0 * 3).rounded()) } == [66, 62, 52] })
+        }
+    }
+
+    @Test func symbolsAlignWithTextByEitherBaseline() throws {
+        text.metrics = { _ in TextSize(width: 39, height: 61.0 / 3, firstBaseline: 49.0 / 3, lineHeight: 20) }
+        for alignment in [VerticalAlignment.firstTextBaseline, .lastTextBaseline] {
+            let row = HStack(alignment: alignment) { Image(systemName: "star.fill"); Text("Hello") }.font(.system(size: 17))
+            let sample = session(row)
+            sample.frame(time: 100, size: CGSize(width: 300, height: 600), pixelRatio: 3)
+            let batch = Batch(sample.takeBatch() ?? [])
+            let icon = try #require(batch.kinds.first { $0.value == .symbol }?.key)
+            let title = try #require(batch.kinds.first { $0.value == .text }?.key)
+            let y = try #require(batch.origins[icon]?.y)
+            let textY = try #require(batch.origins[title]?.y)
+            #expect(abs(textY - y - 1) < 0.001)
+        }
+    }
+
+    @Test func onlyDirectionalSymbolsMirrorAndMissingSizesStaySquare() {
+        func rtl(_ name: String) -> Batch {
+            frame(session(Image(systemName: name).font(.system(size: 17)).environment(\.layoutDirection, .rightToLeft)), 100)
+        }
+        #expect(rtl("circle.fill").symbols.first?.isFilled == true)
+        #expect(rtl("arrow.backward").mirrored == [true])
+        #expect(rtl("arrow.left").mirrored == [false])
+        let unknown = rtl("ellipsis.vertical")
+        #expect(unknown.symbolGeometry.isEmpty)
+        #expect(unknown.frames.values.contains(CGSize(width: 20, height: 20)))
+        #expect(unknown.reports.contains { $0.contains("ellipsis.vertical") })
     }
 
     @Test func aSymbolThatIsNotThereIsReportedByName() {

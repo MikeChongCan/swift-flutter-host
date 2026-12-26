@@ -2,12 +2,12 @@ import Foundation
 import SwiftUISymbols
 import _SwiftUICore
 
-/// Wire format version 1, little-endian, no padding. A batch is a header and operations; see `Op` and `NodeKind`.
+/// Wire format version 2, little-endian, no padding. A batch is a header and operations; see `Op` and `NodeKind`.
 /// Another major version refuses to start; a minor version only adds operations.
 enum Wire {
     static let magic: UInt32 = 0x3142_4653 // "SFB1"
-    static let major: UInt16 = 1
-    static let minor: UInt16 = 6
+    static let major: UInt16 = 2
+    static let minor: UInt16 = 0
     static let headerLength = 24
 
     enum Op: UInt8 {
@@ -207,11 +207,27 @@ struct ByteWriter {
 
     mutating func symbol(_ glyph: SymbolGlyph, of image: ResolvedImage) {
         string(glyph.text)
-        bool(glyph.filled)
-        integer(image.weight.cssValue)
+        // Some filled names have a direct mapping, before the .fill fallback.
+        if case .system(let name) = image.source {
+            bool(glyph.filled || name.hasSuffix(".fill"))
+        } else {
+            bool(glyph.filled)
+        }
+        let metrics = image.symbolMetrics
+        integer(image.weight.cssValue | (metrics == nil ? 0 : 0x8000))
         f32(image.symbolSize)
         bool(image.isResizable)
         color(image.glyphColor ?? Color.Resolved(red: 0, green: 0, blue: 0))
+        if let metrics {
+            f32(metrics.box.width)
+            f32(metrics.box.height)
+            f32(metrics.baseline)
+            f32(metrics.ink.minX)
+            f32(metrics.ink.minY)
+            f32(metrics.ink.width)
+            f32(metrics.ink.height)
+            bool(metrics.mirror)
+        }
     }
 
     mutating func font(_ font: Font.Resolved) {
@@ -236,10 +252,29 @@ struct ByteWriter {
         font(text.font)
         color(text.color)
         i32(text.lineLimit ?? 0)
-        u8(text.alignment == .leading ? 0 : text.alignment == .center ? 1 : 2)
+        let firstImage = text.runs.first { $0.image != nil }?.image
+        var flags: UInt8 = text.alignment == .leading ? 0 : text.alignment == .center ? 1 : 2
+        if firstImage != nil { flags |= 0x80 }
+        if firstImage?.layoutDirection == .rightToLeft { flags |= 0x40 }
+        u8(flags)
         f32(text.tracking)
         f32(text.lineSpacing)
         string(text.string)
+        guard firstImage != nil else { return }
+
+        // Flutter indexes the paragraph in UTF-16, including literal U+FFFC.
+        let countOffset = count
+        i32(0)
+        var offset = 0, written: UInt32 = 0
+        for run in text.runs {
+            defer { offset += run.string.utf16.count }
+            guard let image = run.image, image.redactedColor == nil,
+                  case .system(let name) = image.source, let match = SymbolGlyph.find(name) else { continue }
+            i32(offset)
+            symbol(match.glyph, of: image)
+            written += 1
+        }
+        overwrite(written, at: countOffset)
     }
 }
 
@@ -303,7 +338,34 @@ extension ResolvedText {
     /// What this version of the wire format cannot say. Reported, never dropped in silence.
     var unsupportedParts: [String] {
         var parts: [String] = []
-        if !runs.isEmpty { parts.append("styled runs") }
+        if !runs.isEmpty {
+            // A symbol carries its own size, weight and colour. Other run-level
+            // styles still fall back to the paragraph's style.
+            var uniform = self
+            uniform.runs = []
+            let base = uniform.effectiveRuns[0]
+            var styled = !runs.contains { $0.image != nil }
+            for run in runs {
+                var expected = base
+                expected.string = run.string
+                if let image = run.image {
+                    expected.image = image
+                    expected.font = run.font
+                    expected.color = run.color
+                    parts += run.font.unsupportedParts + image.unsupportedParts
+                    switch image.source {
+                    case .system(let name):
+                        if let match = SymbolGlyph.find(name) {
+                            if !match.isExact { parts.append("image \(name), a simpler one is shown") }
+                        } else { parts.append("image \(name)") }
+                    case .named(let name): parts.append("image \(name)")
+                    case .platform: parts.append("image data")
+                    }
+                }
+                if run != expected { styled = true }
+            }
+            if styled { parts.append("styled runs") }
+        }
         if strikethrough || underline { parts.append("strikethrough, underline") }
         if baselineOffset != 0 { parts.append("baselineOffset") }
         if lineSpacing != 0 { parts.append("lineSpacing") }
@@ -346,6 +408,9 @@ extension ResolvedTextField {
 extension ResolvedImage {
     var unsupportedParts: [String] {
         var parts: [String] = []
+        if case .system(let name) = source, !SymbolMetrics.contains(name), SymbolGlyph.find(name)?.isExact == true {
+            parts.append("image \(name), using a square because it has no measured bounds")
+        }
         // One glyph has one colour.
         if let renderingMode, renderingMode != .monochrome { parts.append("symbolRenderingMode \(renderingMode)") }
         if variableValue != nil { parts.append("variableValue") }

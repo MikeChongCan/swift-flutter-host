@@ -6,9 +6,9 @@ import 'dart:ui' show PlatformDispatcher;
 
 import 'package:flutter/foundation.dart' show visibleForTesting;
 
-// The C interface of the Swift library: Sources/CHost/include/host.h, version 3.
+// The C interface of the Swift library: Sources/CHost/include/host.h, version 4.
 
-const abiVersion = 3;
+const abiVersion = 4;
 
 typedef MeasureNative = Int32 Function(Pointer<Uint8>, Int32, Float, Pointer<Float>);
 /// A call that has only the number of the session, also those that an app exports itself (`callFromDart` in Swift).

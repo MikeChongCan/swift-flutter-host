@@ -41,18 +41,29 @@ void main() {
       await (FontLoader(WireSymbol.fontFamily)..addFont(Future.value(ByteData.sublistView(font)))).load();
     });
 
-    Scene symbol(String glyph, {bool isFilled = false, bool isResizable = false, double size = 80, List<double> frame = const [10, 10, 80, 80]}) {
+    Scene symbol(String glyph, {
+      bool isFilled = false, bool isResizable = false, bool mirror = false,
+      double size = 80, List<double> frame = const [10, 10, 80, 80], List<double>? metrics,
+    }) {
       final writer = Writer();
-      writer
-        ..node(1, 9, frame, () => writer
+      writer.node(1, 9, frame, () {
+        writer
           ..string(glyph)
           ..u8(isFilled ? 1 : 0)
-          ..u16(400)
+          ..u16(metrics == null ? 400 : 0x8000 | 400)
           ..f32(size)
           ..u8(isResizable ? 1 : 0)
-          ..u32(red))
-        ..children(0, [1]);
-      return Scene()..apply(writer.batch());
+          ..u32(red);
+        if (metrics != null) {
+          writer
+            ..f32s(metrics)
+            ..u8(mirror ? 1 : 0);
+        }
+      });
+      writer.children(0, [1]);
+      final scene = Scene()..apply(writer.batch());
+      addTearDown(scene.dispose);
+      return scene;
     }
 
     /// What is painted of the scene of 100 x 100.
@@ -79,6 +90,51 @@ void main() {
     test('is filled only if Swift says so', () async {
       expect((await pixels(symbol('star')))(50, 52), clear);
       expect((await pixels(symbol('star', isFilled: true)))(50, 52), red);
+    });
+
+    // UIImage, iOS 27.3 at 3x, 17 pt regular. Target the ink, including its asymmetric insets.
+    test('a measured chevron follows the ink centre and mirrors about its box', () async {
+      Future<ui.Rect> area(bool mirror) async {
+        final scene = symbol('chevron_right', size: 20.4, mirror: mirror,
+          frame: [10, 5, 38 / 3, 52 / 3], metrics: [38 / 3, 52 / 3, 44 / 3, mirror ? 1.0 : 10 / 3, 4 / 3, 25 / 3, 44 / 3])
+          ..pixelRatio = 3;
+        final glyph = scene.nodes[1]!.symbol!;
+        expect(glyph.box.width, closeTo(38 / 3, 0.001));
+        expect(glyph.baseline, closeTo(44 / 3, 0.001));
+        final at = await pixels(scene, scale: 3), result = painted(at);
+        final tip = [for (var x = 0; x < 100; x++) if (at(x, 41) >>> 24 >= 128) x];
+        expect(tip, isNotEmpty);
+        expect(mirror ? tip.last : tip.first, mirror ? lessThan(result.center.dx) : greaterThan(result.center.dx));
+        return result;
+      }
+
+      final right = await area(false), left = await area(true);
+      expect(right.center.dx, closeTo(52.5, 1));
+      expect(left.center.dx, closeTo(45.5, 1));
+      expect(right.center.dy, closeTo(41, 2));
+      expect(right.width, closeTo(25, 2));
+      expect(right.height, inInclusiveRange(37, 45));
+    });
+
+    test('fitting a plus keeps its stroke, and a resizable one takes the shape of its node', () async {
+      const metrics = [18.0, 50 / 3, 43 / 3, 2.0, 4 / 3, 41 / 3, 14.0];
+      Future<double> stroke(List<double>? data) async {
+        final scene = symbol('add', size: 20.4, frame: [6, 6, 18, 50 / 3], metrics: data)..pixelRatio = 3;
+        final at = await pixels(scene, scale: 3);
+        return [for (var y = 0; y < 100; y++) at(35, y) >>> 24].reduce((a, b) => a + b) / 255;
+      }
+
+      final original = await stroke(null);
+      expect(original, closeTo(5.1, 1));
+      expect(await stroke(metrics), closeTo(original, 0.7));
+      final resized = symbol('add', size: 20.4, isResizable: true, frame: [0, 30, 100, 40], metrics: metrics);
+      final area = painted(await pixels(resized));
+      final paragraph = resized.nodes[1]!.symbol!.paragraph;
+      await pixels(resized);
+      expect(resized.nodes[1]!.symbol!.paragraph, same(paragraph));
+      expect(area.height, closeTo(33, 2));
+      expect(area.width, closeTo(76, 2));
+      expect(area.center.dx, closeTo(50, 1));
     });
 
     test('that is resizable takes the shape of its node', () async {

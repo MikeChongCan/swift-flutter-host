@@ -152,13 +152,15 @@ final class DartTextMeasurer: TextMeasuring {
             HostLog.write("error: a text was measured outside of a call from Dart")
             return nil
         }
-        return withUnsafeTemporaryAllocation(of: Float.self, capacity: 4) { result in
+        return withUnsafeTemporaryAllocation(of: Float.self, capacity: 5) { result in
+            result[4] = .nan
             guard function(text, Int32(text.count), Float(width), result.baseAddress) == 0 else {
                 session?.stats.failed_measures += 1
                 HostLog.write("error: Dart failed to measure a text")
                 return nil
             }
-            return TextSize(width: CGFloat(result[0]), height: CGFloat(result[1]), firstBaseline: CGFloat(result[2]), lineHeight: CGFloat(result[3]))
+            return TextSize(width: CGFloat(result[0]), height: CGFloat(result[1]), firstBaseline: CGFloat(result[2]), lineHeight: CGFloat(result[3]),
+                            lastBaseline: result[4].isFinite ? CGFloat(result[4]) : nil)
         }
     }
 }

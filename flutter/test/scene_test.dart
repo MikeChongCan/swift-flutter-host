@@ -90,7 +90,7 @@ void main() {
   });
 
   test('another major version, a wrong length and an unknown node are errors', () {
-    expect(() => Scene().apply(twoButtons(Writer())..[4] = 2), throwsFormatException);
+    expect(() => Scene().apply(twoButtons(Writer())..[4] = 1), throwsFormatException);
     expect(() => Scene().apply(twoButtons(Writer())..[16] += 1), throwsFormatException);
     final writer = Writer()..op(3, 9);
     for (var i = 0; i < 4; i++) {

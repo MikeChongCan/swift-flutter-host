@@ -328,7 +328,7 @@ class SceneNode {
 class Scene {
   Scene({this.images = ImageCatalog.empty});
 
-  static const magic = 0x31424653, major = 1;
+  static const magic = 0x31424653, major = 2;
 
   final ImageCatalog images;
 

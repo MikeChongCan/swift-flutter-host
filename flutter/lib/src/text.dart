@@ -6,6 +6,8 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart' show listEquals;
 
+import 'image.dart' show WireSymbol;
+
 /// Text from Swift. Dart's decoder takes a U+FEFF at the start for a mark and drops it; then every selection behind it would be wrong.
 String decodeText(Uint8List bytes) {
   var start = 0;
@@ -145,15 +147,23 @@ class WireText {
     : font = WireFont.read(reader),
       color = ui.Color(reader.u32()),
       lineLimit = reader.i32(),
-      align = const [ui.TextAlign.left, ui.TextAlign.center, ui.TextAlign.right][reader.u8()],
+      _flags = reader.u8(),
       tracking = reader.f32(),
       lineSpacing = reader.f32(),
-      string = reader.string();
+      string = reader.string() {
+    symbols = _flags & 0x80 == 0 ? const [] : List.generate(reader.i32(), (_) => (reader.i32(), WireSymbol.read(reader)));
+  }
 
   final WireFont font;
   final ui.Color color;
   final int lineLimit;
-  final ui.TextAlign align;
+  final int _flags;
+  bool get _rtl => _flags & 0x40 != 0;
+  ui.TextAlign get align {
+    final value = _flags & 3;
+    return const [ui.TextAlign.left, ui.TextAlign.center, ui.TextAlign.right][_rtl ? 2 - value : value];
+  }
+  late final List<(int, WireSymbol)> symbols;
   final double tracking, lineSpacing;
   final String string;
 
@@ -165,8 +175,9 @@ class WireText {
     final paragraph = _layoutWithLimit(width, lineLimit, alignment: alignment);
     // Flutter rounds advances to whole points. A frame that holds the native
     // paragraph already needs no truncation, even if the logical pitch is taller.
-    if (height == null || height >= paragraph.height) return paragraph;
-    final budget = lines?.linesFitting(height);
+    if (height == null) return paragraph;
+    if (symbols.isEmpty && height >= paragraph.height) return paragraph;
+    final budget = _inline(paragraph)?.linesFitting(height) ?? lines?.linesFitting(height);
     if (budget == null || paragraph.numberOfLines <= budget) return paragraph;
     paragraph.dispose();
     return _layoutWithLimit(width, budget, alignment: alignment);
@@ -174,10 +185,10 @@ class WireText {
 
   /// Lays out [fragment] (or [string]) with [limit] lines and removes any trailing
   /// whitespace before "…" when the last visible line overflows [width], as on iOS.
-  ui.Paragraph _layoutWithLimit(double width, int limit, {required ui.TextAlign alignment, String? fragment}) {
+  ui.Paragraph _layoutWithLimit(double width, int limit, {required ui.TextAlign alignment, String? fragment, int offset = 0}) {
     final source = fragment ?? string;
-    final paragraph = _build(limit, fragment: fragment, alignment: alignment)..layout(ui.ParagraphConstraints(width: width));
-    return _trimEllipsis(paragraph, width, limit, alignment: alignment, source: source);
+    final paragraph = _build(limit, fragment: fragment, alignment: alignment, offset: offset)..layout(ui.ParagraphConstraints(width: width));
+    return _trimEllipsis(paragraph, width, limit, alignment: alignment, source: source, offset: offset);
   }
 
   ui.Paragraph _trimEllipsis(
@@ -186,6 +197,7 @@ class WireText {
     int limit, {
     required ui.TextAlign alignment,
     required String source,
+    int offset = 0,
     bool disposeOriginal = true,
   }) {
     // Fast path: uncut text stays untouched at zero extra cost.
@@ -254,7 +266,7 @@ class WireText {
     } else {
       prefix = '${source.substring(0, start)}\u200B';
     }
-    final rebuilt = _build(limit, fragment: prefix, alignment: alignment, overflowWidth: width + 1)
+    final rebuilt = _build(limit, fragment: prefix, alignment: alignment, overflowWidth: width + 1, offset: offset)
       ..layout(ui.ParagraphConstraints(width: width));
     if (!rebuilt.didExceedMaxLines) {
       rebuilt.dispose();
@@ -284,9 +296,17 @@ class WireText {
     return target == null ? 0 : target - paintedBaseline(paragraph.alphabeticBaseline);
   }
 
-  ui.Paragraph _build(int limit, {String? fragment, ui.TextAlign? alignment, double? overflowWidth}) {
+  _InlineLayout? _inline(ui.Paragraph paragraph) =>
+      symbols.isEmpty || lines == null ? null : _InlineLayout(paragraph, lines!, symbols);
+
+  ui.Paragraph _build(int limit, {String? fragment, ui.TextAlign? alignment, double? overflowWidth, int offset = 0}) {
     final builder =
-        ui.ParagraphBuilder(ui.ParagraphStyle(textAlign: alignment ?? align, maxLines: limit > 0 ? limit : null, ellipsis: limit > 0 ? '…' : null))
+        ui.ParagraphBuilder(ui.ParagraphStyle(
+          textAlign: alignment ?? align,
+          textDirection: _rtl ? ui.TextDirection.rtl : ui.TextDirection.ltr,
+          maxLines: limit > 0 ? limit : null,
+          ellipsis: limit > 0 ? '…' : null,
+        ))
           ..pushStyle(
             ui.TextStyle(
               color: color,
@@ -299,13 +319,63 @@ class WireText {
               fontFeatures: font.features,
               fontVariations: font.variations(),
             ),
-          )
-          ..addText(fragment ?? string);
+          );
+    final source = fragment ?? string;
+    var start = 0;
+    for (final (position, symbol) in symbols) {
+      final at = position - offset;
+      if (at < 0) continue;
+      if (at >= source.length) break;
+      if (source.codeUnitAt(at) != 0xFFFC) continue;
+      if (at > start) builder.addText(source.substring(start, at));
+      builder.addPlaceholder(
+        symbol.box.width, symbol.box.height, ui.PlaceholderAlignment.baseline,
+        baseline: ui.TextBaseline.alphabetic, baselineOffset: symbol.baseline,
+      );
+      start = at + 1;
+    }
+    if (start == 0 || start < source.length) builder.addText(start == 0 ? source : source.substring(start));
     if (overflowWidth != null) {
       builder.addPlaceholder(overflowWidth, 0, ui.PlaceholderAlignment.baseline, baseline: ui.TextBaseline.alphabetic);
     }
     return builder.build();
   }
+}
+
+// Keep the system font's line metrics, growing each line above and below
+// its baseline just enough to include the symbols on that line.
+class _InlineLayout {
+  _InlineLayout(ui.Paragraph paragraph, SystemLines lines, List<(int, WireSymbol)> symbols) {
+    final count = paragraph.numberOfLines;
+    final above = List.filled(count, lines.ascent), below = List.filled(count, lines.height - lines.ascent);
+    final boxes = paragraph.getBoxesForPlaceholders();
+    for (var i = 0; i < math.min(boxes.length, symbols.length); i++) {
+      final (offset, symbol) = symbols[i];
+      final line = paragraph.getLineNumberAt(offset);
+      if (line == null || line >= count || boxes[i].toRect().isEmpty) continue;
+      above[line] = math.max(above[line], symbol.baseline);
+      below[line] = math.max(below[line], symbol.box.height - symbol.baseline);
+      placements.add((line, boxes[i].left, symbol));
+    }
+    for (var i = 0; i < count; i++) {
+      if (i > 0) height += lines.pitch - lines.height;
+      baselines.add(height + above[i]);
+      height += above[i] + below[i];
+      bottoms.add(height);
+    }
+  }
+
+  final placements = <(int, double, WireSymbol)>[];
+  final baselines = <double>[], bottoms = <double>[];
+  double height = 0;
+
+  int linesFitting(double available) {
+    final overflow = bottoms.indexWhere((bottom) => bottom > available + 0.01);
+    return overflow < 0 ? bottoms.length : math.max(1, overflow);
+  }
+
+  double baseline(double scale, int line) =>
+      ((baselines.first * scale).round() + ((baselines[line] - baselines.first) * scale - 0.001).ceil()) / scale;
 }
 
 // SkParagraph TextLine::buildTextBlob rounds the local baseline before the
@@ -321,11 +391,29 @@ class TextPainting {
   final WireText text;
   final ui.Paragraph paragraph;
   List<ui.Paragraph>? _rows;
+  late final _InlineLayout? _inline = text._inline(paragraph);
 
   void paint(ui.Canvas canvas, double scale) {
     final metrics = text.lines;
     final count = paragraph.numberOfLines;
-    if (metrics != null && count > 1) {
+    final inline = _inline;
+    if (inline != null && count > 0) {
+      final rows = count == 1 ? [paragraph] : (_rows ??= _split(count));
+      if (rows.isNotEmpty) {
+        for (var i = 0; i < count; i++) {
+          final x = count == 1 || (i == count - 1 && paragraph.didExceedMaxLines) ? 0.0 : paragraph.getLineMetricsAt(i)!.left;
+          canvas.drawParagraph(rows[i], ui.Offset(x, inline.baseline(scale, i) - paintedBaseline(rows[i].alphabeticBaseline)));
+        }
+        for (final (line, left, symbol) in inline.placements) {
+          canvas.save();
+          canvas.translate(left, inline.baseline(scale, line) - symbol.baseline);
+          symbol.paint(canvas, symbol.box);
+          canvas.restore();
+        }
+        return;
+      }
+    }
+    if (metrics != null && count > 1 && text.symbols.isEmpty) {
       final first = paragraph.getLineMetricsAt(0)!;
       final last = paragraph.getLineMetricsAt(count - 1)!;
       final advance = metrics.baseline(scale, count - 1) - metrics.baseline(scale);
@@ -341,7 +429,19 @@ class TextPainting {
         }
       }
     }
-    canvas.drawParagraph(paragraph, ui.Offset(0, text.paintOffset(paragraph, scale)));
+    final dy = text.paintOffset(paragraph, scale);
+    canvas.drawParagraph(paragraph, ui.Offset(0, dy));
+    if (text.symbols.isNotEmpty) {
+      final boxes = paragraph.getBoxesForPlaceholders();
+      for (var i = 0; i < math.min(boxes.length, text.symbols.length); i++) {
+        if (boxes[i].toRect().isEmpty) continue;
+        final symbol = text.symbols[i].$2;
+        canvas.save();
+        canvas.translate(boxes[i].left, boxes[i].top + dy);
+        symbol.paint(canvas, symbol.box);
+        canvas.restore();
+      }
+    }
   }
 
   List<ui.Paragraph> _split(int count) {
@@ -354,7 +454,7 @@ class TextPainting {
       }
       if (i == count - 1 && paragraph.didExceedMaxLines) {
         // Use the same truncation rule as measurement and single-call painting.
-        rows.add(text._layoutWithLimit(paragraph.width, 1, alignment: text.align, fragment: text.string.substring(start)));
+        rows.add(text._layoutWithLimit(paragraph.width, 1, alignment: text.align, fragment: text.string.substring(start), offset: start));
         break;
       }
       final range = paragraph.getLineBoundary(ui.TextPosition(offset: start));
@@ -365,7 +465,7 @@ class TextPainting {
         return [];
       }
       final fragment = text.string.substring(start, range.end).replaceFirst(_endOfLine, '');
-      rows.add(text._build(0, fragment: fragment, alignment: ui.TextAlign.left)..layout(const ui.ParagraphConstraints(width: double.infinity)));
+      rows.add(text._build(0, fragment: fragment, alignment: ui.TextAlign.left, offset: start)..layout(const ui.ParagraphConstraints(width: double.infinity)));
       start = range.end;
     }
     return rows;
@@ -375,6 +475,9 @@ class TextPainting {
 
   void dispose() {
     paragraph.dispose();
+    for (final (_, symbol) in text.symbols) {
+      symbol.dispose();
+    }
     for (final row in _rows ?? const <ui.Paragraph>[]) {
       row.dispose();
     }
@@ -422,10 +525,12 @@ int measureText(Pointer<Uint8> bytes, int length, double width, Pointer<Float> r
     );
     try {
       final lines = text.lines;
+      final inline = text._inline(effective);
       result[0] = effective.longestLine;
-      result[1] = lines?.paragraphHeight(effective) ?? effective.height;
-      result[2] = lines?.ascent ?? effective.alphabeticBaseline;
+      result[1] = inline?.height ?? lines?.paragraphHeight(effective) ?? effective.height;
+      result[2] = inline?.baselines.firstOrNull ?? lines?.ascent ?? effective.alphabeticBaseline;
       result[3] = lines?.pitch ?? effective.getLineMetricsAt(0)?.height ?? effective.height;
+      if (inline != null && inline.baselines.isNotEmpty) result[4] = inline.baselines.last;
     } finally {
       if (!identical(effective, paragraph)) effective.dispose();
     }

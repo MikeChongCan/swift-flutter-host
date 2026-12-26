@@ -1,11 +1,11 @@
-// The C interface between Dart and Swift, version 3. Dart calls the sf_ functions that Swift exports (listed at the end);
+// The C interface between Dart and Swift, version 4. Dart calls the sf_ functions that Swift exports (listed at the end);
 // the rest is the native part that Swift itself uses.
 #ifndef SF_HOST_H
 #define SF_HOST_H
 #include <stdbool.h>
 #include <stdint.h>
 
-#define SF_ABI_VERSION 3
+#define SF_ABI_VERSION 4
 
 /// A C function that Dart looks up by name. A Windows DLL shows only what is marked.
 #ifdef _WIN32
@@ -17,6 +17,10 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+/// Width, height, baseline and four ink edges in points. Pass NULL to check the name.
+/// Returns -1 if unmeasured, 1 for a mirrored glyph, otherwise 0.
+int32_t sf_symbol_metrics(const char *name, int32_t variant, bool rtl, double size, double *result);
 
 // MARK: Threads and time
 
@@ -79,7 +83,8 @@ void sf_native_timer_cancel(void);
 // MARK: Callbacks into Dart
 
 /// Text layout for Swift, called only inside a call from Dart. `text` is one text in the wire format; `width` < 0: unbounded.
-/// Fills width, height, first baseline and line height. Returns 0, or another number if Dart failed.
+/// Fills width, height, first baseline and line height. For text with inline symbols (wire v2)
+/// the fifth float is the last baseline. Returns 0, or another number if Dart failed.
 typedef int32_t (*sf_measure_fn)(const uint8_t *text, int32_t length, float width, float *result);
 
 typedef struct {

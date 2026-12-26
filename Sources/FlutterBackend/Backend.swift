@@ -546,6 +546,14 @@ public final class FlutterBackend: RenderBackend {
         return (baseline * scale).rounded() / scale
     }
 
+    public func textBaselines(_ text: ResolvedText, width: CGFloat) -> (first: CGFloat, last: CGFloat)? {
+        let measured = size(text, width: width)
+        guard let last = measured.lastBaseline else { return nil }
+        let scale = textEnvironment.pixelRatio
+        let first = (measured.firstBaseline * scale).rounded() / scale
+        return (first, first + toPixel(last - measured.firstBaseline))
+    }
+
     public func textLineMetrics(_ text: ResolvedText) -> (height: CGFloat, pitch: CGFloat)? {
         guard text.font.name == nil else { return nil }
         var line = text
@@ -556,9 +564,14 @@ public final class FlutterBackend: RenderBackend {
         return (measured.height, measured.lineHeight)
     }
 
+    public func imageBaseline(_ image: ResolvedImage) -> CGFloat? {
+        image.symbolMetrics?.baseline
+    }
+
     public func imageSize(_ image: ResolvedImage) -> CGSize {
         switch image.source {
         case .system:
+            if let metrics = image.symbolMetrics { return metrics.box }
             let side = image.symbolSize.rounded()
             return CGSize(width: side, height: side)
         case .named(let name): return images[name]?.size ?? CGSize(width: image.pointSize, height: image.pointSize)
@@ -595,6 +608,7 @@ public final class FlutterBackend: RenderBackend {
 /// baselines, which can be greater than the height of a single line.
 struct TextSize {
     var width: CGFloat = 0, height: CGFloat = 0, firstBaseline: CGFloat = 0, lineHeight: CGFloat = 0
+    var lastBaseline: CGFloat?
 }
 
 struct TextEnvironment: Hashable {
