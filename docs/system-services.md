@@ -1,0 +1,83 @@
+# System services
+
+These system services work through Flutter and the native host code in `Sources/CHost/` and `flutter/android/`. Each service has clear limits; anything not supported is reported (see [How unsupported API shows itself](unsupported-api.md)).
+
+## Summary
+
+| Service | Swift API | Android | Windows |
+|---|---|---|---|
+| Clipboard | `UIPasteboard.general.string` | Plain text only; only while focused | Plain text only |
+| Open links | `openURL`, `Link`, `UIApplication.shared.open` | Yes, including `openSettingsURLString` | Registered URL schemes; no `openSettingsURLString` |
+| Haptics | `sensoryFeedback`, `UIFeedbackGenerator` | Yes (notification haptics on Android 11+) | Not supported (reported) |
+| Photo picker | `PhotosPicker`, `.photosPicker(...)` | System photo picker (document picker fallback) | Native file open dialog |
+| File preview | `.quickLookPreview(_:)` | External app via read-only `ContentProvider` | External app via ShellExecute (programs blocked) |
+| Screen reader announcements | `AccessibilityNotification.Announcement`, `UIAccessibility.post` | Via Flutter `SemanticsService` | Via Flutter `SemanticsService` |
+
+## Clipboard
+
+- **API:** `UIPasteboard.general.string` (get and set).
+- **Android:** uses `ClipboardManager`. Reads plain text (or a non-`content:` URI as text). Setting `nil` calls `clearPrimaryClip()`. Android returns no clipboard text while the app does not have focus.
+- **Windows:** uses Win32 `CF_UNICODETEXT` through a hidden message-only window, retrying up to 5 times if another program holds the clipboard. Setting `nil` empties the clipboard.
+- **Limits:** only text (`String`, `URL`, `AttributedString`, `NSAttributedString`) goes to other apps. Writing any other type reports `pasteboard, write anything but text`.
+
+## Opening links
+
+- **API:** SwiftUI `openURL` environment action, `Link`, `UIApplication.shared.open(_:options:completionHandler:)`, and `UIApplication.openSettingsURLString`.
+- **Android:** launches `Intent.ACTION_VIEW` with a normalized scheme. `UIApplication.openSettingsURLString` (`app-settings:`) opens the app's settings screen (`ACTION_APPLICATION_DETAILS_SETTINGS`).
+- **Windows:** checks `HKEY_CLASSES_ROOT\<scheme>\URL Protocol` first, then calls `ShellExecuteExW` (`open`) on a background thread and invokes the completion handler on the main queue. `app-settings:` is **not** supported on Windows and reports `UIApplication.openSettingsURLString`.
+- **Limits:**
+  - The URL must have a scheme longer than one character (single-letter schemes are rejected so Windows drive paths cannot be run).
+  - `file:` URLs are refused and reported (`openURL of a file`); use `.quickLookPreview(_:)` for local files.
+  - If no app handles the scheme, the completion handler receives `false` and an error is logged (without printing the URL).
+
+## Haptics
+
+- **API:** SwiftUI `.sensoryFeedback(...)`, `UIImpactFeedbackGenerator`, `UINotificationFeedbackGenerator`, `UISelectionFeedbackGenerator`.
+- **Android:** sent to Dart and played with Flutter's `HapticFeedback`. Notification haptics (`success`, `warning`, `error`) require Android 11 (API 30) or newer; on Android 9 and 10 they fall back to impact haptics (`medium` for success/warning, `heavy` for error).
+- **Windows:** Flutter provides no haptics on Windows. Calling haptics reports `sensoryFeedback`.
+- **Limits:**
+  - `soft` maps to `light`; `rigid` maps to `heavy`.
+  - `intensity` other than `1` is reported (`sensoryFeedback: intensity`).
+  - `increase`, `decrease`, `start`, `stop`, and `levelChange` play nothing (as on iOS).
+
+## Photo picker
+
+- **API:** `PhotosPicker` and `.photosPicker(isPresented:selection:matching:preferredItemEncoding:)`, plus `PhotosPickerItem.loadTransferable(type:)`.
+- **Android:** opens Android's system photo picker (`ACTION_PICK_IMAGES`, which needs no permission) on Android 13+ and on Android 11–12 with SDK extension R >= 2. On older devices (Android 9–10), it falls back to `ACTION_OPEN_DOCUMENT`. When `loadTransferable` runs, a picked `content:` URI is copied to a temporary file on a background queue and deleted after the closure returns.
+- **Windows:** opens a native `IFileOpenDialog` on its own thread filtered to common image and/or video file extensions. The app window does not accept input while the dialog is open.
+- **Limits:**
+  - Single selection only (`PhotosPickerItem?`).
+  - `PHPickerFilter` supports `.images`, `.videos`, and `.any(of:)`.
+  - `preferredItemEncoding` does not convert files; you always receive the original file as-is.
+  - `PHPhotoLibrary.authorizationStatus(for:)` always returns `.notDetermined` (the photo library itself cannot be read directly).
+  - `UIImagePickerController` is not implemented: `isSourceTypeAvailable` returns `false`, and presenting it reports `UIImagePickerController` and cancels.
+
+## File preview
+
+- **API:** `.quickLookPreview(_:)`.
+- **Android:** registers the file in `dev.swift_host.OpenedFiles`, a non-exported `ContentProvider` (`${applicationId}.swift_host.files`), under a random UUID valid for the current process, and launches `Intent.ACTION_VIEW` with `FLAG_GRANT_READ_URI_PERMISSION`.
+- **Windows:** opens the file with `ShellExecuteExW` (default verb) on a background thread. Directories, NTFS alternate data streams, executables, dangerous extensions (`AssocIsDangerous`), Python scripts (`.py`, `.pyw`, `.pyc`, `.pyz`, `.pyzw`), and associations whose command passes `%*` are blocked.
+- **Limits:**
+  - There is no in-app preview sheet; the file opens in the user's external app.
+  - The binding resets to `nil` when the user returns to the app (`scenePhase` becomes `.active`), or immediately if opening fails.
+  - Only `file:` URLs are accepted. If `item` is set while the app is not `.active`, opening waits until the app becomes `.active`.
+
+## Screen reader announcements
+
+- **API:** `AccessibilityNotification.Announcement`, `AccessibilityNotification.PageScrolled`, and `UIAccessibility.post(notification: .announcement, argument:)`.
+- **Android and Windows:** sent to Dart and spoken through Flutter's `SemanticsService.sendAnnouncement` (`TextDirection.ltr`). If no screen reader is active, nothing happens.
+- **Limits:**
+  - `AccessibilityNotification.LayoutChanged` and `ScreenChanged` are not supported and report themselves.
+  - `UIAccessibility.isVoiceOverRunning` always returns `false` and reports `UIAccessibility.isVoiceOverRunning`.
+
+## Services not implemented yet
+
+These compile and report themselves when used:
+
+- `fileImporter` and `UIDocumentPickerViewController` (`file dialog`; on `UIDocumentPickerViewController`, `asCopy: true` also reports)
+- `ShareLink` / share (`share`)
+- `revealFile`
+- `UIApplication.beginBackgroundTask` (returns an identifier, grants no background time, never calls the expiration handler)
+- `UIApplication.registerForRemoteNotifications` (reports and calls `didFailToRegisterForRemoteNotificationsWithError`)
+- `UIApplication.shortcutItems` (reported when non-empty)
+- Calling a `UIKit` service before the first window is attached reports `<API> before the first window`.

@@ -1,0 +1,110 @@
+# Get started on Android
+
+Build an Android arm64 APK (Android 9 / API 28 and up) from SwiftUI code, on **Linux x64** or a **Mac with an Apple chip**.
+
+## Exact versions required
+
+Prebuilt Swift modules work only with the exact Swift compiler that made them.
+
+| Tool | Exact version |
+|---|---|
+| Swift | `6.4.4` from [swift.org](https://www.swift.org/install) (on a Mac, Xcode's Swift does not work) |
+| Swift Android SDK | `6.4.4` (`swift-6.4.4-RELEASE_android.artifactbundle.tar.gz`) |
+| Android NDK | `30.0.16248370` (the version in `tools/android-ndk-version`) |
+| Flutter | `3.50.1` (with merged threads enabled) |
+| Java | `17` (for Gradle) |
+
+## 1. Set up Swift, Android SDK, and NDK
+
+{% tabs %}
+{% tabitem label="Linux x64" %}
+Install Swift 6.4.4 for Ubuntu 24.04 x64 and put its `usr/bin` directory in `PATH`:
+
+```sh
+curl -fsSL -o swift.tar.gz \
+  https://download.swift.org/swift-6.4.4-release/ubuntu2404/swift-6.4.4-RELEASE/swift-6.4.4-RELEASE-ubuntu24.04.tar.gz
+echo "d43c5cd756284117b617ffc7a2bfa262073c2777eb13c26ef5f2fc68b6e28ef6  swift.tar.gz" | sha256sum -c
+mkdir -p "$HOME/swift-6.4.4"
+tar xzf swift.tar.gz --strip-components 1 -C "$HOME/swift-6.4.4"
+export PATH="$HOME/swift-6.4.4/usr/bin:$PATH"
+```
+{% /tabitem %}
+{% tabitem label="Mac (Apple chip)" %}
+Install the Swift 6.4.4 toolchain from swift.org (Xcode's Swift does not work) and select it in your shell:
+
+```sh
+curl -fsSL -o swift.pkg \
+  https://download.swift.org/swift-6.4.4-release/xcode/swift-6.4.4-RELEASE/swift-6.4.4-RELEASE-osx.pkg
+echo "8ecb914aee986ea04776d845a1c9409293ff125e212945763bb6890756c005e1  swift.pkg" | shasum -a 256 -c
+installer -pkg swift.pkg -target CurrentUserHomeDirectory
+toolchain=$HOME/Library/Developer/Toolchains/swift-6.4.4-RELEASE.xctoolchain
+export TOOLCHAINS=$(plutil -extract CFBundleIdentifier raw "$toolchain/Info.plist")
+export PATH="$toolchain/usr/bin:$PATH"
+```
+{% /tabitem %}
+{% /tabs %}
+
+Then install Swift's Android SDK and Android NDK `30.0.16248370`:
+
+```sh
+mkdir -p "$HOME/swift-sdks"
+curl -fsSL -o sdk.tar.gz \
+  https://download.swift.org/swift-6.4.4-release/android-sdk/swift-6.4.4-RELEASE/swift-6.4.4-RELEASE_android.artifactbundle.tar.gz
+echo "02cbb6152920de71709c135d21e4b6797ee136825f834ed68396246f4a20f770  sdk.tar.gz" | shasum -a 256 -c
+tar xzf sdk.tar.gz -C "$HOME/swift-sdks"
+"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;30.0.16248370"
+export SWIFT_SDKS="$HOME/swift-sdks"
+export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/30.0.16248370"
+```
+
+(On Linux without `shasum`, use `sha256sum -c`.)
+
+Confirm `swift --version` prints `Swift version 6.4.4 (swift-6.4.4-RELEASE)`.
+
+## 2. Build a small app with the prebuilt archive
+
+With a prebuilt archive, Swift compiles only your app's files. See [Prebuilt framework](prebuilt.md) for release details and `manifest.json`.
+
+{% steps %}
+1. **Download and check the archive.** Download `swift-flutter-host-canary-android-arm64-swift6.4.4.tar.gz` (or a tagged version) and `SHA256SUMS` from [GitHub Releases](https://github.com/MikeChongCan/swift-flutter-host/releases), verify the checksum, and unpack it:
+
+   ```sh
+   shasum -a 256 -c SHA256SUMS --ignore-missing
+   mkdir -p framework
+   tar xzf swift-flutter-host-canary-android-arm64-swift6.4.4.tar.gz --strip-components 1 -C framework
+   ```
+
+   (On Linux without `shasum`, use `sha256sum -c --ignore-missing SHA256SUMS`.) If the checksum of `canary` fails, `canary` was replaced during your download; download both files again.
+
+2. **Create your Swift package (`swift/`).** Make a dynamic library target and do **not** add `swift-flutter-host` to `Package.swift`; the archive's tools add it automatically. See `tests/prebuilt/gate0-Package.swift` and [For AI agents](for-ai-agents.md) for a complete minimal example, including the `@_cdecl` setup function that sets `Session.makeScene`.
+
+3. **Configure the Flutter app (`app/`).** Start from `flutter create --platforms=android app` (or use `tests/gate0/app` as a reference):
+   - In `app/pubspec.yaml`, add `swift_host: { path: ../framework/flutter }`.
+   - In `app/android/app/build.gradle.kts`, set `minSdk = 28` and `ndkVersion = "30.0.16248370"`.
+   - In `app/android/app/src/main/AndroidManifest.xml`, add `<meta-data android:name="dev.swift_host.library" android:value="myapp" />` inside `<application>`.
+   - In `app/lib/main.dart`, call `SwiftHostBinding.ensureInitialized()`, open your library with `NativeLibrary.open('myapp')`, call your Swift setup function, attach with `SwiftHost.attach(native)`, and pass `SwiftView(host)` to `runApp`.
+
+4. **Compile Swift and build the APK.**
+
+   ```sh
+   framework/tools/android-swift swift app
+   framework/tools/android-apk app release
+   ```
+
+   `android-swift` builds your `.so` library, copies it and `libc++_shared.so` into `app/android/app/src/main/jniLibs/arm64-v8a/`, strips debug symbols, and runs `android-check`. `android-apk` builds `app/build/app/outputs/flutter-apk/app-release.apk` for `android-arm64` and runs `android-check` on the APK to verify every needed symbol exists in packed libraries or Android 9 system libraries.
+{% /steps %}
+
+## Building from source
+
+To build the gate 0 test app directly from a clone of this repository:
+
+```sh
+tools/android-swift tests/gate0/swift tests/gate0/app
+tools/android-apk tests/gate0/app release
+```
+
+## Testing on a device
+
+`tools/android-apk` and CI verify that the Swift library and APK build cleanly and that every native symbol resolves on Android 9. Running the app and checking behavior requires an Android arm64 device.
+
+For pictures and symbols, see [Pictures and symbols](images-and-symbols.md). For common errors, see [Troubleshooting](troubleshooting.md).
