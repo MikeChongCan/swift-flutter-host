@@ -22,7 +22,7 @@ import _SwiftUICore
 /// Reads the operations of a batch as Dart does.
 struct Batch {
     var operations: [Wire.Op] = [], texts: [Int32: String] = [:], fieldCarriesText: [Int32: Bool] = [:], buttons: [Int32] = [], buttonFlags: [Int32: UInt8] = [:], textColors: [String: UInt32] = [:], fields: [Int32] = [], reports: [String] = []
-    var kinds: [Int32: Wire.NodeKind] = [:], opacities: [Float] = [], shapes: [Shape] = [], images: [Image] = [], symbols: [Symbol] = [], frames: [Int32: CGSize] = [:], scrolls: [Int32: Scroll] = [:], spoken: [Int32: Spoken] = [:], pictureNames: [String] = [], services: [DartService] = [], gradients: [[(location: Float, color: UInt32)]] = [], gradientGeometry: [(kind: UInt8, x: Float, y: Float, a: Float, b: Float)] = [], colorValues: [Int32: UInt32] = [:]
+    var kinds: [Int32: Wire.NodeKind] = [:], opacities: [Float] = [], shapes: [Shape] = [], images: [Image] = [], symbols: [Symbol] = [], frames: [Int32: CGSize] = [:], scrolls: [Int32: Scroll] = [:], spoken: [Int32: Spoken] = [:], pictureNames: [String] = [], services: [DartService] = [], gradients: [[(location: Float, color: UInt32)]] = [], gradientGeometry: [(kind: UInt8, x: Float, y: Float, a: Float, b: Float)] = [], colorValues: [Int32: UInt32] = [:], paths: [[UInt8]] = []
     struct Spoken: Equatable {
         var flags: UInt8 = 0, label: String?, value: String?, hint: String?, identifier: String?, added = 0, removed = 0, level: UInt8 = 0, children: UInt8 = 0, isOn: UInt8 = 0
         var priority: Float = 0, actions: [String] = []
@@ -44,8 +44,10 @@ struct Batch {
         }
         func float() -> Float { Float(bitPattern: integer(UInt32.self)) }
         func path() -> Int {
+            let start = at
             let count = Int(integer(Int32.self))
             for _ in 0..<count { at += [8, 8, 16, 24, 0][Int(integer(UInt8.self))] }
+            paths.append(Array(bytes[start..<at]))
             return count
         }
         /// A colour, or the number of a gradient's stops.
@@ -943,6 +945,20 @@ struct Batch {
         expect(through, [128, 0, 0, 255], at: 0.75, "clear to blue")
         #expect(stops(Gradient(colors: [color(1, 0, 0), color(1, 0, 0)])).count == 2)
         #expect(stops(Gradient(colors: [])).isEmpty)
+    }
+
+    @Test func capsuleUsesOneOutlineForFillStrokeAndClip() throws {
+        for size in [CGSize(width: 64, height: 20), CGSize(width: 17.5, height: 64), CGSize(width: 40, height: 40)] {
+            func outline(_ view: some View) throws -> [UInt8] {
+                let batch = frame(session(view.frame(width: size.width, height: size.height)), 100)
+                return try #require(batch.paths.first)
+            }
+            let fill = try outline(Capsule().fill(red))
+            let line = try outline(Capsule().stroke(red, lineWidth: 1.5))
+            let clip = try outline(Color.red.clipShape(Capsule()))
+            #expect(fill == line)
+            #expect(fill == clip)
+        }
     }
 
     /// Three curves for a corner of Apple's, one for an arc.
