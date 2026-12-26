@@ -46,6 +46,9 @@ let status = git.waitUntilExit()
 #endif
 ```
 
+A file that imports only `Foundation` doesn't see this module. To build such files unchanged, give the target these
+flags off Apple platforms: `-Xfrontend -import-module -Xfrontend SwiftUIPortability`.
+
 ## Main API
 
 **Foundation additions** (off Apple platforms; Apple's own API on Apple platforms)
@@ -68,6 +71,12 @@ let status = git.waitUntilExit()
 - `String(localized:table:bundle:locale:comment:)`, `String(localized:defaultValue:table:bundle:locale:comment:)` and
   `String.LocalizationValue`: keys are Foundation's (an interpolation becomes its format specifier, so `"Open \(name)"`
   is the key `"Open %@"`), looked up in the bundle's strings, or through the lookup SwiftUI installs at launch.
+- `LocalizedStringResource`, `CustomLocalizedStringResourceConvertible` and `String(localized:)` for a resource: it is
+  translated when it is shown, not when it is made. A resource of a bundle that isn't there keeps its default text.
+- `DispatchSerialQueue` and `asUnownedSerialExecutor()`, for an actor that runs on a queue. It is another name for
+  `DispatchQueue`, so `.concurrent` compiles too: never use it for an executor.
+- `FileManager.containerURL(forSecurityApplicationGroupIdentifier:)`: always nil, as on Apple platforms for an app that
+  isn't in the group. No other app shares files with this one.
 - `setenv` and `unsetenv` on Windows, whose C runtime lacks them.
 
 **ChildProcess** (Windows, Linux)
@@ -106,12 +115,14 @@ Watches folder trees with inotify, as FSEvents streams do on macOS.
 ## Testing
 
 `CompatTests` (built on Linux and Windows) cover `ChildProcess` (exit codes, input, children side by side,
-terminating a group on Linux; argument quoting on Windows), `DirectoryWatcher` and `String(localized:)`:
+terminating a group on Linux; argument quoting on Windows), `DirectoryWatcher`, `String(localized:)`, string resources
+and serial queues as executors:
 
 ```bash
 swift test --filter ChildProcessTests
 swift test --filter DirectoryWatcherTests
 swift test --filter LocalizedStringTests
+swift test --filter FoundationTests
 ```
 
 ## Related

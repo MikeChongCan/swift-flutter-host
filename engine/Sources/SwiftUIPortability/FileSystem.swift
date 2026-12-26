@@ -26,6 +26,9 @@ extension NSString {
 }
 
 extension FileManager {
+    /// Nil, as for an app that is not in the group: no other app shares files with this one. Apps then use a folder of their own.
+    public func containerURL(forSecurityApplicationGroupIdentifier groupIdentifier: String) -> URL? { nil }
+
     /// Moves an item to the Trash (the Recycle Bin on Windows; the freedesktop.org trash elsewhere).
     public func trashItem(at url: URL, resultingItemURL outResultingURL: UnsafeMutablePointer<NSURL?>?) throws {
         #if os(Windows)

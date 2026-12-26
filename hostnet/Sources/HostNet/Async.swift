@@ -1,4 +1,5 @@
-#if os(Windows)
+// `async` calls of `URLSession`. On Windows all of them; elsewhere off Apple's systems Foundation has them, only `bytes` is missing.
+#if canImport(FoundationNetworking)
 import FoundationNetworking
 
 /// One value that comes later, before or after somebody waits for it.
@@ -33,6 +34,7 @@ private final class Later<Value: Sendable>: @unchecked Sendable {
     }
 }
 
+#if os(Windows)
 /// A URLProtocol of the app can end well and never say what the answer is. Who waits for an answer gets an error.
 private func whole<Value>(_ value: Value?, _ response: URLResponse?, _ error: Error?, _ url: URL?) -> Result<(Value, URLResponse), Error> {
     if let error { return .failure(error) }
@@ -88,8 +90,62 @@ extension URLSession {
     public func bytes(from url: URL, delegate: URLSessionTaskDelegate? = nil) async throws -> (AsyncBytes, URLResponse) {
         try await bytes(for: URLRequest(url: url), delegate: delegate)
     }
+}
+#else
+/// The delegate of a session for one request: Foundation gives the pieces of an answer only to the delegate of a session.
+/// Questions go on to the delegate that the app has.
+private final class Forwarder: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+    let stream: ByteStream
+    let delegate: URLSessionTaskDelegate?
+    /// Only the queue of the session uses it.
+    private var hasAnswer = false
+    init(stream: ByteStream, delegate: URLSessionTaskDelegate?) { (self.stream, self.delegate) = (stream, delegate) }
 
-    /// The body of an answer, byte by byte, while it comes. Reading slowly slows the server down.
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse, completionHandler: @escaping @Sendable (URLSession.ResponseDisposition) -> Void) {
+        hasAnswer = true
+        stream.begin(response)
+        completionHandler(.allow)
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) { stream.push(data) }
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        stream.end(error ?? (hasAnswer ? nil : URLError(.badServerResponse)))
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
+                    completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+        guard let delegate else { return completionHandler(request) }
+        delegate.urlSession(session, task: task, willPerformHTTPRedirection: response, newRequest: request, completionHandler: completionHandler)
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didReceive challenge: URLAuthenticationChallenge,
+                    completionHandler: @escaping @Sendable (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+        guard let delegate else { return completionHandler(.performDefaultHandling, nil) }
+        delegate.urlSession(session, task: task, didReceive: challenge, completionHandler: completionHandler)
+    }
+}
+
+extension URLSession {
+    /// Uses a connection of its own. What has come and is not read yet waits in memory: Foundation cannot hold the server back here.
+    public func bytes(for request: URLRequest, delegate: URLSessionTaskDelegate? = nil) async throws -> (AsyncBytes, URLResponse) {
+        let answer = Later<URLResponse>()
+        let stream = ByteStream { answer.set($0) }
+        let session = URLSession(configuration: configuration, delegate: Forwarder(stream: stream, delegate: delegate ?? self.delegate as? URLSessionTaskDelegate), delegateQueue: nil)
+        let task = session.dataTask(with: request)
+        // The session goes away with its request.
+        defer { session.finishTasksAndInvalidate() }
+        let response = try await answer.get(from: task)
+        return (AsyncBytes(reader: .init(task: task, stream: stream)), response)
+    }
+
+    public func bytes(from url: URL, delegate: URLSessionTaskDelegate? = nil) async throws -> (AsyncBytes, URLResponse) {
+        try await bytes(for: URLRequest(url: url), delegate: delegate)
+    }
+}
+#endif
+
+extension URLSession {
+    /// The body of an answer, byte by byte, while it comes. On Windows reading slowly slows the server down.
     public struct AsyncBytes: AsyncSequence, Sendable {
         public typealias Element = UInt8
 
@@ -127,11 +183,11 @@ extension URLSession {
     }
 }
 
-/// Holds at most one piece: the next is asked for when somebody takes it.
+/// On Windows it holds at most one piece: the next is asked for when somebody takes it.
 final class ByteStream: @unchecked Sendable {
     private let lock = NSLock()
     private let onResponse: @Sendable (Result<URLResponse, Error>) -> Void
-    private var piece: Data?
+    private var pieces: [Data] = []
     private var ending: Result<Data?, Error>?
     private var waiter: CheckedContinuation<Data?, Error>?
     var askForMore: @Sendable () -> Void = {}
@@ -143,7 +199,7 @@ final class ByteStream: @unchecked Sendable {
     func push(_ data: Data) {
         let waiter = lock.withLock { () -> CheckedContinuation<Data?, Error>? in
             defer { self.waiter = nil }
-            if self.waiter == nil { piece = data }
+            if self.waiter == nil { pieces.append(data) }
             return self.waiter
         }
         guard let waiter else { return }
@@ -166,10 +222,7 @@ final class ByteStream: @unchecked Sendable {
     func next() async throws -> Data? {
         try await withCheckedThrowingContinuation { continuation in
             let result = lock.withLock { () -> Result<Data?, Error>? in
-                if let piece {
-                    self.piece = nil
-                    return .success(piece)
-                }
+                if !pieces.isEmpty { return .success(pieces.removeFirst()) }
                 if ending == nil {
                     precondition(waiter == nil, "two readers of the same bytes")
                     waiter = continuation

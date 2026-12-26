@@ -172,4 +172,70 @@ extension String {
         return String(format: format, locale: locale, arguments: arguments.map(\.cVarArg))
     }
 }
+
+/// A string to translate later: where it is looked up, and in which language, is decided when it is shown (`String(localized:)`).
+public struct LocalizedStringResource: Equatable, Hashable, Sendable, ExpressibleByStringInterpolation, CustomLocalizedStringResourceConvertible {
+    public enum BundleDescription: Equatable, Hashable, Sendable {
+        case main
+        case atURL(URL)
+
+        public static func forClass(_ aClass: AnyClass) -> BundleDescription { .atURL(Bundle(for: aClass).bundleURL) }
+
+        /// Nil: there is no bundle at this place, so nothing is translated.
+        var bundle: Bundle? {
+            switch self {
+            case .main: return .main
+            case .atURL(let url): return Bundle(url: url)
+            }
+        }
+    }
+
+    public let key: String
+    public let defaultValue: String.LocalizationValue
+    public let table: String?
+    public let bundle: BundleDescription
+    /// Nil: the language of the app when the string is shown.
+    private var ownLocale: Locale?
+    /// The key is the text itself, not a name for it.
+    private let isKeyText: Bool
+
+    public var locale: Locale {
+        get { ownLocale ?? _StringLocalization.locale ?? .current }
+        set { ownLocale = newValue }
+    }
+
+    public var localizedStringResource: LocalizedStringResource { self }
+
+    public init(_ keyAndValue: String.LocalizationValue, table: String? = nil, locale: Locale? = nil, bundle: BundleDescription = .main, comment: StaticString? = nil) {
+        (key, defaultValue, self.table, ownLocale, self.bundle, isKeyText) = (keyAndValue.key, keyAndValue, table, locale, bundle, true)
+    }
+
+    public init(_ key: StaticString, defaultValue: String.LocalizationValue, table: String? = nil, locale: Locale? = nil, bundle: BundleDescription = .main,
+                comment: StaticString? = nil) {
+        (self.key, self.defaultValue, self.table, ownLocale, self.bundle, isKeyText) = ("\(key)", defaultValue, table, locale, bundle, false)
+    }
+
+    public init(stringLiteral value: String) { self.init(String.LocalizationValue(value)) }
+    public init(stringInterpolation: String.LocalizationValue.StringInterpolation) { self.init(String.LocalizationValue(stringInterpolation: stringInterpolation)) }
+
+    fileprivate var string: String {
+        let arguments = defaultValue.arguments
+        let translated: String
+        if case .atURL = bundle, bundle.bundle == nil {
+            translated = defaultValue.key
+        } else {
+            let found = _StringLocalization.string(key: key, table: table, bundle: bundle.bundle) { arguments.indices.contains($0) ? arguments[$0].count : nil }
+            translated = found == key && !isKeyText ? defaultValue.key : found
+        }
+        return .format(translated, arguments: arguments, hasFormatting: defaultValue.hasFormatting, locale: ownLocale ?? _StringLocalization.locale)
+    }
+}
+
+public protocol CustomLocalizedStringResourceConvertible {
+    var localizedStringResource: LocalizedStringResource { get }
+}
+
+extension String {
+    public init(localized resource: LocalizedStringResource) { self = resource.string }
+}
 #endif
