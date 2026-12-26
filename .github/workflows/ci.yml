@@ -57,6 +57,8 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
+      - uses: ./.github/actions/dependencies
+        with: { kind: pub, phase: restore }
       - run: flutter pub get
       - run: flutter analyze
       - run: flutter test
@@ -81,8 +83,12 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v7
-      - run: rustup toolchain install $RUST_VERSION --profile minimal && rustup default $RUST_VERSION
+      - run: rustup toolchain install "$RUST_VERSION" --profile minimal && rustup default "$RUST_VERSION"
+      - uses: ./.github/actions/dependencies
+        with: { kind: cargo, phase: restore }
       - run: cargo test --lib --release --locked
+      - uses: ./.github/actions/dependencies
+        with: { kind: cargo, phase: save }
 
   # The checks of the gate app need a real phone. Here: it builds, and every symbol of its libraries exists on Android 9.
   android:
@@ -94,9 +100,17 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-android
+      - name: Measure compiler cache support
+        if: github.ref == 'refs/heads/wip/ci-cache'
+        continue-on-error: true
+        run: bash .github/probe.sh
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
+      - uses: ./.github/actions/dependencies
+        with: { kind: pub, phase: restore }
+      - uses: ./.github/actions/dependencies
+        with: { kind: gradle, phase: restore }
       - id: products
         uses: ./.github/actions/compiled
         with: { phase: restore }
@@ -120,6 +134,10 @@ jobs:
         with: { name: exports-android, path: exports.txt, retention-days: 3 }
       - uses: ./.github/actions/compiled
         with: { phase: save }
+      - uses: ./.github/actions/dependencies
+        with: { kind: pub, phase: save }
+      - uses: ./.github/actions/dependencies
+        with: { kind: gradle, phase: save }
 
   windows:
     name: Windows build
@@ -133,6 +151,10 @@ jobs:
         with: { tools: cargo }
       - shell: bash
         run: echo "START=$(date +%s)" >> "$GITHUB_ENV"
+      - uses: ./.github/actions/dependencies
+        with: { kind: cargo, phase: restore }
+      - uses: ./.github/actions/dependencies
+        with: { kind: pub, phase: restore }
       - id: products
         uses: ./.github/actions/compiled
         with: { phase: restore }
@@ -158,6 +180,8 @@ jobs:
         with: { name: exports-windows, path: exports.txt, retention-days: 3 }
       - uses: ./.github/actions/compiled
         with: { phase: save }
+      - uses: ./.github/actions/dependencies
+        with: { kind: pub, phase: save }
 
   # Prebuilt archives. First they are made, then small apps are built on computers that have only the archive.
   # Check the cached Mac plug-in on Linux before deciding whether a Mac is needed.
@@ -254,6 +278,8 @@ jobs:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-windows
         with: { tools: cargo python }
+      - uses: ./.github/actions/dependencies
+        with: { kind: cargo, phase: restore }
       - id: products
         uses: ./.github/actions/compiled
         with: { phase: restore }
@@ -330,6 +356,12 @@ jobs:
         if: matrix.on == 'Linux'
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
+      - uses: ./.github/actions/dependencies
+        if: matrix.on == 'Linux'
+        with: { kind: pub, phase: restore }
+      - uses: ./.github/actions/dependencies
+        if: matrix.on == 'Linux'
+        with: { kind: gradle, phase: restore }
       - name: Build the APK
         if: matrix.on == 'Linux'
         run: |
@@ -377,6 +409,8 @@ jobs:
         run: |
           echo "SWIFT_SECONDS=$(($(date +%s) - START))" >> "$GITHUB_ENV"
           consumer/check-build framework log.txt Gate0
+      - uses: ./.github/actions/dependencies
+        with: { kind: pub, phase: restore }
       - name: Build the app
         shell: cmd
         run: |

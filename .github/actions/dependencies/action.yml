@@ -1,0 +1,97 @@
+name: Cache downloaded dependencies
+description: Restore or save the Cargo, Gradle or pub cache
+inputs:
+  kind:
+    description: cargo, gradle, or pub
+    required: true
+  phase:
+    description: restore or save
+    required: true
+runs:
+  using: composite
+  steps:
+    - id: config
+      name: Find cache keys
+      shell: bash
+      continue-on-error: true
+      env:
+        CACHE_KIND: ${{ inputs.kind }}
+        CACHE_PHASE: ${{ inputs.phase }}
+      run: |
+        python=python3
+        if [ "$RUNNER_OS" = Windows ]; then python=python; fi
+        "$python" "$GITHUB_ACTION_PATH/cache.py" config
+    - id: restore
+      name: Restore dependencies
+      if: inputs.phase == 'restore' && steps.config.outputs.key != ''
+      uses: actions/cache/restore@v5
+      continue-on-error: true
+      with:
+        path: ${{ steps.config.outputs.path }}
+        key: ${{ steps.config.outputs.key }}
+    - name: Check restored dependencies
+      if: inputs.phase == 'restore' && steps.restore.outputs.cache-hit == 'true'
+      shell: bash
+      continue-on-error: true
+      env:
+        CACHE_KIND: ${{ inputs.kind }}
+        CACHE_KEY: ${{ steps.config.outputs.key }}
+      run: |
+        python=python3
+        if [ "$RUNNER_OS" = Windows ]; then python=python; fi
+        "$python" "$GITHUB_ACTION_PATH/cache.py" unpack main
+    - id: restore-target
+      name: Restore Rust build dependencies
+      if: inputs.phase == 'restore' && steps.config.outputs.target-key != ''
+      uses: actions/cache/restore@v5
+      continue-on-error: true
+      with:
+        path: ${{ steps.config.outputs.target-path }}
+        key: ${{ steps.config.outputs.target-key }}
+    - name: Check restored Rust build dependencies
+      if: inputs.phase == 'restore' && steps.restore-target.outputs.cache-hit == 'true'
+      shell: bash
+      continue-on-error: true
+      env:
+        CACHE_KIND: ${{ inputs.kind }}
+        CACHE_KEY: ${{ steps.config.outputs.target-key }}
+      run: |
+        python=python3
+        if [ "$RUNNER_OS" = Windows ]; then python=python; fi
+        "$python" "$GITHUB_ACTION_PATH/cache.py" unpack target
+    - id: pack
+      name: Pack dependencies
+      if: inputs.phase == 'save' && !startsWith(github.event_name, 'pull_request') && steps.config.outputs.key != '' && steps.config.outputs.used != 'true'
+      shell: bash
+      continue-on-error: true
+      env:
+        CACHE_KIND: ${{ inputs.kind }}
+      run: |
+        python=python3
+        if [ "$RUNNER_OS" = Windows ]; then python=python; fi
+        "$python" "$GITHUB_ACTION_PATH/cache.py" pack main
+    - name: Save dependencies
+      if: steps.pack.outputs.ready == 'true'
+      uses: actions/cache/save@v5
+      continue-on-error: true
+      with:
+        path: ${{ steps.config.outputs.path }}
+        key: ${{ steps.config.outputs.key }}
+    - id: pack-target
+      name: Pack Rust build dependencies
+      if: inputs.phase == 'save' && !startsWith(github.event_name, 'pull_request') && steps.config.outputs.target-key != '' && steps.config.outputs.target-used != 'true'
+      shell: bash
+      continue-on-error: true
+      env:
+        CACHE_KIND: ${{ inputs.kind }}
+      run: |
+        python=python3
+        if [ "$RUNNER_OS" = Windows ]; then python=python; fi
+        "$python" "$GITHUB_ACTION_PATH/cache.py" pack target
+    - name: Save Rust build dependencies
+      if: steps.pack-target.outputs.ready == 'true'
+      uses: actions/cache/save@v5
+      continue-on-error: true
+      with:
+        path: ${{ steps.config.outputs.target-path }}
+        key: ${{ steps.config.outputs.target-key }}
