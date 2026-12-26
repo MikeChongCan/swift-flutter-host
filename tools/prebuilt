@@ -338,7 +338,7 @@ def archive(target, version, folder, plug_ins):
     else:
         file = out + ".tar.gz"
         with tarfile.open(file, "w:gz") as pack:
-            pack.add(out, name, filter=lambda item: item.replace(uid=0, gid=0, uname="", gname="", deep=False))
+            pack.add(out, os.path.basename(out), filter=lambda item: item.replace(uid=0, gid=0, uname="", gname="", deep=False))
     shutil.rmtree(out)
     print(f"{file}: {os.path.getsize(file) / 1e6:.0f} MB, unpacked {size / 1e6:.0f} MB")
 
