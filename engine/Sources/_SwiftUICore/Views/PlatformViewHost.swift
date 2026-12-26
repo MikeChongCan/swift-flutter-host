@@ -13,6 +13,15 @@ public protocol _PlatformViewProvider: AnyObject {
     func sizeThatFits(_ proposal: ProposedViewSize) -> CGSize
     /// Called once when the view leaves the hierarchy.
     func dismantle()
+    /// The view shows nothing and takes no touches (it only watches its window or its size), so the backend does not get it.
+    var isInvisible: Bool { get }
+    /// The view's size after the layout, when it changes.
+    func setSize(_ size: CGSize)
+}
+
+extension _PlatformViewProvider {
+    public var isInvisible: Bool { false }
+    public func setSize(_ size: CGSize) {}
 }
 
 /// Identity + version of a hosted native view (content changes when the representable updated).
@@ -77,6 +86,7 @@ public func _makePlatformViewHost<V>(
             }
         }
         state.version += 1
+        if state.provider!.isInvisible { return .empty }
         return .platformView(PlatformViewToken(object: state.provider!.platformView, version: state.version))
     }
     inputs.subgraph.onDestroy {
@@ -90,6 +100,11 @@ public func _makePlatformViewHost<V>(
         _ = content.value
         return PlatformViewComputer(provider: state.provider!, version: state.version, path: path, tracer: tracer)
     }
+    let geometry = inputs.geometry
+    let size = Attribute<CGSize>(inputs.subgraph, isEqual: { $0 == $1 }) { geometry.value.frame.size }
+    size.order = inputs.depth
+    size.onChange = { state.provider?.setSize($0) }
+    size.isEager = true
     return _ViewOutputs(layout: layout)
 }
 

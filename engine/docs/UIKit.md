@@ -32,3 +32,18 @@ They go to the backend of the newest window, which carries them out or reports t
 - `UIAccessibility.post(notification: .announcement, …)`. `isVoiceOverRunning` is always false and reported.
 - `UIDevice`: the name and version of the real system. A pad is a window of at least 600 by 600 points.
 - `openSettingsURLString` cannot be opened and is reported.
+
+## Views and view controllers
+
+They are not drawn, but they live as on iOS: `UIViewRepresentable` and `UIViewControllerRepresentable` make them, update them, put them in a
+window, give them their size and take them away, and the views hear about it. So a view that only watches its window or its size works. A view that
+would show something (a background, a control of UIKit) is reported.
+
+- `UIApplication.connectedScenes` has a `UIWindowScene` with one `UIWindow` for each SwiftUI window. `persistentIdentifier` is new at each start.
+- Nothing can be presented: `UIWindow.rootViewController` is nil, `present` does nothing. Both are reported. Use `.sheet`.
+- `UIDocumentPickerViewController` opens the system's file dialog when it appears, as `.fileImporter` does. Cancelled if the backend has none.
+- `UIImagePickerController`: no source is available. One that is shown all the same is reported and counts as cancelled.
+- `UITextField`, `UITextView` are there for the names of their notifications, which are never posted (reported).
+
+Left out, so code that uses it does not compile: gesture recognizers with a selector (Swift has no selectors off Apple platforms), Auto Layout, layers, bar
+button items, `UILabel`, `UIImageView`, hinges.

@@ -1,0 +1,98 @@
+import Foundation
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
+import _SwiftUICore
+
+@MainActor
+public final class UIScreen: NSObject {
+    /// The pixels of a point.
+    public let scale: CGFloat
+    init(scale: CGFloat) { self.scale = scale }
+}
+
+/// The window around a SwiftUI hierarchy. One that an app makes itself shows nothing.
+open class UIWindow: UIView {
+    weak var graph: ViewGraph?
+    open private(set) weak var windowScene: UIWindowScene?
+    /// The graph keeps the window, the window keeps its scene.
+    private var scene: UIWindowScene?
+
+    static func of(_ graph: ViewGraph) -> UIWindow {
+        if let window = graph._window as? UIWindow { return window }
+        let window = UIWindow(frame: .zero)
+        window.graph = graph
+        graph._window = window
+        let scene = UIWindowScene(window: window)
+        (window.scene, window.windowScene) = (scene, scene)
+        scene.connect()
+        return window
+    }
+
+    open override var window: UIWindow? { self }
+    open override var frame: CGRect {
+        get { graph.map { CGRect(x: 0, y: 0, width: $0.proposedSize.width ?? 0, height: $0.proposedSize.height ?? 0) } ?? super.frame }
+        set { super.frame = newValue }
+    }
+    open override var traitCollection: UITraitCollection { UITraitCollection(userInterfaceStyle: graph?._environment.colorScheme == .dark ? .dark : .light) }
+    open var screen: UIScreen { UIScreen(scale: graph?._environment.displayScale ?? 1) }
+    /// The newest window has the keyboard.
+    open var isKeyWindow: Bool { graph != nil && graph === ViewGraph._live.last }
+
+    /// Always nil here, and reported: SwiftUI's hierarchy is not in a view controller, so UIKit cannot present anything over it.
+    open var rootViewController: UIViewController? {
+        note("UIWindow.rootViewController")
+        return nil
+    }
+}
+
+@MainActor
+open class UIScene: UIResponder {
+    public enum ActivationState: Int, Sendable { case unattached = -1, foregroundActive, foregroundInactive, background }
+
+    public let session: UISceneSession
+    /// Made by the app (`UISceneConfiguration.delegateClass`).
+    public internal(set) var delegate: AnyObject?
+
+    init(session: UISceneSession) { self.session = session }
+    open var activationState: ActivationState { .unattached }
+}
+
+public final class UISceneSession: NSObject {
+    public struct Role: RawRepresentable, Hashable, Sendable {
+        public let rawValue: String
+        public init(rawValue: String) { self.rawValue = rawValue }
+        public static let windowApplication = Role(rawValue: "UIWindowSceneSessionRoleApplication")
+    }
+
+    /// New for each window and each start of the app. Apple's stays the same when a window comes back.
+    public let persistentIdentifier = UUID().uuidString
+    public let role = Role.windowApplication
+}
+
+public final class UIWindowScene: UIScene {
+    private weak var only: UIWindow?
+
+    init(window: UIWindow) {
+        only = window
+        super.init(session: UISceneSession())
+    }
+
+    public var windows: [UIWindow] { only.map { [$0] } ?? [] }
+    public var keyWindow: UIWindow? { windows.first { $0.isKeyWindow } }
+    public override var activationState: ActivationState {
+        guard let graph = only?.graph else { return .unattached }
+        switch graph._environment.scenePhase {
+        case .active: return .foregroundActive
+        case .inactive: return .foregroundInactive
+        case .background: return .background
+        }
+    }
+
+    func connect() {}
+}
+
+extension UIApplication {
+    /// A scene for each window.
+    public var connectedScenes: Set<UIScene> { Set(ViewGraph._live.compactMap { UIWindow.of($0).windowScene }) }
+}
