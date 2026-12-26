@@ -2,6 +2,7 @@ import CHost
 import Foundation
 import Testing
 @testable import FlutterBackend
+import SwiftUIUIKit
 import _SwiftUICore
 
 @MainActor private final class AnyText: TextMeasuring {
@@ -126,8 +127,19 @@ private struct Sample { let name: String, view: @MainActor () -> AnyView }
     add("accessibilityAdjustableAction") { Text("a").accessibilityAdjustableAction { _ in } }
     add("accessibilityCustomContent") { Text("a").accessibilityCustomContent("b", Text("c")) }
     add("accessibilityInputLabels") { Text("a").accessibilityInputLabels(["b"]) }
+    // What an app for iOS uses of UIKit in a view.
+    add("UIKit: Color(uiColor:)") { Color(uiColor: .secondarySystemBackground) }
+    add("UIKit: Image(uiImage:)") { Image(uiImage: UIImage(data: Data("GIF89a".utf8) + [5, 0, 7, 0])!) }
+    add("UIKit: UIViewRepresentable, shows nothing") { NativeView(color: .clear) }
+    add("UIKit: UIViewRepresentable, shows something") { NativeView(color: .systemRed) }
     return all
 }()
+
+private struct NativeView: UIViewRepresentable {
+    let color: UIColor
+    func makeUIView(context: Context) -> UIView { UIView() }
+    func updateUIView(_ view: UIView, context: Context) { view.backgroundColor = color }
+}
 
 private struct OwnStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View { configuration.label.opacity(configuration.isPressed ? 0.5 : 1) }

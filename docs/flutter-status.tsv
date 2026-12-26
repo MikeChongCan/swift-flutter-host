@@ -106,3 +106,7 @@ accessibilityAction
 accessibilityAdjustableAction	
 accessibilityCustomContent	accessibilityCustomContent, accessibilityRotor
 accessibilityInputLabels	accessibilityInputLabels
+UIKit: Color(uiColor:)	
+UIKit: Image(uiImage:)	image data
+UIKit: UIViewRepresentable, shows nothing	
+UIKit: UIViewRepresentable, shows something	UIViewRepresentable, platformView
