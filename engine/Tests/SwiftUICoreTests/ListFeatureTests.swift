@@ -135,6 +135,61 @@ struct ListFeatureTests {
         #expect(host.texts.contains("Leaf"))
     }
 
+    private struct Sections<Style: ListStyle>: View {
+        let style: Style
+        @State var isExpanded = false
+        var body: some View {
+            VStack {
+                Button("Toggle") { isExpanded.toggle() }
+                List {
+                    Section(isExpanded: $isExpanded) { Text("One"); Text("Two") } header: { Text("Closed") }
+                    Section { Text("Three") } footer: { Text("Foot") }
+                }
+                .listStyle(style)
+            }
+        }
+    }
+
+    private func hasSymbol(_ name: String, in host: TestHost) -> Bool {
+        host.allViews.contains { if case .image(let image) = $0.content { image.source == .system(name) } else { false } }
+    }
+
+    /// As on iOS 27.3: a closed section keeps its header, and only a sidebar has a button to open it.
+    @Test func aClosedSectionShowsItsHeaderOnly() throws {
+        let host = TestHost(Sections(style: .plain), size: CGSize(width: 300, height: 400))
+        func rows() -> [String] { host.texts.filter { $0 != "Toggle" } }
+        #expect(rows() == ["Closed", "Three", "Foot"])
+        #expect(!hasSymbol("chevron.right", in: host))
+        let closed = try #require(host.view(withText: "Three")).absoluteFrame
+        host.tap("Toggle")
+        host.flush()
+        host.finishAnimations()
+        #expect(rows() == ["Closed", "One", "Two", "Three", "Foot"])
+        #expect(try #require(host.view(withText: "Three")).absoluteFrame.minY > closed.minY)
+        host.tap("Toggle")
+        host.flush()
+        host.finishAnimations()
+        #expect(rows() == ["Closed", "Three", "Foot"])
+    }
+
+    @Test func aSidebarHasAButtonToOpenASection() throws {
+        let host = TestHost(Sections(style: .sidebar), size: CGSize(width: 300, height: 400))
+        #expect(!host.texts.contains("One") && hasSymbol("chevron.right", in: host))
+        let buttons = host.allViews.filter { $0.node?.actions.primary != nil && $0.allDescendants.contains { $0.text == nil } }
+        try #require(buttons.last).node?.actions.primary?()
+        host.flush()
+        host.finishAnimations()
+        #expect(host.texts.contains("One") && hasSymbol("chevron.down", in: host))
+    }
+
+    /// Outside of a list, and with a title.
+    @Test func aClosedSectionInAStackAndInAForm() {
+        #expect(TestHost(VStack { Section("Title", isExpanded: .constant(false)) { Text("One") } }).texts == ["Title"])
+        #expect(TestHost(VStack { Section("Title", isExpanded: .constant(true)) { Text("One") } }).texts == ["Title", "One"])
+        #expect(TestHost(Form { Section("Title", isExpanded: .constant(false)) { Text("One") } }.formStyle(.grouped)).texts == ["Title"])
+        #expect(TestHost(VStack { Section { Text("One") } footer: { Text("Foot") } }).texts == ["One", "Foot"])
+    }
+
     @Test func sidebarSearchFieldIsTheListsFirstRow() throws {
         struct Screen: View {
             @State var query = ""

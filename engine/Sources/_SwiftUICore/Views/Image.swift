@@ -121,10 +121,13 @@ public struct Image: Equatable {
         isDecorative = true
     }
 
-    public func resizable() -> Image {
+    public enum ResizingMode: Hashable, Sendable { case tile, stretch }
+
+    /// Always stretched as a whole.
+    public func resizable(capInsets: EdgeInsets = EdgeInsets(), resizingMode: ResizingMode = .stretch) -> Image {
         var copy = self
         copy.isResizable = true
-        return copy
+        return _noteUnsupported(copy, capInsets != EdgeInsets() || resizingMode == .tile, "resizable capInsets or tile")
     }
 
     public enum TemplateRenderingMode: Hashable, Sendable { case template, original }

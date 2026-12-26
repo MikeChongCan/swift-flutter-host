@@ -261,12 +261,13 @@ extension Shape {
         _noteUnsupported(_ShapeView(shape: self, style: ForegroundStyle(), stroke: nil), fillStyle.isEOFilled)
     }
 
-    public func stroke<S: ShapeStyle>(_ style: S, lineWidth: CGFloat = 1) -> _ShapeView<Self, S> {
-        _ShapeView(shape: self, style: style, stroke: StrokeStyle(lineWidth: lineWidth))
+    // Edges are always smooth, so `antialiased: false` is reported.
+    public func stroke<S: ShapeStyle>(_ content: S, lineWidth: CGFloat = 1, antialiased: Bool = true) -> _ShapeView<Self, S> {
+        _noteUnsupported(_ShapeView(shape: self, style: content, stroke: StrokeStyle(lineWidth: lineWidth)), !antialiased, "stroke antialiased: false")
     }
 
-    public func stroke<S: ShapeStyle>(_ style: S, style strokeStyle: StrokeStyle) -> _ShapeView<Self, S> {
-        _ShapeView(shape: self, style: style, stroke: strokeStyle)
+    public func stroke<S: ShapeStyle>(_ content: S, style strokeStyle: StrokeStyle, antialiased: Bool = true) -> _ShapeView<Self, S> {
+        _noteUnsupported(_ShapeView(shape: self, style: content, stroke: strokeStyle), !antialiased, "stroke antialiased: false")
     }
 
     public func stroke(lineWidth: CGFloat = 1) -> _ShapeView<Self, ForegroundStyle> {
@@ -286,16 +287,16 @@ extension Shape {
 }
 
 extension Shape {
-    public func strokeBorder<S: ShapeStyle>(_ style: S, lineWidth: CGFloat = 1) -> _ShapeView<_InsetShape<Self>, S> {
-        _ShapeView(shape: _InsetShape(base: self, inset: lineWidth / 2), style: style, stroke: StrokeStyle(lineWidth: lineWidth))
+    public func strokeBorder<S: ShapeStyle>(_ content: S, lineWidth: CGFloat = 1, antialiased: Bool = true) -> _ShapeView<_InsetShape<Self>, S> {
+        _noteUnsupported(_ShapeView(shape: _InsetShape(base: self, inset: lineWidth / 2), style: content, stroke: StrokeStyle(lineWidth: lineWidth)), !antialiased, "strokeBorder antialiased: false")
     }
 
     public func strokeBorder(lineWidth: CGFloat = 1) -> _ShapeView<_InsetShape<Self>, ForegroundStyle> {
         _ShapeView(shape: _InsetShape(base: self, inset: lineWidth / 2), style: ForegroundStyle(), stroke: StrokeStyle(lineWidth: lineWidth))
     }
 
-    public func strokeBorder<S: ShapeStyle>(_ style: S, style strokeStyle: StrokeStyle) -> _ShapeView<_InsetShape<Self>, S> {
-        _ShapeView(shape: _InsetShape(base: self, inset: strokeStyle.lineWidth / 2), style: style, stroke: strokeStyle)
+    public func strokeBorder<S: ShapeStyle>(_ content: S = .foreground, style strokeStyle: StrokeStyle, antialiased: Bool = true) -> _ShapeView<_InsetShape<Self>, S> {
+        _noteUnsupported(_ShapeView(shape: _InsetShape(base: self, inset: strokeStyle.lineWidth / 2), style: content, stroke: strokeStyle), !antialiased, "strokeBorder antialiased: false")
     }
 }
 
@@ -593,19 +594,19 @@ public struct ConcentricRectangle: Shape {
 
 extension _ShapeView {
     public func stroke<S2: ShapeStyle>(_ content: S2, lineWidth: CGFloat = 1, antialiased: Bool = true) -> some View {
-        overlay { shape.stroke(content, lineWidth: lineWidth) }
+        overlay { shape.stroke(content, lineWidth: lineWidth, antialiased: antialiased) }
     }
 
     public func stroke<S2: ShapeStyle>(_ content: S2, style strokeStyle: StrokeStyle, antialiased: Bool = true) -> some View {
-        overlay { shape.stroke(content, style: strokeStyle) }
+        overlay { shape.stroke(content, style: strokeStyle, antialiased: antialiased) }
     }
 
     public func strokeBorder<S2: ShapeStyle>(_ content: S2 = .foreground, lineWidth: CGFloat = 1, antialiased: Bool = true) -> some View {
-        overlay { shape.strokeBorder(content, lineWidth: lineWidth) }
+        overlay { shape.strokeBorder(content, lineWidth: lineWidth, antialiased: antialiased) }
     }
 
     public func strokeBorder<S2: ShapeStyle>(_ content: S2 = .foreground, style strokeStyle: StrokeStyle, antialiased: Bool = true) -> some View {
-        overlay { shape.strokeBorder(content, style: strokeStyle) }
+        overlay { shape.strokeBorder(content, style: strokeStyle, antialiased: antialiased) }
     }
 }
 

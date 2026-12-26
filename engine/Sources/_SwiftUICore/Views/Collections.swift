@@ -104,6 +104,7 @@ public struct InsetListStyle: ListStyle {
     public init() {}
     public init(alternatesRowBackgrounds: Bool) { self.alternatesRowBackgrounds = alternatesRowBackgrounds }
 }
+public struct InsetGroupedListStyle: ListStyle { public init() {} }
 public struct SidebarListStyle: ListStyle { public init() {} }
 public struct BorderedListStyle: ListStyle { public init() {} }
 extension ListStyle where Self == DefaultListStyle { public static var automatic: DefaultListStyle { .init() } }
@@ -112,6 +113,7 @@ extension ListStyle where Self == InsetListStyle {
     public static var inset: InsetListStyle { .init() }
     public static func inset(alternatesRowBackgrounds: Bool) -> InsetListStyle { .init(alternatesRowBackgrounds: alternatesRowBackgrounds) }
 }
+extension ListStyle where Self == InsetGroupedListStyle { public static var insetGrouped: InsetGroupedListStyle { .init() } }
 extension ListStyle where Self == SidebarListStyle { public static var sidebar: SidebarListStyle { .init() } }
 extension ListStyle where Self == BorderedListStyle { public static var bordered: BorderedListStyle { .init() } }
 
@@ -212,12 +214,15 @@ extension View {
         switch style {
         case is PlainListStyle: kind = .plain
         case is InsetListStyle: kind = .inset
+        case is InsetGroupedListStyle: kind = .insetGrouped
         case is SidebarListStyle: kind = .sidebar
         case is BorderedListStyle: kind = .bordered
         default: kind = .automatic
         }
         let stripes = (style as? InsetListStyle)?.alternatesRowBackgrounds == true
+        // The rows are drawn as in the inset style, without a card around each section.
         return environment(\.listStyleKind, kind).transformEnvironment(\.tableStripes) { if stripes { $0 = .enabled } }
+            ._unsupported(kind == .insetGrouped, "listStyle insetGrouped")
     }
 }
 
@@ -859,6 +864,8 @@ public struct Section<Parent: View, Content: View, Footer: View>: View {
     let header: Parent?
     let content: Content
     let footer: Footer?
+    /// Nil: the section cannot be closed. A closed one shows its header only.
+    var isExpanded: Binding<Bool>?
     @Environment(\.listContext) private var listContext
     @Environment(\.formUsesColumns) private var formUsesColumns
     @Environment(\._controlDesign) private var design
@@ -867,6 +874,13 @@ public struct Section<Parent: View, Content: View, Footer: View>: View {
         self.header = header()
         self.content = content()
         self.footer = footer()
+    }
+
+    private static func makeRows(view: _GraphValue<Self>, inputs: _ViewListInputs) -> ViewList {
+        guard AnyAttribute.withoutDependencies({ view.attribute.value.isExpanded != nil }) else {
+            return Content._makeViewList(view: view.project(inputs) { $0.content }, inputs: inputs).list
+        }
+        return Content?._makeViewList(view: view.project(inputs) { $0.isExpanded?.wrappedValue == false ? nil : $0.content }, inputs: inputs).list
     }
 
     /// In lists, a section contributes its header, rows and footer as separate list elements.
@@ -880,7 +894,7 @@ public struct Section<Parent: View, Content: View, Footer: View>: View {
             if hasHeader {
                 nodes.append(.nested(.index(0), Parent?._makeViewList(view: view.project(inputs) { $0.header }, inputs: inputs).list))
             }
-            nodes.append(.nested(.index(1), Content._makeViewList(view: view.project(inputs) { $0.content }, inputs: inputs).list))
+            nodes.append(.nested(.index(1), makeRows(view: view, inputs: inputs)))
             if hasFooter {
                 nodes.append(.nested(.index(2), Footer?._makeViewList(view: view.project(inputs) { $0.footer }, inputs: inputs).list))
             }
@@ -900,13 +914,12 @@ public struct Section<Parent: View, Content: View, Footer: View>: View {
             if inputs.rawSectionHeaders {
                 nodes.append(element(.header) { $0.header })
             } else {
-                nodes.append(element(.header) { _ListSectionHeader(content: $0.header) })
+                nodes.append(element(.header) { _ListSectionHeader(content: $0.header, isExpanded: $0.isExpanded) })
             }
         } else {
             nodes.append(element(.sectionGap) { _ in EmptyView() })
         }
-        let rows = Content._makeViewList(view: view.project(inputs) { $0.content }, inputs: inputs).list
-        nodes.append(.nested(.index(1), rows))
+        nodes.append(.nested(.index(1), makeRows(view: view, inputs: inputs)))
         if hasFooter { nodes.append(element(.footer) { $0.footer }) }
         return _ViewListOutputs(list: ViewList(nodes: nodes))
     }
@@ -919,14 +932,16 @@ public struct Section<Parent: View, Content: View, Footer: View>: View {
                 if let header {
                     header.font(.system(size: 13, weight: .semibold)).padding(.horizontal, 10)
                 }
-                _FormRows(content: content)
-                    .background(Color.formSeparator)
-                    .padding(.horizontal, 10)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background {
-                        RoundedRectangle(cornerRadius: 6).fill(Color.formCard)
-                            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color.formCardBorder, lineWidth: 0.5))
-                    }
+                if isExpanded?.wrappedValue != false {
+                    _FormRows(content: content)
+                        .background(Color.formSeparator)
+                        .padding(.horizontal, 10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background {
+                            RoundedRectangle(cornerRadius: 6).fill(Color.formCard)
+                                .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color.formCardBorder, lineWidth: 0.5))
+                        }
+                }
                 if let footer {
                     // Classic: trailing 13pt primary; modern: leading 11pt secondary.
                     if design == .modern {
@@ -946,7 +961,9 @@ public struct Section<Parent: View, Content: View, Footer: View>: View {
                     header.font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
                         .padding(.horizontal, listContext?.isForm == true ? 4 : 8)
                 }
-                if listContext?.isForm == true {
+                if isExpanded?.wrappedValue == false {
+                    EmptyView()
+                } else if listContext?.isForm == true {
                     _FormRows(content: content)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 } else {
@@ -964,9 +981,32 @@ public struct Section<Parent: View, Content: View, Footer: View>: View {
 /// Section header text style in lists (11pt semibold; secondary, tertiary in sidebars).
 struct _ListSectionHeader<Content: View>: View {
     let content: Content
+    let isExpanded: Binding<Bool>?
     @Environment(\.listContext) private var context
 
     var body: some View {
+        // Only a sidebar has a button to close a section. In the other styles the app has to do it.
+        if let isExpanded, context?.style.isSidebar == true {
+            HStack {
+                styled
+                Spacer()
+                Button {
+                    withAnimation(.easeInOut(duration: 0.2)) { isExpanded.wrappedValue.toggle() }
+                } label: {
+                    Image(systemName: isExpanded.wrappedValue ? "chevron.down" : "chevron.right")
+                        .font(.system(size: 10, weight: .semibold))
+                        .frame(width: 13, height: 13)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(isExpanded.wrappedValue ? "Collapse" : "Expand")
+            }
+        } else {
+            styled
+        }
+    }
+
+    private var styled: some View {
         content
             .font(.system(size: 11, weight: .semibold))
             .foregroundStyle(context?.style.isSidebar == true ? HierarchicalShapeStyle.tertiary : .secondary)
@@ -1006,7 +1046,20 @@ extension Section where Parent == EmptyView, Footer == EmptyView {
     }
 }
 
+extension Section where Parent == EmptyView {
+    public init(@ViewBuilder content: () -> Content, @ViewBuilder footer: () -> Footer) {
+        self.header = nil
+        self.content = content()
+        self.footer = footer()
+    }
+}
+
 extension Section where Footer == EmptyView {
+    public init(isExpanded: Binding<Bool>, @ViewBuilder content: () -> Content, @ViewBuilder header: () -> Parent) {
+        self.init(content: content, header: header)
+        self.isExpanded = isExpanded
+    }
+
     public init(@ViewBuilder content: () -> Content, @ViewBuilder header: () -> Parent) {
         self.header = header()
         self.content = content()
@@ -1028,9 +1081,11 @@ extension Section where Parent == Text, Footer == EmptyView {
     }
 
     @_disfavoredOverload public init<S: StringProtocol>(_ title: S, isExpanded: Binding<Bool>, @ViewBuilder content: () -> Content) {
-        self.header = Text(title)
-        self.content = content()
-        self.footer = nil
+        self.init(isExpanded: isExpanded, content: content) { Text(title) }
+    }
+
+    public init(_ titleKey: LocalizedStringKey, isExpanded: Binding<Bool>, @ViewBuilder content: () -> Content) {
+        self.init(isExpanded: isExpanded, content: content) { Text(titleKey) }
     }
 }
 

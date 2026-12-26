@@ -22,6 +22,7 @@ private struct Sample { let name: String, view: @MainActor () -> AnyView }
     add("Image(systemName:), not in our table") { Image(systemName: "nothing") }
     add("Image, in the asset catalog") { Image("picture") }
     add("Image, resizable, aspectRatio") { Image("picture").resizable().aspectRatio(contentMode: .fit) }
+    add("Image, resizable(capInsets:)") { Image("picture").resizable(capInsets: EdgeInsets(top: 1, leading: 1, bottom: 1, trailing: 1)) }
     add("Image, not in the asset catalog") { Image("nothing") }
     add("Label") { Label("a", systemImage: "star") }
     add("Color") { Color.red }
@@ -47,6 +48,7 @@ private struct Sample { let name: String, view: @MainActor () -> AnyView }
     add("Rectangle") { Rectangle() }
     add("Circle") { Circle() }
     add("RoundedRectangle") { RoundedRectangle(cornerRadius: 8) }
+    add("stroke, strokeBorder") { Circle().stroke(.red, lineWidth: 2, antialiased: true); Capsule().strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [3, 2])) }
     add("LinearGradient") { LinearGradient(colors: [.red, .blue], startPoint: .top, endPoint: .bottom) }
     add("Canvas") { Canvas { context, size in context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(.red)) } }
 
@@ -57,6 +59,9 @@ private struct Sample { let name: String, view: @MainActor () -> AnyView }
     add("ScrollView") { ScrollView { Text("a") } }
     add("LazyVStack in ScrollView") { ScrollView { LazyVStack { ForEach(0..<30) { Text("\($0)") } } } }
     add("List") { List { Text("a"); Text("b") } }
+    add("List, insetGrouped style") { List { Text("a") }.listStyle(.insetGrouped) }
+    add("Section, footer") { List { Section { Text("a") } footer: { Text("b") } } }
+    add("Section, isExpanded") { List { Section(isExpanded: on) { Text("a") } header: { Text("b") } } }
     add("Form") { Form { Text("a") } }
     add("NavigationStack") { NavigationStack { Text("a").navigationTitle("b") } }
     add("TabView") { TabView { Text("a").tabItem { Text("b") } } }
@@ -68,6 +73,7 @@ private struct Sample { let name: String, view: @MainActor () -> AnyView }
     add("font, bold") { Text("a").font(.title).bold() }
     add("italic") { Text("a").italic() }
     add("underline") { Text("a").underline() }
+    add("strikethrough") { Text("a").strikethrough(true, color: .red) }
     add("lineLimit") { Text("a").lineLimit(1) }
     add("multilineTextAlignment") { Text("a").multilineTextAlignment(.center) }
     add("opacity") { Text("a").opacity(0.5) }

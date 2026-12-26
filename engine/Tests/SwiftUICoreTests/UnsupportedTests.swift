@@ -41,6 +41,27 @@ import SwiftUIHeadless
         #expect(modified.backend.unsupported == ["ignoresSafeArea"])
     }
 
+    @Test func theValuesOfAnImageAndALineThatAreNotDrawnAreNoted() {
+        _ = UnsupportedNotes.shared.take()
+        let shape = RoundedRectangle(cornerRadius: 3)
+        _ = Image("a").resizable()
+        _ = Image("a").resizable(capInsets: EdgeInsets(), resizingMode: .stretch)
+        _ = (shape.stroke(.red), shape.stroke(.red, lineWidth: 2, antialiased: true), shape.strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [3, 2])))
+        #expect(!UnsupportedNotes.shared.take().contains { $0.hasPrefix("stroke") || $0.hasPrefix("resizable") })
+        _ = Image("a").resizable(capInsets: EdgeInsets(top: 1, leading: 1, bottom: 1, trailing: 1))
+        #expect(UnsupportedNotes.shared.take().contains("resizable capInsets or tile"))
+        _ = Image("a").resizable(resizingMode: .tile)
+        #expect(UnsupportedNotes.shared.take().contains("resizable capInsets or tile"))
+        _ = shape.stroke(.red, lineWidth: 1, antialiased: false)
+        _ = shape.strokeBorder(.red, style: StrokeStyle(), antialiased: false)
+        #expect(Set(UnsupportedNotes.shared.take()).isSuperset(of: ["stroke antialiased: false", "strokeBorder antialiased: false"]))
+    }
+
+    @Test func groupedCardsAreReported() {
+        let host = TestHost(List { Text("a") }.listStyle(.insetGrouped))
+        #expect(host.backend.unsupported.contains("listStyle insetGrouped") && host.texts.contains("a"))
+    }
+
     @Test func whatIsNoViewIsNoted() {
         _ = UnsupportedNotes.shared.take()
         _ = Text("a").textScale(.default)
