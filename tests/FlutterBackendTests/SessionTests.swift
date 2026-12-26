@@ -1094,9 +1094,9 @@ struct Batch {
         }), 100)
         #expect(batch.gradientGeometry.count == 3)
         let first = batch.gradientGeometry[0]
-        #expect(first.kind == 2 && abs(first.a - Float(-.pi / 2)) < 1e-4 && abs(first.b - Float(.pi)) < 1e-4)
+        #expect(first.kind == 2 && abs(first.a - -Float.pi / 2) < 1e-4 && abs(first.b - Float.pi) < 1e-4)
         for geo in batch.gradientGeometry.dropFirst() {
-            #expect(geo.kind == 2 && abs(geo.a - Float(.pi / 4)) < 1e-4 && abs(geo.b - Float(9 * .pi / 4)) < 1e-4)
+            #expect(geo.kind == 2 && abs(geo.a - Float.pi / 4) < 1e-4 && abs(geo.b - 9 * Float.pi / 4) < 1e-4)
         }
         #expect(batch.reports.isEmpty)
     }
