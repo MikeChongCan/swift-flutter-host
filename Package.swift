@@ -18,6 +18,6 @@ let package = Package(
                 .linkedLibrary("user32", .when(platforms: [.windows])), .linkedLibrary("advapi32", .when(platforms: [.windows])),
             ]),
         .target(name: "FlutterBackend", dependencies: ["CHost", .product(name: "_SwiftUICore", package: "SwiftUI"), .product(name: "SwiftUISymbols", package: "SwiftUI")]),
-        .testTarget(name: "FlutterBackendTests", dependencies: ["FlutterBackend", "CHost"], path: "tests/FlutterBackendTests"),
+        .testTarget(name: "FlutterBackendTests", dependencies: ["FlutterBackend", "CHost", .product(name: "SwiftUIUIKit", package: "SwiftUI")], path: "tests/FlutterBackendTests"),
     ]
 )
