@@ -1063,6 +1063,22 @@ struct Batch {
         #expect(batch.reports.isEmpty)
     }
 
+    // iOS 27.3: a resizable symbol is as large as its ink, without the margins, and the ink fills the frame.
+    @Test(arguments: [("envelope", 70.75, 50.5, 143.0), ("plus", 48.5, 48.5, 200), ("chevron.right", 28.75, 51, 355), ("house", 70, 61.75, 176.5)])
+    func aResizableSymbolHasNoMargins(name: String, width: CGFloat, height: CGFloat, heightFor200: CGFloat) throws {
+        func symbol(_ view: some View) throws -> (frame: CGSize, geometry: [Float]) {
+            let batch = frame(session(view.font(.system(size: 60))), 400)
+            let id = try #require(batch.kinds.first { $0.value == .symbol }?.key)
+            return (try #require(batch.frames[id]), try #require(batch.symbolGeometry.first))
+        }
+        let own = try symbol(Image(systemName: name).resizable().fixedSize())
+        #expect(abs(own.frame.width - width) < 0.7 && abs(own.frame.height - height) < 0.7)
+        // Box and ink are the same, so the picture fills whatever frame the node gets.
+        #expect(own.geometry[3] == 0 && own.geometry[4] == 0 && own.geometry[5] == own.geometry[0] && own.geometry[6] == own.geometry[1])
+        let wide = try symbol(Image(systemName: name).resizable().scaledToFit().frame(width: 200))
+        #expect(abs(wide.frame.width - 200) < 0.01 && abs(wide.frame.height / heightFor200 - 1) < 0.02)
+    }
+
     // iOS 27.3, 3x. The wire carries points for both the box and its visible ink.
     @Test func symbolMeasurementsIncludeScaleWeightAndInk() throws {
         func check(_ view: some View, _ pixels: [Int], exact: Bool = false) throws {

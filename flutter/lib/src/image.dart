@@ -207,7 +207,7 @@ class WireSymbol {
     if (size <= 0 || frame.isEmpty) return;
     final paragraph = this.paragraph;
     if (_fit case final fit?) {
-      // A resizable symbol takes the shape of the node, as on iOS. `aspectRatio` gives the node the symbol's own shape.
+      // A resizable symbol fills the node, as on iOS: Swift sends its ink as the box. `aspectRatio` gives the node the symbol's own shape.
       final x = isResizable ? frame.width / box.width : 1.0, y = isResizable ? frame.height / box.height : 1.0;
       final offset = _ink!.center - box.center(ui.Offset.zero);
       canvas

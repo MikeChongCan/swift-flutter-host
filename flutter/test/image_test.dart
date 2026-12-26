@@ -127,13 +127,15 @@ void main() {
       final original = await stroke(null);
       expect(original, closeTo(5.1, 1));
       expect(await stroke(metrics), closeTo(original, 0.7));
-      final resized = symbol('add', size: 20.4, isResizable: true, frame: [0, 30, 100, 40], metrics: metrics);
+      // For a resizable symbol Swift sends the ink as the box.
+      const ink = [41 / 3, 14.0, 14.0, 0.0, 0.0, 41 / 3, 14.0];
+      final resized = symbol('add', size: 20.4, isResizable: true, frame: [0, 30, 100, 40], metrics: ink);
       final area = painted(await pixels(resized));
       final paragraph = resized.nodes[1]!.symbol!.paragraph;
       await pixels(resized);
       expect(resized.nodes[1]!.symbol!.paragraph, same(paragraph));
-      expect(area.height, closeTo(33, 2));
-      expect(area.width, closeTo(76, 2));
+      expect(area.height, closeTo(39, 2));
+      expect(area.width, closeTo(99, 2));
       expect(area.center.dx, closeTo(50, 1));
     });
 
