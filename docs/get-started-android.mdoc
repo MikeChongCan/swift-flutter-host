@@ -14,11 +14,19 @@ Prebuilt Swift modules work only with the exact Swift compiler that made them.
 | Flutter | `3.50.1` (with merged threads enabled) |
 | Java | `17` (for Gradle) |
 
-## 1. Set up Swift, Android SDK, and NDK
+## Set up the tools
 
 {% tabs %}
 {% tabitem label="Linux x64" %}
-Install Swift 6.4.4 for Ubuntu 24.04 x64 and put its `usr/bin` directory in `PATH`:
+On Ubuntu 24.04 x64, install the system libraries, C/C++ development packages, and Java 17 (ask the user first if running as an agent):
+
+```sh
+sudo apt-get update && sudo apt-get install -y \
+  curl git unzip xz-utils python3 binutils \
+  libc6-dev libstdc++-13-dev libncurses6 libxml2 openjdk-17-jdk-headless
+```
+
+Install Swift 6.4.4 and put its `usr/bin` directory in `PATH`:
 
 ```sh
 curl -fsSL -o swift.tar.gz \
@@ -28,8 +36,32 @@ mkdir -p "$HOME/swift-6.4.4"
 tar xzf swift.tar.gz --strip-components 1 -C "$HOME/swift-6.4.4"
 export PATH="$HOME/swift-6.4.4/usr/bin:$PATH"
 ```
+
+Install Flutter 3.50.1 (from Flutter's `releases_linux.json`):
+
+```sh
+curl -fsSL -o flutter.tar.xz \
+  https://storage.googleapis.com/flutter_infra_release/releases/stable/linux/flutter_linux_3.50.1-stable.tar.xz
+echo "4ad17fc8462fbcef2ba19ff4a78c0a16b7147fde1add8578e267ea62cdb92678  flutter.tar.xz" | sha256sum -c
+tar xJf flutter.tar.xz -C "$HOME"
+export PATH="$HOME/flutter/bin:$PATH"
+```
+
+If you run as `root` or inside a container and Flutter prints `fatal: detected dubious ownership in repository`, mark the Flutter directory as safe:
+
+```sh
+git config --global --add safe.directory "$HOME/flutter"
+```
 {% /tabitem %}
 {% tabitem label="Mac (Apple chip)" %}
+Install Java 17 (for example with Homebrew) and set `JAVA_HOME`:
+
+```sh
+brew install openjdk@17
+export JAVA_HOME="$(brew --prefix openjdk@17)/libexec/openjdk.jdk/Contents/Home"
+export PATH="$JAVA_HOME/bin:$PATH"
+```
+
 Install the Swift 6.4.4 toolchain from swift.org (Xcode's Swift does not work) and select it in your shell:
 
 ```sh
@@ -41,10 +73,33 @@ toolchain=$HOME/Library/Developer/Toolchains/swift-6.4.4-RELEASE.xctoolchain
 export TOOLCHAINS=$(plutil -extract CFBundleIdentifier raw "$toolchain/Info.plist")
 export PATH="$toolchain/usr/bin:$PATH"
 ```
+
+Install Flutter 3.50.1 for Apple silicon (from Flutter's `releases_macos.json`):
+
+```sh
+curl -fsSL -o flutter.zip \
+  https://storage.googleapis.com/flutter_infra_release/releases/stable/macos/flutter_macos_arm64_3.50.1-stable.zip
+echo "872883d49965e0cc1d8e477d2d87f2f45930d13f94b34889e53783586f04c715  flutter.zip" | shasum -a 256 -c
+unzip -q flutter.zip -d "$HOME"
+export PATH="$HOME/flutter/bin:$PATH"
+```
 {% /tabitem %}
 {% /tabs %}
 
-Then install Swift's Android SDK and Android NDK `30.0.16248370`:
+### Android command-line tools, NDK, and Swift Android SDK
+
+If `ANDROID_HOME` is not set yet, download the Android command-line tools for your OS from [developer.android.com/studio#command-line-tools-only](https://developer.android.com/studio#command-line-tools-only) (for Linux, for example `https://dl.google.com/android/repository/commandlinetools-linux-17093898_latest.zip`) and unpack the `cmdline-tools` folder into `$ANDROID_HOME/cmdline-tools/latest`:
+
+```sh
+export ANDROID_HOME="$HOME/android-sdk"
+mkdir -p "$ANDROID_HOME/cmdline-tools"
+curl -fsSL -o cmdline-tools.zip \
+  https://dl.google.com/android/repository/commandlinetools-linux-17093898_latest.zip
+unzip -q cmdline-tools.zip -d "$ANDROID_HOME/cmdline-tools"
+mv "$ANDROID_HOME/cmdline-tools/cmdline-tools" "$ANDROID_HOME/cmdline-tools/latest"
+```
+
+Next, install Swift's Android SDK 6.4.4 and Android NDK `30.0.16248370`. Note that `sdkmanager` requires accepting Google's Android SDK licence terms, and Gradle will automatically download Android Build-Tools 36, Platform 36, and Platform-Tools during the APK build.
 
 ```sh
 mkdir -p "$HOME/swift-sdks"
@@ -59,14 +114,16 @@ export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/30.0.16248370"
 
 (On Linux without `shasum`, use `sha256sum -c`.)
 
-Confirm `swift --version` prints `Swift version 6.4.4 (swift-6.4.4-RELEASE)`.
+Confirm `swift --version` prints `Swift version 6.4.4 (swift-6.4.4-RELEASE)` and `flutter --version` prints `Flutter 3.50.1`.
 
-## 2. Build a small app with the prebuilt archive
+## Build a small app with the prebuilt archive
 
 With a prebuilt archive, Swift compiles only your app's files. See [Prebuilt framework](prebuilt.md) for release details and `manifest.json`.
 
+Keep `framework/`, `swift/`, and `app/` side by side in one workspace directory, and run all build commands from that parent directory.
+
 {% steps %}
-1. **Download and check the archive.** Download `swift-flutter-host-canary-android-arm64-swift6.4.4.tar.gz` (or a tagged version) and `SHA256SUMS` from [GitHub Releases](https://github.com/MikeChongCan/swift-flutter-host/releases), verify the checksum, and unpack it:
+1. **Download and check the archive.** Download `swift-flutter-host-canary-android-arm64-swift6.4.4.tar.gz` (or a tagged version) and `SHA256SUMS` from [GitHub Releases](https://github.com/MikeChongCan/swift-flutter-host/releases), verify the checksum, and unpack into `framework/`:
 
    ```sh
    shasum -a 256 -c SHA256SUMS --ignore-missing
@@ -79,12 +136,13 @@ With a prebuilt archive, Swift compiles only your app's files. See [Prebuilt fra
 2. **Create your Swift package (`swift/`).** Make a dynamic library target and do **not** add `swift-flutter-host` to `Package.swift`; the archive's tools add it automatically. See `tests/prebuilt/gate0-Package.swift` and [For AI agents](for-ai-agents.md) for a complete minimal example, including the `@_cdecl` setup function that sets `Session.makeScene`.
 
 3. **Configure the Flutter app (`app/`).** Start from `flutter create --platforms=android app` (or use `tests/gate0/app` as a reference):
+   - Delete `app/test/widget_test.dart` created by `flutter create` (it references Flutter's template `MyApp` and fails to compile once `main.dart` is replaced).
    - In `app/pubspec.yaml`, add `swift_host: { path: ../framework/flutter }`.
    - In `app/android/app/build.gradle.kts`, set `minSdk = 28` and `ndkVersion = "30.0.16248370"`.
    - In `app/android/app/src/main/AndroidManifest.xml`, add `<meta-data android:name="dev.swift_host.library" android:value="myapp" />` inside `<application>`.
    - In `app/lib/main.dart`, call `SwiftHostBinding.ensureInitialized()`, open your library with `NativeLibrary.open('myapp')`, call your Swift setup function, attach with `SwiftHost.attach(native)`, and pass `SwiftView(host)` to `runApp`.
 
-4. **Compile Swift and build the APK.**
+4. **Compile Swift and build the APK** from the folder containing `framework/`, `swift/`, and `app/`:
 
    ```sh
    framework/tools/android-swift swift app
@@ -93,6 +151,8 @@ With a prebuilt archive, Swift compiles only your app's files. See [Prebuilt fra
 
    `android-swift` builds your `.so` library, copies it and `libc++_shared.so` into `app/android/app/src/main/jniLibs/arm64-v8a/`, strips debug symbols, and runs `android-check`. `android-apk` builds `app/build/app/outputs/flutter-apk/app-release.apk` for `android-arm64` and runs `android-check` on the APK to verify every needed symbol exists in packed libraries or Android 9 system libraries.
 {% /steps %}
+
+By default, a Flutter release APK is signed with the debug key and uses the application ID `com.example.app`. Change both before publishing.
 
 ## Building from source
 

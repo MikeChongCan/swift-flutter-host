@@ -11,6 +11,23 @@ Prebuilt `.swiftmodule` files can only be read by the exact Swift compiler that 
 - Install **Swift 6.4.4** from [swift.org](https://www.swift.org/install).
 - On a Mac, Xcode's bundled Swift does **not** work. Set `TOOLCHAINS` to the swift.org toolchain's bundle identifier and put its `usr/bin` directory first in `PATH` (see [Get started on Android](get-started-android.mdoc)).
 
+## Linux: missing shared libraries or `Invalid manifest` with linker errors
+
+**Errors:**
+
+- `swift --version`: `error while loading shared libraries: libncurses.so.6` (or `libxml2.so.2`)
+- `android-swift`: `error: 'swift': Invalid manifest` together with a linker error (`clang: error: unable to execute command: posix_spawn failed`, `ld.gold: error: cannot find -lc`, `cannot open crtbeginS.o`, or `cannot find -lgcc`)
+
+`Invalid manifest` together with a linker error means the host computer's own C and C++ development packages are missing (SwiftPM compiles `Package.swift` for the host machine first).
+
+- On Ubuntu 24.04, install the required packages listed in [Get started on Android](get-started-android.mdoc#set-up-the-tools) (`binutils`, `libc6-dev`, `libstdc++-13-dev`, `libncurses6`, `libxml2`, and the other listed packages).
+
+## Flutter: `fatal: detected dubious ownership in repository`
+
+When running Flutter as `root` or inside a container where the Flutter folder is owned by another UID, git refuses to read the Flutter repository.
+
+- Mark the Flutter folder as safe: `git config --global --add safe.directory <flutter folder>`.
+
 ## `SHA256SUMS` check fails on `canary`
 
 The `canary` release is replaced every time `main` passes CI. If it was replaced while you were downloading, the archive and `SHA256SUMS` come from two different commits.
