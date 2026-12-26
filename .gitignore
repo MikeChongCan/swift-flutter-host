@@ -14,3 +14,8 @@ GeneratedPluginRegistrant.java
 jniLibs/
 captures/
 target/
+/examples/todo/flutter/framework/
+/examples/todo/flutter/app/windows/swift-libraries/
+/examples/todo/apple/*.xcodeproj/
+/examples/todo/apple/*.xcworkspace/
+/examples/todo/apple/Derived/
