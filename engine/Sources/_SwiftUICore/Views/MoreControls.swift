@@ -1054,6 +1054,7 @@ public struct DatePicker<Label: View>: View {
     let components: DatePickerComponents
     let label: Label
     var range: ClosedRange<Date>?
+    @Environment(\.interfaceFamily) private var interfaceFamily
     @Environment(\.labelsHidden) private var labelsHidden
     @Environment(\.isInForm) private var isInForm
 
@@ -1077,10 +1078,14 @@ public struct DatePicker<Label: View>: View {
     }
 
     public var body: some View {
-        HStack {
-            if !labelsHidden { label }
-            if isInForm { Spacer(minLength: 8) }
-            _DatePickerControl(selection: selection, components: components, range: range)
+        if interfaceFamily == .phone {
+            _PhoneDatePicker(selection: selection, components: components, range: range, label: label)
+        } else {
+            HStack {
+                if !labelsHidden { label }
+                if isInForm { Spacer(minLength: 8) }
+                _DatePickerControl(selection: selection, components: components, range: range)
+            }
         }
     }
 }
