@@ -170,6 +170,7 @@ public struct _RenderInputs {
 @MainActor
 public struct _ViewInputs {
     unowned let host: ViewGraph
+    public var _graph: ViewGraph { host }
     var subgraph: Subgraph
     var environment: Attribute<EnvironmentValues>
     /// Placement assigned by the parent.

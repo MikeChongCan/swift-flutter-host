@@ -1,0 +1,173 @@
+import Foundation
+import SwiftUIHeadless
+@testable import SwiftUIUIKit
+import Testing
+import UniformTypeIdentifiers
+@testable import _SwiftUICore
+
+/// What an app's view heard, in order.
+@MainActor private final class Log { var lines: [String] = [] }
+
+private final class Probe: UIView {
+    let log: Log
+    init(_ log: Log) { self.log = log; super.init(frame: .zero) }
+    override func didMoveToWindow() { super.didMoveToWindow(); log.lines.append(window == nil ? "left the window" : "in a window") }
+    override func layoutSubviews() { super.layoutSubviews(); log.lines.append("size \(Int(bounds.width))x\(Int(bounds.height))") }
+}
+
+private struct ProbeView: UIViewRepresentable {
+    let log: Log
+    var isColoured = false
+    final class Coordinator { let made = "coordinator" }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+    func makeUIView(context: Context) -> Probe { log.lines.append("make, \(context.coordinator.made)"); return Probe(log) }
+    func updateUIView(_ view: Probe, context: Context) {
+        log.lines.append("update")
+        view.backgroundColor = isColoured ? .systemRed : .clear
+    }
+    static func dismantleUIView(_ view: Probe, coordinator: Coordinator) { MainActor.assumeIsolated { view.log.lines.append("dismantle") } }
+}
+
+private struct FolderPicker: UIViewControllerRepresentable {
+    let log: Log
+    func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.folder], asCopy: false)
+        picker.allowsMultipleSelection = false
+        picker.directoryURL = URL(fileURLWithPath: "/start")
+        picker.delegate = context.coordinator
+        return picker
+    }
+    func updateUIViewController(_ controller: UIDocumentPickerViewController, context: Context) {}
+    func makeCoordinator() -> Coordinator { Coordinator(log) }
+    final class Coordinator: NSObject, UIDocumentPickerDelegate {
+        let log: Log
+        init(_ log: Log) { self.log = log }
+        func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) { log.lines.append("picked \(urls.map(\.path))") }
+        func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) { log.lines.append("cancelled") }
+    }
+}
+
+private struct Camera: UIViewControllerRepresentable {
+    let log: Log
+    func makeUIViewController(context: Context) -> UIImagePickerController {
+        let picker = UIImagePickerController()
+        picker.sourceType = .camera
+        picker.delegate = context.coordinator
+        return picker
+    }
+    func updateUIViewController(_ controller: UIImagePickerController, context: Context) {}
+    func makeCoordinator() -> Coordinator { Coordinator(log) }
+    final class Coordinator: NSObject, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
+        let log: Log
+        init(_ log: Log) { self.log = log }
+        func imagePickerControllerDidCancel(_ picker: UIImagePickerController) { log.lines.append("cancelled") }
+    }
+}
+
+extension Shared {
+    @MainActor @Suite struct ViewTests {
+        private func host(_ view: some View, width: CGFloat = 300) -> TestHost {
+            TestHost(size: CGSize(width: width, height: 200)) { ViewGraph(rootView: view, backend: $0, proposedSize: ProposedViewSize(width: width, height: 200)) }
+        }
+
+        /// What was sent to the main queue before this has run.
+        private func mainQueue() async { await withCheckedContinuation { done in DispatchQueue.main.async { done.resume() } } }
+
+        private struct Switch: View {
+            let log: Log
+            var isShown = true, isColoured = false
+            var body: some View { if isShown { ProbeView(log: log, isColoured: isColoured) } }
+        }
+
+        @Test func aViewLivesInItsWindow() throws {
+            let log = Log(), host = host(Switch(log: log))
+            host.graph.update()
+            #expect(log.lines == ["make, coordinator", "update", "in a window", "size 300x200"])
+            log.lines = []
+            host.graph.setProposedSize(ProposedViewSize(width: 250, height: 100))
+            host.graph.update()
+            #expect(log.lines == ["size 250x100"])
+            log.lines = []
+            host.graph.setRootView(Switch(log: log, isShown: false))
+            host.graph.update()
+            #expect(log.lines == ["left the window", "dismantle"])
+        }
+
+        @Test func onlyAViewThatShowsSomethingIsReported() {
+            let log = Log()
+            var kept: TestHost?
+            #expect(Shared.notes { kept = host(Switch(log: log)); kept?.graph.update() } == [])
+            #expect(Shared.notes { kept?.graph.setRootView(Switch(log: log, isColoured: true)); kept?.graph.update() } == ["UIViewRepresentable"])
+        }
+
+        @Test func theWindowKnowsItsSizeSceneAndPlace() throws {
+            let first = host(Text("a")), second = host(Text("b"), width: 500)
+            let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            #expect(scenes.count == 2)
+            #expect(Set(scenes.map(\.session.persistentIdentifier)).count == 2)
+            let keys = scenes.flatMap(\.windows).filter(\.isKeyWindow), key = try #require(keys.first)
+            #expect(key.bounds.size == CGSize(width: 500, height: 200) && key === UIWindow.of(second.graph))
+            #expect(key.windowScene?.keyWindow === key && UIWindow.of(first.graph).windowScene?.keyWindow == nil)
+            #expect(key.windowScene?.activationState == .foregroundActive)
+            #expect(key.traitCollection.userInterfaceStyle == .light)
+            second.graph.setEnvironment { ($0.colorScheme, $0.scenePhase) = (.dark, .background) }
+            #expect(key.traitCollection.userInterfaceStyle == .dark && key.windowScene?.activationState == .background)
+        }
+
+        @Test func aWindowKeepsNoGraphAlive() {
+            weak var window: UIWindow?
+            do {
+                let host = host(Text("a"))
+                window = UIWindow.of(host.graph)
+                #expect(window != nil)
+            }
+            #expect(window == nil)
+        }
+
+        @Test func aPickerAsksTheSystemAndAnswersOnce() async {
+            let log = Log(), host = host(FolderPicker(log: log))
+            host.backend.pickedFiles = [URL(fileURLWithPath: "/books")]
+            host.graph.update()
+            await mainQueue()
+            #expect(log.lines == ["picked [\"/books\"]"])
+            #expect(host.backend.fileDialogs.map(\.canChooseDirectories) == [true])
+            #expect(host.backend.fileDialogs.first?.options.defaultDirectory?.path == "/start")
+        }
+
+        @Test func aPickerWithoutAnAnswerIsCancelled() async {
+            let log = Log(), host = host(FolderPicker(log: log))
+            host.graph.update()
+            await mainQueue()
+            #expect(log.lines == ["cancelled"])
+        }
+
+        @Test func thereIsNoCamera() async {
+            let log = Log()
+            var isThere = true
+            #expect(Shared.notes { isThere = UIImagePickerController.isSourceTypeAvailable(.camera) } == ["UIImagePickerController"])
+            let host = host(Camera(log: log))
+            host.graph.update()
+            await mainQueue()
+            #expect(!isThere && log.lines == ["cancelled"])
+        }
+
+        @Test func nothingIsPresentedAndThatIsReported() {
+            let host = host(Text("a")), window = UIWindow.of(host.graph)
+            #expect(Shared.notes { _ = window.rootViewController } == ["UIWindow.rootViewController"])
+            let controller = UIHostingController(rootView: Text("b"))
+            #expect(Shared.notes { UIViewController().present(controller, animated: true) } == ["UIViewController.present"])
+            #expect(Shared.notes { _ = UITextField.textDidBeginEditingNotification } == ["UITextFieldTextDidBeginEditingNotification"])
+        }
+
+        @Test func subviewsMove() {
+            let log = Log(), host = host(Text("a")), parent = UIView(), child = Probe(log)
+            parent.addSubview(child)
+            #expect(log.lines == [])
+            UIWindow.of(host.graph).addSubview(parent)
+            #expect(log.lines == ["in a window"] && child.window === UIWindow.of(host.graph))
+            child.removeFromSuperview()
+            #expect(log.lines == ["in a window", "left the window"] && parent.subviews.isEmpty)
+        }
+    }
+}
