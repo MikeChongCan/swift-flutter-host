@@ -27,8 +27,10 @@ public final class SwiftHostPlugin implements FlutterPlugin, ActivityAware {
     }
     SystemServices.context = binding.getApplicationContext();
     setTemporaryFolder(binding.getApplicationContext());
+    SystemTimeZone.prepare(binding.getApplicationContext());
     System.loadLibrary(libraryName(binding.getApplicationContext()));
     TextChannel.register();
+    SystemTimeZone.watch(binding.getApplicationContext());
     // Android has forgotten the alarms if the user has stopped the app in the settings.
     Notifications.refresh(binding.getApplicationContext());
   }
@@ -44,6 +46,7 @@ public final class SwiftHostPlugin implements FlutterPlugin, ActivityAware {
     activity = binding;
     MediaPicker.attach(binding);
     Notifications.attach(binding);
+    SystemTimeZone.attach(binding);
   }
 
   @Override
@@ -55,6 +58,7 @@ public final class SwiftHostPlugin implements FlutterPlugin, ActivityAware {
     if (activity != null) {
       MediaPicker.detach(activity, comesBack);
       Notifications.detach(activity, comesBack);
+      SystemTimeZone.detach(activity);
     }
     activity = null;
   }

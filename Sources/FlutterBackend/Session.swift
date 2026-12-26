@@ -108,6 +108,14 @@ public final class Session {
         step(at: time)
     }
 
+    func followTimeZone() {
+        let defaults = EnvironmentValues()
+        graph.setEnvironment {
+            $0.timeZone = defaults.timeZone
+            $0.calendar = defaults.calendar
+        }
+    }
+
     /// The app sees every phase in its order, as on iOS: active, inactive, background, inactive, active. A platform can send two of them
     /// without a frame between; then the first is shown to the app here. Leaving the visible state always updates once more, because no
     /// frame follows: apps save in `onChange(of: scenePhase)`.

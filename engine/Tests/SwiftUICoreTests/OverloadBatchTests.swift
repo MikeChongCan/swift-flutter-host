@@ -191,6 +191,23 @@ struct OverloadBatchTests {
         #expect(color?.frame.width == 100) // the content's frame change is not animated
     }
 
+    @Test func fixedDatesResolveWithoutATimer() {
+        let date = Date(timeIntervalSince1970: 0)
+        for style in [Text.DateStyle.time, .date] {
+            let text = Text(date, style: style)
+            let formatter = DateFormatter()
+            formatter.locale = _AppLocale.current
+            formatter.timeStyle = style == .time ? .short : .none
+            formatter.dateStyle = style == .date ? .long : .none
+            #expect(text.storage == .date(date, style))
+            #expect(!text.isTimeDependent)
+            #expect(text.plainString == formatter.string(from: date))
+        }
+        for style in [Text.DateStyle.relative, .offset, .timer] {
+            #expect(Text(date, style: style).isTimeDependent)
+        }
+    }
+
     @Test func timersColorsMixAndTabs() {
         let start = Date().addingTimeInterval(-65)
         #expect(Text(timerInterval: start...start.addingTimeInterval(3600), countsDown: false).plainString == "1:05")

@@ -4,6 +4,7 @@ Read `VISION.md` first. Its three rules are fixed.
 
 - **No fakes.** Do not stub a feature and call it done. If something is impossible, prove it with a minimal case.
 - **Never silent.** An API that is not supported, or only partly, must say so: compiler message, debug banner, release log.
+- **Own bridges.** Where Swift lacks something on a platform (a time zone, `URLSession`), close the gap with our own bridge in Java or Kotlin, C++ or Rust.
 - **No SDKs of other companies.** Do not plan, build or count stand-ins for them (analytics, crash reports, ads, payments and the like). The app that needs one writes that part natively for each platform: `docs/other-sdks.md`. `addons/PostHog` is the only exception and gets no more features.
 - **Real numbers.** A check that did not run is "not run", never PASS.
 - **Threads.** Swift main-actor code runs only on the OS main thread, inside a direct call from Dart. One exception: on Windows, timers of Foundation's run loop fire from the message loop of that thread, without a layout. If Dart's UI thread is another thread, refuse to start.

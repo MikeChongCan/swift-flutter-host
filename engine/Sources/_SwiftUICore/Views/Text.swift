@@ -327,7 +327,7 @@ public struct Text: Equatable {
         case localized(LocalizedStringKey, tableName: String?, bundle: Bundle?)
         /// An inline image (`Text(Image)`, `"\(Image(...))"` interpolation).
         case image(Image)
-        /// A date shown relative to now (`.relative`, `.offset`, `.timer`): formatted when resolved.
+        /// Format when resolved so even a fixed date follows a change of time zone.
         case date(Date, DateStyle)
         case timerInterval(ClosedRange<Date>, pauseTime: Date?, countsDown: Bool, showsHours: Bool)
         /// A formatted value, formatted in the environment's locale when resolved.
@@ -368,10 +368,7 @@ public struct Text: Equatable {
     public enum DateStyle: Hashable, Sendable { case time, date, relative, offset, timer }
 
     public init(_ date: Date, style: DateStyle) {
-        switch style {
-        case .time, .date: storage = .verbatim(Text.format(date, style: style, now: Date()))
-        case .relative, .offset, .timer: storage = .date(date, style)
-        }
+        storage = .date(date, style)
     }
 
     /// A timer counting within `timerInterval` (live; frozen at `pauseTime`).
@@ -382,6 +379,7 @@ public struct Text: Equatable {
     /// Whether the text changes with time (updated every second while shown).
     var isTimeDependent: Bool {
         switch storage {
+        case .date(_, .time), .date(_, .date): return false
         case .date, .timerInterval: return true
         case .concatenated(let parts): return parts.contains(where: \.isTimeDependent)
         default: return false

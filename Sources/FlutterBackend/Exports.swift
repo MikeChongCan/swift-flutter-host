@@ -53,6 +53,7 @@ public func sf_attach(_ info: UnsafePointer<sf_attach_info>) -> UnsafePointer<sf
     guard isReady else { return nil }
     // Before the app: it asks for notifications when it is launched.
     if NotificationSystems.current == nil { NotificationSystems.current = HostNotifications.shared }
+    MainActor.assumeIsolated { HostTimeZone.start() }
     let images = CatalogImage.read(UnsafeBufferPointer(start: info.images, count: Int(info.images_length)))
     return call(session: nil) {
         // Work of the last session, before the app builds its new state.

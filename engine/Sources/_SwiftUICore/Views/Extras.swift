@@ -706,15 +706,16 @@ public enum UserInterfaceSizeClass: Hashable, Sendable { case compact, regular }
 public enum ScenePhase: Hashable, Sendable { case background, inactive, active }
 
 struct LocaleKey: EnvironmentKey { static let defaultValue = _AppLocale.current }
+// The user can change the time zone while the app runs. Both defaults must follow it.
 struct CalendarKey: EnvironmentKey {
-    static let defaultValue: Calendar = {
+    static var defaultValue: Calendar {
         guard let locale = _AppLocale.locale else { return .current }
         var calendar = Calendar.current
         calendar.locale = locale
         return calendar
-    }()
+    }
 }
-struct TimeZoneKey: EnvironmentKey { static let defaultValue = TimeZone.current }
+struct TimeZoneKey: EnvironmentKey { static var defaultValue: TimeZone { .current } }
 struct HorizontalSizeClassKey: EnvironmentKey { static let defaultValue: UserInterfaceSizeClass? = .regular }
 struct VerticalSizeClassKey: EnvironmentKey { static let defaultValue: UserInterfaceSizeClass? = .regular }
 struct ScenePhaseKey: EnvironmentKey { static let defaultValue = ScenePhase.active }

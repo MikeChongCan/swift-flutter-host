@@ -33,7 +33,7 @@ and then calls `didReceive`, also if the app was closed. Set the delegate when t
 | | |
 |---|---|
 | Android 9 to 11 | On time |
-| Android 12 and later | On time while the app's process is active (on 12 and 13 only while the phone is awake too), else up to ten minutes late. Later still while the phone sleeps deeply or saves battery |
+| Android 12 and later | On time while the app's process is active, else up to ten minutes late. On 12 and 13 the phone must also have stayed awake since scheduling. If it slept in between or the clock was set, delivery can be up to ten minutes late even while the phone is awake. Later still while the phone sleeps deeply or saves battery |
 | The app has `SCHEDULE_EXACT_ALARM` or `USE_EXACT_ALARM` | On time. Google Play restricts both, so name one only if your app needs it. It is used by itself; the user is never asked for it |
 
 **What stays.** Notifications are set again after a restart of the phone, an update of the app and a change of the time zone, where a trigger without a

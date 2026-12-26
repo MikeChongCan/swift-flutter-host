@@ -14,7 +14,7 @@ public enum _AppLocale {
     nonisolated(unsafe) static var lprojNames: [String] = []
 
     /// Sets the app's locale from an identifier ("de_DE", "zh-Hans-CN"). Call before any view resolves: the
-    /// environment's defaults are read once.
+    /// environment's default locale is read once.
     public static func set(identifier: String) {
         locale = Locale(identifier: identifier)
         #if !canImport(ObjectiveC)

@@ -178,11 +178,18 @@ int32_t sf_notify(int32_t operation, const uint8_t *text, int32_t length, sf_tex
 /// `event` comes on any thread. Call it once, before the first operation.
 void sf_notify_events(void (*event)(int32_t event));
 
+// MARK: Time zone
+
+/// On the main thread after the user changes the zone. TZFILE already has the new one.
+/// If the zone changed before this call, calls changed at once.
+void sf_time_zone_changes(void (*changed)(void));
+
 #ifdef __ANDROID__
 /// `java`: the JNIEnv of a call from the plugin's Java code. False: Java has an exception, the plugin and this library do not fit.
 bool sf_services_register(void *java);
 bool sf_media_register(void *java);
 bool sf_notifications_register(void *java);
+bool sf_time_zone_register(void *java);
 #endif
 
 // MARK: What every call returns (plan, rule 4)

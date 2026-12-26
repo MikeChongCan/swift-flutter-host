@@ -13,6 +13,14 @@ These system services work through Flutter and the native host code in `Sources/
 | File preview | `.quickLookPreview(_:)` | External app via read-only `ContentProvider` | External app via ShellExecute (programs blocked) |
 | Screen reader announcements | `AccessibilityNotification.Announcement`, `UIAccessibility.post` | Via Flutter `SemanticsService` | Via Flutter `SemanticsService` |
 
+## Time zone
+
+On Android, Foundation uses the phone's time zone. On Android 10 and later it also uses the phone's zone rules. On Android 9, or if the rules cannot be read, the host logs a warning and uses the rules that came with Swift.
+
+When the zone changes while the app runs, the host updates the SwiftUI environment and posts `NSSystemTimeZoneDidChange`, as on iOS. An app's own `NSTimeZone.default` stays in effect unless it matches the phone's zone just before the change, when Foundation cannot tell them apart. A `Calendar` or `DateFormatter` the app keeps still has the old zone. Make a new one to pick up the change.
+
+If Foundation does not know the zone, the log names the requested zone and the one in use. If the offset differs from the phone's, the log gives both offsets in seconds. If only CoreFoundation cannot load the new zone, the log warns that `DateFormatter` and `Calendar.current` use today's fixed offset and miss daylight saving changes.
+
 ## Clipboard
 
 - **API:** `UIPasteboard.general.string` (get and set).

@@ -5,6 +5,14 @@ import Observation
 import SwiftUIUIKit
 import SwiftUIUserNotifications
 import _SwiftUICore
+@preconcurrency import Combine
+#if os(Android)
+import Android
+#elseif canImport(Darwin)
+import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
 
 @MainActor @Observable final class NotifyModel {
     static let shared = NotifyModel()
@@ -44,6 +52,57 @@ final class NotifyDelegate: UNUserNotificationCenterDelegate {
     }
 }
 
+private struct ZoneClock: View {
+    @Environment(\.timeZone) private var zone
+    @Environment(\.calendar) private var calendar
+    @State private var now = Date()
+    @State private var changes = 0
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("\(zone.identifier)  \(style)")
+            Text("DateFormatter \(formatted)  C \(local)  calendar \(calendar.timeZone.identifier)").font(.system(size: 13))
+        }
+        .onAppear { logZone() }
+        .onReceive(NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange)) { _ in
+            now = Date()
+            changes += 1
+        }
+        // Wait for the graph to give this view the new environment.
+        .onChange(of: changes) { _, _ in logZone() }
+        .task {
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(1)) } catch { break }
+                now = Date()
+            }
+        }
+    }
+
+    private var style: String { now.formatted(date: .omitted, time: .standard) }
+
+    private var formatted: String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "HH:mm:ss"
+        return formatter.string(from: now)
+    }
+
+    private var local: String {
+        #if os(Android) || canImport(Darwin) || canImport(Glibc)
+        var timestamp = time_t(now.timeIntervalSince1970)
+        var value = tm()
+        guard localtime_r(&timestamp, &value) != nil else { return "unavailable" }
+        return String(format: "%02d:%02d:%02d", value.tm_hour, value.tm_min, value.tm_sec)
+        #else
+        return "unavailable"
+        #endif
+    }
+
+    private func logZone() {
+        sf_log("GATE notify zone \(TimeZone.current.identifier) environment \(zone.identifier) calendar \(calendar.timeZone.identifier) style \(style) DateFormatter \(formatted) C \(local)")
+    }
+}
+
 struct Notify: View {
     private var model: NotifyModel { .shared }
     private var center: UNUserNotificationCenter { .current() }
@@ -68,6 +127,7 @@ struct Notify: View {
                 Button("Cancel all") { center.removeAllPendingNotificationRequests() }
                 Button("Clear the shown ones") { center.removeAllDeliveredNotifications() }
             }
+            ZoneClock()
             ForEach(model.lines.indices, id: \.self) { Text(model.lines[$0]).font(.system(size: 13)) }
         }
         .padding(24)
