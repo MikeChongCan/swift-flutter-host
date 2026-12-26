@@ -267,9 +267,9 @@ private struct _SafeAreaInsetLayout<Inset: View>: ViewModifier {
         var insetInputs = inputs.child(geometry: insetGeometry, path: "safeAreaInset")
         insetInputs.stackAxis = nil
         let inset = Inset._makeView(view: modifier.project(inputs) { $0.inset }, inputs: insetInputs)
-        let layout = inputs.makeLayoutAttribute {
+        let layout = inputs.makeLayoutAttribute { [child = primary.layout, bar = inset.layout] in
             let value = modifier.value
-            return SafeAreaInsetComputer(child: primary.layout.value, inset: inset.layout.value,
+            return SafeAreaInsetComputer(child: child.value, inset: bar.value,
                                          edge: value.edge, alignment: value.alignment, spacing: value.spacing,
                                          direction: inputs.environment.value.layoutDirection,
                                          path: inputs.path, tracer: inputs.tracer)
