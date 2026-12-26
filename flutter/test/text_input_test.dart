@@ -46,7 +46,11 @@ void main() {
   test('the answer to a key goes out when Android has done the edit of the key before', () async {
     SwiftHostBinding.ensureInitialized();
     final library = SwiftHostBinding.library = _Library(), events = library.events;
+    // Flutter holds messages back for a microtask after a channel's first handler, and keeps only the last one. Whether Flutter's own handler is
+    // there already depends on the machine's speed, so begin without one and let that microtask pass.
+    SystemChannels.keyEvent.setMessageHandler(null);
     SystemChannels.keyEvent.setMessageHandler((key) async => events.add('key'));
+    await null;
     final done = <Future<void>>[];
     // Both keys come before the first answer. Android makes the edit in a turn of its own after an answer.
     for (final key in [1, 2]) {
