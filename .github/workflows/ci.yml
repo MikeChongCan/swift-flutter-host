@@ -139,26 +139,44 @@ jobs:
         with: { name: exports-windows, path: exports.txt, retention-days: 3 }
 
   # Prebuilt archives. First they are made, then small apps are built on computers that have only the archive.
-  # The macro plug-in for Macs must be built on a Mac, and Macs are scarce. So it is kept in the cache until its source, swift-syntax (the only
-  # package in engine/Package.resolved) or Swift changes. The number in the key is for a change of how tools/prebuilt builds it.
+  # Check the cached Mac plug-in on Linux before deciding whether a Mac is needed.
+  # Tags always build it clean. The only cache writer is the Mac build below.
   macro-key:
     name: Is the macro plug-in for Macs there?
     runs-on: ubuntu-24.04
     outputs:
       key: ${{ steps.key.outputs.key }}
-      there: ${{ steps.cache.outputs.cache-hit }}
+      there: ${{ steps.cached.outcome == 'success' }}
     steps:
       - uses: actions/checkout@v7
       - id: key
-        run: echo "key=macro-macos-arm64-1-swift$SWIFT_VERSION-${{ hashFiles('engine/Sources/SwiftUIMacros/**', 'engine/Package.resolved') }}" | tee -a "$GITHUB_OUTPUT"
+        run: echo "key=macro-macos-26-arm64-2-swift$SWIFT_VERSION-${{ hashFiles('engine/Sources/SwiftUIMacros/**', 'engine/Package.swift', 'engine/Package.resolved', 'tools/prebuilt') }}" | tee -a "$GITHUB_OUTPUT"
       - id: cache
+        if: github.ref_type != 'tag'
         uses: actions/cache/restore@v5
-        with: { path: .build/macro/SwiftUIMacros, key: "${{ steps.key.outputs.key }}", lookup-only: true }
+        continue-on-error: true
+        with: { path: .build/macro, key: "${{ steps.key.outputs.key }}" }
+      - id: verify
+        name: Check and pack the cached plug-in
+        if: steps.cache.outcome == 'success' && steps.cache.outputs.cache-hit == 'true'
+        continue-on-error: true
+        run: |
+          cd .build/macro
+          test -s SwiftUIMacros
+          test "$(wc -l < SHA256SUMS | tr -d ' ')" = 1
+          grep -Eq '^[0-9a-f]{64}  SwiftUIMacros$' SHA256SUMS
+          sha256sum --check --strict SHA256SUMS
+          tar -cf "$RUNNER_TEMP/macro.tar" SwiftUIMacros SHA256SUMS
+      - id: cached
+        if: steps.verify.outcome == 'success'
+        uses: actions/upload-artifact@v6
+        continue-on-error: true
+        with: { name: macro-cached, path: "${{ runner.temp }}/macro.tar", if-no-files-found: error, retention-days: 3 }
 
   macro:
     name: Macro plug-in for Macs
     needs: macro-key
-    # Nothing to do when it is there. The job runs all the same: after a skipped job GitHub skips all that follow, also the release.
+    # Keep the job running even on a hit, so downstream jobs are not skipped.
     runs-on: ${{ needs.macro-key.outputs.there == 'true' && 'ubuntu-24.04' || 'macos-26' }}
     timeout-minutes: 30
     env:
@@ -168,10 +186,20 @@ jobs:
       - if: env.BUILD == 'true'
         uses: ./.github/actions/setup-swift
       - if: env.BUILD == 'true'
-        run: tools/prebuilt macro .build/macro/SwiftUIMacros && file .build/macro/SwiftUIMacros && otool -L .build/macro/SwiftUIMacros
-      - if: env.BUILD == 'true'
+        run: |
+          tools/prebuilt macro .build/macro/SwiftUIMacros
+          file .build/macro/SwiftUIMacros
+          otool -L .build/macro/SwiftUIMacros
+          cd .build/macro
+          shasum -a 256 SwiftUIMacros > SHA256SUMS
+          tar -cf "$RUNNER_TEMP/macro.tar" SwiftUIMacros SHA256SUMS
+      - if: env.BUILD == 'true' && github.ref_type != 'tag'
         uses: actions/cache/save@v5
-        with: { path: .build/macro/SwiftUIMacros, key: "${{ needs.macro-key.outputs.key }}" }
+        continue-on-error: true
+        with: { path: .build/macro, key: "${{ needs.macro-key.outputs.key }}" }
+      - if: env.BUILD == 'true'
+        uses: actions/upload-artifact@v6
+        with: { name: macro-built, path: "${{ runner.temp }}/macro.tar", if-no-files-found: error, retention-days: 3 }
 
   prebuilt-android:
     name: Prebuilt archive (Android)
@@ -181,8 +209,13 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-android
-      - uses: actions/cache/restore@v5
-        with: { path: .build/macro/SwiftUIMacros, key: "${{ needs.macro-key.outputs.key }}", fail-on-cache-miss: true }
+      - uses: actions/download-artifact@v7
+        with: { name: "${{ needs.macro-key.outputs.there == 'true' && 'macro-cached' || 'macro-built' }}", path: "${{ runner.temp }}/macro" }
+      - run: |
+          mkdir -p .build/macro
+          tar -xf "$RUNNER_TEMP/macro/macro.tar" -C .build/macro
+          cd .build/macro
+          sha256sum --check --strict SHA256SUMS
       - run: tools/prebuilt archive android-arm64 "$RELEASE" "$RUNNER_TEMP/out" macos-arm64=.build/macro/SwiftUIMacros
       - uses: actions/upload-artifact@v6
         with: { name: archive-android, path: "${{ runner.temp }}/out/*", compression-level: 0, retention-days: 7 }
