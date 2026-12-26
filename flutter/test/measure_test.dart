@@ -1,22 +1,24 @@
 import 'dart:convert';
 import 'dart:ffi';
+import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:flutter/services.dart' show FontLoader;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:swift_host/src/text.dart';
 import 'package:swift_host/swift_host.dart';
 
 /// A text as Swift writes it (ByteWriter.text).
-Uint8List _text(String string, {int lineLimit = 0, double size = 16, int flags = 0, int weight = 400}) {
+Uint8List _text(String string, {int lineLimit = 0, double size = 16, int flags = 0, int weight = 400, int alignment = 0}) {
   final bytes = BytesBuilder(), utf = utf8.encode(string);
   void f32(double value) => bytes.add((ByteData(4)..setFloat32(0, value, Endian.little)).buffer.asUint8List());
   void i32(int value) => bytes.add((ByteData(4)..setInt32(0, value, Endian.little)).buffer.asUint8List());
   f32(size);
   bytes.add([weight & 0xff, weight >> 8, 0, 0, flags]);
-  i32(0);
+  i32(-16777216);
   i32(lineLimit);
-  bytes.addByte(0);
+  bytes.addByte(alignment);
   f32(0);
   f32(0);
   i32(utf.length);
@@ -42,12 +44,71 @@ class _Baselines extends Fake implements ui.Canvas {
   @override
   void drawParagraph(ui.Paragraph paragraph, ui.Offset offset) {
     for (final line in paragraph.computeLineMetrics()) {
-      values.add(offset.dy + paragraph.alphabeticBaseline + line.baseline - paragraph.getLineMetricsAt(0)!.baseline);
+      values.add(offset.dy + paragraph.alphabeticBaseline.round() + line.baseline - paragraph.getLineMetricsAt(0)!.baseline);
     }
   }
 }
 
 void main() {
+  testWidgets('unbounded alignment preserves hard breaks and the two heights used by the stack', (_) async {
+    for (final (string, size, limit) in [('North\nSouth', 17.0, 0), ('West\nEast!', 13.0, 3)]) {
+      for (final align in [0, 1, 2]) {
+        final bytes = _text(string, size: size, flags: 5 << 2, lineLimit: limit, alignment: align);
+        final metrics = _measure(bytes, -1);
+        final expected = size == 17 ? 127 / 3 : 101 / 3;
+        expect(metrics[0], size * 5);
+        expect((metrics[1] * 3).ceil() / 3, expected);
+        expect(metrics[3], size + 5);
+        expect(_measure(bytes, metrics[0] + 0.01), metrics);
+        expect(_measure(bytes, -1), metrics);
+        final text = WireText.read(WireReader(bytes));
+        final paragraph = text.layout(metrics[0] + 0.01, height: expected);
+        expect(paragraph.numberOfLines, 2);
+        expect(paragraph.didExceedMaxLines, isFalse);
+        final painting = TextPainting(text, paragraph);
+        final canvas = _Baselines();
+        painting.paint(canvas, 3);
+        expect(canvas.values.length, 2);
+        expect(canvas.values.last - canvas.values.first, closeTo(size + 5, 0.001));
+        painting.dispose();
+      }
+    }
+    for (final string in ['A\r\nB', 'A\n\nB', 'A\n', 'A\u2028B']) {
+      final left = _measure(_text(string), -1);
+      expect(_measure(_text(string, alignment: 1), -1), left);
+      expect(_measure(_text(string, alignment: 2), -1), left);
+    }
+  });
+
+  testWidgets('Roboto capital H ends on the target baseline after canvas scaling', (tester) async {
+    await tester.runAsync(() async {
+      final root = File(Platform.resolvedExecutable).parent.parent.parent.path;
+      final file = File('$root/material_fonts/Roboto-Regular.ttf');
+      await (FontLoader('monospace')..addFont(file.readAsBytes().then(ByteData.sublistView))).load();
+      for (final (size, pitch) in [(12, 16), (13, 18), (17, 22), (34, 41)]) {
+        final text = WireText.read(WireReader(_text('H', size: size.toDouble(), flags: 1 | ((pitch - size) << 2))));
+        final painting = TextPainting(text, text.layout(50));
+        for (final scale in [1.0, 2.0, 2.5, 3.0, 24.0]) {
+          final recorder = ui.PictureRecorder();
+          painting.paint(ui.Canvas(recorder)..scale(scale), scale);
+          final picture = recorder.endRecording();
+          final side = (scale * 50).ceil();
+          final image = picture.toImageSync(side, side);
+          final bytes = (await image.toByteData(format: ui.ImageByteFormat.rawRgba))!;
+          var i = bytes.lengthInBytes - 1;
+          while (i > 0 && bytes.getUint8(i) < 128) {
+            i -= 4;
+          }
+          final bottom = 1 + i ~/ (4 * side);
+          image.dispose();
+          picture.dispose();
+          expect(bottom, (size * 1950 / 2048 * scale).round(), reason: '$size pt at $scale');
+        }
+        painting.dispose();
+      }
+    });
+  });
+
   testWidgets('fixed text paints each line at its independently rounded baseline', (_) async {
     final text = WireText.read(WireReader(_text('A\nB\nC', size: 17)));
     final painting = TextPainting(text, text.layout(200));
@@ -62,7 +123,6 @@ void main() {
     }
     painting.dispose();
   });
-
 
   testWidgets('the first line, baseline and line distance agree with iOS at 17 points', (_) async {
     for (final weight in [100, 400, 600, 700, 900]) {
@@ -79,7 +139,7 @@ void main() {
         for (final (scale, baseline) in [(1.0, 16.0), (2.0, 16.0), (2.5, 16.0), (3.0, 49 / 3)]) {
           expect((metrics[2] * scale).round() / scale, baseline);
           final dy = text.paintOffset(paragraph, scale);
-          expect(paragraph.alphabeticBaseline + dy, closeTo(baseline, 0.001));
+          expect(paragraph.alphabeticBaseline.round() + dy, closeTo(baseline, 0.001));
           final first = paragraph.getLineMetricsAt(0)!;
           final last = paragraph.getLineMetricsAt(count - 1)!;
           expect(last.baseline - first.baseline, closeTo(22 * (count - 1), 0.001));

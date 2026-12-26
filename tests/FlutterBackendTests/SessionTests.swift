@@ -547,6 +547,31 @@ struct Batch {
         #expect(reserved.graph.sizeThatFits(.unspecified).height == 64.5)
     }
 
+    @Test func hardBreaksSurviveTheUnboundedStackProbe() throws {
+        // The same two strings and Dart measureText results as in measure_test.dart (Ahem).
+        text.metrics = { bytes in
+            let centred = bytes[17] == 1
+            let size: CGFloat = centred ? 17 : 13
+            let pitch = size + 5
+            let second: CGFloat = bytes[13] == 1 ? 0 : pitch
+            return TextSize(width: size * 5, height: size * 2444 / 2048 + second, firstBaseline: size * 1950 / 2048, lineHeight: pitch)
+        }
+        let sample = session(VStack(spacing: 12) {
+            Text(verbatim: "North\nSouth").multilineTextAlignment(.center)
+            Text(verbatim: "West\nEast!").font(.footnote).multilineTextAlignment(.trailing).lineLimit(3)
+        })
+        sample.frame(time: 100, size: CGSize(width: 300, height: 240), pixelRatio: 3)
+        let bytes = try #require(sample.takeBatch())
+        let batch = Batch(bytes)
+        let expected: [(String, CGFloat, CGFloat)] = [("North\nSouth", 85, 127.0 / 3), ("West\nEast!", 65, 101.0 / 3)]
+        for (label, width, height) in expected {
+            let id = try #require(batch.texts.first(where: { $0.value == label })?.key)
+            let frame = try #require(batch.frames[id])
+            #expect(frame.width == width)
+            #expect(abs(frame.height - height) < 0.0001)
+        }
+    }
+
     @Test func aKnownTextIsMeasuredOnceUntilItsSurroundingsChange() throws {
         let session = session(Text("same")), id = try #require(frame(session, 100).texts.keys.first)
         guard case .text(let same)? = session.backend.node(id)?.content else { Issue.record("no text"); return }

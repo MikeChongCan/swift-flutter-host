@@ -105,7 +105,7 @@ void main() {
     await tester.runAsync(() => (FontLoader('monospace')..addFont(font.readAsBytes().then(ByteData.sublistView))).load());
     const words = ['a', 'to', 'the', 'with', 'longer', 'illustrate', 'wrapping,', 'i', 'W.', 'MMM', 'ffi', '1234'];
     final random = Random(1);
-    var otherLines = 0;
+    var otherLines = 0, logicalDifferences = 0;
     for (var i = 0; i < 6000; i++) {
       final ratio = const [1.0, 1.25, 1.5, 2.0, 2.625, 3.5][random.nextInt(6)], isUnlimited = random.nextInt(4) == 0;
       final string = List.generate(1 + random.nextInt(14), (_) => words[random.nextInt(words.length)]).join(random.nextInt(9) == 0 ? '\n' : ' ');
@@ -127,7 +127,13 @@ void main() {
         ..f32(0)
         ..string(string);
       final bytes = content.body();
-      final measured = WireText.read(WireReader(bytes)).layout(isUnlimited ? double.infinity : 30 + random.nextDouble() * 300);
+      final text = WireText.read(WireReader(bytes));
+      final measured = text.layout(isUnlimited ? double.infinity : 30 + random.nextDouble() * 300);
+      // Also check the logical height Swift sends, which can differ from the native paragraph height.
+      final logicalHeight = (text.lines!.paragraphHeight(measured) * ratio - 0.001).ceil() / ratio;
+      final logical = text.layout((measured.longestLine * ratio).ceil() / ratio + 0.01, height: logicalHeight);
+      if (logical.numberOfLines != measured.numberOfLines || logical.didExceedMaxLines != measured.didExceedMaxLines) logicalDifferences++;
+      logical.dispose();
       writer
         ..bytes(bytes)
         ..op(3, 1);
@@ -140,5 +146,6 @@ void main() {
     }
     // The part of a pixel that Swift adds can hold one more letter. Painting the measured paragraph itself ends that (gate 2).
     expect(otherLines, lessThan(6));
+    expect(logicalDifferences, lessThan(6));
   });
 }

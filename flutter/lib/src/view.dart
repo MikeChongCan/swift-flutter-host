@@ -10,6 +10,7 @@ import 'host.dart';
 import 'scene.dart';
 import 'scroll.dart';
 import 'semantics.dart';
+import 'text.dart' show paintedBaseline;
 
 /// Shows the host's scene. Minimal host for gate 0: text fields lie on top of the painted nodes. The one host widget with the scene's
 /// z-order (plan, rule 29) replaces it at gate 2.
@@ -421,6 +422,6 @@ class _RenderFieldLine extends RenderShiftedBox {
     box.layout(constraints.copyWith(maxHeight: constraints.maxHeight + _leading), parentUsesSize: true);
     size = constraints.constrain(Size(box.size.width, math.max(0.0, box.size.height - _leading)));
     final actual = box.getDistanceToBaseline(TextBaseline.alphabetic)!;
-    (box.parentData! as BoxParentData).offset = Offset(0, _baseline - actual);
+    (box.parentData! as BoxParentData).offset = Offset(0, _baseline - paintedBaseline(actual));
   }
 }

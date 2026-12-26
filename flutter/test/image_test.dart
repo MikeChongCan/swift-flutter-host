@@ -130,6 +130,19 @@ void main() {
       expect(at(50, 60), clear);
     });
 
+    test('a resizable picture starts on a whole pixel at a half-pixel origin', () async {
+      final scene = await shown(pixelRatio: 3);
+      final writer = Writer()
+        ..op(3, 1)
+        ..f32s([5.5, 5.5, 20, 10]);
+      scene.apply(writer.batch());
+      final at = await pixels(scene, scale: 3);
+      expect(at(16, 22), clear);
+      expect(at(17, 22), green);
+      expect(at(22, 16), clear);
+      expect(at(22, 17), green);
+    });
+
     test('comes from the file for the screen, also when that changes', () async {
       final scene = await shown(pixelRatio: 2);
       expect((await pixels(scene))(10, 25), green);

@@ -110,16 +110,21 @@ class WireText {
 
   ui.Paragraph layout(double width, {double? height}) {
     final constraints = ui.ParagraphConstraints(width: width);
-    final paragraph = _build(lineLimit)..layout(constraints);
-    final budget = height == null || !height.isFinite ? null : lines?.linesFitting(height);
+    // SkParagraph discards the lines of centred and right-aligned text at infinite width.
+    final alignment = width.isInfinite ? ui.TextAlign.left : align;
+    final paragraph = _build(lineLimit, alignment: alignment)..layout(constraints);
+    // Flutter rounds advances to whole points. A frame that holds the native
+    // paragraph already needs no truncation, even if the logical pitch is taller.
+    if (height == null || height >= paragraph.height) return paragraph;
+    final budget = lines?.linesFitting(height);
     if (budget == null || paragraph.numberOfLines <= budget) return paragraph;
     paragraph.dispose();
-    return _build(budget)..layout(constraints);
+    return _build(budget, alignment: alignment)..layout(constraints);
   }
 
   double paintOffset(ui.Paragraph paragraph, double scale) {
     final target = lines?.baseline(scale);
-    return target == null ? 0 : target - paragraph.alphabeticBaseline;
+    return target == null ? 0 : target - paintedBaseline(paragraph.alphabeticBaseline);
   }
 
   ui.Paragraph _build(int limit, {String? fragment, ui.TextAlign? alignment}) {
@@ -141,6 +146,10 @@ class WireText {
     return builder.build();
   }
 }
+
+// SkParagraph TextLine::buildTextBlob rounds the local baseline before the
+// canvas transform, independently of the font and device pixel ratio.
+double paintedBaseline(double alphabeticBaseline) => (alphabeticBaseline + 0.5).floorToDouble();
 
 /// A paragraph usually paints in one call. Some renderers round each advance to
 /// whole points. Where baselines would drift, reuse the paragraph's own breaks
@@ -165,7 +174,7 @@ class TextPainting {
           for (var i = 0; i < count; i++) {
             final row = rows[i];
             final x = i == count - 1 && paragraph.didExceedMaxLines ? 0.0 : paragraph.getLineMetricsAt(i)!.left;
-            canvas.drawParagraph(row, ui.Offset(x, metrics.baseline(scale, i) - row.alphabeticBaseline));
+            canvas.drawParagraph(row, ui.Offset(x, metrics.baseline(scale, i) - paintedBaseline(row.alphabeticBaseline)));
           }
           return;
         }
@@ -220,7 +229,9 @@ ui.Paragraph _paragraph(Uint8List bytes) {
   final last = _lastParagraph;
   if (last != null && listEquals(bytes, _lastBytes)) return last;
   final text = WireText.read(WireReader(bytes));
-  final paragraph = text._build(text.lineLimit);
+  // Alignment does not change widths or line breaks. Measure from the left
+  // even for unbounded proposals, where other alignments lose the line list.
+  final paragraph = text._build(text.lineLimit, alignment: ui.TextAlign.left);
   _lastLines = text.lines;
   last?.dispose();
   // Swift writes the next text into the same memory.

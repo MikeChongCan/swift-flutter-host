@@ -567,7 +567,14 @@ class Scene {
     return hit;
   }
 
-  void paint(ui.Canvas canvas) => _paint(canvas, root);
+  void paint(ui.Canvas canvas) => _paint(canvas, root, 1, ui.Offset.zero);
+
+  double _edge(double value) {
+    final pixels = value * pixelRatio;
+    // Frames arrive as Float32. Recover half pixels lost to the wire conversion.
+    final error = math.min(0.001, pixels.abs() / 16777216);
+    return (pixels + 0.5 + error).floorToDouble() / pixelRatio;
+  }
 
   static void _paintUnsupported(ui.Canvas canvas, SceneNode node) {
     const red = ui.Color(0xFFCC0000);
@@ -588,14 +595,24 @@ class Scene {
 
   /// `around` is the opacity of everything around the node. Like SwiftUI, an opacity fades each part of what is in it by itself, so
   /// where two of them overlap the lower one shines through the upper one.
-  void _paint(ui.Canvas canvas, SceneNode node, [double around = 1]) {
+  void _paint(ui.Canvas canvas, SceneNode node, double around, ui.Offset? parentOrigin) {
     final isHeld = node.kind == NodeKind.button && node.dimsWhenHeld && node.isEnabled && identical(node, heldButton.value);
     final opacity = around * node.totalOpacity * (isHeld ? heldOpacity : 1);
     if (opacity <= 0) return;
-    final size = node.frame.size;
+    final position = node.frame.topLeft + ui.Offset(node.offsetX, node.offsetY);
+    // Snap the two edges in scene coordinates, once. A fractional parent must
+    // not move all its descendants. Rotated or scaled subtrees keep their transform.
+    final origin = parentOrigin == null || node.isTransformed ? null : parentOrigin + position;
+    var size = node.frame.size;
+    var shift = ui.Offset.zero;
+    if (origin != null && (node.drawsItself || node.clip != null || node.kind == NodeKind.scroll)) {
+      final left = _edge(origin.dx), top = _edge(origin.dy);
+      shift = ui.Offset(left, top) - origin;
+      size = ui.Size(_edge(origin.dx + size.width) - left, _edge(origin.dy + size.height) - top);
+    }
     canvas
       ..save()
-      ..translate(node.frame.left + node.offsetX, node.frame.top + node.offsetY);
+      ..translate(position.dx + shift.dx, position.dy + shift.dy);
     if (node.isTransformed) {
       final x = size.width * node.anchorX, y = size.height * node.anchorY;
       canvas
@@ -604,7 +621,13 @@ class Scene {
         ..scale(node.scaleX, node.scaleY)
         ..translate(-x, -y);
     }
-    if (node.clip case final clip?) canvas.clipPath(clip);
+    if (node.clip case final clip?) {
+      if (size == node.frame.size || node.frame.isEmpty) {
+        canvas.clipPath(clip);
+      } else {
+        canvas.clipPath(clip.transform(Matrix4.diagonal3Values(size.width / node.frame.width, size.height / node.frame.height, 1).storage));
+      }
+    }
     final isFaded = opacity < 1 && node.drawsItself;
     if (isFaded) canvas.saveLayer(null, ui.Paint()..color = ui.Color.fromRGBO(0, 0, 0, opacity));
     switch (node.kind) {
@@ -628,8 +651,12 @@ class Scene {
         canvas.translate(-node.scrollOffset.dx, -node.scrollOffset.dy);
     }
     if (isFaded) canvas.restore();
-    for (final child in node.children) {
-      _paint(canvas, child, opacity);
+    if (node.children.isNotEmpty) {
+      if (shift != ui.Offset.zero) canvas.translate(-shift.dx, -shift.dy);
+      final childOrigin = origin == null ? null : origin - node.scrollOffset;
+      for (final child in node.children) {
+        _paint(canvas, child, opacity, childOrigin);
+      }
     }
     canvas.restore();
   }
