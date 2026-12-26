@@ -92,6 +92,24 @@ public final class HeadlessBackend: RenderBackend {
     public private(set) var unsupported: [String] = []
     public func reportUnsupported(_ name: String, path: ViewPath) { unsupported.append(name) }
 
+    // MARK: Services: what was asked for
+
+    public private(set) var openedURLs: [URL] = []
+    public private(set) var haptics: [SensoryFeedback] = []
+    public private(set) var pasteboard: [Any] = []
+    public private(set) var fileDialogs: [FileDialogRequest] = []
+    /// What the user picks in a file dialog; nil: cancelled.
+    public var pickedFiles: [URL]?
+
+    public func openURL(_ url: URL) { openedURLs.append(url) }
+    public func performHapticFeedback(_ feedback: SensoryFeedback) { haptics.append(feedback) }
+    public func writeToPasteboard(_ items: [Any]) { pasteboard = items }
+    public func readPasteboardString() -> String? { pasteboard.first as? String }
+    public func presentFileDialog(_ request: FileDialogRequest, completion: @escaping @MainActor ([URL]?) -> Void) {
+        fileDialogs.append(request)
+        completion(pickedFiles)
+    }
+
     // MARK: Rendering
 
     public func makeView(for node: RenderNode) -> AnyObject {
