@@ -72,6 +72,30 @@ void main() {
     await tester.pumpWidget(Directionality(textDirection: TextDirection.ltr, child: SwiftView(host)));
   }
 
+  testWidgets('the field positions the editor and caret together on the system baseline', (tester) async {
+    await showBatch(tester, _fields([1]));
+    final state = field(tester, 1);
+    state.focus.requestFocus();
+    await tester.pump();
+    final editable = tester.state<EditableTextState>(find.byType(EditableText)).renderEditable;
+    final ratio = host.scene.pixelRatio;
+    final baseline = (16 * 1950 / 2048 * ratio).round() / ratio;
+    final top = tester.getTopLeft(find.byType(SwiftTextField)).dy;
+    final offset = editable.localToGlobal(Offset.zero).dy - top;
+    final editor = tester.widget<EditableText>(find.byType(EditableText));
+    final painter = TextPainter(
+      text: TextSpan(text: state.controller.text, style: editor.style),
+      textDirection: TextDirection.ltr,
+      strutStyle: editor.strutStyle,
+      maxLines: 1,
+    )..layout(maxWidth: editable.size.width);
+    expect(offset + painter.computeDistanceToActualBaseline(TextBaseline.alphabetic), closeTo(baseline, 0.001));
+    painter.dispose();
+    final caret = editable.getLocalRectForCaret(const TextPosition(offset: 1)).shift(Offset(0, offset));
+    expect(caret.top, lessThan(baseline));
+    expect(caret.bottom, greaterThan(baseline));
+  });
+
   Future<void> show(WidgetTester tester) async {
     await showBatch(tester, _fields([1, 2]));
     for (final id in [1, 2]) {

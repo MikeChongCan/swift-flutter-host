@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:ffi';
+import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -46,16 +47,45 @@ class WireFont {
       weight = reader.u16(),
       italic = reader.flag(),
       tabularDigits = reader.flag(),
-      monospaced = reader.u8() == 1;
+      _flags = reader.u8();
 
   final double size;
   final int weight;
-  final bool italic, tabularDigits, monospaced;
+  final bool italic, tabularDigits;
+  final int _flags;
+
+  bool get monospaced => _flags & 1 != 0;
+  SystemLines? lines({double spacing = 0}) {
+    if (_flags & 2 != 0 || size <= 0) return null;
+    return SystemLines(size, _flags >> 2, spacing);
+  }
 
   ui.FontWeight get fontWeight => ui.FontWeight.values[(weight ~/ 100 - 1).clamp(0, 8)];
   ui.FontStyle get fontStyle => italic ? ui.FontStyle.italic : ui.FontStyle.normal;
   String? get family => monospaced ? 'monospace' : null;
   List<ui.FontFeature>? get features => tabularDigits ? const [ui.FontFeature.tabularFigures()] : null;
+}
+
+/// iOS measures the first line without the leading between baselines.
+/// Only vertical metrics change. Flutter still shapes, wraps and truncates the original string.
+class SystemLines {
+  SystemLines(this.size, this.extra, this.spacing);
+
+  final double size, spacing;
+  final int extra;
+  double get ascent => size * 1950 / 2048;
+  double get height => size * 2444 / 2048;
+
+  // A fixed font uses its own height. A text style includes leading.
+  double get pitch => (extra == 0 ? height : size + extra) + math.max(0.0, spacing);
+  double get multiplier => pitch / size;
+
+  double baseline(double scale, [int index = 0]) => ((ascent * scale).round() + (index * pitch * scale).ceil()) / scale;
+
+  // Round the total only once in Swift, even for fixed fonts with a fractional pitch.
+  double paragraphHeight(ui.Paragraph paragraph) => height + math.max(0, paragraph.numberOfLines - 1) * pitch;
+
+  int linesFitting(double available) => 1 + (math.max(0.0, available + 0.01 - height) / pitch).floor();
 }
 
 /// One text as Swift describes it. Measuring and painting build the same paragraph from it.
@@ -76,15 +106,30 @@ class WireText {
   final double tracking, lineSpacing;
   final String string;
 
-  ui.Paragraph layout(double width) => _build()..layout(ui.ParagraphConstraints(width: width));
+  late final SystemLines? lines = font.lines(spacing: lineSpacing);
 
-  ui.Paragraph _build() {
+  ui.Paragraph layout(double width, {double? height}) {
+    final constraints = ui.ParagraphConstraints(width: width);
+    final paragraph = _build(lineLimit)..layout(constraints);
+    final budget = height == null || !height.isFinite ? null : lines?.linesFitting(height);
+    if (budget == null || paragraph.numberOfLines <= budget) return paragraph;
+    paragraph.dispose();
+    return _build(budget)..layout(constraints);
+  }
+
+  double paintOffset(ui.Paragraph paragraph, double scale) {
+    final target = lines?.baseline(scale);
+    return target == null ? 0 : target - paragraph.alphabeticBaseline;
+  }
+
+  ui.Paragraph _build(int limit, {String? fragment, ui.TextAlign? alignment}) {
     final builder =
-        ui.ParagraphBuilder(ui.ParagraphStyle(textAlign: align, maxLines: lineLimit > 0 ? lineLimit : null, ellipsis: lineLimit > 0 ? '…' : null))
+        ui.ParagraphBuilder(ui.ParagraphStyle(textAlign: alignment ?? align, maxLines: limit > 0 ? limit : null, ellipsis: limit > 0 ? '…' : null))
           ..pushStyle(
             ui.TextStyle(
               color: color,
               fontSize: font.size,
+              height: lines?.multiplier,
               fontWeight: font.fontWeight,
               fontStyle: font.fontStyle,
               fontFamily: font.family,
@@ -92,19 +137,91 @@ class WireText {
               fontFeatures: font.tabularDigits ? const [ui.FontFeature.tabularFigures()] : null,
             ),
           )
-          ..addText(string);
+          ..addText(fragment ?? string);
     return builder.build();
+  }
+}
+
+/// A paragraph usually paints in one call. Some renderers round each advance to
+/// whole points. Where baselines would drift, reuse the paragraph's own breaks
+/// and horizontal positions and draw each line without clipping its accents.
+class TextPainting {
+  TextPainting(this.text, this.paragraph);
+
+  final WireText text;
+  final ui.Paragraph paragraph;
+  List<ui.Paragraph>? _rows;
+
+  void paint(ui.Canvas canvas, double scale) {
+    final metrics = text.lines;
+    final count = paragraph.numberOfLines;
+    if (metrics != null && count > 1) {
+      final first = paragraph.getLineMetricsAt(0)!;
+      final last = paragraph.getLineMetricsAt(count - 1)!;
+      final advance = metrics.baseline(scale, count - 1) - metrics.baseline(scale);
+      if ((last.baseline - first.baseline - advance).abs() > 0.001 || metrics.pitch * scale % 1 != 0) {
+        final rows = _rows ??= _split(count);
+        if (rows.isNotEmpty) {
+          for (var i = 0; i < count; i++) {
+            final row = rows[i];
+            final x = i == count - 1 && paragraph.didExceedMaxLines ? 0.0 : paragraph.getLineMetricsAt(i)!.left;
+            canvas.drawParagraph(row, ui.Offset(x, metrics.baseline(scale, i) - row.alphabeticBaseline));
+          }
+          return;
+        }
+      }
+    }
+    canvas.drawParagraph(paragraph, ui.Offset(0, text.paintOffset(paragraph, scale)));
+  }
+
+  List<ui.Paragraph> _split(int count) {
+    final rows = <ui.Paragraph>[];
+    var start = 0;
+    for (var i = 0; i < count; i++) {
+      if (i == count - 1 && paragraph.didExceedMaxLines) {
+        // Leave the suffix to Flutter so that it chooses the ellipsis and its position.
+        rows.add(text._build(1, fragment: text.string.substring(start))..layout(ui.ParagraphConstraints(width: paragraph.width)));
+        break;
+      }
+      // A hard break can sit outside the preceding line's visible range.
+      while (start < text.string.length && (paragraph.getLineNumberAt(start) ?? i) < i) {
+        start++;
+      }
+      final range = paragraph.getLineBoundary(ui.TextPosition(offset: start));
+      if (!range.isValid || range.end < start || (range.end == start && i + 1 < count)) {
+        for (final row in rows) {
+          row.dispose();
+        }
+        return [];
+      }
+      final fragment = text.string.substring(start, range.end).replaceFirst(_endOfLine, '');
+      rows.add(text._build(0, fragment: fragment, alignment: ui.TextAlign.left)..layout(const ui.ParagraphConstraints(width: double.infinity)));
+      start = range.end;
+    }
+    return rows;
+  }
+
+  static final _endOfLine = RegExp(r'(\r\n|[\r\n\u2028\u2029])$');
+
+  void dispose() {
+    paragraph.dispose();
+    for (final row in _rows ?? const <ui.Paragraph>[]) {
+      row.dispose();
+    }
   }
 }
 
 /// The last text that Swift asked for. A layout asks for one text with several widths in a row, and only the first one shapes it.
 Uint8List _lastBytes = Uint8List(0);
 ui.Paragraph? _lastParagraph;
+SystemLines? _lastLines;
 
 ui.Paragraph _paragraph(Uint8List bytes) {
   final last = _lastParagraph;
   if (last != null && listEquals(bytes, _lastBytes)) return last;
-  final paragraph = WireText.read(WireReader(bytes))._build();
+  final text = WireText.read(WireReader(bytes));
+  final paragraph = text._build(text.lineLimit);
+  _lastLines = text.lines;
   last?.dispose();
   // Swift writes the next text into the same memory.
   _lastBytes = Uint8List.fromList(bytes);
@@ -120,11 +237,11 @@ int measureText(Pointer<Uint8> bytes, int length, double width, Pointer<Float> r
   final times = measureTimes, start = times == null ? 0 : measureClock.elapsedMicroseconds;
   try {
     final paragraph = _paragraph(bytes.asTypedList(length))..layout(ui.ParagraphConstraints(width: width < 0 ? double.infinity : width));
-    final line = paragraph.getLineMetricsAt(0);
+    final lines = _lastLines;
     result[0] = paragraph.longestLine;
-    result[1] = paragraph.height;
-    result[2] = paragraph.alphabeticBaseline;
-    result[3] = line?.height ?? paragraph.height;
+    result[1] = lines?.paragraphHeight(paragraph) ?? paragraph.height;
+    result[2] = lines?.ascent ?? paragraph.alphabeticBaseline;
+    result[3] = lines?.pitch ?? paragraph.getLineMetricsAt(0)?.height ?? paragraph.height;
     times?.add((start, measureClock.elapsedMicroseconds));
     return 0;
   } catch (_) {

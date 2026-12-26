@@ -344,6 +344,12 @@ public protocol PlatformServices: AnyObject {
     func measureText(_ text: ResolvedText, proposal: ProposedViewSize) -> CGSize
     /// Distance from the top of the text to its first baseline.
     func firstBaseline(of text: ResolvedText) -> CGFloat
+    /// The default font can have the leading of a text style even when the app supplies no font.
+    var defaultTextFont: Font { get }
+    /// Whether a display scale change invalidates measured text and its alignment guides.
+    var measuresTextInPixels: Bool { get }
+    /// Unrounded first line and distance between baselines, for backends that measure these separately.
+    func textLineMetrics(_ text: ResolvedText) -> (height: CGFloat, pitch: CGFloat)?
     func imageSize(_ image: ResolvedImage) -> CGSize
     func controlMetrics(_ control: ControlKind) -> ControlMetrics
     /// Font-dependent vertical spacing of text (nil: plain default spacing).
@@ -365,6 +371,9 @@ public protocol PlatformServices: AnyObject {
 }
 
 extension PlatformServices {
+    public var defaultTextFont: Font { .defaultFont }
+    public var measuresTextInPixels: Bool { false }
+    public func textLineMetrics(_ text: ResolvedText) -> (height: CGFloat, pitch: CGFloat)? { nil }
     public func textSpacing(_ font: Font.Resolved) -> TextSpacing? { nil }
     public func unroundedTextWidth(_ text: ResolvedText) -> CGFloat { measureText(text, proposal: .unspecified).width }
     public var automaticButtonStyle: ButtonStyleKind { .automatic }

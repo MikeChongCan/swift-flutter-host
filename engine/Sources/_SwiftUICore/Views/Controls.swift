@@ -927,7 +927,8 @@ struct _TextInput: View {
             if kind == .verticalField {
                 // The rendered content carries the (observed) current text.
                 guard case .textField(let field) = content.value else { return ControlLayoutComputer(metrics: metrics, path: path, tracer: tracer) }
-                let text = ResolvedText(string: field.text.isEmpty ? field.placeholder : field.text, font: font, color: black, lineLimit: env.lineLimit, alignment: .leading, strikethrough: false, underline: false)
+                var text = ResolvedText(string: field.text.isEmpty ? field.placeholder : field.text, font: font, color: black, lineLimit: env.lineLimit, alignment: .leading, strikethrough: false, underline: false)
+                if services.measuresTextInPixels { text.minimumLines = env.minimumLineLimit }
                 return VerticalTextFieldLayoutComputer(
                     metrics: metrics, text: text, lineHeight: lineHeight,
                     minimumLines: env.minimumLineLimit ?? 1, services: services, path: path, tracer: tracer)
@@ -974,6 +975,9 @@ final class VerticalTextFieldLayoutComputer: LayoutComputer {
         // The bezel adds the same insets as for a single-line field.
         let insets = CGSize(width: metrics.contentInsets.horizontal, height: metrics.contentInsets.vertical)
         let measured = services.measureText(text, proposal: ProposedViewSize(width: max(0, width - insets.width), height: nil)).height
+        if services.measuresTextInPixels {
+            return CGSize(width: width, height: max(metrics.minSize.height, max(measured, lineHeight) + insets.height))
+        }
         let height = max(measured, CGFloat(minimumLines) * lineHeight)
         return CGSize(width: width, height: max(metrics.minSize.height, (height + insets.height).rounded(.up)))
     }
