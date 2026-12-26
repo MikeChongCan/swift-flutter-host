@@ -1,0 +1,247 @@
+#!/usr/bin/env python3
+"""Measure shared, platform-specific, generated, and test source lines."""
+
+from __future__ import annotations
+
+import argparse
+from dataclasses import dataclass
+from pathlib import Path
+import sys
+import os
+
+
+CATEGORIES = ("Shared", "Apple only", "Flutter only", "Generated", "Tests")
+PLATFORM_GROUPS = (("apple", "Apple only"), ("flutter", "Flutter only"))
+SOURCE_SUFFIXES = {
+    ".bat", ".c", ".cc", ".cmd", ".cmake", ".cpp", ".dart", ".entitlements",
+    ".gradle", ".h", ".hpp", ".java", ".js", ".json", ".kt", ".kts", ".manifest",
+    ".plist", ".properties", ".ps1", ".py", ".rc", ".sh", ".swift", ".toml", ".ts",
+    ".tsx", ".xcconfig", ".xml", ".yaml", ".yml",
+}
+COMMENT_PREFIXES = {
+    ".bat": ("REM ", "rem "),
+    ".cmd": ("REM ", "rem "),
+    ".gradle": ("//", "#"),
+    ".properties": ("#", "!"),
+    ".ps1": ("#",),
+    ".sh": ("#",),
+    ".xcconfig": ("//",),
+    ".yaml": ("#",),
+    ".yml": ("#",),
+    ".cmake": ("#",),
+    ".py": ("#",),
+    ".toml": ("#",),
+}
+SLASH_COMMENT_SUFFIXES = {
+    ".c", ".cc", ".cpp", ".dart", ".gradle", ".h", ".hpp", ".java", ".js", ".kt",
+    ".kts", ".rc", ".swift", ".ts", ".tsx",
+}
+XML_COMMENT_SUFFIXES = {".entitlements", ".manifest", ".plist", ".xml"}
+SKIP_NAMES = {"GeneratedPluginRegistrant.java", "local.properties"}
+SKIP_DIRS = {"Derived", "DerivedData", "build", "build_windows", "ephemeral", "framework"}
+
+
+class ShareError(ValueError):
+    """An invalid example folder or generated-file manifest."""
+
+
+@dataclass(frozen=True)
+class Row:
+    folder: str
+    category: str
+    lines: int
+
+
+@dataclass(frozen=True)
+class Report:
+    rows: tuple[Row, ...]
+    totals: dict[str, int]
+
+    @property
+    def shared_percent(self) -> float:
+        measured = sum(self.totals[key] for key in CATEGORIES[:3])
+        return 100.0 * self.totals["Shared"] / measured if measured else 0.0
+
+
+def source_files(folder: Path):
+    """Yield source and build-config files, skipping hidden/build directories."""
+    for current, dirs, files in os.walk(folder):
+        base = Path(current)
+        dirs[:] = [d for d in dirs if not should_skip(base / d, folder)]
+        for name in files:
+            path = base / name
+            if not should_skip(path, folder) and is_source_file(path):
+                yield path
+
+
+def should_skip(path: Path, root: Path) -> bool:
+    relative = path.relative_to(root)
+    return path.name in SKIP_NAMES or any(
+        part.startswith(".") or part in SKIP_DIRS or part.endswith((".framework", ".xcframework", ".xcodeproj", ".xcworkspace"))
+        for part in relative.parts
+    )
+
+
+def is_source_file(path: Path) -> bool:
+    return path.suffix.lower() in SOURCE_SUFFIXES or path.name == "CMakeLists.txt"
+
+
+def generated_files(folder: Path) -> tuple[Path, ...]:
+    """Read and validate the example-relative paths in generated.txt."""
+    manifest = folder / "generated.txt"
+    if not manifest.is_file():
+        raise ShareError(f"missing generated-file list: {manifest}")
+
+    root = folder.resolve()
+    result = []
+    seen = set()
+    for number, raw in enumerate(manifest.read_text(encoding="utf-8").splitlines(), 1):
+        item = raw.strip()
+        if not item:
+            continue
+        candidate = folder / item
+        try:
+            resolved = candidate.resolve(strict=True)
+        except FileNotFoundError as error:
+            raise ShareError(f"generated.txt:{number}: listed path does not exist: {item}") from error
+        try:
+            resolved.relative_to(root)
+        except ValueError as error:
+            raise ShareError(f"generated.txt:{number}: path escapes the example folder: {item}") from error
+        if not resolved.is_file():
+            raise ShareError(f"generated.txt:{number}: listed path is not a file: {item}")
+        if resolved in seen:
+            raise ShareError(f"generated.txt:{number}: duplicate path: {item}")
+        seen.add(resolved)
+        result.append(resolved)
+    return tuple(result)
+
+
+def count_lines(path: Path) -> int:
+    """Count nonblank, non-comment source lines in a UTF-8 text file."""
+    suffix = ".cmake" if path.name == "CMakeLists.txt" else path.suffix.lower()
+    line_prefixes = COMMENT_PREFIXES.get(suffix, ())
+    if suffix in SLASH_COMMENT_SUFFIXES:
+        line_prefixes += ("//",)
+    block = ("/*", "*/") if suffix in SLASH_COMMENT_SUFFIXES else None
+    if suffix in XML_COMMENT_SUFFIXES:
+        block = ("<!--", "-->")
+
+    count = 0
+    inside_block = False
+    for line in path.read_text(encoding="utf-8").splitlines():
+        text = line.strip()
+        if not text:
+            continue
+        if inside_block:
+            if block and block[1] in text:
+                text = text.split(block[1], 1)[1].strip()
+                inside_block = False
+                if not text:
+                    continue
+            else:
+                continue
+        if any(text.startswith(prefix) for prefix in line_prefixes):
+            continue
+        if block and text.startswith(block[0]):
+            after_open = text[len(block[0]):]
+            if block[1] in after_open:
+                text = after_open.split(block[1], 1)[1].strip()
+                if not text:
+                    continue
+            else:
+                inside_block = True
+                continue
+        count += 1
+    return count
+
+
+def measure(folder: Path) -> Report:
+    folder = folder.resolve()
+    if not folder.is_dir():
+        raise ShareError(f"example folder does not exist: {folder}")
+    generated = generated_files(folder)
+    generated_set = set(generated)
+    rows = []
+    totals = {category: 0 for category in CATEGORIES}
+
+    package_root = folder / "Packages"
+    package_groups = []
+    if package_root.is_dir():
+        package_groups = [(path, "Shared") for path in sorted(package_root.iterdir()) if path.is_dir()]
+    groups = package_groups + [(folder / relative, category) for relative, category in PLATFORM_GROUPS]
+    for group, category in groups:
+        if not group.is_dir():
+            continue
+        regular = []
+        tests = {}
+        for path in source_files(group):
+            resolved = path.resolve()
+            if resolved in generated_set:
+                continue
+            relative = path.relative_to(folder)
+            test_part = next((part for part in relative.parts if part.lower() in {"test", "tests"}), None)
+            if test_part:
+                prefix = relative.parts[:relative.parts.index(test_part) + 1]
+                tests.setdefault("/".join(prefix), []).append(path)
+            else:
+                regular.append(path)
+        line_count = sum(count_lines(path) for path in regular)
+        if line_count:
+            rows.append(Row(group.relative_to(folder).as_posix(), category, line_count))
+            totals[category] += line_count
+        for test_folder, files in sorted(tests.items()):
+            line_count = sum(count_lines(path) for path in files)
+            if line_count:
+                rows.append(Row(test_folder, "Tests", line_count))
+                totals["Tests"] += line_count
+
+    totals["Generated"] = sum(
+        count_lines(path) for path in generated if not should_skip(path, folder) and is_source_file(path)
+    )
+    if generated:
+        rows.append(Row("generated.txt files", "Generated", totals["Generated"]))
+    return Report(tuple(rows), totals)
+
+
+def render(report: Report, markdown: bool = False) -> str:
+    headers = ("Folder", *CATEGORIES)
+    body = []
+    for row in report.rows:
+        values = [str(row.lines) if category == row.category else "—" for category in CATEGORIES]
+        body.append((row.folder, *values))
+    total_values = [str(report.totals[category]) for category in CATEGORIES]
+    body.append(("Total", *total_values))
+
+    summary = f"Shared code: {report.shared_percent:.1f}% of app source lines (excluding generated files and tests)."
+    if markdown:
+        lines = ["| " + " | ".join(headers) + " |", "|" + "|".join("---" for _ in headers) + "|"]
+        lines.extend("| " + " | ".join(row) + " |" for row in body)
+        lines.append("")
+        lines.append(summary)
+        return "\n".join(lines)
+
+    widths = [max(len(headers[i]), *(len(row[i]) for row in body)) for i in range(len(headers))]
+    lines = ["  ".join(headers[i].ljust(widths[i]) for i in range(len(headers)))]
+    lines.append("  ".join("-" * width for width in widths))
+    lines.extend("  ".join(row[i].ljust(widths[i]) for i in range(len(headers))) for row in body)
+    lines.append("")
+    lines.append(summary)
+    return "\n".join(lines)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("folder", type=Path, help="example folder containing generated.txt")
+    parser.add_argument("--markdown", action="store_true", help="render a Markdown table")
+    args = parser.parse_args(argv)
+    try:
+        print(render(measure(args.folder), markdown=args.markdown))
+    except (OSError, ShareError) as error:
+        print(f"share: {error}", file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
