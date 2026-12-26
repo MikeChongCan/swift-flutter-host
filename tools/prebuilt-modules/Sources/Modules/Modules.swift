@@ -3,6 +3,8 @@ import CryptoKit
 import Host
 import Network
 import os
+import Photos
+import PhotosUI
 import SQLite3
 import SwiftData
 import SwiftUI

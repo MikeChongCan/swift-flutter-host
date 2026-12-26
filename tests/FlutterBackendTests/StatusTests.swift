@@ -2,6 +2,7 @@ import CHost
 import Foundation
 import Testing
 @testable import FlutterBackend
+import SwiftUIPhotosUI
 import SwiftUIUIKit
 import _SwiftUICore
 
@@ -143,6 +144,8 @@ private struct Sample { let name: String, view: @MainActor () -> AnyView }
         UINotificationFeedbackGenerator().notificationOccurred(.success)
         UISelectionFeedbackGenerator().selectionChanged()
     } }
+    add("PhotosUI: PhotosPicker") { PhotosPicker(selection: .constant(nil), matching: .images) { Text("a") } }
+    add("PhotosUI: photosPicker(isPresented:)") { Text("a").photosPicker(isPresented: on, selection: .constant(nil)) }
     add("UIKit: UIViewRepresentable, shows nothing") { NativeView(color: .clear) }
     add("UIKit: UIViewRepresentable, shows something") { NativeView(color: .systemRed) }
     return all
@@ -184,7 +187,7 @@ private struct OwnStyle: ButtonStyle {
             lines = []
             let session = Session(id: 9, measurer: measurer, images: ["picture": CatalogImage(size: CGSize(width: 30, height: 20))], size: CGSize(width: 300, height: 600), pixelRatio: 2, time: 100, phase: .active) {
                 ($0 as! FlutterBackend).system = SystemServices(
-                    open: { $1(.done) }, writeText: { _ in .done }, readText: { (.done, "a") }, hasAppSettings: true, hasNotificationHaptics: true)
+                    open: { $1(.done) }, writeText: { _ in .done }, readText: { (.done, "a") }, pickMedia: { _, _ in .done }, hasAppSettings: true, hasNotificationHaptics: true)
                 return ViewGraph(rootView: sample.view(), backend: $0)
             }
             for time in [100.0, 100.5, 101] { session.frame(time: time, size: CGSize(width: 300, height: 600), pixelRatio: 2) }

@@ -45,6 +45,7 @@ let package = Package(
         .library(name: "SwiftUISymbols", targets: ["SwiftUISymbols"]),
         .library(name: "SwiftUIHeadless", targets: ["SwiftUIHeadless"]),
         .library(name: "SwiftUIUIKit", targets: ["SwiftUIUIKit"]),
+        .library(name: "SwiftUIPhotosUI", targets: ["SwiftUIPhotosUI"]),
         .executable(name: "Demo", targets: ["Demo"]),
         .executable(name: "ReferenceApp2", targets: ["ReferenceApp2"]),
     ],
@@ -96,6 +97,8 @@ let package = Package(
         .target(name: "SwiftUIGtk", dependencies: ["_SwiftUICore", "SwiftUISymbols"]),
         // What apps for iOS use of UIKit (`import UIKit` off Apple platforms, see the target of that name).
         .target(name: "SwiftUIUIKit", dependencies: ["_SwiftUICore", .target(name: "SwiftUIPortability", condition: .when(platforms: nonApple))] + standIns("UniformTypeIdentifiers", "CoreGraphics")),
+        // PhotosPicker (`import PhotosUI` off Apple platforms, see the target of that name).
+        .target(name: "SwiftUIPhotosUI", dependencies: ["_SwiftUICore"] + standIns("UniformTypeIdentifiers", "CoreTransferable")),
         // A Swift Charts subset (import SwiftUICharts instead of Charts).
         .target(name: "SwiftUICharts", dependencies: ["_SwiftUICore"]),
         // SwiftData's SwiftUI integration (@Query, .modelContainer) on Apple platforms.
@@ -128,6 +131,7 @@ let package = Package(
         .testTarget(name: "SwiftUIGraphTests", dependencies: ["SwiftUIGraph"]),
         .testTarget(name: "SwiftUICoreTests", dependencies: ["_SwiftUICore", "SwiftUISymbols", "SwiftUICharts", "SwiftUIHeadless"]),
         .testTarget(name: "SwiftUIUIKitTests", dependencies: ["SwiftUIUIKit", "_SwiftUICore", "SwiftUIHeadless"]),
+        .testTarget(name: "SwiftUIPhotosUITests", dependencies: ["SwiftUIPhotosUI", "_SwiftUICore", "SwiftUIHeadless"]),
         .testTarget(
             name: "ParityTests",
             dependencies: ["ParityScenarios", "SwiftUIHeadless"],
@@ -151,6 +155,8 @@ if standIns {
         .library(name: "SwiftData", targets: ["SwiftData"]),
         .library(name: "Charts", targets: ["Charts"]),
         .library(name: "UIKit", targets: ["UIKit"]),
+        .library(name: "Photos", targets: ["Photos"]),
+        .library(name: "PhotosUI", targets: ["PhotosUI"]),
         // Foundation APIs swift-corelibs-foundation lacks (trash, bookmarks, file coordination, Markdown
         // attributed strings, …), for libraries that don't import SwiftUI.
         .library(name: "SwiftUIPortability", targets: ["SwiftUIPortability"]),
@@ -190,6 +196,9 @@ if standIns {
         .target(name: "Charts", dependencies: ["SwiftUICharts"]),
         // UIKit: SwiftUIUIKit under Apple's module name. Off Apple platforms `canImport(UIKit)` is true for every package in the build.
         .target(name: "UIKit", dependencies: ["SwiftUIUIKit"]),
+        // Photos, PhotosUI: SwiftUIPhotosUI under Apple's module names. `canImport` of them is true too.
+        .target(name: "Photos", dependencies: ["SwiftUIPhotosUI"]),
+        .target(name: "PhotosUI", dependencies: ["SwiftUIPhotosUI"]),
         .target(name: "COpenCombineHelpers"),
         .target(name: "Combine", dependencies: ["COpenCombineHelpers"], exclude: ["LICENSE-OpenCombine.txt"],
                 swiftSettings: [.swiftLanguageMode(.v5)]),

@@ -5,20 +5,28 @@ import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.os.Looper;
 import android.os.Process;
+import android.system.ErrnoException;
+import android.system.Os;
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 import io.flutter.embedding.engine.plugins.FlutterPlugin;
+import io.flutter.embedding.engine.plugins.activity.ActivityAware;
+import io.flutter.embedding.engine.plugins.activity.ActivityPluginBinding;
 
 /**
  * Loads the app's Swift library on the main thread and tells it when the engine has gone. The app names its library in the manifest:
  * {@code <meta-data android:name="dev.swift_host.library" android:value="name" />}.
  */
-public final class SwiftHostPlugin implements FlutterPlugin {
+public final class SwiftHostPlugin implements FlutterPlugin, ActivityAware {
+  @Nullable private ActivityPluginBinding activity;
+
   @Override
   public void onAttachedToEngine(@NonNull FlutterPluginBinding binding) {
     if (Looper.myLooper() != Looper.getMainLooper() || Process.myTid() != Process.myPid()) {
       throw new IllegalStateException("The Swift library must be loaded on the process's main thread");
     }
     SystemServices.context = binding.getApplicationContext();
+    setTemporaryFolder(binding.getApplicationContext());
     System.loadLibrary(libraryName(binding.getApplicationContext()));
     TextChannel.register();
   }
@@ -27,6 +35,41 @@ public final class SwiftHostPlugin implements FlutterPlugin {
   public void onDetachedFromEngine(@NonNull FlutterPluginBinding binding) {
     // Another engine may be attached already: the number says which one has gone.
     TextChannel.engineEnded(binding.getFlutterEngine().getEngineId());
+  }
+
+  @Override
+  public void onAttachedToActivity(@NonNull ActivityPluginBinding binding) {
+    activity = binding;
+    MediaPicker.attach(binding);
+  }
+
+  @Override
+  public void onDetachedFromActivity() {
+    detachFromActivity(false);
+  }
+
+  private void detachFromActivity(boolean comesBack) {
+    if (activity != null) MediaPicker.detach(activity, comesBack);
+    activity = null;
+  }
+
+  @Override
+  public void onReattachedToActivityForConfigChanges(@NonNull ActivityPluginBinding binding) {
+    onAttachedToActivity(binding);
+  }
+
+  @Override
+  public void onDetachedFromActivityForConfigChanges() {
+    detachFromActivity(true);
+  }
+
+  /** Foundation asks this variable; without it, it takes a folder that an app may not write to. */
+  private static void setTemporaryFolder(Context context) {
+    try {
+      Os.setenv("TMPDIR", context.getCacheDir().getAbsolutePath(), false);
+    } catch (ErrnoException error) {
+      throw new IllegalStateException(error);
+    }
   }
 
   private static String libraryName(Context context) {

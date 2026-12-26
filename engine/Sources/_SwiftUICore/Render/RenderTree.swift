@@ -448,6 +448,10 @@ public protocol RenderBackend: PlatformServices {
     func revealFile(_ url: URL)
     /// Shows a native open/save panel; `completion` gets the chosen URLs, or nil when cancelled.
     func presentFileDialog(_ request: FileDialogRequest, completion: @escaping @MainActor ([URL]?) -> Void)
+    #if canImport(UniformTypeIdentifiers)
+    /// Lets the user pick a photo or a video (`PhotosPicker`); `completion` gets nil when cancelled.
+    func presentMediaPicker(_ request: MediaPickerRequest, completion: @escaping @MainActor (PickedMedia?) -> Void)
+    #endif
     /// Shows the platform share sheet (`ShareLink`) for URLs, strings or other platform items.
     func share(_ items: [Any])
     /// Writes items (strings, URLs, attributed strings, item providers, images) to the pasteboard.

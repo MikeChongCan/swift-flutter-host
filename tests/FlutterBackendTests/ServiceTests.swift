@@ -1,7 +1,9 @@
 import CHost
 import Foundation
+import SwiftUIPhotosUI
 import SwiftUIUIKit
 import Testing
+import UniformTypeIdentifiers
 @testable import FlutterBackend
 import _SwiftUICore
 
@@ -14,6 +16,7 @@ import _SwiftUICore
     /// A session with a system that only remembers.
     @MainActor private final class Host {
         var text: String?, opened: [String] = [], answer = SystemServices.Answer.done, unsupported: [String] = []
+        var pickers: [(request: MediaPickerRequest, done: @MainActor (PickedMedia?) -> Void)] = []
         private(set) var session: Session!
         var backend: FlutterBackend { session.backend }
 
@@ -33,6 +36,10 @@ import _SwiftUICore
                         return answer
                     },
                     readText: { [unowned self] in answer == .done ? (text == nil ? .failed : .done, text ?? "") : (answer, "") },
+                    pickMedia: { [unowned self] in
+                        if answer == .done { pickers.append(($0, $1)) }
+                        return answer
+                    },
                     hasAppSettings: true, hasNotificationHaptics: true)
             }
             _ = frame()
@@ -129,6 +136,66 @@ import _SwiftUICore
         #expect(host.services() == [.haptic(.light)] && host.unsupported == ["sensoryFeedback: intensity"])
     }
 
+    @MainActor @Observable fileprivate final class Photos {
+        var isPresented = false
+        var item: PhotosPickerItem?
+    }
+
+    private struct Picking: View {
+        @Bindable var photos: Photos
+        var body: some View { Text("a").photosPicker(isPresented: $photos.isPresented, selection: $photos.item, matching: .images) }
+    }
+
+    @Test func aPickedPhotoComesLaterAndNoneChangesNothing() {
+        let photos = Photos(), host = Host(Picking(photos: photos))
+        func open() {
+            photos.isPresented = true
+            _ = host.frame()
+        }
+        open()
+        #expect(host.pickers.map(\.request) == [MediaPickerRequest(images: true, videos: false)] && photos.isPresented)
+        host.pickers[0].done(PickedMedia(contentTypes: [.jpeg]) { throw CocoaError(.fileReadUnknown) })
+        #expect(!photos.isPresented && photos.item?.supportedContentTypes == [.jpeg])
+        let first = photos.item
+        _ = host.frame()
+        open()
+        host.pickers[1].done(nil)
+        #expect(!photos.isPresented && photos.item == first && first != nil)
+        _ = host.frame()
+        host.answer = .failed
+        open()
+        #expect(!photos.isPresented && host.pickers.count == 2 && host.unsupported.isEmpty)
+    }
+
+    @Test func aPickerAnswersOnce() {
+        var answers = 0
+        let id = MediaPicks.add { _ in answers += 1 }
+        MediaPicks.end(id, nil)
+        MediaPicks.end(id, nil)
+        MediaPicks.remove(MediaPicks.add { _ in answers += 1 })
+        #expect(answers == 1)
+    }
+
+    /// The system answers on a thread of its own.
+    @Test func aPickerMayAnswerOnAnyThread() async {
+        let path = Array("/a/b.png".utf8)
+        let media = await withCheckedContinuation { waiting in
+            let id = MediaPicks.add { waiting.resume(returning: $0) }
+            Thread.detachNewThread { mediaPicked(id, path, Int32(path.count), nil, 0, nil, 0) }
+        }
+        #expect(media?.contentTypes == [.png])
+    }
+
+    @Test func whatAndroidSaysAboutAFileIsUsedWithCare() async throws {
+        #expect(MediaPicks.fileName("x/a.mp4", .movie) == "a.mp4" && MediaPicks.fileName("..", .png) == "file.png")
+        #expect(MediaPicks.fileName(String(repeating: "é", count: 128), .png) == "file.png", "longer than a file system takes")
+        #expect(MediaPicks.media("content://a/1", mimeType: "video/mp4", name: "a.mp4").contentTypes == [.mpeg4Movie])
+        #expect(MediaPicks.media("content://a/1", mimeType: "video/x-nobody-knows", name: nil).contentTypes.first?.conforms(to: .movie) == true)
+        #expect(MediaPicks.media("content://a/1", mimeType: nil, name: "../..").contentTypes == [.image])
+        let file = try await MediaPicks.media("/a/b.png", mimeType: nil, name: nil).load()
+        #expect(file.file.path == "/a/b.png" && !file.isTemporary, "a path on Windows is the user's own file")
+    }
+
     /// On this system there is no service of the host: nothing works without a word.
     @Test(.enabled(if: hostHasNoServices())) func aSystemWithoutServicesIsReported() throws {
         let host = Host(isNative: true)
@@ -137,6 +204,9 @@ import _SwiftUICore
         #expect(UIPasteboard.general.string == nil)
         host.backend.openURL(try #require(URL(string: "https://example.com"))) { result = $0 }
         #expect(result == false && host.unsupported == ["pasteboard, write", "pasteboard, read", "openURL"])
+        var media: [PickedMedia?] = []
+        host.backend.presentMediaPicker(MediaPickerRequest()) { media.append($0) }
+        #expect(media.count == 1 && media[0] == nil && host.unsupported.last == "photosPicker")
     }
 }
 

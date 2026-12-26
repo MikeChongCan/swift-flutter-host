@@ -20,6 +20,14 @@ import UniformTypeIdentifiers
     #expect(UTType("com.example.unknown") == nil)
 }
 
+@Test func anUnknownTagKeepsTheKindThatIsAskedFor() {
+    let data = UTType(filenameExtension: "nobodyknows"), film = UTType(filenameExtension: "nobodyknows", conformingTo: .movie)
+    #expect(data?.conforms(to: .movie) == false && film?.conforms(to: .movie) == true && data != film)
+    #expect(UTType(filenameExtension: "nobodyknows") == data && film?.preferredFilenameExtension == "nobodyknows")
+    #expect(UTType(mimeType: "video/x-nobody")?.conforms(to: .movie) == false)
+    #expect(UTType(mimeType: "video/x-nobody", conformingTo: .movie)?.conforms(to: .movie) == true)
+}
+
 @Test func exported() {
     let shell = UTType(exportedAs: "dev.example.shell")
     #expect(shell.conforms(to: .data))
