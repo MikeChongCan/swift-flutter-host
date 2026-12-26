@@ -1,7 +1,9 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/gestures.dart';
+import 'package:flutter/rendering.dart' show BoxParentData, RenderShiftedBox;
 import 'package:flutter/widgets.dart';
 
 import 'host.dart';
@@ -324,13 +326,27 @@ class SwiftTextFieldState extends State<SwiftTextField> {
   @override
   Widget build(BuildContext context) {
     final content = widget.content, font = content.font;
+    final lines = font.lines();
+    final ratio = widget.host.scene.pixelRatio;
+    final style = TextStyle(
+      color: content.color,
+      fontSize: font.size,
+      fontWeight: font.fontWeight,
+      fontStyle: font.fontStyle,
+      fontFamily: font.family,
+      fontFeatures: font.features,
+      height: lines == null ? null : lines.pitch / MediaQuery.textScalerOf(context).scale(font.size),
+    );
+    final strut = lines == null ? null : StrutStyle.fromTextStyle(style, forceStrutHeight: false);
     final editor = EditableText(
       controller: controller,
       focusNode: focus,
       readOnly: !content.isEnabled,
       obscureText: content.isSecure,
       maxLines: content.isMultiline ? null : 1,
-      style: TextStyle(color: content.color, fontSize: font.size, fontWeight: font.fontWeight, fontStyle: font.fontStyle, fontFamily: font.family, fontFeatures: font.features),
+      style: style,
+      strutStyle: strut,
+      cursorHeight: lines == null ? null : (lines.height * ratio).ceil() / ratio,
       cursorColor: const Color(0xFF007AFF),
       backgroundCursorColor: const Color(0xFF8E8E93),
       onSubmitted: (_) => widget.host.send(HostEvent.submit, _id),
@@ -340,6 +356,11 @@ class SwiftTextFieldState extends State<SwiftTextField> {
       enableSuggestions: true,
       keyboardType: content.isMultiline ? TextInputType.multiline : TextInputType.text,
     );
+    // Shift the editor itself so taps, selection, composition and the caret follow the glyphs.
+    Widget aligned(Widget child) => lines == null
+        ? child
+        : _FieldLine(lines.baseline(ratio), math.max(0.0, lines.pitch - lines.height), child);
+
     return FieldStop(
       widget.host,
       widget.node,
@@ -347,17 +368,59 @@ class SwiftTextFieldState extends State<SwiftTextField> {
         behavior: HitTestBehavior.opaque,
         onTap: content.isEnabled ? focus.requestFocus : null,
         child: Stack(
+          clipBehavior: Clip.none,
           children: [
             ListenableBuilder(
               listenable: controller,
               builder: (_, _) => controller.text.isEmpty
-                  ? ExcludeSemantics(child: Text(content.placeholder, maxLines: 1, style: editor.style.copyWith(color: const Color(0x4D3C3C43))))
+                  ? ExcludeSemantics(child: aligned(Text(
+                      content.placeholder,
+                      maxLines: 1,
+                      strutStyle: strut,
+                      style: style.copyWith(color: const Color(0x4D3C3C43)),
+                    )))
                   : const SizedBox.shrink(),
             ),
-            editor,
+            aligned(editor),
           ],
         ),
       ),
     );
+  }
+}
+
+/// Flutter includes leading on the outside of the paragraph. Give it that space
+/// inside the editor, then position its actual alphabetic baseline in the Swift frame.
+class _FieldLine extends SingleChildRenderObjectWidget {
+  const _FieldLine(this.baseline, this.leading, Widget child) : super(child: child);
+  final double baseline, leading;
+
+  @override
+  _RenderFieldLine createRenderObject(BuildContext context) => _RenderFieldLine(baseline, leading);
+
+  @override
+  void updateRenderObject(BuildContext context, _RenderFieldLine renderObject) {
+    renderObject.update(baseline, leading);
+  }
+}
+
+class _RenderFieldLine extends RenderShiftedBox {
+  _RenderFieldLine(this._baseline, this._leading) : super(null);
+  double _baseline, _leading;
+
+  void update(double baseline, double leading) {
+    if (_baseline == baseline && _leading == leading) return;
+    _baseline = baseline;
+    _leading = leading;
+    markNeedsLayout();
+  }
+
+  @override
+  void performLayout() {
+    final box = child!;
+    box.layout(constraints.copyWith(maxHeight: constraints.maxHeight + _leading), parentUsesSize: true);
+    size = constraints.constrain(Size(box.size.width, math.max(0.0, box.size.height - _leading)));
+    final actual = box.getDistanceToBaseline(TextBaseline.alphabetic)!;
+    (box.parentData! as BoxParentData).offset = Offset(0, _baseline - actual);
   }
 }

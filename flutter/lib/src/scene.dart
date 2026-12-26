@@ -166,19 +166,21 @@ class SceneNode {
   /// Of a button: it is shown dimmed while it is held, or Swift is told, because the app's own style draws that.
   bool dimsWhenHeld = false, hearsPress = false;
   String unsupported = '';
-  ui.Paragraph? _paragraph;
+  TextPainting? _painting;
 
   /// Laid out for the node's own width, as it was measured.
-  ui.Paragraph? get paragraph {
+  ui.Paragraph? get paragraph => painting?.paragraph;
+
+  TextPainting? get painting {
     final text = this.text;
     // Swift rounds sizes up to a pixel. The rest is for the rounding of numbers only: with more, a word that was measured on the next line
     // fits on this one.
-    return text == null ? null : _paragraph ??= text.layout(frame.width + 0.01);
+    return text == null ? null : _painting ??= TextPainting(text, text.layout(frame.width + 0.01, height: frame.height));
   }
 
   void _forgetParagraph() {
-    _paragraph?.dispose();
-    _paragraph = null;
+    _painting?.dispose();
+    _painting = null;
   }
 
   /// Gives back what was made for painting. A symbol or a text that is painted again is made again.
@@ -422,7 +424,7 @@ class Scene {
         _content(node, reader);
       case 3:
         final frame = ui.Rect.fromLTWH(reader.f32(), reader.f32(), reader.f32(), reader.f32());
-        if (frame.width != node.frame.width) node._forgetParagraph();
+        if (frame.size != node.frame.size) node._forgetParagraph();
         node.frame = frame;
       case 4:
         final children = List.generate(reader.i32(), (_) => nodes[reader.i32()] ?? (throw const FormatException('unknown child')));
@@ -607,7 +609,7 @@ class Scene {
     if (isFaded) canvas.saveLayer(null, ui.Paint()..color = ui.Color.fromRGBO(0, 0, 0, opacity));
     switch (node.kind) {
       case NodeKind.text:
-        canvas.drawParagraph(node.paragraph!, ui.Offset.zero);
+        node.painting!.paint(canvas, pixelRatio);
       case NodeKind.color:
         canvas.drawRect(ui.Offset.zero & size, ui.Paint()..color = node.color!);
       case NodeKind.unsupported:
