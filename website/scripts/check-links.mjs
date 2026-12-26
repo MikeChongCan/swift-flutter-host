@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { BASE, SITE } from '../src/site.mjs';
 
 const argDist = process.argv[2];
 const distDir = argDist ? path.resolve(argDist) : path.resolve(import.meta.dirname, '..', 'dist');
@@ -21,7 +22,10 @@ function collectIds(html) {
   return ids;
 }
 
+/** `pathname`: as in the address, so with the base. Without it, it leads out of the site. */
 function resolveHtmlFile(pathname) {
+  if (pathname !== BASE && !pathname.startsWith(`${BASE}/`)) return null;
+  pathname = pathname.slice(BASE.length);
   const clean = decodeURIComponent(pathname).replace(/^\/+/, '');
   const candidates = clean
     ? [path.join(distDir, clean), path.join(distDir, clean, 'index.html'), path.join(distDir, `${clean}.html`)]
@@ -109,7 +113,7 @@ let checkedCodeBlocks = 0;
 for (const file of htmlFiles) {
   const rel = path.relative(distDir, file);
   const html = fs.readFileSync(file, 'utf-8');
-  const currentUrlPath = '/' + rel.replace(/(^|\/)index\.html$/, '$1');
+  const currentUrlPath = `${BASE}/` + rel.replace(/(^|\/)index\.html$/, '$1');
 
   const h1Count = (html.match(/<h1\b/g) || []).length;
   if (h1Count !== 1) {
@@ -149,9 +153,9 @@ if (!fs.existsSync(llmsPath)) {
   let llmsLinks = 0;
   for (const match of llms.matchAll(/\]\(([^)]+)\)/g)) {
     const href = match[1];
-    if (/^https?:/i.test(href)) continue;
+    if (!href.startsWith(SITE)) continue;
     llmsLinks++;
-    if (!resolveHtmlFile(href)) {
+    if (!resolveHtmlFile(href.slice(SITE.length))) {
       errors.push(`llms.txt: broken link "${href}"`);
     }
   }

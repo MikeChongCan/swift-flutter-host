@@ -36,7 +36,7 @@ https://github.com/MikeChongCan/swift-flutter-host/blob/main/docs/for-ai-agents.
 
 Without an agent: follow [Get started on Android](docs/get-started-android.mdoc) or [Get started on Windows](docs/get-started-windows.md).
 Porting an app? Read [An existing iOS app](docs/existing-ios-app.md), [System services](docs/system-services.md), and
-[Pictures and symbols](docs/images-and-symbols.md). All pages start at [docs/index.mdx](docs/index.mdx).
+[Pictures and symbols](docs/images-and-symbols.md). All pages: <https://mikechongcan.github.io/swift-flutter-host/>.
 
 > **Early experiment, not ready for apps.** The test app proves the runtime foundation: Swift and Flutter in one process, threads, text input,
 > timers, web requests, hot restart. On Android its checks pass on a real phone (Pixel 3 XL); on Windows it runs, but not all release checks
@@ -66,7 +66,7 @@ Foundation's run loop fire from the message loop of that same thread. The aims a
 | `flutter/` | Dart package `swift_host` |
 | `addons/` | An example of a module for the SDK of another company: [PostHog](addons/PostHog/README.md). Your app [brings its own](docs/other-sdks.md) |
 | `hostnet/` | `URLSession` for Windows, on Rust ([why](docs/http.md)) |
-| `docs/` | Documentation pages (source for `website/`) |
+| `docs/` | Documentation pages, published at <https://mikechongcan.github.io/swift-flutter-host/> by `website/` |
 | `tests/` | Unit tests and the self-checking test apps |
 
 How much of the SwiftUI API is there, and what does Flutter draw already? [docs/API-STATUS.md](docs/API-STATUS.md), measured against iOS 27.
