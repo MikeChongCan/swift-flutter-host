@@ -818,6 +818,10 @@ struct _TextInput: View {
         }
     }
 
+    private static func fieldStyle(in env: EnvironmentValues) -> TextFieldStyleKind {
+        env.interfaceFamily == .phone && env.textFieldStyle == .automatic ? .plain : env.textFieldStyle
+    }
+
     static func _makeView(view: _GraphValue<Self>, inputs: _ViewInputs) -> _ViewOutputs {
         let kind = AnyAttribute.withoutDependencies { view.attribute.value.kind }
         let inputs = inputs.with(path: kind == .editor ? "TextEditor" : kind == .secure ? "SecureField" : "TextField")
@@ -830,7 +834,7 @@ struct _TextInput: View {
             var resolved = ResolvedTextField(
                 text: field.text.wrappedValue, placeholder: field.prompt, isEnabled: env.isEnabled,
                 font: (env.font ?? .body).resolve(env.dynamicTypeSize), isSecure: field.kind == .secure, isMultiline: field.kind == .editor,
-                style: field.kind == .editor ? (env.textEditorStyle == .plain ? .plain : .automatic) : env.textFieldStyle, wantsFocus: env.focusRequest?.isWanted(focus) ?? false,
+                style: field.kind == .editor ? (env.textEditorStyle == .plain ? .plain : .automatic) : fieldStyle(in: env), wantsFocus: env.focusRequest?.isWanted(focus) ?? false,
                 color: ForegroundStyle()._resolveColor(in: env), wraps: field.kind == .verticalField,
                 isFindEnabled: !env.findDisabled, showsFindNavigator: env.findNavigatorPresented?.wrappedValue ?? false,
                 isAutocorrectionDisabled: env.autocorrectionDisabled, contentType: env._textContentType,
@@ -919,7 +923,7 @@ struct _TextInput: View {
         let path = inputs.path
         return _ViewOutputs(layout: inputs.makeLayoutAttribute {
             let env = environment.value
-            var metrics = services.controlMetrics(.textField(env.textFieldStyle))
+            var metrics = services.controlMetrics(.textField(fieldStyle(in: env)))
             let font = (env.font ?? .body).resolve(env.dynamicTypeSize)
             let black = Color.Resolved(red: 0, green: 0, blue: 0, opacity: 1)
             let line = ResolvedText(string: "X", font: font, color: black, lineLimit: 1, alignment: .leading, strikethrough: false, underline: false)
@@ -946,7 +950,7 @@ struct _TextInput: View {
             } else if !prompt.isEmpty {
                 let promptText = ResolvedText(string: prompt, font: font, color: black, lineLimit: 1, alignment: .leading, strikethrough: false, underline: false)
                 let width = services.unroundedTextWidth(promptText) + metrics.contentInsets.horizontal
-                let bezeled = env.textFieldStyle == .automatic || env.textFieldStyle == .squareBorder
+                let bezeled = fieldStyle(in: env) == .automatic || fieldStyle(in: env) == .squareBorder
                 metrics.idealWidth = bezeled ? width.rounded() : width
             }
             return ControlLayoutComputer(metrics: metrics, path: path, tracer: tracer)
@@ -994,6 +998,7 @@ public struct TextField<Label: View>: View {
     var labelView: AnyView?
     var promptText: Text?
     var axis: Axis = .horizontal
+    @Environment(\.interfaceFamily) private var family
     @Environment(\.isInForm) private var isInForm
     @Environment(\.labelsHidden) private var labelsHidden
     @Environment(\.textInputSuggestions) private var suggestions
@@ -1008,8 +1013,9 @@ public struct TextField<Label: View>: View {
         self.axis = axis
     }
 
-    /// Placeholder outside forms: the prompt, else the title.
-    var prompt: String { promptText?.plainString ?? title?.plainString ?? "" }
+    /// Phone forms use the same prompt as standalone fields.
+    private var phoneTitle: Text? { title ?? (labelView?.storage.anyView as? Text) }
+    var prompt: String { promptText?.plainString ?? (family == .phone ? phoneTitle : title)?.plainString ?? "" }
 
     public init(text: Binding<String>, prompt: Text? = nil, @ViewBuilder label: () -> Label) {
         self.init(text: text, title: nil, label: AnyView(label()), prompt: prompt)
@@ -1036,7 +1042,10 @@ public struct TextField<Label: View>: View {
     }
 
     public var body: some View {
-        if isInForm && !labelsHidden {
+        if family == .phone && (labelView == nil || phoneTitle != nil) {
+            input(prompt)
+                ._named(after: phoneTitle)
+        } else if isInForm && !labelsHidden {
             // Grouped form row: the title labels the row; the borderless field's text is trailing.
             _FormLabeledRow {
                 if let labelView { labelView } else if let title { title }
@@ -1126,6 +1135,7 @@ public struct SecureField<Label: View>: View {
     var title: Text?
     var labelView: AnyView?
     var promptText: Text?
+    @Environment(\.interfaceFamily) private var family
     @Environment(\.isInForm) private var isInForm
     @Environment(\.labelsHidden) private var labelsHidden
 
@@ -1136,14 +1146,18 @@ public struct SecureField<Label: View>: View {
         self.promptText = prompt
     }
 
-    var prompt: String { promptText?.plainString ?? title?.plainString ?? "" }
+    private var phoneTitle: Text? { title ?? (labelView?.storage.anyView as? Text) }
+    var prompt: String { promptText?.plainString ?? (family == .phone ? phoneTitle : title)?.plainString ?? "" }
 
     public init(text: Binding<String>, prompt: Text? = nil, @ViewBuilder label: () -> Label) {
         self.init(text: text, title: nil, label: AnyView(label()), prompt: prompt)
     }
 
     public var body: some View {
-        if isInForm && !labelsHidden {
+        if family == .phone && (labelView == nil || phoneTitle != nil) {
+            _TextInput(text: text, prompt: prompt, kind: .secure)
+                ._named(after: phoneTitle)
+        } else if isInForm && !labelsHidden {
             _FormLabeledRow {
                 if let labelView { labelView } else if let title { title }
             } control: {
@@ -1227,7 +1241,14 @@ public struct TextEditor: View {
     var selection: Binding<TextSelection?>?
     var styledText: Binding<AttributedString>?
     var styledSelection: AnyStyledSelection?
+    private var prompt: Text?
     public init(text: Binding<String>) { self.text = text }
+
+    /// A prompt for an empty editor, using the same platform placeholder as a vertical field.
+    public init(text: Binding<String>, prompt: Text) {
+        self.text = text
+        self.prompt = prompt
+    }
     /// A text editor whose selection (and caret) the binding follows and sets.
     public init(text: Binding<String>, selection: Binding<TextSelection?>) {
         self.text = text
@@ -1257,7 +1278,7 @@ public struct TextEditor: View {
             })
     }
     public var body: some View {
-        _TextInput(text: text, prompt: "", kind: .editor, selection: selection, styledText: styledText, styledSelection: styledSelection)
+        _TextInput(text: text, prompt: prompt?.plainString ?? "", kind: .editor, selection: selection, styledText: styledText, styledSelection: styledSelection)
     }
 
     /// `old` with its characters replaced by `new`'s: the unchanged start and end keep their attributes.
