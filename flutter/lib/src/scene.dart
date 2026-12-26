@@ -98,7 +98,9 @@ class ScrollContent {
 
 /// One node of Swift's render tree. Positions are relative to the parent.
 class SceneNode {
-  SceneNode(this.id);
+  SceneNode(this.id, [this._scene]);
+
+  final Scene? _scene;
 
   final int id;
   NodeKind kind = NodeKind.container;
@@ -119,8 +121,26 @@ class SceneNode {
   /// The file of `image`, null if there is none.
   ShownImage? shownImage;
 
-  /// Of a clip, in its own coordinates.
-  ui.Path? clip;
+  WirePath? _clip;
+  ui.Path? get clip => _clip?.path;
+  set clip(ui.Path? value) => _clip = value == null ? null : WirePath.native(value);
+
+  /// In the node's coordinates, including the displacement to the pixel grid.
+  ui.Path? get _placedClip {
+    final outline = _clip;
+    if (outline == null) return null;
+    final (shift, size) = _placement;
+    final path = outline.inSize(frame.size, size).path;
+    return shift == ui.Offset.zero ? path : path.shift(shift);
+  }
+
+  /// Hit tests can run before painting, or after scrolling.
+  (ui.Offset, ui.Size) get _placement {
+    for (SceneNode? node = this; node != null; node = node.parent) {
+      if (node.isTransformed) return (ui.Offset.zero, frame.size);
+    }
+    return _scene?._snap(position, frame.size) ?? (ui.Offset.zero, frame.size);
+  }
 
   ScrollContent? scroll;
 
@@ -249,7 +269,7 @@ class SceneNode {
   }
 
   /// What cuts the children, in its own coordinates.
-  ui.Path? get _childClip => scroll?.clips == true ? (ui.Path()..addRect(ui.Offset.zero & frame.size)) : clip;
+  ui.Path? get _childClip => scroll?.clips == true ? (ui.Path()..addRect(ui.Offset.zero & frame.size)) : _placedClip;
 
   ui.Rect? get childClipBounds => _childClip?.getBounds();
 
@@ -420,7 +440,7 @@ class Scene {
   void _operation(WireReader reader) {
     final op = reader.u8(), id = reader.i32();
     if (op == 1) {
-      nodes[id] = SceneNode(id);
+      nodes[id] = SceneNode(id, this);
       return;
     }
     final node = nodes[id] ?? (throw FormatException('operation $op on the unknown node $id'));
@@ -470,7 +490,7 @@ class Scene {
   void _content(SceneNode node, WireReader reader) {
     node
       ..kind = NodeKind.of(reader.u8())
-      ..clip = null
+      .._clip = null
       ..contentOpacity = 1;
     node.symbol?.dispose();
     // The file stays while only the colour of a picture changes.
@@ -513,7 +533,7 @@ class Scene {
       case NodeKind.opacity:
         node.contentOpacity = reader.f32();
       case NodeKind.clip:
-        node.clip = WirePath.read(reader).path;
+        node._clip = WirePath.read(reader);
       case NodeKind.image:
         node.image = WireImage.read(reader);
         _showImage(node);
@@ -561,7 +581,8 @@ class Scene {
     if (node.totalOpacity <= 0 || node.kind == NodeKind.untouchable) return false;
     final local = node.toLocal(position);
     if (local == null || node._childClip?.contains(local) == false) return false;
-    final isInside = (ui.Offset.zero & node.frame.size).contains(local);
+    final (shift, size) = node.kind == NodeKind.shape ? node._placement : (ui.Offset.zero, node.frame.size);
+    final isInside = (shift & size).contains(local);
     final hit =
         node.children.reversed.any((child) => _isCovered(child, local + node.scrollOffset, scrolls)) ||
         (isInside &&
@@ -569,7 +590,7 @@ class Scene {
               NodeKind.container || NodeKind.opacity || NodeKind.clip || NodeKind.untouchable => false,
               NodeKind.color => node.color!.a > 0,
               // Not a border: the fingers go through its inside.
-              NodeKind.shape => node.shape!.isFilledAt(local, node.frame.size),
+              NodeKind.shape => node.shape!.isFilledAt(local - shift, size),
               // It is only an effect on its children.
               NodeKind.unsupported => !node.unsupported.startsWith('effect '),
               _ => true,
@@ -585,6 +606,12 @@ class Scene {
     // Frames arrive as Float32. Recover half pixels lost to the wire conversion.
     final error = math.min(0.001, pixels.abs() / 16777216);
     return (pixels + 0.5 + error).floorToDouble() / pixelRatio;
+  }
+
+  (ui.Offset, ui.Size) _snap(ui.Offset origin, ui.Size size) {
+    final left = _edge(origin.dx), top = _edge(origin.dy);
+    final shift = ui.Offset(left, top) - origin;
+    return (shift, ui.Size(_edge(origin.dx + size.width) - left, _edge(origin.dy + size.height) - top));
   }
 
   static void _paintUnsupported(ui.Canvas canvas, SceneNode node) {
@@ -616,10 +643,8 @@ class Scene {
     final origin = parentOrigin == null || node.isTransformed ? null : parentOrigin + position;
     var size = node.frame.size;
     var shift = ui.Offset.zero;
-    if (origin != null && (node.drawsItself || node.clip != null || node.kind == NodeKind.scroll)) {
-      final left = _edge(origin.dx), top = _edge(origin.dy);
-      shift = ui.Offset(left, top) - origin;
-      size = ui.Size(_edge(origin.dx + size.width) - left, _edge(origin.dy + size.height) - top);
+    if (origin != null && (node.drawsItself || node._clip != null || node.kind == NodeKind.scroll)) {
+      (shift, size) = _snap(origin, size);
     }
     canvas
       ..save()
@@ -632,13 +657,7 @@ class Scene {
         ..scale(node.scaleX, node.scaleY)
         ..translate(-x, -y);
     }
-    if (node.clip case final clip?) {
-      if (size == node.frame.size || node.frame.isEmpty) {
-        canvas.clipPath(clip);
-      } else {
-        canvas.clipPath(clip.transform(Matrix4.diagonal3Values(size.width / node.frame.width, size.height / node.frame.height, 1).storage));
-      }
-    }
+    if (node._clip case final clip?) canvas.clipPath(clip.inSize(node.frame.size, size).path);
     final isFaded = opacity < 1 && node.drawsItself;
     if (isFaded) canvas.saveLayer(null, ui.Paint()..color = ui.Color.fromRGBO(0, 0, 0, opacity));
     switch (node.kind) {
