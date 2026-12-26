@@ -368,10 +368,16 @@ public enum AppRuntime {
         runner(windows)
     }
 
+    private static var whenLaunched: [@MainActor () -> Void] = []
+    /// Runs when the `App` value has been made, before its scenes (the launch of an application delegate).
+    public static func _whenLaunched(_ action: @escaping @MainActor () -> Void) { whenLaunched.append(action) }
+
     /// Creates the app and collects its scenes and commands, for platforms whose main loop is
     /// owned by the system (Android: `App.main()` returns and the activity creates windows).
     public static func prepare<A: App>(_ type: A.Type) -> [WindowDescription] {
         let app = A()
+        for action in whenLaunched { action() }
+        whenLaunched = []
         self.app = app
         var windows: [WindowDescription] = []
         app.body._collectWindows(into: &windows)

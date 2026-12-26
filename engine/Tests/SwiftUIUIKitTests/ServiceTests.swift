@@ -57,7 +57,11 @@ extension Shared {
         }
 
         @Test func theDeviceNamesItsRealSystem() {
+            #if os(macOS)
             #expect(UIDevice.current.systemName == "macOS")
+            #elseif os(Linux)
+            #expect(UIDevice.current.systemName == "Linux")
+            #endif
             #expect(UIDevice.current.systemVersion.split(separator: ".").first.flatMap { Int($0) } == ProcessInfo.processInfo.operatingSystemVersion.majorVersion)
         }
 

@@ -47,3 +47,14 @@ would show something (a background, a control of UIKit) is reported.
 
 Left out, so code that uses it does not compile: gesture recognizers with a selector (Swift has no selectors off Apple platforms), Auto Layout, layers, bar
 button items, `UILabel`, `UIImageView`, hinges.
+
+## Application
+
+`@UIApplicationDelegateAdaptor` makes the delegate; it hears of the launch after `App.init` and of each window (`configurationForConnecting`).
+The classes of the delegate and of a scene's delegate must be `final` (or have a `required init()`), and only the methods of the protocols are on the main
+actor: mark other members `@MainActor` where they need it. Reported,
+because the system does not do its part here:
+- `shortcutItems`: there are no quick actions, so `performActionFor` is never called.
+- `registerForRemoteNotifications`: the delegate hears that it failed.
+- `beginBackgroundTask`: gives a number, but no time in the background.
+- `significantTimeChangeNotification`: never posted.

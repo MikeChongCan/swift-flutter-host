@@ -1,0 +1,87 @@
+import Foundation
+import _SwiftUICore
+
+/// Of these, `didFinishLaunching`, `configurationForConnecting` and `didFailToRegister` are called here. The others wait for events that do not come:
+/// `UIApplication` reports what an app does to get them.
+public protocol UIApplicationDelegate: AnyObject {
+    /// `UIApplicationDelegateAdaptor` makes the delegate. Off Apple platforms `NSObject` does not promise this for its subclasses, so the class
+    /// must be `final` or have a `required init()`. And so only the methods are on the main actor, not the whole class as with Apple's: a class
+    /// on an actor does not inherit an initializer that fits.
+    init()
+    @MainActor func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool
+    @MainActor func application(_ application: UIApplication, configurationForConnecting connectingSceneSession: UISceneSession, options: UIScene.ConnectionOptions) -> UISceneConfiguration
+    @MainActor func application(_ application: UIApplication, handleEventsForBackgroundURLSession identifier: String, completionHandler: @escaping () -> Void)
+    @MainActor func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data)
+    @MainActor func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: any Error)
+    @MainActor func application(_ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any], fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void)
+}
+
+@MainActor
+extension UIApplicationDelegate {
+    public func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool { true }
+    public func application(_ application: UIApplication, configurationForConnecting connectingSceneSession: UISceneSession, options: UIScene.ConnectionOptions) -> UISceneConfiguration {
+        UISceneConfiguration(name: nil, sessionRole: connectingSceneSession.role)
+    }
+    public func application(_ application: UIApplication, handleEventsForBackgroundURLSession identifier: String, completionHandler: @escaping () -> Void) { completionHandler() }
+    public func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {}
+    public func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: any Error) {}
+    public func application(_ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any], fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void) { completionHandler(.noData) }
+}
+
+public enum UIBackgroundFetchResult: UInt, Sendable { case newData, noData, failed }
+
+/// Makes the app's delegate once. It hears of the launch when the `App` value is there, before the first window.
+@MainActor @propertyWrapper
+public struct UIApplicationDelegateAdaptor<DelegateType: NSObject & UIApplicationDelegate> {
+    public let wrappedValue: DelegateType
+
+    public init(_ delegateType: DelegateType.Type = DelegateType.self) {
+        if let existing = UIApplication.shared.delegate as? DelegateType {
+            wrappedValue = existing
+            return
+        }
+        func make<D: UIApplicationDelegate>(_ type: D.Type) -> D { type.init() }
+        let delegate = make(delegateType)
+        wrappedValue = delegate
+        UIApplication.shared.own(delegate)
+        AppRuntime._whenLaunched { _ = delegate.application(.shared, didFinishLaunchingWithOptions: nil) }
+    }
+}
+
+public final class UISceneConfiguration: NSObject {
+    public let name: String?
+    public let role: UISceneSession.Role
+    /// Made for each window. Any other class than a `UIWindowSceneDelegate` is ignored and reported.
+    public var delegateClass: AnyClass?
+    public init(name: String?, sessionRole: UISceneSession.Role) { (self.name, role) = (name, sessionRole) }
+}
+
+public protocol UIWindowSceneDelegate: AnyObject {
+    /// The scene makes it. The class must be `final` or have a `required init()`.
+    init()
+    /// Never called here: the system shows no quick actions.
+    @MainActor func windowScene(_ windowScene: UIWindowScene, performActionFor shortcutItem: UIApplicationShortcutItem, completionHandler: @escaping (Bool) -> Void)
+}
+
+@MainActor
+extension UIWindowSceneDelegate {
+    public func windowScene(_ windowScene: UIWindowScene, performActionFor shortcutItem: UIApplicationShortcutItem, completionHandler: @escaping (Bool) -> Void) { completionHandler(false) }
+}
+
+public final class UIApplicationShortcutIcon: NSObject, Sendable {
+    public let systemImageName: String
+    public init(systemImageName: String) { self.systemImageName = systemImageName }
+}
+
+public final class UIApplicationShortcutItem: NSObject {
+    public let type: String, localizedTitle: String, localizedSubtitle: String?, icon: UIApplicationShortcutIcon?
+    public init(type: String, localizedTitle: String, localizedSubtitle: String?, icon: UIApplicationShortcutIcon?) {
+        (self.type, self.localizedTitle, self.localizedSubtitle, self.icon) = (type, localizedTitle, localizedSubtitle, icon)
+    }
+}
+
+public struct UIBackgroundTaskIdentifier: RawRepresentable, Hashable, Sendable {
+    public let rawValue: Int
+    public init(rawValue: Int) { self.rawValue = rawValue }
+    public static let invalid = UIBackgroundTaskIdentifier(rawValue: 0)
+}
