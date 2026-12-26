@@ -15,3 +15,11 @@ iOS 27.3. Different from Apple's:
 - Only light and dark count. On iOS some backgrounds are lighter in a sheet in dark mode, and some colours are stronger with higher contrast.
 - A `dynamicProvider` is asked once for each style when the colour is made, not each time it is shown.
 - Values are clamped to sRGB.
+
+## Images
+
+`UIImage(data:)` reads the size from the file (PNG, JPEG with its orientation, GIF, WebP) and is nil for anything else. `Image(uiImage:)` lets the
+backend decode it once; a backend that cannot reports it and keeps the place free. `UIImage(systemName:)` is a symbol with the size zero.
+
+There is no encoder and no drawing: `jpegData` and `cgImage` are nil, `draw(in:)` does nothing, and `UIGraphicsImageRenderer` gives an image
+without content in the size asked for. Each is reported. HEIC is not known.

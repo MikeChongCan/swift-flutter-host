@@ -61,6 +61,16 @@ public final class ViewGraph: AttributeGraphDelegate {
     /// the run loop sleeps). Not called for changes made during `update()`.
     public var onNeedsUpdate: (() -> Void)?
 
+    // For the UIKit module, whose windows and services belong to no view.
+    private struct Weak { weak var graph: ViewGraph? }
+    private static var graphs: [Weak] = []
+    /// The graphs on screen, the newest last.
+    public static var _live: [ViewGraph] { graphs.compactMap(\.graph).filter { !$0.isTornDown } }
+    public var _backend: (any RenderBackend)? { renderer.backend }
+    public var _environment: EnvironmentValues { environment.peekValue ?? EnvironmentValues() }
+    /// The `UIWindow` of this graph.
+    public var _window: AnyObject?
+
     public init<Root: View>(rootView: Root, backend: any RenderBackend, environment: EnvironmentValues = EnvironmentValues(), proposedSize: ProposedViewSize = .unspecified) {
         rootSubgraph = Subgraph(graph: graph)
         renderer = Renderer(backend: backend, tracer: tracer)
@@ -91,6 +101,7 @@ public final class ViewGraph: AttributeGraphDelegate {
             if let backend { backend.presentFileDialog(request, completion: completion) } else { completion(nil) }
         }
         self.environment = Attribute(rootSubgraph, value: rootEnvironment)
+        defer { Self.graphs = Self.graphs.filter { $0.graph != nil } + [Weak(graph: self)] }
         graph.delegate = self
         animationTime = Attribute(rootSubgraph, value: 0, isEqual: { $0 == $1 })
         graph.willChangeSource = { [unowned self] in
