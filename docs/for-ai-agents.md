@@ -4,49 +4,29 @@ Instructions for an AI coding agent building a small Android arm64 release APK f
 
 ## Rules
 
-1. **Check before installing.** Inspect what is already installed (`swift --version`, `flutter --version`, `java -version`, `$ANDROID_HOME`, `$ANDROID_NDK_HOME`, `$SWIFT_SDKS`). **Ask the user before installing anything system-wide.**
-2. **Exact versions only.** Prebuilt Swift modules work only with the exact compiler release that built them. On a Mac, Xcode's Swift does not work.
-3. **Never hide unsupported APIs.** If a SwiftUI view, modifier, or third-party SDK is missing or reported, tell the user plainly. If you write a temporary stand-in function, call `UnsupportedNotes.shared.add("<name>")` (see [SDKs of other companies](other-sdks.md)).
-4. **Be honest about what you checked.** Never claim the app ran on a phone unless you actually installed and ran it on a device and observed the output. State clearly what passed (for example: Swift built, `android-check` passed, release APK built, not run on a phone).
-5. **Do not compile the framework.** When using a prebuilt archive, do not add `swift-flutter-host` to `Package.swift` or clone the engine to compile it.
+1. **Check before installing.** Inspect what is already installed (`swift --version`, `flutter --version`, `java -version`, `$ANDROID_HOME`, `$ANDROID_NDK_HOME`, `$SWIFT_SDKS`). **Ask the user before installing anything system-wide** (including Ubuntu `apt-get` packages).
+2. **Ask before accepting licences and extra downloads.** `sdkmanager` requires accepting Google's Android SDK licence terms, and Gradle then downloads Android Build-Tools 36, Platform 36, and Platform-Tools automatically. Get the user's approval for those terms and downloads before running them.
+3. **Exact versions only.** Prebuilt Swift modules work only with the exact compiler release that built them. On a Mac, Xcode's Swift does not work.
+4. **Never hide unsupported APIs.** If a SwiftUI view, modifier, or third-party SDK is missing or reported, tell the user plainly. If you write a temporary stand-in function, call `UnsupportedNotes.shared.add("<name>")` (see [SDKs of other companies](other-sdks.md)).
+5. **Be honest about what you checked.** Never claim the app ran on a phone unless you actually installed and ran it on a device and observed the output. State clearly what passed (for example: Swift built, `android-check` passed, release APK built, not run on a phone).
+6. **Do not compile the framework.** When using a prebuilt archive, do not add `swift-flutter-host` to `Package.swift` or clone the engine to compile it.
 
-## Exact versions and downloads
+## Tool setup
 
-These match `.github/workflows/ci.yml` and `tools/android-ndk-version`:
+All install commands, download URLs, SHA-256 checksums, `PATH` exports, Ubuntu 24.04 system packages, Java 17, Flutter 3.50.1, `ANDROID_HOME` command-line tools, Swift 6.4.4, Swift Android SDK 6.4.4, and Android NDK `30.0.16248370` are in [Get started on Android](get-started-android.mdoc#set-up-the-tools). Follow that section instead of guessing tool versions or paths.
 
-| Tool | Exact version | Notes |
-|---|---|---|
-| Swift | `6.4.4` (`swift-6.4.4-RELEASE`) | From swift.org, not Xcode |
-| Swift Android SDK | `6.4.4` | `swift-6.4.4-RELEASE_android.artifactbundle.tar.gz` |
-| Android NDK | `30.0.16248370` | From `tools/android-ndk-version` |
-| Flutter | `3.50.1` | Needs merged threads enabled |
-| Java | `17` | Used by Gradle (`build.gradle.kts`) |
+## 1. Workspace layout and canary archive
 
-Download URLs and SHA-256 checksums used by CI:
+Keep `framework/`, `swift/`, and `app/` side by side in one workspace directory, and run all commands below from that parent directory:
 
-- **Swift 6.4.4 (Ubuntu 24.04 x64):**
-  - `https://download.swift.org/swift-6.4.4-release/ubuntu2404/swift-6.4.4-RELEASE/swift-6.4.4-RELEASE-ubuntu24.04.tar.gz`
-  - SHA-256: `d43c5cd756284117b617ffc7a2bfa262073c2777eb13c26ef5f2fc68b6e28ef6`
-- **Swift 6.4.4 (macOS Apple chip):**
-  - `https://download.swift.org/swift-6.4.4-release/xcode/swift-6.4.4-RELEASE/swift-6.4.4-RELEASE-osx.pkg`
-  - SHA-256: `8ecb914aee986ea04776d845a1c9409293ff125e212945763bb6890756c005e1`
-  - Install to `CurrentUserHomeDirectory` (or with user approval), then set:
-    ```sh
-    toolchain=$HOME/Library/Developer/Toolchains/swift-6.4.4-RELEASE.xctoolchain
-    export TOOLCHAINS=$(plutil -extract CFBundleIdentifier raw "$toolchain/Info.plist")
-    export PATH="$toolchain/usr/bin:$PATH"
-    ```
-- **Swift Android SDK 6.4.4:**
-  - `https://download.swift.org/swift-6.4.4-release/android-sdk/swift-6.4.4-RELEASE/swift-6.4.4-RELEASE_android.artifactbundle.tar.gz`
-  - SHA-256: `02cbb6152920de71709c135d21e4b6797ee136825f834ed68396246f4a20f770`
-  - Unpack into a directory and set `export SWIFT_SDKS=<that directory>`.
-- **Android NDK:**
-  - Install with `"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;30.0.16248370"`
-  - Set `export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/30.0.16248370"`
+```text
+workspace/
+├── framework/   # unpacked prebuilt canary archive
+├── swift/       # Swift package with your SwiftUI view
+└── app/         # Flutter Android host app
+```
 
-## 1. Download and verify the canary archive
-
-Download both the archive and `SHA256SUMS` from the `canary` release:
+Download both the archive and `SHA256SUMS` from the `canary` release and verify the checksum:
 
 ```sh
 base=https://github.com/MikeChongCan/swift-flutter-host/releases/download/canary
@@ -146,9 +126,10 @@ public func myapp_setup() {
 
 ### Flutter host app (`app/`)
 
-Create a Flutter Android project (`flutter create --platforms=android app`), then make these four changes:
+Create a Flutter Android project (`flutter create --platforms=android app`), then make these changes:
 
-1. **`app/pubspec.yaml`**: add `swift_host`:
+1. **Delete `app/test/widget_test.dart`** (generated by `flutter create`; it references the template `MyApp` and will not compile once `main.dart` is replaced).
+2. **`app/pubspec.yaml`**: add `swift_host`:
    ```yaml
    dependencies:
      flutter:
@@ -156,12 +137,12 @@ Create a Flutter Android project (`flutter create --platforms=android app`), the
      swift_host:
        path: ../framework/flutter
    ```
-2. **`app/android/app/build.gradle.kts`**: set `minSdk = 28` and `ndkVersion = "30.0.16248370"` (Java 17 for `compileOptions` and `jvmTarget`).
-3. **`app/android/app/src/main/AndroidManifest.xml`**: inside `<application>`, add:
+3. **`app/android/app/build.gradle.kts`**: set `minSdk = 28` and `ndkVersion = "30.0.16248370"` (Java 17 for `compileOptions` and `jvmTarget`). Note: a default Flutter release build signs with the debug key and uses `com.example.app`; remind the user to change both before publishing.
+4. **`app/android/app/src/main/AndroidManifest.xml`**: inside `<application>`, add:
    ```xml
    <meta-data android:name="dev.swift_host.library" android:value="myapp" />
    ```
-4. **`app/lib/main.dart`**:
+5. **`app/lib/main.dart`**:
    ```dart
    import 'dart:ffi';
    import 'package:flutter/widgets.dart';
@@ -178,6 +159,8 @@ Create a Flutter Android project (`flutter create --platforms=android app`), the
 
 ## 4. Build and verify
 
+Run from the parent folder above `framework/`, `swift/`, and `app/`:
+
 ```sh
 framework/tools/android-swift swift app
 framework/tools/android-apk app release
@@ -189,6 +172,7 @@ unzip -l app/build/app/outputs/flutter-apk/app-release.apk | grep lib/arm64-v8a/
 
 ## More pages
 
+- [Get started on Android](get-started-android.mdoc)
 - [Prebuilt framework](prebuilt.md)
 - [API status](API-STATUS.md)
 - [How unsupported API shows itself](unsupported-api.md)
