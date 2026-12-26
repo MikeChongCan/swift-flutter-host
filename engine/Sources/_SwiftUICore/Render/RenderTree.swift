@@ -345,6 +345,8 @@ public protocol PlatformServices: AnyObject {
     func measureText(_ text: ResolvedText, proposal: ProposedViewSize) -> CGSize
     /// Distance from the top of the text to its first baseline.
     func firstBaseline(of text: ResolvedText) -> CGFloat
+    /// Inline images can change the metrics of individual lines as the text wraps.
+    func textBaselines(_ text: ResolvedText, width: CGFloat) -> (first: CGFloat, last: CGFloat)?
     /// The default font can have the leading of a text style even when the app supplies no font.
     var defaultTextFont: Font { get }
     /// Whether a display scale change invalidates measured text and its alignment guides.
@@ -352,6 +354,8 @@ public protocol PlatformServices: AnyObject {
     /// Unrounded first line and distance between baselines, for backends that measure these separately.
     func textLineMetrics(_ text: ResolvedText) -> (height: CGFloat, pitch: CGFloat)?
     func imageSize(_ image: ResolvedImage) -> CGSize
+    /// Intrinsic distance from the top to the baseline. Nil uses the bottom edge.
+    func imageBaseline(_ image: ResolvedImage) -> CGFloat?
     func controlMetrics(_ control: ControlKind) -> ControlMetrics
     /// Font-dependent vertical spacing of text (nil: plain default spacing).
     func textSpacing(_ font: Font.Resolved) -> TextSpacing?
@@ -372,6 +376,8 @@ public protocol PlatformServices: AnyObject {
 }
 
 extension PlatformServices {
+    public func textBaselines(_ text: ResolvedText, width: CGFloat) -> (first: CGFloat, last: CGFloat)? { nil }
+    public func imageBaseline(_ image: ResolvedImage) -> CGFloat? { nil }
     public var defaultTextFont: Font { .defaultFont }
     public var measuresTextInPixels: Bool { false }
     public func textLineMetrics(_ text: ResolvedText) -> (height: CGFloat, pitch: CGFloat)? { nil }

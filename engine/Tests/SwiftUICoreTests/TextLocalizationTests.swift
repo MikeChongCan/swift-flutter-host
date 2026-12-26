@@ -45,6 +45,15 @@ struct TextLocalizationTests {
         #expect(Text("\(Image(systemName: "star")) Favorites").plainString == " Favorites")
     }
 
+    @Test func inlineSymbolChangesInvalidateTextLayout() {
+        let star = Text(Image(systemName: "star")), house = Text(Image(systemName: "house"))
+        #expect(resolved(star).layoutKey != resolved(house).layoutKey)
+        #expect(resolved(star).layoutKey == resolved(star.foregroundColor(.red)).layoutKey)
+        var environment = EnvironmentValues()
+        environment.imageScale = .large
+        #expect(resolved(star).layoutKey != star.resolve(in: environment).layoutKey)
+    }
+
     @Test func keysAreTranslatedFromTheBundle() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("loc-\(UUID().uuidString).bundle")
         let lproj = root.appendingPathComponent("en.lproj")

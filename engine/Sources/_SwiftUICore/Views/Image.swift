@@ -19,6 +19,7 @@ public struct ResolvedImage: Hashable, Sendable {
     public var tint: Color.Resolved?
     /// Symbol scale (`imageScale`); the point size stays the font's.
     public var scale: Image.Scale = .medium
+    public var layoutDirection: LayoutDirection = .leftToRight
     /// Variable-value symbols: layers above the value are drawn dimmed (0...1).
     public var variableValue: Double?
     /// Drawn as a placeholder shape (`redacted(reason:)`), in this color.
@@ -154,6 +155,7 @@ public struct Image: Equatable {
         resolved.isDecorative = isDecorative
         if environment._isRedacted { resolved.redactedColor = ForegroundStyle()._resolveColor(in: environment) }
         if case .system = source {
+            resolved.layoutDirection = environment.layoutDirection
             let levels = environment.foregroundStyles.count > 1 ? environment.foregroundStyles : []
             resolved.renderingMode = environment.symbolRenderingMode ?? (levels.count > 1 ? .palette : nil)
             if resolved.renderingMode == .palette || resolved.renderingMode == .hierarchical {
@@ -189,11 +191,13 @@ extension Image: View {
 final class ImageLayoutComputer: LayoutComputer {
     let image: ResolvedImage
     let intrinsic: CGSize
+    let baseline: CGFloat?
     let textSpacing: TextSpacing?
 
     init(image: ResolvedImage, services: any PlatformServices, path: ViewPath, tracer: UpdateTracer) {
         self.image = image
         self.intrinsic = services.imageSize(image)
+        baseline = image.isResizable ? nil : services.imageBaseline(image)
         // Symbol images space like text (no gap to adjacent text), but sit much closer to other
         // views than text does: measured ≈ 0.28 × (height − ¾ point size) above, 1pt more below.
         if case .system = image.source, !image.isResizable {
@@ -207,13 +211,18 @@ final class ImageLayoutComputer: LayoutComputer {
 
     override var computedSpacing: ViewSpacing { textSpacing.map(ViewSpacing.text) ?? .default }
 
+    override func explicitAlignment(_ key: AlignmentKey, in size: CGSize) -> CGFloat? {
+        guard key == VerticalAlignment.firstTextBaseline.key || key == VerticalAlignment.lastTextBaseline.key else { return nil }
+        return baseline
+    }
+
     override func computeSize(_ proposal: ProposedViewSize) -> CGSize {
         image.isResizable ? proposal.replacingUnspecifiedDimensions(by: intrinsic) : intrinsic
     }
 
     override func isEquivalent(to other: LayoutComputer) -> Bool {
         guard let other = other as? ImageLayoutComputer else { return false }
-        return other.intrinsic == intrinsic && other.image.isResizable == image.isResizable && other.textSpacing == textSpacing
+        return other.intrinsic == intrinsic && other.baseline == baseline && other.image.isResizable == image.isResizable && other.textSpacing == textSpacing
     }
 }
 

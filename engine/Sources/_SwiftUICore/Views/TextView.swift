@@ -63,6 +63,7 @@ final class TextLayoutComputer: LayoutComputer {
     private lazy var ideal = services.measureText(text, proposal: .unspecified)
     private lazy var lineMetrics = services.textLineMetrics(text)
     private lazy var firstBaseline = services.firstBaseline(of: text)
+    private lazy var hasInlineImages = scale != nil && text.runs.contains { $0.image != nil }
 
     private func naturalSize(width: CGFloat?) -> CGSize {
         guard let width, width.isFinite else { return ideal }
@@ -112,10 +113,29 @@ final class TextLayoutComputer: LayoutComputer {
         return size
     }
 
+    // Only lines containing a tall image grow. A single fixed pitch cannot
+    // predict how many lines fit, so check the measured prefixes.
+    private func inlineLimit(width: CGFloat?, height: CGFloat, pitch: CGFloat) -> Int {
+        var low = max(1, text.minimumLines ?? 1)
+        var high = min(text.lineLimit ?? Int.max, 1 + Int((height + 0.01) / pitch))
+        while low < high {
+            let middle = low + (high - low + 1) / 2
+            if limitedSize(width: width, lines: middle).height <= height + 0.01 {
+                low = middle
+            } else {
+                high = middle - 1
+            }
+        }
+        return low
+    }
+
     private func sizeOfLines(_ proposal: ProposedViewSize) -> CGSize {
         let size = naturalSize(width: proposal.width)
         // SwiftUI: text shows only as many lines as fit the proposed height (at least one).
         guard let height = proposal.height, height.isFinite, size.height > height, (text.lineLimit ?? 2) > 1 else { return size }
+        if hasInlineImages, let lineMetrics {
+            return limitedSize(width: proposal.width, lines: inlineLimit(width: proposal.width, height: height, pitch: lineMetrics.pitch))
+        }
         let lineHeight = lineHeight(width: proposal.width)
         // A single line has no line to drop.
         guard lineHeight > 0, size.height > lineHeight + 0.5 else { return size }
@@ -136,6 +156,15 @@ final class TextLayoutComputer: LayoutComputer {
 
     override func explicitAlignment(_ key: AlignmentKey, in size: CGSize) -> CGFloat? {
         guard key.axis == .vertical else { return nil }
+        if hasInlineImages && (key == VerticalAlignment.firstTextBaseline.key || key == VerticalAlignment.lastTextBaseline.key) {
+            var visible = text
+            if naturalSize(width: size.width).height > size.height + 0.01, let lineMetrics {
+                visible.lineLimit = inlineLimit(width: size.width, height: size.height, pitch: lineMetrics.pitch)
+            }
+            if let baselines = services.textBaselines(visible, width: size.width) {
+                return key == VerticalAlignment.firstTextBaseline.key ? baselines.first : baselines.last
+            }
+        }
         if key == VerticalAlignment.firstTextBaseline.key {
             return firstBaseline
         }

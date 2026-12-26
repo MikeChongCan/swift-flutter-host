@@ -304,6 +304,7 @@ public struct ResolvedText: Hashable, Sendable {
     /// The part of the text that affects measurement.
     var layoutKey: TextLayoutKey {
         TextLayoutKey(string: string, font: font, lineLimit: lineLimit, tracking: tracking, runFonts: runs.map(\.font), runTracking: runs.map(\.tracking),
+                      runImages: runs.map { $0.image.map(TextLayoutKey.InlineImage.init) },
                       lineSpacing: lineSpacing, minimumScaleFactor: minimumScaleFactor)
     }
 }
@@ -315,6 +316,20 @@ struct TextLayoutKey: Hashable {
     var tracking: CGFloat = 0
     var runFonts: [Font.Resolved] = []
     var runTracking: [CGFloat] = []
+    // All inline images occupy the same U+FFFC character. Changing the symbol or
+    // its scale can change the line's width and baseline without changing text.
+    struct InlineImage: Hashable {
+        let source: ResolvedImage.Source
+        let scale: Image.Scale
+        let direction: LayoutDirection
+
+        init(_ image: ResolvedImage) {
+            source = image.source
+            scale = image.scale
+            direction = image.layoutDirection
+        }
+    }
+    var runImages: [InlineImage?] = []
     var lineSpacing: CGFloat = 0
     var minimumScaleFactor: CGFloat = 1
 }
