@@ -44,6 +44,7 @@ let package = Package(
         .library(name: "SwiftUICharts", targets: ["SwiftUICharts"]),
         .library(name: "SwiftUISymbols", targets: ["SwiftUISymbols"]),
         .library(name: "SwiftUIHeadless", targets: ["SwiftUIHeadless"]),
+        .library(name: "SwiftUIUIKit", targets: ["SwiftUIUIKit"]),
         .executable(name: "Demo", targets: ["Demo"]),
         .executable(name: "ReferenceApp2", targets: ["ReferenceApp2"]),
     ],
@@ -93,6 +94,8 @@ let package = Package(
         .target(name: "SwiftUIWinUI", dependencies: ["_SwiftUICore", "SwiftUISymbols", "CSwiftUIWinUI"]),
         // GTK 3 backend (Linux). Its sources are Linux-only; CGtk3 is added below when building on Linux.
         .target(name: "SwiftUIGtk", dependencies: ["_SwiftUICore", "SwiftUISymbols"]),
+        // What apps for iOS use of UIKit (`import UIKit` off Apple platforms, see the target of that name).
+        .target(name: "SwiftUIUIKit", dependencies: ["_SwiftUICore", .target(name: "SwiftUIPortability", condition: .when(platforms: nonApple))]),
         // A Swift Charts subset (import SwiftUICharts instead of Charts).
         .target(name: "SwiftUICharts", dependencies: ["_SwiftUICore"]),
         // SwiftData's SwiftUI integration (@Query, .modelContainer) on Apple platforms.
@@ -106,7 +109,7 @@ let package = Package(
                 .target(name: "SwiftUIGtk", condition: .when(platforms: [.linux])),
                 .target(name: "SwiftUIWinUI", condition: .when(platforms: [.windows])),
                 .target(name: "SwiftUISwiftData", condition: .when(platforms: [.macOS, .iOS] + (standIns ? nonApple : []))),
-            ]
+            ] + standIns("UIKit")
         ),
 
         // Parity: the same scenario sources (Parity/Scenarios, symlinked) are compiled against
@@ -124,6 +127,7 @@ let package = Package(
 
         .testTarget(name: "SwiftUIGraphTests", dependencies: ["SwiftUIGraph"]),
         .testTarget(name: "SwiftUICoreTests", dependencies: ["_SwiftUICore", "SwiftUISymbols", "SwiftUICharts", "SwiftUIHeadless"]),
+        .testTarget(name: "SwiftUIUIKitTests", dependencies: ["SwiftUIUIKit", "_SwiftUICore", "SwiftUIHeadless"]),
         .testTarget(
             name: "ParityTests",
             dependencies: ["ParityScenarios", "SwiftUIHeadless"],
@@ -146,6 +150,7 @@ if standIns {
         .library(name: "Network", targets: ["Network"]),
         .library(name: "SwiftData", targets: ["SwiftData"]),
         .library(name: "Charts", targets: ["Charts"]),
+        .library(name: "UIKit", targets: ["UIKit"]),
         // Foundation APIs swift-corelibs-foundation lacks (trash, bookmarks, file coordination, Markdown
         // attributed strings, …), for libraries that don't import SwiftUI.
         .library(name: "SwiftUIPortability", targets: ["SwiftUIPortability"]),
@@ -183,6 +188,8 @@ if standIns {
         // package in the build (swift-crypto, NIO, ...) and breaks their platform checks.
         // Charts: SwiftUICharts under Apple's module name.
         .target(name: "Charts", dependencies: ["SwiftUICharts"]),
+        // UIKit: SwiftUIUIKit under Apple's module name. Off Apple platforms `canImport(UIKit)` is true for every package in the build.
+        .target(name: "UIKit", dependencies: ["SwiftUIUIKit"]),
         .target(name: "COpenCombineHelpers"),
         .target(name: "Combine", dependencies: ["COpenCombineHelpers"], exclude: ["LICENSE-OpenCombine.txt"],
                 swiftSettings: [.swiftLanguageMode(.v5)]),
@@ -197,7 +204,7 @@ let excluded: Set<String> = ["SwiftUIAppKit", "CSwiftUIAndroid", "SwiftUIAndroid
 package.targets.removeAll { excluded.contains($0.name) }
 package.products.removeAll { excluded.contains($0.name) }
 for target in package.targets where target.name == "SwiftUI" {
-    target.dependencies = ["_SwiftUICore", "SwiftUIGtk", "SwiftUISwiftData"]
+    target.dependencies = ["_SwiftUICore", "SwiftUIGtk", "SwiftUISwiftData", "UIKit"]
 }
 // GTK 3 headers and libraries (`apt install libgtk-3-dev`). Declared only here: elsewhere SwiftPM would
 // look for gtk+-3.0 with pkg-config and warn in every package that depends on SwiftUI.
@@ -234,7 +241,7 @@ let excluded: Set<String> = ["ReferenceApp2", "Demo", "SwiftUIAppKit", "CSwiftUI
 package.targets.removeAll { excluded.contains($0.name) }
 package.products.removeAll { excluded.contains($0.name) }
 for target in package.targets where target.name == "SwiftUI" {
-    target.dependencies = ["_SwiftUICore", "SwiftUIWinUI", "SwiftUISwiftData"]
+    target.dependencies = ["_SwiftUICore", "SwiftUIWinUI", "SwiftUISwiftData", "UIKit"]
 }
 // Windows apps are DLLs the C# host loads (Windows/scripts/build-app.ps1); the DLL's `main`
 // (from `@main`) registers the app's scenes. Same sources as the Android apps.

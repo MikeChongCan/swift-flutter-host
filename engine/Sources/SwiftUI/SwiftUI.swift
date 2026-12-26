@@ -19,6 +19,10 @@
 @_exported import AppKit
 @_exported import SwiftUIAppKit
 #endif
+#if os(Android) || os(Linux) || os(Windows)
+// As `import SwiftUI` on iOS.
+@_exported import UIKit
+#endif
 #if os(Android)
 @_exported import SwiftUIAndroid
 #endif
