@@ -18,7 +18,9 @@ https://github.com/MikeChongCan/swift-flutter-host/blob/main/docs/for-ai-agents.
 
 1. Check what is already installed first. Required exact versions: Swift 6.4.4 from swift.org
    (not Xcode's Swift on a Mac), Swift Android SDK 6.4.4, Android NDK 30.0.16248370,
-   Flutter 3.50.1, and Java 17. Ask me before installing anything system-wide.
+   Flutter 3.50.1, and Java 17. Ask me before installing system packages or anything
+   system-wide, and before accepting Google's Android SDK licence terms or letting Gradle
+   download Android build tools.
 2. Download `swift-flutter-host-canary-android-arm64-swift6.4.4.tar.gz` and `SHA256SUMS` from
    the `canary` release of `MikeChongCan/swift-flutter-host` and verify `SHA256SUMS`. If the
    checksum fails, `canary` was replaced during the download: download both files again.
