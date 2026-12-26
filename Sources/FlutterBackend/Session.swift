@@ -58,6 +58,8 @@ public final class Session {
     func tearDown() {
         field = nil
         graph.tearDown()
+        // Dart does not listen any more.
+        if backend.hasServices { HostLog.write("error: haptics or announcements at the end of a session are lost") }
     }
 
     // MARK: Steps
@@ -73,7 +75,7 @@ public final class Session {
     }
 
     /// Something happened outside of a call from Dart that Dart must know.
-    var mustWake: Bool { (wantsFrame && !isFrameRequested) || (field?.hasUnseenWrite ?? false) }
+    var mustWake: Bool { (wantsFrame && !isFrameRequested) || (field?.hasUnseenWrite ?? false) || backend.hasServices }
 
     /// The only place where the graph updates (plan, rule 8).
     private func step(at time: Double) {
@@ -119,9 +121,11 @@ public final class Session {
         if phase != .active { UserDefaults.standard.synchronize() }
     }
 
+    /// The changes, then what Dart shall do: also when no step was needed.
     func takeBatch() -> [UInt8]? {
         defer { batch = nil }
-        return batch
+        guard let services = backend.takeServices(session: id, frame: frameNumber) else { return batch }
+        return (batch ?? []) + services
     }
 
     // MARK: Events

@@ -155,6 +155,33 @@ struct FocusCommandTests {
         #expect(played == [.increase])
     }
 
+    @Test func anImpactKeepsItsStrength() {
+        #expect(Set([SensoryFeedback.impact(weight: .light), .impact(), .impact(weight: .heavy), .impact(flexibility: .soft), .impact(flexibility: .rigid)]).count == 5)
+        #expect(SensoryFeedback.impact(weight: .medium, intensity: 0.5) != .impact(weight: .medium))
+    }
+
+    @Test func anActionForLinksLeavesTheRestToTheSystem() throws {
+        struct Screen: View {
+            @Environment(\.openURL) var openURL
+            let done: (Bool) -> Void
+            var body: some View {
+                ForEach(["app:1", "https://example.com", "no:1", "short:1"], id: \.self) { link in Button(link) { openURL(URL(string: link)!, completion: done) } }
+            }
+        }
+        var results: [Bool] = []
+        let host = TestHost(VStack { Screen { results.append($0) } }.environment(\.openURL, OpenURLAction { url in
+            switch url.scheme {
+            case "app": .handled
+            case "no": .discarded
+            case "short": .systemAction(URL(string: "https://example.org")!)
+            default: .systemAction
+            }
+        }))
+        for link in ["app:1", "https://example.com", "no:1", "short:1"] { host.tap(link) }
+        #expect(results == [true, true, false, true])
+        #expect(host.backend.openedURLs.map(\.absoluteString) == ["https://example.com", "https://example.org"])
+    }
+
     @Test func pointerAndFocusEffectsReachRenderTree() {
         let host = TestHost(VStack {
             Text("link").pointerStyle(.link)

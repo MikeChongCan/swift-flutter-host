@@ -31,6 +31,7 @@ extension Shared {
             UINotificationFeedbackGenerator().notificationOccurred(.error)
             UISelectionFeedbackGenerator().selectionChanged()
             #expect(host.backend.haptics.map(\.kind) == [.impact, .success, .error, .selection])
+            #expect(host.backend.haptics.first == .impact(weight: .light))
         }
 
         @Test func linksOpenThroughTheWindow() throws {

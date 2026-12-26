@@ -111,6 +111,31 @@ SF_FOR_DART int32_t sf_text_channel_send(int64_t engine, const uint8_t *message,
 /// Handles the messages that wait. Call before a key of a real keyboard is handled.
 SF_FOR_DART void sf_text_channel_flush(void);
 
+// MARK: Services of the system
+//
+// Only what must answer at once. Haptics and announcements go through Dart (operation `service` of a batch).
+
+enum {
+    /// This platform has no such service here.
+    SF_SERVICE_MISSING = -1,
+    /// The system refused, or there is no text.
+    SF_SERVICE_FAILED = 0,
+    SF_SERVICE_DONE = 1,
+};
+
+/// Opens a link in the app that the user has for it. UTF-8. On Windows not on the thread of the window: it can take long, and it handles
+/// window messages meanwhile. On Android on the main thread only; "app-settings:" is the app's page in the system's settings.
+int32_t sf_open_link(const uint8_t *url, int32_t length);
+/// Main thread only, both. UTF-8. Writing NULL empties the clipboard. `text` is valid until the next read.
+int32_t sf_write_clipboard(const uint8_t *text, int32_t length);
+int32_t sf_read_clipboard(const uint8_t **text, int32_t *length);
+/// Flutter plays nothing for success, warning and error before Android 11.
+bool sf_has_notification_haptics(void);
+#ifdef __ANDROID__
+/// `java`: the JNIEnv of a call from the plugin's Java code. False: Java has an exception, the plugin and this library do not fit.
+bool sf_services_register(void *java);
+#endif
+
 // MARK: What every call returns (plan, rule 4)
 
 enum {

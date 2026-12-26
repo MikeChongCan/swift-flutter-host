@@ -108,5 +108,10 @@ accessibilityCustomContent	accessibilityCustomContent, accessibilityRotor
 accessibilityInputLabels	accessibilityInputLabels
 UIKit: Color(uiColor:)	
 UIKit: Image(uiImage:)	image data
+openURL	
+sensoryFeedback	
+UIKit: UIApplication.open, openSettingsURLString	
+UIKit: UIPasteboard.string	
+UIKit: UIFeedbackGenerator	
 UIKit: UIViewRepresentable, shows nothing	
 UIKit: UIViewRepresentable, shows something	UIViewRepresentable, platformView

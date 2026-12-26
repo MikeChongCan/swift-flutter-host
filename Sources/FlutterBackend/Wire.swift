@@ -7,7 +7,7 @@ import _SwiftUICore
 enum Wire {
     static let magic: UInt32 = 0x3142_4653 // "SFB1"
     static let major: UInt16 = 1
-    static let minor: UInt16 = 5
+    static let minor: UInt16 = 6
     static let headerLength = 24
 
     enum Op: UInt8 {
@@ -16,6 +16,8 @@ enum Wire {
         case report
         /// What accessibility modifiers say about a node, all of it each time; and what a screen reader calls a picture (empty: nothing).
         case accessibility, pictureName
+        /// Something that Dart does once (`DartService`). For node 0.
+        case service
     }
 
     /// What Dart can do for a screen reader. It asks for it by the place in the list (Session.Event.accessibilityAction).

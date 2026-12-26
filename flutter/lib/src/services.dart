@@ -1,0 +1,65 @@
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
+import 'package:flutter/semantics.dart' show SemanticsService;
+import 'package:flutter/services.dart' show HapticFeedback;
+import 'package:flutter/widgets.dart';
+
+import 'text.dart';
+
+/// Something that Swift asks for once and Flutter can do (DartService in Services.swift).
+sealed class ServiceRequest {
+  const ServiceRequest();
+
+  factory ServiceRequest.read(WireReader reader) => switch (reader.u8()) {
+    0 => HapticRequest(reader.u8()),
+    1 => AnnouncementRequest(reader.string()),
+    final kind => throw FormatException('unknown service $kind'),
+  };
+
+  /// For reports.
+  String get name;
+
+  /// False: this platform cannot do it. Flutter itself says nothing then.
+  Future<bool> perform();
+}
+
+class HapticRequest extends ServiceRequest {
+  const HapticRequest(this.kind);
+
+  /// In the order of Swift's list.
+  final int kind;
+  static final _play = [
+    HapticFeedback.lightImpact,
+    HapticFeedback.mediumImpact,
+    HapticFeedback.heavyImpact,
+    HapticFeedback.selectionClick,
+    HapticFeedback.successNotification,
+    HapticFeedback.warningNotification,
+    HapticFeedback.errorNotification,
+  ];
+
+  @override
+  String get name => 'sensoryFeedback';
+
+  @override
+  Future<bool> perform() async {
+    if (defaultTargetPlatform != TargetPlatform.android && defaultTargetPlatform != TargetPlatform.iOS) return false;
+    await _play[kind]();
+    return true;
+  }
+}
+
+class AnnouncementRequest extends ServiceRequest {
+  const AnnouncementRequest(this.message);
+  final String message;
+
+  @override
+  String get name => 'AccessibilityNotification';
+
+  /// Android calls such messages outdated and asks for live regions, but its screen reader says them. Without a screen reader nothing happens.
+  @override
+  Future<bool> perform() async {
+    final view = WidgetsBinding.instance.platformDispatcher.views.first;
+    await SemanticsService.sendAnnouncement(view, message, TextDirection.ltr);
+    return true;
+  }
+}

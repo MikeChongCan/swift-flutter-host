@@ -1,0 +1,50 @@
+// Services of the system through UIKit's names, on a real phone or PC. The pasteboard is checked by itself; the rest needs a person.
+import CHost
+import Foundation
+import SwiftUIUIKit
+import _SwiftUICore
+
+struct Services: View {
+    @State private var results: [String] = []
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Button("Open a web page") { open("https://example.com") }
+            Button("Open a link that no app knows") { open("nobody-knows-this:1") }
+            Button("Open the app's settings") { open(UIApplication.openSettingsURLString) }
+            HStack(spacing: 20) {
+                Button("Light") { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
+                Button("Heavy") { UIImpactFeedbackGenerator(style: .heavy).impactOccurred() }
+                Button("Selection") { UISelectionFeedbackGenerator().selectionChanged() }
+                Button("Error") { UINotificationFeedbackGenerator().notificationOccurred(.error) }
+            }
+            Button("Say \"Saved\" to a screen reader") { UIAccessibility.post(notification: .announcement, argument: "Saved") }
+            Button("Paste from another app") { results.append("pasted: \(UIPasteboard.general.string ?? "nothing")") }
+            ForEach(results.indices, id: \.self) { Text(results[$0]) }
+        }
+        .padding(24)
+        .task {
+            // Android shows the text to the app only when its window has the focus.
+            try? await Task.sleep(for: .seconds(1))
+            let text = "h\u{E9}llo \u{1F44B}\nline 2"
+            UIPasteboard.general.string = text
+            check("pasteboard-text", UIPasteboard.general.string == text)
+            UIPasteboard.general.string = nil
+            check("pasteboard-empty", UIPasteboard.general.string == nil)
+            sf_log("GATE services DONE \(results.filter { $0.hasSuffix("PASS") }.count)/2")
+        }
+    }
+
+    private func check(_ name: String, _ isRight: Bool) {
+        let line = "\(name) \(isRight ? "PASS" : "FAIL")"
+        results.append(line)
+        sf_log("GATE services \(line)")
+    }
+
+    private func open(_ link: String) {
+        UIApplication.shared.open(URL(string: link)!) { isOpen in
+            results.append("opened: \(isOpen)")
+            sf_log("GATE services info opened \(link): \(isOpen)")
+        }
+    }
+}

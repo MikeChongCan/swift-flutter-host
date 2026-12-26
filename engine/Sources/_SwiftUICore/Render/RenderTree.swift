@@ -442,6 +442,8 @@ public protocol RenderBackend: PlatformServices {
     func setPresentation(of view: AnyObject, node: RenderNode)
     /// Opens a URL with the platform's default handler (`Link`, `openURL`).
     func openURL(_ url: URL)
+    /// The same; `completion` hears whether it was opened. A backend that cannot know says true. Not at once where the platform needs time.
+    func openURL(_ url: URL, completion: @escaping @MainActor (Bool) -> Void)
     /// Shows a file in its folder in the system's file manager (`SystemFiles.reveal`).
     func revealFile(_ url: URL)
     /// Shows a native open/save panel; `completion` gets the chosen URLs, or nil when cancelled.
@@ -479,6 +481,16 @@ extension RenderBackend {
     }
     public func setPresentation(of view: AnyObject, node: RenderNode) {}
     public func openURL(_ url: URL) {}
+    public func openURL(_ url: URL, completion: @escaping @MainActor (Bool) -> Void) {
+        // The app's own page in the system's settings (UIApplication.openSettingsURLString): a backend that knows it has its own version of this.
+        if url.scheme == "app-settings" {
+            UnsupportedNotes.shared.add("UIApplication.openSettingsURLString")
+            completion(false)
+        } else {
+            openURL(url)
+            completion(true)
+        }
+    }
     public func revealFile(_ url: URL) { openURL(url.deletingLastPathComponent()) }
     public func share(_ items: [Any]) {}
     public func writeToPasteboard(_ items: [Any]) {}

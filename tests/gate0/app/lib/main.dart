@@ -45,6 +45,12 @@ Future<void> _run() async {
       gate.log('GATE LOOK shown, not supported: ${gate.host.scene.reports}');
       return;
     }
+    if (kind == 'services') {
+      // It checks the pasteboard and has buttons for links, haptics and announcements (Services.swift).
+      await gate.show(TestScene.services);
+      gate.result.value = '';
+      return;
+    }
     if (kind != null) return await cold(kind);
     final step = gate.progress['next'] as String? ?? 'checks';
     switch (step) {
