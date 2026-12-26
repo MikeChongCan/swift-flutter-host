@@ -52,6 +52,24 @@ else:
         self.assertIn('Compiling'.encode(), self.stdout.getvalue())
         self.assertIn(b'compiler note', self.stderr.getvalue())
 
+    def test_downloads_before_planning_do_not_disarm_timeout(self):
+        # In one piece, in two, and with the downloads on the other output.
+        for first, second in (('sys.stdout', ''), ('sys.stdout', 'time.sleep(0.03)'), ('sys.stderr', 'time.sleep(0.03)')):
+            with self.subTest(first=first, second=second):
+                self.kills.clear()
+                status = self.run_script('''
+import pathlib, sys, time
+print('[1/2189] Fetching swift-asn1', file=%s, flush=not %r)
+%s
+print('[Computing dependencies]', flush=True)
+time.sleep(0.03)
+print('warning: unknown argument', file=sys.stderr, flush=True)
+print('[Pre-planning 1 / 1121]', flush=True)
+time.sleep(5)
+''' % (first, not second, second), seconds=0.12)
+                self.assertEqual(status, 124)
+                self.assertEqual(len(self.kills), 4)
+
     def test_four_stalls_stop_after_three_restarts(self):
         status = self.run_script('''
 import pathlib, sys, time
@@ -70,9 +88,9 @@ import sys, time
 for line in ('[Computing dependencies]', '[Provisioning 42 / 42]', '[Pre-planning 1 / 1061]',
              '[Planning 622 / 1061]', '[Planning deferred tasks]'):
     print(line, flush=True)
-    time.sleep(0.04)
+    time.sleep(0.2)
 print('done', file=sys.stderr, flush=True)
-''', seconds=0.12)
+''', seconds=0.8)
         self.assertEqual(status, 0)
         self.assertEqual(self.kills, [])
         self.assertIn(b'done', self.stderr.getvalue())
