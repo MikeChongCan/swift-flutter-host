@@ -344,11 +344,10 @@ public struct _GeometryActionModifier<Value: Equatable>: ViewModifier {
     public static func _makeView(modifier: _GraphValue<Self>, inputs: _ViewInputs, body: @escaping @MainActor (_ViewInputs) -> _ViewOutputs) -> _ViewOutputs {
         let host = inputs.host
         let geometry = inputs.geometry
-        let spaces = inputs.coordinateSpaces
         let source = modifier.attribute
         let previous = LastValue<Value>()
         let observer = Attribute<Value>(inputs.subgraph, isEqual: { $0 == $1 }) {
-            source.value.transform(GeometryProxy(geometry: geometry.value, spaces: spaces))
+            source.value.transform(inputs.geometryProxy(for: geometry.value))
         }
         observer.order = inputs.depth
         observer.onChange = { [weak source] value in

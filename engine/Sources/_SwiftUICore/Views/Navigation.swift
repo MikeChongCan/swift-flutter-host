@@ -36,8 +36,12 @@ extension View {
     @_disfavoredOverload public func navigationSubtitle<S: StringProtocol>(_ subtitle: S) -> some View { preference(key: NavigationSubtitleKey.self, value: String(subtitle)) }
     public func navigationSubtitle(_ subtitle: Text) -> some View { preference(key: NavigationSubtitleKey.self, value: subtitle.plainString) }
     public func navigationSubtitle(_ subtitleKey: LocalizedStringKey) -> some View { preference(key: NavigationSubtitleKey.self, value: subtitleKey.key) }
-    public func navigationBarTitleDisplayMode(_ mode: NavigationBarItem.TitleDisplayMode) -> some View { _unsupported(mode != .automatic) }
-    public func navigationBarBackButtonHidden(_ hidden: Bool = true) -> some View { _unsupported(hidden) }
+    public func navigationBarTitleDisplayMode(_ mode: NavigationBarItem.TitleDisplayMode) -> some View {
+        modifier(_NavigationBarOptions(mode: mode, api: "navigationBarTitleDisplayMode"))
+    }
+    public func navigationBarBackButtonHidden(_ hidden: Bool = true) -> some View {
+        modifier(_NavigationBarOptions(hidden: hidden, api: "navigationBarBackButtonHidden"))
+    }
 
     public func navigationSplitViewColumnWidth(_ width: CGFloat) -> some View {
         preference(key: ColumnWidthKey.self, value: width)
@@ -106,6 +110,10 @@ public struct NavigationStack<Root: View>: View {
     @State private var internalPath: [AnyHashable] = []
     @State private var destinations = NavigationDestinations()
     @State private var directCounter = 0
+    @Environment(\.interfaceFamily) private var family
+    @Environment(\.layoutDirection) private var direction
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.isPresented) private var isPresented
 
     public init(@ViewBuilder root: () -> Root) {
         self.root = root()
@@ -127,7 +135,7 @@ public struct NavigationStack<Root: View>: View {
 
     private var path: Binding<[AnyHashable]> { externalPath ?? $internalPath }
 
-    public var body: some View {
+    @ViewBuilder public var body: some View {
         let path = self.path
         let depth = path.wrappedValue.count
         let destinations = self.destinations
@@ -146,13 +154,42 @@ public struct NavigationStack<Root: View>: View {
             },
             destinations: destinations
         )
+        if family == .phone {
+            GeometryReader { proxy in
+                ZStack {
+                    phoneLevel(0, content: AnyView(root), depth: depth, width: proxy.size.width)
+                    ForEach(Array(path.wrappedValue.enumerated()), id: \.offset) { index, value in
+                        phoneLevel(index + 1, content: destination(for: value), depth: depth, width: proxy.size.width)
+                            .environment(\.dismiss, DismissAction { if path.wrappedValue.count > index { path.wrappedValue.removeLast(path.wrappedValue.count - index) } })
+                            .environment(\.isPresented, true)
+                    }
+                }
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.35), value: depth)
+            }
+            .clipped()
+            .background(_PhoneNavigationLevel.background)
+            .transformPreference(NavigationBackKey.self) { nested in
+                if depth > 0 { nested.append(path) }
+            }
+            .environment(\.navigationContext, context)
+        } else {
+            desktopStack(path: path, depth: depth)
+                .environment(\.navigationContext, context)
+        }
+    }
+
+    private func destination(for value: AnyHashable) -> AnyView {
+        destinations.view(for: value) ?? AnyView(Text("No destination for \(String(describing: value.base))"))
+    }
+
+    private func desktopStack(path: Binding<[AnyHashable]>, depth: Int) -> some View {
         // macOS: titles go to the window title and toolbar items (plus a back button) to the
         // window toolbar; only the visible level contributes. Like SwiftUI, a stack without
         // toolbar items keeps the plain title bar, and each level centers its content.
         ZStack {
             level(0, content: AnyView(root), depth: depth)
             ForEach(Array(path.wrappedValue.enumerated()), id: \.offset) { index, value in
-                level(index + 1, content: destinations.view(for: value) ?? AnyView(Text("No destination for \(String(describing: value.base))")), depth: depth)
+                level(index + 1, content: destination(for: value), depth: depth)
                     .environment(\.dismiss, DismissAction { if path.wrappedValue.count > index { path.wrappedValue.removeLast(path.wrappedValue.count - index) } })
                     .environment(\.isPresented, true)
             }
@@ -163,7 +200,25 @@ public struct NavigationStack<Root: View>: View {
             let back = ToolbarButton(systemImage: "chevron.backward", help: "Back", action: { path.wrappedValue.removeLast() })
             items.insert(ToolbarEntry(id: "navigation.back", placement: .navigation, content: AnyView(EmptyView()), environment: EnvironmentValues(), button: back), at: 0)
         }
-        .environment(\.navigationContext, context)
+    }
+
+    private func phoneLevel(_ index: Int, content: AnyView, depth: Int, width: CGFloat) -> some View {
+        let active = index == depth
+        let path = self.path
+        let pop: (@MainActor () -> Void)? = index == 0 ? nil : {
+            guard path.wrappedValue.count == index else { return }
+            path.wrappedValue.removeLast()
+        }
+        let offset = active ? 0 : width * (direction == .rightToLeft ? 0.3 : -0.3)
+        return _PhoneNavigationLevel(content: content, pop: pop, inlineByDefault: isPresented)
+            .frame(maxWidth: 700, maxHeight: .infinity)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(_PhoneNavigationLevel.background)
+            .allowsHitTesting(active)
+            .accessibilityHidden(!active)
+            .transformPreference(NavigationBackKey.self) { if !active { $0 = [] } }
+            .offset(x: offset)
+            .transition(.move(edge: direction == .rightToLeft ? .leading : .trailing))
     }
 
     private func level(_ index: Int, content: AnyView, depth: Int) -> some View {

@@ -3,6 +3,15 @@ import Foundation
 import CoreGraphics
 #endif
 
+/// The nearest scroll view supplies its offset to the enclosing navigation bar.
+struct ScrollOffsetKey: PreferenceKey {
+    static let defaultValue: CGPoint? = nil
+
+    static func reduce(value: inout CGPoint?, nextValue: () -> CGPoint?) {
+        if value == nil { value = nextValue() }
+    }
+}
+
 // MARK: - Scroll configuration (environment read by ScrollView)
 
 enum ScrollTargetKind: Hashable, Sendable { case none, paging, viewAligned }
@@ -363,11 +372,10 @@ public struct _VisualEffectModifier<Effect: VisualEffect>: ViewModifier {
 
     public static func _makeView(modifier: _GraphValue<Self>, inputs: _ViewInputs, body: @escaping @MainActor (_ViewInputs) -> _ViewOutputs) -> _ViewOutputs {
         let geometry = inputs.geometry
-        let spaces = inputs.coordinateSpaces
         let values = Attribute<_VisualEffectValues>(inputs.subgraph, isEqual: { $0 == $1 }) {
             var values = _VisualEffectValues()
             let placed = geometry.valueIfPresent ?? ViewGeometry(origin: .zero, size: .zero, proposal: .unspecified)
-            modifier.attribute.value.effect(EmptyVisualEffect(), GeometryProxy(geometry: placed, spaces: spaces))._apply(to: &values)
+            modifier.attribute.value.effect(EmptyVisualEffect(), inputs.geometryProxy(for: placed))._apply(to: &values)
             return values
         }
         return makeVisualEffect(values: values, inputs: inputs, body: body)

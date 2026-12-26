@@ -18,6 +18,7 @@ func makeSecondaryLayer<Secondary: View>(
     secondary: _GraphValue<Secondary>,
     alignment: Attribute<Alignment>,
     placement: SecondaryPlacement,
+    ignoresSafeAreaEdges: Attribute<Edge.Set>? = nil,
     inputs: _ViewInputs,
     body: (_ViewInputs) -> _ViewOutputs
 ) -> _ViewOutputs {
@@ -56,7 +57,9 @@ func makeSecondaryLayer<Secondary: View>(
     let secondaryLayout = secondaryOutputs.layout
     let tracer = inputs.tracer
     secondaryGeometry.setRule {
-        let placed = geometry.value
+        let base = geometry.value
+        let edges = ignoresSafeAreaEdges?.value ?? []
+        let placed = edges.isEmpty ? base : base.expanded(by: inputs.safeAreaExpansion(for: base, edges: edges))
         let proposal = ProposedViewSize(placed.size)
         let content = secondaryLayout.value
         let size = content.sizeThatFits(proposal)
@@ -98,24 +101,30 @@ extension _ZStackListLayout: _GraphComparable {
 public struct _OverlayModifier<Overlay: View>: ViewModifier {
     public var overlay: Overlay
     public var alignment: Alignment
+    var ignoresSafeAreaEdges: Edge.Set = []
     public typealias Body = Never
 
     public static func _makeView(modifier: _GraphValue<Self>, inputs: _ViewInputs, body: @escaping @MainActor (_ViewInputs) -> _ViewOutputs) -> _ViewOutputs {
         let overlay = modifier.project(inputs) { $0.overlay }
         let alignment = Attribute<Alignment>(inputs.subgraph, isEqual: { $0 == $1 }) { modifier.value.alignment }
-        return makeSecondaryLayer(secondary: overlay, alignment: alignment, placement: .above, inputs: inputs, body: body)
+        let edges = Attribute<Edge.Set>(inputs.subgraph, isEqual: { $0 == $1 }) { modifier.value.ignoresSafeAreaEdges }
+        return makeSecondaryLayer(secondary: overlay, alignment: alignment, placement: .above,
+                                  ignoresSafeAreaEdges: edges, inputs: inputs, body: body)
     }
 }
 
 public struct _BackgroundModifier<Background: View>: ViewModifier {
     public var background: Background
     public var alignment: Alignment
+    var ignoresSafeAreaEdges: Edge.Set = []
     public typealias Body = Never
 
     public static func _makeView(modifier: _GraphValue<Self>, inputs: _ViewInputs, body: @escaping @MainActor (_ViewInputs) -> _ViewOutputs) -> _ViewOutputs {
         let background = modifier.project(inputs) { $0.background }
         let alignment = Attribute<Alignment>(inputs.subgraph, isEqual: { $0 == $1 }) { modifier.value.alignment }
-        return makeSecondaryLayer(secondary: background, alignment: alignment, placement: .below, inputs: inputs, body: body)
+        let edges = Attribute<Edge.Set>(inputs.subgraph, isEqual: { $0 == $1 }) { modifier.value.ignoresSafeAreaEdges }
+        return makeSecondaryLayer(secondary: background, alignment: alignment, placement: .below,
+                                  ignoresSafeAreaEdges: edges, inputs: inputs, body: body)
     }
 }
 
@@ -128,9 +137,8 @@ extension View {
         modifier(_OverlayModifier(overlay: overlay, alignment: alignment))
     }
 
-    /// Safe areas are not modeled, so `ignoresSafeAreaEdges` has no effect.
     public func overlay<S: ShapeStyle>(_ style: S, ignoresSafeAreaEdges edges: Edge.Set = .all) -> some View {
-        modifier(_OverlayModifier(overlay: Rectangle().fill(style), alignment: .center))
+        modifier(_OverlayModifier(overlay: Rectangle().fill(style), alignment: .center, ignoresSafeAreaEdges: edges))
     }
 
     public func overlay<S: ShapeStyle, T: Shape>(_ style: S, in shape: T, fillStyle: FillStyle = FillStyle()) -> some View {
@@ -146,7 +154,7 @@ extension View {
     }
 
     public func background<S: ShapeStyle>(_ style: S, ignoresSafeAreaEdges edges: Edge.Set = .all) -> some View {
-        modifier(_BackgroundModifier(background: Rectangle().fill(style), alignment: .center))
+        modifier(_BackgroundModifier(background: Rectangle().fill(style), alignment: .center, ignoresSafeAreaEdges: edges))
     }
 
     /// The environment's background style (`backgroundStyle`, else the window background).

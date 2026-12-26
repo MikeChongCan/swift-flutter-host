@@ -1,0 +1,286 @@
+import Foundation
+import Observation
+import Testing
+@testable import _SwiftUICore
+import SwiftUIHeadless
+
+@MainActor @Observable
+private final class PhoneNavigationModel {
+    var path: [Int] = []
+    var modalPath: [Int] = []
+    var sheet = false
+    var locked = false
+    var confirm = false
+    var presses = 0
+}
+
+@MainActor
+@Suite(.serialized)
+struct PhoneNavigationTests {
+    private func phone<V: View>(_ view: V, width: CGFloat = 402) -> TestHost {
+        TestHost(size: CGSize(width: width, height: 874), interfaceFamily: .phone) { backend in
+            let graph = ViewGraph(rootView: view, backend: backend)
+            graph.setSafeAreaInsets(container: EdgeInsets(top: 62, leading: 0, bottom: 34, trailing: 0), keyboard: EdgeInsets())
+            return graph
+        }
+    }
+
+    @Test func firstLayoutAndScrollCollapse() throws {
+        let host = phone(NavigationStack {
+            ScrollView { Text("Row").frame(height: 1500, alignment: .top) }
+                .navigationTitle("Lists")
+                .toolbar {
+                    ToolbarItem(placement: .topBarLeading) { Button("Settings", systemImage: "gearshape") {} }
+                    ToolbarItem(placement: .topBarTrailing) { Button("Add List", systemImage: "plus") {} }
+                }
+        })
+        let title = try #require(host.view(withText: "Lists"))
+        #expect(title.absoluteFrame.minX == 16)
+        #expect(title.absoluteFrame.minY == 120)
+        #expect(title.accessibility?.addedTraits.contains(.isHeader) == true)
+        #expect(host.graph.windowToolbar.items.isEmpty)
+        let settings = try #require(host.allViews.first { $0.accessibility?.label == "Settings" })
+        let add = try #require(host.allViews.first { $0.accessibility?.label == "Add List" })
+        #expect(settings.absoluteFrame == CGRect(x: 16, y: 62, width: 44, height: 44))
+        #expect(add.absoluteFrame == CGRect(x: 342, y: 62, width: 44, height: 44))
+        #expect(add.accessibility?.addedTraits.contains(.isButton) == true)
+        let scroll = try #require(host.allViews.first { if case .scrollView = $0.content { return true }; return false })
+        #expect(scroll.absoluteFrame.minY == 0)
+        #expect(host.view(withText: "Row")?.absoluteFrame.minY == 168)
+        host.scroll(to: CGPoint(x: 0, y: 80))
+        #expect(scroll.contentOffset.y == 80)
+        #expect(host.view(withText: "Row")?.absoluteFrame.minY == 168)
+        #expect(title.accessibility?.isHidden == true)
+        let inline = try #require(host.views(withText: "Lists").first { $0.accessibility?.isHidden == false })
+        #expect(inline.absoluteFrame.midX == 201)
+        #expect(inline.absoluteFrame.maxY <= 106)
+        host.scroll(to: .zero)
+        #expect(host.views(withText: "Lists").count == 1)
+        #expect(!host.graph.needsUpdate)
+    }
+
+    @Test func boundPathAndToolbarIsolation() throws {
+        struct Screen: View {
+            @Bindable var model: PhoneNavigationModel
+            var body: some View {
+                NavigationStack(path: $model.path) {
+                    NavigationLink("Push", value: 1)
+                        .toolbar { Button("Root") { model.presses += 1 } }
+                        .navigationTitle("Home")
+                        .navigationDestination(for: Int.self) { value in
+                            Text("Page \(value)")
+                                .navigationTitle("Detail")
+                                .navigationBarTitleDisplayMode(.inline)
+                                .toolbar {
+                                    ToolbarItem(placement: .bottomBar) { Button("Bottom") { model.presses += 10 } }
+                                }
+                        }
+                }
+            }
+        }
+        let model = PhoneNavigationModel()
+        let host = phone(Screen(model: model))
+        var changes = [Bool]()
+        host.graph.onCanGoBackChange = { changes.append($0) }
+        #expect(!host.graph.canGoBack)
+        #expect(!host.graph.handleBack())
+        host.tap("Root")
+        #expect(model.presses == 1)
+        host.tap("Push")
+        #expect(host.graph.canGoBack)
+        #expect(host.graph.hasActiveAnimations)
+        host.finishAnimations()
+        #expect(host.view(withText: "Detail")?.absoluteFrame.midX == 201)
+        #expect((host.view(withText: "Bottom")?.absoluteFrame.minY ?? 0) > 796)
+        let back = try #require(host.allViews.first { $0.accessibility?.label == "Back" })
+        #expect(back.absoluteFrame.minX == 16)
+        host.tap("Bottom")
+        #expect(model.presses == 11)
+        model.path.append(2)
+        host.flush()
+        host.finishAnimations()
+        #expect(host.graph.handleBack())
+        host.flush()
+        host.finishAnimations()
+        #expect(model.path == [1])
+        #expect(host.graph.canGoBack)
+        let backAgain = try #require(host.allViews.first { $0.accessibility?.label == "Back" })
+        backAgain.node?.actions.primary?()
+        #expect(!host.graph.canGoBack)
+        host.flush()
+        host.finishAnimations()
+        #expect(model.path.isEmpty)
+        #expect(changes == [true, false])
+        #expect(!host.graph.handleBack())
+        #expect(!host.texts.contains("Bottom"))
+    }
+
+    @Test func backPopsOnlyTopPresentationThenHonorsDismissal() {
+        struct Screen: View {
+            @Bindable var model: PhoneNavigationModel
+            var body: some View {
+                NavigationStack(path: $model.path) {
+                    Text("Base")
+                        .navigationDestination(for: Int.self) { _ in Text("Page") }
+                }
+                .sheet(isPresented: $model.sheet) {
+                    NavigationStack(path: $model.modalPath) {
+                        Text("Sheet")
+                            .navigationDestination(for: Int.self) { _ in Text("Nested") }
+                    }
+                    .interactiveDismissDisabled(model.locked)
+                    .dismissalConfirmationDialog("Leave?", shouldPresent: model.confirm) {
+                        Button("Stay", role: .cancel) {}
+                    }
+                }
+            }
+        }
+        let model = PhoneNavigationModel()
+        let host = phone(Screen(model: model), width: 1000)
+        var changes = [Bool]()
+        host.graph.onCanGoBackChange = { changes.append($0) }
+        model.path = [1]
+        model.sheet = true
+        model.modalPath = [2]
+        model.locked = true
+        host.flush()
+        host.finishAnimations()
+        #expect(host.graph.handleBack())
+        host.flush()
+        #expect(model.modalPath.isEmpty && model.path == [1] && model.sheet)
+        #expect(host.graph.handleBack())
+        host.flush()
+        #expect(model.sheet && model.path == [1])
+        model.locked = false
+        model.confirm = true
+        host.flush()
+        #expect(host.graph.handleBack())
+        host.flush()
+        #expect(host.texts.contains("Stay") && model.sheet)
+        #expect(host.graph.handleBack())
+        host.flush()
+        host.finishAnimations()
+        #expect(!host.texts.contains("Stay") && model.sheet)
+        model.confirm = false
+        host.flush()
+        #expect(host.graph.handleBack())
+        host.flush()
+        #expect(!model.sheet && model.path == [1])
+        #expect(host.graph.handleBack())
+        host.flush()
+        #expect(model.path.isEmpty)
+        #expect(changes == [true, false])
+    }
+
+    @Test func rtlAndLargeText() throws {
+        let host = phone(NavigationStack {
+            Text("Row")
+                .navigationTitle("Lists")
+                .toolbar {
+                    ToolbarItem(placement: .topBarLeading) { Button("Settings", systemImage: "gearshape") {} }
+                }
+        }
+        .environment(\.layoutDirection, .rightToLeft)
+        .dynamicTypeSize(.accessibility1))
+        let title = try #require(host.view(withText: "Lists"))
+        #expect(title.absoluteFrame.maxX == 386)
+        #expect(title.absoluteFrame.height > 41)
+        let settings = try #require(host.allViews.first { $0.accessibility?.label == "Settings" })
+        #expect(settings.absoluteFrame.maxX == 386)
+        #expect(settings.absoluteFrame.maxY <= title.absoluteFrame.minY)
+    }
+
+    @Test func sheetOnlyClaimsBackWhileVisible() {
+        struct Screen: View {
+            @Bindable var model: PhoneNavigationModel
+            var body: some View {
+                Button("Open") { model.sheet = true }
+                    .sheet(isPresented: $model.sheet) { Text("Sheet") }
+            }
+        }
+        let model = PhoneNavigationModel()
+        let host = phone(Screen(model: model))
+        var changes = [Bool]()
+        host.graph.onCanGoBackChange = { changes.append($0) }
+        host.tap("Open")
+        #expect(host.graph.canGoBack)
+        #expect(host.graph.handleBack())
+        #expect(!host.graph.canGoBack)
+        host.flush()
+        #expect(!host.graph.canGoBack)
+        #expect(changes == [true, false])
+    }
+
+    @Test func wideStackAndModalKeepKeyboardAndMargins() throws {
+        struct Screen: View {
+            @Bindable var model: PhoneNavigationModel
+            var body: some View {
+                NavigationStack {
+                    Color.red
+                        .navigationTitle("Root")
+                        .navigationBarTitleDisplayMode(.inline)
+                        .toolbar { ToolbarItem(placement: .principal) { Text("Principal") } }
+                }
+                .sheet(isPresented: $model.sheet) {
+                    NavigationStack {
+                        Color.blue
+                            .navigationTitle("Sheet title")
+                            .toolbar {
+                                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { model.sheet = false } }
+                            }
+                    }
+                }
+                .fullScreenCover(isPresented: $model.locked) { Color.green }
+            }
+        }
+        let model = PhoneNavigationModel()
+        let host = phone(Screen(model: model), width: 1000)
+        #expect(!host.texts.contains("Root"))
+        #expect(host.view(withText: "Principal")?.absoluteFrame.midX == 500)
+        let root = try #require(host.allViews.first { $0.content == .color(Color.red.resolve(in: EnvironmentValues())) })
+        #expect(root.absoluteFrame.width == 700)
+        model.sheet = true
+        host.graph.setSafeAreaInsets(container: EdgeInsets(top: 62, bottom: 34), keyboard: EdgeInsets(bottom: 328))
+        host.flush()
+        host.finishAnimations()
+        let sheet = try #require(host.allViews.first { $0.content == .color(Color.blue.resolve(in: EnvironmentValues())) })
+        #expect(sheet.absoluteFrame.width == 600)
+        #expect(sheet.absoluteFrame.midX == 500)
+        #expect(sheet.absoluteFrame.minY >= 62)
+        #expect(sheet.absoluteFrame.maxY <= 546)
+        #expect(host.views(withText: "Cancel").count == 1)
+        host.tap("Cancel")
+        host.finishAnimations()
+        model.locked = true
+        host.flush()
+        host.finishAnimations()
+        let cover = try #require(host.allViews.first { $0.content == .color(Color.green.resolve(in: EnvironmentValues())) })
+        #expect(cover.absoluteFrame.minY == 62)
+        #expect(cover.absoluteFrame.maxY == 546)
+    }
+
+    @Test func menuConsumesBackBeforeNavigation() {
+        let host = phone(NavigationStack {
+            NavigationLink("Go") {
+                Button("Menu") {}
+                    .contextMenu { Button("Remove") {} }
+                    .navigationBarBackButtonHidden()
+                    .navigationTitle("Detail")
+            }
+        })
+        host.tap("Go")
+        host.finishAnimations()
+        #expect(host.graph.canGoBack)
+        #expect(!host.allViews.contains { $0.accessibility?.label == "Back" })
+        host.secondaryClick("Menu")
+        #expect(host.texts.contains("Remove"))
+        #expect(host.graph.handleBack())
+        host.flush()
+        host.finishAnimations()
+        #expect(!host.texts.contains("Remove") && host.texts.contains("Menu"))
+        #expect(host.graph.handleBack())
+        host.flush()
+        host.finishAnimations()
+        #expect(!host.graph.canGoBack)
+    }
+}

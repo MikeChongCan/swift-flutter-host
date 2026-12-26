@@ -341,26 +341,23 @@ extension View where Self: Equatable {
 
 extension View {
     public func safeAreaInset<V: View>(edge: VerticalEdge, alignment: HorizontalAlignment = .center, spacing: CGFloat? = nil, @ViewBuilder content: () -> V) -> some View {
-        let inset = content()
-        return VStack(alignment: alignment, spacing: spacing ?? 0) {
-            if edge == .top { inset }
-            self.frame(maxWidth: .infinity, maxHeight: .infinity)
-            if edge == .bottom { inset }
-        }
+        modifier(_SafeAreaInset(edge: edge == .top ? .top : .bottom,
+                                alignment: Alignment(horizontal: alignment, vertical: edge == .top ? .top : .bottom),
+                                spacing: spacing ?? 0, inset: content()))
     }
 
     public func safeAreaInset<V: View>(edge: HorizontalEdge, alignment: VerticalAlignment = .center, spacing: CGFloat? = nil, @ViewBuilder content: () -> V) -> some View {
-        let inset = content()
-        return HStack(alignment: alignment, spacing: spacing ?? 0) {
-            if edge == .leading { inset }
-            self.frame(maxWidth: .infinity, maxHeight: .infinity)
-            if edge == .trailing { inset }
-        }
+        modifier(_SafeAreaInset(edge: edge == .leading ? .leading : .trailing,
+                                alignment: Alignment(horizontal: edge == .leading ? .leading : .trailing, vertical: alignment),
+                                spacing: spacing ?? 0, inset: content()))
     }
 
-    public func safeAreaPadding(_ edges: Edge.Set = .all, _ length: CGFloat? = nil) -> some View { padding(edges, length) }
-    public func safeAreaPadding(_ length: CGFloat) -> some View { padding(.all, length) }
-    public func safeAreaPadding(_ insets: EdgeInsets) -> some View { padding(insets) }
+    public func safeAreaPadding(_ edges: Edge.Set = .all, _ length: CGFloat? = nil) -> some View {
+        modifier(_SafeAreaPadding(insets: EdgeInsets(edges, length ?? 16)))
+    }
+
+    public func safeAreaPadding(_ length: CGFloat) -> some View { safeAreaPadding(.all, length) }
+    public func safeAreaPadding(_ insets: EdgeInsets) -> some View { modifier(_SafeAreaPadding(insets: insets)) }
 
     /// Masks with a shape (alpha masks of arbitrary views need compositing support and are ignored).
     public func mask<M: View>(alignment: Alignment = .center, @ViewBuilder _ mask: () -> M) -> some View {

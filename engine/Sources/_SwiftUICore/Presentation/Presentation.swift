@@ -37,6 +37,8 @@ final class PresentationEntry {
     /// A sheet's toolbar items (`.toolbar` in its content): shown along the sheet's bottom edge, as on macOS,
     /// rather than in the window's toolbar.
     let toolbar: Attribute<[ToolbarEntry]>
+    var back: Attribute<[BackPath]>?
+    var isPresented: (@MainActor () -> Bool)?
 
     /// Escape key / click outside: honors `interactiveDismissDisabled` and
     /// `dismissalConfirmationDialog`.
@@ -60,6 +62,9 @@ final class PresentationEntry {
 @MainActor
 final class PresentationRegistry {
     let entries: Attribute<[PresentationEntry]>
+    var rootBack: Attribute<[BackPath]>?
+    var lastCanGoBack = false
+    var onCanGoBackChange: ((Bool) -> Void)?
     private var nextID = 0
 
     init(subgraph: Subgraph) {
@@ -89,6 +94,11 @@ final class PresentationRegistry {
     }
 
     var top: PresentationEntry? { entries.peekValue?.last }
+    /// Back is synchronous. A dismissal may have changed a binding before
+    /// the next layout removes the corresponding presentation.
+    var backPresentation: PresentationEntry? {
+        entries.peekValue?.last { $0.isPresented?() == true }
+    }
     /// Whether a `_windowCover` hides the window's views and its other presentations.
     var isCovered: Bool { top?.kind == .windowCover }
 }
@@ -133,6 +143,10 @@ extension _ViewInputs {
         // Observed: `isPresented` often reads a binding into an `@Observable` model (`$model.isShown`), which changes
         // without the presenter's body running again.
         let observer = makeObservedAttribute(subgraph, of: Bool.self, isEqual: { $0 == $1 }) { isPresented() }
+        entry.isPresented = { [weak observer] in
+            guard let observer, !observer.isDestroyed else { return false }
+            return AnyAttribute.withoutDependencies { isPresented() }
+        }
         observer.order = depth
         var wasPresented = false
         observer.onChange = { presented in
@@ -183,6 +197,7 @@ struct _PresentationLayer: View {
                         // inside another presentation lives in this layer).
                         _PresentationChrome(
                             entry: entry,
+                            safeAreas: placement.safeAreas,
                             anchor: entry.kind == .popover || entry.kind == .menu
                                 ? entry.deferredAnchor.map { $0.value } ?? entry.anchor?.value : nil,
                             isCovered: registry.entries.value.last !== entry)
@@ -205,8 +220,12 @@ struct _PresentationContent: View {
         let entry = AnyAttribute.withoutDependencies { view.attribute.value.entry }
         var contentInputs = inputs.requesting(PresentationAppearanceKey.self)
         let isSheet = entry.kind == .sheet || entry.kind == .fullScreenCover
-        if isSheet { contentInputs = contentInputs.requesting(ToolbarItemsKey.self) }
+        if isSheet { contentInputs = contentInputs.requesting(ToolbarItemsKey.self).requesting(NavigationBackKey.self) }
         var outputs = entry.make(contentInputs)
+        if isSheet {
+            entry.back = outputs.preferences.attribute(for: NavigationBackKey.self, in: inputs.subgraph)
+            entry.back?.isEager = true
+        }
         let host = inputs.host
         if let appearance = outputs.preferences.attribute(for: PresentationAppearanceKey.self, in: inputs.subgraph) {
             let observer = Attribute<PresentationAppearance>(inputs.subgraph, isEqual: { $0 == $1 }) { appearance.value }
@@ -236,7 +255,10 @@ extension _PresentationContent: _GraphComparable {
 
 struct _PresentationChrome: View {
     let entry: PresentationEntry
+    let safeAreas: Attribute<SafeAreas>
     let anchor: CGRect?
+    @Environment(\.interfaceFamily) private var family
+    @Environment(\.layoutDirection) private var direction
     /// Under another presentation: a screen reader doesn't read it.
     var isCovered = false
 
@@ -248,6 +270,7 @@ struct _PresentationChrome: View {
         let entry = self.entry
         let appearance = entry.appearanceBox.appearance
         let radius = appearance.cornerRadius ?? 10
+        let insets = family == .phone ? safeAreas.value.combined.physical(direction) : EdgeInsets()
         switch entry.kind {
         case .sheet:
             let actions = entry.toolbar.value.filter { !$0.isSidebarItem && $0.search == nil && $0.placement != .principal }
@@ -257,12 +280,15 @@ struct _PresentationChrome: View {
                     _PresentationContent(entry: entry)
                     if !actions.isEmpty { _SheetActionBar(items: actions) }
                 }
-                    .frame(minWidth: appearance.sizing.minimumSize.width, idealWidth: appearance.sizing.idealSize?.width,
-                           minHeight: appearance.sizing.minimumSize.height, idealHeight: appearance.sizing.idealSize?.height)
+                    .frame(minWidth: family == .phone ? 0 : appearance.sizing.minimumSize.width,
+                           idealWidth: appearance.sizing.idealSize?.width,
+                           maxWidth: family == .phone ? 600 : nil,
+                           minHeight: family == .phone ? 0 : appearance.sizing.minimumSize.height,
+                           idealHeight: appearance.sizing.idealSize?.height)
                     .background(RoundedRectangle(cornerRadius: radius).fill(appearance.background ?? AnyShapeStyle(Color.controlBackground)))
                     .clipShape(RoundedRectangle(cornerRadius: radius))
                     .shadow(color: .black.opacity(0.3), radius: 16, y: 6)
-                    .padding(40)
+                    .padding(insets.adding(EdgeInsets(.all, family == .phone ? 16 : 40)))
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         case .fullScreenCover:
@@ -271,6 +297,7 @@ struct _PresentationChrome: View {
                 _PresentationContent(entry: entry).frame(maxWidth: .infinity, maxHeight: .infinity)
                 if !actions.isEmpty { _SheetActionBar(items: actions) }
             }
+            .padding(insets)
             .background(Rectangle().fill(appearance.background ?? AnyShapeStyle(BackgroundStyle())))
             .transition(.move(edge: .bottom))
         case .windowCover:
@@ -334,7 +361,7 @@ struct _SheetActionBar: View {
 
 extension _PresentationChrome: _GraphComparable {
     nonisolated static func _isIdentical(_ lhs: _PresentationChrome, _ rhs: _PresentationChrome) -> Bool {
-        _onMainActor { lhs.entry === rhs.entry && lhs.anchor == rhs.anchor && lhs.isCovered == rhs.isCovered }
+        _onMainActor { lhs.entry === rhs.entry && lhs.safeAreas === rhs.safeAreas && lhs.anchor == rhs.anchor && lhs.isCovered == rhs.isCovered }
     }
 }
 

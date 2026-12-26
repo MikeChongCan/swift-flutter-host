@@ -180,6 +180,7 @@ public struct ResolvedScrollView: Equatable, Sendable {
     public var snaps = false
     /// Whether dragging the content puts the on-screen keyboard away (`scrollDismissesKeyboard`)
     public var dismissesKeyboard = false
+    public var indicatorInsets = EdgeInsets()
 }
 
 public enum DisplayEffect: Equatable, Sendable {

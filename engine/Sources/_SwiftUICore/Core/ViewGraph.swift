@@ -14,6 +14,7 @@ public final class ViewGraph: AttributeGraphDelegate {
     /// Hover for every backend: hosts feed it the pointer (see `HoverTracker`).
     public private(set) var hoverTracker: HoverTracker!
     let rootSubgraph: Subgraph
+    let safeAreas: Attribute<SafeAreas>
     private let proposal: Attribute<ProposedViewSize>
     private let environment: Attribute<EnvironmentValues>
     private var rootOutputs: _ViewOutputs!
@@ -83,6 +84,7 @@ public final class ViewGraph: AttributeGraphDelegate {
         hoverTracker = HoverTracker(renderer: renderer, tracer: tracer, clock: clock)
         renderer.onContentChange = { [unowned hoverTracker] in hoverTracker!.contentChanged() }
         proposal = Attribute(rootSubgraph, value: proposedSize, isEqual: { $0 == $1 })
+        safeAreas = Attribute(rootSubgraph, value: SafeAreas(), isEqual: { $0 == $1 })
         var rootEnvironment = environment
         rootEnvironment.interfaceFamily = backend.interfaceFamily
         rootEnvironment.automaticButtonStyle = backend.automaticButtonStyle
@@ -139,6 +141,7 @@ public final class ViewGraph: AttributeGraphDelegate {
             subgraph: rootSubgraph,
             environment: self.environment,
             geometry: geometry,
+            safeAreas: self.safeAreas,
             render: _RenderInputs(parent: renderer.root, origin: nil),
             depth: 0,
             path: ViewPath(typeName(Root.self)),
@@ -146,7 +149,8 @@ public final class ViewGraph: AttributeGraphDelegate {
             modifierContent: nil
         )
         presentations = PresentationRegistry(subgraph: rootSubgraph)
-        rootOutputs = Root._makeView(view: _GraphValue(root), inputs: inputs.requesting(NavigationTitleKey.self).requesting(NavigationSubtitleKey.self).requesting(ToolbarItemsKey.self).requesting(NavigationChromeKey.self).requesting(WindowConfigurationKey.self))
+        rootOutputs = Root._makeView(view: _GraphValue(root), inputs: inputs.requesting(NavigationBackKey.self).requesting(NavigationTitleKey.self).requesting(NavigationSubtitleKey.self).requesting(ToolbarItemsKey.self).requesting(NavigationChromeKey.self).requesting(WindowConfigurationKey.self))
+        installBackPreference(rootOutputs, in: rootSubgraph)
         let titleAttribute = rootOutputs.preferences.attribute(for: NavigationTitleKey.self, in: rootSubgraph)
         let titleObserver = Attribute<String?>(rootSubgraph, isEqual: { $0 == $1 }) { titleAttribute?.value?.plainString }
         titleObserver.onChange = { [unowned self] title in
@@ -195,13 +199,19 @@ public final class ViewGraph: AttributeGraphDelegate {
             let size = proposed.replacingUnspecifiedDimensions(by: rootLayoutForLayer.value.sizeThatFits(proposed))
             return ViewGeometry(origin: .zero, size: size, proposal: ProposedViewSize(size))
         }
+        let areas = self.safeAreas
+        let environment = self.environment
         geometry.setRule {
-            let proposed = proposal.value
+            let insets = areas.value.combined.physical(environment.value.layoutDirection)
+            let proposed = proposal.value.inset(by: insets)
             let size = layout.value.sizeThatFits(proposed)
             // Like NSHostingView, the root is centered in the space it was offered.
             let container = proposed.replacingUnspecifiedDimensions(by: size)
             return ViewGeometry(
-                origin: CGPoint(x: ((container.width - size.width) / 2).rounded(), y: ((container.height - size.height) / 2).rounded()),
+                origin: CGPoint(
+                    x: insets.leading + ((container.width - size.width) / 2).rounded(),
+                    y: insets.top + ((container.height - size.height) / 2).rounded()
+                ),
                 size: size,
                 proposal: proposed
             )
@@ -215,8 +225,16 @@ public final class ViewGraph: AttributeGraphDelegate {
     /// The size the host currently offers the root view.
     public var proposedSize: ProposedViewSize { proposal.peekValue ?? .unspecified }
 
+    // Read through the graph so edge calculations track host changes even for a fixed-size child.
+    var hostProposal: ProposedViewSize { proposal.value }
+    var hostLayoutDirection: LayoutDirection { environment.value.layoutDirection }
+
     public func setProposedSize(_ size: ProposedViewSize) {
         proposal.setValue(size)
+    }
+
+    public func setSafeAreaInsets(container: EdgeInsets, keyboard: EdgeInsets) {
+        safeAreas.setValue(SafeAreas(container: container, keyboard: keyboard))
     }
 
     public func setEnvironment(_ transform: (inout EnvironmentValues) -> Void) {
@@ -227,7 +245,11 @@ public final class ViewGraph: AttributeGraphDelegate {
 
     /// The root view's size for a proposal (does not affect the current layout).
     public func sizeThatFits(_ proposal: ProposedViewSize) -> CGSize {
-        AnyAttribute.withoutDependencies { rootOutputs.layout.value.sizeThatFits(proposal) }
+        AnyAttribute.withoutDependencies {
+            let insets = safeAreas.value.combined
+            let size = rootOutputs.layout.value.sizeThatFits(proposal.inset(by: insets))
+            return CGSize(width: size.width + insets.horizontal, height: size.height + insets.vertical)
+        }
     }
 
     public var rootFrame: CGRect { AnyAttribute.withoutDependencies { rootGeometry.value.frame } }
@@ -264,6 +286,7 @@ public final class ViewGraph: AttributeGraphDelegate {
             }
             passes += 1
         } while (graph.hasPendingUpdates || !afterUpdate.isEmpty) && passes < 16
+        refreshCanGoBack()
         if passes == 16 {
             runtimeWarning("View graph did not settle after 16 passes; an onChange/onAppear handler is probably updating state every time.")
         }

@@ -47,6 +47,21 @@ public struct ToolbarEntry {
     var hostedSearch: ObjectIdentifier?
 }
 
+extension ToolbarEntry {
+    enum PhonePlacement { case leading, principal, trailing, bottom, unsupported }
+
+    var phonePlacement: PhonePlacement {
+        if search != nil { return .unsupported }
+        switch placement {
+        case .navigation, .topBarLeading, .cancellationAction: return .leading
+        case .principal: return .principal
+        case .bottomBar, .status: return .bottom
+        case .keyboard: return .unsupported
+        case .automatic, .topBarTrailing, .primaryAction, .secondaryAction, .confirmationAction, .destructiveAction: return .trailing
+        }
+    }
+}
+
 /// A `searchable` field shown in the window toolbar.
 public struct ToolbarSearchField {
     public var prompt: String
@@ -392,7 +407,11 @@ extension View {
     }
 
     public func toolbarRole(_ role: ToolbarRole) -> some View { _unsupported(role != .automatic) }
-    public func toolbarTitleDisplayMode(_ mode: ToolbarTitleDisplayMode) -> some View { _unsupported(mode != .automatic) }
+    public func toolbarTitleDisplayMode(_ mode: ToolbarTitleDisplayMode) -> some View {
+        let display: NavigationBarItem.TitleDisplayMode = mode == .inline ? .inline : mode == .large ? .large : .automatic
+        return modifier(_NavigationBarOptions(mode: display, api: "toolbarTitleDisplayMode"))
+            ._unsupported(mode == .inlineLarge)
+    }
 }
 
 public enum ToolbarRole: Sendable { case automatic, navigationStack, browser, editor }

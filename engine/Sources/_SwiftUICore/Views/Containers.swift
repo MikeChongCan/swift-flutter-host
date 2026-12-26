@@ -22,6 +22,18 @@ public struct ScrollView<Content: View>: View {
         let inputs = inputs.with(path: "ScrollView")
         let axes = Attribute<Axis.Set>(inputs.subgraph, isEqual: { $0 == $1 }) { view.attribute.value.axes }
         let geometry = inputs.geometry
+        let safeInsets = Attribute<EdgeInsets>(inputs.subgraph, isEqual: { $0 == $1 }) {
+            inputs.safeAreaExpansion(for: geometry.value)
+        }
+        let margins = Attribute<EdgeInsets>(inputs.subgraph, isEqual: { $0 == $1 }) {
+            let env = inputs.environment.value
+            let content = env.scrollConfiguration.contentMargins
+            let physical = env.interfaceFamily == .phone ? content.physical(env.layoutDirection) : content
+            return physical.adding(safeInsets.value)
+        }
+        let viewport = Attribute<ViewGeometry>(inputs.subgraph, isEqual: { $0 == $1 }) {
+            geometry.value.expanded(by: safeInsets.value)
+        }
         // Content lives in its own coordinate space (origin = top-left of the scrollable content).
         let contentGeometry = inputs.makeChildGeometry(label: "scroll content \(inputs.path)")
         let zero = inputs.constant(CGPoint.zero)
@@ -34,7 +46,7 @@ public struct ScrollView<Content: View>: View {
             let currentRequest = request.value
             let env = environment.value
             let configuration = env.scrollConfiguration
-            let margins = configuration.contentMargins
+            let margins = margins.value
             return .scrollView(ResolvedScrollView(
                 axes: axes.value,
                 contentSize: CGSize(width: placed.size.width + margins.trailing, height: placed.size.height + margins.bottom),
@@ -51,7 +63,8 @@ public struct ScrollView<Content: View>: View {
                 initialAnchor: configuration.defaultAnchor,
                 flashCount: configuration.flashCount,
                 snaps: configuration.targetBehavior != .none,
-                dismissesKeyboard: configuration.dismissesKeyboard
+                dismissesKeyboard: configuration.dismissesKeyboard,
+                indicatorInsets: safeInsets.value
             ))
         }
         var actions = RenderActions()
@@ -63,10 +76,20 @@ public struct ScrollView<Content: View>: View {
             offset.setValue(point)
         }
         actions.newestScrollRequest = { request.peekValue?.id ?? 0 }
+        let scrollGeometry = Attribute<ScrollGeometry>(inputs.subgraph, isEqual: { $0 == $1 }) {
+            ScrollGeometry(contentOffset: offset.value, contentSize: contentGeometry.value.size,
+                           contentInsets: margins.value, containerSize: viewport.value.size)
+        }
+        let maxOffset = Attribute<CGPoint>(inputs.subgraph, isEqual: { $0 == $1 }) {
+            let size = contentGeometry.value.size
+            let margin = environment.value.interfaceFamily == .phone ? margins.value : EdgeInsets()
+            let viewport = viewport.value.size
+            return CGPoint(x: max(0, size.width + margin.horizontal - viewport.width),
+                           y: max(0, size.height + margin.vertical - viewport.height))
+        }
         actions.scrollPhase = { phase in
             let (observers, scrollGeometry) = AnyAttribute.withoutDependencies {
-                (environment.value.scrollPhaseObservers,
-                 ScrollGeometry(contentOffset: offset.value, contentSize: contentGeometry.value.size, contentInsets: environment.value.scrollConfiguration.contentMargins, containerSize: geometry.value.size))
+                (environment.value.scrollPhaseObservers, scrollGeometry.value)
             }
             for observer in observers where observer.phase != phase {
                 let old = observer.phase
@@ -78,9 +101,8 @@ public struct ScrollView<Content: View>: View {
         actions.scrollSnapTarget = { point in
             AnyAttribute.withoutDependencies {
                 let viewport = geometry.value.size
-                let contentSize = contentGeometry.value.size
                 let scrollAxes = axes.value
-                let maxOffset = CGPoint(x: max(0, contentSize.width - viewport.width), y: max(0, contentSize.height - viewport.height))
+                let maxOffset = maxOffset.value
                 switch environment.value.scrollConfiguration.targetBehavior {
                 case .none:
                     return nil
@@ -94,43 +116,52 @@ public struct ScrollView<Content: View>: View {
                     // The target whose leading edge is nearest to the resting offset.
                     guard let targets = targetsRef.targets else { return nil }
                     let vertical = scrollAxes.contains(.vertical)
-                    let edges = targets.allIDs.compactMap { targets.frame(for: $0) }.map { vertical ? $0.minY : $0.minX }
+                    let inset = safeInsets.value
+                    let edges = targets.allIDs.compactMap { targets.frame(for: $0) }.map {
+                        vertical ? $0.minY - inset.top : $0.minX - inset.leading
+                    }
                     let current = vertical ? point.y : point.x
                     guard let nearest = edges.min(by: { abs($0 - current) < abs($1 - current) }) else { return nil }
                     return vertical ? CGPoint(x: point.x, y: min(max(0, nearest), maxOffset.y)) : CGPoint(x: min(max(0, nearest), maxOffset.x), y: point.y)
                 }
             }
         }
-        let render = inputs.makePlatformNode(content: content, actions: actions, childOrigin: zero)
+        var viewportInputs = inputs
+        viewportInputs.geometry = viewport
+        let render = viewportInputs.makePlatformNode(content: content, actions: actions, childOrigin: zero)
         scrollNode.node = render.parent
         var contentInputs = inputs.child(geometry: contentGeometry, render: render)
         contentInputs.stackAxis = nil
+        contentInputs.safeAreas = inputs.constant(SafeAreas())
         let scrollTransform = Attribute<CGPoint>(inputs.subgraph, isEqual: { $0 == $1 }) {
-            let origin = geometry.value.origin
+            let origin = viewport.value.origin
             let scrolled = offset.value
             return CGPoint(x: origin.x - scrolled.x, y: origin.y - scrolled.y)
         }
         let boundary = CoordinateSpaces(scrollTransform: scrollTransform, parent: inputs.coordinateSpaces)
         // `.scrollView`: the visible region (content point minus the content offset).
-        let viewportSize = Attribute<CGSize>(inputs.subgraph, isEqual: { $0 == $1 }) { geometry.value.size }
+        let viewportSize = Attribute<CGSize>(inputs.subgraph, isEqual: { $0 == $1 }) { viewport.value.size }
         contentInputs.coordinateSpaces = CoordinateSpaces(name: AnyHashable(_ScrollViewCoordinateSpaceName()), origin: offset, size: viewportSize, parent: boundary)
-        contentInputs.scrollViewport = Attribute<CGRect>(inputs.subgraph, isEqual: { $0 == $1 }) {
-            CGRect(origin: offset.value, size: geometry.value.size)
+        let visibleRect = Attribute<CGRect>(inputs.subgraph, isEqual: { $0 == $1 }) {
+            let inset = safeInsets.value
+            return CGRect(origin: CGPoint(x: offset.value.x + inset.leading, y: offset.value.y + inset.top),
+                          size: geometry.value.size)
         }
+        contentInputs.scrollViewport = visibleRect
         let targets = ScrollTargets(axes: AnyAttribute.withoutDependencies { axes.value })
         contentInputs.scrollTargets = targets
         contentInputs.spaceOrigin = nil
         targets.scroll = { target, anchor in
             AnyAttribute.withoutDependencies {
                 let viewport = geometry.value.size
-                let contentSize = contentGeometry.value.size
+                let inset = safeInsets.value
                 let unit = anchor ?? .top
                 var point = CGPoint(
-                    x: target.minX - (viewport.width - target.width) * unit.x,
-                    y: target.minY - (viewport.height - target.height) * unit.y
+                    x: target.minX - inset.leading - (viewport.width - target.width) * unit.x,
+                    y: target.minY - inset.top - (viewport.height - target.height) * unit.y
                 )
-                point.x = max(0, min(point.x, max(0, contentSize.width - viewport.width)))
-                point.y = max(0, min(point.y, max(0, contentSize.height - viewport.height)))
+                point.x = max(0, min(point.x, maxOffset.value.x))
+                point.y = max(0, min(point.y, maxOffset.value.y))
                 let current = request.peekValue ?? ScrollRequest(id: 0, offset: nil)
                 request.setValue(ScrollRequest(id: current.id + 1, offset: point))
                 offset.setValue(point)
@@ -149,9 +180,9 @@ public struct ScrollView<Content: View>: View {
         let tracer = inputs.tracer
         let path = inputs.path
         contentGeometry.setRule {
-            let viewport = geometry.value.size
+            let viewport = viewport.value.size
             let scrollAxes = axes.value
-            let margins = environment.value.scrollConfiguration.contentMargins
+            let margins = margins.value
             let proposal = ProposedViewSize(
                 width: scrollAxes.contains(.horizontal) ? nil : max(0, viewport.width - margins.horizontal),
                 height: scrollAxes.contains(.vertical) ? nil : max(0, viewport.height - margins.vertical)
@@ -167,10 +198,7 @@ public struct ScrollView<Content: View>: View {
             ScrollViewComputer(axes: axes.value, margins: environment.value.scrollConfiguration.contentMargins, path: path, tracer: tracer, content: contentLayout.value)
         }
         // onScrollGeometryChange: observers get the live geometry after each update.
-        let geometryReporter = Attribute<ScrollGeometry>(inputs.subgraph, isEqual: { $0 == $1 }) {
-            ScrollGeometry(contentOffset: offset.value, contentSize: contentGeometry.value.size, contentInsets: EdgeInsets(), containerSize: geometry.value.size)
-        }
-        geometryReporter.onChange = { [weak targets] scrollGeometry in
+        scrollGeometry.onChange = { [weak targets] scrollGeometry in
             let (observers, visibilityObservers) = AnyAttribute.withoutDependencies {
                 (environment.value.scrollGeometryObservers, environment.value.scrollTargetVisibilityObservers)
             }
@@ -179,7 +207,7 @@ public struct ScrollView<Content: View>: View {
             }
             if !visibilityObservers.isEmpty, let targets {
                 host.enqueueAfterUpdate {
-                    let viewport = scrollGeometry.visibleRect
+                    let viewport = visibleRect.value
                     let frames = targets.allIDs.compactMap { id in targets.frame(for: id).map { (id, $0) } }
                         .sorted { ($0.1.minY, $0.1.minX) < ($1.1.minY, $1.1.minX) }
                     for observer in visibilityObservers {
@@ -191,10 +219,16 @@ public struct ScrollView<Content: View>: View {
                 }
             }
         }
-        geometryReporter.isEager = AnyAttribute.withoutDependencies {
+        scrollGeometry.isEager = AnyAttribute.withoutDependencies {
             !environment.value.scrollGeometryObservers.isEmpty || !environment.value.scrollTargetVisibilityObservers.isEmpty
         }
-        return _ViewOutputs(layout: layout, preferences: contentOutputs.preferences)
+        var preferences = contentOutputs.preferences
+        if inputs.requests(ScrollOffsetKey.self) {
+            preferences[ScrollOffsetKey.self] = Attribute<CGPoint?>(inputs.subgraph, isEqual: { $0 == $1 }) {
+                axes.value.contains(.vertical) ? offset.value : nil
+            }
+        }
+        return _ViewOutputs(layout: layout, preferences: preferences)
     }
 }
 
@@ -242,13 +276,15 @@ public struct GeometryProxy {
     let geometry: ViewGeometry
     var spaces: CoordinateSpaces?
 
-    init(geometry: ViewGeometry, spaces: CoordinateSpaces? = nil) {
+    public let safeAreaInsets: EdgeInsets
+
+    init(geometry: ViewGeometry, spaces: CoordinateSpaces? = nil, safeAreaInsets: EdgeInsets = EdgeInsets()) {
         self.geometry = geometry
         self.spaces = spaces
+        self.safeAreaInsets = safeAreaInsets
     }
 
     public var size: CGSize { geometry.size }
-    public var safeAreaInsets: EdgeInsets { EdgeInsets() }
 
     /// The bounds of a named coordinate space (`.scrollView`: the scroll view's visible region) in
     /// this view's local coordinates; nil when no such space encloses the view.
@@ -291,7 +327,7 @@ public struct GeometryProxy {
 }
 
 extension GeometryProxy: Equatable {
-    public static func == (lhs: GeometryProxy, rhs: GeometryProxy) -> Bool { lhs.geometry == rhs.geometry }
+    public static func == (lhs: GeometryProxy, rhs: GeometryProxy) -> Bool { lhs.geometry == rhs.geometry && lhs.safeAreaInsets == rhs.safeAreaInsets }
 }
 
 public enum CoordinateSpace: Hashable, @unchecked Sendable {
@@ -352,7 +388,6 @@ public struct GeometryReader<Content: View>: View {
     public static func _makeView(view: _GraphValue<Self>, inputs: _ViewInputs) -> _ViewOutputs {
         let inputs = inputs.with(path: "GeometryReader")
         let geometry = inputs.geometry
-        let spaces = inputs.coordinateSpaces
         // The content can be evaluated while the view graph is still being built (a descendant
         // reading static information, such as a scroll view's axes or environment), before the parent
         // has bound this reader's geometry: placing it then would build the parent's layout from the
@@ -360,8 +395,10 @@ public struct GeometryReader<Content: View>: View {
         // empty; it is invalidated then, so the content reads the placed geometry.
         let building = GeometryReaderBuildState()
         let proxy = Attribute<GeometryProxy>(inputs.subgraph, isEqual: { $0 == $1 }) {
-            let placed = building.isBuilding ? nil : geometry.valueIfPresent
-            return GeometryProxy(geometry: placed ?? ViewGeometry(origin: .zero, size: .zero, proposal: .unspecified), spaces: spaces)
+            guard !building.isBuilding, let placed = geometry.valueIfPresent else {
+                return GeometryProxy(geometry: ViewGeometry(origin: .zero, size: .zero, proposal: .unspecified), spaces: inputs.coordinateSpaces)
+            }
+            return inputs.geometryProxy(for: placed)
         }
         let contentView = Attribute<Content>(inputs.subgraph)
         contentView.setRule { [unowned contentView] in

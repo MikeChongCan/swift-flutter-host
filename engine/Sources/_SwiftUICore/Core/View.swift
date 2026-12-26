@@ -175,6 +175,8 @@ public struct _ViewInputs {
     var environment: Attribute<EnvironmentValues>
     /// Placement assigned by the parent.
     var geometry: Attribute<ViewGeometry>
+    /// Host edge exclusions and the reservations made by enclosing safe-area modifiers.
+    var safeAreas: Attribute<SafeAreas>
     var render: _RenderInputs
     /// Ordering key for eager attributes (parents update before children).
     var depth: Int
