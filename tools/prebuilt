@@ -197,7 +197,6 @@ def add_modules(products, out, modules):
 is_licence = re.compile(r"(un)?licen[sc]e|copying|copyright|notice", re.I)
 
 def add_licences(products, out, target):
-    for name in ("LICENSE", "PROVENANCE.md"): copy(os.path.join(root, name), f"{out}/{name}")
     licences = out + "/licenses"
     shutil.copytree(os.path.join(root, "licenses"), licences)
     copy(os.path.join(root, "engine", "LICENSE"), licences + "/SwiftUI-engine/LICENSE")
@@ -238,22 +237,62 @@ def add_rust_licences(licences):
 
 # MARK: Archive
 
-def archive(target, version, folder, plug_ins):
-    is_windows = target == "windows-x64"
-    if is_windows != (HOST == "windows-x64"): fail(f"{target} cannot be made on {HOST}")
-    swift, commit = swift_version(), output("git", "-C", root, "rev-parse", "HEAD")
-    if output("git", "-C", root, "status", "--porcelain"): commit += "-changed"
-    products, host_products = build(target)
+# SF_COMPILED is an optional, dedicated folder for CI to restore and save. The caller must key and verify the cache against all build inputs.
+# Only compiled components go here; the archive's commit, tools, documentation, Flutter package and other hosts' plug-ins are always assembled anew.
+COMPONENT_DIRS = ("lib", "modules", "include", "macros", "licenses")
 
-    name = f"swift-flutter-host-{version}-{target}-swift{swift.split('-')[1]}"
-    out = os.path.join(os.path.abspath(folder), name)
-    if os.path.exists(out): shutil.rmtree(out)
-    os.makedirs(out)
+def build_components(target, out):
+    products, host_products = build(target)
+    is_windows = target == "windows-x64"
     modules, libraries = (windows_libraries if is_windows else android_libraries)(products, out)
     c_modules = add_modules(products, out, modules)
     plug_in = "SwiftUIMacros.exe" if is_windows else "SwiftUIMacros"
     copy(f"{host_products}/{plug_in}", f"{out}/macros/{HOST}/{plug_in}")
     strip_plug_in(f"{out}/macros/{HOST}/{plug_in}")
+    add_licences(products, out, target)
+    return {"format": 1, "target": target, "host": HOST, "modules": modules, "c_modules": c_modules, "libraries": libraries}
+
+def archive(target, version, folder, plug_ins):
+    is_windows = target == "windows-x64"
+    if is_windows != (HOST == "windows-x64"): fail(f"{target} cannot be made on {HOST}")
+    swift, commit = swift_version(), output("git", "-C", root, "rev-parse", "HEAD")
+    if output("git", "-C", root, "status", "--porcelain"): commit += "-changed"
+
+    name = f"swift-flutter-host-{version}-{target}-swift{swift.split('-')[1]}"
+    out = os.path.join(os.path.abspath(folder), name)
+    cache = os.environ.get("SF_COMPILED")
+    if cache and not os.path.isabs(cache):
+        print("SF_COMPILED must be an absolute path; building without a cache", file=sys.stderr)
+        cache = None
+    if os.path.exists(out): shutil.rmtree(out)
+    os.makedirs(out)
+    components = None
+    if cache and os.path.isfile(os.path.join(cache, "components.json")):
+        try:
+            data = json.loads(read(os.path.join(cache, "components.json")))
+            if data["format"] != 1 or data["target"] != target or data["host"] != HOST: raise ValueError("wrong cache")
+            for key in ("modules", "c_modules", "libraries"): data[key]  # Check before copying anything.
+            for name in COMPONENT_DIRS:
+                source = os.path.join(cache, name)
+                if os.path.isdir(source): shutil.copytree(source, os.path.join(out, name), copy_function=copy)
+            components = data
+            print("Using compiled components from", cache, file=sys.stderr)
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            print(f"Compiled cache unavailable ({error}); building instead", file=sys.stderr)
+            for name in COMPONENT_DIRS: shutil.rmtree(os.path.join(out, name), ignore_errors=True)
+    if components is None:
+        components = build_components(target, out)
+        if cache:
+            try:
+                os.makedirs(cache)  # A miss uses a new folder; never delete an existing one.
+                for name in COMPONENT_DIRS:
+                    source = os.path.join(out, name)
+                    if os.path.isdir(source): shutil.copytree(source, os.path.join(cache, name), copy_function=copy)
+                write(os.path.join(cache, "components.json"), json.dumps(components, indent=2) + "\n")
+                print("Saved compiled components to", cache, file=sys.stderr)
+            except OSError as error: print(f"Could not save compiled cache ({error}); continuing", file=sys.stderr)
+    modules, c_modules, libraries = (components[k] for k in ("modules", "c_modules", "libraries"))
+    plug_in = "SwiftUIMacros.exe" if is_windows else "SwiftUIMacros"
     for host, file in plug_ins.items():
         copy(file, f"{out}/macros/{host}/{plug_in}")
         os.chmod(f"{out}/macros/{host}/{plug_in}", 0o755)
@@ -277,7 +316,7 @@ def archive(target, version, folder, plug_ins):
             ["android-swift", "android-build.sh", "check-swift", "android-apk", "android-check", "android-ndk-version", "image-assets"]
     for tool in tools: copy(os.path.join(root, "tools", tool), f"{out}/tools/{tool}")
     copy(os.path.join(root, "docs", "prebuilt.md"), out + "/README.md")
-    add_licences(products, out, target)
+    for name in ("LICENSE", "PROVENANCE.md"): copy(os.path.join(root, name), f"{out}/{name}")
     write(out + "/manifest.json", json.dumps({
         "version": version,
         "commit": commit,
@@ -325,9 +364,12 @@ def number(tag):
     """The version of a tag: v1.2.3 is 1.2.3."""
     return re.sub(r"^v(?=\d)", "", tag)
 
-match sys.argv[1:]:
-    case ["archive", ("android-arm64" | "windows-x64") as target, version, folder, *others]:
-        archive(target, number(version), folder, dict(o.split("=", 1) for o in others))
-    case ["macro", file]: macro(os.path.abspath(file))
-    case ["sums", version, folder]: sums(number(version), os.path.abspath(folder))
-    case _: sys.exit(__doc__)
+def main():
+    match sys.argv[1:]:
+        case ["archive", ("android-arm64" | "windows-x64") as target, version, folder, *others]:
+            archive(target, number(version), folder, dict(o.split("=", 1) for o in others))
+        case ["macro", file]: macro(os.path.abspath(file))
+        case ["sums", version, folder]: sums(number(version), os.path.abspath(folder))
+        case _: sys.exit(__doc__)
+
+if __name__ == "__main__": main()
