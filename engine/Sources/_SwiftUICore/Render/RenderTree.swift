@@ -69,6 +69,7 @@ public struct ResolvedButton: Equatable, Sendable {
     public var borderShape = ButtonBorderShape.automatic
     /// A `.button`-style toggle that is on: drawn with the selected (darker) bezel.
     public var isOn = false
+    public var colorScheme: ColorScheme = .light
 }
 
 public struct ResolvedToggle: Equatable, Sendable {
