@@ -2,7 +2,7 @@
 import PackageDescription
 
 // Everything that goes into a prebuilt archive. Built by tools/prebuilt.
-let more = ["SwiftUI", "CryptoKit", "SQLite3", "os", "Network", "SwiftData", "Charts", "SwiftUIPortability"]
+let more = ["SwiftUI", "CryptoKit", "SQLite3", "os", "Network", "SwiftData", "Charts", "UIKit", "SwiftUIPortability"]
 
 let package = Package(
     name: "prebuilt-modules",

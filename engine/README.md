@@ -93,6 +93,7 @@ Linux, Windows or Android (on Apple platforms the real framework is used); add t
 | [SwiftData](docs/SwiftData.md) | `@Model`, containers and contexts over a JSON file | Linux, Windows, Android | `import SwiftData` |
 | [os](docs/os.md) | `Logger`, `os_log`, signposts (dropped) and `OSAllocatedUnfairLock` | Linux, Windows, Android | `import os` |
 | [SQLite3](docs/SQLite3.md) | SQLite's C API | Linux, Windows, Android | `import SQLite3` |
+| [UIKit](docs/UIKit.md) | What SwiftUI apps for iOS use of UIKit | Linux, Windows, Android | `import UIKit` |
 | [SwiftUIPortability](docs/SwiftUIPortability.md) | Foundation API swift-corelibs-foundation lacks, `ChildProcess`, `DirectoryWatcher` | Linux, Windows, Android | `import SwiftUIPortability` |
 | [SecretService](docs/SecretService.md) | Secrets in the freedesktop Secret Service (libsecret) | Linux | `import SecretService` |
 

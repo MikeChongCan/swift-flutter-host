@@ -1,0 +1,98 @@
+import Foundation
+import _SwiftUICore
+
+public enum UIUserInterfaceStyle: Int, Sendable { case unspecified, light, dark }
+
+/// What a dynamic colour is asked with.
+public final class UITraitCollection: NSObject, Sendable {
+    public let userInterfaceStyle: UIUserInterfaceStyle
+    public init(userInterfaceStyle: UIUserInterfaceStyle) { self.userInterfaceStyle = userInterfaceStyle }
+}
+
+/// A colour with a light and a dark value. UIKit's other traits (raised surfaces, higher contrast) do not change it.
+open class UIColor: NSObject, @unchecked Sendable {
+    let color: Color
+
+    init(color: Color) { self.color = color }
+
+    /// Clamped to sRGB, unlike Apple's.
+    public init(red: CGFloat, green: CGFloat, blue: CGFloat, alpha: CGFloat) {
+        func part(_ value: CGFloat) -> Double { Double(min(max(value, 0), 1)) }
+        color = Color(red: part(red), green: part(green), blue: part(blue), opacity: part(alpha))
+    }
+
+    /// Asks `dynamicProvider` once for light and once for dark, now and not each time the colour is shown.
+    public init(dynamicProvider: @escaping (UITraitCollection) -> UIColor) {
+        func value(_ style: UIUserInterfaceStyle) -> Color {
+            let traits = UITraitCollection(userInterfaceStyle: style)
+            return dynamicProvider(traits).resolvedColor(with: traits).color
+        }
+        color = Color(light: value(.light), dark: value(.dark))
+    }
+
+    open func resolvedColor(with traitCollection: UITraitCollection) -> UIColor {
+        var environment = EnvironmentValues()
+        environment.colorScheme = traitCollection.userInterfaceStyle == .dark ? .dark : .light
+        return UIColor(color: Color(color.resolve(in: environment)))
+    }
+
+    open override func isEqual(_ object: Any?) -> Bool { (object as? UIColor)?.color == color }
+    open override var hash: Int { color.hashValue }
+}
+
+extension Color {
+    public init(uiColor: UIColor) { self = uiColor.color }
+    public init(_ color: UIColor) { self = color.color }
+}
+
+/// Measured on iOS 27.3 (iPhone, not raised, normal contrast).
+extension UIColor {
+    private convenience init(_ light: Int, _ lightAlpha: Float = 1, dark: Int, _ darkAlpha: Float = 1) {
+        func value(_ hex: Int, _ alpha: Float) -> Color.Resolved {
+            Color.Resolved(red: Float(hex >> 16 & 255) / 255, green: Float(hex >> 8 & 255) / 255, blue: Float(hex & 255) / 255, opacity: alpha)
+        }
+        self.init(color: Color(_light: value(light, lightAlpha), dark: value(dark, darkAlpha)))
+    }
+
+    public static let clear = UIColor(color: .clear)
+
+    public static let label = UIColor(0x000000, dark: 0xFFFFFF)
+    public static let secondaryLabel = UIColor(0x3C3C43, 0.6, dark: 0xEBEBF5, 0.6)
+    public static let tertiaryLabel = UIColor(0x3C3C43, 0.298, dark: 0xEBEBF5, 0.298)
+    public static let quaternaryLabel = UIColor(0x3C3C43, 0.176, dark: 0xEBEBF5, 0.157)
+    public static let placeholderText = UIColor(0x3C3C43, 0.298, dark: 0xEBEBF5, 0.298)
+    public static let link = UIColor(0x007AFF, dark: 0x0984FF)
+    public static let separator = UIColor(0x3C3C43, 0.12, dark: 0x545458, 0.5)
+    public static let opaqueSeparator = UIColor(0xE7E7E8, dark: 0x2A2A2C)
+
+    public static let systemBackground = UIColor(0xFFFFFF, dark: 0x000000)
+    public static let secondarySystemBackground = UIColor(0xF2F2F7, dark: 0x1C1C1E)
+    public static let tertiarySystemBackground = UIColor(0xFFFFFF, dark: 0x2C2C2E)
+    public static let systemGroupedBackground = UIColor(0xF2F2F7, dark: 0x000000)
+    public static let secondarySystemGroupedBackground = UIColor(0xFFFFFF, dark: 0x1C1C1E)
+    public static let tertiarySystemGroupedBackground = UIColor(0xF2F2F7, dark: 0x2C2C2E)
+
+    public static let systemFill = UIColor(0x787880, 0.2, dark: 0x787880, 0.36)
+    public static let secondarySystemFill = UIColor(0x787880, 0.16, dark: 0x787880, 0.32)
+    public static let tertiarySystemFill = UIColor(0x767680, 0.12, dark: 0x767680, 0.24)
+    public static let quaternarySystemFill = UIColor(0x747480, 0.08, dark: 0x767680, 0.18)
+
+    public static let systemRed = UIColor(0xFF383C, dark: 0xFF4245)
+    public static let systemOrange = UIColor(0xFF8D28, dark: 0xFF9230)
+    public static let systemYellow = UIColor(0xFFCC00, dark: 0xFFD600)
+    public static let systemGreen = UIColor(0x34C759, dark: 0x30D158)
+    public static let systemMint = UIColor(0x00C8B3, dark: 0x00DAC3)
+    public static let systemTeal = UIColor(0x00C3D0, dark: 0x00D2E0)
+    public static let systemCyan = UIColor(0x00C0E8, dark: 0x3CD3FE)
+    public static let systemBlue = UIColor(0x0088FF, dark: 0x0091FF)
+    public static let systemIndigo = UIColor(0x6155F5, dark: 0x6D7CFF)
+    public static let systemPurple = UIColor(0xCB30E0, dark: 0xDB34F2)
+    public static let systemPink = UIColor(0xFF2D55, dark: 0xFF375F)
+    public static let systemBrown = UIColor(0xAC7F5E, dark: 0xB78A66)
+    public static let systemGray = UIColor(0x8E8E93, dark: 0x8E8E93)
+    public static let systemGray2 = UIColor(0xAEAEB2, dark: 0x636366)
+    public static let systemGray3 = UIColor(0xC7C7CC, dark: 0x48484A)
+    public static let systemGray4 = UIColor(0xD1D1D6, dark: 0x3A3A3C)
+    public static let systemGray5 = UIColor(0xE5E5EA, dark: 0x2C2C2E)
+    public static let systemGray6 = UIColor(0xF2F2F7, dark: 0x1C1C1E)
+}
