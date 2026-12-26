@@ -76,6 +76,7 @@ jobs:
       - run: sudo apt-get -qq update && sudo apt-get -qq install -y librsvg2-bin
       - run: python3 tests/tools/image_assets_test.py
       - run: python3 tests/tools/windows_plan_test.py
+      - run: python3 tests/tools/share_test.py
 
   linux:
     name: Stand-ins for Apple's modules, and web requests (Linux)
@@ -317,6 +318,32 @@ jobs:
       - run: tests/prebuilt/make-consumer consumer && tar czf consumer.tar.gz consumer
       - uses: actions/upload-artifact@v6
         with: { name: consumer, path: consumer.tar.gz, retention-days: 3 }
+
+  example-todo:
+    name: TodoCore tests and Todo APK
+    needs: [prebuilt-android]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v7
+        with: { name: archive-android, path: files }
+      - run: |
+          mkdir examples/todo/flutter/framework
+          tar xzf files/swift-flutter-host-*.tar.gz --strip-components 1 -C examples/todo/flutter/framework
+      - uses: ./.github/actions/setup-android
+        with: { tools: examples/todo/flutter/framework/tools }
+      - run: swift test --package-path examples/todo/Packages/TodoCore
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+      - uses: ./.github/actions/dependencies
+        with: { kind: gradle, phase: restore }
+      - working-directory: examples/todo/flutter
+        run: |
+          framework/tools/android-swift swift app
+          framework/tools/android-apk app release
+          unzip -l app/build/app/outputs/flutter-apk/app-release.apk | grep -F lib/arm64-v8a/libtodo.so
 
   use-android:
     name: App with the archive (Android, ${{ matrix.on }})
