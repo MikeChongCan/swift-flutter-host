@@ -12,6 +12,7 @@ runs:
   using: composite
   steps:
     - id: plan
+      continue-on-error: true
       if: github.ref_type != 'tag' && inputs.phase == 'restore'
       shell: bash
       run: python .github/actions/compiled/products.py plan

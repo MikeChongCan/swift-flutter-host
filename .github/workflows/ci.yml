@@ -100,10 +100,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-android
-      - name: Measure compiler cache support
-        if: github.ref == 'refs/heads/wip/ci-cache'
-        continue-on-error: true
-        run: bash .github/probe.sh
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
@@ -128,7 +124,8 @@ jobs:
         run: unzip -l tests/gate0/app/build/app/outputs/flutter-apk/app-release.apk | grep lib/arm64-v8a/libgate0.so
       - name: What the library offers to Dart and Java
         run: |
-          "$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/*/bin/llvm-nm -D --defined-only --format=just-symbols \
+          nm=("$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/*/bin/llvm-nm)
+          "${nm[0]}" -D --defined-only --format=just-symbols \
             tests/gate0/app/android/app/src/main/jniLibs/arm64-v8a/libgate0.so | grep -E '^(sf|gate0|Java)_|^JNI_' | LC_ALL=C sort | tee exports.txt
       - uses: actions/upload-artifact@v6
         with: { name: exports-android, path: exports.txt, retention-days: 3 }
@@ -151,13 +148,14 @@ jobs:
         with: { tools: cargo }
       - shell: bash
         run: echo "START=$(date +%s)" >> "$GITHUB_ENV"
-      - uses: ./.github/actions/dependencies
-        with: { kind: cargo, phase: restore }
-      - uses: ./.github/actions/dependencies
-        with: { kind: pub, phase: restore }
       - id: products
         uses: ./.github/actions/compiled
         with: { phase: restore }
+      - uses: ./.github/actions/dependencies
+        if: steps.products.outputs.hit != 'true'
+        with: { kind: cargo, phase: restore }
+      - uses: ./.github/actions/dependencies
+        with: { kind: pub, phase: restore }
       - name: Build
         if: steps.products.outputs.hit != 'true'
         shell: cmd
@@ -238,7 +236,7 @@ jobs:
           cd .build/macro
           shasum -a 256 SwiftUIMacros > SHA256SUMS
           tar -cf "$RUNNER_TEMP/macro.tar" SwiftUIMacros SHA256SUMS
-      - if: env.BUILD == 'true' && github.ref_type != 'tag'
+      - if: env.BUILD == 'true' && github.ref_type != 'tag' && github.event_name != 'pull_request'
         uses: actions/cache/save@v5
         continue-on-error: true
         with: { path: .build/macro, key: "${{ needs.macro-key.outputs.key }}" }
@@ -278,11 +276,12 @@ jobs:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-windows
         with: { tools: cargo python }
-      - uses: ./.github/actions/dependencies
-        with: { kind: cargo, phase: restore }
       - id: products
         uses: ./.github/actions/compiled
         with: { phase: restore }
+      - uses: ./.github/actions/dependencies
+        if: steps.products.outputs.hit != 'true'
+        with: { kind: cargo, phase: restore }
       - shell: cmd
         run: .github\windows-run.cmd python tools\prebuilt archive windows-x64 %RELEASE% "%RUNNER_TEMP%\out"
       - uses: actions/upload-artifact@v6
@@ -348,7 +347,8 @@ jobs:
           [ "$(grep -oE 'ndk/[0-9]+\.[0-9]+\.[0-9]+' log.txt | sort -u)" = "ndk/$(cat framework/tools/android-ndk-version)" ]
       - name: It offers the same to Dart and Java as a build from the source
         run: |
-          "$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/*/bin/llvm-nm -D --defined-only --format=just-symbols \
+          nm=("$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/*/bin/llvm-nm)
+          "${nm[0]}" -D --defined-only --format=just-symbols \
             consumer/app/android/app/src/main/jniLibs/arm64-v8a/libgate0.so | grep -E '^(sf|gate0|Java)_|^JNI_' | LC_ALL=C sort | grep -vx gate0_umbrella | diff files/exports.txt -
       - name: Each module can be used
         run: framework/tools/android-swift consumer/everything consumer/everything-app

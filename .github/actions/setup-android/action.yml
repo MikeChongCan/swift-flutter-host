@@ -12,33 +12,15 @@ runs:
       shell: bash
       run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /opt/hostedtoolcache/CodeQL
     - uses: ./.github/actions/setup-swift
-    - id: sdk
-      shell: bash
-      run: echo "key=sdk-$ImageOS-$ImageVersion-$RUNNER_ARCH-$SWIFT_VERSION-$ANDROID_SDK_SHA256" >> "$GITHUB_OUTPUT"
-    - id: cached
-      uses: actions/cache/restore@v5
-      continue-on-error: true
-      with:
-        path: ${{ runner.temp }}/sdk.tar.gz
-        key: ${{ steps.sdk.outputs.key }}
     - name: Install Swift's Android SDK and the NDK
       shell: bash
       run: |
         mkdir -p "$RUNNER_TEMP/sdks"
-        check() { echo "$ANDROID_SDK_SHA256  $RUNNER_TEMP/sdk.tar.gz" | shasum -a 256 -c; }
-        if ! [[ -f "$RUNNER_TEMP/sdk.tar.gz" ]] || ! check; then
-          time curl --retry 3 -fsSL -o "$RUNNER_TEMP/sdk.tar.gz" "https://download.swift.org/swift-$SWIFT_VERSION-release/android-sdk/swift-$SWIFT_VERSION-RELEASE/swift-$SWIFT_VERSION-RELEASE_android.artifactbundle.tar.gz"
-          check
-        fi
+        curl -fsSL -o "$RUNNER_TEMP/sdk.tar.gz" "https://download.swift.org/swift-$SWIFT_VERSION-release/android-sdk/swift-$SWIFT_VERSION-RELEASE/swift-$SWIFT_VERSION-RELEASE_android.artifactbundle.tar.gz"
+        echo "$ANDROID_SDK_SHA256  $RUNNER_TEMP/sdk.tar.gz" | shasum -a 256 -c
         tar xzf "$RUNNER_TEMP/sdk.tar.gz" -C "$RUNNER_TEMP/sdks"
         ndk=$(cat "${{ inputs.tools }}/android-ndk-version")
         # Not `yes |`: this shell takes its broken pipe for a failure.
-        time "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$ndk" <<< "$(printf 'y\n%.0s' {1..20})" > /dev/null
+        "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$ndk" <<< "$(printf 'y\n%.0s' {1..20})" > /dev/null
         echo "SWIFT_SDKS=$RUNNER_TEMP/sdks" >> "$GITHUB_ENV"
         echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$ndk" >> "$GITHUB_ENV"
-    - uses: actions/cache/save@v5
-      if: steps.cached.outputs.cache-hit != 'true' && github.event_name != 'pull_request' && (github.job == 'android' || runner.os == 'macOS')
-      continue-on-error: true
-      with:
-        path: ${{ runner.temp }}/sdk.tar.gz
-        key: ${{ steps.sdk.outputs.key }}

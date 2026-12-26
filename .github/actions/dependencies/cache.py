@@ -178,7 +178,7 @@ def unpack(group):
                 if source.is_dir():
                     shutil.rmtree(dest, ignore_errors=True)
                     dest.parent.mkdir(parents=True, exist_ok=True)
-                    shutil.copytree(source, dest)
+                    shutil.move(source, dest)
         except Exception:
             for dest in destinations:
                 shutil.rmtree(dest, ignore_errors=True)
