@@ -194,6 +194,34 @@ check("stream") {
     }
     return "lines come while they are sent, also packed"
 }
+check("bytes") {
+    let stop = Recorder()
+    stop.follow = { _ in nil }
+    let session = fresh({ $0.waitsForConnectivity = false }, stop)
+    func read(_ path: String, _ delegate: URLSessionTaskDelegate? = nil) async throws -> (HTTPURLResponse, String) {
+        let (bytes, response) = try await session.bytes(for: URLRequest(url: url(path)), delegate: delegate)
+        var data = Data()
+        for try await byte in bytes { data.append(byte) }
+        return (response as! HTTPURLResponse, text(data))
+    }
+    let (status, body) = try await read("/status?code=503")
+    try await expect(status.statusCode == 503 && body == "body of the status", "\(status.statusCode) \(body)")
+    let big = try await read("/big?n=100").1
+    try await expect(big.unicodeScalars.count == 100, "\(big.unicodeScalars.count)")
+    // The delegate of the session decides, or the one of the request.
+    try await expect(try await read("/redirect?n=1").0.statusCode == 302 && stop.calls.now.contains("redirect 302"), "\(stop.calls.now)")
+    let follow = Recorder()
+    let followed = try await read("/redirect?n=1", follow)
+    try await expect(followed.0.statusCode == 200 && followed.1.hasPrefix("GET /echo") && follow.calls.now.contains("redirect 302"), "\(followed) \(follow.calls.now)")
+    let code = await failure { _ = try await session.bytes(from: URL(string: "http://no-such-host.invalid/")!) }
+    try await expect(code == .cannotFindHost, "\(String(describing: code))")
+    let reading = Task { for try await _ in try await session.bytes(from: url("/stream?n=100&ms=100")).0 {} }
+    try await Task.sleep(for: .milliseconds(250))
+    reading.cancel()
+    let cancelled = await failure { try await reading.value }
+    try await expect(cancelled == .cancelled, "\(String(describing: cancelled))")
+    return "status, body, redirects, an error, cancelled while it reads"
+}
 check("slow-reader") {
     let (bytes, _) = try await URLSession.shared.bytes(from: url("/big?n=30000000"))
     var iterator = bytes.makeAsyncIterator()
@@ -573,8 +601,8 @@ func pause(_ burst: Int) { Thread.sleep(forTimeInterval: 0.001 * Double(burst % 
 #endif
 
 var failed = 0
-let only = CommandLine.arguments.first { $0.hasPrefix("only=") }?.dropFirst(5)
-let chosen = checks.filter { only == nil || only! == $0.name }
+let only = CommandLine.arguments.first { $0.hasPrefix("only=") }?.dropFirst(5).split(separator: ",")
+let chosen = checks.filter { check in only?.contains { $0 == check.name } ?? true }
 for check in chosen {
     do { print("PASS \(check.name): \(try await check.run())") } catch { failed += 1; print("FAIL \(check.name): \(error)") }
 }

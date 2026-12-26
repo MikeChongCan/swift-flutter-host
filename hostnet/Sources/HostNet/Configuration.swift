@@ -60,4 +60,16 @@ open class URLSessionConfiguration: NSObject, NSCopying, @unchecked Sendable {
         return copy
     }
 }
+#elseif canImport(FoundationNetworking)
+import FoundationNetworking
+
+extension URLSessionConfiguration {
+    /// Always false: without a network a request fails at once. Setting true is written to the log, once.
+    public var waitsForConnectivity: Bool {
+        get { false }
+        set { if newValue { _ = Self.sayThatNothingWaits } }
+    }
+
+    private static let sayThatNothingWaits: Void = NSLog("not supported here: URLSessionConfiguration.waitsForConnectivity = true")
+}
 #endif

@@ -2,7 +2,7 @@
 
 Foundation's own `URLSession` crashes there inside its runtime (0xC000001D) or loses answers when many requests run. The runtime stays the
 official one. `hostnet/` has a stand-in for `URLSession`: Swift on top, a small Rust library with its own threads below. Rust does not use
-libdispatch. On other systems `HostNet` only passes Foundation on.
+libdispatch. On Android and Linux `HostNet` passes Foundation on and adds the two things below. On Apple's systems it adds nothing.
 
 **App files do not change.** They import `Foundation`. The build adds `-Xfrontend -import-module -Xfrontend HostNet`, as in
 `tests/gate0/swift/Package.swift`. A file that imports `FoundationNetworking` by its name sees two `URLSession`; then one more file in the
@@ -43,7 +43,15 @@ A body from a stream is read into memory before it is sent. Suspended HTTP/1.1 d
 Not covered, still Foundation's own session: `Data(contentsOf:)` and `String(contentsOf:)` with a web address, the engine's `AsyncImage`,
 and `dataTaskPublisher`.
 
+## Android and Linux
+Foundation's own session works there. `HostNet` adds what apps use of Apple's and it lacks:
+- `bytes(for:)`, `bytes(from:)` and `lines`. Redirects and login questions go to the delegate of the request, or else to the session's.
+  Different from Apple's: each call has a connection of its own, and a slow reader does not slow the server down. What has come and is not
+  read yet waits in memory, so do not read a very large file slowly with it.
+- `waitsForConnectivity`. Requests never wait for a network there: `false` is right, `true` is reported in the log once and changes nothing.
+
 ## Checks
+On Android and Linux only `hostnet-check 18080 only=bytes,stream,cancel` is meant to pass: the other checks are for the stand-in on Windows.
 ```
 cd hostnet/rust && cargo build --release --lib --example server
 cd .. && swift build -c release -Xlinker /LIBPATH:rust/target/release
