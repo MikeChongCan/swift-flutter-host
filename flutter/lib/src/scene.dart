@@ -163,8 +163,10 @@ class SceneNode {
 
   bool isEnabled = true;
 
-  /// Of a button: it is shown dimmed while it is held, or Swift is told, because the app's own style draws that.
-  bool dimsWhenHeld = false, hearsPress = false;
+  /// Opacity applied while this button is held (`1` when it does not dim itself), or Swift is told for an app's own style.
+  double heldOpacity = 1;
+  bool get dimsWhenHeld => heldOpacity < 1;
+  bool hearsPress = false;
   String unsupported = '';
   TextPainting? _painting;
 
@@ -316,8 +318,11 @@ class Scene {
   /// The button under the finger.
   final heldButton = ValueNotifier<SceneNode?>(null);
 
-  /// How much of a held button is left to see. Chosen by eye, not measured on iOS.
-  static const heldOpacity = 0.3;
+  /// How much of a held button is left to see, measured on iOS 27.3:
+  /// default/borderless 0.2 in light and 0.4 in dark; plain 0.75 in both.
+  static const heldOpacity = 0.2;
+  static const heldOpacityDark = 0.4;
+  static const heldOpacityPlain = 0.75;
 
   /// Told when a picture of the catalog cannot be loaded.
   void Function(String name, Object error) onImageError = (_, _) {};
@@ -495,7 +500,13 @@ class Scene {
         final flags = reader.u8();
         node
           ..isEnabled = flags & 1 != 0
-          ..dimsWhenHeld = flags & 2 != 0
+          ..heldOpacity = flags & 2 == 0
+              ? 1
+              : flags & 16 != 0
+              ? heldOpacityPlain
+              : flags & 8 != 0
+              ? heldOpacityDark
+              : heldOpacity
           ..hearsPress = flags & 4 != 0;
       case NodeKind.shape:
         node.shape = WireShape.read(reader);
@@ -597,7 +608,7 @@ class Scene {
   /// where two of them overlap the lower one shines through the upper one.
   void _paint(ui.Canvas canvas, SceneNode node, double around, ui.Offset? parentOrigin) {
     final isHeld = node.kind == NodeKind.button && node.dimsWhenHeld && node.isEnabled && identical(node, heldButton.value);
-    final opacity = around * node.totalOpacity * (isHeld ? heldOpacity : 1);
+    final opacity = around * node.totalOpacity * (isHeld ? node.heldOpacity : 1);
     if (opacity <= 0) return;
     final position = node.frame.topLeft + ui.Offset(node.offsetX, node.offsetY);
     // Snap the two edges in scene coordinates, once. A fractional parent must

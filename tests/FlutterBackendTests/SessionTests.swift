@@ -658,7 +658,9 @@ struct Batch {
         #expect(colors["tinted"] == 0xFF00FF00 && colors["own colour"] == 0xFF000000)
         #expect(colors["destructive"] == colors["red"] && colors["plain"] == colors["text"])
         #expect(batch.reports.isEmpty)
-        #expect(batch.buttons.count == 6 && batch.buttons.allSatisfy { batch.frames[$0] == CGSize(width: 100, height: 20) && batch.buttonFlags[$0] == 3 })
+        #expect(batch.buttons.count == 6 && batch.buttons.allSatisfy { batch.frames[$0] == CGSize(width: 100, height: 20) })
+        // First 5 buttons are borderless (flags = 3), last is plain (flags = 19).
+        #expect(batch.buttons.map { batch.buttonFlags[$0] } == [3, 3, 3, 3, 3, 19])
     }
 
     /// As on iOS: only the label, without the arrow of a pull-down button.
@@ -1082,5 +1084,22 @@ struct Batch {
             #expect(geo.kind == 2 && abs(geo.a - Float(.pi / 4)) < 1e-4 && abs(geo.b - Float(9 * .pi / 4)) < 1e-4)
         }
         #expect(batch.reports.isEmpty)
+    }
+
+    /// Measured on iOS 27.3: held opacity is 0.2 (light) / 0.4 (dark) for default, borderless, destructive and
+    /// symbol labels, and 0.75 for plain in both schemes.
+    @Test func heldButtonFlagsMatchIOSByStyleAndColorScheme() {
+        let buttons = VStack {
+            Button("default") {}
+            Button("borderless") {}.buttonStyle(.borderless)
+            Button("destructive", role: .destructive) {}
+            Button {} label: { Label("symbol", systemImage: "star.fill") }
+            Button("plain") {}.buttonStyle(.plain)
+            Button("plain destructive", role: .destructive) {}.buttonStyle(.plain)
+        }
+        let light = frame(session(buttons), 100)
+        #expect(light.buttons.map { light.buttonFlags[$0] } == [3, 3, 3, 3, 19, 19])
+        let dark = frame(session(buttons.environment(\.colorScheme, .dark)), 100)
+        #expect(dark.buttons.map { dark.buttonFlags[$0] } == [11, 11, 11, 11, 19, 19])
     }
 }
