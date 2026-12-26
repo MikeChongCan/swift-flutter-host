@@ -5,26 +5,88 @@ import 'dart:ui' as ui;
 import 'text.dart';
 
 /// A path from Swift, in the coordinates of its node.
-ui.Path readPath(WireReader reader) {
-  final path = ui.Path();
-  for (var count = reader.i32(); count > 0; count--) {
-    final verb = reader.u8();
-    switch (verb) {
-      case 0:
-        path.moveTo(reader.f32(), reader.f32());
-      case 1:
-        path.lineTo(reader.f32(), reader.f32());
-      case 2:
-        path.quadraticBezierTo(reader.f32(), reader.f32(), reader.f32(), reader.f32());
-      case 3:
-        path.cubicTo(reader.f32(), reader.f32(), reader.f32(), reader.f32(), reader.f32(), reader.f32());
-      case 4:
-        path.close();
-      default:
-        throw FormatException('unknown path element $verb');
+class WirePath {
+  WirePath._(this._commands, this._oval);
+
+  /// Paths supplied directly by Dart have no wire verbs to inspect.
+  WirePath.native(ui.Path path) : this._(path, null);
+
+  factory WirePath.read(WireReader reader) {
+    final path = ui.Path();
+    final count = reader.i32(), start = reader.offset;
+    for (var i = 0; i < count; i++) {
+      final verb = reader.u8();
+      switch (verb) {
+        case 0:
+          path.moveTo(reader.f32(), reader.f32());
+        case 1:
+          path.lineTo(reader.f32(), reader.f32());
+        case 2:
+          path.quadraticBezierTo(reader.f32(), reader.f32(), reader.f32(), reader.f32());
+        case 3:
+          path.cubicTo(reader.f32(), reader.f32(), reader.f32(), reader.f32(), reader.f32(), reader.f32());
+        case 4:
+          path.close();
+        default:
+          throw FormatException('unknown path element $verb');
+      }
+    }
+    ui.Rect? oval;
+    if (count == 10) {
+      final end = reader.offset, bounds = path.getBounds();
+      reader.offset = start;
+      if (_isOval(reader, bounds)) oval = bounds;
+      reader.offset = end;
+    }
+    return WirePath._(path, oval);
+  }
+
+  final ui.Path _commands;
+  final ui.Rect? _oval;
+
+  // Clips and hit tests follow the same oval as drawOval. For dashes the
+  // original commands also determine where the pattern starts.
+  late final ui.Path path = _oval == null ? _commands : (ui.Path()..addOval(_oval));
+
+  // Path.addEllipse sends four zero-length lines and four cubic arcs starting
+  // at the top. Check every control point, allowing for Float32 rounding.
+  static bool _isOval(WireReader reader, ui.Rect rect) {
+    if (rect.isEmpty) return false;
+    final center = rect.center, x = rect.width / 2, y = rect.height / 2;
+    final dx = x * 0.5523, dy = y * 0.5523;
+    bool point(double a, double b) =>
+        (reader.f32() - (center.dx + a)).abs() <= x * 1e-6 && (reader.f32() - (center.dy + b)).abs() <= y * 1e-6;
+    bool arc(double a, double b, double c, double d, double e, double f, double g, double h) =>
+        reader.u8() == 1 && point(a, b) && reader.u8() == 3 && point(c, d) && point(e, f) && point(g, h);
+    return reader.u8() == 0 && point(0, -y) &&
+        arc(0, -y, dx, -y, x, -dy, x, 0) &&
+        arc(x, 0, x, dy, dx, y, 0, y) &&
+        arc(0, y, -dx, y, -x, dy, -x, 0) &&
+        arc(-x, 0, -x, -dy, -dx, -y, 0, -y) &&
+        reader.u8() == 4;
+  }
+
+  WirePath inSize(ui.Size original, ui.Size size) {
+    if (original.isEmpty || original == size) return this;
+    final x = size.width / original.width, y = size.height / original.height;
+    final oval = _oval;
+    return WirePath._(
+      _commands.transform(WirePaint._moved(ui.Offset.zero, x, y)),
+      oval == null ? null : ui.Rect.fromLTRB(oval.left * x, oval.top * y, oval.right * x, oval.bottom * y),
+    );
+  }
+
+  void draw(ui.Canvas canvas, ui.Paint paint) {
+    final oval = _oval;
+    if (oval == null) {
+      canvas.drawPath(_commands, paint);
+    } else if ((oval.width - oval.height).abs() < 1e-6 && (paint.style == ui.PaintingStyle.fill || paint.strokeWidth < oval.width)) {
+      // Impeller shades both edges of a solid circle directly.
+      canvas.drawCircle(oval.center, oval.width / 2, paint);
+    } else {
+      canvas.drawOval(oval, paint);
     }
   }
-  return path;
 }
 
 /// A colour or a gradient, laid out in the size of its node.
@@ -162,7 +224,7 @@ class WirePaint {
 
 class WireShape {
   WireShape.read(WireReader reader)
-    : path = readPath(reader),
+    : _outline = WirePath.read(reader),
       pathSize = ui.Size(reader.f32(), reader.f32()),
       fill = WirePaint.read(reader),
       stroke = WirePaint.read(reader),
@@ -173,7 +235,8 @@ class WireShape {
       dashPhase = reader.f32(),
       dashes = List.generate(reader.i32(), (_) => reader.f32());
 
-  final ui.Path path;
+  final WirePath _outline;
+  ui.Path get path => _outline.path;
 
   /// The size that the path was made for. During an animation the node can have another one.
   final ui.Size pathSize;
@@ -183,18 +246,14 @@ class WireShape {
   final ui.StrokeJoin join;
   final List<double> dashes;
 
-  ui.Path _pathIn(ui.Size size) => pathSize.width > 0 && pathSize.height > 0 && pathSize != size
-      ? path.transform(WirePaint._moved(ui.Offset.zero, size.width / pathSize.width, size.height / pathSize.height))
-      : path;
-
-  bool isFilledAt(ui.Offset position, ui.Size size) => fill?.isVisible == true && _pathIn(size).contains(position);
+  bool isFilledAt(ui.Offset position, ui.Size size) => fill?.isVisible == true && _outline.inSize(pathSize, size).path.contains(position);
 
   void paint(ui.Canvas canvas, ui.Size size) {
-    final path = _pathIn(size);
+    final outline = _outline.inSize(pathSize, size);
     if (fill case final fill?) {
       final paint = ui.Paint();
       fill.applyTo(paint, size);
-      canvas.drawPath(path, paint);
+      outline.draw(canvas, paint);
     }
     // Flutter draws a line of the width 0 one pixel wide, SwiftUI not at all.
     if (stroke case final stroke? when lineWidth > 0) {
@@ -205,7 +264,11 @@ class WireShape {
         ..strokeJoin = join
         ..strokeMiterLimit = miterLimit;
       stroke.applyTo(paint, size);
-      canvas.drawPath(dashed(path, dashes, dashPhase), paint);
+      if (dashes.isEmpty) {
+        outline.draw(canvas, paint);
+      } else {
+        canvas.drawPath(dashed(outline._commands, dashes, dashPhase), paint);
+      }
     }
   }
 

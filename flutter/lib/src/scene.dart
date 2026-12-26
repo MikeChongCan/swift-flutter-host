@@ -513,7 +513,7 @@ class Scene {
       case NodeKind.opacity:
         node.contentOpacity = reader.f32();
       case NodeKind.clip:
-        node.clip = readPath(reader);
+        node.clip = WirePath.read(reader).path;
       case NodeKind.image:
         node.image = WireImage.read(reader);
         _showImage(node);
