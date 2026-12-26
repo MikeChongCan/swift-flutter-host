@@ -97,10 +97,17 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
+      - id: products
+        uses: ./.github/actions/compiled
+        with: { phase: restore }
       - id: build
         run: |
           SECONDS=0
-          tools/android-swift tests/gate0/swift tests/gate0/app
+          if [[ "${{ steps.products.outputs.hit }}" == true ]]; then
+            tools/android-check tests/gate0/app/android/app/src/main/jniLibs/arm64-v8a
+          else
+            tools/android-swift tests/gate0/swift tests/gate0/app
+          fi
           echo "seconds=$SECONDS" >> "$GITHUB_OUTPUT"
       - run: tools/android-apk tests/gate0/app release
       - name: The app's Swift library is in the APK
@@ -111,6 +118,8 @@ jobs:
             tests/gate0/app/android/app/src/main/jniLibs/arm64-v8a/libgate0.so | grep -E '^(sf|gate0|Java)_|^JNI_' | LC_ALL=C sort | tee exports.txt
       - uses: actions/upload-artifact@v6
         with: { name: exports-android, path: exports.txt, retention-days: 3 }
+      - uses: ./.github/actions/compiled
+        with: { phase: save }
 
   windows:
     name: Windows build
@@ -124,9 +133,19 @@ jobs:
         with: { tools: cargo }
       - shell: bash
         run: echo "START=$(date +%s)" >> "$GITHUB_ENV"
+      - id: products
+        uses: ./.github/actions/compiled
+        with: { phase: restore }
       - name: Build
+        if: steps.products.outputs.hit != 'true'
         shell: cmd
         run: .github\windows-run.cmd tools\gate0-windows.cmd release
+      - name: Build Flutter with the verified libraries
+        if: steps.products.outputs.hit == 'true'
+        shell: cmd
+        run: |
+          cd tests\gate0\app
+          ..\..\..\.github\windows-run.cmd flutter build windows --release
       - id: time
         shell: bash
         run: echo "seconds=$(($(date +%s) - START))" >> "$GITHUB_OUTPUT"
@@ -137,6 +156,8 @@ jobs:
         run: grep -oE '\b(sf|gate0)_\w+' exports-all.txt | LC_ALL=C sort -u | tee exports.txt
       - uses: actions/upload-artifact@v6
         with: { name: exports-windows, path: exports.txt, retention-days: 3 }
+      - uses: ./.github/actions/compiled
+        with: { phase: save }
 
   # Prebuilt archives. First they are made, then small apps are built on computers that have only the archive.
   # Check the cached Mac plug-in on Linux before deciding whether a Mac is needed.
@@ -216,9 +237,14 @@ jobs:
           tar -xf "$RUNNER_TEMP/macro/macro.tar" -C .build/macro
           cd .build/macro
           sha256sum --check --strict SHA256SUMS
+      - id: products
+        uses: ./.github/actions/compiled
+        with: { phase: restore }
       - run: tools/prebuilt archive android-arm64 "$RELEASE" "$RUNNER_TEMP/out" macos-arm64=.build/macro/SwiftUIMacros
       - uses: actions/upload-artifact@v6
         with: { name: archive-android, path: "${{ runner.temp }}/out/*", compression-level: 0, retention-days: 7 }
+      - uses: ./.github/actions/compiled
+        with: { phase: save }
 
   prebuilt-windows:
     name: Prebuilt archive (Windows)
@@ -228,10 +254,15 @@ jobs:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-windows
         with: { tools: cargo python }
+      - id: products
+        uses: ./.github/actions/compiled
+        with: { phase: restore }
       - shell: cmd
         run: .github\windows-run.cmd python tools\prebuilt archive windows-x64 %RELEASE% "%RUNNER_TEMP%\out"
       - uses: actions/upload-artifact@v6
         with: { name: archive-windows, path: "${{ runner.temp }}/out/*", compression-level: 0, retention-days: 7 }
+      - uses: ./.github/actions/compiled
+        with: { phase: save }
 
   consumer:
     name: Small apps without the repository
