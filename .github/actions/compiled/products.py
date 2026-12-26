@@ -55,7 +55,10 @@ def verify(folder, exact):
     except (OSError, ValueError) as error:
         print("Cache unreadable:", error)
     if folder.exists():
-        shutil.rmtree(folder)
+        if folder.is_dir() and not folder.is_symlink():
+            shutil.rmtree(folder)
+        else:
+            folder.unlink()
     print("Building from source")
 
 
@@ -65,5 +68,7 @@ if __name__ == "__main__":
     elif sys.argv[1] == "verify":
         verify(Path(env["PRODUCT_PATH"]), sys.argv[2] == "true")
     elif sys.argv[1] == "seal":
+        if "SF_COMPILED" in env and not (Path(env["SF_COMPILED"]) / "components.json").is_file():
+            sys.exit("Incomplete components, skipping cache save")
         seal.parent.mkdir(exist_ok=True)
         seal.write_text(digest(Path(env["PRODUCT_PATH"])))
