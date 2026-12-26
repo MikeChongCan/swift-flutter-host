@@ -4,6 +4,7 @@ Image(systemName:)
 Image(systemName:), not in our table	image nothing
 Image, in the asset catalog	
 Image, resizable, aspectRatio	
+Image, resizable(capInsets:)	resizable capInsets or tile
 Image, not in the asset catalog	image nothing
 Label	
 Color	
@@ -29,6 +30,7 @@ Divider
 Rectangle	
 Circle	
 RoundedRectangle	
+stroke, strokeBorder	
 LinearGradient	
 Canvas	drawing
 VStack, HStack, ZStack	
@@ -38,6 +40,9 @@ ForEach
 ScrollView	
 LazyVStack in ScrollView	
 List	
+List, insetGrouped style	listStyle insetGrouped
+Section, footer	
+Section, isExpanded	
 Form	
 NavigationStack	navigationTitle
 TabView	
@@ -48,6 +53,7 @@ foregroundStyle(Color)
 font, bold	
 italic	
 underline	Text: strikethrough, underline
+strikethrough	Text: strikethrough, underline
 lineLimit	
 multilineTextAlignment	
 opacity	
