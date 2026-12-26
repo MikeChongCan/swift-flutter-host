@@ -84,6 +84,7 @@ public final class ViewGraph: AttributeGraphDelegate {
         renderer.onContentChange = { [unowned hoverTracker] in hoverTracker!.contentChanged() }
         proposal = Attribute(rootSubgraph, value: proposedSize, isEqual: { $0 == $1 })
         var rootEnvironment = environment
+        rootEnvironment.interfaceFamily = backend.interfaceFamily
         rootEnvironment.automaticButtonStyle = backend.automaticButtonStyle
         rootEnvironment[DefaultTextFontKey.self] = backend.defaultTextFont
         rootEnvironment.dimsDisabledContent = backend.dimsDisabledContent

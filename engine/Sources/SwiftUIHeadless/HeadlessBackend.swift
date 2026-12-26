@@ -86,7 +86,11 @@ public final class HeadlessBackend: RenderBackend {
     public let root = HeadlessView()
     public var rootHandle: AnyObject { root }
 
-    public init() {}
+    public let interfaceFamily: InterfaceFamily
+
+    public init(interfaceFamily: InterfaceFamily = .desktop) {
+        self.interfaceFamily = interfaceFamily
+    }
 
     /// The APIs that the engine does not carry out, one entry for each use.
     public private(set) var unsupported: [String] = []

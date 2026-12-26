@@ -445,6 +445,7 @@ public struct ControlMetrics: Hashable, Sendable {
 /// A rendering backend: creates/updates platform views for render nodes.
 @MainActor
 public protocol RenderBackend: PlatformServices {
+    var interfaceFamily: InterfaceFamily { get }
     /// The view that hosts the root of the tree.
     var rootHandle: AnyObject { get }
     /// Creates a view for a platform node, configured with its current content, frame and actions.
@@ -501,6 +502,7 @@ public protocol RenderBackend: PlatformServices {
 }
 
 extension RenderBackend {
+    public var interfaceFamily: InterfaceFamily { .desktop }
     public func replaceChildren(of view: AnyObject, node: RenderNode, range: Range<Int>, with children: [AnyObject], all: [AnyObject]) {
         setChildren(of: view, node: node, to: all)
     }

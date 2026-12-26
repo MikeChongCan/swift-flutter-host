@@ -8,13 +8,14 @@ import _SwiftUICore
 /// counts deterministic for tests and parity runs.
 @MainActor
 public final class TestHost {
-    public let backend = HeadlessBackend()
+    public let backend: HeadlessBackend
     public let graph: ViewGraph
     public private(set) var needsFlush = false
     /// Manual animation clock (seconds).
     public private(set) var time: Double = 0
 
-    public init<Root: View>(_ root: Root, size: CGSize = CGSize(width: 400, height: 600)) {
+    public init<Root: View>(_ root: Root, size: CGSize = CGSize(width: 400, height: 600), interfaceFamily: InterfaceFamily = .desktop) {
+        backend = HeadlessBackend(interfaceFamily: interfaceFamily)
         let clock = ManualClock()
         self.clock = clock
         UpdateTracer.recordsByDefault = true
@@ -27,7 +28,8 @@ public final class TestHost {
     }
 
     /// Hosts a graph built by a factory (e.g. a scene's `makeGraphForValue`).
-    public init(size: CGSize = CGSize(width: 400, height: 600), graph makeGraph: (any RenderBackend) -> ViewGraph) {
+    public init(size: CGSize = CGSize(width: 400, height: 600), interfaceFamily: InterfaceFamily = .desktop, graph makeGraph: (any RenderBackend) -> ViewGraph) {
+        backend = HeadlessBackend(interfaceFamily: interfaceFamily)
         let clock = ManualClock()
         self.clock = clock
         graph = makeGraph(backend)

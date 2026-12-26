@@ -9,6 +9,22 @@ public protocol EnvironmentKey {
     static var defaultValue: Value { get }
 }
 
+/// Chosen by the backend for each view hierarchy, independently of the operating system.
+public enum InterfaceFamily: Sendable, Hashable {
+    case desktop, phone
+}
+
+private enum InterfaceFamilyKey: EnvironmentKey {
+    static let defaultValue = InterfaceFamily.desktop
+}
+
+extension EnvironmentValues {
+    public internal(set) var interfaceFamily: InterfaceFamily {
+        get { self[InterfaceFamilyKey.self] }
+        set { self[InterfaceFamilyKey.self] = newValue }
+    }
+}
+
 /// Persistent (copy-on-write by sharing) list of environment values, like SwiftUI's PropertyList.
 /// Writing pushes a node; equality is node identity, so an unchanged environment is O(1) to compare.
 public struct EnvironmentValues: CustomStringConvertible {
