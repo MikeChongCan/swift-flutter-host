@@ -4,7 +4,7 @@ usage: tools/prebuilt archive <android-arm64 | windows-x64> <version> <output fo
        tools/prebuilt macro <output file>                       the macro plug-in for this computer
        tools/prebuilt sums <version> <folder with archives>     checks that all are of one commit, writes SHA256SUMS
 needs: what tools/android-swift (Linux or Mac) or tools/windows-swift.cmd (Windows, with Rust) needs"""
-import glob, hashlib, json, os, platform, re, shutil, subprocess, sys, tarfile, threading, zipfile
+import glob, hashlib, json, os, platform, re, shutil, subprocess, sys, tarfile, zipfile
 
 root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 modules_package = os.path.join(root, "tools", "prebuilt-modules")
@@ -52,36 +52,11 @@ def strip_plug_in(file):
     if HOST == "linux-x64": run("strip", "-s", file)
     if HOST == "macos-arm64": run("strip", "-x", file)
 
-def swift_build_on_windows(*arguments, seconds=60, tries=10):
-    """SwiftPM 6.4.4 on Windows plans this build in 5 seconds, but in about one of five runs the same plan takes minutes, up to an hour (measured
-    in CI, docs/prebuilt.md). So a plan that takes too long is stopped and started again. The last try has no limit."""
-    command = ("swift", "build", *arguments)
-    for number in range(1, tries + 1):
-        print("+", *command, file=sys.stderr, flush=True)
-        process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-        stopped = threading.Event()
-        def stop():
-            stopped.set()
-            subprocess.run(["taskkill", "/f", "/t", "/pid", str(process.pid)], stdout=subprocess.DEVNULL)
-        timer = threading.Timer(seconds, stop)
-        for line in process.stdout:
-            sys.stdout.buffer.write(line)
-            sys.stdout.buffer.flush()
-            # Before this line SwiftPM loads packages, and that may take long.
-            if b"Building for" in line and number < tries and not timer.ident: timer.start()
-            if b"[Constructing 1 /" in line or b"[Planning deferred" in line: timer.cancel()
-        timer.cancel()
-        status = process.wait()
-        if not stopped.is_set():
-            if status: fail(f"swift build ended with {status}")
-            return
-        print(f"SwiftPM planned for more than {seconds} s. Try {number} of {tries} is stopped, the next one starts.", file=sys.stderr, flush=True)
-
 def build(target):
     """Builds all modules. Returns the folders with the results for the target and for this computer."""
     if target == "windows-x64":
         run("cargo", "build", "--release", "--lib", "--locked", cwd=os.path.join(root, "hostnet", "rust"))
-        swift_build_on_windows("--package-path", modules_package, "-c", "release")
+        run(sys.executable, os.path.join(root, "tools", "windows_plan.py"), "--package-path", modules_package, "-c", "release")
         products = output("swift", "build", "--package-path", modules_package, "-c", "release", "--show-bin-path").splitlines()[-1]
         return products, products
     # The name that the engine has for "Swift and Foundation are in the app's library". See REAL_FUNCTIONS.
