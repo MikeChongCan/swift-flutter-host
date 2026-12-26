@@ -5,6 +5,7 @@ import starlight from '@astrojs/starlight';
 import markdoc from '@astrojs/markdoc';
 import { unified } from '@astrojs/markdown-remark';
 import { remarkRepoDocs } from './src/plugins/remark-docs.mjs';
+import { BASE, SITE } from './src/site.mjs';
 
 const websiteRoot = path.dirname(fileURLToPath(import.meta.url));
 const docsRoot = path.resolve(websiteRoot, '..', 'docs');
@@ -35,7 +36,8 @@ function resolveRepoDocsPackages() {
 }
 
 export default defineConfig({
-  site: 'https://mikechongcan.github.io',
+  site: SITE,
+  base: BASE,
   integrations: [
     starlight({
       title: 'swift-flutter-host',

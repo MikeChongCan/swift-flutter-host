@@ -1,10 +1,13 @@
 import type { APIRoute } from 'astro';
 import { getCollection } from 'astro:content';
+import { BASE, SITE } from '../site.mjs';
 
+/** Whole addresses: an agent reads this file without a page around it. */
 function entryUrl(id: string): string {
-  if (!id || id === 'index') return '/';
-  if (id.endsWith('/index')) return `/${id.slice(0, -6)}/`;
-  return `/${id}/`;
+  const root = `${SITE}${BASE}`;
+  if (!id || id === 'index') return `${root}/`;
+  if (id.endsWith('/index')) return `${root}/${id.slice(0, -6)}/`;
+  return `${root}/${id}/`;
 }
 
 function summarize(body: string | undefined): string {
