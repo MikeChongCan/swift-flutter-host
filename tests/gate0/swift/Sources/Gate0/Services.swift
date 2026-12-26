@@ -50,6 +50,9 @@ struct Services: View {
             Task { await read(item) }
         }
         .task {
+            #if os(Android)
+            checkPrivateFolders()
+            #endif
             // Android shows the text to the app only when its window has the focus.
             try? await Task.sleep(for: .seconds(1))
             let text = "h\u{E9}llo \u{1F44B}\nline 2"
@@ -97,3 +100,35 @@ struct Services: View {
         }
     }
 }
+
+#if os(Android)
+/// Run the services scene twice, restarting the process between runs.
+private func checkPrivateFolders() {
+    let files = FileManager.default
+    let home = ProcessInfo.processInfo.environment["HOME"] ?? ""
+    let root = URL(fileURLWithPath: home).resolvingSymlinksInPath().path
+    var passed = 0
+    for (name, directory) in [("documents", URL.documentsDirectory), ("support", URL.applicationSupportDirectory)] {
+        do {
+            guard !home.isEmpty, root != "/", directory.resolvingSymlinksInPath().path.hasPrefix(root + "/") else {
+                sf_log("GATE folders \(name) FAIL outside private home")
+                continue
+            }
+            try files.createDirectory(at: directory, withIntermediateDirectories: true)
+            let marker = directory.appendingPathComponent("gate-folder-\(name)")
+            let bytes = Data(name.utf8)
+            let existed = files.fileExists(atPath: marker.path)
+            if !existed { try bytes.write(to: marker, options: .atomic) }
+            guard try Data(contentsOf: marker) == bytes else {
+                sf_log("GATE folders \(name) FAIL contents")
+                continue
+            }
+            sf_log("GATE folders \(name) PASS \(existed ? "reopened" : "created")")
+            passed += 1
+        } catch {
+            sf_log("GATE folders \(name) FAIL \(error.localizedDescription)")
+        }
+    }
+    sf_log("GATE folders DONE \(passed)/2")
+}
+#endif

@@ -25,7 +25,7 @@ flutter build apk --release --target-platform android-arm64 --dart-define=TODO_D
 cp build/app/outputs/flutter-apk/app-release.apk ../todo-demo.apk
 ```
 
-The two builds use `dev.swifthost.examples.todo` and `dev.swifthost.examples.todo.demo`. They can coexist. Both use the debug signing key for local testing. The regular app saves under Android's private files directory. Allow notifications to receive due-date reminders.
+The two builds use `dev.swifthost.examples.todo` and `dev.swifthost.examples.todo.demo`. They can coexist. Both use the debug signing key for local testing. The regular app saves in Application Support under Android's private files directory. Allow notifications to receive due-date reminders.
 
 ### Windows x64
 
@@ -49,8 +49,8 @@ From the repository root run `tools/share examples/todo --markdown`. The count e
 | Packages/TodoCore/Tests | — | — | — | — | 160 |
 | Packages/TodoUI | 397 | — | — | — | — |
 | apple | — | 42 | — | — | — |
-| flutter | — | — | 264 | — | — |
+| flutter | — | — | 253 | — | — |
 | generated.txt files | — | — | — | 670 | — |
-| Total | 697 | 42 | 264 | 670 | 160 |
+| Total | 697 | 42 | 253 | 670 | 160 |
 
-Shared code: 69.5% of app source lines (excluding generated files and tests).
+Shared code: 70.3% of app source lines (excluding generated files and tests).

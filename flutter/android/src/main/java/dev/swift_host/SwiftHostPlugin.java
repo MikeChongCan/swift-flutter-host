@@ -26,7 +26,7 @@ public final class SwiftHostPlugin implements FlutterPlugin, ActivityAware {
       throw new IllegalStateException("The Swift library must be loaded on the process's main thread");
     }
     SystemServices.context = binding.getApplicationContext();
-    setTemporaryFolder(binding.getApplicationContext());
+    setFolders(binding.getApplicationContext());
     SystemTimeZone.prepare(binding.getApplicationContext());
     System.loadLibrary(libraryName(binding.getApplicationContext()));
     TextChannel.register();
@@ -73,9 +73,12 @@ public final class SwiftHostPlugin implements FlutterPlugin, ActivityAware {
     detachFromActivity(true);
   }
 
-  /** Foundation asks this variable; without it, it takes a folder that an app may not write to. */
-  private static void setTemporaryFolder(Context context) {
+  /** Set private directories before the Swift library can cache Foundation search paths. */
+  private static void setFolders(Context context) {
     try {
+      String home = context.getFilesDir().getAbsolutePath();
+      Os.setenv("HOME", home, true);
+      Os.setenv("XDG_DATA_HOME", home + "/.local/share", true);
       Os.setenv("TMPDIR", context.getCacheDir().getAbsolutePath(), false);
     } catch (ErrnoException error) {
       throw new IllegalStateException(error);

@@ -12,7 +12,10 @@ static jmethodID send_method, flush_method;
 static uint8_t *reply_bytes;
 static jsize reply_capacity;
 
+extern void sf_prepare_home(void);
+
 JNIEXPORT void JNICALL Java_dev_swift_1host_TextChannel_register(JNIEnv *env, jclass class) {
+    sf_prepare_home();
     jmethodID method = (*env)->GetStaticMethodID(env, class, "send", "(JLjava/nio/ByteBuffer;Z)[B");
     jmethodID flush = method ? (*env)->GetStaticMethodID(env, class, "flush", "()V") : NULL;
     // Java has the exception: the plugin's class and this library do not fit.
