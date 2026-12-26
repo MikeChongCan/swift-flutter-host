@@ -160,25 +160,131 @@ class WireText {
   late final SystemLines? lines = font.lines(spacing: lineSpacing);
 
   ui.Paragraph layout(double width, {double? height}) {
-    final constraints = ui.ParagraphConstraints(width: width);
     // SkParagraph discards the lines of centred and right-aligned text at infinite width.
     final alignment = width.isInfinite ? ui.TextAlign.left : align;
-    final paragraph = _build(lineLimit, alignment: alignment)..layout(constraints);
+    final paragraph = _layoutWithLimit(width, lineLimit, alignment: alignment);
     // Flutter rounds advances to whole points. A frame that holds the native
     // paragraph already needs no truncation, even if the logical pitch is taller.
     if (height == null || height >= paragraph.height) return paragraph;
     final budget = lines?.linesFitting(height);
     if (budget == null || paragraph.numberOfLines <= budget) return paragraph;
     paragraph.dispose();
-    return _build(budget, alignment: alignment)..layout(constraints);
+    return _layoutWithLimit(width, budget, alignment: alignment);
   }
+
+  /// Lays out [fragment] (or [string]) with [limit] lines and removes any trailing
+  /// whitespace before "…" when the last visible line overflows [width], as on iOS.
+  ui.Paragraph _layoutWithLimit(double width, int limit, {required ui.TextAlign alignment, String? fragment}) {
+    final source = fragment ?? string;
+    final paragraph = _build(limit, fragment: fragment, alignment: alignment)..layout(ui.ParagraphConstraints(width: width));
+    return _trimEllipsis(paragraph, width, limit, alignment: alignment, source: source);
+  }
+
+  ui.Paragraph _trimEllipsis(
+    ui.Paragraph paragraph,
+    double width,
+    int limit, {
+    required ui.TextAlign alignment,
+    required String source,
+    bool disposeOriginal = true,
+  }) {
+    // Fast path: uncut text stays untouched at zero extra cost.
+    if (!paragraph.didExceedMaxLines || limit <= 0 || !width.isFinite || source.isEmpty) return paragraph;
+    final count = paragraph.numberOfLines;
+    if (count <= 0) return paragraph;
+    final last = count - 1;
+
+    var start = 0;
+    for (var i = 0; i < last; i++) {
+      while (start < source.length && (paragraph.getLineNumberAt(start) ?? i) < i) {
+        start++;
+      }
+      final range = paragraph.getLineBoundary(ui.TextPosition(offset: start));
+      if (!range.isValid || range.end <= start) return paragraph;
+      start = range.end;
+    }
+    while (start < source.length && (paragraph.getLineNumberAt(start) ?? last) < last) {
+      start++;
+    }
+    if (start >= source.length) return paragraph;
+
+    var lineEnd = source.length;
+    for (var i = start; i < source.length; i++) {
+      if (_isLineBreak(source.codeUnitAt(i))) {
+        lineEnd = i;
+        break;
+      }
+    }
+
+    // Step by grapheme cluster through the kept prefix of the last line.
+    var cut = start;
+    while (cut < lineEnd) {
+      final info = paragraph.getGlyphInfoAt(cut);
+      if (info == null) break;
+      final next = info.graphemeClusterCodeUnitRange.end;
+      cut = next > cut ? math.min(next, lineEnd) : cut + 1;
+    }
+
+    // A cut caused solely by a hard line break keeps preceding spaces, as on iOS.
+    if (cut == lineEnd && lineEnd < source.length) return paragraph;
+
+    // Strip trailing whitespace clusters without ever splitting a grapheme cluster.
+    var trimmed = cut;
+    while (trimmed > start) {
+      final info = paragraph.getGlyphInfoAt(trimmed - 1);
+      final clusterStart = info?.graphemeClusterCodeUnitRange.start ?? (trimmed - 1);
+      if (clusterStart < start) break;
+      if (trimmed - clusterStart == 1 && _isTrimmedWhitespace(source.codeUnitAt(clusterStart))) {
+        trimmed = clusterStart;
+      } else {
+        break;
+      }
+    }
+    if (trimmed == cut) return paragraph;
+
+    // Keep Flutter's own ellipsis run, alignment, BiDi ordering, and didExceedMaxLines
+    // by terminating the trimmed prefix with a placeholder wider than the line.
+    final String prefix;
+    if (trimmed > start) {
+      prefix = source.substring(0, trimmed);
+    } else if (start > 0 && !_isLineBreak(source.codeUnitAt(start - 1))) {
+      prefix = _isTrimmedWhitespace(source.codeUnitAt(start - 1))
+          ? '${source.substring(0, start - 1)}\n\u200B'
+          : '${source.substring(0, start)}\u200B';
+    } else {
+      prefix = '${source.substring(0, start)}\u200B';
+    }
+    final rebuilt = _build(limit, fragment: prefix, alignment: alignment, overflowWidth: width + 1)
+      ..layout(ui.ParagraphConstraints(width: width));
+    if (!rebuilt.didExceedMaxLines) {
+      rebuilt.dispose();
+      return paragraph;
+    }
+    if (disposeOriginal) paragraph.dispose();
+    return rebuilt;
+  }
+
+  static bool _isLineBreak(int c) => c == 0x0A || c == 0x0D || c == 0x2028 || c == 0x2029;
+
+  static bool _isTrimmedWhitespace(int c) =>
+      c == 0x20 ||
+      c == 0x09 ||
+      c == 0x0B ||
+      c == 0x0C ||
+      c == 0x85 ||
+      c == 0xA0 ||
+      c == 0x1680 ||
+      (c >= 0x2000 && c <= 0x200A) ||
+      c == 0x202F ||
+      c == 0x205F ||
+      c == 0x3000;
 
   double paintOffset(ui.Paragraph paragraph, double scale) {
     final target = lines?.baseline(scale);
     return target == null ? 0 : target - paintedBaseline(paragraph.alphabeticBaseline);
   }
 
-  ui.Paragraph _build(int limit, {String? fragment, ui.TextAlign? alignment}) {
+  ui.Paragraph _build(int limit, {String? fragment, ui.TextAlign? alignment, double? overflowWidth}) {
     final builder =
         ui.ParagraphBuilder(ui.ParagraphStyle(textAlign: alignment ?? align, maxLines: limit > 0 ? limit : null, ellipsis: limit > 0 ? '…' : null))
           ..pushStyle(
@@ -195,6 +301,9 @@ class WireText {
             ),
           )
           ..addText(fragment ?? string);
+    if (overflowWidth != null) {
+      builder.addPlaceholder(overflowWidth, 0, ui.PlaceholderAlignment.baseline, baseline: ui.TextBaseline.alphabetic);
+    }
     return builder.build();
   }
 }
@@ -239,14 +348,14 @@ class TextPainting {
     final rows = <ui.Paragraph>[];
     var start = 0;
     for (var i = 0; i < count; i++) {
-      if (i == count - 1 && paragraph.didExceedMaxLines) {
-        // Leave the suffix to Flutter so that it chooses the ellipsis and its position.
-        rows.add(text._build(1, fragment: text.string.substring(start))..layout(ui.ParagraphConstraints(width: paragraph.width)));
-        break;
-      }
       // A hard break can sit outside the preceding line's visible range.
       while (start < text.string.length && (paragraph.getLineNumberAt(start) ?? i) < i) {
         start++;
+      }
+      if (i == count - 1 && paragraph.didExceedMaxLines) {
+        // Use the same truncation rule as measurement and single-call painting.
+        rows.add(text._layoutWithLimit(paragraph.width, 1, alignment: text.align, fragment: text.string.substring(start)));
+        break;
       }
       final range = paragraph.getLineBoundary(ui.TextPosition(offset: start));
       if (!range.isValid || range.end < start || (range.end == start && i + 1 < count)) {
@@ -274,8 +383,8 @@ class TextPainting {
 
 /// The last text that Swift asked for. A layout asks for one text with several widths in a row, and only the first one shapes it.
 Uint8List _lastBytes = Uint8List(0);
+WireText? _lastText;
 ui.Paragraph? _lastParagraph;
-SystemLines? _lastLines;
 
 ui.Paragraph _paragraph(Uint8List bytes) {
   final last = _lastParagraph;
@@ -284,7 +393,7 @@ ui.Paragraph _paragraph(Uint8List bytes) {
   // Alignment does not change widths or line breaks. Measure from the left
   // even for unbounded proposals, where other alignments lose the line list.
   final paragraph = text._build(text.lineLimit, alignment: ui.TextAlign.left);
-  _lastLines = text.lines;
+  _lastText = text;
   last?.dispose();
   // Swift writes the next text into the same memory.
   _lastBytes = Uint8List.fromList(bytes);
@@ -299,12 +408,27 @@ final measureClock = Stopwatch()..start();
 int measureText(Pointer<Uint8> bytes, int length, double width, Pointer<Float> result) {
   final times = measureTimes, start = times == null ? 0 : measureClock.elapsedMicroseconds;
   try {
-    final paragraph = _paragraph(bytes.asTypedList(length))..layout(ui.ParagraphConstraints(width: width < 0 ? double.infinity : width));
-    final lines = _lastLines;
-    result[0] = paragraph.longestLine;
-    result[1] = lines?.paragraphHeight(paragraph) ?? paragraph.height;
-    result[2] = lines?.ascent ?? paragraph.alphabeticBaseline;
-    result[3] = lines?.pitch ?? paragraph.getLineMetricsAt(0)?.height ?? paragraph.height;
+    final paragraph = _paragraph(bytes.asTypedList(length));
+    final constraintWidth = width < 0 ? double.infinity : width;
+    paragraph.layout(ui.ParagraphConstraints(width: constraintWidth));
+    final text = _lastText!;
+    final effective = text._trimEllipsis(
+      paragraph,
+      constraintWidth,
+      text.lineLimit,
+      alignment: ui.TextAlign.left,
+      source: text.string,
+      disposeOriginal: false,
+    );
+    try {
+      final lines = text.lines;
+      result[0] = effective.longestLine;
+      result[1] = lines?.paragraphHeight(effective) ?? effective.height;
+      result[2] = lines?.ascent ?? effective.alphabeticBaseline;
+      result[3] = lines?.pitch ?? effective.getLineMetricsAt(0)?.height ?? effective.height;
+    } finally {
+      if (!identical(effective, paragraph)) effective.dispose();
+    }
     times?.add((start, measureClock.elapsedMicroseconds));
     return 0;
   } catch (_) {
