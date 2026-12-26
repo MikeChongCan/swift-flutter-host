@@ -35,7 +35,10 @@ count = pathlib.Path(sys.argv[1]) / 'count'
 if not count.exists():
     count.write_text('first')
     print('Building for production...', flush=True)
+    print('[Computing dependencies]', flush=True)
+    print('[Constructing description]', flush=True)
     print('[Pre-planning 1 / 1061]', flush=True)
+    print('[Planning 693 / 1061]', flush=True)
     time.sleep(5)
 else:
     print('[Planning 622 / 1061]', flush=True)

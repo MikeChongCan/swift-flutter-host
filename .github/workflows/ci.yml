@@ -38,18 +38,6 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
-        with: { ref: 60290725af23922ccb3c8b7834e516dea589f5d9 }
-      - name: Measure a single change in this checkout only
-        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/wip/ci-cache'
-        shell: bash
-        run: |
-          file=engine/Sources/_SwiftUICore/Views/Color.swift
-          printf '\n// Measure cache invalidation.\n' >> "$file"
-          git add "$file"
-          export GIT_AUTHOR_DATE=2026-12-25T00:00:00Z GIT_COMMITTER_DATE=2026-12-25T00:00:00Z
-          git -c user.name=Codex -c user.email= commit -m "Measure one source change" -m "Co-Authored-By: Codex"
-          test "$(git diff --name-only HEAD^ HEAD)" = "$file"
-          git rev-parse HEAD
       - uses: ./.github/actions/setup-swift
       - run: swift test --package-path ${{ matrix.path }}
 
@@ -110,18 +98,6 @@ jobs:
       seconds: ${{ steps.build.outputs.seconds }}
     steps:
       - uses: actions/checkout@v7
-        with: { ref: 60290725af23922ccb3c8b7834e516dea589f5d9 }
-      - name: Measure a single change in this checkout only
-        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/wip/ci-cache'
-        shell: bash
-        run: |
-          file=engine/Sources/_SwiftUICore/Views/Color.swift
-          printf '\n// Measure cache invalidation.\n' >> "$file"
-          git add "$file"
-          export GIT_AUTHOR_DATE=2026-12-25T00:00:00Z GIT_COMMITTER_DATE=2026-12-25T00:00:00Z
-          git -c user.name=Codex -c user.email= commit -m "Measure one source change" -m "Co-Authored-By: Codex"
-          test "$(git diff --name-only HEAD^ HEAD)" = "$file"
-          git rev-parse HEAD
       - uses: ./.github/actions/setup-android
       - uses: subosito/flutter-action@v2
         with:
@@ -155,18 +131,6 @@ jobs:
       - uses: ./.github/actions/dependencies
         with: { kind: gradle, phase: save }
 
-  planning:
-    name: Compare Windows plans
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/wip/ci-cache'
-    runs-on: windows-2022
-    timeout-minutes: 50
-    steps:
-      - uses: actions/checkout@v7
-      - uses: ./.github/actions/setup-windows
-        with: { tools: cargo python }
-      - shell: cmd
-        run: .github\windows-run.cmd python -u .github\observe.py
-
   windows:
     name: Windows build
     runs-on: windows-2022
@@ -175,18 +139,6 @@ jobs:
       seconds: ${{ steps.time.outputs.seconds }}
     steps:
       - uses: actions/checkout@v7
-        with: { ref: 60290725af23922ccb3c8b7834e516dea589f5d9 }
-      - name: Measure a single change in this checkout only
-        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/wip/ci-cache'
-        shell: bash
-        run: |
-          file=engine/Sources/_SwiftUICore/Views/Color.swift
-          printf '\n// Measure cache invalidation.\n' >> "$file"
-          git add "$file"
-          export GIT_AUTHOR_DATE=2026-12-25T00:00:00Z GIT_COMMITTER_DATE=2026-12-25T00:00:00Z
-          git -c user.name=Codex -c user.email= commit -m "Measure one source change" -m "Co-Authored-By: Codex"
-          test "$(git diff --name-only HEAD^ HEAD)" = "$file"
-          git rev-parse HEAD
       - uses: ./.github/actions/setup-windows
         with: { tools: cargo python }
       - shell: bash
@@ -201,18 +153,8 @@ jobs:
         env:
           SF_WATCH_PLANNING: '1'
         if: steps.products.outputs.hit != 'true'
-        shell: pwsh
-        run: |
-          $p = Start-Process cmd.exe -ArgumentList '/c .github\windows-run.cmd tools\gate0-windows.cmd release' -NoNewWindow -PassThru
-          while (-not $p.WaitForExit(30000)) {
-            Get-Process swift*,clang*,*build* -ErrorAction SilentlyContinue | ForEach-Object {
-              $p=$_
-              Write-Output ("process={0} pid={1} CPU seconds={2} threads={3}" -f $p.ProcessName,$p.Id,$p.CPU,$p.Threads.Count)
-              $p.Threads | Group-Object { if ($_.ThreadState -eq "Wait") { "Wait/" + $_.WaitReason } else { $_.ThreadState } } | ForEach-Object { Write-Output ("{0} {1}" -f $_.Count,$_.Name) }
-              $p.Threads | Sort-Object { $_.TotalProcessorTime.TotalSeconds } -Descending | Select-Object -First 6 Id,ThreadState,WaitReason,TotalProcessorTime | Format-Table -AutoSize
-            }
-          }
-          exit $p.ExitCode
+        shell: cmd
+        run: .github\windows-run.cmd tools\gate0-windows.cmd release
       - name: Build Flutter with the verified libraries
         if: steps.products.outputs.hit == 'true'
         shell: cmd
@@ -302,18 +244,6 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
-        with: { ref: 60290725af23922ccb3c8b7834e516dea589f5d9 }
-      - name: Measure a single change in this checkout only
-        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/wip/ci-cache'
-        shell: bash
-        run: |
-          file=engine/Sources/_SwiftUICore/Views/Color.swift
-          printf '\n// Measure cache invalidation.\n' >> "$file"
-          git add "$file"
-          export GIT_AUTHOR_DATE=2026-12-25T00:00:00Z GIT_COMMITTER_DATE=2026-12-25T00:00:00Z
-          git -c user.name=Codex -c user.email= commit -m "Measure one source change" -m "Co-Authored-By: Codex"
-          test "$(git diff --name-only HEAD^ HEAD)" = "$file"
-          git rev-parse HEAD
       - uses: ./.github/actions/setup-android
       - uses: actions/download-artifact@v7
         with: { name: "${{ needs.macro-key.outputs.there == 'true' && 'macro-cached' || 'macro-built' }}", path: "${{ runner.temp }}/macro" }
@@ -337,18 +267,6 @@ jobs:
     timeout-minutes: 75
     steps:
       - uses: actions/checkout@v7
-        with: { ref: 60290725af23922ccb3c8b7834e516dea589f5d9 }
-      - name: Measure a single change in this checkout only
-        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/wip/ci-cache'
-        shell: bash
-        run: |
-          file=engine/Sources/_SwiftUICore/Views/Color.swift
-          printf '\n// Measure cache invalidation.\n' >> "$file"
-          git add "$file"
-          export GIT_AUTHOR_DATE=2026-12-25T00:00:00Z GIT_COMMITTER_DATE=2026-12-25T00:00:00Z
-          git -c user.name=Codex -c user.email= commit -m "Measure one source change" -m "Co-Authored-By: Codex"
-          test "$(git diff --name-only HEAD^ HEAD)" = "$file"
-          git rev-parse HEAD
       - uses: ./.github/actions/setup-windows
         with: { tools: cargo python }
       - id: products
@@ -515,23 +433,13 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
-        with: { ref: 60290725af23922ccb3c8b7834e516dea589f5d9 }
-      - name: Measure a single change in this checkout only
-        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/wip/ci-cache'
-        shell: bash
-        run: |
-          file=engine/Sources/_SwiftUICore/Views/Color.swift
-          printf '\n// Measure cache invalidation.\n' >> "$file"
-          git add "$file"
-          export GIT_AUTHOR_DATE=2026-12-25T00:00:00Z GIT_COMMITTER_DATE=2026-12-25T00:00:00Z
-          git -c user.name=Codex -c user.email= commit -m "Measure one source change" -m "Co-Authored-By: Codex"
-          test "$(git diff --name-only HEAD^ HEAD)" = "$file"
-          git rev-parse HEAD
       - uses: actions/download-artifact@v7
         with: { pattern: "archive-*", merge-multiple: true, path: files }
       - run: tools/prebuilt sums "$RELEASE" files
-      # The disposable commit is local to the runner, so GitHub cannot compare it with canary.
-      - run: head -1 files/SHA256SUMS | grep -F "$(git rev-parse HEAD)"
+      - run: tools/publish-release --dry-run "$RELEASE" "$(git rev-parse HEAD)" files
+        env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
       - uses: actions/upload-artifact@v6
         with: { name: SHA256SUMS, path: files/SHA256SUMS, retention-days: 7 }
 
