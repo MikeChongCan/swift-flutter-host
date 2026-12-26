@@ -27,6 +27,10 @@ public final class Session {
     /// Dart knows that a frame is wanted and has not made it yet.
     private var isFrameRequested = false
     private var size: CGSize
+    private var container = EdgeInsets(), keyboard = EdgeInsets()
+    private var isDark = false, isRTL = false
+    private var typeSize = DynamicTypeSize.large
+    private var handledBack = false
     private var lastSequence: Int64 = 0
     var stats = sf_session_stats()
 
@@ -92,6 +96,41 @@ public final class Session {
         }
         guard let changes = backend.takeBatch(session: id, frame: frameNumber) else { return }
         batch = (batch ?? []) + changes
+    }
+
+    func setMetrics(_ metrics: sf_view_metrics) {
+        let rtl = metrics.is_rtl != 0, dark = metrics.is_dark != 0
+        let dynamicType = DynamicTypeSize(fontScale: metrics.font_scale)
+        func logical(_ edges: sf_insets) -> EdgeInsets {
+            EdgeInsets(top: edges.top, leading: rtl ? edges.right : edges.left,
+                       bottom: edges.bottom, trailing: rtl ? edges.left : edges.right)
+        }
+        let padding = logical(metrics.container), input = logical(metrics.keyboard)
+        if padding != container || input != keyboard {
+            container = padding
+            keyboard = input
+            graph.setSafeAreaInsets(container: padding, keyboard: input)
+        }
+        if dark != isDark || rtl != isRTL || typeSize != dynamicType {
+            isDark = dark
+            isRTL = rtl
+            typeSize = dynamicType
+            backend.textEnvironment.isRightToLeft = rtl
+            graph.setEnvironment {
+                $0.layoutDirection = rtl ? .rightToLeft : .leftToRight
+                $0.colorScheme = dark ? .dark : .light
+                $0.dynamicTypeSize = dynamicType
+            }
+        }
+    }
+
+    func handleBack() {
+        handledBack = graph.handleBack()
+    }
+
+    func takeBackAnswer() -> Bool {
+        defer { handledBack = false }
+        return handledBack
     }
 
     func frame(time: Double, size: CGSize, pixelRatio: CGFloat) {

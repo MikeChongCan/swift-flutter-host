@@ -3,7 +3,7 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart' show ValueNotifier, kDebugMode;
-import 'package:flutter/painting.dart' show MatrixUtils;
+import 'package:flutter/painting.dart' show EdgeInsets, MatrixUtils;
 import 'package:flutter/widgets.dart' show Axis, Matrix4, VoidCallback;
 
 import 'image.dart';
@@ -40,7 +40,8 @@ enum NodeKind {
 
 class FieldContent {
   FieldContent.read(WireReader reader)
-    : carriesText = reader.flag(),
+    : hasResolvedType = reader.minor >= 1,
+      carriesText = reader.flag(),
       text = reader.string(),
       selectionStart = reader.i32(),
       selectionEnd = reader.i32(),
@@ -53,7 +54,7 @@ class FieldContent {
       wantsFocus = reader.flag();
 
   /// False for the focused field: its text does not come with a batch.
-  final bool carriesText;
+  final bool carriesText, hasResolvedType;
   final String text, placeholder;
   final int selectionStart, selectionEnd;
   final WireFont font;
@@ -70,7 +71,11 @@ class ScrollContent {
       request = reader.i32(),
       requestedOffset = ui.Offset(reader.f32(), reader.f32()),
       _hasAnchor = reader.flag(),
-      _anchor = ui.Offset(reader.f32(), reader.f32());
+      _anchor = ui.Offset(reader.f32(), reader.f32()) {
+    indicatorInsets = _flags & 128 == 0
+        ? EdgeInsets.zero
+        : EdgeInsets.fromLTRB(reader.f32(), reader.f32(), reader.f32(), reader.f32());
+  }
 
   final int _flags, _bounce;
 
@@ -81,6 +86,7 @@ class ScrollContent {
   final int request;
   final ui.Offset requestedOffset, _anchor;
   final bool _hasAnchor;
+  late final EdgeInsets indicatorInsets;
 
   /// Which part of the content is shown first, 0 to 1.
   ui.Offset? get anchor => _hasAnchor ? _anchor : null;
@@ -332,6 +338,17 @@ class Scene {
 
   final ImageCatalog images;
 
+  ui.TextDirection _textDirection = ui.TextDirection.ltr;
+  ui.TextDirection get textDirection => _textDirection;
+  set textDirection(ui.TextDirection direction) {
+    if (_textDirection == direction) return;
+    _textDirection = direction;
+    for (final node in nodes.values) {
+      node._forgetParagraph();
+      node.text?.direction = direction;
+    }
+  }
+
   /// Counts the pictures that came after the batch that shows them.
   final loadedImages = ValueNotifier(0);
 
@@ -425,8 +442,8 @@ class Scene {
       if (reader.u32() != magic) throw const FormatException('not a batch');
       final version = reader.u16();
       if (version != major) throw FormatException('batch version $version, not $major');
+      reader.minor = reader.u16();
       reader
-        ..u16()
         ..i32()
         ..u32();
       final end = start + reader.u32();
@@ -511,7 +528,7 @@ class Scene {
       case NodeKind.text:
         node
           .._forgetParagraph()
-          ..text = WireText.read(reader);
+          ..text = WireText.read(reader, direction: textDirection);
       case NodeKind.color:
         node.color = ui.Color(reader.u32());
       case NodeKind.textField:
@@ -550,6 +567,23 @@ class Scene {
       case NodeKind.unsupported:
         node.unsupported = reader.string();
     }
+  }
+
+  /// The front-most solid background at the status bar, including ancestor clips and opacity.
+  ui.Color? barColorAt(ui.Offset position) {
+    ui.Color? find(SceneNode node, ui.Offset point) {
+      if (node.totalOpacity <= 0) return null;
+      final local = node.toLocal(point);
+      if (local == null || node._childClip?.contains(local) == false) return null;
+      for (final child in node.children.reversed) {
+        final color = find(child, local + node.scrollOffset);
+        if (color != null) return color;
+      }
+      if (node.kind != NodeKind.color || !(ui.Offset.zero & node.frame.size).contains(local)) return null;
+      final color = node.color!;
+      return color.a == 0 ? null : color.withValues(alpha: color.a * node.visibleOpacity);
+    }
+    return find(root, position);
   }
 
   /// The front-most enabled button at a position of the scene, unless a text field lies in front of it.

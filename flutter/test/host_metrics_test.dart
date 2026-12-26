@@ -1,0 +1,166 @@
+import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:swift_host/src/native.dart' show NativeInsets;
+import 'package:swift_host/swift_host.dart';
+
+import 'drawing.dart';
+import 'fake_library.dart';
+import 'writer.dart';
+
+void main() {
+  late FakeLibrary library;
+  late SwiftHost host;
+  late List<bool> advertised;
+
+  setUp(() {
+    SwiftHostBinding.acceptTestBinding();
+    library = FakeLibrary(null);
+    advertised = [];
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'SystemNavigator.setFrameworkHandlesBack') advertised.add(call.arguments as bool);
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(SystemChannels.platform, null));
+  });
+
+  void attach() {
+    host = SwiftHost.attach(library);
+    addTearDown(host.close);
+  }
+
+  testWidgets('the view supplies its own metrics and clips each exclusion separately', (tester) async {
+    tester.view.physicalSize = const Size(800, 1200);
+    tester.view.devicePixelRatio = 2;
+    tester.view.viewPadding = const FakeViewPadding(top: 60, left: 10, bottom: 40, right: 20);
+    addTearDown(tester.view.reset);
+    EdgeInsets edges(NativeInsets e) => EdgeInsets.fromLTRB(e.left, e.top, e.right, e.bottom);
+    late Size size;
+    late EdgeInsets container, keyboard;
+    late double scale;
+    late int dark, rtl;
+    library.onMetrics = (metrics) {
+      size = Size(metrics.width, metrics.height);
+      container = edges(metrics.container);
+      keyboard = edges(metrics.keyboard);
+      scale = metrics.fontScale;
+      dark = metrics.isDark;
+      rtl = metrics.isRtl;
+    };
+    attach();
+    expect(size, const Size(400, 600));
+    expect(container, const EdgeInsets.fromLTRB(5, 30, 10, 20));
+    const query = MediaQueryData(
+      size: Size(400, 600),
+      devicePixelRatio: 2,
+      padding: EdgeInsets.fromLTRB(5, 30, 10, 20),
+      viewPadding: EdgeInsets.fromLTRB(5, 30, 10, 20),
+      textScaler: TextScaler.linear(1.5),
+      platformBrightness: Brightness.dark,
+    );
+    Future<void> show(Widget child, {MediaQueryData data = query}) async {
+      await tester.pumpWidget(MediaQuery(
+        data: data,
+        child: Directionality(textDirection: TextDirection.rtl, child: child),
+      ));
+      host.frame();
+    }
+
+    await show(SwiftView(host));
+    expect(container, query.viewPadding);
+    expect(scale, 1.5);
+    expect((dark, rtl), (1, 1));
+    expect(tester.widget<AnnotatedRegion<SystemUiOverlayStyle>>(
+      find.byType(AnnotatedRegion<SystemUiOverlayStyle>),
+    ).value.statusBarIconBrightness, Brightness.light);
+    await show(SafeArea(child: SwiftView(host)));
+    expect(container, EdgeInsets.zero);
+    expect(size, const Size(385, 550));
+    await show(Center(child: SizedBox(width: 100, height: 80, child: SwiftView(host))));
+    expect(size, const Size(100, 80));
+    expect(container, EdgeInsets.zero);
+    final withKeyboard = query.copyWith(viewInsets: const EdgeInsets.only(bottom: 180));
+    await show(Column(children: [
+      const SizedBox(height: 18),
+      Expanded(child: SwiftView(host)),
+    ]), data: withKeyboard);
+    expect(container, const EdgeInsets.fromLTRB(5, 12, 10, 20));
+    expect(keyboard, const EdgeInsets.only(bottom: 180));
+    await show(Column(children: [
+      const SizedBox(height: 50),
+      Expanded(child: SwiftView(host)),
+      const SizedBox(height: 100),
+    ]), data: withKeyboard);
+    expect(container, const EdgeInsets.fromLTRB(5, 0, 10, 0));
+    expect(keyboard, const EdgeInsets.only(bottom: 80));
+    await show(SwiftView(host), data: query.copyWith(platformBrightness: Brightness.light));
+    expect(keyboard, EdgeInsets.zero);
+    expect(dark, 0);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  testWidgets('a bare SwiftView advertises changes before a press and releases back at the root', (tester) async {
+    attach();
+    await tester.pumpWidget(SwiftView(host));
+    expect(advertised, [false]);
+    library.canGoBack = true;
+    host.drain();
+    expect(advertised, [false, true]);
+    expect(library.events, isEmpty);
+    expect(await host.didPopRoute(), isTrue);
+    expect(library.events, ['back 1']);
+    expect(advertised, [false, true, false]);
+    expect(await host.didPopRoute(), isFalse);
+    expect(library.events, ['back 1']);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  testWidgets('the status icons follow the visible Swift bar', (tester) async {
+    attach();
+    await tester.pumpWidget(SwiftView(host));
+    Brightness? icons() => tester.widget<AnnotatedRegion<SystemUiOverlayStyle>>(
+      find.byType(AnnotatedRegion<SystemUiOverlayStyle>),
+    ).value.statusBarIconBrightness;
+    expect(icons(), Brightness.dark);
+    final writer = Writer();
+    writer
+      ..node(1, 2, [0, 0, 800, 44], () => writer.u32(0xFF000000))
+      ..children(0, [1]);
+    library.batch(writer.batch());
+    host.drain();
+    await tester.pump();
+    expect(icons(), Brightness.light);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  testWidgets('an embedded SwiftView yields to its route at the Swift root', (tester) async {
+    attach();
+    final key = GlobalKey<NavigatorState>();
+    await tester.pumpWidget(WidgetsApp(
+      navigatorKey: key,
+      color: const Color(0xFFFFFFFF),
+      home: const SizedBox(),
+      pageRouteBuilder: <T>(settings, builder) => PageRouteBuilder<T>(
+        settings: settings,
+        pageBuilder: (context, _, _) => builder(context),
+      ),
+    ));
+    final navigator = key.currentState!;
+    final route = PageRouteBuilder<void>(pageBuilder: (_, _, _) => SwiftView(host));
+    navigator.push(route);
+    await tester.pumpAndSettle();
+    expect(route.popDisposition, RoutePopDisposition.pop);
+    library.canGoBack = true;
+    host.drain();
+    await tester.pump();
+    expect(route.popDisposition, RoutePopDisposition.doNotPop);
+    expect(await host.didPopRoute(), isFalse);
+    await navigator.maybePop();
+    expect(library.events, ['back 1']);
+    await tester.pump();
+    expect(route.isCurrent, isTrue);
+    expect(route.popDisposition, RoutePopDisposition.pop);
+    await navigator.maybePop();
+    await tester.pumpAndSettle();
+    expect(route.isCurrent, isFalse);
+    expect(library.events, ['back 1']);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+}

@@ -1,11 +1,11 @@
-// The C interface between Dart and Swift, version 4. Dart calls the sf_ functions that Swift exports (listed at the end);
+// The C interface between Dart and Swift, version 5. Dart calls the sf_ functions that Swift exports (listed at the end);
 // the rest is the native part that Swift itself uses.
 #ifndef SF_HOST_H
 #define SF_HOST_H
 #include <stdbool.h>
 #include <stdint.h>
 
-#define SF_ABI_VERSION 4
+#define SF_ABI_VERSION 5
 
 /// A C function that Dart looks up by name. A Windows DLL shows only what is marked.
 #ifdef _WIN32
@@ -87,13 +87,25 @@ void sf_native_timer_cancel(void);
 /// the fifth float is the last baseline. Returns 0, or another number if Dart failed.
 typedef int32_t (*sf_measure_fn)(const uint8_t *text, int32_t length, float width, float *result);
 
+/// The portion of each exclusion that intersects the SwiftView, in logical points.
+typedef struct {
+    double top, left, bottom, right;
+} sf_insets;
+
+typedef struct {
+    double width, height, pixel_ratio, font_scale;
+    sf_insets container, keyboard;
+    int32_t is_dark, is_rtl;
+} sf_view_metrics;
+
 typedef struct {
     int32_t abi_version;
     int32_t scene;
     sf_post_fn post;
     int64_t port;
     sf_measure_fn measure;
-    double width, height, pixel_ratio, time;
+    sf_view_metrics metrics;
+    double time;
     /// 0 active, 1 inactive, 2 background
     int32_t phase;
     /// Flutter's number of the engine (PlatformDispatcher.engineId), 0 if it has none.
@@ -203,6 +215,10 @@ enum {
     SF_WANTS_FRAME = 1,
     /// `text` (and the selection, unless it is negative) replaces the value of the field `text_node`.
     SF_HAS_TEXT = 2,
+    /// Current state on every answer, even without a batch.
+    SF_CAN_GO_BACK = 4,
+    /// This call to sf_back consumed the press.
+    SF_HANDLED_BACK = 8,
 };
 
 enum { SF_TEXT_FROM_APP = 1, SF_TEXT_TRANSFORMED = 2 };
@@ -241,7 +257,8 @@ typedef struct {
 //
 // The others name the session that they mean. If another one is attached, nothing happens and the record has that one's number: an engine
 // that is still closing must not act on the session of the next one.
-//   const sf_record *sf_frame(int32_t session, double time, double width, double height, double pixel_ratio)
+//   const sf_record *sf_frame(int32_t session, double time, const sf_view_metrics *metrics)
+//   const sf_record *sf_back(int32_t session)
 //   const sf_record *sf_drain(int32_t session)
 //   const sf_record *sf_timers(int32_t session)
 //   const sf_record *sf_event(int32_t session, int32_t node, int32_t type, double a, double b, double c, const uint8_t *text, int32_t length)

@@ -24,11 +24,12 @@ class Writer {
   /// What has been written, without a batch around it.
   Uint8List body() => _body.takeBytes();
 
-  Uint8List batch({int major = 2}) {
+  Uint8List batch({int major = 2, int minor = 0}) {
     final body = _body.takeBytes();
     final header = ByteData(24)
       ..setUint32(0, 0x31424653, Endian.little)
       ..setUint16(4, major, Endian.little)
+      ..setUint16(6, minor, Endian.little)
       ..setInt32(8, 1, Endian.little)
       ..setUint32(16, 24 + body.length, Endian.little)
       ..setUint32(20, _count, Endian.little);

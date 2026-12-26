@@ -72,6 +72,20 @@ void main() {
     expect(library.events, contains('scrollPhase 1 0.0'));
   });
 
+  testWidgets('the indicator uses the physical margins without reducing the viewport', (tester) async {
+    await show(tester, (writer) {
+      writer
+        ..node(1, 10, [0, 0, 200, 300], () {
+          writer
+            ..scroll([200, 1000], flags: 0xBE)
+            ..f32s([5, 20, 9, 35]);
+        })
+        ..children(0, [1]);
+    });
+    expect(tester.widget<RawScrollbar>(find.byType(RawScrollbar)).padding, const EdgeInsets.fromLTRB(5, 20, 9, 35));
+    expect(tester.state<ScrollableState>(find.byType(Scrollable)).position.maxScrollExtent, 700);
+  });
+
   testWidgets('a touch that stops a fling presses nothing, the next one does', (tester) async {
     await show(tester, list(height: 20000));
     await tester.flingFrom(const Offset(100, 350), const Offset(0, -200), 3000);

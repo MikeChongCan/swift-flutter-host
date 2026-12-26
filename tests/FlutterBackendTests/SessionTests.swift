@@ -27,7 +27,7 @@ struct Batch {
         var flags: UInt8 = 0, label: String?, value: String?, hint: String?, identifier: String?, added = 0, removed = 0, level: UInt8 = 0, children: UInt8 = 0, isOn: UInt8 = 0
         var priority: Float = 0, actions: [String] = []
     }
-    struct Scroll: Equatable { var flags: UInt8, bounce: UInt8 = 0, extent: CGSize, request: Int32 = 0, offset = CGPoint.zero, anchor: CGPoint? }
+    struct Scroll: Equatable { var flags: UInt8, bounce: UInt8 = 0, extent: CGSize, request: Int32 = 0, offset = CGPoint.zero, anchor: CGPoint?, indicatorInsets = EdgeInsets() }
     struct Image: Equatable { var name: String, tint: UInt32? }
     var symbolGeometry: [[Float]] = []
     var mirrored: [Bool] = []
@@ -113,7 +113,12 @@ struct Batch {
                         func point() -> CGPoint { CGPoint(x: CGFloat(float()), y: CGFloat(float())) }
                         let flags = integer(UInt8.self), bounce = integer(UInt8.self), extent = point(), request = integer(Int32.self), offset = point()
                         let hasAnchor = integer(UInt8.self) == 1, anchor = point()
-                        scrolls[id] = Scroll(flags: flags, bounce: bounce, extent: CGSize(width: extent.x, height: extent.y), request: request, offset: offset, anchor: hasAnchor ? anchor : nil)
+                        var insets = EdgeInsets()
+                        if flags & 128 != 0 {
+                            insets.leading = CGFloat(float()); insets.top = CGFloat(float())
+                            insets.trailing = CGFloat(float()); insets.bottom = CGFloat(float())
+                        }
+                        scrolls[id] = Scroll(flags: flags, bounce: bounce, extent: CGSize(width: extent.x, height: extent.y), request: request, offset: offset, anchor: hasAnchor ? anchor : nil, indicatorInsets: insets)
                     case .shape:
                         let elements = path(), size = CGSize(width: CGFloat(float()), height: CGFloat(float())), fill = paint(), stroke = paint(), width = float()
                         at += 10
@@ -392,6 +397,58 @@ struct Batch {
         #expect(refused.pointee.session == 7 && refused.pointee.flags == 0 && refused.pointee.batch_length == 0)
         let done = Calls.run(session: 7) { session.handle(.primary, node: send, a: 0) }
         #expect(done.pointee.flags & UInt32(SF_WANTS_FRAME) != 0)
+    }
+
+    @Test func staleClientCannotAttach() {
+        var old = sf_attach_info()
+        old.abi_version = 4
+        #expect(SF_ABI_VERSION == 5)
+        #expect(sf_attach(&old) == nil)
+    }
+
+    @Test func metricsReachFirstLayoutAndChangeTogether() {
+        let session = session(Text("body"))
+        var metrics = sf_view_metrics()
+        metrics.container = sf_insets(top: 30, left: 5, bottom: 20, right: 10)
+        metrics.keyboard = sf_insets(top: 0, left: 0, bottom: 180, right: 0)
+        metrics.is_dark = 1
+        metrics.is_rtl = 1
+        metrics.font_scale = 28.0 / 17
+        session.setMetrics(metrics)
+        let first = frame(session, 100)
+        #expect(first.textColors["body"] == 0xFFFF_FFFF)
+        #expect(session.graph._environment.dynamicTypeSize == .accessibility1)
+        #expect(session.graph._environment.layoutDirection == .rightToLeft)
+        #expect(session.graph._environment.colorScheme == .dark)
+        metrics.is_rtl = 0
+        metrics.is_dark = 0
+        metrics.font_scale = 1
+        metrics.keyboard = sf_insets()
+        session.setMetrics(metrics)
+        let second = frame(session, 101)
+        #expect(second.textColors["body"] == 0xFF00_0000)
+        #expect(session.graph._environment.dynamicTypeSize == .large)
+        #expect(session.graph._environment.layoutDirection == .leftToRight)
+        #expect(session.graph._environment.colorScheme == .light)
+    }
+
+    @Test func backIsSessionScopedAndReportedOnlyOnce() {
+        let session = session(NavigationStack {
+            NavigationLink("Go", value: 1).navigationDestination(for: Int.self) { Text("Detail \($0)") }
+        })
+        Session.current = session
+        defer { Session.current = nil }
+        let initial = frame(session, 100)
+        #expect(sf_back(7).pointee.flags & UInt32(SF_HANDLED_BACK) == 0)
+        session.handle(.primary, node: initial.buttons[0], a: 0)
+        _ = frame(session, 101)
+        #expect(Calls.run(session: 7) {}.pointee.flags & UInt32(SF_CAN_GO_BACK) != 0)
+        #expect(sf_back(6).pointee.flags == 0)
+        #expect(session.graph.canGoBack)
+        #expect(sf_back(7).pointee.flags & UInt32(SF_HANDLED_BACK) != 0)
+        _ = frame(session, 102)
+        let root = Calls.run(session: 7) {}.pointee.flags
+        #expect(root & UInt32(SF_CAN_GO_BACK | SF_HANDLED_BACK) == 0)
     }
 
     private struct Scale: View {
@@ -749,9 +806,10 @@ struct Batch {
         #expect(batch.reports.sorted() == ["contextMenu", "help", "keyboardShortcut", "onDrag", "onDrop", "onHover", "onKeyPress", "onOpenURL", "refreshable"])
     }
 
-    @Test func whatTheRootTellsItsWindowIsReported() {
+    @Test func phoneNavigationConsumesTheTitleAndToolbarButReportsWindowPreferences() {
         let batch = frame(session(NavigationStack { Text("a").navigationTitle("b").toolbar { Button("c") {} } }.preferredColorScheme(.dark)), 100)
-        #expect(batch.reports.sorted() == ["navigationTitle", "preferredColorScheme", "toolbar"])
+        #expect(batch.reports == ["preferredColorScheme"])
+        #expect(batch.texts.values.contains("b") && batch.texts.values.contains("c"))
         #expect(frame(session(NavigationStack { Text("a") }), 100).reports.isEmpty)
     }
 

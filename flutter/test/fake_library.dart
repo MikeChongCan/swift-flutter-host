@@ -2,7 +2,7 @@ import 'dart:convert';
 import 'dart:ffi' hide Size;
 import 'dart:typed_data';
 
-import 'package:swift_host/src/native.dart' show AttachInfo;
+import 'package:swift_host/src/native.dart' show AttachInfo, NativeViewMetrics;
 import 'package:swift_host/swift_host.dart';
 
 /// A Swift library whose batches the test writes.
@@ -10,6 +10,8 @@ class FakeLibrary implements NativeLibrary {
   FakeLibrary(this._next);
   Uint8List? _next;
   final events = <String>[];
+  bool canGoBack = false;
+  void Function(NativeViewMetrics)? onMetrics;
   final _record = allocate<NativeRecord>(sizeOf<NativeRecord>());
 
   void batch(Uint8List bytes) => _next = bytes;
@@ -22,7 +24,7 @@ class FakeLibrary implements NativeLibrary {
     final bytes = _next;
     _next = null;
     _record.ref
-      ..flags = 0
+      ..flags = canGoBack ? 4 : 0
       ..session = 1
       ..deadline = -1
       ..batchLength = bytes?.length ?? 0;
@@ -36,7 +38,7 @@ class FakeLibrary implements NativeLibrary {
       final units = utf8.encode(string), memory = allocate<Uint8>(units.length);
       memory.asTypedList(units.length).setAll(0, units);
       _record.ref
-        ..flags = 2
+        ..flags |= 2
         ..textNode = node
         ..textOrigin = 1
         ..text = memory
@@ -55,6 +57,7 @@ class FakeLibrary implements NativeLibrary {
   Uint8List images = Uint8List(0);
   @override
   Pointer<NativeRecord> Function(Pointer<AttachInfo>) get attach => (info) {
+    onMetrics?.call(info.ref.metrics);
     images = Uint8List.fromList(info.ref.images.asTypedList(info.ref.imagesLength));
     return _answer();
   };
@@ -66,13 +69,20 @@ class FakeLibrary implements NativeLibrary {
   /// What Swift does in a step.
   void Function()? onFrame;
   @override
-  Pointer<NativeRecord> Function(int, double, double, double, double) get frame => (_, _, _, _, _) {
+  Pointer<NativeRecord> Function(int, double, Pointer<NativeViewMetrics>) get frame => (_, _, metrics) {
+    onMetrics?.call(metrics.ref);
     events.add('frame');
     onFrame?.call();
     return _answer();
   };
   @override
   SessionCall get drain => (_) => _answer();
+  @override
+  SessionCall get back => (session) {
+    events.add('back $session');
+    canGoBack = false;
+    return _answer()..ref.flags |= 8;
+  };
   @override
   Pointer<NativeRecord> Function(int, int, int, double, double, double, Pointer<Uint8>, int) get event => (_, node, event, a, b, c, _, _) {
     final kind = HostEvent.values[event - 1];

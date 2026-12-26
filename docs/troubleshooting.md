@@ -74,7 +74,7 @@ Swift's main actor must run on the OS main thread inside direct calls from Dart.
 
 **Error:** `The Swift library refused to attach: no scene, or another version of the interface`
 
-`sf_attach` returns `nil` when `Session.makeScene` is `nil` or when the Dart package's `abiVersion` (currently `4`) does not match the compiled Swift library.
+`sf_attach` returns `nil` when `Session.makeScene` is `nil` or when the Dart package's `abiVersion` (currently `5`) does not match the compiled Swift library.
 
 - Call your Swift `@_cdecl` setup function (which sets `Session.makeScene`) before `SwiftHost.attach(...)`.
 - Make sure `pubspec.yaml` points `swift_host` to the `flutter` folder from the **same** archive or repository commit that built the Swift library.

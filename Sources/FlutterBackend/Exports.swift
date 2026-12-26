@@ -63,8 +63,9 @@ public func sf_attach(_ info: UnsafePointer<sf_attach_info>) -> UnsafePointer<sf
         nextSession += 1
         Session.current = Session(
             id: nextSession, measurer: dart, images: images,
-            size: CGSize(width: info.width, height: info.height), pixelRatio: info.pixel_ratio,
+            size: CGSize(width: info.metrics.width, height: info.metrics.height), pixelRatio: info.metrics.pixel_ratio,
             time: info.time, phase: Session.Phase(rawValue: info.phase) ?? .active) { Session.makeScene!(info.scene, $0) }
+        Session.current?.setMetrics(info.metrics)
         // What the app started just now. Only then may the pump's thread wait again.
         Calls.drain(isAnswer: false)
         sf_pump_attach(post, info.port, info.engine)
@@ -77,8 +78,18 @@ public func sf_detach(_ session: Int32) {
 }
 
 @_cdecl("sf_frame")
-public func sf_frame(_ session: Int32, _ time: Double, _ width: Double, _ height: Double, _ pixelRatio: Double) -> UnsafePointer<sf_record> {
-    callFromDart(session: session) { Session.current?.frame(time: time, size: CGSize(width: width, height: height), pixelRatio: pixelRatio) }
+public func sf_frame(_ session: Int32, _ time: Double, _ metrics: UnsafePointer<sf_view_metrics>) -> UnsafePointer<sf_record> {
+    callFromDart(session: session) {
+        guard let current = Session.current else { return }
+        let value = metrics.pointee
+        current.setMetrics(value)
+        current.frame(time: time, size: CGSize(width: value.width, height: value.height), pixelRatio: value.pixel_ratio)
+    }
+}
+
+@_cdecl("sf_back")
+public func sf_back(_ session: Int32) -> UnsafePointer<sf_record> {
+    callFromDart(session: session) { Session.current?.handleBack() }
 }
 
 @_cdecl("sf_drain")

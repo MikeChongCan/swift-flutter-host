@@ -6,15 +6,43 @@ import 'dart:ui' show PlatformDispatcher;
 
 import 'package:flutter/foundation.dart' show visibleForTesting;
 
-// The C interface of the Swift library: Sources/CHost/include/host.h, version 4.
+// The C interface of the Swift library: Sources/CHost/include/host.h, version 5.
 
-const abiVersion = 4;
+const abiVersion = 5;
 
 typedef MeasureNative = Int32 Function(Pointer<Uint8>, Int32, Float, Pointer<Float>);
 /// A call that has only the number of the session, also those that an app exports itself (`callFromDart` in Swift).
 typedef SessionCallNative = Pointer<NativeRecord> Function(Int32);
 typedef SessionCall = Pointer<NativeRecord> Function(int);
 typedef PostNative = Bool Function(Int64, Pointer<Void>);
+
+final class NativeInsets extends Struct {
+  @Double()
+  external double top;
+  @Double()
+  external double left;
+  @Double()
+  external double bottom;
+  @Double()
+  external double right;
+}
+
+final class NativeViewMetrics extends Struct {
+  @Double()
+  external double width;
+  @Double()
+  external double height;
+  @Double()
+  external double pixelRatio;
+  @Double()
+  external double fontScale;
+  external NativeInsets container;
+  external NativeInsets keyboard;
+  @Int32()
+  external int isDark;
+  @Int32()
+  external int isRtl;
+}
 
 final class AttachInfo extends Struct {
   @Int32()
@@ -25,12 +53,7 @@ final class AttachInfo extends Struct {
   @Int64()
   external int port;
   external Pointer<NativeFunction<MeasureNative>> measure;
-  @Double()
-  external double width;
-  @Double()
-  external double height;
-  @Double()
-  external double pixelRatio;
+  external NativeViewMetrics metrics;
   @Double()
   external double time;
   @Int32()
@@ -142,9 +165,10 @@ class NativeLibrary {
       .lookupFunction<Pointer<NativeRecord> Function(Pointer<AttachInfo>), Pointer<NativeRecord> Function(Pointer<AttachInfo>)>('sf_attach');
   late final detach = library.lookupFunction<Void Function(Int32), void Function(int)>('sf_detach');
   late final frame = library.lookupFunction<
-    Pointer<NativeRecord> Function(Int32, Double, Double, Double, Double),
-    Pointer<NativeRecord> Function(int, double, double, double, double)
+    Pointer<NativeRecord> Function(Int32, Double, Pointer<NativeViewMetrics>),
+    Pointer<NativeRecord> Function(int, double, Pointer<NativeViewMetrics>)
   >('sf_frame');
+  late final back = library.lookupFunction<SessionCallNative, SessionCall>('sf_back');
   late final drain = library.lookupFunction<SessionCallNative, SessionCall>('sf_drain');
   late final timers = library.lookupFunction<SessionCallNative, SessionCall>('sf_timers');
   late final event = library.lookupFunction<

@@ -1,12 +1,12 @@
 import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
-import 'dart:ffi';
+import 'dart:ffi' hide Size;
 import 'dart:isolate';
 
 import 'package:flutter/foundation.dart' show defaultTargetPlatform, visibleForTesting;
 import 'package:flutter/services.dart' hide Size;
-import 'package:flutter/widgets.dart' hide Size;
+import 'package:flutter/widgets.dart';
 
 import 'image.dart';
 import 'native.dart';
@@ -117,6 +117,35 @@ class _DirectTextMessenger extends BinaryMessenger {
 /// The value Swift gives the focused field.
 typedef FieldWrite = void Function(String text, int selectionStart, int selectionEnd, {required bool fromApp});
 
+typedef _Metrics = ({
+  Size size,
+  double pixelRatio,
+  double fontScale,
+  EdgeInsets container,
+  EdgeInsets keyboard,
+  bool isDark,
+  bool isRtl,
+});
+
+void _writeMetrics(NativeViewMetrics target, _Metrics metrics) {
+  void edges(NativeInsets output, EdgeInsets value) {
+    output
+      ..top = value.top
+      ..left = value.left
+      ..bottom = value.bottom
+      ..right = value.right;
+  }
+  target
+    ..width = metrics.size.width
+    ..height = metrics.size.height
+    ..pixelRatio = metrics.pixelRatio
+    ..fontScale = metrics.fontScale
+    ..isDark = metrics.isDark ? 1 : 0
+    ..isRtl = metrics.isRtl ? 1 : 0;
+  edges(target.container, metrics.container);
+  edges(target.keyboard, metrics.keyboard);
+}
+
 /// Connects this isolate to the Swift library's view graph. One per isolate.
 class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
   SwiftHost._(this.native, ImageCatalog images) : scene = Scene(images: images) {
@@ -133,6 +162,10 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
 
   late final RawReceivePort _port;
   late final NativeCallable<MeasureNative> _measure;
+  late final Pointer<NativeViewMetrics> _frameMetrics;
+  late _Metrics _metrics;
+  bool _hasView = false, _standalone = false, _canGoBack = false;
+  bool get canGoBack => _canGoBack;
   Timer? _timer;
   double _timerDue = double.infinity;
   int _phase = 0, _sequence = 0;
@@ -159,21 +192,25 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
   void _attach(int scene) {
     final binding = WidgetsBinding.instance;
     _port = RawReceivePort((Object? _) => drain());
-    _measure = NativeCallable<MeasureNative>.isolateLocal(measureText, exceptionalReturn: 2);
+    _measure = NativeCallable<MeasureNative>.isolateLocal(
+      (Pointer<Uint8> bytes, int length, double width, Pointer<Float> result) => measureText(bytes, length, width, result, direction: this.scene.textDirection),
+      exceptionalReturn: 2,
+    );
     _phase = _phaseOf(binding.lifecycleState);
-    final view = binding.platformDispatcher.views.first, info = allocate<AttachInfo>(sizeOf<AttachInfo>());
+    final info = allocate<AttachInfo>(sizeOf<AttachInfo>());
+    _frameMetrics = allocate<NativeViewMetrics>(sizeOf<NativeViewMetrics>());
+    _useWindow();
+    this.scene.textDirection = platformDirection;
+    _writeMetrics(info.ref.metrics, _metrics);
     final list = this.scene.images.encode(), images = allocate<Uint8>(list.length);
     images.asTypedList(list.length).setAll(0, list);
-    this.scene.pixelRatio = view.devicePixelRatio;
+    this.scene.pixelRatio = _metrics.pixelRatio;
     info.ref
       ..abiVersion = abiVersion
       ..scene = scene
       ..post = NativeApi.postCObject.cast()
       ..port = _port.sendPort.nativePort
       ..measure = _measure.nativeFunction
-      ..width = view.physicalSize.width / view.devicePixelRatio
-      ..height = view.physicalSize.height / view.devicePixelRatio
-      ..pixelRatio = view.devicePixelRatio
       ..time = native.monotonicTime()
       ..phase = _phase
       ..engine = binding.platformDispatcher.engineId ?? 0
@@ -188,6 +225,7 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
       if (session != 0) native.detach(session);
       _port.close();
       _measure.close();
+      free(_frameMetrics);
       this.scene.dispose();
       rethrow;
     } finally {
@@ -205,12 +243,14 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
   void close() {
     if (_isClosed) return;
     _isClosed = true;
+    _setStandalone(false);
     native.detach(session);
     if (SwiftHostBinding.host == this) SwiftHostBinding.host = null;
     WidgetsBinding.instance.removeObserver(this);
     _timer?.cancel();
     _port.close();
     _measure.close();
+    free(_frameMetrics);
     scene.dispose();
   }
 
@@ -218,6 +258,67 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
     scene.changed();
     notifyListeners();
   }
+
+  // Before SwiftView has a layout, the window supplies the initial values.
+  TextDirection get platformDirection {
+    final language = WidgetsBinding.instance.platformDispatcher.locale.languageCode;
+    return const {'ar', 'fa', 'he', 'ps', 'sd', 'ur'}.contains(language) ? TextDirection.rtl : TextDirection.ltr;
+  }
+
+  void _useWindow() {
+    final query = MediaQueryData.fromView(WidgetsBinding.instance.platformDispatcher.views.first);
+    _metrics = _readMetrics(query, Offset.zero & query.size, platformDirection);
+  }
+
+  _Metrics _readMetrics(MediaQueryData query, Rect bounds, TextDirection direction) {
+    EdgeInsets overlap(EdgeInsets edges) => EdgeInsets.fromLTRB(
+      (edges.left - bounds.left).clamp(0.0, bounds.width),
+      (edges.top - bounds.top).clamp(0.0, bounds.height),
+      (bounds.right - query.size.width + edges.right).clamp(0.0, bounds.width),
+      (bounds.bottom - query.size.height + edges.bottom).clamp(0.0, bounds.height),
+    );
+    return (
+      size: bounds.size,
+      pixelRatio: query.devicePixelRatio,
+      fontScale: query.textScaler.scale(17) / 17,
+      container: overlap(query.viewPadding),
+      keyboard: overlap(query.viewInsets),
+      isDark: query.platformBrightness == Brightness.dark,
+      isRtl: direction == TextDirection.rtl,
+    );
+  }
+
+  /// A SwiftView can move without a change to the window. Never call Swift in Flutter's paint.
+  void updateView(MediaQueryData query, Rect bounds, TextDirection direction) {
+    if (_isClosed) return;
+    _hasView = true;
+    final next = _readMetrics(query, bounds, direction);
+    if (_metrics == next) return;
+    _metrics = next;
+    WidgetsBinding.instance.scheduleFrame();
+  }
+
+  /// A route supplies its own PopScope. A bare SwiftView must tell Android itself.
+  void setStandaloneView(bool standalone) {
+    if (!_isClosed) _setStandalone(standalone);
+  }
+
+  void _setStandalone(bool standalone) {
+    if (_standalone == standalone) return;
+    _standalone = standalone;
+    _advertiseBack();
+  }
+
+  void _advertiseBack() {
+    if (defaultTargetPlatform == TargetPlatform.android) {
+      unawaited(SystemNavigator.setFrameworkHandlesBack(_standalone && _canGoBack));
+    }
+  }
+
+  bool handleBack() => _canGoBack && _call(() => native.back(session));
+
+  @override
+  Future<bool> didPopRoute() async => _standalone && handleBack();
 
   void _imageFailed(String name, Object error) {
     native.log('error: the picture $name cannot be loaded: $error');
@@ -250,11 +351,11 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
   // MARK: Calls
 
   /// Every call to Swift goes through here. What Flutter reports while a batch is applied waits until it is (plan, rule 10).
-  void _call(Pointer<NativeRecord> Function() body) {
-    if (_isClosed) return;
+  bool _call(Pointer<NativeRecord> Function() body) {
+    if (_isClosed) return false;
     if (_isCalling || _isApplying) {
       _waiting.add(() => _call(body));
-      return;
+      return false;
     }
     _isCalling = true;
     callTime.start();
@@ -267,6 +368,7 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
     }
     if (record == nullptr) throw SwiftHostException('The Swift library refused to attach: no scene, or another version of the interface');
     _isApplying = true;
+    final handledBack = record.ref.flags & 8 != 0 && record.ref.session == session;
     callTime.start();
     applyTime.start();
     try {
@@ -279,6 +381,7 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
     while (_waiting.isNotEmpty && !_isCalling && !_isApplying) {
       _waiting.removeFirst()();
     }
+    return handledBack;
   }
 
   void _apply(NativeRecord record) {
@@ -293,6 +396,10 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
     final batch = record.batchLength > 0 ? Uint8List.fromList(record.batch.asTypedList(record.batchLength)) : null;
     final text = record.flags & 2 != 0 ? decodeText(record.text.asTypedList(record.textLength)) : null;
     final node = record.textNode, start = record.selectionStart, end = record.selectionEnd, isFromApp = record.textOrigin == 1;
+    final canGoBack = record.flags & 4 != 0;
+    final backChanged = canGoBack != _canGoBack;
+    _canGoBack = canGoBack;
+    if (backChanged && _standalone) _advertiseBack();
     if (record.flags & 1 != 0) WidgetsBinding.instance.scheduleFrame();
     _arm(record.deadline);
     if (batch != null) {
@@ -301,6 +408,8 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
       final requests = [...scene.services];
       scene.services.clear();
       requests.forEach(_perform);
+    } else if (backChanged) {
+      notifyListeners();
     }
     if (text != null && !_isClosed) fieldWriters[node]?.call(text, start, end, fromApp: isFromApp);
   }
@@ -333,13 +442,15 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
 
   void _frame() {
     onFrameStart?.call();
-    final view = WidgetsBinding.instance.platformDispatcher.views.first, ratio = view.devicePixelRatio;
+    if (!_hasView) _useWindow();
     var time = WidgetsBinding.instance.currentSystemFrameTimeStamp.inMicroseconds / 1e6;
     // Flutter's first frame has no vsync and so no timestamp.
     final now = native.monotonicTime();
     if (now - time > 0.1) time = now;
-    scene.pixelRatio = ratio;
-    void step() => _call(() => native.frame(session, time, view.physicalSize.width / ratio, view.physicalSize.height / ratio, ratio));
+    scene.pixelRatio = _metrics.pixelRatio;
+    scene.textDirection = _metrics.isRtl ? TextDirection.rtl : TextDirection.ltr;
+    _writeMetrics(_frameMetrics.ref, _metrics);
+    void step() => _call(() => native.frame(session, time, _frameMetrics));
     final hasMoved = _sendScrolls();
     step();
     _anchorScrolls(step);

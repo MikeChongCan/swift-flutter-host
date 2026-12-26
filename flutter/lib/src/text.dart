@@ -24,6 +24,7 @@ class WireReader {
   final Uint8List _bytes;
   final ByteData _data;
   int offset = 0;
+  int minor = 0;
 
   int _advance(int count) {
     final at = offset;
@@ -143,7 +144,7 @@ class SystemLines {
 
 /// One text as Swift describes it. Measuring and painting build the same paragraph from it.
 class WireText {
-  WireText.read(WireReader reader)
+  WireText.read(WireReader reader, {this.direction = ui.TextDirection.ltr})
     : font = WireFont.read(reader),
       color = ui.Color(reader.u32()),
       lineLimit = reader.i32(),
@@ -158,7 +159,8 @@ class WireText {
   final ui.Color color;
   final int lineLimit;
   final int _flags;
-  bool get _rtl => _flags & 0x40 != 0;
+  ui.TextDirection direction;
+  bool get _rtl => _flags & 0x80 == 0 ? direction == ui.TextDirection.rtl : _flags & 0x40 != 0;
   ui.TextAlign get align {
     final value = _flags & 3;
     return const [ui.TextAlign.left, ui.TextAlign.center, ui.TextAlign.right][_rtl ? 2 - value : value];
@@ -489,10 +491,10 @@ Uint8List _lastBytes = Uint8List(0);
 WireText? _lastText;
 ui.Paragraph? _lastParagraph;
 
-ui.Paragraph _paragraph(Uint8List bytes) {
+ui.Paragraph _paragraph(Uint8List bytes, ui.TextDirection direction) {
   final last = _lastParagraph;
-  if (last != null && listEquals(bytes, _lastBytes)) return last;
-  final text = WireText.read(WireReader(bytes));
+  if (last != null && _lastText?.direction == direction && listEquals(bytes, _lastBytes)) return last;
+  final text = WireText.read(WireReader(bytes), direction: direction);
   // Alignment does not change widths or line breaks. Measure from the left
   // even for unbounded proposals, where other alignments lose the line list.
   final paragraph = text._build(text.lineLimit, alignment: ui.TextAlign.left);
@@ -508,10 +510,10 @@ List<(int, int)>? measureTimes;
 final measureClock = Stopwatch()..start();
 
 /// Swift asks for a size inside a call from Dart. Pure: paragraphs only, no widget, no call into Swift, no exception (plan, rule 9).
-int measureText(Pointer<Uint8> bytes, int length, double width, Pointer<Float> result) {
+int measureText(Pointer<Uint8> bytes, int length, double width, Pointer<Float> result, {ui.TextDirection direction = ui.TextDirection.ltr}) {
   final times = measureTimes, start = times == null ? 0 : measureClock.elapsedMicroseconds;
   try {
-    final paragraph = _paragraph(bytes.asTypedList(length));
+    final paragraph = _paragraph(bytes.asTypedList(length), direction);
     final constraintWidth = width < 0 ? double.infinity : width;
     paragraph.layout(ui.ParagraphConstraints(width: constraintWidth));
     final text = _lastText!;

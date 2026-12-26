@@ -93,7 +93,7 @@ class SpokenElement {
     final config = SemanticsConfiguration(), said = _said;
     config
       ..isSemanticBoundary = true
-      ..textDirection = TextDirection.ltr
+      ..textDirection = host.scene.textDirection
       ..sortKey = OrdinalSortKey(order);
     if (label.isNotEmpty) config.label = label;
     if (isScrolledAway) config.isHidden = true;
@@ -470,7 +470,7 @@ class _RenderFieldStop extends RenderProxyBox {
     config
       ..isSemanticBoundary = true
       ..isMergingSemanticsOfDescendants = true
-      ..textDirection = TextDirection.ltr
+      ..textDirection = host.scene.textDirection
       ..isEnabled = node.field?.isEnabled ?? true;
     if (stop != null && stop.label.isNotEmpty) config.label = stop.label;
     if (stop?.isScrolledAway ?? false) config.isHidden = true;

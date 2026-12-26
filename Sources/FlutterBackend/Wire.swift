@@ -7,7 +7,7 @@ import _SwiftUICore
 enum Wire {
     static let magic: UInt32 = 0x3142_4653 // "SFB1"
     static let major: UInt16 = 2
-    static let minor: UInt16 = 0
+    static let minor: UInt16 = 1
     static let headerLength = 24
 
     enum Op: UInt8 {
@@ -190,7 +190,7 @@ struct ByteWriter {
         let flags = [
             scroll.axes.contains(.horizontal), scroll.axes.contains(.vertical),
             scroll.showsIndicators && !hidden.contains(scroll.horizontalIndicator), scroll.showsIndicators && !hidden.contains(scroll.verticalIndicator),
-            scroll.isScrollEnabled, scroll.clipsContent, scroll.dismissesKeyboard,
+            scroll.isScrollEnabled, scroll.clipsContent, scroll.dismissesKeyboard, scroll.indicatorInsets != EdgeInsets(),
         ]
         u8(flags.enumerated().reduce(0) { $0 | ($1.element ? 1 << UInt8($1.offset) : 0) })
         u8((scroll.horizontalBounce == .basedOnSize ? 1 : 0) | (scroll.verticalBounce == .basedOnSize ? 2 : 0))
@@ -203,6 +203,14 @@ struct ByteWriter {
         bool(scroll.initialAnchor != nil)
         f32(scroll.initialAnchor?.x ?? 0)
         f32(scroll.initialAnchor?.y ?? 0)
+        // The renderer has already mapped leading and trailing to physical edges.
+        let insets = scroll.indicatorInsets
+        if insets != EdgeInsets() {
+            f32(insets.leading)
+            f32(insets.top)
+            f32(insets.trailing)
+            f32(insets.bottom)
+        }
     }
 
     mutating func symbol(_ glyph: SymbolGlyph, of image: ResolvedImage) {

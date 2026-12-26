@@ -22,7 +22,7 @@ void _children(Writer writer, List<int> ids) {
 }
 
 /// `caret`: the selection that Swift gives each field, -1 for none.
-Uint8List _fields(List<int> ids, {int caret = -1}) {
+Uint8List _fields(List<int> ids, {int caret = -1, int minor = 0}) {
   final writer = Writer();
   for (final id in ids) {
     _field(writer, id, caret: caret);
@@ -32,7 +32,7 @@ Uint8List _fields(List<int> ids, {int caret = -1}) {
     }
   }
   _children(writer, ids);
-  return writer.batch();
+  return writer.batch(minor: minor);
 }
 
 void _field(Writer writer, int id, {int caret = -1}) {
@@ -94,6 +94,20 @@ void main() {
     final caret = editable.getLocalRectForCaret(const TextPosition(offset: 1)).shift(Offset(0, offset));
     expect(caret.top, lessThan(baseline));
     expect(caret.bottom, greaterThan(baseline));
+  });
+
+  testWidgets('a resolved Swift font is not scaled again in the editor or placeholder', (tester) async {
+    await showBatch(tester, _fields([1], minor: 1));
+    await tester.pumpWidget(MediaQuery(
+      data: const MediaQueryData(textScaler: TextScaler.linear(2)),
+      child: SwiftView(host),
+    ));
+    final editor = tester.widget<EditableText>(find.byType(EditableText));
+    expect(editor.style.fontSize, 16);
+    expect(editor.textScaler, TextScaler.noScaling);
+    field(tester, 1).controller.clear();
+    await tester.pump();
+    expect(tester.widget<Text>(find.byType(Text)).textScaler, TextScaler.noScaling);
   });
 
   Future<void> show(WidgetTester tester) async {

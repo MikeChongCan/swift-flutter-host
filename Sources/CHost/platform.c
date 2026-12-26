@@ -138,6 +138,7 @@ void sf_native_timer_cancel(void) {}
 #pragma comment(linker, "/EXPORT:sf_edit")
 #pragma comment(linker, "/EXPORT:sf_event")
 #pragma comment(linker, "/EXPORT:sf_frame")
+#pragma comment(linker, "/EXPORT:sf_back")
 #pragma comment(linker, "/EXPORT:sf_phase")
 #pragma comment(linker, "/EXPORT:sf_read_session_stats")
 #pragma comment(linker, "/EXPORT:sf_timers")

@@ -107,7 +107,7 @@ class _ScrollerState extends State<_Scroller> {
       crossAxisMargin: 3,
       minThumbLength: 36,
       minOverscrollLength: 8,
-      padding: EdgeInsets.zero,
+      padding: content.indicatorInsets,
       timeToFade: const Duration(milliseconds: 700),
       fadeDuration: const Duration(milliseconds: 250),
       // Always the same widgets, so that a fling goes on when the indicator is hidden.

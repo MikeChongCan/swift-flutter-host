@@ -1,9 +1,10 @@
 import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:flutter/foundation.dart' show kDebugMode;
+import 'package:flutter/foundation.dart' show defaultTargetPlatform, kDebugMode;
 import 'package:flutter/gestures.dart';
-import 'package:flutter/rendering.dart' show BoxParentData, RenderShiftedBox;
+import 'package:flutter/rendering.dart' show BoxParentData, RenderProxyBox, RenderShiftedBox;
+import 'package:flutter/services.dart' show SystemUiOverlayStyle;
 import 'package:flutter/widgets.dart';
 
 import 'host.dart';
@@ -12,50 +13,137 @@ import 'scroll.dart';
 import 'semantics.dart';
 import 'text.dart' show paintedBaseline;
 
-/// Shows the host's scene. Minimal host for gate 0: text fields lie on top of the painted nodes. The one host widget with the scene's
-/// z-order (plan, rule 29) replaces it at gate 2.
-class SwiftView extends StatelessWidget {
+/// Shows the host's scene, including its scroll views and text fields.
+class SwiftView extends StatefulWidget {
   const SwiftView(this.host, {this.background = const Color(0xFFFFFFFF), super.key});
   final SwiftHost host;
 
-  /// What is behind the scene. White, as a window on iOS in the light colour scheme, the only one there is so far. Null: what is behind this widget.
+  /// What is behind the scene. The default window follows the colour scheme. Null: what is behind this widget.
   final Color? background;
 
   @override
+  State<SwiftView> createState() => _SwiftViewState();
+}
+
+class _SwiftViewState extends State<SwiftView> {
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    widget.host.setStandaloneView(ModalRoute.of(context) == null);
+  }
+
+  @override
+  void didUpdateWidget(SwiftView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.host != oldWidget.host) {
+      oldWidget.host.setStandaloneView(false);
+      widget.host.setStandaloneView(ModalRoute.of(context) == null);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.host.setStandaloneView(false);
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final host = widget.host;
+    final query = MediaQuery.maybeOf(context) ?? MediaQueryData.fromView(View.of(context));
+    final direction = Directionality.maybeOf(context) ?? host.platformDirection;
+    final dark = query.platformBrightness == Brightness.dark;
+    final background = dark && widget.background == const Color(0xFFFFFFFF) ? const Color(0xFF000000) : widget.background;
     final scene = ListenableBuilder(
       // Another host counts its nodes from 1 again: nothing of the old one may be used for them.
       key: ObjectKey(host),
       listenable: host,
-      builder: (context, _) => SceneSemantics(
-        host,
-        child: Stack(
-          children: [
-            Positioned.fill(
-              child: _SceneButtons(host, child: CustomPaint(painter: _ScenePainter(host))),
-            ),
-            for (final node in host.scene.scrolls)
-              _Placed(node, key: ValueKey(node.id), accepts: (position) => host.scene.scrollsAt(position).contains(node), child: SceneScroll(host, node)),
-            for (final node in host.scene.fields)
-              _Placed(
-                node,
-                key: ValueKey(node.id),
-                child: IgnorePointer(
-                  ignoring: !node.isTouchable,
-                  child: Opacity(opacity: node.visibleOpacity, child: FieldSemantics(host, node, child: SwiftTextField(host, node, node.field!))),
-                ),
+      builder: (context, _) => PopScope<Object?>(
+        canPop: !host.canGoBack,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop) host.handleBack();
+        },
+        child: SceneSemantics(
+          host,
+          child: Stack(
+            children: [
+              Positioned.fill(
+                child: _SceneButtons(host, child: CustomPaint(painter: _ScenePainter(host))),
               ),
-            // A release build only has the log.
-            if (kDebugMode && host.scene.reports.isNotEmpty) Align(alignment: Alignment.bottomRight, child: UnsupportedBanner(host.scene.reports)),
-          ],
+              for (final node in host.scene.scrolls)
+                _Placed(node, key: ValueKey(node.id), accepts: (position) => host.scene.scrollsAt(position).contains(node), child: SceneScroll(host, node)),
+              for (final node in host.scene.fields)
+                _Placed(
+                  node,
+                  key: ValueKey(node.id),
+                  child: IgnorePointer(
+                    ignoring: !node.isTouchable,
+                    child: Opacity(opacity: node.visibleOpacity, child: FieldSemantics(host, node, child: SwiftTextField(host, node, node.field!))),
+                  ),
+                ),
+              // A release build only has the log.
+              if (kDebugMode && host.scene.reports.isNotEmpty) Align(alignment: Alignment.bottomRight, child: UnsupportedBanner(host.scene.reports)),
+            ],
+          ),
         ),
       ),
     );
-    return Directionality(
-      // An app may show this widget alone: a stack cannot be laid out without a direction.
-      textDirection: Directionality.maybeOf(context) ?? TextDirection.ltr,
-      child: background == null ? scene : ColoredBox(color: background!, child: scene),
+    Widget content = Directionality(
+      textDirection: direction,
+      child: background == null ? scene : ColoredBox(color: background, child: scene),
     );
+    if (defaultTargetPlatform == TargetPlatform.android) {
+      content = ListenableBuilder(
+        listenable: host,
+        child: content,
+        builder: (context, child) {
+          final bar = host.scene.barColorAt(Offset(query.size.width / 2, query.viewPadding.top / 2));
+          final base = background ?? (dark ? const Color(0xFF000000) : const Color(0xFFFFFFFF));
+          final visible = bar == null ? base : Color.alphaBlend(bar, base);
+          return AnnotatedRegion<SystemUiOverlayStyle>(
+            value: SystemUiOverlayStyle(
+              statusBarColor: const Color(0x00000000),
+              statusBarIconBrightness: visible.computeLuminance() < 0.179 ? Brightness.light : Brightness.dark,
+            ),
+            child: child!,
+          );
+        },
+      );
+    }
+    return _ViewBounds(host, query, direction, child: content);
+  }
+}
+
+/// The final global position is known at paint, including a parent's alignment or offset.
+class _ViewBounds extends SingleChildRenderObjectWidget {
+  const _ViewBounds(this.host, this.query, this.direction, {required super.child});
+  final SwiftHost host;
+  final MediaQueryData query;
+  final TextDirection direction;
+
+  @override
+  _RenderViewBounds createRenderObject(BuildContext context) => _RenderViewBounds(host, query, direction);
+
+  @override
+  void updateRenderObject(BuildContext context, _RenderViewBounds renderObject) {
+    renderObject
+      ..host = host
+      ..query = query
+      ..direction = direction
+      ..markNeedsPaint();
+  }
+}
+
+class _RenderViewBounds extends RenderProxyBox {
+  _RenderViewBounds(this.host, this.query, this.direction);
+  SwiftHost host;
+  MediaQueryData query;
+  TextDirection direction;
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    host.updateView(query, localToGlobal(Offset.zero) & size, direction);
+    super.paint(context, offset);
   }
 }
 
@@ -339,7 +427,9 @@ class SwiftTextFieldState extends State<SwiftTextField> {
     final content = widget.content, font = content.font;
     final lines = font.lines();
     final ratio = widget.host.scene.pixelRatio;
-    final scaledSize = MediaQuery.textScalerOf(context).scale(font.size);
+    // Swift resolves Dynamic Type before laying out both the text and the field.
+    final scaler = content.hasResolvedType ? TextScaler.noScaling : MediaQuery.textScalerOf(context);
+    final scaledSize = scaler.scale(font.size);
     final style = TextStyle(
       color: content.color,
       fontSize: font.size,
@@ -358,6 +448,7 @@ class SwiftTextFieldState extends State<SwiftTextField> {
       obscureText: content.isSecure,
       maxLines: content.isMultiline ? null : 1,
       style: style,
+      textScaler: scaler,
       strutStyle: strut,
       cursorHeight: lines == null ? null : (lines.height * ratio).ceil() / ratio,
       cursorColor: const Color(0xFF007AFF),
@@ -388,6 +479,7 @@ class SwiftTextFieldState extends State<SwiftTextField> {
               builder: (_, _) => controller.text.isEmpty
                   ? ExcludeSemantics(child: aligned(Text(
                       content.placeholder,
+                      textScaler: scaler,
                       maxLines: 1,
                       strutStyle: strut,
                       style: style.copyWith(color: const Color(0x4D3C3C43)),
