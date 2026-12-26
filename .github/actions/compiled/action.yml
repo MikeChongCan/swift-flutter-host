@@ -1,0 +1,44 @@
+name: Compiled libraries
+description: Reuse only complete products for identical inputs. Never restore a Swift build directory.
+inputs:
+  phase:
+    description: restore or save
+    required: true
+outputs:
+  hit:
+    description: All files checked
+    value: ${{ steps.verify.outputs.hit }}
+runs:
+  using: composite
+  steps:
+    - id: plan
+      continue-on-error: true
+      if: github.ref_type != 'tag' && inputs.phase == 'restore'
+      shell: bash
+      run: python .github/actions/compiled/products.py plan
+    - id: cache
+      if: steps.plan.outcome == 'success'
+      continue-on-error: true
+      uses: actions/cache/restore@v5
+      with:
+        key: ${{ env.PRODUCT_KEY }}
+        path: |
+          ${{ env.PRODUCT_PATH }}
+          .build/products.sha256
+    - id: verify
+      if: steps.plan.outcome == 'success'
+      shell: bash
+      run: python .github/actions/compiled/products.py verify "${{ steps.cache.outputs.cache-hit }}"
+    - id: seal
+      if: inputs.phase == 'save' && github.ref_type != 'tag' && github.event_name != 'pull_request' && env.PRODUCT_KEY != '' && env.PRODUCT_HIT != 'true'
+      continue-on-error: true
+      shell: bash
+      run: python .github/actions/compiled/products.py seal
+    - if: steps.seal.outcome == 'success'
+      continue-on-error: true
+      uses: actions/cache/save@v5
+      with:
+        key: ${{ env.PRODUCT_KEY }}
+        path: |
+          ${{ env.PRODUCT_PATH }}
+          .build/products.sha256
