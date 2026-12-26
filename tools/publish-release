@@ -1,0 +1,75 @@
+#!/bin/bash
+# Puts prebuilt archives in a GitHub release. usage: tools/publish-release [--dry-run] <canary | v1.2.3> <commit> <folder with the archives and SHA256SUMS>
+# needs: gh, jq, curl, GH_REPO (owner/name), GH_TOKEN (contents: write). --dry-run checks everything and prints what it would change.
+#
+# A reader never sees files of two commits: all files go into a hidden draft first, and the draft becomes the release in one step.
+# For canary the old release is deleted just before. For a moment there is none then: a download fails, but it never gets a mix.
+set -euo pipefail
+dry=
+if [ "$1" = --dry-run ]; then dry=1; shift; fi
+tag=$1 commit=$2 folder=$3
+api=repos/$GH_REPO
+fail() { echo "error: $*" >&2; exit 1; }
+change() { if [ -n "$dry" ]; then echo "would run: $*" >&2; else "$@"; fi; }
+
+case $tag in
+  canary) version=canary prerelease=true latest=false ;;
+  v[0-9]*-*) version=${tag#v} prerelease=true latest=false ;;
+  v[0-9]*) version=${tag#v} prerelease=false latest=legacy ;; # legacy: the highest version is the latest
+  *) fail "$tag is not canary and not a version tag" ;;
+esac
+
+# The files: complete, unchanged, of this version and this commit.
+cd "$folder"
+[ "$(head -1 SHA256SUMS)" = "# $version $commit" ] || fail "SHA256SUMS is not of $version $commit"
+grep -v '^#' SHA256SUMS | sha256sum --quiet --strict -c -
+for target in android-arm64 windows-x64; do
+  grep -q " swift-flutter-host-$version-$target-" SHA256SUMS || fail "no archive for $target"
+done
+files=(SHA256SUMS)
+while read -r _ file; do files+=("$file"); done < <(grep -v '^#' SHA256SUMS)
+
+# GitHub finds drafts only in the list.
+releases=$(gh api --paginate "$api/releases?per_page=100" | jq -s --arg tag "$tag" 'add // [] | map(select(.tag_name == $tag))')
+published=$(jq -r '.[] | select(.draft | not) | .id' <<<"$releases")
+if [ "$tag" = canary ]; then
+  if [ -n "$published" ]; then
+    old=$(gh api "$api/commits/canary" --jq .sha)
+    state=$(gh api "$api/compare/$old...$commit" --jq .status)
+    if [ "$state" = behind ]; then echo "canary is already at $old, which is newer than $commit: nothing to do"; exit 0; fi
+  fi
+else
+  [ -z "$published" ] || fail "release $tag exists. Files of a stable release are never replaced: make a new version."
+  [ "$(gh api "$api/commits/$tag" --jq .sha)" = "$commit" ] || fail "tag $tag is not at $commit"
+fi
+
+# Drafts that an earlier, broken run has left. A draft that a person made stays.
+for id in $(jq -r '.[] | select(.draft and .author.login == "github-actions[bot]") | .id' <<<"$releases"); do
+  change gh api -X DELETE "$api/releases/$id"
+done
+
+notes="Prebuilt framework from commit $commit. How to use it: https://github.com/$GH_REPO/blob/$commit/docs/prebuilt.md"
+if [ "$tag" = canary ]; then notes="The newest state of main. This release is replaced again and again. $notes"; fi
+draft=$(jq -n --arg tag "$tag" --arg commit "$commit" --arg notes "$notes" --argjson prerelease $prerelease \
+  '{tag_name: $tag, target_commitish: $commit, name: $tag, body: $notes, draft: true, prerelease: $prerelease}')
+if [ -n "$dry" ]; then echo "would create this draft: $draft" >&2; id=DRAFT
+else id=$(gh api -X POST "$api/releases" --input - --jq .id <<<"$draft"); fi
+
+upload() {
+  curl -fsS --retry 3 -X POST -H "Authorization: Bearer $GH_TOKEN" -H "Content-Type: application/octet-stream" --data-binary "@$1" \
+    "https://uploads.github.com/$api/releases/$id/assets?name=$1" > /dev/null
+}
+for file in "${files[@]}"; do change upload "$file"; done
+if [ -z "$dry" ]; then
+  gh api "$api/releases/$id/assets?per_page=100" --jq '.[] | "\(.digest | ltrimstr("sha256:"))  \(.name)"' | sort > "${TMPDIR:-/tmp}/uploaded"
+  sha256sum "${files[@]}" | sort | diff - "${TMPDIR:-/tmp}/uploaded" || fail "GitHub has other files than we sent"
+fi
+
+if [ "$tag" = canary ]; then
+  if [ -n "$published" ]; then change gh api -X DELETE "$api/releases/$published"; fi
+  if gh api "$api/git/ref/tags/canary" > /dev/null 2>&1; then change gh api -X PATCH "$api/git/refs/tags/canary" -f "sha=$commit" -F force=true --silent
+  else change gh api -X POST "$api/git/refs" -f ref=refs/tags/canary -f "sha=$commit" --silent; fi
+fi
+show() { gh api -X PATCH "$api/releases/$id" -F draft=false -F prerelease=$prerelease -f make_latest=$latest --jq .html_url; }
+# The old canary is gone now, so this step is worth some more tries.
+change show || { sleep 5; change show; } || { sleep 30; change show; }

@@ -1,0 +1,21 @@
+// swift-tools-version: 6.2
+import PackageDescription
+
+// Everything that goes into a prebuilt archive. Built by tools/prebuilt.
+let more = ["SwiftUI", "CryptoKit", "SQLite3", "os", "Network", "SwiftData", "Charts", "SwiftUIPortability"]
+
+let package = Package(
+    name: "prebuilt-modules",
+    platforms: [.macOS(.v14)],
+    products: [
+        .library(name: "Host", type: .static, targets: ["Host"]),
+        .library(name: "Modules", type: .static, targets: ["Modules"]),
+    ],
+    dependencies: [.package(name: "FlutterBackend", path: "../.."), .package(name: "SwiftUI", path: "../../engine"), .package(path: "../../hostnet")],
+    targets: [
+        // What each app needs.
+        .target(name: "Host", dependencies: [.product(name: "FlutterBackend", package: "FlutterBackend"), .product(name: "HostNet", package: "hostnet")]),
+        // What an app can import besides.
+        .target(name: "Modules", dependencies: ["Host"] + more.map { .product(name: $0, package: "SwiftUI") }),
+    ]
+)

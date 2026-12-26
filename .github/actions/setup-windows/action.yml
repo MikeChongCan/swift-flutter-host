@@ -1,0 +1,28 @@
+name: Set up Windows
+description: Swift, Flutter and, if wanted, Rust. Then run commands with .github\windows-run.cmd.
+inputs:
+  tools:
+    description: Programs that windows-run.cmd finds, besides Swift and Flutter
+    default: ''
+runs:
+  using: composite
+  steps:
+    - uses: compnerd/gha-setup-swift@v0.5.1
+      with:
+        swift-version: swift-${{ env.SWIFT_VERSION }}-release
+        swift-build: ${{ env.SWIFT_VERSION }}-RELEASE
+    - uses: subosito/flutter-action@v2
+      with:
+        flutter-version: ${{ env.FLUTTER_VERSION }}
+    - name: Install Rust and find the tools
+      shell: bash
+      run: |
+        case " ${{ inputs.tools }} " in *" cargo "*) rustup toolchain install $RUST_VERSION --profile minimal && rustup default $RUST_VERSION ;; esac
+        core=$(which swiftCore.dll)
+        echo "SWIFT_RUNTIME=$(cygpath -w "$(dirname "$core")")" >> "$GITHUB_ENV"
+        tools=
+        for tool in swift swiftCore.dll flutter ${{ inputs.tools }}; do
+          path=$(which $tool)
+          tools="$tools$(cygpath -w "$(dirname "$path")");"
+        done
+        echo "TOOLS=$tools" | tee -a "$GITHUB_ENV"

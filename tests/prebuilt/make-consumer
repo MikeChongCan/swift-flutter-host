@@ -1,0 +1,24 @@
+#!/bin/bash
+# Makes a folder with small apps that use an unpacked archive and nothing else of this repository. usage: tests/prebuilt/make-consumer <new folder>
+# The archive must be unpacked as `framework` next to that folder. In it:
+#   swift, app    the test app of gate 0, with a manifest that does not name the framework, and a file that imports SwiftUI
+#   everything    a library that uses each module of the archive
+#   check-build   the check of the build log
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+gate0=$here/../gate0
+mkdir "$1"
+mkdir "$1/swift"
+cp -R "$gate0/swift/Sources" "$1/swift/"
+cp "$here/gate0-Package.swift" "$1/swift/Package.swift"
+cp "$here/Umbrella.swift" "$here/URLSession.swift" "$1/swift/Sources/Gate0/"
+cp -R "$here/everything" "$here/check-build" "$1/"
+cp -R "$gate0/app" "$1/"
+
+change() { # file, old text, new text
+  grep -qF "$2" "$1" || { echo "error: $1 has no $2" >&2; exit 1; }
+  sed "s|$2|$3|" "$1" > "$1.new"
+  mv "$1.new" "$1"
+}
+change "$1/app/pubspec.yaml" "../../../flutter" "../../framework/flutter"
+change "$1/app/android/app/build.gradle.kts" "../../../../tools/" "../../../framework/tools/"

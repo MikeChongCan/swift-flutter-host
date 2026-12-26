@@ -1,0 +1,333 @@
+#!/usr/bin/env python3
+"""Makes the archives for apps that do not compile the framework (docs/prebuilt.md). CI and people use the same commands.
+usage: tools/prebuilt archive <android-arm64 | windows-x64> <version> <output folder> [<host>=<macro plug-in for another host> ...]
+       tools/prebuilt macro <output file>                       the macro plug-in for this computer
+       tools/prebuilt sums <version> <folder with archives>     checks that all are of one commit, writes SHA256SUMS
+needs: what tools/android-swift (Linux or Mac) or tools/windows-swift.cmd (Windows, with Rust) needs"""
+import glob, hashlib, json, os, platform, re, shutil, subprocess, sys, tarfile, threading, zipfile
+
+root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+modules_package = os.path.join(root, "tools", "prebuilt-modules")
+HOST = {"Linux": "linux-x64", "Darwin": "macos-arm64", "Windows": "windows-x64"}[platform.system()]
+EMPTY = {"Host", "Modules"}  # The two targets of tools/prebuilt-modules hold nothing.
+
+def fail(text): sys.exit("error: " + text)
+def run(*command, **options):
+    print("+", *command, file=sys.stderr, flush=True)
+    return subprocess.run(command, check=True, **options)
+def output(*command, **options): return run(*command, stdout=subprocess.PIPE, encoding="utf-8", **options).stdout.strip()
+def read(path):
+    with open(path, encoding="utf-8") as file: return file.read()
+def write(path, text):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8", newline="\n") as file: file.write(text)
+def copy(source, target):
+    os.makedirs(os.path.dirname(target), exist_ok=True)
+    shutil.copy(source, target)
+    # SwiftPM's checkouts are read-only, and Windows does not delete such files.
+    os.chmod(target, os.stat(target).st_mode | 0o200)
+def one(paths, what):
+    if len(paths) != 1: fail(f"{what}: expected one, found {paths}")
+    return paths[0]
+
+def swift_version():
+    text = output("swift", "--version")
+    found = re.search(r"\((swift-[\w.-]+-RELEASE)\)", text)
+    if not found: fail("archives are made only with a release from swift.org, not with: " + text)
+    return found[1]
+
+# MARK: Build
+
+def macro(target):
+    """The plug-in runs on the developer's computer. A build for Android makes only that of the computer it runs on."""
+    scratch = os.path.join(root, "engine", ".build-macro")
+    # SwiftPM does not build a macro by its name ("multiple targets named SwiftUIMacros"). This is a target that needs it on each system.
+    run("swift", "build", "--package-path", os.path.join(root, "engine"), "--scratch-path", scratch, "-c", "release", "--target", "_SwiftUICore")
+    found = {os.path.realpath(p) for p in glob.glob(scratch + "/**/SwiftUIMacros*", recursive=True)
+             if os.path.isfile(p) and os.path.basename(p) in ("SwiftUIMacros", "SwiftUIMacros-tool") and ".dSYM" not in p}
+    copy(one(sorted(found), "macro plug-in"), target)
+    strip_plug_in(target)
+
+def strip_plug_in(file):
+    if HOST == "linux-x64": run("strip", "-s", file)
+    if HOST == "macos-arm64": run("strip", "-x", file)
+
+def swift_build_on_windows(*arguments, seconds=60, tries=10):
+    """SwiftPM 6.4.4 on Windows plans this build in 5 seconds, but in about one of five runs the same plan takes minutes, up to an hour (measured
+    in CI, docs/prebuilt.md). So a plan that takes too long is stopped and started again. The last try has no limit."""
+    command = ("swift", "build", *arguments)
+    for number in range(1, tries + 1):
+        print("+", *command, file=sys.stderr, flush=True)
+        process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        stopped = threading.Event()
+        def stop():
+            stopped.set()
+            subprocess.run(["taskkill", "/f", "/t", "/pid", str(process.pid)], stdout=subprocess.DEVNULL)
+        timer = threading.Timer(seconds, stop)
+        for line in process.stdout:
+            sys.stdout.buffer.write(line)
+            sys.stdout.buffer.flush()
+            # Before this line SwiftPM loads packages, and that may take long.
+            if b"Building for" in line and number < tries and not timer.ident: timer.start()
+            if b"[Constructing 1 /" in line or b"[Planning deferred" in line: timer.cancel()
+        timer.cancel()
+        status = process.wait()
+        if not stopped.is_set():
+            if status: fail(f"swift build ended with {status}")
+            return
+        print(f"SwiftPM planned for more than {seconds} s. Try {number} of {tries} is stopped, the next one starts.", file=sys.stderr, flush=True)
+
+def build(target):
+    """Builds all modules. Returns the folders with the results for the target and for this computer."""
+    if target == "windows-x64":
+        run("cargo", "build", "--release", "--lib", "--locked", cwd=os.path.join(root, "hostnet", "rust"))
+        swift_build_on_windows("--package-path", modules_package, "-c", "release")
+        products = output("swift", "build", "--package-path", modules_package, "-c", "release", "--show-bin-path").splitlines()[-1]
+        return products, products
+    # The name that the engine has for "Swift and Foundation are in the app's library". See REAL_FUNCTIONS.
+    script = '. "$1/tools/android-build.sh" && android_build "$2" -Xcc -DSWIFTUI_STATIC_RUNTIME >&2 && cd "$products" && pwd -P'
+    products = output("bash", "-c", script, "bash", root, modules_package)
+    return products, one([p for p in glob.glob(os.path.dirname(products) + "/Release*") if p != products], "results for this computer")
+
+def scratch_of(products):
+    folder = products
+    while not os.path.isdir(os.path.join(folder, "checkouts")):
+        if folder == os.path.dirname(folder): fail("no checkouts folder above " + products)
+        folder = os.path.dirname(folder)
+    return folder
+
+# MARK: Libraries and modules
+
+# The engine's Java bridge (CSwiftUIAndroid) puts itself in front of these functions of Foundation, for apps with the engine's own Java part. To them
+# it calls `__real_<name>`, which exists only in a link with `--wrap=<name>`. That option would bring the bridge into each app. CryptoKit and Network
+# need the bridge's file, but apps of this framework do not have its Java part. So the functions stay Foundation's own, and `__real_<name>` is them.
+REAL_FUNCTIONS = ("CFURLCreateWithFileSystemPathRelativeToBase", "CFURLSession_multi_setopt_sf")
+
+def android_libraries(products, out):
+    """One object for each module: a module is linked as a whole or not at all. Swift's Android SDK links with `--exclude-libs ALL`: what comes
+    from a library is not visible from outside. But Dart and Java call functions of the modules in Sources/. So these stay objects."""
+    ndk = one(glob.glob(os.environ["ANDROID_NDK_HOME"] + "/toolchains/llvm/prebuilt/*/bin"), "NDK tools")
+    objects = {os.path.basename(p)[:-2]: p for p in glob.glob(products + "/*.o")}
+    modules = sorted(set(objects) - EMPTY)
+    work = os.path.join(out, "objects")
+    os.makedirs(work)
+    os.makedirs(out + "/lib")
+    visible = [m for m in modules if os.path.isdir(os.path.join(root, "Sources", m))]
+    if "FlutterBackend" not in visible: fail("FlutterBackend is not among the modules of Sources/")
+    linked = []
+    for module in modules:
+        file = f"{out}/lib/{module}.o" if module in visible else f"{work}/{module}.o"
+        run(ndk + "/llvm-strip", "--strip-debug", "-o", file, objects[module])
+        # What a Swift object wants to be linked with, for example Foundation. In a library the compiler does not look for this.
+        run("swift-autolink-extract", file, "-o", work + "/flags")
+        linked += read(work + "/flags").split()
+    run(ndk + "/llvm-ar", "rcs", out + "/lib/libswift-flutter-host.a", *(f"{work}/{m}.o" for m in modules if m not in visible))
+    shutil.rmtree(work)
+    return modules, [*(f"@ROOT@/lib/{m}.o" for m in visible), "@ROOT@/lib/libswift-flutter-host.a", *dict.fromkeys(linked),
+                     *(f"--defsym=__real_{name}={name}" for name in REAL_FUNCTIONS)]
+
+def windows_libraries(products, out):
+    """A module is many objects here, and the linker takes only those that something names. But a conformance is found at run time, without a
+    name. So what each app needs is one library that is linked as a whole. The other modules have a library each."""
+    archiver = os.path.join(os.path.dirname(shutil.which("swift")), "llvm-lib.exe")
+    def modules_in(library):
+        names = output(archiver, "/nologo", "/list", f"{products}/{library}.lib")
+        found = set(re.findall(r"([^\\/\s]+)\.objlib[\\/]", names)) - EMPTY
+        if "_SwiftUICore" not in found: fail(f"{library}.lib names its objects in a way that this script does not know:\n{names[:1000]}")
+        return found
+    host, modules = modules_in("Host"), sorted(modules_in("Modules"))
+    os.makedirs(out + "/lib")
+    def library(name, parts):
+        objects = [o for part in parts for o in sorted(glob.glob(f"{products}/{part}.objlib/*.o"))]
+        write(products + "/prebuilt.rsp", "\n".join('"' + o.replace("\\", "/") + '"' for o in objects))
+        run(archiver, "/nologo", f"/out:{out}/lib/{name}.lib", f"@{products}/prebuilt.rsp")
+    library("Host", sorted(host))
+    more = [m for m in modules if m not in host]
+    for module in more: library(module, [module])
+    rust = os.environ.get("CARGO_TARGET_DIR") or os.path.join(root, "hostnet", "rust", "target")
+    copy(os.path.join(rust, "release", "host_http.lib"), out + "/lib/host_http.lib")
+    return modules, ["/WHOLEARCHIVE:@ROOT@/lib/Host.lib"] + [f"@ROOT@/lib/{m}.lib" for m in more + ["host_http"]]
+
+def system_libraries(target, modules):
+    """What the linkerSettings of our packages name. This is not stored in a static library."""
+    env, flags = None, []
+    if target == "android-arm64": env, flags = dict(os.environ, SWIFTUI_CROSS_COMPILE="android"), ["-Xbuild-tools-swiftc", "-DV57_ANDROID"]
+    names = []
+    for path in (".", "engine", "hostnet"):
+        package = json.loads(output("swift", "package", "--package-path", os.path.join(root, path), *flags, "dump-package", env=env))
+        for item in package["targets"]:
+            if item["name"] not in modules: continue
+            for setting in item.get("settings", []):
+                if setting["tool"] != "linker": continue
+                systems = (setting.get("condition") or {}).get("platformNames")
+                if systems and target.split("-")[0] not in systems: continue
+                if list(setting["kind"]) != ["linkedLibrary"]: fail(f"a linker setting of {item['name']} that this script does not know: {setting}")
+                names.append(setting["kind"]["linkedLibrary"]["_0"])
+    if not names: fail("no system libraries found in the packages")
+    return list(dict.fromkeys(names))
+
+def header_folder(module, products):
+    folders = [f for f in (os.path.join(root, path, "Sources", module, "include") for path in ("", "engine", "hostnet")) if os.path.isdir(f)]
+    # In packages of others the folder can have another name than the module, but there is a module map.
+    if not folders:
+        maps = glob.glob(scratch_of(products) + "/checkouts/*/Sources/*/include/module.modulemap")
+        folders = [os.path.dirname(m) for m in maps if re.search(rf"\bmodule\s+{module}\b", read(m))]
+    return one(folders, "headers of " + module)
+
+def add_modules(products, out, modules):
+    """Copies what an importer reads. Returns the names of the C modules."""
+    c_modules = []
+    for module in modules:
+        files = glob.glob(f"{products}/{module}.swiftmodule/*.swiftmodule")
+        if files:
+            for file in files + glob.glob(f"{products}/{module}.swiftmodule/*.swiftdoc"):
+                copy(file, f"{out}/modules/{module}.swiftmodule/{os.path.basename(file)}")
+            continue
+        c_modules.append(module)
+        target = f"{out}/include/{module}"
+        shutil.copytree(header_folder(module, products), target, copy_function=copy)
+        if not os.path.exists(target + "/module.modulemap"):
+            # The same as SwiftPM makes.
+            umbrella = f'umbrella header "{module}.h"' if os.path.exists(f"{target}/{module}.h") else 'umbrella "."'
+            write(target + "/module.modulemap", f"module {module} {{\n    {umbrella}\n    export *\n}}\n")
+    return c_modules
+
+# MARK: Licences
+
+is_licence = re.compile(r"(un)?licen[sc]e|copying|copyright|notice", re.I)
+
+def add_licences(products, out, target):
+    for name in ("LICENSE", "PROVENANCE.md"): copy(os.path.join(root, name), f"{out}/{name}")
+    licences = out + "/licenses"
+    shutil.copytree(os.path.join(root, "licenses"), licences)
+    copy(os.path.join(root, "engine", "LICENSE"), licences + "/SwiftUI-engine/LICENSE")
+    copy(os.path.join(root, "engine", "Sources", "Combine", "LICENSE-OpenCombine.txt"), licences + "/OpenCombine/LICENSE.txt")
+    for package in sorted(glob.glob(scratch_of(products) + "/checkouts/*")):
+        texts = [os.path.join(folder, f) for folder, _, files in os.walk(package) for f in files
+                 if is_licence.match(f) and os.path.splitext(f)[1].lower() in ("", ".txt", ".md")]
+        if not texts: fail("no licence in " + package)
+        for text in texts: copy(text, os.path.join(licences, os.path.basename(package), os.path.relpath(text, package)))
+    if target == "windows-x64": add_rust_licences(licences + "/rust")
+
+def add_rust_licences(licences):
+    data = json.loads(output("cargo", "metadata", "--format-version", "1", "--locked", "--filter-platform", "x86_64-pc-windows-msvc",
+                             cwd=os.path.join(root, "hostnet", "rust")))
+    crates, nodes = {p["id"]: p for p in data["packages"]}, {n["id"]: n for n in data["resolve"]["nodes"]}
+    ours = data["resolve"]["root"]
+    linked, open_nodes = set(), [ours]
+    while open_nodes:
+        node = open_nodes.pop()
+        if node in linked: continue
+        linked.add(node)
+        # No kind: neither for tests nor for build scripts.
+        open_nodes += [d["pkg"] for d in nodes[node]["deps"] if any(k["kind"] is None for k in d["dep_kinds"])]
+    linked.remove(ours)
+    if not linked: fail("no crates found")
+    lines = []
+    for crate in sorted((crates[i] for i in linked), key=lambda c: (c["name"], c["version"])):
+        folder, name = os.path.dirname(crate["manifest_path"]), f"{crate['name']}-{crate['version']}"
+        texts = [f for f in os.listdir(folder) if is_licence.match(f) and os.path.isfile(os.path.join(folder, f))]
+        for text in texts: copy(os.path.join(folder, text), f"{licences}/{name}/{text}")
+        lines.append(f"{name}: {crate['license']}, {crate['repository']}" + ("" if texts else " (NO LICENCE FILE in the crate)"))
+    write(licences + "/CRATES.txt", "The crates in host_http.lib and their licences.\n\n" + "\n".join(lines) + "\n")
+    print("\n".join(line for line in lines if "NO LICENCE FILE" in line))
+    # Rust's own library is in host_http.lib too.
+    texts = [p for p in glob.glob(output("rustc", "--print", "sysroot") + "/share/doc/rust/*") if os.path.isfile(p) and is_licence.match(os.path.basename(p))]
+    if not texts: fail("Rust's own licence files are not there")
+    for text in texts: copy(text, f"{licences}/std/{os.path.basename(text)}")
+
+# MARK: Archive
+
+def archive(target, version, folder, plug_ins):
+    is_windows = target == "windows-x64"
+    if is_windows != (HOST == "windows-x64"): fail(f"{target} cannot be made on {HOST}")
+    swift, commit = swift_version(), output("git", "-C", root, "rev-parse", "HEAD")
+    if output("git", "-C", root, "status", "--porcelain"): commit += "-changed"
+    products, host_products = build(target)
+
+    name = f"swift-flutter-host-{version}-{target}-swift{swift.split('-')[1]}"
+    out = os.path.join(os.path.abspath(folder), name)
+    if os.path.exists(out): shutil.rmtree(out)
+    os.makedirs(out)
+    modules, libraries = (windows_libraries if is_windows else android_libraries)(products, out)
+    c_modules = add_modules(products, out, modules)
+    plug_in = "SwiftUIMacros.exe" if is_windows else "SwiftUIMacros"
+    copy(f"{host_products}/{plug_in}", f"{out}/macros/{HOST}/{plug_in}")
+    strip_plug_in(f"{out}/macros/{HOST}/{plug_in}")
+    for host, file in plug_ins.items():
+        copy(file, f"{out}/macros/{host}/{plug_in}")
+        os.chmod(f"{out}/macros/{host}/{plug_in}", 0o755)
+
+    # The flags for the compiler and the linker. The app's build tool puts in the folder of the archive and the kind of computer.
+    system = system_libraries(target, modules)
+    system = [f"{lib}.lib" for lib in system if lib != "host_http"] if is_windows else [f"-l{lib}" for lib in system]
+    compiler = ["-I", "@ROOT@/modules"]
+    for module in c_modules: compiler += ["-Xcc", f"-I@ROOT@/include/{module}"]
+    compiler += ["-Xfrontend", "-load-plugin-executable", "-Xfrontend",
+                 f"@ROOT@/macros/{HOST if is_windows else '@HOST@'}/{plug_in}#SwiftUIMacros"]
+    write(out + "/lib/toolset.json", json.dumps({
+        "schemaVersion": "1.0",
+        "swiftCompiler": {"extraCLIOptions": compiler},
+        "linker": {"extraCLIOptions": libraries + system},
+    }, indent=2) + "\n")
+
+    shutil.copytree(os.path.join(root, "flutter"), out + "/flutter",
+                    ignore=shutil.ignore_patterns(".dart_tool", ".gradle", "build", "test", "pubspec.lock"))
+    tools = ["windows-swift.cmd", "windows-prebuilt.ps1", "image-assets"] if is_windows else \
+            ["android-swift", "android-build.sh", "check-swift", "android-apk", "android-check", "android-ndk-version", "image-assets"]
+    for tool in tools: copy(os.path.join(root, "tools", tool), f"{out}/tools/{tool}")
+    copy(os.path.join(root, "docs", "prebuilt.md"), out + "/README.md")
+    add_licences(products, out, target)
+    write(out + "/manifest.json", json.dumps({
+        "version": version,
+        "commit": commit,
+        "target": target,
+        "hosts": sorted(os.listdir(out + "/macros")),
+        "swift": swift,
+        "flutter": re.search(r"flutter: '>=([\d.]+)'", read(os.path.join(root, "flutter", "pubspec.yaml")))[1],
+        "ndk": None if is_windows else read(os.path.join(root, "tools", "android-ndk-version")).strip(),
+        "rust": output("rustc", "--version").split()[1] if is_windows else None,
+        "modules": [m for m in modules if m not in c_modules],
+    }, indent=2) + "\n")
+
+    files = [os.path.join(path, f) for path, _, names in os.walk(out) for f in names]
+    size = sum(os.path.getsize(f) for f in files)
+    if is_windows:
+        file = out + ".zip"
+        with zipfile.ZipFile(file, "w", zipfile.ZIP_DEFLATED) as pack:
+            for f in files: pack.write(f, os.path.relpath(f, os.path.dirname(out)))
+    else:
+        file = out + ".tar.gz"
+        with tarfile.open(file, "w:gz") as pack:
+            pack.add(out, name, filter=lambda item: item.replace(uid=0, gid=0, uname="", gname="", deep=False))
+    shutil.rmtree(out)
+    print(f"{file}: {os.path.getsize(file) / 1e6:.0f} MB, unpacked {size / 1e6:.0f} MB")
+
+def manifest_in(file):
+    inside = re.sub(r"\.(zip|tar\.gz)$", "", os.path.basename(file)) + "/manifest.json"
+    if file.endswith(".zip"):
+        with zipfile.ZipFile(file) as pack: return json.loads(pack.read(inside))
+    with tarfile.open(file) as pack: return json.load(pack.extractfile(inside))
+
+def sums(version, folder):
+    files = sorted(f for f in os.listdir(folder) if f.endswith((".zip", ".tar.gz")))
+    if not files: fail("no archives in " + folder)
+    manifests = [manifest_in(os.path.join(folder, f)) for f in files]
+    commits = {m["commit"] for m in manifests}
+    if {m["version"] for m in manifests} != {version} or len(commits) != 1: fail(f"these are not archives of {version} and of one commit: {files}")
+    lines = [f"# {version} {commits.pop()}"]
+    for f in files:
+        with open(os.path.join(folder, f), "rb") as data: lines.append(f"{hashlib.file_digest(data, 'sha256').hexdigest()}  {f}")
+    write(os.path.join(folder, "SHA256SUMS"), "\n".join(lines) + "\n")
+    print("\n".join(lines))
+
+def number(tag):
+    """The version of a tag: v1.2.3 is 1.2.3."""
+    return re.sub(r"^v(?=\d)", "", tag)
+
+match sys.argv[1:]:
+    case ["archive", ("android-arm64" | "windows-x64") as target, version, folder, *others]:
+        archive(target, number(version), folder, dict(o.split("=", 1) for o in others))
+    case ["macro", file]: macro(os.path.abspath(file))
+    case ["sums", version, folder]: sums(number(version), os.path.abspath(folder))
+    case _: sys.exit(__doc__)

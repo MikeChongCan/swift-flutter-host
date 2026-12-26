@@ -1,0 +1,11 @@
+#!/bin/bash
+# Stops when the Swift compiler in PATH is not the one that made an archive: Swift modules can be read only by exactly that compiler.
+# usage: tools/check-swift <manifest.json>
+set -euo pipefail
+wanted=$(sed -n 's/.*"swift": "\(.*\)".*/\1/p' "$1")
+found=$(swift --version 2>/dev/null) || { echo "error: no Swift in PATH. This archive needs $wanted from https://www.swift.org/install" >&2; exit 1; }
+case $found in *"($wanted)"*) exit 0 ;; esac
+echo "error: this archive was made with $wanted and works only with that compiler." >&2
+echo "       Your compiler: $(head -1 <<<"$found")" >&2
+echo "       Install it from https://www.swift.org/install (on a Mac, Xcode's own Swift does not work), or take the archive for your version." >&2
+exit 1

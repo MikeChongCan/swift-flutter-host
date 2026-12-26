@@ -26,6 +26,10 @@ How much of the SwiftUI API is done: [docs/API-STATUS.md](docs/API-STATUS.md).
 - **Logic in Rust:** a Rust core (rules, SQLite, sync) through UniFFI to Swift, on Android and Windows as on iOS.
 - **Flutter widgets inside SwiftUI views,** typed on both sides and checked by the compilers ([docs/flutter-views.md](docs/flutter-views.md)).
 
+## Prebuilt framework
+- Archives in GitHub Releases, so that an app compiles only its own files ([docs/prebuilt.md](docs/prebuilt.md)): Android arm64 and Windows x64.
+- Open: Android on other processors, and a check of an app with the archive on a real phone.
+
 ## After that
 - **Examples.** First a to-do list: a Tuist project for iOS and a Flutter host for Android and Windows that use the same Swift packages, with
   the measured share of common code.
