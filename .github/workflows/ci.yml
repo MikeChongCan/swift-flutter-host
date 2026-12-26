@@ -4,7 +4,7 @@ on:
   push:
     branches: [main]
     tags: ['v*']
-    paths-ignore: ['**.md']
+    paths-ignore: ['**.md', '**.mdx', '**.mdoc', 'website/**', '.github/workflows/docs.yml']
   pull_request:
   workflow_dispatch: # any branch, by hand
 
