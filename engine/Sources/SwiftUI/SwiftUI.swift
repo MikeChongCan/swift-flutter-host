@@ -32,7 +32,8 @@
 #if os(Windows)
 @_exported import SwiftUIWinUI
 #endif
-#if canImport(SwiftData)
+#if canImport(Darwin)
+// Elsewhere `import SwiftData` gives it.
 @_exported import SwiftUISwiftData
 #endif
 

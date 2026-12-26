@@ -126,6 +126,9 @@ enum {
 /// Opens a link in the app that the user has for it. UTF-8. On Windows not on the thread of the window: it can take long, and it handles
 /// window messages meanwhile. On Android on the main thread only; "app-settings:" is the app's page in the system's settings.
 int32_t sf_open_link(const uint8_t *url, int32_t length);
+/// Opens a file, only for reading, in the app that the user has for it. A path in UTF-8. Threads as for sf_open_link. On Windows not a program or a
+/// script: no kind that Windows counts as dangerous, and none whose command takes arguments for the file.
+int32_t sf_open_file(const uint8_t *path, int32_t length);
 /// Main thread only, both. UTF-8. Writing NULL empties the clipboard. `text` is valid until the next read.
 int32_t sf_write_clipboard(const uint8_t *text, int32_t length);
 int32_t sf_read_clipboard(const uint8_t **text, int32_t *length);

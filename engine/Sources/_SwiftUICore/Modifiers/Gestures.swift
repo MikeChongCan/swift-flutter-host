@@ -624,7 +624,7 @@ extension View {
         modifier(_GestureModifier(gesture: gesture, isEnabled: mask.contains(.gesture)))
     }
 
-    public func onLongPressGesture(minimumDuration: Double = 0.5, maximumDistance: CGFloat = 10, perform action: @escaping @MainActor () -> Void, onPressingChanged: (@MainActor (Bool) -> Void)? = nil) -> some View {
+    public func onLongPressGesture(minimumDuration: Double = 0.5, maximumDistance: CGFloat = 10, perform action: @escaping @MainActor () -> Void, onPressingChanged: ((Bool) -> Void)? = nil) -> some View {
         gesture(LongPressGesture(minimumDuration: minimumDuration, maximumDistance: maximumDistance)
             .onChanged { pressing in onPressingChanged?(pressing) }
             .onEnded { _ in

@@ -724,12 +724,12 @@ public struct Alert {
         enum Role { case `default`, cancel, destructive }
         let label: Text
         let role: Role
-        let action: (@MainActor () -> Void)?
+        let action: (() -> Void)?
 
-        public static func `default`(_ label: Text, action: (@MainActor () -> Void)? = {}) -> Button { Button(label: label, role: .default, action: action) }
-        public static func cancel(_ label: Text, action: (@MainActor () -> Void)? = {}) -> Button { Button(label: label, role: .cancel, action: action) }
-        public static func cancel(_ action: (@MainActor () -> Void)? = {}) -> Button { Button(label: Text("Cancel"), role: .cancel, action: action) }
-        public static func destructive(_ label: Text, action: (@MainActor () -> Void)? = {}) -> Button { Button(label: label, role: .destructive, action: action) }
+        public static func `default`(_ label: Text, action: (() -> Void)? = {}) -> Button { Button(label: label, role: .default, action: action) }
+        public static func cancel(_ label: Text, action: (() -> Void)? = {}) -> Button { Button(label: label, role: .cancel, action: action) }
+        public static func cancel(_ action: (() -> Void)? = {}) -> Button { Button(label: Text("Cancel"), role: .cancel, action: action) }
+        public static func destructive(_ label: Text, action: (() -> Void)? = {}) -> Button { Button(label: label, role: .destructive, action: action) }
     }
 
     let title: Text

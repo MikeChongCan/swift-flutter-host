@@ -8,6 +8,7 @@ import android.net.Uri;
 import android.provider.Settings;
 import android.util.Log;
 import androidx.annotation.Keep;
+import java.io.File;
 import java.nio.charset.StandardCharsets;
 
 /** What Swift asks of Android and needs an answer for at once. Main thread only. Kept: a release build removes what only native code calls. */
@@ -33,6 +34,26 @@ final class SystemServices {
     } catch (RuntimeException error) {
       // No app for it, or one that does not let others in. Without the link: it can be private.
       Log.w("swift_host", "a link was not opened: " + error.getClass().getSimpleName());
+      return false;
+    }
+  }
+
+  /** Returns whether an app has taken the file. It may read it, and nothing else of this app. */
+  @Keep
+  static boolean openFile(byte[] path) {
+    File file = new File(new String(path, StandardCharsets.UTF_8));
+    if (!file.isFile()) return false;
+    Uri address = OpenedFiles.add(context, file);
+    Intent intent =
+        new Intent(Intent.ACTION_VIEW)
+            .setDataAndType(address, OpenedFiles.type(file.getName()))
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+    try {
+      context.startActivity(intent);
+      return true;
+    } catch (RuntimeException error) {
+      // Without the name: it can be private.
+      Log.w("swift_host", "a file was not opened: " + error.getClass().getSimpleName());
       return false;
     }
   }

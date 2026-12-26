@@ -312,6 +312,18 @@ public final class FlutterBackend: RenderBackend {
         }
     }
 
+    public func previewFile(_ file: URL, completion: @escaping @MainActor (Bool) -> Void) {
+        guard file.isFileURL else {
+            HostLog.write("error: quickLookPreview needs a file")
+            return completion(false)
+        }
+        system.openFile(file) { [weak self] answer in
+            if answer == .missing { self?.report("quickLookPreview", nil) }
+            if answer == .failed { HostLog.write("error: quickLookPreview: the file is not there, or the system opens no file of this kind") }
+            completion(answer == .done)
+        }
+    }
+
     public func presentMediaPicker(_ request: MediaPickerRequest, completion: @escaping @MainActor (PickedMedia?) -> Void) {
         let answer = system.pickMedia(request) { [weak self] media in
             // The scene that asked is gone after a hot restart.

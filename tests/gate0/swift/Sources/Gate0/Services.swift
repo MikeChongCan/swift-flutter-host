@@ -2,6 +2,7 @@
 import CHost
 import Foundation
 import SwiftUIPhotosUI
+import SwiftUIQuickLook
 import SwiftUIUIKit
 import _SwiftUICore
 
@@ -9,6 +10,7 @@ struct Services: View {
     @State private var results: [String] = []
     @State private var photo: PhotosPickerItem?
     @State private var picksAny = false
+    @State private var preview: URL?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -27,10 +29,21 @@ struct Services: View {
                 PhotosPicker(selection: $photo, matching: .images) { Text("Pick a photo") }
                 Button("Pick a photo or video") { picksAny = true }
             }
+            HStack(spacing: 20) {
+                Button("Open a text file") { show("\u{E9} note.txt") }
+                Button("Open a file of no kind") { show("a.nobodyknows") }
+            }
             ForEach(results.indices, id: \.self) { Text(results[$0]) }
         }
         .padding(24)
         .photosPicker(isPresented: $picksAny, selection: $photo)
+        .quickLookPreview(Binding(get: { preview }, set: {
+            // As apps do it: the file is only there for the preview.
+            if let preview { try? FileManager.default.removeItem(at: preview) }
+            preview = $0
+            results.append("preview closed")
+            sf_log("GATE services info preview closed")
+        }))
         .onChange(of: photo) { _, item in
             guard let item else { return }
             photo = nil
@@ -65,6 +78,16 @@ struct Services: View {
         }
         results.append(line)
         sf_log("GATE services info \(line)")
+    }
+
+    private func show(_ name: String) {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(name)
+        do {
+            try Data("h\u{E9}llo from the app".utf8).write(to: file)
+            preview = file
+        } catch {
+            results.append("\(error)")
+        }
     }
 
     private func open(_ link: String) {

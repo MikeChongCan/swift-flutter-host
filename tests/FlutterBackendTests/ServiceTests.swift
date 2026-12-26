@@ -31,6 +31,10 @@ import _SwiftUICore
                         opened.append(url.absoluteString)
                         completion(answer)
                     },
+                    openFile: { [unowned self] file, completion in
+                        opened.append(file.path)
+                        completion(answer)
+                    },
                     writeText: { [unowned self] in
                         if answer == .done { text = $0 }
                         return answer
@@ -167,6 +171,17 @@ import _SwiftUICore
         #expect(!photos.isPresented && host.pickers.count == 2 && host.unsupported.isEmpty)
     }
 
+    @Test func aPreviewOpensFilesOnly() {
+        let host = Host(), file = URL(fileURLWithPath: "/a b.pdf")
+        var results: [Bool] = []
+        host.backend.previewFile(file) { results.append($0) }
+        #expect(host.opened == ["/a b.pdf"] && results == [true])
+        host.answer = .failed
+        host.backend.previewFile(file) { results.append($0) }
+        host.backend.previewFile(URL(string: "https://example.com")!) { results.append($0) }
+        #expect(host.opened.count == 2 && results == [true, false, false] && host.unsupported.isEmpty)
+    }
+
     @Test func aPickerAnswersOnce() {
         var answers = 0
         let id = MediaPicks.add { _ in answers += 1 }
@@ -219,6 +234,8 @@ import _SwiftUICore
         var media: [PickedMedia?] = []
         host.backend.presentMediaPicker(MediaPickerRequest()) { media.append($0) }
         #expect(media.count == 1 && media[0] == nil && host.unsupported.last == "photosPicker")
+        host.backend.previewFile(URL(fileURLWithPath: "/a.pdf")) { result = $0 }
+        #expect(result == false && host.unsupported.last == "quickLookPreview")
     }
 }
 

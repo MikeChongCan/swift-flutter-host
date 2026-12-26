@@ -160,13 +160,20 @@ public struct _TaskModifier<ID: Equatable>: ViewModifier {
     }
 }
 
+/// The API takes a closure that can be nil as Apple's does, without the actor: for `isOn ? { ... } : nil` the compiler (Swift 6.4) fails with it,
+/// and gives no reason.
+@MainActor func onMainActor(_ action: (() -> Void)?) -> (@MainActor () -> Void)? {
+    guard let action else { return nil }
+    return { action() }
+}
+
 extension View {
-    public func onAppear(perform action: (@MainActor () -> Void)? = nil) -> some View {
-        modifier(_AppearanceActionModifier(appear: action, disappear: nil))
+    public func onAppear(perform action: (() -> Void)? = nil) -> some View {
+        modifier(_AppearanceActionModifier(appear: onMainActor(action), disappear: nil))
     }
 
-    public func onDisappear(perform action: (@MainActor () -> Void)? = nil) -> some View {
-        modifier(_AppearanceActionModifier(appear: nil, disappear: action))
+    public func onDisappear(perform action: (() -> Void)? = nil) -> some View {
+        modifier(_AppearanceActionModifier(appear: nil, disappear: onMainActor(action)))
     }
 
     public func onChange<V: Equatable>(of value: V, initial: Bool = false, _ action: @escaping @MainActor (_ oldValue: V, _ newValue: V) -> Void) -> some View {

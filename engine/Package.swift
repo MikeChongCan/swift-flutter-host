@@ -46,6 +46,7 @@ let package = Package(
         .library(name: "SwiftUIHeadless", targets: ["SwiftUIHeadless"]),
         .library(name: "SwiftUIUIKit", targets: ["SwiftUIUIKit"]),
         .library(name: "SwiftUIPhotosUI", targets: ["SwiftUIPhotosUI"]),
+        .library(name: "SwiftUIQuickLook", targets: ["SwiftUIQuickLook"]),
         .executable(name: "Demo", targets: ["Demo"]),
         .executable(name: "ReferenceApp2", targets: ["ReferenceApp2"]),
     ],
@@ -99,10 +100,12 @@ let package = Package(
         .target(name: "SwiftUIUIKit", dependencies: ["_SwiftUICore", .target(name: "SwiftUIPortability", condition: .when(platforms: nonApple))] + standIns("UniformTypeIdentifiers", "CoreGraphics")),
         // PhotosPicker (`import PhotosUI` off Apple platforms, see the target of that name).
         .target(name: "SwiftUIPhotosUI", dependencies: ["_SwiftUICore"] + standIns("UniformTypeIdentifiers", "CoreTransferable")),
+        // quickLookPreview (`import QuickLook` off Apple platforms, see the target of that name).
+        .target(name: "SwiftUIQuickLook", dependencies: ["_SwiftUICore"]),
         // A Swift Charts subset (import SwiftUICharts instead of Charts).
         .target(name: "SwiftUICharts", dependencies: ["_SwiftUICore"]),
-        // SwiftData's SwiftUI integration (@Query, .modelContainer) on Apple platforms.
-        .target(name: "SwiftUISwiftData", dependencies: ["_SwiftUICore", "SwiftUIMacros"] + standIns("SwiftData")),
+        // SwiftData's SwiftUI integration (@Query, .modelContainer), over Apple's SwiftData or the stand-in's models.
+        .target(name: "SwiftUISwiftData", dependencies: ["_SwiftUICore", "SwiftUIMacros"] + standIns("SwiftDataModels")),
         .target(
             name: "SwiftUI",
             dependencies: [
@@ -111,7 +114,7 @@ let package = Package(
                 .target(name: "SwiftUIAndroid", condition: .when(platforms: [.android])),
                 .target(name: "SwiftUIGtk", condition: .when(platforms: [.linux])),
                 .target(name: "SwiftUIWinUI", condition: .when(platforms: [.windows])),
-                .target(name: "SwiftUISwiftData", condition: .when(platforms: [.macOS, .iOS] + (standIns ? nonApple : []))),
+                .target(name: "SwiftUISwiftData", condition: .when(platforms: [.macOS, .iOS])),
             ] + standIns("UIKit")
         ),
 
@@ -132,6 +135,7 @@ let package = Package(
         .testTarget(name: "SwiftUICoreTests", dependencies: ["_SwiftUICore", "SwiftUISymbols", "SwiftUICharts", "SwiftUIHeadless"]),
         .testTarget(name: "SwiftUIUIKitTests", dependencies: ["SwiftUIUIKit", "_SwiftUICore", "SwiftUIHeadless"]),
         .testTarget(name: "SwiftUIPhotosUITests", dependencies: ["SwiftUIPhotosUI", "_SwiftUICore", "SwiftUIHeadless"]),
+        .testTarget(name: "SwiftUIQuickLookTests", dependencies: ["SwiftUIQuickLook", "_SwiftUICore", "SwiftUIHeadless"]),
         .testTarget(
             name: "ParityTests",
             dependencies: ["ParityScenarios", "SwiftUIHeadless"],
@@ -157,6 +161,7 @@ if standIns {
         .library(name: "UIKit", targets: ["UIKit"]),
         .library(name: "Photos", targets: ["Photos"]),
         .library(name: "PhotosUI", targets: ["PhotosUI"]),
+        .library(name: "QuickLook", targets: ["QuickLook"]),
         // Foundation APIs swift-corelibs-foundation lacks (trash, bookmarks, file coordination, Markdown
         // attributed strings, …), for libraries that don't import SwiftUI.
         .library(name: "SwiftUIPortability", targets: ["SwiftUIPortability"]),
@@ -170,8 +175,9 @@ if standIns {
         .target(name: "SQLite3", dependencies: [.product(name: "SwiftToolchainCSQLite", package: "swift-toolchain-sqlite")]),
         // os: Logger, os_log, signposts (dropped) and OSAllocatedUnfairLock.
         .target(name: "os"),
-        // SwiftData: @Model, containers and contexts over a JSON file store (SwiftUISwiftData adds @Query).
-        .target(name: "SwiftData", dependencies: ["SwiftUIMacros"]),
+        // SwiftData: @Model, containers and contexts over a JSON file store (SwiftDataModels), and @Query (SwiftUISwiftData).
+        .target(name: "SwiftDataModels", dependencies: ["SwiftUIMacros"]),
+        .target(name: "SwiftData", dependencies: ["SwiftDataModels", "SwiftUISwiftData"]),
         // Network: NWConnection (TCP, TLS through SChannel on Windows and OpenSSL on Linux, connected UDP) and NWListener on sockets.
         .target(
             name: "CNetworkSupport",
@@ -199,10 +205,14 @@ if standIns {
         // Photos, PhotosUI: SwiftUIPhotosUI under Apple's module names. `canImport` of them is true too.
         .target(name: "Photos", dependencies: ["SwiftUIPhotosUI"]),
         .target(name: "PhotosUI", dependencies: ["SwiftUIPhotosUI"]),
+        // QuickLook: SwiftUIQuickLook under Apple's module name.
+        .target(name: "QuickLook", dependencies: ["SwiftUIQuickLook"]),
         .target(name: "COpenCombineHelpers"),
         .target(name: "Combine", dependencies: ["COpenCombineHelpers"], exclude: ["LICENSE-OpenCombine.txt"],
                 swiftSettings: [.swiftLanguageMode(.v5)]),
-        .testTarget(name: "CompatTests", dependencies: ["UniformTypeIdentifiers", "Combine", "CryptoKit", "SQLite3", "os", "Network", "SwiftData", "SwiftUIPortability"]),
+        // A module with a type `Query`, as an app has one: SwiftUI must not have it too.
+        .target(name: "OwnQuery", path: "Tests/OwnQuery"),
+        .testTarget(name: "CompatTests", dependencies: ["SwiftUI", "OwnQuery", "UniformTypeIdentifiers", "Combine", "CryptoKit", "SQLite3", "os", "Network", "SwiftData", "SwiftUIPortability"]),
     ]
 }
 
@@ -213,7 +223,7 @@ let excluded: Set<String> = ["SwiftUIAppKit", "CSwiftUIAndroid", "SwiftUIAndroid
 package.targets.removeAll { excluded.contains($0.name) }
 package.products.removeAll { excluded.contains($0.name) }
 for target in package.targets where target.name == "SwiftUI" {
-    target.dependencies = ["_SwiftUICore", "SwiftUIGtk", "SwiftUISwiftData", "UIKit"]
+    target.dependencies = ["_SwiftUICore", "SwiftUIGtk", "UIKit"]
 }
 // GTK 3 headers and libraries (`apt install libgtk-3-dev`). Declared only here: elsewhere SwiftPM would
 // look for gtk+-3.0 with pkg-config and warn in every package that depends on SwiftUI.
@@ -250,7 +260,7 @@ let excluded: Set<String> = ["ReferenceApp2", "Demo", "SwiftUIAppKit", "CSwiftUI
 package.targets.removeAll { excluded.contains($0.name) }
 package.products.removeAll { excluded.contains($0.name) }
 for target in package.targets where target.name == "SwiftUI" {
-    target.dependencies = ["_SwiftUICore", "SwiftUIWinUI", "SwiftUISwiftData", "UIKit"]
+    target.dependencies = ["_SwiftUICore", "SwiftUIWinUI", "UIKit"]
 }
 // Windows apps are DLLs the C# host loads (Windows/scripts/build-app.ps1); the DLL's `main`
 // (from `@main`) registers the app's scenes. Same sources as the Android apps.

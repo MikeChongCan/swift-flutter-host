@@ -5,6 +5,7 @@ import Network
 import os
 import Photos
 import PhotosUI
+import QuickLook
 import SQLite3
 import SwiftData
 import SwiftUI
