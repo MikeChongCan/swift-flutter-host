@@ -145,11 +145,7 @@ jobs:
         run: .github\windows-run.cmd python -u .github\observe.py
 
   windows:
-    name: ${{ matrix.changed && 'Windows build (one engine change)' || 'Windows build' }}
-    strategy:
-      fail-fast: false
-      matrix:
-        changed: [false, true]
+    name: Windows build
     runs-on: windows-2022
     timeout-minutes: 75
     outputs:
@@ -157,17 +153,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with: { ref: 0a3ca15ae4978370f28f75aa3a518e436915dfaa }
-      - name: Measure a single change in this checkout only
-        if: matrix.changed && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/wip/ci-cache'
-        shell: bash
-        run: |
-          file=engine/Sources/_SwiftUICore/Views/Color.swift
-          printf '\n// Measure cache invalidation.\n' >> "$file"
-          git add "$file"
-          export GIT_AUTHOR_DATE=2026-12-25T00:00:00Z GIT_COMMITTER_DATE=2026-12-25T00:00:00Z
-          git -c user.name=Codex -c user.email= commit -m "Measure one source change" -m "Co-Authored-By: Codex"
-          test "$(git diff --name-only HEAD^ HEAD)" = "$file"
-          git rev-parse HEAD
       - uses: ./.github/actions/setup-windows
         with: { tools: cargo python }
       - shell: bash
@@ -182,18 +167,8 @@ jobs:
         env:
           SF_WATCH_PLANNING: '1'
         if: steps.products.outputs.hit != 'true'
-        shell: pwsh
-        run: |
-          $build = Start-Process cmd.exe -ArgumentList '/c .github\windows-run.cmd tools\gate0-windows.cmd release' -NoNewWindow -PassThru
-          while (-not $build.WaitForExit(30000)) {
-            Get-Process swift*,clang*,*build* -ErrorAction SilentlyContinue | ForEach-Object {
-              $p=$_
-              Write-Output ("process={0} pid={1} CPU seconds={2} threads={3}" -f $p.ProcessName,$p.Id,$p.CPU,$p.Threads.Count)
-              $p.Threads | Group-Object { if ($_.ThreadState -eq "Wait") { "Wait/" + $_.WaitReason } else { $_.ThreadState } } | ForEach-Object { Write-Output ("{0} {1}" -f $_.Count,$_.Name) }
-              $p.Threads | Sort-Object { $_.TotalProcessorTime.TotalSeconds } -Descending | Select-Object -First 6 Id,ThreadState,WaitReason,TotalProcessorTime | Format-Table -AutoSize
-            }
-          }
-          exit $build.ExitCode
+        shell: cmd
+        run: .github\windows-run.cmd tools\gate0-windows.cmd release
       - name: Build Flutter with the verified libraries
         if: steps.products.outputs.hit == 'true'
         shell: cmd
@@ -209,7 +184,7 @@ jobs:
       - shell: bash
         run: grep -oE '\b(sf|gate0)_\w+' exports-all.txt | LC_ALL=C sort -u | tee exports.txt
       - uses: actions/upload-artifact@v6
-        with: { name: "${{ matrix.changed && 'changed-exports-windows' || 'exports-windows' }}", path: exports.txt, retention-days: 3 }
+        with: { name: exports-windows, path: exports.txt, retention-days: 3 }
       - uses: ./.github/actions/compiled
         with: { phase: save }
 
@@ -277,28 +252,13 @@ jobs:
         with: { name: macro-built, path: "${{ runner.temp }}/macro.tar", if-no-files-found: error, retention-days: 3 }
 
   prebuilt-android:
-    name: ${{ matrix.changed && 'Prebuilt archive (Android, one engine change)' || 'Prebuilt archive (Android)' }}
-    strategy:
-      fail-fast: false
-      matrix:
-        changed: [false, true]
+    name: Prebuilt archive (Android)
     needs: [macro-key, macro]
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
         with: { ref: 0a3ca15ae4978370f28f75aa3a518e436915dfaa }
-      - name: Measure a single change in this checkout only
-        if: matrix.changed && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/wip/ci-cache'
-        shell: bash
-        run: |
-          file=engine/Sources/_SwiftUICore/Views/Color.swift
-          printf '\n// Measure cache invalidation.\n' >> "$file"
-          git add "$file"
-          export GIT_AUTHOR_DATE=2026-12-25T00:00:00Z GIT_COMMITTER_DATE=2026-12-25T00:00:00Z
-          git -c user.name=Codex -c user.email= commit -m "Measure one source change" -m "Co-Authored-By: Codex"
-          test "$(git diff --name-only HEAD^ HEAD)" = "$file"
-          git rev-parse HEAD
       - uses: ./.github/actions/setup-android
       - uses: actions/download-artifact@v7
         with: { name: "${{ needs.macro-key.outputs.there == 'true' && 'macro-cached' || 'macro-built' }}", path: "${{ runner.temp }}/macro" }
@@ -312,7 +272,7 @@ jobs:
         with: { phase: restore }
       - run: tools/prebuilt archive android-arm64 "$RELEASE" "$RUNNER_TEMP/out" macos-arm64=.build/macro/SwiftUIMacros
       - uses: actions/upload-artifact@v6
-        with: { name: "${{ matrix.changed && 'changed-archive-android' || 'archive-android' }}", path: "${{ runner.temp }}/out/*", compression-level: 0, retention-days: 7 }
+        with: { name: archive-android, path: "${{ runner.temp }}/out/*", compression-level: 0, retention-days: 7 }
       - uses: ./.github/actions/compiled
         with: { phase: save }
 

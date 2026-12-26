@@ -1,5 +1,6 @@
 """Test branch only. Stop each plan before compilation, never change the product build."""
 import subprocess, sys, os, time, queue, threading, pathlib
+sys.stdout.reconfigure(encoding='utf-8', errors='replace')
 stats = r'''
 Get-Process swift*,clang*,*build* -ErrorAction SilentlyContinue | ForEach-Object {
   $p=$_
@@ -49,5 +50,7 @@ def plan(n, jobs, show):
             break
     subprocess.run(['taskkill','/F','/T','/PID',str(p.pid)],check=True)
     p.wait(timeout=20)
+    import shutil
+    shutil.rmtree(base[-1],ignore_errors=True)
 for n,(jobs,show) in enumerate([(None,True),(1,False),(2,True),(None,False),(1,True),(2,False)]*4):
     plan(n,jobs,show)
