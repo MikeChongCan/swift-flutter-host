@@ -26,6 +26,8 @@ public struct Color: Hashable, Sendable, CustomStringConvertible {
         case accent
         /// The text colour of a level, 0 for primary (`LabelColors`).
         case label(Int)
+        /// Platform separator colour (`LabelColors`).
+        case separator
         case opacity(Storage, Double)
         case mix(Storage, Storage, Double)
     }
@@ -112,6 +114,7 @@ public struct Color: Hashable, Sendable, CustomStringConvertible {
         case .resolved(let resolved): return resolved
         case let .dynamic(light, dark): return environment.colorScheme == .dark ? dark : light
         case .label(let level): return environment.labelColors.color(level, in: environment.colorScheme)
+        case .separator: return environment.labelColors.separator(in: environment.colorScheme)
         case .accent:
             // The system accent is gray in inactive windows (explicit tints keep their color).
             guard let tint = environment.tint else {
@@ -175,7 +178,7 @@ public struct Color: Hashable, Sendable, CustomStringConvertible {
     public static let link = dynamic(rgb(0.169, 0.4, 0.827), rgb(0.255, 0.584, 1))
     /// The accent color of controls in inactive windows.
     static let inactiveAccent = dynamic(rgb(0.667, 0.667, 0.667), rgb(0.45, 0.45, 0.45))
-    static let separator = dynamic(rgb(0, 0, 0, 0.1), rgb(1, 1, 1, 0.1))
+    static let separator = Color(storage: .separator)
     static let controlBackground = dynamic(rgb(1, 1, 1), rgb(0.118, 0.118, 0.118))
     /// Split view sidebar column (the window background on macOS 26+).
     static let sidebarBackground = dynamic(rgb(0, 0, 0, 0), rgb(1, 1, 1, 0))
@@ -202,25 +205,34 @@ public struct Color: Hashable, Sendable, CustomStringConvertible {
     static let segmentedSelection = dynamic(rgb(1, 1, 1), rgb(1, 1, 1, 0.33))
 }
 
-/// The colours of text and symbols on a platform, from primary to quaternary, and what is left of a colour of the app's own at each level.
+/// The colours of text, symbols and separators on a platform, from primary to quaternary, and what is left of a colour of the app's own at each level.
 public struct LabelColors: Hashable, Sendable {
     var light: [Color.Resolved], dark: [Color.Resolved]
     /// Nil: the opacities of the text colours, as parts of the first one.
     var ownColor: [Float]?
+    var separatorLight: Color.Resolved, separatorDark: Color.Resolved
 
     public static let macOS = LabelColors(
         light: [0.85, 0.5, 0.26, 0.1].map { Color.rgb(0, 0, 0, $0) },
-        dark: [0.85, 0.55, 0.25, 0.1].map { Color.rgb(1, 1, 1, $0) })
+        dark: [0.85, 0.55, 0.25, 0.1].map { Color.rgb(1, 1, 1, $0) },
+        separatorLight: Color.rgb(0, 0, 0, 0.1),
+        separatorDark: Color.rgb(1, 1, 1, 0.1))
 
     /// Measured on iOS 27.3.
     public static let iOS = LabelColors(
         light: [Color.rgb(0, 0, 0)] + [0.6, 0.3, 0.18].map { Color.rgb(60 / 255, 60 / 255, 67 / 255, $0) },
         dark: [Color.rgb(1, 1, 1)] + [0.6, 0.3, 0.16].map { Color.rgb(235 / 255, 235 / 255, 245 / 255, $0) },
-        ownColor: [1, 0.5, 0.25, 0.18])
+        ownColor: [1, 0.5, 0.25, 0.18],
+        separatorLight: Color.rgb(60 / 255, 60 / 255, 67 / 255, 0.29),
+        separatorDark: Color.rgb(84 / 255, 84 / 255, 88 / 255, 0.6))
 
     func color(_ level: Int, in scheme: ColorScheme) -> Color.Resolved {
         let colors = scheme == .dark ? dark : light
         return colors[min(level, colors.count - 1)]
+    }
+
+    func separator(in scheme: ColorScheme) -> Color.Resolved {
+        scheme == .dark ? separatorDark : separatorLight
     }
 
     func opacity(ofOwnColor level: Int, in scheme: ColorScheme) -> Float {
