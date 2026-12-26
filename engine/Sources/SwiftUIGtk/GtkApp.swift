@@ -601,7 +601,7 @@ final class GtkWindowController {
     }
 
     private func makeHostedItem(_ entry: ToolbarEntry) -> ToolbarItem {
-        let itemHost = GtkHost { backend in ViewGraph(rootView: entry.content, backend: backend, environment: entry.environment) }
+        let itemHost = GtkHost { backend in ViewGraph(rootView: entry.content, backend: backend, environment: entry.environment, _isWindow: false) }
         itemHost.drawsBackground = false
         gtk_widget_set_valign(itemHost.widget, GTK_ALIGN_CENTER)
         let item = ToolbarItem(widget: itemHost.widget, signature: "hosted")

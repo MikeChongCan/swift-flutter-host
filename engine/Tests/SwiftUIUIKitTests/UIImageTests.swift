@@ -7,6 +7,13 @@ import Testing
 
 /// `UnsupportedNotes` and the windows are shared by the whole process, so these tests run one after the other.
 @MainActor @Suite(.serialized) enum Shared {
+    /// The engine lays out on the main thread only. `swift test` off Apple platforms runs the main actor on another one.
+    #if canImport(ObjectiveC)
+    nonisolated static let canShowViews = true
+    #else
+    nonisolated static let canShowViews = false
+    #endif
+
     static func notes(_ action: () -> Void) -> [String] {
         _ = UnsupportedNotes.shared.take()
         action()
@@ -51,7 +58,7 @@ extension Shared {
             for length in 0..<24 { #expect(UIImage(data: png.prefix(length)) == nil) }
         }
 
-        @Test func anImageKeepsItsPlaceInTheView() {
+        @Test(.enabled(if: Shared.canShowViews)) func anImageKeepsItsPlaceInTheView() {
             let image = UIImage(data: jpeg(orientation: nil))!
             let host = TestHost(size: CGSize(width: 1000, height: 1000)) { ViewGraph(rootView: Image(uiImage: image), backend: $0) }
             defer { withExtendedLifetime(host) {} }

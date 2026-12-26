@@ -16,6 +16,7 @@ open class UIViewController: UIResponder {
         if let loaded { return loaded }
         let view = ControllerView(frame: .zero)
         view.controller = self
+        view.isDrawn = drawsItself
         loaded = view
         viewDidLoad()
         return view
@@ -28,27 +29,38 @@ open class UIViewController: UIResponder {
     /// Shows nothing here, and is reported. `completion` is not called.
     open func present(_ viewControllerToPresent: UIViewController, animated flag: Bool, completion: (() -> Void)? = nil) { note("UIViewController.present") }
 
-    /// Reported: nothing was presented.
-    open func dismiss(animated flag: Bool, completion: (() -> Void)? = nil) { note("UIViewController.dismiss") }
+    /// Closes the SwiftUI sheet that shows this controller. Anywhere else there is nothing to close: reported.
+    open func dismiss(animated flag: Bool, completion: (() -> Void)? = nil) {
+        guard let closeSheet else { note("UIViewController.dismiss"); return }
+        closeSheet()
+        completion?()
+    }
+
+    var closeSheet: (() -> Void)?
 
     open var presentedViewController: UIViewController? { nil }
     open var isBeingDismissed: Bool { false }
-    /// Keeps the delegate, which is never asked: nothing is presented.
+    /// Its delegate is never asked, because nothing is presented: reported when it is set.
     open private(set) lazy var presentationController: UIPresentationController? = UIPresentationController()
 
     /// What the controller shows is a picture of UIKit's own.
     var drawsItself: Bool { false }
-    var isInvisible: Bool { !drawsItself && view.isInvisible }
+    var isInvisible: Bool { view.isInvisible }
 
     private final class ControllerView: UIView {
         weak var controller: UIViewController?
+        /// The controller's `drawsItself`. The view can outlive it.
+        var isDrawn = false
+        override var drawsItself: Bool { isDrawn }
         override func layoutSubviews() { controller?.viewDidLayoutSubviews() }
     }
 }
 
 @MainActor
 open class UIPresentationController: NSObject {
-    public weak var delegate: (any UIAdaptivePresentationControllerDelegate)?
+    public weak var delegate: (any UIAdaptivePresentationControllerDelegate)? {
+        didSet { if delegate != nil { note("UIPresentationController.delegate") } }
+    }
     override init() {}
 }
 

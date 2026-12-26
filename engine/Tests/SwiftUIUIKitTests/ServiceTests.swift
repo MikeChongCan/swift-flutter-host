@@ -5,7 +5,7 @@ import Testing
 import _SwiftUICore
 
 extension Shared {
-    @MainActor @Suite struct ServiceTests {
+    @MainActor @Suite(.enabled(if: Shared.canShowViews)) struct ServiceTests {
         /// What the services ask of a window's backend.
         @MainActor private final class Host {
             let window: TestHost
@@ -13,11 +13,13 @@ extension Shared {
             init(width: CGFloat = 400) { window = TestHost(size: CGSize(width: width, height: 800)) { ViewGraph(rootView: Text("a"), backend: $0) } }
         }
 
-        @Test func theTextGoesToThePasteboardAndBack() {
+        @Test func theTextGoesToThePasteboardAndBack() async {
             let host = Host()
             UIPasteboard.general.string = "hello"
             #expect(host.backend.pasteboard as? [String] == ["hello"])
             #expect(UIPasteboard.general.string == "hello")
+            await Task.detached { UIPasteboard.general.string = "from another thread" }.value
+            #expect(UIPasteboard.general.string == "from another thread")
             UIPasteboard.general.string = nil
             #expect(UIPasteboard.general.string == nil)
         }

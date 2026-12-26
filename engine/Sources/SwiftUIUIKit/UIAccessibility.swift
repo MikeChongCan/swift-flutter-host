@@ -16,7 +16,10 @@ public enum UIAccessibility {
 
     /// Lets the screen reader say `argument`, a text.
     public static func post(notification: Notification, argument: Any?) {
-        guard let text = argument as? String else { return }
+        guard let text = argument as? String ?? (argument as? NSAttributedString)?.string else {
+            note("UIAccessibility.post without a text")
+            return
+        }
         #if !canImport(Accessibility)
         if AccessibilityNotification.poster == nil { note("AccessibilityNotification") }
         #endif

@@ -44,6 +44,7 @@ public struct UIApplicationDelegateAdaptor<DelegateType: NSObject & UIApplicatio
         let delegate = make(delegateType)
         wrappedValue = delegate
         UIApplication.shared.own(delegate)
+        ViewGraph._willShowWindow = { _ = UIWindow.of($0) }
         AppRuntime._whenLaunched { _ = delegate.application(.shared, didFinishLaunchingWithOptions: nil) }
     }
 }

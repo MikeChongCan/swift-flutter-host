@@ -57,11 +57,13 @@ open class UIImage: NSObject, @unchecked Sendable {
         var result = Image(_platformImage: PlatformImage(object: self, size: size))
         switch source {
         case .symbol(let name): result = Image(systemName: name)
-        case .file(let data): if let decoded = Image(_platformData: data, scale: scale) { result = decoded }
+        case .file(let data):
+            // Without a window nobody can decode it yet, so it is asked again.
+            guard let backend = ViewGraph._live.last?._backend else { return result }
+            if let decoded = backend.decodeImage(data, scale: scale) { result = Image(_platformImage: decoded) }
         case .nothing: break
         }
-        // Without a window nobody could decode it yet.
-        if !ViewGraph._live.isEmpty { shown = result }
+        shown = result
         return result
     }
 }
