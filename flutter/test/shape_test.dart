@@ -151,11 +151,53 @@ void main() {
     });
 
     test('around a point, over the direction where Flutter begins', () async {
-      // Clockwise from up to down.
+      // Clockwise from up to down: gap [90°, 270°] splits at 180° (left).
       final at = await painted(2, [0.5, 0.5, -math.pi / 2, math.pi / 2]);
       expect(at(52, 5), near(red, 8));
       expect(at(95, 50), near(0xFF7F0080));
       expect(at(52, 95), near(blue, 8));
+      expect(at(10, 40), near(red, 8));
+      expect(at(10, 60), near(blue, 8));
+    });
+
+    test('angular gradient partial, reversed, zero, full and over-360° ranges match iOS', () async {
+      const green = 0xFF00FF00;
+      const yellow = 0xFFFFFF00;
+      // -90°..180°: seam splits [180°, 270°] at 225° (top-left).
+      final partial = await painted(2, [0.5, 0.5, -math.pi / 2, math.pi], const [(0, blue), (1, yellow)]);
+      expect(partial(55, 5), near(blue, 12)); // ~275°
+      expect(partial(5, 50), near(yellow, 12)); // 180°
+      expect(partial(15, 30), near(yellow, 12)); // ~205° (second half of gap)
+      expect(partial(30, 15), near(blue, 12)); // ~245° (first half of gap)
+
+      // Reversed 180°..-90°: runs counter-clockwise from 180° (blue) to 270° (yellow); seam at 225°.
+      final rev = await painted(2, [0.5, 0.5, math.pi, -math.pi / 2], const [(0, blue), (1, yellow)]);
+      expect(rev(5, 50), near(blue, 12)); // 180°
+      expect(rev(15, 30), near(blue, 12)); // ~205°
+      expect(rev(30, 15), near(yellow, 12)); // ~245°
+      expect(rev(55, 5), near(yellow, 12)); // ~275°
+
+      // Zero span 90°..90°: 270°..90° is first colour, 90°..270° is last colour.
+      final zero = await painted(2, [0.5, 0.5, math.pi / 2, math.pi / 2], const [(0, blue), (1, yellow)]);
+      expect(zero(90, 50), near(blue)); // 0°
+      expect(zero(10, 50), near(yellow)); // 180°
+
+      // Stops 0.25..0.75 over 0°..180°: seam at 270°, blue until 45°, yellow from 135°.
+      final stops = await painted(2, [0.5, 0.5, 0, math.pi], const [(0.25, blue), (0.75, yellow)]);
+      expect(stops(90, 60), near(blue, 8)); // ~14°
+      expect(stops(10, 60), near(yellow, 8)); // ~166°
+      expect(stops(30, 10), near(yellow, 8)); // ~243°
+      expect(stops(70, 10), near(blue, 8)); // ~297°
+
+      // Over 360° (0°..540°, [red, green, blue]): last 360° ending at 180° wins -> 270° is pure green, 180° is blue.
+      final over = await painted(2, [0.5, 0.5, 0, 3 * math.pi], const [(0, red), (0.5, green), (1, blue)]);
+      expect(over(50, 5), near(green, 8)); // 270° (t = 0.5)
+      expect(over(5, 55), near(blue, 12)); // ~174° (near end = 180°, t ≈ 1)
+
+      // Reversed over 360° (540°..0°): last 360° ending at 0° wins -> 0° is blue, 270° is pure green.
+      final overRev = await painted(2, [0.5, 0.5, 3 * math.pi, 0], const [(0, red), (0.5, green), (1, blue)]);
+      expect(overRev(95, 55), near(blue, 12)); // ~6° (near end = 0°, t ≈ 1)
+      expect(overRev(50, 5), near(green, 8)); // 270° (t = 0.5)
     });
 
     test('in an ellipse as large as the node', () async {
