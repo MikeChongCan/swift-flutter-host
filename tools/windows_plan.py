@@ -53,8 +53,10 @@ def run(command, seconds=180, restarts=3, stdout=None, stderr=None):
             streams[channel].write(data)
             streams[channel].flush()
             scan = tails[channel] + data
-            if PLANNING.search(scan): planning = True
-            if BUILDING.search(scan): building = True
+            if not planning and (start := PLANNING.search(scan)):
+                # Before it, downloads show progress that looks like a build's: "[1/2189] Fetching swift-asn1".
+                planning, tails, scan = True, [b"", b""], scan[start.start():]
+            if planning and BUILDING.search(scan): building = True
             if ERROR.search(scan): failed = disarmed = True
             tails[channel] = scan[-128:]
         status = process.wait()
