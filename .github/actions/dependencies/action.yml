@@ -1,8 +1,8 @@
 name: Cache downloaded dependencies
-description: Restore or save the Cargo, Gradle or pub cache
+description: Restore or save the Cargo or Gradle cache
 inputs:
   kind:
-    description: cargo, gradle, or pub
+    description: cargo or gradle
     required: true
   phase:
     description: restore or save

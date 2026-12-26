@@ -57,8 +57,6 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
-      - uses: ./.github/actions/dependencies
-        with: { kind: pub, phase: restore }
       - run: flutter pub get
       - run: flutter analyze
       - run: flutter test
@@ -105,8 +103,6 @@ jobs:
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
       - uses: ./.github/actions/dependencies
-        with: { kind: pub, phase: restore }
-      - uses: ./.github/actions/dependencies
         with: { kind: gradle, phase: restore }
       - id: products
         uses: ./.github/actions/compiled
@@ -133,8 +129,6 @@ jobs:
       - uses: ./.github/actions/compiled
         with: { phase: save }
       - uses: ./.github/actions/dependencies
-        with: { kind: pub, phase: save }
-      - uses: ./.github/actions/dependencies
         with: { kind: gradle, phase: save }
 
   windows:
@@ -155,8 +149,6 @@ jobs:
       - uses: ./.github/actions/dependencies
         if: steps.products.outputs.hit != 'true'
         with: { kind: cargo, phase: restore }
-      - uses: ./.github/actions/dependencies
-        with: { kind: pub, phase: restore }
       - name: Build
         env:
           SF_WATCH_PLANNING: '1'
@@ -181,8 +173,6 @@ jobs:
         with: { name: exports-windows, path: exports.txt, retention-days: 3 }
       - uses: ./.github/actions/compiled
         with: { phase: save }
-      - uses: ./.github/actions/dependencies
-        with: { kind: pub, phase: save }
 
   # Prebuilt archives. First they are made, then small apps are built on computers that have only the archive.
   # Check the cached Mac plug-in on Linux before deciding whether a Mac is needed.
@@ -361,9 +351,6 @@ jobs:
           flutter-version: ${{ env.FLUTTER_VERSION }}
       - uses: ./.github/actions/dependencies
         if: matrix.on == 'Linux'
-        with: { kind: pub, phase: restore }
-      - uses: ./.github/actions/dependencies
-        if: matrix.on == 'Linux'
         with: { kind: gradle, phase: restore }
       - name: Build the APK
         if: matrix.on == 'Linux'
@@ -412,8 +399,6 @@ jobs:
         run: |
           echo "SWIFT_SECONDS=$(($(date +%s) - START))" >> "$GITHUB_ENV"
           consumer/check-build framework log.txt Gate0
-      - uses: ./.github/actions/dependencies
-        with: { kind: pub, phase: restore }
       - name: Build the app
         shell: cmd
         run: |
