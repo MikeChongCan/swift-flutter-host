@@ -113,5 +113,7 @@ sensoryFeedback
 UIKit: UIApplication.open, openSettingsURLString	
 UIKit: UIPasteboard.string	
 UIKit: UIFeedbackGenerator	
+PhotosUI: PhotosPicker	
+PhotosUI: photosPicker(isPresented:)	
 UIKit: UIViewRepresentable, shows nothing	
 UIKit: UIViewRepresentable, shows something	UIViewRepresentable, platformView

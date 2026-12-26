@@ -73,8 +73,7 @@ against both Apple SwiftUI and this SwiftUI):
 * **Styling** — colors, gradients (linear/radial/angular/elliptical), materials (as translucent
   fills), shapes (trim, inset, stroke styles, transforms), opacity/clip/shadow/scale/rotation.
 
-Not implemented by design: shaders, blur and compositing filters, Apple-only views (Maps, Photos,
-...). SwiftData is a stand-in off Apple platforms (`@Model`, containers and contexts over a JSON file;
+Not implemented by design: shaders, blur and compositing filters, Apple-only views (Maps, ...). SwiftData is a stand-in off Apple platforms (`@Model`, containers and contexts over a JSON file;
 `@Query` through SwiftUI), below.
 
 ## Libraries
@@ -94,6 +93,7 @@ Linux, Windows or Android (on Apple platforms the real framework is used); add t
 | [os](docs/os.md) | `Logger`, `os_log`, signposts (dropped) and `OSAllocatedUnfairLock` | Linux, Windows, Android | `import os` |
 | [SQLite3](docs/SQLite3.md) | SQLite's C API | Linux, Windows, Android | `import SQLite3` |
 | [UIKit](docs/UIKit.md) | What SwiftUI apps for iOS use of UIKit | Linux, Windows, Android | `import UIKit` |
+| [PhotosUI](docs/PhotosUI.md) | `PhotosPicker`, one photo or video | Linux, Windows, Android | `import PhotosUI` |
 | [SwiftUIPortability](docs/SwiftUIPortability.md) | Foundation API swift-corelibs-foundation lacks, `ChildProcess`, `DirectoryWatcher` | Linux, Windows, Android | `import SwiftUIPortability` |
 | [SecretService](docs/SecretService.md) | Secrets in the freedesktop Secret Service (libsecret) | Linux | `import SecretService` |
 

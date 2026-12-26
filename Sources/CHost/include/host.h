@@ -131,9 +131,18 @@ int32_t sf_write_clipboard(const uint8_t *text, int32_t length);
 int32_t sf_read_clipboard(const uint8_t **text, int32_t *length);
 /// Flutter plays nothing for success, warning and error before Android 11.
 bool sf_has_notification_haptics(void);
+
+/// Shows the system's picker for photos and videos and returns at once; main thread only. `done` is called once if this returns DONE, on any
+/// thread: UTF-8, valid during the call. `url` NULL: nothing was chosen. It is a content: address on Android and a path on Windows. The MIME
+/// type and the name can be NULL.
+typedef void (*sf_picked_fn)(int32_t id, const uint8_t *url, int32_t url_length, const uint8_t *type, int32_t type_length, const uint8_t *name, int32_t name_length);
+int32_t sf_pick_media(int32_t id, bool images, bool videos, sf_picked_fn done);
+/// Android: writes what a content: address stands for to a file. Not on the main thread, it can take long.
+int32_t sf_copy_media(const uint8_t *url, int32_t url_length, const uint8_t *path, int32_t path_length);
 #ifdef __ANDROID__
 /// `java`: the JNIEnv of a call from the plugin's Java code. False: Java has an exception, the plugin and this library do not fit.
 bool sf_services_register(void *java);
+bool sf_media_register(void *java);
 #endif
 
 // MARK: What every call returns (plan, rule 4)

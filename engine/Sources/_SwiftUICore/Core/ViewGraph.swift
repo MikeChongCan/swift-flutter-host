@@ -104,6 +104,11 @@ public final class ViewGraph: AttributeGraphDelegate {
         rootEnvironment._imageDecoder = ImageDecoder { [weak backend] data, scale in
             backend?.decodeImage(data, scale: scale).map { Image(_platformImage: $0) }
         }
+        #if canImport(UniformTypeIdentifiers)
+        rootEnvironment._mediaPicker = MediaPickerPresenter { [weak backend] request, completion in
+            if let backend { backend.presentMediaPicker(request, completion: completion) } else { completion(nil) }
+        }
+        #endif
         rootEnvironment._fileDialogs = FileDialogPresenter { [weak backend] request, completion in
             if let backend { backend.presentFileDialog(request, completion: completion) } else { completion(nil) }
         }

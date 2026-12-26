@@ -1,5 +1,6 @@
 import CHost
 import Foundation
+import UniformTypeIdentifiers
 import _SwiftUICore
 
 /// Services of the system that answer at once (host.h). Tests replace them.
@@ -13,6 +14,8 @@ struct SystemServices {
     var writeText: (String?) -> Answer
     /// The text only with `.done`.
     var readText: () -> (answer: Answer, text: String)
+    /// `completion` is called later, and only with `.done`.
+    var pickMedia: (MediaPickerRequest, _ completion: @escaping @MainActor (PickedMedia?) -> Void) -> Answer
     /// Whether `app-settings:` opens the app's page in the system's settings.
     var hasAppSettings: Bool
     /// Else an impact plays for success, warning and error.
@@ -48,8 +51,77 @@ struct SystemServices {
                 let result = answer(sf_read_clipboard(&text, &length))
                 return (result, result == .done ? String(decoding: UnsafeBufferPointer(start: text, count: Int(length)), as: UTF8.self) : "")
             },
+            pickMedia: { request, completion in
+                let id = MediaPicks.add(completion)
+                let result = answer(sf_pick_media(id, request.images, request.videos, mediaPicked))
+                if result != .done { MediaPicks.remove(id) }
+                return result
+            },
             hasAppSettings: hasAppSettings, hasNotificationHaptics: sf_has_notification_haptics())
     }()
+}
+
+/// The answer of the system's picker (`sf_picked_fn`), on any thread. Not a closure in main-actor code: Swift would check there that it runs on
+/// the main thread, and end the app.
+func mediaPicked(
+    _ id: Int32, _ url: UnsafePointer<UInt8>?, _ urlLength: Int32, _ type: UnsafePointer<UInt8>?, _ typeLength: Int32,
+    _ name: UnsafePointer<UInt8>?, _ nameLength: Int32
+) {
+    func text(_ bytes: UnsafePointer<UInt8>?, _ length: Int32) -> String? {
+        bytes.map { String(decoding: UnsafeBufferPointer(start: $0, count: Int(length)), as: UTF8.self) }
+    }
+    let media = text(url, urlLength).map { MediaPicks.media($0, mimeType: text(type, typeLength), name: text(name, nameLength)) }
+    // The app hears of it in the next call from Dart, which this wakes.
+    DispatchQueue.main.async { MediaPicks.end(id, media) }
+}
+
+/// The pickers that are open.
+@MainActor
+enum MediaPicks {
+    private static var waiting: [Int32: @MainActor (PickedMedia?) -> Void] = [:]
+    private static var lastID: Int32 = 0
+
+    static func add(_ completion: @escaping @MainActor (PickedMedia?) -> Void) -> Int32 {
+        lastID = lastID == .max ? 1 : lastID + 1
+        waiting[lastID] = completion
+        return lastID
+    }
+
+    static func remove(_ id: Int32) { waiting[id] = nil }
+    static func end(_ id: Int32, _ media: PickedMedia?) { waiting.removeValue(forKey: id)?(media) }
+
+    /// `url`: a path, or on Android an address that only the system can read.
+    nonisolated static func media(_ url: String, mimeType: String?, name: String?) -> PickedMedia {
+        guard url.hasPrefix("content:") else { return PickedMedia(file: URL(fileURLWithPath: url)) }
+        let isVideo = mimeType?.hasPrefix("video/") ?? false, kind: UTType = isVideo ? .movie : .image
+        let type = mimeType.flatMap { UTType(mimeType: $0, conformingTo: kind) } ?? kind
+        let file = fileName(name, type)
+        return PickedMedia(contentTypes: [type]) { (try await copy(url, named: file), true) }
+    }
+
+    /// Another app has given the name: only its last part, and only one that a file system takes.
+    nonisolated static func fileName(_ name: String?, _ type: UTType) -> String {
+        if let last = name.map({ ($0 as NSString).lastPathComponent }), !["", ".", "..", "/"].contains(last), last.utf8.count <= 255 { return last }
+        return "file" + (type.preferredFilenameExtension.map { ".\($0)" } ?? "")
+    }
+
+    private nonisolated static func copy(_ url: String, named name: String) async throws -> URL {
+        try await withCheckedThrowingContinuation { waiting in
+            // Not on Swift's own few threads: a film can take long.
+            DispatchQueue.global(qos: .userInitiated).async {
+                waiting.resume(with: Result {
+                    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+                    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                    let file = folder.appendingPathComponent(name), from = Array(url.utf8), to = Array(file.path.utf8)
+                    guard sf_copy_media(from, Int32(from.count), to, Int32(to.count)) == Int32(SF_SERVICE_DONE) else {
+                        try? FileManager.default.removeItem(at: folder)
+                        throw CocoaError(.fileReadUnknown)
+                    }
+                    return file
+                })
+            }
+        }
+    }
 }
 
 /// What Dart does for Swift with what Flutter has in itself (Wire.Op.service).

@@ -38,7 +38,7 @@ public struct UTType: Hashable, Sendable, Codable, CustomStringConvertible {
             identifier = match
             return
         }
-        let dynamic = "dyn.ext-\(ext)"
+        let dynamic = Self.dynamic("ext-\(ext)", supertype)
         Registry.declare(dynamic, conformsTo: [supertype.identifier], extensions: [ext], isDynamic: true)
         identifier = dynamic
     }
@@ -51,9 +51,14 @@ public struct UTType: Hashable, Sendable, Codable, CustomStringConvertible {
             identifier = match
             return
         }
-        let dynamic = "dyn.mime-\(mime)"
+        let dynamic = Self.dynamic("mime-\(mime)", supertype)
         Registry.declare(dynamic, conformsTo: [supertype.identifier], mimeTypes: [mime], isDynamic: true)
         identifier = dynamic
+    }
+
+    /// As on Apple platforms, the same unknown tag gives another type for another supertype.
+    private static func dynamic(_ tag: String, _ supertype: UTType) -> String {
+        "dyn.\(tag)" + (supertype == .data ? "" : ".\(supertype.identifier)")
     }
 
     public init?(tag: String, tagClass: UTTagClass, conformingTo supertype: UTType?) {
@@ -137,14 +142,12 @@ enum Registry {
 
     static func lookup(extension ext: String) -> String? {
         lock.lock(); defer { lock.unlock() }
-        // Prefer static (non-dynamic) declarations, deterministically.
         return declarations.filter { !$0.value.isDynamic && $0.value.extensions.contains(ext) }.keys.sorted().first
-            ?? declarations.first { $0.value.extensions.contains(ext) }?.key
     }
 
     static func lookup(mimeType: String) -> String? {
         lock.lock(); defer { lock.unlock() }
-        return declarations.filter { $0.value.mimeTypes.contains(mimeType) }.keys.sorted().first
+        return declarations.filter { !$0.value.isDynamic && $0.value.mimeTypes.contains(mimeType) }.keys.sorted().first
     }
 
     private static func d(_ conforms: [String], _ extensions: [String] = [], _ mime: [String] = []) -> UTType.Declaration {
@@ -215,6 +218,7 @@ enum Registry {
         "public.heic": d(["public.image"], ["heic"], ["image/heic"]),
         "public.heif": d(["public.image"], ["heif"], ["image/heif"]),
         "org.webmproject.webp": d(["public.image"], ["webp"], ["image/webp"]),
+        "public.avif": d(["public.image"], ["avif"], ["image/avif"]),
         "public.svg-image": d(["public.image", "public.xml"], ["svg"], ["image/svg+xml"]),
         "public.camera-raw-image": d(["public.image"]),
         "com.adobe.pdf": d(["public.data", "public.composite-content"], ["pdf"], ["application/pdf"]),
@@ -223,7 +227,13 @@ enum Registry {
         "public.video": d(["public.movie"]),
         "public.mpeg-4": d(["public.movie"], ["mp4"], ["video/mp4"]),
         "com.apple.quicktime-movie": d(["public.movie"], ["mov"], ["video/quicktime"]),
-        "public.avi": d(["public.movie"], ["avi"], ["video/avi"]),
+        "public.avi": d(["public.movie"], ["avi"], ["video/avi", "video/x-msvideo"]),
+        "com.apple.m4v-video": d(["public.movie"], ["m4v"], ["video/x-m4v"]),
+        "public.3gpp": d(["public.movie"], ["3gp", "3gpp"], ["video/3gpp"]),
+        "org.webmproject.webm": d(["public.movie"], ["webm"], ["video/webm"]),
+        "com.microsoft.windows-media-wmv": d(["public.movie"], ["wmv"], ["video/x-ms-wmv"]),
+        // Apple's systems do not know it themselves; apps declare it under this name.
+        "org.matroska.mkv": d(["public.movie"], ["mkv"], ["video/x-matroska"]),
         "public.audio": d(["public.audiovisual-content"]),
         "public.mp3": d(["public.audio"], ["mp3"], ["audio/mpeg"]),
         "public.mpeg-4-audio": d(["public.audio"], ["m4a"], ["audio/mp4"]),

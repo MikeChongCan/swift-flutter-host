@@ -84,7 +84,7 @@ jobs:
       - run: sudo apt-get -qq update && sudo apt-get -qq install -y libgtk-3-dev libsecret-1-dev libsqlite3-dev libssl-dev
       - uses: ./.github/actions/setup-swift
       # Of the UIKit tests only those that show no view: the others need the Mac (job "swift").
-      - run: swift test --package-path engine --filter 'CompatTests|SwiftUIUIKitTests'
+      - run: swift test --package-path engine --filter 'CompatTests|SwiftUIUIKitTests|SwiftUIPhotosUITests'
       # Android has the same Foundation. The other checks of hostnet-check are for the stand-in on Windows (docs/http.md).
       - name: Web requests
         working-directory: hostnet

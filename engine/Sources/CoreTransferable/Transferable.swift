@@ -100,6 +100,17 @@ extension Transferable {
     }
 }
 
+extension Transferable {
+    /// An item from a file: the first representation, in the type's order, that takes `contentType`. Nil if none does.
+    public static func _imported(fromFile file: URL, contentType: UTType, isOriginalFile: Bool) async throws -> Self? {
+        for entry in _transferEntries where contentType.conforms(to: entry.contentType) {
+            if let importFile = entry.importFile { return try await importFile(ReceivedTransferredFile(file: file, isOriginalFile: isOriginalFile)) }
+            if let importData = entry.importData { return try await importData(try Data(contentsOf: file)) }
+        }
+        return nil
+    }
+}
+
 public enum TransferRepresentationVisibility: Sendable { case all, team, group, ownProcess }
 
 // MARK: - Builder

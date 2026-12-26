@@ -312,6 +312,16 @@ public final class FlutterBackend: RenderBackend {
         }
     }
 
+    public func presentMediaPicker(_ request: MediaPickerRequest, completion: @escaping @MainActor (PickedMedia?) -> Void) {
+        let answer = system.pickMedia(request) { [weak self] media in
+            // The scene that asked is gone after a hot restart.
+            if self != nil { completion(media) }
+        }
+        if answer == .missing { report("photosPicker", nil) }
+        if answer == .failed { HostLog.write("error: the system shows no picker for photos") }
+        if answer != .done { completion(nil) }
+    }
+
     /// Only text goes to other apps.
     public func writeToPasteboard(_ items: [Any]) {
         let texts = items.compactMap { item -> String? in
