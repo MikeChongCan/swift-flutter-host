@@ -89,7 +89,7 @@ void main() {
       strutStyle: editor.strutStyle,
       maxLines: 1,
     )..layout(maxWidth: editable.size.width);
-    expect(offset + painter.computeDistanceToActualBaseline(TextBaseline.alphabetic), closeTo(baseline, 0.001));
+    expect(offset + painter.computeDistanceToActualBaseline(TextBaseline.alphabetic).round(), closeTo(baseline, 0.001));
     painter.dispose();
     final caret = editable.getLocalRectForCaret(const TextPosition(offset: 1)).shift(Offset(0, offset));
     expect(caret.top, lessThan(baseline));
