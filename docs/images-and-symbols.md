@@ -1,0 +1,63 @@
+# Pictures and symbols
+
+## Asset catalog pictures (`Image("name")`)
+
+Xcode asset catalogs (`.xcassets`) are converted into files that Flutter can load with `tools/image-assets`:
+
+```sh
+tools/image-assets <folder with .xcassets> <flutter-app>/assets/swift_images
+```
+
+The tool writes the image files and an `index.json` with each picture's size in points, scale files, and template intent.
+
+1. List the output folder in the Flutter app's `pubspec.yaml`:
+
+   ```yaml
+   flutter:
+     assets:
+       - assets/swift_images/
+   ```
+
+2. Load the catalog before attaching Swift, because Swift needs image sizes before its first layout:
+
+   ```dart
+   final images = await ImageCatalog.load();
+   final host = SwiftHost.attach(native, images: images);
+   ```
+
+   Dart loads the actual image files on demand when a view displays them, picking the smallest scale file that is at least the screen's pixel ratio (or the largest available).
+
+### Formats and limits of `tools/image-assets`
+
+- Needs **Python 3**.
+- **PNG** and **JPEG** are copied as-is. EXIF orientation tags that swap width and height are handled.
+- **SVG** is rendered to PNG at 1x, 2x, 3x, and 4x using `rsvg-convert` (`librsvg2-bin` on Debian/Ubuntu, `librsvg` in Homebrew). Without `rsvg-convert`, SVG files are skipped.
+- Anything left out is printed to `stderr`, and the tool exits with code `2`:
+  - Other file formats (such as PDF) that Flutter cannot show
+  - Variants with special attributes (dark appearance, gamut, locale, or similar); only default-appearance `universal`, `iphone`, and `ipad` entries are used
+  - `resizing` slices (`capInsets`) are ignored
+  - Duplicate image names across catalogs (the second one is ignored)
+
+### Runtime behavior for asset images
+
+- `Image("name")`, `.resizable()`, and `.aspectRatio(...)` work without a report.
+- `resizable(capInsets:)` and tiled resizing are not supported and are reported (`resizable capInsets or tile`).
+- A picture marked with template rendering intent in the asset catalog without a tint is reported (`Image: template intent of the asset catalog`).
+- An image name not in the loaded catalog is reported (`image <name>`).
+- Redacted images are never drawn and are reported (`Image: redacted`).
+
+## System symbols (`Image(systemName:)`)
+
+SF Symbols may only be used on Apple platforms. On Android and Windows, `Image(systemName:)` draws the nearest glyph from Google's **Material Symbols Outlined** font (Apache 2.0), bundled inside the `swift_host` Dart package (`flutter/fonts/MaterialSymbolsOutlined.ttf`). No extra setup is needed in your app.
+
+- The engine's lookup table (`engine/Sources/SwiftUISymbols/SymbolNames.swift`) maps **617** SF Symbol names to Material Symbols ligatures.
+- `.fill` variants use the font's `FILL` axis (`1`), and font weights map to the `wght` axis (clamped to `100`–`700`).
+- **Fallback:** if the full symbol name is not in the table, trailing dot-separated parts are dropped until a shorter name matches (for example, `person.crop.circle.badge.plus` falls back to `person.crop.circle`). When a fallback is used, the backend reports `image <name>, a simpler one is shown`.
+- If no shorter name matches either, the backend reports `image <name>` (and draws a red placeholder box in debug builds).
+
+## `UIImage` and `Image(uiImage:)`
+
+- `UIImage(data:)` reads pixel sizes from PNG, JPEG, GIF, and WebP headers. HEIC returns `nil` and reports `UIImage(data:) with HEIC`.
+- `UIImage(systemName:)` turns into `Image(systemName:)`.
+- Showing raw image bytes with `Image(uiImage:)` is **not yet implemented** in `FlutterBackend` (`decodeImage` reports `image data`).
+- `UIImage.jpegData`, `UIImage.cgImage`, `UIImage.draw`, and `UIGraphicsImageRenderer` are not implemented and report themselves when called.

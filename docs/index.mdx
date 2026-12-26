@@ -1,0 +1,44 @@
+import { Card, CardGrid } from '@astrojs/starlight/components';
+
+# swift-flutter-host
+
+One SwiftUI code base for Apple platforms, Android, and Windows.
+
+## What it is
+
+- On Apple platforms, your views use Apple's SwiftUI.
+- On Android and Windows, the same Swift view code runs on our fork of [v57/SwiftUI](https://github.com/v57/SwiftUI), and **Flutter draws it** in the same process.
+- There is no Compose, WinUI, GTK, or other native UI backend on Android and Windows ([VISION.md](../VISION.md)).
+- Swift's main-actor code runs on the OS main thread inside direct calls from Dart (with one Windows exception for Foundation run loop timers; see [Known limits on Windows](windows-limits.md)).
+- Unsupported APIs never fail silently: they fail to compile, show a red banner or placeholder in debug builds, or log once in release builds ([How unsupported API shows itself](unsupported-api.md)).
+
+## What it is not yet
+
+- **Not ready for production apps.** Interfaces can change without notice, and `swift_host` is not on pub.dev.
+- **No complete app shown end to end yet.** Unchanged SwiftUI view files of real apps compile now (348 of 403 view modifier names and 90 of 120 views declared in the engine; 69 of 120 tested items drawn without a report in Flutter — see [API status](API-STATUS.md)), and Gate 0 passed on Android (Pixel 3 XL). On Windows, Gate 0 runs, but not all release checks pass yet ([ROADMAP.md](../ROADMAP.md)).
+- **Only Android arm64 (Android 9+) and Windows x64** have build scripts and prebuilt archives today.
+- **Embedded Flutter views (`@FlutterView`)** are designed only, not built yet ([Embedded Flutter views](flutter-views.md)).
+- **Third-party SDKs** (analytics, payments, crash reports, ads) are not part of this framework ([SDKs of other companies](other-sdks.md)).
+
+## Start here
+
+<CardGrid>
+  <Card title="Get started on Android">
+    Build an Android arm64 release APK on Linux x64 or a Mac with an Apple chip. [Open the Android guide](get-started-android.mdoc).
+  </Card>
+  <Card title="Get started on Windows">
+    Build a Windows x64 Flutter host app with Swift 6.4.4. [Open the Windows guide](get-started-windows.md).
+  </Card>
+  <Card title="An existing iOS app">
+    Share Swift packages, keep `import SwiftUI` unchanged, and see what to replace. [Read the porting guide](existing-ios-app.md).
+  </Card>
+  <Card title="For AI agents">
+    Exact versions, checksums, and minimal app layout for coding agents building a canary APK. [Open the agent guide](for-ai-agents.md).
+  </Card>
+  <Card title="API status">
+    What compiles in the engine and what Flutter draws without a report, measured against iOS 27.0. [See API status](API-STATUS.md).
+  </Card>
+  <Card title="Prebuilt framework">
+    Download ready binaries from GitHub Releases so Swift compiles only your files. [Read about prebuilt archives](prebuilt.md).
+  </Card>
+</CardGrid>

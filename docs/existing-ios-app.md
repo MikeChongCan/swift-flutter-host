@@ -1,0 +1,47 @@
+# An existing iOS app
+
+The goal of this project is about 90% shared Swift code across Apple platforms, Android, and Windows ([VISION.md](../VISION.md)). Apple builds keep using Apple's SwiftUI; Android and Windows build the same Swift view code against this framework.
+
+## What to share
+
+Put your models, state, business logic, and SwiftUI views in one or more Swift packages.
+
+- Your Xcode project imports those packages and compiles them with Apple's SwiftUI.
+- Your Android and Windows build compiles the same packages into a dynamic library loaded by a Flutter host app.
+
+## Keeping `import SwiftUI` unchanged
+
+View files keep `import SwiftUI` as written for iOS. On Android and Windows, the framework's `SwiftUI` umbrella module re-exports:
+
+- `Foundation`, `_SwiftUICore`, `Observation`
+- `CoreTransferable`, `UniformTypeIdentifiers`
+- `FoundationNetworking`
+- `UIKit` (our stand-in module, matching iOS where `import SwiftUI` makes `UIKit` types visible)
+
+In addition to `SwiftUI`, the prebuilt archives include these modules: `FlutterBackend`, `HostNet`, `Combine`, `CryptoKit`, `SQLite3`, `os`, `Network`, `SwiftData`, `Charts`, `UIKit`, `Photos`, `PhotosUI`, `QuickLook`, and `SwiftUIPortability`.
+
+Check [API status](API-STATUS.md) to see what compiles today and what Flutter draws without a report.
+
+## Platform checks (`#if`)
+
+When a file needs different code on Apple platforms versus Android and Windows:
+
+- Use `#if canImport(Darwin)` for Apple-only code.
+- Do **not** use `#if canImport(UIKit)` to detect iOS. This framework provides a `UIKit` module on Android and Windows, so `canImport(UIKit)` is true there too.
+- Do **not** use `#if os(iOS)` if the same package also builds on macOS.
+
+## What to replace or add
+
+| Part of an iOS app | On Android and Windows |
+|---|---|
+| `@main struct MyApp: App` | Flutter owns the process and window. In your Android/Windows bridge target, export a `@_cdecl` setup function that sets `Session.makeScene` to return `ViewGraph(rootView: YourRootView(), backend: backend)`. |
+| `URLSession` | Add `-Xfrontend -import-module -Xfrontend HostNet` to your target's Swift settings. If a file imports `SwiftUI` and uses `URLSession`, add one file with `import HostNet; typealias URLSession = HostNet.URLSession`. See [Web requests on Windows](http.md). |
+| Third-party SDKs (analytics, payments, crash reports, ads) | Not part of this framework. Create a target with the same module name in your Android/Windows package, implement what you need, and report anything not yet wired with `UnsupportedNotes.shared.add(...)`. See [SDKs of other companies](other-sdks.md) and [addons/PostHog](../addons/PostHog/README.md). |
+| `.xcassets` pictures | Export them with `tools/image-assets`, list the output folder in `pubspec.yaml`, and pass `images: await ImageCatalog.load()` to `SwiftHost.attach`. See [Pictures and symbols](images-and-symbols.md). |
+| `UIViewRepresentable` and `UIViewControllerRepresentable` | Lifecycle methods run (`makeUIView`, `updateUIView`, `dismantleUIView`, `sizeThatFits`). Views that show nothing pass without a report. Views that draw UIKit content are not drawn: they are reported and show a red box in debug builds. Embedded Flutter widgets (`@FlutterView`) are designed in [Embedded Flutter views](flutter-views.md), not built yet. |
+| `NWConnection` TLS and `SecureEnclave` on Android | Need the engine's Java backend, which is not in a Flutter app, so they return errors. Use `URLSession` for HTTPS (see [Prebuilt framework](prebuilt.md)). |
+| System services (clipboard, links, haptics, photo picker, file preview) | Work through Flutter and native host hooks, with platform limits documented in [System services](system-services.md). |
+
+## Licences
+
+A published Android or Windows app must ship the licence texts from `LICENSE`, `licenses/`, and `PROVENANCE.md` (and the third-party texts included in the prebuilt archive). See [Prebuilt framework](prebuilt.md) and [PROVENANCE.md](../PROVENANCE.md).
