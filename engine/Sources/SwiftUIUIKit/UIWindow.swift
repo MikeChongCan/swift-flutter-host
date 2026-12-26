@@ -55,6 +55,12 @@ open class UIScene: UIResponder {
     public internal(set) var delegate: AnyObject?
 
     init(session: UISceneSession) { self.session = session }
+
+    public final class ConnectionOptions: NSObject {
+        /// The quick action that started the app: none here.
+        public let shortcutItem: UIApplicationShortcutItem? = nil
+    }
+
     open var activationState: ActivationState { .unattached }
 }
 
@@ -89,7 +95,13 @@ public final class UIWindowScene: UIScene {
         }
     }
 
-    func connect() {}
+    /// The app's delegate decides who the scene's delegate is.
+    func connect() {
+        guard let app = UIApplication.shared.delegate else { return }
+        guard let type = app.application(.shared, configurationForConnecting: session, options: ConnectionOptions()).delegateClass else { return }
+        guard let type = type as? any UIWindowSceneDelegate.Type else { note("UISceneConfiguration.delegateClass \(type)"); return }
+        delegate = type.init()
+    }
 }
 
 extension UIApplication {

@@ -95,7 +95,7 @@ let package = Package(
         // GTK 3 backend (Linux). Its sources are Linux-only; CGtk3 is added below when building on Linux.
         .target(name: "SwiftUIGtk", dependencies: ["_SwiftUICore", "SwiftUISymbols"]),
         // What apps for iOS use of UIKit (`import UIKit` off Apple platforms, see the target of that name).
-        .target(name: "SwiftUIUIKit", dependencies: ["_SwiftUICore", .target(name: "SwiftUIPortability", condition: .when(platforms: nonApple))]),
+        .target(name: "SwiftUIUIKit", dependencies: ["_SwiftUICore", .target(name: "SwiftUIPortability", condition: .when(platforms: nonApple))] + standIns("UniformTypeIdentifiers", "CoreGraphics")),
         // A Swift Charts subset (import SwiftUICharts instead of Charts).
         .target(name: "SwiftUICharts", dependencies: ["_SwiftUICore"]),
         // SwiftData's SwiftUI integration (@Query, .modelContainer) on Apple platforms.
