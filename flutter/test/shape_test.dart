@@ -18,6 +18,64 @@ Scene shape(void Function(Writer writer) content, {List<double> frame = const [0
 }
 
 void main() {
+  test('a colour snaps both absolute edges once through nested opacity', () async {
+    final writer = Writer();
+    writer
+      ..node(1, 6, [0.1, 0.1, 30, 30], () => writer.f32(0.5))
+      ..node(2, 6, [0.1, 0.1, 30, 30], () => writer.f32(0.5))
+      ..node(3, 2, [13, 13, 10.2, 10.2], () => writer.u32(red))
+      ..children(2, [3])
+      ..children(1, [2])
+      ..children(0, [1]);
+    final scene = Scene()
+      ..pixelRatio = 3
+      ..apply(writer.batch());
+    final at = await pixels(scene, scale: 3);
+    // 39.6 to 70.2 pixels. Rounding width alone gives 31 instead of 30.
+    expect(at(39, 50), clear);
+    expect(at(40, 50), near(0x40FF0000));
+    expect(at(69, 50), near(0x40FF0000));
+    expect(at(70, 50), clear);
+    expect(scene.nodes[3]!.position.dx, closeTo(13.2, 0.0001));
+  });
+
+  test('a half-pixel origin rounds up for colours, filled shapes, borders and clips', () async {
+    for (final kind in [2, 5, 7]) {
+      final writer = Writer();
+      writer.node(1, kind, [19 + 1 / 6, 19 + 5 / 6, 10, 10], () {
+        if (kind == 2) {
+          writer.u32(red);
+        } else if (kind == 5) {
+          writer
+            ..rectangle(0.5, 0.5, 9.5, 9.5)
+            ..f32s([10, 10])
+            ..color(blue)
+            ..color(red)
+            ..line(1);
+        } else {
+          writer.rectangle(0, 0, 10, 10);
+        }
+      });
+      if (kind == 7) {
+        writer
+          ..node(2, 2, [-5, -5, 20, 20], () => writer.u32(red))
+          ..children(1, [2]);
+      }
+      writer.children(0, [1]);
+      final scene = Scene()
+        ..pixelRatio = 3
+        ..apply(writer.batch());
+      final at = await pixels(scene, scale: 3);
+      expect(at(57, 72), clear);
+      expect(at(58, 72), red);
+      expect(at(65, 59), clear);
+      expect(at(65, 60), red);
+      expect(at(65, 68), kind == 5 ? blue : red);
+      expect(at(87, 72), red);
+      expect(at(88, 72), clear);
+    }
+  });
+
   test('the inside and the line of a shape', () async {
     final at = await pixels(shape((writer) => writer
       ..rectangle(20, 20, 80, 80)
