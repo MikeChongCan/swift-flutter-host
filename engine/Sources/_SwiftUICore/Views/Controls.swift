@@ -543,6 +543,10 @@ public struct Toggle<Label: View>: View {
     var isMixed: (() -> Bool)? = nil
     @Environment(\.customToggleStyle) private var customStyle
     @Environment(\.toggleStyle) private var kind
+    @Environment(\.interfaceFamily) private var family
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.tint) private var tint
+    @Environment(\.layoutDirection) private var direction
     @Environment(\.labelsHidden) private var labelsHidden
     @Environment(\.isInForm) private var isInForm
     @Environment(\.controlSize) private var controlSize
@@ -569,6 +573,8 @@ public struct Toggle<Label: View>: View {
             Button { isOn.wrappedValue.toggle() } label: { label }
                 .environment(\.buttonStyle, .bordered)
                 .environment(\._toggleButtonIsOn, isOn.wrappedValue)
+        } else if family == .phone && (kind == .switch || kind == .automatic) {
+            phoneSwitch
         } else if isInForm && (kind == .switch || kind == .automatic) {
             // Grouped form row: a mini switch trailing.
             if labelsHidden {
@@ -589,6 +595,57 @@ public struct Toggle<Label: View>: View {
                 _ToggleControl(isOn: isOn, isMixed: isMixed?() ?? false)._named(after: label)
                 if !labelsHidden { label.font(font ?? Font.controlFont(controlSize)) }
             }
+        }
+    }
+
+    private var phoneSwitch: some View {
+        let on = isOn.wrappedValue
+        let mixed = isMixed?() ?? false
+        let off = Color.dynamic(.init(red: 0.773, green: 0.773, blue: 0.780),
+                                .init(red: 0.353, green: 0.353, blue: 0.369))
+        let track = on || mixed ? tint ?? Color.green : off
+        let offset: CGFloat = mixed ? 0 : (on != (direction == .rightToLeft) ? 11 : -11)
+        return _PhoneControlRow(label: labelsHidden ? nil : label) {
+            ZStack {
+                Capsule().fill(track)
+                Capsule().fill(Color.white).frame(width: 37, height: 24).offset(x: offset)
+            }
+            .frame(width: 63, height: 28)
+            .opacity(isEnabled ? 1 : 0.5)
+        }
+        .frame(minHeight: 44)
+        .onTapGesture { if isEnabled { isOn.wrappedValue.toggle() } }
+        ._accessibility { properties in
+            properties.children = .combine
+            if properties.label == nil { properties.name(after: label) }
+            properties.addedTraits.insert(.isToggle)
+            properties.isOn = on
+            properties.isDisabled = !isEnabled
+            if mixed && properties.value == nil { properties.value = "Mixed" }
+            if isEnabled && !properties.actions.contains(where: { $0.kind == .standard(.default) }) {
+                properties.actions.append(AccessibilityActionHandler(kind: .standard(.default)) {
+                    isOn.wrappedValue.toggle()
+                })
+            }
+        }
+    }
+}
+
+/// The stack layout places children left to right. Keep the control at the trailing edge.
+struct _PhoneControlRow<Label: View, Control: View>: View {
+    let label: Label?
+    @ViewBuilder let control: Control
+    @Environment(\.layoutDirection) private var direction
+
+    var body: some View {
+        HStack(spacing: 0) {
+            if direction == .rightToLeft { control }
+            if let label {
+                if direction == .rightToLeft { Spacer(minLength: 8) }
+                label
+                if direction == .leftToRight { Spacer(minLength: 8) }
+            }
+            if direction == .leftToRight { control }
         }
     }
 }
@@ -1317,9 +1374,14 @@ public struct Slider<Label: View>: View {
     @Environment(\.labelsHidden) private var labelsHidden
 
     @Environment(\.isInForm) private var isInForm
+    @Environment(\.interfaceFamily) private var family
 
     public var body: some View {
-        if isInForm, let label, !labelsHidden {
+        if family == .phone {
+            _PhoneSlider(value: value, range: range, step: step, onEditingChanged: onEditingChanged,
+                         minimumLabel: minimumLabel, maximumLabel: maximumLabel)
+                ._named(after: label)
+        } else if isInForm, let label, !labelsHidden {
             _FormLabeledRow { label } control: {
                 HStack(spacing: 6) {
                     if let minimumLabel { minimumLabel }
@@ -1369,6 +1431,104 @@ extension Slider where Label == EmptyView {
         self.label = nil
         self.minimumLabel = nil
         self.maximumLabel = nil
+    }
+}
+
+private struct _PhoneSlider: View {
+    let value: Binding<Double>
+    let range: ClosedRange<Double>
+    let step: Double?
+    let onEditingChanged: (Bool) -> Void
+    let minimumLabel: AnyView?
+    let maximumLabel: AnyView?
+    @Environment(\.layoutDirection) private var direction
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\._sliderThumbVisibility) private var thumbVisibility
+    @GestureState private var dragging = false
+
+    private var span: Double { range.upperBound - range.lowerBound }
+    private var fraction: Double {
+        guard span > 0, value.wrappedValue.isFinite else { return 0 }
+        return min(1, max(0, (value.wrappedValue - range.lowerBound) / span))
+    }
+
+    var body: some View {
+        let rtl = direction == .rightToLeft
+        return HStack(spacing: 8) {
+            if let first = rtl ? maximumLabel : minimumLabel { first }
+            track
+            if let last = rtl ? minimumLabel : maximumLabel { last }
+        }
+        ._accessibility { properties in
+            properties.children = .ignore
+            properties.isDisabled = !isEnabled
+            if properties.value == nil { properties.value = fraction.formatted(.percent) }
+            if isEnabled && fraction < 1 {
+                properties.actions.append(AccessibilityActionHandler(kind: .adjust(.increment)) { adjust(increment: true) })
+            }
+            if isEnabled && fraction > 0 {
+                properties.actions.append(AccessibilityActionHandler(kind: .adjust(.decrement)) { adjust(increment: false) })
+            }
+        }
+    }
+
+    private var track: some View {
+        GeometryReader { proxy in
+            let width = proxy.size.width
+            let thumb: CGFloat = thumbVisibility == .hidden ? 0 : min(37, width)
+            let travel = width - thumb
+            let rtl = direction == .rightToLeft
+            let position = CGFloat(fraction) * travel
+            ZStack {
+                Capsule().fill(Color.gray.opacity(0.25)).frame(height: 6)
+                Capsule().fill(Color.accentColor)
+                    .frame(width: position + thumb / 2, height: 6)
+                    .offset(x: (rtl ? 1 : -1) * (width - position - thumb / 2) / 2)
+                if thumb > 0 {
+                    Capsule().fill(Color.white)
+                        .frame(width: thumb, height: 24)
+                        .offset(x: (rtl ? -1 : 1) * (position - travel / 2))
+                }
+                // A tap can still adjust the slider on a host that only forwards activations.
+                HStack(spacing: 0) {
+                    Color.clear.onTapGesture { adjust(increment: rtl) }
+                    Color.clear.onTapGesture { adjust(increment: !rtl) }
+                }
+            }
+            .simultaneousGesture(DragGesture(minimumDistance: 4)
+                .updating($dragging) { _, active, _ in active = true }
+                .onChanged { update(at: $0.location.x, thumb: thumb, travel: travel) }
+                .onEnded { update(at: $0.location.x, thumb: thumb, travel: travel) },
+                isEnabled: isEnabled && travel > 0)
+        }
+        .frame(minWidth: 0, idealWidth: 100, maxWidth: .infinity, minHeight: 44, maxHeight: 44)
+        .opacity(isEnabled ? 1 : 0.5)
+        .onChange(of: dragging) { _, active in onEditingChanged(active) }
+    }
+
+    private func update(at x: CGFloat, thumb: CGFloat, travel: CGFloat) {
+        guard isEnabled, travel > 0 else { return }
+        let position = Double((x - thumb / 2) / travel)
+        let scaled = direction == .rightToLeft ? 1 - position : position
+        setValue(range.lowerBound + scaled * span)
+    }
+
+    private func adjust(increment: Bool) {
+        guard isEnabled, span > 0 else { return }
+        let amount = step ?? span / 10
+        onEditingChanged(true)
+        setValue(value.wrappedValue + (increment ? amount : -amount))
+        onEditingChanged(false)
+    }
+
+    private func setValue(_ proposed: Double) {
+        let clamped = min(max(proposed, range.lowerBound), range.upperBound)
+        var next = clamped
+        if let step, step > 0, range.contains(proposed), proposed != range.upperBound {
+            let count = ((clamped - range.lowerBound) / step).rounded()
+            next = min(range.upperBound, range.lowerBound + count * step)
+        }
+        if next != value.wrappedValue { value.wrappedValue = next }
     }
 }
 
