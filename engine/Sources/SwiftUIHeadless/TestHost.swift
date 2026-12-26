@@ -99,7 +99,7 @@ public final class TestHost {
         if let toolbarGraph {
             toolbarGraph.setRootView(root)
         } else {
-            let toolbarGraph = ViewGraph(rootView: root, backend: toolbarBackend, proposedSize: ProposedViewSize(CGSize(width: 800, height: 52)))
+            let toolbarGraph = ViewGraph(rootView: root, backend: toolbarBackend, proposedSize: ProposedViewSize(CGSize(width: 800, height: 52)), _isWindow: false)
             toolbarGraph.clock = graph.clock
             toolbarGraph.onNeedsUpdate = { [weak self] in self?.needsFlush = true }
             self.toolbarGraph = toolbarGraph

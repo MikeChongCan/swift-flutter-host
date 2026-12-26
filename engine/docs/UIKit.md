@@ -6,7 +6,8 @@ on iOS. It is not a way to run a UIKit app: views and view controllers are not d
 The code is in `SwiftUIUIKit`, which also builds on a Mac and is tested there (`SwiftUIUIKitTests`). `UIKit` is the same module under
 Apple's name. **`canImport(UIKit)` is true on Android, Linux and Windows for every package in the build.**
 
-What compiles and has no effect says so: `RenderBackend.reportUnsupported`, or `UnsupportedNotes` for what is no view.
+What compiles and has no effect is reported: `RenderBackend.reportUnsupported`, or `UnsupportedNotes` for what is no view. **The Flutter backend shows
+these reports. The GTK, WinUI and Android backends of the engine do not read them**, so there such a call has no effect without a word.
 
 ## Colours
 
@@ -26,7 +27,8 @@ without content in the size asked for. Each is reported. HEIC is not known.
 
 ## Services
 
-They go to the backend of the newest window, which carries them out or reports them. Before the first window they are reported.
+They go to the backend of the newest window. The Flutter backend reports all of them for now. Of the engine's others, GTK has no haptics, and GTK and
+Android do not give the text of the pasteboard at once: `string` is nil. Before the first window each use is reported.
 
 - `UIPasteboard.general.string`, `UIApplication.open`, and the three feedback generators (they play what `sensoryFeedback` plays).
 - `UIAccessibility.post(notification: .announcement, …)`. `isVoiceOverRunning` is always false and reported.
@@ -40,8 +42,10 @@ window, give them their size and take them away, and the views hear about it. So
 would show something (a background, a control of UIKit) is reported.
 
 - `UIApplication.connectedScenes` has a `UIWindowScene` with one `UIWindow` for each SwiftUI window. `persistentIdentifier` is new at each start.
-- Nothing can be presented: `UIWindow.rootViewController` is nil, `present` does nothing. Both are reported. Use `.sheet`.
-- `UIDocumentPickerViewController` opens the system's file dialog when it appears, as `.fileImporter` does. Cancelled if the backend has none.
+- Nothing can be presented: `UIWindow.rootViewController` is nil, `present` does nothing. Both are reported. Use `.sheet`; `dismiss` closes the one
+  that shows the controller.
+- `UIDocumentPickerViewController` opens the system's file dialog when it appears, as `.fileImporter` does. Cancelled if the backend has none. It closes its sheet
+  after the answer.
 - `UIImagePickerController`: no source is available. One that is shown all the same is reported and counts as cancelled.
 - `UITextField`, `UITextView` are there for the names of their notifications, which are never posted (reported).
 

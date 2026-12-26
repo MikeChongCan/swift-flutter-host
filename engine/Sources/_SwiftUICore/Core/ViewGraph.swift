@@ -64,14 +64,19 @@ public final class ViewGraph: AttributeGraphDelegate {
     // For the UIKit module, whose windows and services belong to no view.
     private struct Weak { weak var graph: ViewGraph? }
     private static var graphs: [Weak] = []
-    /// The graphs on screen, the newest last.
-    public static var _live: [ViewGraph] { graphs.compactMap(\.graph).filter { !$0.isTornDown } }
+    /// The windows on screen, the newest last.
+    public static var _live: [ViewGraph] { graphs.compactMap(\.graph).filter { !$0.isTornDown && $0._isWindow } }
+    /// False for a part of a window with a graph of its own (a toolbar item).
+    public let _isWindow: Bool
+    /// Called for each new window before its views are made.
+    public static var _willShowWindow: (@MainActor (ViewGraph) -> Void)?
     public var _backend: (any RenderBackend)? { renderer.backend }
     public var _environment: EnvironmentValues { environment.peekValue ?? EnvironmentValues() }
     /// The `UIWindow` of this graph.
     public var _window: AnyObject?
 
-    public init<Root: View>(rootView: Root, backend: any RenderBackend, environment: EnvironmentValues = EnvironmentValues(), proposedSize: ProposedViewSize = .unspecified) {
+    public init<Root: View>(rootView: Root, backend: any RenderBackend, environment: EnvironmentValues = EnvironmentValues(), proposedSize: ProposedViewSize = .unspecified, _isWindow: Bool = true) {
+        self._isWindow = _isWindow
         rootSubgraph = Subgraph(graph: graph)
         renderer = Renderer(backend: backend, tracer: tracer)
         let clock = self.clock
@@ -101,12 +106,14 @@ public final class ViewGraph: AttributeGraphDelegate {
             if let backend { backend.presentFileDialog(request, completion: completion) } else { completion(nil) }
         }
         self.environment = Attribute(rootSubgraph, value: rootEnvironment)
-        defer { Self.graphs = Self.graphs.filter { $0.graph != nil } + [Weak(graph: self)] }
         graph.delegate = self
         animationTime = Attribute(rootSubgraph, value: 0, isEqual: { $0 == $1 })
         graph.willChangeSource = { [unowned self] in
             if !Transaction.current.isEmpty { pendingTransaction.merge(Transaction.current) }
         }
+
+        Self.graphs = Self.graphs.filter { $0.graph != nil } + [Weak(graph: self)]
+        if _isWindow { Self._willShowWindow?(self) }
 
         let root = Attribute<Root>(rootSubgraph, value: rootView)
         root.label = "root view"

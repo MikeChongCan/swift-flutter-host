@@ -25,7 +25,7 @@ open class UIWindow: UIView {
         graph._window = window
         let scene = UIWindowScene(window: window)
         (window.scene, window.windowScene) = (scene, scene)
-        scene.connect()
+        if graph._isWindow { scene.connect() }
         return window
     }
 

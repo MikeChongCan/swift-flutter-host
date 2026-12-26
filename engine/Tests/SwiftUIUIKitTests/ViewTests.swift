@@ -66,7 +66,7 @@ private struct Camera: UIViewControllerRepresentable {
 }
 
 extension Shared {
-    @MainActor @Suite struct ViewTests {
+    @MainActor @Suite(.enabled(if: Shared.canShowViews)) struct ViewTests {
         private func host(_ view: some View, width: CGFloat = 300) -> TestHost {
             TestHost(size: CGSize(width: width, height: 200)) { ViewGraph(rootView: view, backend: $0, proposedSize: ProposedViewSize(width: width, height: 200)) }
         }
@@ -115,14 +115,18 @@ extension Shared {
             #expect(key.traitCollection.userInterfaceStyle == .dark && key.windowScene?.activationState == .background)
         }
 
-        @Test func aWindowKeepsNoGraphAlive() {
+        @Test func aWindowWithANativeViewGoesAway() {
             weak var window: UIWindow?
-            do {
-                let host = host(Text("a"))
-                window = UIWindow.of(host.graph)
-                #expect(window != nil)
+            weak var graph: ViewGraph?
+            func show() {
+                let host = host(Switch(log: Log()))
+                host.graph.setRootView(Switch(log: Log(), isColoured: true))
+                host.graph.update()
+                (window, graph) = (UIWindow.of(host.graph), host.graph)
+                #expect(window?.subviews.count == 1)
             }
-            #expect(window == nil)
+            show()
+            #expect(window == nil && graph == nil)
         }
 
         @Test func aPickerAsksTheSystemAndAnswersOnce() async {
@@ -140,6 +144,39 @@ extension Shared {
             host.graph.update()
             await mainQueue()
             #expect(log.lines == ["cancelled"])
+        }
+
+        private struct Sheet: View {
+            let log: Log
+            @State private var isShown = true
+            var body: some View {
+                Text(isShown ? "open" : "closed").sheet(isPresented: $isShown) { FolderPicker(log: log) }
+            }
+        }
+
+        @Test func aPickerClosesItsSheet() async {
+            let log = Log(), host = host(Sheet(log: log))
+            // The sheet comes with one update, its content's appearance with the next turn of the main queue.
+            for _ in 0..<5 { host.graph.update(); await mainQueue() }
+            #expect(log.lines == ["cancelled"] && host.backend.fileDialogs.count == 1)
+            host.finishAnimations()
+            #expect(host.texts == ["closed"])
+        }
+
+        @Test func aHostedViewAndALateColourAreReported() {
+            struct Hosted: UIViewRepresentable {
+                func makeUIView(context: Context) -> UIView { UIHostingController(rootView: Text("lost")).view }
+                func updateUIView(_ view: UIView, context: Context) {}
+            }
+            var kept: TestHost?
+            #expect(Shared.notes { kept = host(Hosted()); kept?.graph.update() } == ["UIViewRepresentable"])
+            let log = Log()
+            kept = host(ProbeView(log: log))
+            kept?.graph.update()
+            let probe = kept.flatMap { UIWindow.of($0.graph).subviews.first }
+            let label = UIView()
+            #expect(Shared.notes { probe?.addSubview(label) } == [])
+            #expect(Shared.notes { label.backgroundColor = .systemRed } == ["UIViewRepresentable"])
         }
 
         @Test func thereIsNoCamera() async {

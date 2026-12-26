@@ -27,8 +27,8 @@ open class UIView: UIResponder {
         didSet { if frame.size != oldValue.size { layoutSubviews() } }
     }
     open var bounds: CGRect { CGRect(origin: .zero, size: frame.size) }
-    open var backgroundColor: UIColor?
-    open var alpha: CGFloat = 1
+    open var backgroundColor: UIColor? { didSet { looksChanged() } }
+    open var alpha: CGFloat = 1 { didSet { looksChanged() } }
     open var isUserInteractionEnabled = true
     open var accessibilityIdentifier: String?
 
@@ -52,6 +52,7 @@ open class UIView: UIResponder {
         superview?.subviews.removeAll { $0 === self }
         superview = parent
         parent?.subviews.append(self)
+        parent?.looksChanged()
         didMoveToSuperview()
         if window !== before { windowChanged() }
     }
@@ -59,6 +60,13 @@ open class UIView: UIResponder {
     private func windowChanged() {
         didMoveToWindow()
         for view in subviews { view.windowChanged() }
+    }
+
+    /// For the representable around the view: something in it may now show.
+    var onLooksChange: (() -> Void)?
+    private func looksChanged() {
+        onLooksChange?()
+        superview?.looksChanged()
     }
 
     open func willMove(toSuperview newSuperview: UIView?) {}

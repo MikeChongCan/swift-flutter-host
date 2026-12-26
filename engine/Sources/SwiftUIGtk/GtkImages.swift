@@ -77,8 +77,8 @@ enum GtkImages {
         if error != nil { g_error_free(error); error = nil }
         gdk_pixbuf_loader_close(loader, &error)
         if let error { g_error_free(error) }
-        guard written != 0, let pixbuf = gdk_pixbuf_loader_get_pixbuf(loader) else { return nil }
-        g_object_ref(UnsafeMutableRawPointer(pixbuf))
+        // Upright: a camera saves a photo as it held it, with a note about the turn. The result is a reference of our own.
+        guard written != 0, let loaded = gdk_pixbuf_loader_get_pixbuf(loader), let pixbuf = gdk_pixbuf_apply_embedded_orientation(loaded) else { return nil }
         return GtkPixbuf(pixbuf: pixbuf)
     }
 

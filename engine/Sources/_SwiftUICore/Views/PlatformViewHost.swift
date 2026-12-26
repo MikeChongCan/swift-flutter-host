@@ -72,7 +72,8 @@ public func _makePlatformViewHost<V>(
     let environment = inputs.environment
     let host = inputs.host
     let scope = inputs.animationScope
-    let content = Attribute<RenderContent>(inputs.subgraph, isEqual: { $0 == $1 }) {
+    // The host keeps this attribute, so the attribute must not keep the host.
+    let content = Attribute<RenderContent>(inputs.subgraph, isEqual: { $0 == $1 }) { [unowned host] in
         let value = view.attribute.value
         let env = environment.value
         let transaction = scope?.resolve(host.currentTransaction) ?? host.currentTransaction

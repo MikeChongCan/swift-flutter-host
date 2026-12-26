@@ -33,18 +33,23 @@ private struct TestApp: App {
 }
 
 extension Shared {
-    @MainActor @Suite struct ApplicationTests {
+    @MainActor @Suite(.enabled(if: Shared.canShowViews)) struct ApplicationTests {
         /// One test, because a process has one application.
         @Test func theDelegateHearsOfTheLaunchTheWindowAndTheFailure() async {
             #expect(Shared.notes { _ = AppRuntime.prepare(TestApp.self) } == ["UIApplication.shortcutItems"])
-            #expect(heard == ["app", "launched", "body, true"])
+            // The engine reads the body once for the scenes and once for the commands.
+            #expect(heard.prefix(3) == ["app", "launched", "body, true"] && !heard.dropFirst(3).contains("launched"))
             #expect(UIApplication.shared.shortcutItems?.map(\.type) == ["new"])
 
             heard = []
             let host = TestHost { ViewGraph(rootView: Text("a"), backend: $0) }
-            #expect(UIWindow.of(host.graph).windowScene?.delegate is SceneDelegate)
-            _ = UIWindow.of(host.graph)
+            // Nobody asked for the window.
             #expect(heard == ["scene, no action"])
+            #expect(UIWindow.of(host.graph).windowScene?.delegate is SceneDelegate)
+            #expect(heard == ["scene, no action"])
+            let item = TestHost { ViewGraph(rootView: Text("item"), backend: $0, _isWindow: false) }
+            #expect(heard == ["scene, no action"] && UIApplication.shared.connectedScenes.count == 1)
+            withExtendedLifetime(item) {}
 
             heard = []
             #expect(Shared.notes { UIApplication.shared.registerForRemoteNotifications() } == ["UIApplication.registerForRemoteNotifications"])

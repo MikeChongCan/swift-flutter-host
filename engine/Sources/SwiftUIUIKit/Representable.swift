@@ -34,7 +34,8 @@ extension UIViewRepresentable {
     public var body: Never { fatalError("UIViewRepresentable has no body") }
 
     public static func _makeView(view: _GraphValue<Self>, inputs: _ViewInputs) -> _ViewOutputs {
-        let window = UIWindow.of(inputs._graph)
+        // The graph keeps its window, not this closure.
+        weak let window = UIWindow.of(inputs._graph)
         return _makePlatformViewHost(view: view, inputs: inputs, make: { value, environment, transaction in
             let coordinator = value.makeCoordinator()
             let context = Context(coordinator: coordinator, transaction: transaction, environment: environment)
@@ -44,7 +45,7 @@ extension UIViewRepresentable {
             let context = Context(coordinator: provider.coordinator, transaction: transaction, environment: environment)
             (provider.representable, provider.context) = (value, context)
             value.updateUIView(provider.view, context: context)
-            if provider.view.superview == nil { window.addSubview(provider.view) }
+            if provider.view.superview == nil { window?.addSubview(provider.view) }
         })
     }
 
@@ -61,6 +62,7 @@ private final class ViewProvider<R: UIViewRepresentable>: _PlatformViewProvider 
 
     init(view: R.UIViewType, coordinator: R.Coordinator, representable: R, context: R.Context) {
         (self.view, self.coordinator, self.representable, self.context) = (view, coordinator, representable, context)
+        reportLater(view, "UIViewRepresentable")
     }
 
     var platformView: AnyObject { view }
@@ -103,16 +105,18 @@ extension UIViewControllerRepresentable {
     public var body: Never { fatalError("UIViewControllerRepresentable has no body") }
 
     public static func _makeView(view: _GraphValue<Self>, inputs: _ViewInputs) -> _ViewOutputs {
-        let window = UIWindow.of(inputs._graph)
+        // The graph keeps its window, not this closure.
+        weak let window = UIWindow.of(inputs._graph)
         return _makePlatformViewHost(view: view, inputs: inputs, make: { value, environment, transaction in
             let coordinator = value.makeCoordinator()
             let context = Context(coordinator: coordinator, transaction: transaction, environment: environment)
             return ControllerProvider<Self>(controller: value.makeUIViewController(context: context), coordinator: coordinator)
         }, update: { provider, value, environment, transaction in
             let provider = provider as! ControllerProvider<Self>
+            provider.controller.closeSheet = environment.isPresented ? { environment.dismiss() } : nil
             value.updateUIViewController(provider.controller, context: Context(coordinator: provider.coordinator, transaction: transaction, environment: environment))
             if provider.controller.view.superview == nil {
-                window.addSubview(provider.controller.view)
+                window?.addSubview(provider.controller.view)
                 // After this update: the app's answer may change its state.
                 DispatchQueue.main.async { [weak provider] in if let provider, !provider.isGone { provider.controller.viewDidAppear(false) } }
             }
@@ -129,7 +133,10 @@ private final class ControllerProvider<R: UIViewControllerRepresentable>: _Platf
     let coordinator: R.Coordinator
     private(set) var isGone = false
 
-    init(controller: R.UIViewControllerType, coordinator: R.Coordinator) { (self.controller, self.coordinator) = (controller, coordinator) }
+    init(controller: R.UIViewControllerType, coordinator: R.Coordinator) { 
+        (self.controller, self.coordinator) = (controller, coordinator)
+        reportLater(controller.view, "UIViewControllerRepresentable")
+    }
 
     var platformView: AnyObject { controller.view }
     var isInvisible: Bool { reportedInvisible(controller.isInvisible, "UIViewControllerRepresentable") }
@@ -147,6 +154,12 @@ private final class ControllerProvider<R: UIViewControllerRepresentable>: _Platf
 private func reportedInvisible(_ isInvisible: Bool, _ api: String) -> Bool {
     if !isInvisible { note(api) }
     return isInvisible
+}
+
+/// The view may get its colour or its subviews only when it is in its window, or later still.
+@MainActor
+private func reportLater(_ view: UIView, _ api: String) {
+    view.onLooksChange = { [weak view] in if let view { _ = reportedInvisible(view.isInvisible, api) } }
 }
 
 /// The view's own size where it has one, else what is offered, 10 if nothing is.
