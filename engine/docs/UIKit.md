@@ -23,3 +23,12 @@ backend decode it once; a backend that cannot reports it and keeps the place fre
 
 There is no encoder and no drawing: `jpegData` and `cgImage` are nil, `draw(in:)` does nothing, and `UIGraphicsImageRenderer` gives an image
 without content in the size asked for. Each is reported. HEIC is not known.
+
+## Services
+
+They go to the backend of the newest window, which carries them out or reports them. Before the first window they are reported.
+
+- `UIPasteboard.general.string`, `UIApplication.open`, and the three feedback generators (they play what `sensoryFeedback` plays).
+- `UIAccessibility.post(notification: .announcement, …)`. `isVoiceOverRunning` is always false and reported.
+- `UIDevice`: the name and version of the real system. A pad is a window of at least 600 by 600 points.
+- `openSettingsURLString` cannot be opened and is reported.
