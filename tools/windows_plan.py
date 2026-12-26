@@ -3,7 +3,7 @@
 import queue, re, subprocess, sys, threading, time
 
 PLANNING = re.compile(rb"(?:^|[\r\n])\[(?:Computing dependencies|Provisioning|Pre-planning|Planning)")
-BUILDING = re.compile(rb"(?:^|[\r\n])\[(?:Constructing|Starting|\d)")
+BUILDING = re.compile(rb"(?:^|[\r\n])\[(?:Constructing [0-9]|Starting|\d)")
 ERROR = re.compile(rb"\berror\s*:", re.IGNORECASE)
 
 
