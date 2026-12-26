@@ -29,10 +29,14 @@ enum Wire {
 
     enum ButtonFlags {
         static let enabled: UInt8 = 1
-        /// Dart shows it dimmed while it is held.
+        /// Dart shows it dimmed while it is held (0.20 for default/borderless in light mode).
         static let dims: UInt8 = 2
         /// Swift is told when it is held and let go: the app's own style draws that.
         static let hearsPress: UInt8 = 4
+        /// Held opacity for default/borderless in dark mode (0.40).
+        static let dimsDark: UInt8 = 8
+        /// Held opacity for `.plain` buttons in light and dark mode (0.75).
+        static let dimsPlain: UInt8 = 16
     }
 
     enum NodeKind: UInt8 {

@@ -209,7 +209,13 @@ public final class FlutterBackend: RenderBackend {
             operations.bool(field.wantsFocus)
         case .button(let button):
             for part in button.unsupportedParts { report("Button: \(part)", node) }
-            operations.u8((button.isEnabled ? Wire.ButtonFlags.enabled : 0) | Wire.ButtonFlags.dims)
+            var flags: UInt8 = (button.isEnabled ? Wire.ButtonFlags.enabled : 0) | Wire.ButtonFlags.dims
+            if button.style == .plain {
+                flags |= Wire.ButtonFlags.dimsPlain
+            } else if button.colorScheme == .dark {
+                flags |= Wire.ButtonFlags.dimsDark
+            }
+            operations.u8(flags)
         case .effect(.tapTarget):
             if node.actions.primary == nil { report("gesture", node) } else { operations.u8(Wire.ButtonFlags.enabled | (node.actions.pressed == nil ? 0 : Wire.ButtonFlags.hearsPress)) }
         case .shape(let shape):
