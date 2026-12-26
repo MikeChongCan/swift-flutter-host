@@ -72,6 +72,7 @@ jobs:
       - uses: actions/checkout@v7
       - run: sudo apt-get -qq update && sudo apt-get -qq install -y librsvg2-bin
       - run: python3 tests/tools/image_assets_test.py
+      - run: python3 tests/tools/windows_plan_test.py
 
   http:
     name: Web adapter tests (Rust, Windows)
@@ -145,7 +146,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-windows
-        with: { tools: cargo }
+        with: { tools: cargo python }
       - shell: bash
         run: echo "START=$(date +%s)" >> "$GITHUB_ENV"
       - id: products
@@ -157,6 +158,8 @@ jobs:
       - uses: ./.github/actions/dependencies
         with: { kind: pub, phase: restore }
       - name: Build
+        env:
+          SF_WATCH_PLANNING: '1'
         if: steps.products.outputs.hit != 'true'
         shell: cmd
         run: .github\windows-run.cmd tools\gate0-windows.cmd release

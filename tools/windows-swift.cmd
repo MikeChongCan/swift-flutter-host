@@ -37,7 +37,12 @@ for /f "delims=" %%p in ('swift build %BUILD% --show-bin-path') do set "BIN=%%p"
 if not defined BIN exit /b 1
 rem SwiftPM does not see when only the Rust library is new.
 if exist "%BIN%\%PRODUCT%.dll" del "%BIN%\%PRODUCT%.dll"
-call swift build %BUILD% --product %PRODUCT% %LINK% %ARGUMENTS% || exit /b 1
+rem CI supplies Python. Apps outside CI still need only Swift and Flutter.
+if defined SF_WATCH_PLANNING (
+  python "%~dp0windows_plan.py" %BUILD% --product %PRODUCT% %LINK% %ARGUMENTS% || exit /b 1
+) else (
+  call swift build %BUILD% --product %PRODUCT% %LINK% %ARGUMENTS% || exit /b 1
+)
 if exist "%APP%\windows\swift-libraries" rmdir /s /q "%APP%\windows\swift-libraries"
 mkdir "%APP%\windows\swift-libraries"
 copy /y "%BIN%\*.dll" "%APP%\windows\swift-libraries\" >nul || exit /b 1

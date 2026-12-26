@@ -67,6 +67,7 @@ part of the framework is compiled there. Only if every job is green, `tools/publ
 - a pushed tag such as `v1.2.3`: a normal release with this version. If it exists already, the job fails and changes nothing.
 
 On Windows SwiftPM 6.4.4 plans the build of the archive in about 5 seconds, but in about one of five runs in minutes, once in 53. The cause is in
-SwiftPM. `tools/prebuilt` stops such a plan after a minute and starts it again.
+SwiftPM. During planning only, the Windows source build in CI and `tools/prebuilt` stop Swift after three minutes
+without output and restart it up to three times. A reported error, a normal exit or the start of compilation prevents a restart.
 
 `tools/publish-release --dry-run` checks the files and prints what it would change. A new Swift version needs a new archive.
