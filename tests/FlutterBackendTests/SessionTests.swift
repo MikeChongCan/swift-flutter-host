@@ -23,7 +23,7 @@ import _SwiftUICore
 struct Batch {
     var operations: [Wire.Op] = [], texts: [Int32: String] = [:], fieldCarriesText: [Int32: Bool] = [:], buttons: [Int32] = [], buttonFlags: [Int32: UInt8] = [:], textColors: [String: UInt32] = [:], fields: [Int32] = [], reports: [String] = []
     var kinds: [Int32: Wire.NodeKind] = [:], opacities: [Float] = [], shapes: [Shape] = [], images: [Image] = [], symbols: [Symbol] = [], frames: [Int32: CGSize] = [:], scrolls: [Int32: Scroll] = [:]
-    var spoken: [Int32: Spoken] = [:], pictureNames: [String] = [], services: [DartService] = [], gradients: [[(location: Float, color: UInt32)]] = []
+    var spoken: [Int32: Spoken] = [:], pictureNames: [String] = [], services: [DartService] = [], gradients: [[(location: Float, color: UInt32)]] = [], gradientGeometry: [(kind: UInt8, x: Float, y: Float, a: Float, b: Float)] = []
     struct Spoken: Equatable {
         var flags: UInt8 = 0, label: String?, value: String?, hint: String?, identifier: String?, added = 0, removed = 0, level: UInt8 = 0, children: UInt8 = 0, isOn: UInt8 = 0
         var priority: Float = 0, actions: [String] = []
@@ -55,7 +55,7 @@ struct Batch {
             case 0: return (nil, 0)
             case 1: return (integer(UInt32.self), 0)
             default:
-                at += 17
+                gradientGeometry.append((integer(UInt8.self), float(), float(), float(), float()))
                 gradients.append((0..<integer(Int32.self)).map { _ in (float(), integer(UInt32.self)) })
                 return (nil, gradients.last!.count)
             }
@@ -1066,5 +1066,21 @@ struct Batch {
     @Test func anEvenOddFillIsReported() {
         let batch = frame(session(VStack { Color.red.clipShape(Circle(), style: FillStyle(eoFill: true)); Circle().fill(.red, style: FillStyle(eoFill: true)) }), 100)
         #expect(batch.reports.sorted() == ["clipShape", "fill"])
+    }
+
+    /// Angular gradient angles go on the wire in radians; `angle:` and `.conicGradient` span a full turn from that angle.
+    @Test func angularGradientsSendAnglesInRadians() {
+        let batch = frame(session(VStack {
+            Circle().stroke(AngularGradient(colors: [.blue, .yellow], center: .center, startAngle: .degrees(-90), endAngle: .degrees(180)), lineWidth: 10)
+            Rectangle().fill(AngularGradient(colors: [.blue, .yellow], center: .center, angle: .degrees(45)))
+            Rectangle().fill(.conicGradient(colors: [.blue, .yellow], center: .center, angle: .degrees(45)))
+        }), 100)
+        #expect(batch.gradientGeometry.count == 3)
+        let first = batch.gradientGeometry[0]
+        #expect(first.kind == 2 && abs(first.a - Float(-.pi / 2)) < 1e-4 && abs(first.b - Float(.pi)) < 1e-4)
+        for geo in batch.gradientGeometry.dropFirst() {
+            #expect(geo.kind == 2 && abs(geo.a - Float(.pi / 4)) < 1e-4 && abs(geo.b - Float(9 * .pi / 4)) < 1e-4)
+        }
+        #expect(batch.reports.isEmpty)
     }
 }

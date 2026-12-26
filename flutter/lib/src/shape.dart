@@ -79,21 +79,55 @@ class WirePaint {
       case 1:
         return _radial(center, a, b, null);
       case 2:
-        // From one angle to another, also over the direction where Flutter's own angles begin: turned to begin there.
-        final isReversed = b < a, span = math.min((b - a).abs(), 2 * math.pi);
-        return ui.Gradient.sweep(
-          center,
-          isReversed ? _colors.reversed.toList() : _colors,
-          isReversed ? [for (final stop in _stops.reversed) 1 - stop] : _stops,
-          ui.TileMode.clamp,
-          0,
-          math.max(span, 1e-4),
-          _turned(center, math.min(a, b)),
-        );
+        return _angular(center, a, b);
       default:
         // A circle of the diameter 1, as large as the node.
         return _radial(ui.Offset.zero, a / 2, b / 2, _moved(center, math.max(size.width, 1e-3), math.max(size.height, 1e-3)));
     }
+  }
+
+  /// Angular gradient matching iOS: for |span| <= 2π, the seam splits the un-gradiented gap in half
+  /// (first half in the first colour, second half in the last). For |span| > 2π, the last full turn
+  /// ending at `end` overwrites earlier laps.
+  ui.Shader _angular(ui.Offset center, double start, double end) {
+    const turn = 2 * math.pi;
+    final span = end - start, absSpan = span.abs(), isReversed = span < 0;
+    if (absSpan <= turn) {
+      final seam = (start + end) / 2 + math.pi;
+      final colors = isReversed ? _colors.reversed.toList() : _colors;
+      final stops = isReversed ? [for (final s in _stops.reversed) 1.0 - s] : _stops;
+      final halfGap = (turn - absSpan) / (2 * turn);
+      final mapped = [for (final s in stops) halfGap + s * (1 - 2 * halfGap)];
+      return ui.Gradient.sweep(center, colors, mapped, ui.TileMode.clamp, 0, turn, _turned(center, seam));
+    }
+    final t0 = 1.0 - turn / absSpan;
+    final slicedColors = <ui.Color>[_colorAt(t0)], slicedStops = <double>[0.0];
+    for (var i = 0; i < _stops.length; i++) {
+      if (_stops[i] > t0) {
+        slicedStops.add((_stops[i] - t0) / (1 - t0));
+        slicedColors.add(_colors[i]);
+      }
+    }
+    if (slicedStops.length < 2) {
+      slicedStops.add(1.0);
+      slicedColors.add(_colors.last);
+    }
+    final colors = isReversed ? slicedColors.reversed.toList() : slicedColors;
+    final stops = isReversed ? [for (final s in slicedStops.reversed) 1.0 - s] : slicedStops;
+    return ui.Gradient.sweep(center, colors, stops, ui.TileMode.clamp, 0, turn, _turned(center, end));
+  }
+
+  ui.Color _colorAt(double t) {
+    if (t <= _stops.first) return _colors.first;
+    if (t >= _stops.last) return _colors.last;
+    for (var i = 1; i < _stops.length; i++) {
+      if (t <= _stops[i]) {
+        final span = _stops[i] - _stops[i - 1];
+        final part = span > 0 ? (t - _stops[i - 1]) / span : 1.0;
+        return ui.Color.lerp(_colors[i - 1], _colors[i], part)!;
+      }
+    }
+    return _colors.last;
   }
 
   /// Flutter's circle starts in the middle, so the stops move out to the first radius.

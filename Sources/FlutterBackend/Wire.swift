@@ -151,7 +151,7 @@ struct ByteWriter {
             switch gradient.kind {
             case .linear(let start, let end): geometry(0, start, end.x, end.y)
             case .radial(let center, let start, let end): geometry(1, center, start, end)
-            case .angular(let center, let start, let end): geometry(2, center, CGFloat(start), CGFloat(end))
+            case .angular(let center, let start, let end): geometry(2, center, CGFloat(start * .pi / 180), CGFloat(end * .pi / 180))
             case .elliptical(let center, let start, let end): geometry(3, center, start, end)
             }
             let stops = gradient.stopsInSRGB
