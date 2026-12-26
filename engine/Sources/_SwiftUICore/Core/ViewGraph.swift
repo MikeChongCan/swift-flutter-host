@@ -85,6 +85,7 @@ public final class ViewGraph: AttributeGraphDelegate {
         proposal = Attribute(rootSubgraph, value: proposedSize, isEqual: { $0 == $1 })
         var rootEnvironment = environment
         rootEnvironment.automaticButtonStyle = backend.automaticButtonStyle
+        rootEnvironment[DefaultTextFontKey.self] = backend.defaultTextFont
         rootEnvironment.dimsDisabledContent = backend.dimsDisabledContent
         rootEnvironment.labelColors = backend.labelColors
         CornerRule.isApple = backend.drawsAppleCorners

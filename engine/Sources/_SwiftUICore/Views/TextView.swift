@@ -35,7 +35,8 @@ extension Text: View {
         let tracer = inputs.tracer
         let path = inputs.path
         let layout = inputs.makeLayoutAttribute {
-            TextLayoutComputer(text: resolved.value, services: services, path: path, tracer: tracer)
+            TextLayoutComputer(text: resolved.value, services: services,
+                               scale: services.measuresTextInPixels ? environment.value.displayScale : nil, path: path, tracer: tracer)
         }
         return _ViewOutputs(layout: layout)
     }
@@ -45,8 +46,11 @@ final class TextLayoutComputer: LayoutComputer {
     let text: ResolvedText
     unowned let services: any PlatformServices
 
-    init(text: ResolvedText, services: any PlatformServices, path: ViewPath, tracer: UpdateTracer) {
+    private let scale: CGFloat?
+
+    init(text: ResolvedText, services: any PlatformServices, scale: CGFloat?, path: ViewPath, tracer: UpdateTracer) {
         self.text = text
+        self.scale = scale
         self.services = services
         super.init(path: path, tracer: tracer)
     }
@@ -57,6 +61,7 @@ final class TextLayoutComputer: LayoutComputer {
     private var natural: [(width: CGFloat?, size: CGSize)] = []
 
     private lazy var ideal = services.measureText(text, proposal: .unspecified)
+    private lazy var lineMetrics = services.textLineMetrics(text)
     private lazy var firstBaseline = services.firstBaseline(of: text)
 
     private func naturalSize(width: CGFloat?) -> CGSize {
@@ -81,6 +86,7 @@ final class TextLayoutComputer: LayoutComputer {
         for entry in lineHeights where entry.width == width { return entry.height }
         var line = text
         line.lineLimit = 1
+        if scale != nil { line.minimumLines = nil }
         let height = services.measureText(line, proposal: ProposedViewSize(width: width, height: nil)).height
         if lineHeights.count >= 4 { lineHeights.removeFirst() }
         lineHeights.append((width, height))
@@ -114,8 +120,14 @@ final class TextLayoutComputer: LayoutComputer {
         // A single line has no line to drop.
         guard lineHeight > 0, size.height > lineHeight + 0.5 else { return size }
         // Reserved lines (`reservesSpace`, line limit ranges) are kept even when squeezed.
-        let lines = max(text.minimumLines ?? 1, 1, Int(((height + 0.01) / lineHeight).rounded(.down)))
-        return limitedSize(width: proposal.width, lines: lines)
+        let available = height + 0.01
+        let count: Int
+        if let lineMetrics {
+            count = 1 + Int(max(0, available - lineMetrics.height) / lineMetrics.pitch)
+        } else {
+            count = max(1, Int((available / lineHeight).rounded(.down)))
+        }
+        return limitedSize(width: proposal.width, lines: max(text.minimumLines ?? 1, count))
     }
 
     override var computedSpacing: ViewSpacing {
@@ -128,6 +140,17 @@ final class TextLayoutComputer: LayoutComputer {
             return firstBaseline
         }
         if key == VerticalAlignment.lastTextBaseline.key {
+            if let lineMetrics, let scale, scale > 0 {
+                var height = size.height
+                if text.minimumLines != nil {
+                    // Empty reserved lines have no baseline.
+                    var actual = text
+                    actual.minimumLines = nil
+                    height = min(height, services.measureText(actual, proposal: ProposedViewSize(width: size.width, height: nil)).height)
+                }
+                let intervals = max(0, ((height - lineMetrics.height) / lineMetrics.pitch).rounded())
+                return firstBaseline + (intervals * lineMetrics.pitch * scale).rounded(.up) / scale
+            }
             return size.height - (ideal.height - firstBaseline)
         }
         return nil
@@ -135,6 +158,7 @@ final class TextLayoutComputer: LayoutComputer {
 
     override func isEquivalent(to other: LayoutComputer) -> Bool {
         guard let other = other as? TextLayoutComputer else { return false }
-        return other.text.layoutKey == text.layoutKey
+        return other.scale == scale && other.text.layoutKey == text.layoutKey
+            && (scale == nil || other.text.minimumLines == text.minimumLines)
     }
 }
