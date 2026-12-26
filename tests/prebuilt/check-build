@@ -1,0 +1,19 @@
+#!/bin/bash
+# Fails if a build has compiled a part of the framework. usage: check-build <unpacked archive> <log of `swift build -v`> <the app's own module>
+set -euo pipefail
+framework=$1 log=$2 own=$3
+sources=$(find "$framework" -name '*.swift' -o -name '*.c' -o -name '*.cpp' -o -name '*.rs' -o -name '*.S')
+[ -z "$sources" ] || { echo "error: the archive has source files: $sources"; exit 1; }
+
+# With -v SwiftPM writes lines for each step of each module, also a line such as `[473 / 1006] CHost`.
+compiled() { LC_ALL=C grep -aE "^((Planning Swift module|Compile|Link|Assemble object library) $1(\.o|\.objlib)?|\[[^]]*\] $1)([[:space:]]|\$)" "$log"; }
+compiled "$own" > /dev/null || { echo "error: the log does not even show $own: this check does not know the format of the log"; exit 1; }
+count=0 failed=0
+for path in "$framework"/modules/*.swiftmodule "$framework"/include/*; do
+  module=$(basename "$path" .swiftmodule) count=$((count + 1))
+  if compiled "$module"; then echo "error: $module was compiled"; failed=1; fi
+done
+[ $count -gt 10 ] || { echo "error: only $count modules in the archive"; exit 1; }
+if grep -E '(swift-syntax|swift-crypto|swift-toolchain-sqlite)\.git|Fetching ' "$log"; then echo "error: a package was fetched"; failed=1; fi
+[ $failed = 0 ] && echo "check-build: $own was compiled, none of the $count modules of the framework"
+exit $failed

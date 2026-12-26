@@ -1,0 +1,72 @@
+# Prebuilt framework
+
+With an archive from [GitHub Releases](https://github.com/MikeChongCan/swift-flutter-host/releases) an app does not compile the framework.
+Swift compiles only your files.
+
+| Release | Content |
+|---|---|
+| `v1.2.3` | Stable. Its files never change. |
+| `canary` | The newest state of `main` that passed all checks. It is replaced again and again. |
+
+| File | For apps on | Your computer |
+|---|---|---|
+| `swift-flutter-host-<version>-android-arm64-swift6.4.4.tar.gz` | Android arm64, from Android 9 | Linux x64, Mac with Apple chip |
+| `swift-flutter-host-<version>-windows-x64-swift6.4.4.zip` | Windows x64 | Windows x64 |
+
+**The Swift version must match exactly.** Swift modules can be read only by the compiler that made them. Take Swift 6.4.4 from
+[swift.org](https://www.swift.org/install); on a Mac, Xcode's own Swift does not work. With another version the tools stop with a clear error.
+`manifest.json` in the archive has all versions (Swift, Flutter, NDK, Rust) and the commit.
+
+## Use it
+
+Download the archive and `SHA256SUMS` from the same release, check and unpack them:
+
+```sh
+shasum -a 256 -c SHA256SUMS --ignore-missing
+```
+
+The first line of `SHA256SUMS` names the commit. If a check of canary fails, it was replaced during your download: load both files again.
+
+1. Your `Package.swift` has a dynamic library with your code. It does **not** name the framework; the tools add it.
+2. Your Flutter app takes the Dart package from the archive: `swift_host: { path: <archive>/flutter }` in `pubspec.yaml`.
+3. Build. `SWIFT_SDKS` and the other variables are explained at the top of each tool.
+
+```sh
+# Android
+<archive>/tools/android-swift <swift package> <flutter app>
+<archive>/tools/android-apk <flutter app> release
+
+# Windows, in a developer command prompt of Visual Studio
+<archive>\tools\windows-swift.cmd <swift package> <flutter app> <name of the library>
+flutter build windows
+```
+
+`tools/image-assets` copies the pictures of Xcode asset catalogs into the Flutter app (needs Python; see its first lines).
+
+On Windows the app's `CMakeLists.txt` must install the folder `windows/swift-libraries`. See `tests/gate0/app` for a complete app, and
+[http.md](https://github.com/MikeChongCan/swift-flutter-host/blob/main/docs/http.md) for the flag that gives your files `URLSession`. If a file
+imports `SwiftUI` and uses `URLSession`, the app also needs the `typealias` from that page.
+
+On Apple's systems your views use Apple's SwiftUI. There you need nothing of this.
+
+## Good to know
+- On Windows, a module that not every app needs (`Network`, `CryptoKit`, `SwiftData`, `Charts`, …) is linked in parts: only what your code names. If
+  a cast such as `value as? any SomeProtocol` fails there but not in a build from the source, link the module as a whole: add
+  `-Xlinker /WHOLEARCHIVE:<archive>/lib/<module>.lib` to the command.
+- On Android, TLS of `NWConnection` and the keys of `SecureEnclave` need the Java part of the engine's own backend. It is not in a Flutter app, so
+  they return errors there. Use `URLSession` for HTTPS.
+- The licences of everything inside are in `LICENSE`, `licenses/` and `PROVENANCE.md`. A published app must ship these texts.
+
+## How a release is made
+
+`tools/prebuilt` makes an archive, in CI and by hand. CI then builds small apps on clean computers that have only the archive, and checks that no
+part of the framework is compiled there. Only if every job is green, `tools/publish-release` publishes:
+
+- a push to `main`: `canary`. The files go into a hidden draft first; then the draft takes the place of the old release. For a moment there is no
+  canary, but never one with files of two commits. An older commit never replaces a newer one.
+- a pushed tag such as `v1.2.3`: a normal release with this version. If it exists already, the job fails and changes nothing.
+
+On Windows SwiftPM 6.4.4 plans the build of the archive in about 5 seconds, but in about one of five runs in minutes, once in 53. The cause is in
+SwiftPM. `tools/prebuilt` stops such a plan after a minute and starts it again.
+
+`tools/publish-release --dry-run` checks the files and prints what it would change. A new Swift version needs a new archive.

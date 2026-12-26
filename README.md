@@ -37,6 +37,11 @@ How much of the SwiftUI API is there, and what does Flutter draw already? [docs/
 
 Known limits: [Windows](docs/windows-limits.md), [web requests](docs/http.md).
 
+## Use it without compiling it
+
+[Releases](https://github.com/MikeChongCan/swift-flutter-host/releases) have ready binaries for Android arm64 and Windows x64: `canary` from
+`main`, and stable versions. They need exactly Swift 6.4.4. How: [docs/prebuilt.md](docs/prebuilt.md).
+
 ## Build
 
 Needs Swift 6.4.4 and Flutter 3.50.1; for Android also Swift's Android SDK and the NDK in `tools/android-ndk-version`; for Windows also Rust
