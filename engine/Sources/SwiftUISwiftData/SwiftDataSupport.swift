@@ -1,7 +1,10 @@
-#if canImport(SwiftData)
 import Foundation
 import Observation
+#if canImport(Darwin)
 import SwiftData
+#else
+import SwiftDataModels
+#endif
 import _SwiftUICore
 
 // SwiftData's SwiftUI integration (`@Query`, `.modelContainer`, `\.modelContext`) for SwiftUI.
@@ -136,4 +139,3 @@ public macro Query<Element: PersistentModel>(filter: Predicate<Element>? = nil, 
 public macro Query<Element: PersistentModel, Value: Comparable>(filter: Predicate<Element>? = nil, sort keyPath: KeyPath<Element, Value>, order: SortOrder = .forward) = #externalMacro(module: "SwiftUIMacros", type: "QueryMacro")
 @attached(accessor) @attached(peer, names: prefixed(_))
 public macro Query<Element: PersistentModel, Value: Comparable>(filter: Predicate<Element>? = nil, sort keyPath: KeyPath<Element, Value?>, order: SortOrder = .forward) = #externalMacro(module: "SwiftUIMacros", type: "QueryMacro")
-#endif

@@ -85,7 +85,7 @@ func _isUnfocused<V>(_ value: V) -> Bool {
 struct _CommandModifier: PlatformEffectModifier {
     static var hasActions: Bool { true }
     let selector: String
-    let action: (@MainActor () -> Void)?
+    let action: (() -> Void)?
     static var pathComponent: String { "onCommand" }
     func effect(size: CGSize) -> DisplayEffect { .group }
     func actions(modifier: Attribute<Self>) -> RenderActions {
@@ -104,18 +104,18 @@ struct _CommandModifier: PlatformEffectModifier {
 extension View {
     #if canImport(ObjectiveC)
     /// macOS: performs `action` for the responder-chain action `selector` (e.g. a menu item's).
-    public func onCommand(_ selector: Selector, perform action: (@MainActor () -> Void)?) -> some View {
+    public func onCommand(_ selector: Selector, perform action: (() -> Void)?) -> some View {
         modifier(_CommandModifier(selector: NSStringFromSelector(selector), action: action))
     }
     #endif
 
     /// Edit > Copy: the items are written to the pasteboard.
-    public func onCopyCommand(perform payloadAction: (@MainActor () -> [NSItemProvider])?) -> some View {
+    public func onCopyCommand(perform payloadAction: (() -> [NSItemProvider])?) -> some View {
         modifier(_PasteboardWriteModifier(selector: "copy:", items: payloadAction.map { action in { action().map { $0 as Any } } }))
     }
 
     /// Edit > Cut: the items are written to the pasteboard (the action removes them).
-    public func onCutCommand(perform payloadAction: (@MainActor () -> [NSItemProvider])?) -> some View {
+    public func onCutCommand(perform payloadAction: (() -> [NSItemProvider])?) -> some View {
         modifier(_PasteboardWriteModifier(selector: "cut:", items: payloadAction.map { action in { action().map { $0 as Any } } }))
     }
 

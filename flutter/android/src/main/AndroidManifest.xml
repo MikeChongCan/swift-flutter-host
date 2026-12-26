@@ -1,1 +1,10 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" />
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <!-- Files that the app opens in other apps (quickLookPreview). -->
+        <provider
+            android:name="dev.swift_host.OpenedFiles"
+            android:authorities="${applicationId}.swift_host.files"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+    </application>
+</manifest>

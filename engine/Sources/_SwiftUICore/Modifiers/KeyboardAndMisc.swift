@@ -88,7 +88,7 @@ extension View {
     }
 
     /// Escape (macOS "cancel operation").
-    public func onExitCommand(perform action: (@MainActor () -> Void)?) -> some View {
+    public func onExitCommand(perform action: (() -> Void)?) -> some View {
         modifier(_KeyPressModifier(phases: .down, matches: { $0.key == .escape }, action: { _ in
             guard let action else { return .ignored }
             action()
@@ -96,7 +96,7 @@ extension View {
         }))
     }
 
-    public func onMoveCommand(perform action: (@MainActor (MoveCommandDirection) -> Void)?) -> some View {
+    public func onMoveCommand(perform action: ((MoveCommandDirection) -> Void)?) -> some View {
         modifier(_KeyPressModifier(phases: [.down, .repeat], matches: { [.upArrow, .downArrow, .leftArrow, .rightArrow].contains($0.key) }, action: { press in
             guard let action else { return .ignored }
             switch press.key {
@@ -109,7 +109,7 @@ extension View {
         }))
     }
 
-    public func onDeleteCommand(perform action: (@MainActor () -> Void)?) -> some View {
+    public func onDeleteCommand(perform action: (() -> Void)?) -> some View {
         modifier(_KeyPressModifier(phases: .down, matches: { $0.key == .delete || $0.key == .deleteForward }, action: { _ in
             guard let action else { return .ignored }
             action()

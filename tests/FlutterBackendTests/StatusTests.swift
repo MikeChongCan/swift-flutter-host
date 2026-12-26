@@ -3,6 +3,7 @@ import Foundation
 import Testing
 @testable import FlutterBackend
 import SwiftUIPhotosUI
+import SwiftUIQuickLook
 import SwiftUIUIKit
 import _SwiftUICore
 
@@ -42,6 +43,7 @@ private struct Sample { let name: String, view: @MainActor () -> AnyView }
     add("Slider") { Slider(value: number) }
     add("Stepper") { Stepper("a", value: one) }
     add("Picker") { Picker("a", selection: one) { Text("1").tag(1); Text("2").tag(2) } }
+    add("pickerStyle navigationLink") { NavigationStack { Picker("a", selection: one) { Text("1").tag(1) }.pickerStyle(.navigationLink) } }
     add("DatePicker") { DatePicker("a", selection: date) }
     add("ProgressView") { ProgressView(value: 0.5) }
     add("Menu") { Menu("a") { Button("b") {} } }
@@ -146,6 +148,7 @@ private struct Sample { let name: String, view: @MainActor () -> AnyView }
     } }
     add("PhotosUI: PhotosPicker") { PhotosPicker(selection: .constant(nil), matching: .images) { Text("a") } }
     add("PhotosUI: photosPicker(isPresented:)") { Text("a").photosPicker(isPresented: on, selection: .constant(nil)) }
+    add("QuickLook: quickLookPreview") { Text("a").quickLookPreview(.constant(URL(fileURLWithPath: "/a.pdf"))) }
     add("UIKit: UIViewRepresentable, shows nothing") { NativeView(color: .clear) }
     add("UIKit: UIViewRepresentable, shows something") { NativeView(color: .systemRed) }
     return all
@@ -187,7 +190,7 @@ private struct OwnStyle: ButtonStyle {
             lines = []
             let session = Session(id: 9, measurer: measurer, images: ["picture": CatalogImage(size: CGSize(width: 30, height: 20))], size: CGSize(width: 300, height: 600), pixelRatio: 2, time: 100, phase: .active) {
                 ($0 as! FlutterBackend).system = SystemServices(
-                    open: { $1(.done) }, writeText: { _ in .done }, readText: { (.done, "a") }, pickMedia: { _, _ in .done }, hasAppSettings: true, hasNotificationHaptics: true)
+                    open: { $1(.done) }, openFile: { $1(.done) }, writeText: { _ in .done }, readText: { (.done, "a") }, pickMedia: { _, _ in .done }, hasAppSettings: true, hasNotificationHaptics: true)
                 return ViewGraph(rootView: sample.view(), backend: $0)
             }
             for time in [100.0, 100.5, 101] { session.frame(time: time, size: CGSize(width: 300, height: 600), pixelRatio: 2) }

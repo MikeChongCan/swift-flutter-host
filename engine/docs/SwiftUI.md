@@ -186,6 +186,10 @@ and navigation, presentation, animation, gestures, styling). Two sources show it
 large app that compiles unchanged against both frameworks, and the API corpus in `Tools/corpus`, idiomatic code that
 must compile against both.
 
+**Different from Apple's:** a page that is pushed (by a `NavigationLink` with a destination, `navigationDestination(isPresented:)` or a picker with
+the style `.navigationLink`) keeps the values that its closure had when it was pushed. State, bindings and observable objects in it stay live, a
+plain array does not: new options of such a picker show when its page is opened again. The page's title is the picker's label if that is a `Text`.
+
 ### Additions
 
 These are not Apple API. Each one exists so that code without AppKit or UIKit can do what an Apple app does with
@@ -226,8 +230,8 @@ Off Apple platforms `import SwiftUI` also gives these, so code written for Apple
   `CoreTransferable` (`Transferable` and its representations).
 - `CoreGraphics`: geometry, colors, paths, bitmap images and a software-drawn bitmap context.
 - [SwiftUIPortability](SwiftUIPortability.md): Foundation API that swift-corelibs-foundation lacks.
-- SwiftData's view API (`@Query`, `.modelContainer`, `\.modelContext`), over Apple's SwiftData on macOS and the
-  [SwiftData](SwiftData.md) stand-in elsewhere.
+- On macOS, SwiftData's view API (`@Query`, `.modelContainer`, `\.modelContext`) over Apple's SwiftData. Elsewhere it comes with
+  `import SwiftData` ([SwiftData](SwiftData.md)).
 
 The stand-ins among them (`Combine`, `UniformTypeIdentifiers`, `CoreTransferable`, `CoreGraphics`) exist only off
 Apple platforms: built for macOS, a module named like an SDK one would shadow it.

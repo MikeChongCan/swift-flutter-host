@@ -110,6 +110,14 @@ public final class HeadlessBackend: RenderBackend {
         completion(pickedFiles)
     }
 
+    public private(set) var previewedFiles: [URL] = []
+    /// Whether something opens the files.
+    public var canPreview = true
+    public func previewFile(_ file: URL, completion: @escaping @MainActor (Bool) -> Void) {
+        previewedFiles.append(file)
+        completion(canPreview)
+    }
+
     // MARK: Rendering
 
     public func makeView(for node: RenderNode) -> AnyObject {

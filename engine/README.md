@@ -57,7 +57,7 @@ against both Apple SwiftUI and this SwiftUI):
 * **Controls** — `Text` (styled concatenation, dates, formats), `Image`, `Label`, `Button` (+
   `ButtonStyle`/`PrimitiveButtonStyle`, built-in styles, roles, keyboard shortcuts), `Toggle` (+
   `ToggleStyle`), `TextField`, `SecureField`, `TextEditor`, `Slider`, `Stepper`, `Picker` (menu,
-  segmented, radio, inline), `DatePicker`, `ColorPicker`, `ProgressView`, `Gauge`, `Link`, `Menu`,
+  segmented, radio, inline, navigation link), `DatePicker`, `ColorPicker`, `ProgressView`, `Gauge`, `Link`, `Menu`,
   `LabeledContent`, `ContentUnavailableView`, `GroupBox`, `DisclosureGroup`, `OutlineGroup`,
   `ControlGroup`, `Canvas`, `TimelineView`, `Table`.
 * **Containers & navigation** — `List` (lazy, selection), `Form`/`Section` (macOS grouped style),
@@ -94,6 +94,7 @@ Linux, Windows or Android (on Apple platforms the real framework is used); add t
 | [SQLite3](docs/SQLite3.md) | SQLite's C API | Linux, Windows, Android | `import SQLite3` |
 | [UIKit](docs/UIKit.md) | What SwiftUI apps for iOS use of UIKit | Linux, Windows, Android | `import UIKit` |
 | [PhotosUI](docs/PhotosUI.md) | `PhotosPicker`, one photo or video | Linux, Windows, Android | `import PhotosUI` |
+| [QuickLook](docs/QuickLook.md) | `.quickLookPreview`, one file, in the viewer of the user | Linux, Windows, Android | `import QuickLook` |
 | [SwiftUIPortability](docs/SwiftUIPortability.md) | Foundation API swift-corelibs-foundation lacks, `ChildProcess`, `DirectoryWatcher` | Linux, Windows, Android | `import SwiftUIPortability` |
 | [SecretService](docs/SecretService.md) | Secrets in the freedesktop Secret Service (libsecret) | Linux | `import SecretService` |
 

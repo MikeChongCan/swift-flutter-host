@@ -10,6 +10,8 @@ struct SystemServices {
 
     /// `completion` is called later on Windows.
     var open: (_ url: URL, _ completion: @escaping @MainActor (Answer) -> Void) -> Void
+    /// `completion` is called later on Windows.
+    var openFile: (_ file: URL, _ completion: @escaping @MainActor (Answer) -> Void) -> Void
     /// Nil empties the clipboard.
     var writeText: (String?) -> Answer
     /// The text only with `.done`.
@@ -28,18 +30,20 @@ struct SystemServices {
         #else
         let hasAppSettings = false
         #endif
+        @MainActor func open(_ text: String, with function: @escaping @Sendable (UnsafePointer<UInt8>?, Int32) -> Int32, _ completion: @escaping @MainActor (Answer) -> Void) {
+            let bytes = Array(text.utf8)
+            #if os(Windows)
+            Thread.detachNewThread {
+                let code = function(bytes, Int32(bytes.count))
+                DispatchQueue.main.async { completion(answer(code)) }
+            }
+            #else
+            completion(answer(function(bytes, Int32(bytes.count))))
+            #endif
+        }
         return SystemServices(
-            open: { url, completion in
-                let link = Array(url.absoluteString.utf8)
-                #if os(Windows)
-                Thread.detachNewThread {
-                    let code = sf_open_link(link, Int32(link.count))
-                    DispatchQueue.main.async { completion(answer(code)) }
-                }
-                #else
-                completion(answer(sf_open_link(link, Int32(link.count))))
-                #endif
-            },
+            open: { open($0.absoluteString, with: { sf_open_link($0, $1) }, $1) },
+            openFile: { file, completion in file.withUnsafeFileSystemRepresentation { open($0.map { String(cString: $0) } ?? "", with: { sf_open_file($0, $1) }, completion) } },
             writeText: { text in
                 guard let text else { return answer(sf_write_clipboard(nil, 0)) }
                 let bytes = Array(text.utf8)

@@ -1,8 +1,8 @@
 # SwiftData
 
 Off Apple platforms the `SwiftData` product stands in for Apple's SwiftData: `@Model` classes, containers, contexts,
-fetches with predicates and sort descriptors. SwiftUI's side (`@Query`, `.modelContainer`, `\.modelContext`) comes
-with [`import SwiftUI`](SwiftUI.md). Code that writes `import SwiftData` builds unchanged on Linux, Windows and
+fetches with predicates and sort descriptors, and SwiftUI's side (`@Query`, `.modelContainer`, `\.modelContext`). As on
+Apple platforms, `import SwiftUI` alone does not give these names, so an app can have a type `Query` of its own. Code that writes `import SwiftData` builds unchanged on Linux, Windows and
 Android.
 
 <!-- platforms: linux windows android=partial -->
@@ -86,7 +86,7 @@ struct BookmarksView: View {
 - `FetchDescriptor(predicate:sortBy:)` with `fetchLimit` and `fetchOffset`; predicates are Foundation's
   `#Predicate`, sorts are `SortDescriptor`s.
 
-**In views** (from `import SwiftUI`)
+**In views**
 
 - `@Query`, `@Query(filter:sort:)`, `@Query(filter:sort:order:)`, `@Query(_ descriptor:)`: the models matching a
   fetch, fetched again when the context changes.
@@ -97,7 +97,7 @@ struct BookmarksView: View {
 ## Platform notes
 
 - **macOS, iOS**: not built; `import SwiftData` is Apple's framework. With this SwiftUI on macOS, `@Query` and
-  `.modelContainer` work over Apple's SwiftData.
+  `.modelContainer` work over Apple's SwiftData, and come with `import SwiftUI`.
 - **Linux, Windows, Android**: the JSON store above. Each save writes the whole file atomically.
 
 ## Testing

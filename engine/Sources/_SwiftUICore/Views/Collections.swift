@@ -777,12 +777,12 @@ public enum DeleteIndexTraitKey: _ViewTraitKey {
 @MainActor
 extension ForEach where Content: View {
     /// Adds a delete action (offered as a row context menu item inside List / Form).
-    public func onDelete(perform action: (@MainActor (IndexSet) -> Void)?) -> _DeletableForEach<Data, ID, Content> {
+    public func onDelete(perform action: ((IndexSet) -> Void)?) -> _DeletableForEach<Data, ID, Content> {
         _DeletableForEach(base: self, action: action)
     }
 
     /// Rows can be dragged to reorder them inside List.
-    public func onMove(perform action: (@MainActor (IndexSet, Int) -> Void)?) -> _DeletableForEach<Data, ID, Content> {
+    public func onMove(perform action: ((IndexSet, Int) -> Void)?) -> _DeletableForEach<Data, ID, Content> {
         _DeletableForEach(base: self, action: nil, moveAction: action)
     }
     public func onInsert(of types: [String], perform action: @escaping (Int, [Any]) -> Void) -> ForEach { _noteUnsupported(self) }
@@ -790,25 +790,31 @@ extension ForEach where Content: View {
 
 public struct _DeletableForEach<Data: RandomAccessCollection, ID: Hashable, Content: View>: View {
     let base: ForEach<Data, ID, Content>
-    let action: (@MainActor (IndexSet) -> Void)?
-    var moveAction: (@MainActor (IndexSet, Int) -> Void)?
+    let action: ((IndexSet) -> Void)?
+    var moveAction: ((IndexSet, Int) -> Void)?
 
     public var body: Never { primitiveBody(Self.self) }
 
-    public func onMove(perform action: (@MainActor (IndexSet, Int) -> Void)?) -> _DeletableForEach {
+    public func onMove(perform action: ((IndexSet, Int) -> Void)?) -> _DeletableForEach {
         var copy = self
         copy.moveAction = action
         return copy
     }
 
-    public func onDelete(perform action: (@MainActor (IndexSet) -> Void)?) -> _DeletableForEach {
+    public func onDelete(perform action: ((IndexSet) -> Void)?) -> _DeletableForEach {
         _DeletableForEach(base: base, action: action, moveAction: moveAction)
     }
 
     public static func _makeViewList(view: _GraphValue<Self>, inputs: _ViewListInputs) -> _ViewListOutputs {
         let base = ForEach<Data, ID, Content>._makeViewList(view: view.project(inputs) { $0.base }, inputs: inputs).list
-        let action = Attribute<(@MainActor (IndexSet) -> Void)?>(inputs.subgraph) { view.attribute.value.action }
-        let moveAction = Attribute<(@MainActor (IndexSet, Int) -> Void)?>(inputs.subgraph) { view.attribute.value.moveAction }
+        let action = Attribute<(@MainActor (IndexSet) -> Void)?>(inputs.subgraph) {
+            guard let action = view.attribute.value.action else { return nil }
+            return { action($0) }
+        }
+        let moveAction = Attribute<(@MainActor (IndexSet, Int) -> Void)?>(inputs.subgraph) {
+            guard let action = view.attribute.value.moveAction else { return nil }
+            return { action($0, $1) }
+        }
         let token = Attribute<Int>(inputs.subgraph, value: ObjectIdentifier(moveAction).hashValue)
         let forEach = view.project(inputs) { $0.base }
         let list = base.mapElements(in: inputs.subgraph) { element in
@@ -1101,6 +1107,7 @@ public struct RadioGroupPickerStyle: PickerStyle { public init() {} }
 public struct InlinePickerStyle: PickerStyle { public init() {} }
 public struct WheelPickerStyle: PickerStyle { public init() {} }
 public struct PalettePickerStyle: PickerStyle { public init() {} }
+public struct NavigationLinkPickerStyle: PickerStyle { public init() {} }
 extension PickerStyle where Self == DefaultPickerStyle { public static var automatic: DefaultPickerStyle { .init() } }
 extension PickerStyle where Self == MenuPickerStyle { public static var menu: MenuPickerStyle { .init() } }
 extension PickerStyle where Self == SegmentedPickerStyle { public static var segmented: SegmentedPickerStyle { .init() } }
@@ -1108,6 +1115,7 @@ extension PickerStyle where Self == RadioGroupPickerStyle { public static var ra
 extension PickerStyle where Self == InlinePickerStyle { public static var inline: InlinePickerStyle { .init() } }
 extension PickerStyle where Self == WheelPickerStyle { public static var wheel: WheelPickerStyle { .init() } }
 extension PickerStyle where Self == PalettePickerStyle { public static var palette: PalettePickerStyle { .init() } }
+extension PickerStyle where Self == NavigationLinkPickerStyle { public static var navigationLink: NavigationLinkPickerStyle { .init() } }
 
 struct PickerStyleKey: EnvironmentKey { static let defaultValue = PickerStyleKind.automatic }
 
@@ -1127,6 +1135,7 @@ extension View {
         case is RadioGroupPickerStyle: kind = .radioGroup
         case is InlinePickerStyle: kind = .inline
         case is WheelPickerStyle: kind = .menu
+        case is NavigationLinkPickerStyle: kind = .navigationLink
         default: kind = .automatic
         }
         return environment(\.pickerStyle, kind)
@@ -1142,6 +1151,7 @@ public struct Picker<Label: View, SelectionValue: Hashable, Content: View>: View
     @Environment(\.isInForm) private var isInForm
     @Environment(\._horizontalRadioGroup) private var horizontalRadioGroup
     @Environment(\._controlDesign) private var design
+    @Environment(\.navigationContext) private var navigation
     @State private var menuPresented = false
 
     public init(selection: Binding<SelectionValue>, @ViewBuilder content: () -> Content, @ViewBuilder label: () -> Label) {
@@ -1158,7 +1168,20 @@ public struct Picker<Label: View, SelectionValue: Hashable, Content: View>: View
     }
 
     public var body: some View {
-        if isInForm, !labelsHidden, style != .radioGroup, style != .inline, style != .segmented {
+        if style == .navigationLink {
+            // The row pushes a page with the options. Without a navigation stack there is nowhere to go, as for a link.
+            Button { _ = navigation?.pushView(AnyView(_PickerPage(selection: selection, title: label as? Text, content: content))) } label: {
+                HStack(spacing: 8) {
+                    if !labelsHidden { label }
+                    Spacer(minLength: 8)
+                    chosen.foregroundStyle(.secondary)
+                    Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(.tertiary).accessibilityHidden(true)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(navigation == nil)
+        } else if isInForm, !labelsHidden, style != .radioGroup, style != .inline, style != .segmented {
             // Grouped form row: label leading, a borderless pop-up trailing.
             _FormLabeledRow { label } control: { selector }
         } else {
@@ -1170,6 +1193,13 @@ public struct Picker<Label: View, SelectionValue: Hashable, Content: View>: View
                 selector
             }
         }
+    }
+
+    /// The option that is selected.
+    private var chosen: some View {
+        _ListTransformView(content: content, transform: { list, inputs in
+            list.filtered(in: inputs.subgraph) { AnyHashable(selection.wrappedValue) }
+        }, layout: AnyLayout(_ZStackLayout(alignment: .leading)))
     }
 
     @ViewBuilder private var selector: some View {
@@ -1199,9 +1229,7 @@ public struct Picker<Label: View, SelectionValue: Hashable, Content: View>: View
                     // Modern pop-ups: 15pt between the title and the arrows (7.5 classic / borderless);
                     // classic ones stretch across the available width (arrows trailing).
                     HStack(spacing: 0) {
-                        _ListTransformView(content: content, transform: { list, inputs in
-                            list.filtered(in: inputs.subgraph) { AnyHashable(selection.wrappedValue) }
-                        }, layout: AnyLayout(_ZStackLayout(alignment: .leading)))
+                        chosen
                         if design == .classic && !isInForm {
                             Spacer(minLength: 7.5)
                         } else {
@@ -1274,6 +1302,49 @@ struct _RadioModifier: ViewModifier {
             content
         }
         .onTapGesture(perform: select)
+    }
+}
+
+/// The options of a picker with the style `navigationLink`. Choosing one goes back.
+struct _PickerPage<SelectionValue: Hashable, Content: View>: View {
+    let selection: Binding<SelectionValue>
+    let title: Text?
+    let content: Content
+
+    var body: some View {
+        let context = SelectionContext.single(selection)
+        ScrollView {
+            _ListTransformView(content: content, transform: { list, inputs in
+                list.wrapped(in: inputs.subgraph) { traits, subgraph in
+                    makeObservedAttribute(subgraph, of: _PickerPageRow.self) {
+                        let tag = traits.value(TagTraitKey.self)
+                        return _PickerPageRow(isSelected: context.isSelected(tag), select: { context.select(tag) })
+                    }
+                }
+            }, layout: AnyLayout(_VStackLayout(alignment: .leading, spacing: 0)))
+        }
+        .navigationTitle(title ?? Text(verbatim: ""))
+    }
+}
+
+struct _PickerPageRow: ViewModifier {
+    let isSelected: Bool
+    let select: @MainActor () -> Void
+    @Environment(\.dismiss) private var dismiss
+    func body(content: Content) -> some View {
+        HStack(spacing: 8) {
+            content
+            Spacer(minLength: 0)
+            Image(systemName: "checkmark").font(.system(size: 15, weight: .semibold)).foregroundStyle(.tint).opacity(isSelected ? 1 : 0).accessibilityHidden(true)
+        }
+        .padding(.horizontal, 16)
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            select()
+            dismiss()
+        }
+        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
     }
 }
 

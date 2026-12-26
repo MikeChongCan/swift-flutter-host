@@ -11,7 +11,7 @@
 // The plugin's class dev.swift_host.SystemServices. Everything here runs on the main thread.
 static JavaVM *vm;
 static jclass services;
-static jmethodID open_method, read_method, write_method;
+static jmethodID open_method, file_method, read_method, write_method;
 static uint8_t *text_bytes;
 
 bool sf_services_register(void *java) {
@@ -20,7 +20,8 @@ bool sf_services_register(void *java) {
     jclass class = (*env)->FindClass(env, "dev/swift_host/SystemServices");
     if (!class) return false;
     open_method = (*env)->GetStaticMethodID(env, class, "open", "([B)Z");
-    read_method = open_method ? (*env)->GetStaticMethodID(env, class, "readText", "()[B") : NULL;
+    file_method = open_method ? (*env)->GetStaticMethodID(env, class, "openFile", "([B)Z") : NULL;
+    read_method = file_method ? (*env)->GetStaticMethodID(env, class, "readText", "()[B") : NULL;
     write_method = read_method ? (*env)->GetStaticMethodID(env, class, "writeText", "([B)Z") : NULL;
     if (!write_method) return false;
     if (!services) services = (*env)->NewGlobalRef(env, class);
@@ -58,6 +59,7 @@ static int32_t call(jmethodID method, const uint8_t *text, int32_t length) {
 bool sf_has_notification_haptics(void) { return android_get_device_api_level() >= 30; }
 
 int32_t sf_open_link(const uint8_t *url, int32_t length) { return call(open_method, url, length); }
+int32_t sf_open_file(const uint8_t *path, int32_t length) { return call(file_method, path, length); }
 int32_t sf_write_clipboard(const uint8_t *text, int32_t length) { return call(write_method, text, length); }
 
 int32_t sf_read_clipboard(const uint8_t **text, int32_t *length) {
@@ -84,6 +86,7 @@ bool sf_has_notification_haptics(void) { return true; }
 #include <windows.h>
 #include <objbase.h>
 #include <shellapi.h>
+#include <shlwapi.h>
 #include <wchar.h>
 
 static uint8_t *text_bytes;
@@ -110,19 +113,58 @@ static bool has_app(const WCHAR *url) {
     return RegGetValueW(HKEY_CLASSES_ROOT, scheme, L"URL Protocol", RRF_RT_ANY, NULL, NULL, NULL) == ERROR_SUCCESS;
 }
 
+static bool execute(const WCHAR *file, const WCHAR *verb) {
+    // Windows may hand it to an extension of the shell that needs COM.
+    HRESULT com = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    // To the end in this call, because the thread ends after it.
+    SHELLEXECUTEINFOW info = { .cbSize = sizeof info, .fMask = SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI, .lpVerb = verb, .lpFile = file, .nShow = SW_SHOWNORMAL };
+    bool done = ShellExecuteExW(&info);
+    if (SUCCEEDED(com)) CoUninitialize();
+    return done;
+}
+
 int32_t sf_open_link(const uint8_t *url, int32_t length) {
     HGLOBAL memory = wide(url, length);
     const WCHAR *link = memory ? GlobalLock(memory) : NULL;
     if (!link) return SF_SERVICE_FAILED;
+    bool done = has_app(link) && execute(link, L"open");
+    GlobalUnlock(memory);
+    GlobalFree(memory);
+    return done ? SF_SERVICE_DONE : SF_SERVICE_FAILED;
+}
+
+/// Whether opening it runs it: a program by its content, or a kind that Windows counts as dangerous. Its list has no kinds that came with a
+/// program, such as .py and .jar. Their command passes on arguments for the file ("%*"), which makes no sense for a document.
+static bool is_program(const WCHAR *file) {
+    const WCHAR *ending = PathFindExtensionW(file);
+    WCHAR command[2048];
+    DWORD count = ARRAYSIZE(command), kind;
+    if (GetBinaryTypeW(file, &kind) || AssocIsDangerous(ending)) return true;
+    // An app of the store has no command to look at, and Python also comes from there.
+    static const WCHAR *const python[] = { L".py", L".pyw", L".pyc", L".pyz", L".pyzw" };
+    for (size_t i = 0; i < ARRAYSIZE(python); i++) if (!_wcsicmp(ending, python[i])) return true;
+    HRESULT found = AssocQueryStringW(ASSOCF_NOTRUNCATE, ASSOCSTR_COMMAND, ending, NULL, command, &count);
+    // Too long for a look: not opened. None: an app of the store, or nothing.
+    return found == E_POINTER || (found == S_OK && wcsstr(command, L"%*"));
+}
+
+int32_t sf_open_file(const uint8_t *path, int32_t length) {
+    HGLOBAL memory = wide(path, length);
+    const WCHAR *given = memory ? GlobalLock(memory) : NULL;
+    if (!given) return SF_SERVICE_FAILED;
+    // The name as Windows opens it: "a.exe. " is a.exe.
+    DWORD size = GetFullPathNameW(given, 0, NULL, NULL);
+    WCHAR *file = size ? malloc(size * sizeof(WCHAR)) : NULL;
     bool done = false;
-    if (has_app(link)) {
-        // Windows may hand the link to an extension of the shell that needs COM.
-        HRESULT com = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
-        // To the end in this call, because the thread ends after it.
-        SHELLEXECUTEINFOW info = { .cbSize = sizeof info, .fMask = SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI, .lpVerb = L"open", .lpFile = link, .nShow = SW_SHOWNORMAL };
-        done = ShellExecuteExW(&info);
-        if (SUCCEEDED(com)) CoUninitialize();
+    if (file && GetFullPathNameW(given, size, file, NULL) < size) {
+        DWORD kind = GetFileAttributesW(file);
+        bool is_file = kind != INVALID_FILE_ATTRIBUTES && !(kind & FILE_ATTRIBUTE_DIRECTORY);
+        // Behind a colon after the drive is another stream of the file, with an ending of its own.
+        bool is_plain = !wcschr(PathFindFileNameW(file), L':');
+        // Without a verb: what a double click does.
+        done = is_file && is_plain && !is_program(file) && execute(file, NULL);
     }
+    free(file);
     GlobalUnlock(memory);
     GlobalFree(memory);
     return done ? SF_SERVICE_DONE : SF_SERVICE_FAILED;
@@ -175,6 +217,7 @@ int32_t sf_read_clipboard(const uint8_t **text, int32_t *length) {
 
 #elif !defined(__ANDROID__)
 int32_t sf_open_link(const uint8_t *url, int32_t length) { return SF_SERVICE_MISSING; }
+int32_t sf_open_file(const uint8_t *path, int32_t length) { return SF_SERVICE_MISSING; }
 int32_t sf_write_clipboard(const uint8_t *text, int32_t length) { return SF_SERVICE_MISSING; }
 int32_t sf_read_clipboard(const uint8_t **text, int32_t *length) { return SF_SERVICE_MISSING; }
 #endif

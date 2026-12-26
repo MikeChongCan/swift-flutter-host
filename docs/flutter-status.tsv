@@ -22,6 +22,7 @@ Toggle	toggle
 Slider	slider
 Stepper	
 Picker	Button: buttonStyle bordered
+pickerStyle navigationLink	effect contentShape
 DatePicker	datePicker
 ProgressView	
 Menu	
@@ -115,5 +116,6 @@ UIKit: UIPasteboard.string
 UIKit: UIFeedbackGenerator	
 PhotosUI: PhotosPicker	
 PhotosUI: photosPicker(isPresented:)	
+QuickLook: quickLookPreview	
 UIKit: UIViewRepresentable, shows nothing	
 UIKit: UIViewRepresentable, shows something	UIViewRepresentable, platformView

@@ -30,7 +30,7 @@ Foundation's run loop fire from the message loop of that same thread. The aims a
 | `engine/` | SwiftUI engine, a fork of [v57/SwiftUI](https://github.com/v57/SwiftUI) |
 | `Sources/` | Flutter backend and C interface |
 | `flutter/` | Dart package `swift_host` |
-| `addons/` | Optional packages for modules of other companies: [PostHog](addons/PostHog/README.md) |
+| `addons/` | An example of a module for the SDK of another company: [PostHog](addons/PostHog/README.md). Your app [brings its own](docs/other-sdks.md) |
 | `hostnet/` | `URLSession` for Windows, on Rust ([why](docs/http.md)) |
 | `tests/` | Unit tests and the self-checking test apps |
 
