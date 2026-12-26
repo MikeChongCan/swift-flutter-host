@@ -48,10 +48,6 @@ def paths(group):
     if kind == "gradle":
         gradle = Path(os.environ.get("GRADLE_USER_HOME") or home / ".gradle")
         return [gradle / "wrapper/dists", gradle / "caches/modules-2"]
-    if kind == "pub":
-        default = Path(os.environ["LOCALAPPDATA"]) / "Pub/Cache" if os.name == "nt" else home / ".pub-cache"
-        pub = Path(os.environ.get("PUB_CACHE") or default)
-        return [pub / "hosted", pub / "hosted-hashes", pub / "git"]
     raise ValueError("unknown dependency cache")
 
 
@@ -98,14 +94,13 @@ def config():
         files = [("app/pubspec.yaml", app / "pubspec.yaml"),
                  ("app/pubspec.lock", app / "pubspec.lock"),
                  ("flutter/pubspec.yaml", flutter / "pubspec.yaml")]
-        if kind == "gradle":
-            for label, root in (("app/android", app / "android"), ("flutter/android", flutter / "android")):
-                for path in root.rglob("*"):
-                    if path.is_file() and not any(p in ("build", ".gradle", ".kotlin") for p in path.relative_to(root).parts):
-                        if path.name.endswith((".gradle", ".gradle.kts", ".properties", ".versions.toml", ".lockfile")) and path.name != "local.properties":
-                            files.append((f"{label}/{path.relative_to(root).as_posix()}", path))
-            if not (app / "android/gradle/wrapper/gradle-wrapper.properties").is_file():
-                raise ValueError("missing Gradle wrapper version")
+        for label, root in (("app/android", app / "android"), ("flutter/android", flutter / "android")):
+            for path in root.rglob("*"):
+                if path.is_file() and not any(p in ("build", ".gradle", ".kotlin") for p in path.relative_to(root).parts):
+                    if path.name.endswith((".gradle", ".gradle.kts", ".properties", ".versions.toml", ".lockfile")) and path.name != "local.properties":
+                        files.append((f"{label}/{path.relative_to(root).as_posix()}", path))
+        if not (app / "android/gradle/wrapper/gradle-wrapper.properties").is_file():
+            raise ValueError("missing Gradle wrapper version")
     key = prefix + hash_inputs(files)
     output("key", key)
     output("path", stage("main"))
