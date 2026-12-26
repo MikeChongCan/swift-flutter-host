@@ -12,38 +12,48 @@ import 'semantics.dart';
 /// Shows the host's scene. Minimal host for gate 0: text fields lie on top of the painted nodes. The one host widget with the scene's
 /// z-order (plan, rule 29) replaces it at gate 2.
 class SwiftView extends StatelessWidget {
-  const SwiftView(this.host, {super.key});
+  const SwiftView(this.host, {this.background = const Color(0xFFFFFFFF), super.key});
   final SwiftHost host;
 
+  /// What is behind the scene. White, as a window on iOS in the light colour scheme, the only one there is so far. Null: what is behind this widget.
+  final Color? background;
+
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
-    // Another host counts its nodes from 1 again: nothing of the old one may be used for them.
-    key: ObjectKey(host),
-    listenable: host,
-    builder: (context, _) => SceneSemantics(
-      host,
-      child: Stack(
-        children: [
-          Positioned.fill(
-            child: _SceneButtons(host, child: CustomPaint(painter: _ScenePainter(host))),
-          ),
-          for (final node in host.scene.scrolls)
-            _Placed(node, key: ValueKey(node.id), accepts: (position) => host.scene.scrollsAt(position).contains(node), child: SceneScroll(host, node)),
-          for (final node in host.scene.fields)
-            _Placed(
-              node,
-              key: ValueKey(node.id),
-              child: IgnorePointer(
-                ignoring: !node.isTouchable,
-                child: Opacity(opacity: node.visibleOpacity, child: FieldSemantics(host, node, child: SwiftTextField(host, node, node.field!))),
-              ),
+  Widget build(BuildContext context) {
+    final scene = ListenableBuilder(
+      // Another host counts its nodes from 1 again: nothing of the old one may be used for them.
+      key: ObjectKey(host),
+      listenable: host,
+      builder: (context, _) => SceneSemantics(
+        host,
+        child: Stack(
+          children: [
+            Positioned.fill(
+              child: _SceneButtons(host, child: CustomPaint(painter: _ScenePainter(host))),
             ),
-          // A release build only has the log.
-          if (kDebugMode && host.scene.reports.isNotEmpty) Align(alignment: Alignment.bottomRight, child: UnsupportedBanner(host.scene.reports)),
-        ],
+            for (final node in host.scene.scrolls)
+              _Placed(node, key: ValueKey(node.id), accepts: (position) => host.scene.scrollsAt(position).contains(node), child: SceneScroll(host, node)),
+            for (final node in host.scene.fields)
+              _Placed(
+                node,
+                key: ValueKey(node.id),
+                child: IgnorePointer(
+                  ignoring: !node.isTouchable,
+                  child: Opacity(opacity: node.visibleOpacity, child: FieldSemantics(host, node, child: SwiftTextField(host, node, node.field!))),
+                ),
+              ),
+            // A release build only has the log.
+            if (kDebugMode && host.scene.reports.isNotEmpty) Align(alignment: Alignment.bottomRight, child: UnsupportedBanner(host.scene.reports)),
+          ],
+        ),
       ),
-    ),
-  );
+    );
+    return Directionality(
+      // An app may show this widget alone: a stack cannot be laid out without a direction.
+      textDirection: Directionality.maybeOf(context) ?? TextDirection.ltr,
+      child: background == null ? scene : ColoredBox(color: background!, child: scene),
+    );
+  }
 }
 
 /// Puts a widget where the scene has its node, cut like it. Always the same widgets, so the child keeps its state while it moves or fades.

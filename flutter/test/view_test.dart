@@ -109,6 +109,20 @@ void main() {
       return writer.batch();
     }
 
+    testWidgets('works when the view is the whole app, on white as on iOS', (tester) async {
+      library = FakeLibrary(button(3));
+      host = SwiftHost.attach(library);
+      addTearDown(host.close);
+      // As `runApp(SwiftView(host))`: nothing around it says a direction or paints a background.
+      await tester.pumpWidget(SwiftView(host));
+      expect(tester.takeException(), isNull);
+      expect(find.byType(SwiftView), paints..rect(color: const Color(0xFFFFFFFF)));
+      await tester.tapAt(const Offset(50, 20));
+      expect(library.events, ['primary 1']);
+      await tester.pumpWidget(SwiftView(host, background: null));
+      expect(find.byType(SwiftView), isNot(paints..rect(color: const Color(0xFFFFFFFF))));
+    });
+
     testWidgets('is dimmed while it is held, and Swift gets the tap', (tester) async {
       await showBatch(tester, button(3));
       Future<int> color() async => (await tester.runAsync(() async => (await pixels(host.scene))(50, 20)))!;
