@@ -631,6 +631,12 @@ class Scene {
     name.dispose();
   }
 
+  /// Flutter makes a layer only as large as it believes the content to be, also when it is given a larger area. For the glyphs of a
+  /// variable font that is up to a point too small, and their tops are cut off. This rectangle makes the layer large enough. Its opacity
+  /// is far below the smallest step of a pixel; Flutter leaves out one with no opacity at all.
+  static void _keepGlyphs(ui.Canvas canvas, ui.Rect area) =>
+      canvas.drawRect(area, ui.Paint()..color = const ui.Color.from(alpha: 1e-4, red: 0, green: 0, blue: 0));
+
   /// `around` is the opacity of everything around the node. Like SwiftUI, an opacity fades each part of what is in it by itself, so
   /// where two of them overlap the lower one shines through the upper one.
   void _paint(ui.Canvas canvas, SceneNode node, double around, ui.Offset? parentOrigin) {
@@ -659,7 +665,11 @@ class Scene {
     }
     if (node._clip case final clip?) canvas.clipPath(clip.inSize(node.frame.size, size).path);
     final isFaded = opacity < 1 && node.drawsItself;
-    if (isFaded) canvas.saveLayer(null, ui.Paint()..color = ui.Color.fromRGBO(0, 0, 0, opacity));
+    if (isFaded) {
+      canvas.saveLayer(null, ui.Paint()..color = ui.Color.fromRGBO(0, 0, 0, opacity));
+      if (node.kind == NodeKind.text) _keepGlyphs(canvas, (ui.Offset.zero & size).inflate(node.painting!.text.font.size));
+      if (node.kind == NodeKind.symbol) _keepGlyphs(canvas, (ui.Offset.zero & size).inflate(size.shortestSide / 2));
+    }
     switch (node.kind) {
       case NodeKind.text:
         node.painting!.paint(canvas, pixelRatio);
