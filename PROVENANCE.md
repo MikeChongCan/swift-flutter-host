@@ -5,6 +5,7 @@
 | `engine/` | https://github.com/v57/SwiftUI | MIT (`engine/LICENSE`) | commit `05fce18e98ca0f19598b1381f35d78bd4a389a48`, then our changes (see the git log of `engine/`) |
 | `engine/Sources/Combine` | OpenCombine, as vendored by the engine | MIT | see its licence file |
 | Material Symbols (font of the engine's Android and Windows hosts, and `flutter/fonts`) | Google, cut to the glyphs we use by `engine/Android/tools/symbol-fonts` | Apache-2.0 | see its licence file; for Flutter in `flutter/LICENSE` |
+| `flutter/fonts/HostUISans.ttf` and `HostUISans-Italic.ttf` | Inter (https://github.com/rsms/inter), subsetted, renamed, and given iOS horizontal metrics by `tools/build-ui-font.py` from `tools/ios-font-metrics.json` | SIL OFL 1.1 | Inter v4.1 (`flutter/LICENSE`) |
 | The numbers of the OKLab conversion in `Sources/FlutterBackend/Gradients.swift` | Björn Ottosson, https://bottosson.github.io/posts/oklab/ | public domain | 2020-12-23 |
 | `addons/PostHog` | Our own code. The names, signatures and defaults are those of https://github.com/PostHog/posthog-ios (MIT) | MIT | the names of 3.98.2 |
 | Runners, Gradle files and icons of the test apps (`tests/*/app/android`, `tests/*/app/windows`) | `flutter create`, Flutter 3.50.1, then our changes | BSD-3-Clause (`licenses/Flutter-LICENSE.txt`) | see `.metadata` |
