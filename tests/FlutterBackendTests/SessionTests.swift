@@ -22,8 +22,7 @@ import _SwiftUICore
 /// Reads the operations of a batch as Dart does.
 struct Batch {
     var operations: [Wire.Op] = [], texts: [Int32: String] = [:], fieldCarriesText: [Int32: Bool] = [:], buttons: [Int32] = [], buttonFlags: [Int32: UInt8] = [:], textColors: [String: UInt32] = [:], fields: [Int32] = [], reports: [String] = []
-    var kinds: [Int32: Wire.NodeKind] = [:], opacities: [Float] = [], shapes: [Shape] = [], images: [Image] = [], symbols: [Symbol] = [], frames: [Int32: CGSize] = [:], scrolls: [Int32: Scroll] = [:]
-    var spoken: [Int32: Spoken] = [:], pictureNames: [String] = [], services: [DartService] = [], gradients: [[(location: Float, color: UInt32)]] = [], gradientGeometry: [(kind: UInt8, x: Float, y: Float, a: Float, b: Float)] = []
+    var kinds: [Int32: Wire.NodeKind] = [:], opacities: [Float] = [], shapes: [Shape] = [], images: [Image] = [], symbols: [Symbol] = [], frames: [Int32: CGSize] = [:], scrolls: [Int32: Scroll] = [:], spoken: [Int32: Spoken] = [:], pictureNames: [String] = [], services: [DartService] = [], gradients: [[(location: Float, color: UInt32)]] = [], gradientGeometry: [(kind: UInt8, x: Float, y: Float, a: Float, b: Float)] = [], colorValues: [Int32: UInt32] = [:]
     struct Spoken: Equatable {
         var flags: UInt8 = 0, label: String?, value: String?, hint: String?, identifier: String?, added = 0, removed = 0, level: UInt8 = 0, children: UInt8 = 0, isOn: UInt8 = 0
         var priority: Float = 0, actions: [String] = []
@@ -107,7 +106,7 @@ struct Batch {
                         at += 10
                         let dashes = (0..<Int(integer(Int32.self))).map { _ in float() }
                         shapes.append(Shape(elements: elements, size: size, fill: fill.color, stroke: stroke.color, gradientStops: fill.stops + stroke.stops, lineWidth: width, dashes: dashes))
-                    case .color: at += 4
+                    case .color: colorValues[id] = integer(UInt32.self)
                     case .button: buttonFlags[id] = integer(UInt8.self); buttons.append(id)
                     case .unsupported: _ = string()
                     case .text:
@@ -1101,5 +1100,21 @@ struct Batch {
         #expect(light.buttons.map { light.buttonFlags[$0] } == [3, 3, 3, 3, 19, 19])
         let dark = frame(session(buttons.environment(\.colorScheme, .dark)), 100)
         #expect(dark.buttons.map { dark.buttonFlags[$0] } == [11, 11, 11, 11, 19, 19])
+    }
+
+    /// Measured on iOS 27.3 from rendered pixels: light (60,60,67 @ 0.29 = 0x4A3C3C43), dark (84,84,88 @ 0.60 = 0x99545458).
+    /// Applies uniformly to horizontal and vertical dividers, list separators, and `.separator` shape style.
+    @Test func dividersAndSeparatorsHaveTheColoursOfIOS() {
+        let view = VStack {
+            Divider()
+            HStack { Divider() }
+            Rectangle().fill(.separator).frame(width: 20, height: 2)
+        }
+        let light = frame(session(view), 100)
+        #expect(light.colorValues.count == 2 && light.colorValues.values.allSatisfy { $0 == 0x4A3C_3C43 })
+        #expect(light.shapes.first?.fill == 0x4A3C_3C43)
+        let dark = frame(session(view.environment(\.colorScheme, .dark)), 100)
+        #expect(dark.colorValues.count == 2 && dark.colorValues.values.allSatisfy { $0 == 0x9954_5458 })
+        #expect(dark.shapes.first?.fill == 0x9954_5458)
     }
 }
