@@ -98,7 +98,6 @@ jobs:
       seconds: ${{ steps.build.outputs.seconds }}
     steps:
       - uses: actions/checkout@v7
-        with: { ref: 0a3ca15ae4978370f28f75aa3a518e436915dfaa }
       - uses: ./.github/actions/setup-android
       - uses: subosito/flutter-action@v2
         with:
@@ -132,18 +131,6 @@ jobs:
       - uses: ./.github/actions/dependencies
         with: { kind: gradle, phase: save }
 
-  planning:
-    name: Compare Windows plans
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/wip/ci-cache'
-    runs-on: windows-2022
-    timeout-minutes: 50
-    steps:
-      - uses: actions/checkout@v7
-      - uses: ./.github/actions/setup-windows
-        with: { tools: cargo python }
-      - shell: cmd
-        run: .github\windows-run.cmd python -u .github\observe.py
-
   windows:
     name: Windows build
     runs-on: windows-2022
@@ -152,7 +139,6 @@ jobs:
       seconds: ${{ steps.time.outputs.seconds }}
     steps:
       - uses: actions/checkout@v7
-        with: { ref: 0a3ca15ae4978370f28f75aa3a518e436915dfaa }
       - uses: ./.github/actions/setup-windows
         with: { tools: cargo python }
       - shell: bash
@@ -258,7 +244,6 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
-        with: { ref: 0a3ca15ae4978370f28f75aa3a518e436915dfaa }
       - uses: ./.github/actions/setup-android
       - uses: actions/download-artifact@v7
         with: { name: "${{ needs.macro-key.outputs.there == 'true' && 'macro-cached' || 'macro-built' }}", path: "${{ runner.temp }}/macro" }
@@ -282,7 +267,6 @@ jobs:
     timeout-minutes: 75
     steps:
       - uses: actions/checkout@v7
-        with: { ref: 0a3ca15ae4978370f28f75aa3a518e436915dfaa }
       - uses: ./.github/actions/setup-windows
         with: { tools: cargo python }
       - id: products
@@ -449,7 +433,6 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
-        with: { ref: 0a3ca15ae4978370f28f75aa3a518e436915dfaa }
       - uses: actions/download-artifact@v7
         with: { pattern: "archive-*", merge-multiple: true, path: files }
       - run: tools/prebuilt sums "$RELEASE" files
