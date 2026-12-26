@@ -339,6 +339,7 @@ class SwiftTextFieldState extends State<SwiftTextField> {
     final content = widget.content, font = content.font;
     final lines = font.lines();
     final ratio = widget.host.scene.pixelRatio;
+    final scaledSize = MediaQuery.textScalerOf(context).scale(font.size);
     final style = TextStyle(
       color: content.color,
       fontSize: font.size,
@@ -346,7 +347,8 @@ class SwiftTextFieldState extends State<SwiftTextField> {
       fontStyle: font.fontStyle,
       fontFamily: font.family,
       fontFeatures: font.features,
-      height: lines == null ? null : lines.pitch / MediaQuery.textScalerOf(context).scale(font.size),
+      fontVariations: font.variations(scaledSize),
+      height: lines == null ? null : lines.pitch / scaledSize,
     );
     final strut = lines == null ? null : StrutStyle.fromTextStyle(style, forceStrutHeight: false);
     final editor = EditableText(

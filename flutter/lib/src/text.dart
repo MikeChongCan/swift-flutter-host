@@ -49,21 +49,72 @@ class WireFont {
       tabularDigits = reader.flag(),
       _flags = reader.u8();
 
+  /// Metric-matched UI sans-serif font (Inter v4.1 outlines with iOS advances and kerning).
+  static const systemSansFamily = 'packages/swift_host/HostUISans';
+
   final double size;
   final int weight;
   final bool italic, tabularDigits;
   final int _flags;
 
   bool get monospaced => _flags & 1 != 0;
+  bool get usesNativeMetrics => _flags & 2 != 0;
+  bool get usesSystemSans => !monospaced && !usesNativeMetrics && size > 0;
+
   SystemLines? lines({double spacing = 0}) {
-    if (_flags & 2 != 0 || size <= 0) return null;
+    if (usesNativeMetrics || size <= 0) return null;
     return SystemLines(size, _flags >> 2, spacing);
   }
 
   ui.FontWeight get fontWeight => ui.FontWeight.values[(weight ~/ 100 - 1).clamp(0, 8)];
   ui.FontStyle get fontStyle => italic ? ui.FontStyle.italic : ui.FontStyle.normal;
-  String? get family => monospaced ? 'monospace' : null;
+  String? get family => monospaced ? 'monospace' : (usesNativeMetrics ? null : systemSansFamily);
   List<ui.FontFeature>? get features => tabularDigits ? const [ui.FontFeature.tabularFigures()] : null;
+
+  /// Variation coordinates matching iOS system font advances at [pointSize] (defaults to [size]).
+  List<ui.FontVariation>? variations([double? pointSize]) {
+    if (!usesSystemSans) return null;
+    final s = pointSize ?? size;
+    return [
+      ui.FontVariation('wght', weight.clamp(100, 900).toDouble()),
+      ui.FontVariation('opsz', s.clamp(17.0, 28.0)),
+      ui.FontVariation('TRAK', systemTrackingUnits(s)),
+    ];
+  }
+
+  /// Size-dependent tracking delta in 2048-UPM font units relative to the
+  /// optical-size blend between 17 pt (Text) and 28 pt (Display), measured on iOS 27.3.
+  static double systemTrackingUnits(double size) {
+    if (size <= _trackingKnots.first.$1) return _trackingKnots.first.$2;
+    if (size >= _trackingKnots.last.$1) return _trackingKnots.last.$2;
+    for (var i = 1; i < _trackingKnots.length; i++) {
+      final (s1, v1) = _trackingKnots[i];
+      if (size <= s1) {
+        final (s0, v0) = _trackingKnots[i - 1];
+        return v0 + (size - s0) / (s1 - s0) * (v1 - v0);
+      }
+    }
+    return _trackingKnots.last.$2;
+  }
+
+  static const _trackingKnots = <(double, double)>[
+    (8.0, 104.0),
+    (10.0, 76.0),
+    (13.0, 40.0),
+    (15.0, 20.0),
+    (16.0, 12.0),
+    (17.0, 0.0),
+    (19.0, -3.27),
+    (20.0, -12.91),
+    (22.0, -14.18),
+    (24.0, -7.45),
+    (28.0, 0.0),
+    (32.0, -2.0),
+    (34.0, -5.0),
+    (37.0, -8.0),
+    (48.0, -13.0),
+    (60.0, -19.0),
+  ];
 }
 
 /// iOS measures the first line without the leading between baselines.
@@ -139,7 +190,8 @@ class WireText {
               fontStyle: font.fontStyle,
               fontFamily: font.family,
               letterSpacing: tracking == 0 ? null : tracking,
-              fontFeatures: font.tabularDigits ? const [ui.FontFeature.tabularFigures()] : null,
+              fontFeatures: font.features,
+              fontVariations: font.variations(),
             ),
           )
           ..addText(fragment ?? string);

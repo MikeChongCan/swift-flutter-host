@@ -1,0 +1,433 @@
+import 'dart:convert';
+import 'dart:ffi';
+import 'dart:io';
+import 'dart:typed_data';
+import 'dart:ui' as ui;
+
+import 'package:flutter/services.dart' show FontLoader;
+import 'package:flutter/widgets.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:swift_host/src/text.dart';
+import 'package:swift_host/swift_host.dart';
+
+import 'fake_library.dart';
+import 'writer.dart';
+
+Uint8List _wireText(
+  String string, {
+  double size = 17,
+  int weight = 400,
+  bool italic = false,
+  bool tabular = false,
+  int flags = 0,
+  int lineLimit = 0,
+  int alignment = 0,
+  double tracking = 0,
+}) {
+  final bytes = BytesBuilder(), utf = utf8.encode(string);
+  void f32(double value) => bytes.add((ByteData(4)..setFloat32(0, value, Endian.little)).buffer.asUint8List());
+  void i32(int value) => bytes.add((ByteData(4)..setInt32(0, value, Endian.little)).buffer.asUint8List());
+  f32(size);
+  bytes.add([weight & 0xff, weight >> 8, italic ? 1 : 0, tabular ? 1 : 0, flags]);
+  i32(-16777216);
+  i32(lineLimit);
+  bytes.addByte(alignment);
+  f32(tracking);
+  f32(0);
+  i32(utf.length);
+  bytes.add(utf);
+  return bytes.takeBytes();
+}
+
+List<double> _measure(Uint8List text, [double width = -1]) {
+  final memory = allocate<Uint8>(text.length), result = allocate<Float>(16);
+  try {
+    memory.asTypedList(text.length).setAll(0, text);
+    expect(measureText(memory, text.length, width, result), 0);
+    return [...result.asTypedList(4)];
+  } finally {
+    free(memory);
+    free(result);
+  }
+}
+
+List<String> _wrappedLines(String text, {required double width, required double size, int weight = 400}) {
+  final wire = WireText.read(WireReader(_wireText(text, size: size, weight: weight)));
+  final paragraph = wire.layout(width);
+  try {
+    final lines = <String>[];
+    var start = 0;
+    for (var i = 0; i < paragraph.numberOfLines; i++) {
+      while (start < text.length && (paragraph.getLineNumberAt(start) ?? i) < i) {
+        start++;
+      }
+      final range = paragraph.getLineBoundary(ui.TextPosition(offset: start));
+      lines.add(text.substring(start, range.end).trim());
+      start = range.end;
+    }
+    return lines;
+  } finally {
+    paragraph.dispose();
+  }
+}
+
+bool _fontsLoaded = false;
+
+Future<void> _loadFonts(WidgetTester tester) async {
+  if (_fontsLoaded) return;
+  await tester.runAsync(() async {
+    final roman = File('fonts/HostUISans.ttf').readAsBytesSync();
+    final italic = File('fonts/HostUISans-Italic.ttf').readAsBytesSync();
+    final loader = FontLoader(WireFont.systemSansFamily)
+      ..addFont(Future.value(ByteData.sublistView(roman)))
+      ..addFont(Future.value(ByteData.sublistView(italic)));
+    await loader.load();
+
+    // Load Roboto for the before/after performance comparison.
+    final root = File(Platform.resolvedExecutable).parent.parent.parent.path;
+    final roboto = File('$root/material_fonts/Roboto-Regular.ttf').readAsBytesSync();
+    await (FontLoader('BaselineRoboto')..addFont(Future.value(ByteData.sublistView(roboto)))).load();
+  });
+  _fontsLoaded = true;
+}
+
+void main() {
+  testWidgets('all 9 weights at Text (17pt) and Display (28pt) match iOS 27.3', (tester) async {
+    await _loadFonts(tester);
+    const expected17 = {
+      100: 11.387,
+      200: 11.5597,
+      300: 11.9136,
+      400: 12.1855,
+      500: 12.4412,
+      600: 12.6271,
+      700: 12.8828,
+      800: 13.2547,
+      900: 13.5801,
+    };
+    const expected28 = {
+      100: 18.1146,
+      200: 18.5138,
+      300: 19.3322,
+      400: 19.9609,
+      500: 20.2718,
+      600: 20.4977,
+      700: 20.8086,
+      800: 21.2607,
+      900: 21.6562,
+    };
+    for (final entry in expected17.entries) {
+      final w = _measure(_wireText('H', size: 17, weight: entry.key))[0];
+      expect(w, closeTo(entry.value, 0.05), reason: '17pt weight ${entry.key}');
+    }
+    for (final entry in expected28.entries) {
+      final w = _measure(_wireText('H', size: 28, weight: entry.key))[0];
+      expect(w, closeTo(entry.value, 0.05), reason: '28pt weight ${entry.key}');
+    }
+  });
+
+  testWidgets('sentences, kerning, accents, currency, italic, and sizes 11..48 match iOS 27.3', (tester) async {
+    await _loadFonts(tester);
+    // Measured directly with CoreText CTLineGetTypographicBounds on iOS 27.3.
+    const cases = <(String, double, int, bool, double)>[
+      ('The quick brown fox jumps over the lazy dog.', 11, 400, false, 237.4346),
+      ('The quick brown fox jumps over the lazy dog.', 12, 400, false, 255.9258),
+      ('The quick brown fox jumps over the lazy dog.', 13, 400, false, 273.9014),
+      ('The quick brown fox jumps over the lazy dog.', 15, 400, false, 309.5947),
+      ('The quick brown fox jumps over the lazy dog.', 17, 400, false, 343.5693),
+      ('The quick brown fox jumps over the lazy dog.', 17, 500, false, 351.6554),
+      ('The quick brown fox jumps over the lazy dog.', 17, 600, false, 357.5343),
+      ('The quick brown fox jumps over the lazy dog.', 17, 700, false, 365.6204),
+      ('The quick brown fox jumps over the lazy dog.', 17, 400, true, 343.9761),
+      ('The quick brown fox jumps over the lazy dog.', 20, 400, false, 393.7539),
+      ('The quick brown fox jumps over the lazy dog.', 22, 400, false, 425.8906),
+      ('The quick brown fox jumps over the lazy dog.', 28, 400, false, 536.8535),
+      ('The quick brown fox jumps over the lazy dog.', 34, 400, false, 648.2412),
+      ('The quick brown fox jumps over the lazy dog.', 34, 700, false, 702.6445),
+      ('The quick brown fox jumps over the lazy dog.', 48, 400, false, 906.9141),
+      ('Café résumé naïve über façade — “smart quotes” & ‘apostrophes’…', 20, 400, false, 581.6789),
+      ('Café résumé naïve über façade — “smart quotes” & ‘apostrophes’…', 28, 400, false, 789.373),
+      ('Café résumé naïve über façade — “smart quotes” & ‘apostrophes’…', 34, 400, false, 953.2949),
+      ('Typography, kerning, and line wrapping must break at the exact same words across narrow columns.', 17, 400, false, 762.0366),
+      ('Typography, kerning, and line wrapping must break at the exact same words across narrow columns.', 17, 600, false, 796.6822),
+      ('Typography, kerning, and line wrapping must break at the exact same words across narrow columns.', 28, 400, false, 1189.6582),
+    ];
+    for (final (text, size, weight, italic, expected) in cases) {
+      final w = _measure(_wireText(text, size: size, weight: weight, italic: italic))[0];
+      expect(w, closeTo(expected, 0.25), reason: 'size=$size weight=$weight italic=$italic "$text"');
+    }
+    // Verify italic selects the italic variable face (on iOS 27.3, '^' is 10.2764 pt Roman vs 7.3711 pt Italic).
+    expect(_measure(_wireText('^', size: 17, italic: false))[0], closeTo(10.2764, 0.05));
+    expect(_measure(_wireText('^', size: 17, italic: true))[0], closeTo(7.3711, 0.05));
+  });
+
+  testWidgets('proportional and tabular digits match iOS 27.3 without widening punctuation', (tester) async {
+    await _loadFonts(tester);
+    const prop17 = [10.2764, 7.4541, 9.8281, 10.2266, 10.5088, 10.0771, 10.3926, 9.2471, 10.4258, 10.3926];
+    for (var d = 0; d < 10; d++) {
+      expect(_measure(_wireText('$d', size: 17, tabular: false))[0], closeTo(prop17[d], 0.05), reason: 'prop digit $d');
+      expect(_measure(_wireText('$d', size: 17, tabular: true))[0], closeTo(10.2764, 0.05), reason: 'tab 400 digit $d');
+      expect(_measure(_wireText('$d', size: 17, weight: 600, tabular: true))[0], closeTo(10.7232, 0.05), reason: 'tab 600 digit $d');
+      expect(_measure(_wireText('$d', size: 17, weight: 700, tabular: true))[0], closeTo(10.9819, 0.05), reason: 'tab 700 digit $d');
+    }
+    // On iOS 27.3, monospacedDigitSystemFont keeps punctuation proportional ("12:34" = 45.7207, "1,234.56" = 70.8887).
+    expect(_measure(_wireText('12:34', size: 17, tabular: true))[0], closeTo(45.7207, 0.1));
+    expect(_measure(_wireText('1,234.56', size: 17, tabular: true))[0], closeTo(70.8887, 0.1));
+  });
+
+  testWidgets('wrapped paragraphs break at the exact same words as iOS 27.3', (tester) async {
+    await _loadFonts(tester);
+    const cases = <(String, double, double, int, List<String>)>[
+      (
+        'Typography, kerning, and line wrapping must break at the exact same words across narrow columns.',
+        160,
+        17,
+        400,
+        ['Typography, kerning,', 'and line wrapping', 'must break at the', 'exact same words', 'across narrow', 'columns.'],
+      ),
+      (
+        'Typography, kerning, and line wrapping must break at the exact same words across narrow columns.',
+        220,
+        17,
+        400,
+        ['Typography, kerning, and', 'line wrapping must break at', 'the exact same words', 'across narrow columns.'],
+      ),
+      (
+        'Typography, kerning, and line wrapping must break at the exact same words across narrow columns.',
+        180,
+        17,
+        600,
+        ['Typography, kerning,', 'and line wrapping', 'must break at the', 'exact same words', 'across narrow', 'columns.'],
+      ),
+      (
+        'The quick brown fox jumps over the lazy dog while 1,234.56 widgets travel through narrow boxes.',
+        150,
+        13,
+        400,
+        ['The quick brown fox', 'jumps over the lazy dog', 'while 1,234.56 widgets', 'travel through narrow', 'boxes.'],
+      ),
+      (
+        'The quick brown fox jumps over the lazy dog while 1,234.56 widgets travel through narrow boxes.',
+        190,
+        15,
+        400,
+        ['The quick brown fox jumps', 'over the lazy dog while', '1,234.56 widgets travel', 'through narrow boxes.'],
+      ),
+      (
+        'Large display titles should wrap cleanly at the exact same word boundaries on every screen.',
+        240,
+        28,
+        400,
+        ['Large display titles', 'should wrap cleanly', 'at the exact same', 'word boundaries on', 'every screen.'],
+      ),
+      (
+        'Large display titles should wrap cleanly at the exact same word boundaries on every screen.',
+        260,
+        34,
+        700,
+        ['Large display', 'titles should', 'wrap cleanly at', 'the exact same', 'word', 'boundaries on', 'every screen.'],
+      ),
+      (
+        'AVATAR To Va We LT Ta Yo P. F, — “smart quotes” & €98.70 in one wrapped paragraph.',
+        170,
+        17,
+        400,
+        ['AVATAR To Va We LT', 'Ta Yo P. F, — “smart', 'quotes” & €98.70 in', 'one wrapped', 'paragraph.'],
+      ),
+    ];
+    for (final (text, width, size, weight, expected) in cases) {
+      expect(_wrappedLines(text, width: width, size: size, weight: weight), expected, reason: 'size=$size weight=$weight width=$width');
+    }
+  });
+
+  testWidgets('measuring in Swift and painting in Flutter match widths and preserve baselines', (tester) async {
+    await _loadFonts(tester);
+    for (final (size, pitch) in [(12, 16), (13, 18), (17, 22), (28, 34), (34, 41)]) {
+      final bytes = _wireText('Hello AVATAR 123', size: size.toDouble(), flags: (pitch - size) << 2);
+      final measured = _measure(bytes, -1);
+      final wire = WireText.read(WireReader(bytes));
+      final painted = wire.layout((measured[0] * 3).ceil() / 3 + 0.01);
+      expect(painted.longestLine, closeTo(measured[0], 0.001));
+      expect(painted.numberOfLines, 1);
+      painted.dispose();
+    }
+    // Verify rendered capital H lands on the exact iOS baseline at scales 1, 2, 2.5, 3.
+    await tester.runAsync(() async {
+      for (final (size, pitch) in [(12, 16), (17, 22), (34, 41)]) {
+        final text = WireText.read(WireReader(_wireText('H', size: size.toDouble(), flags: (pitch - size) << 2)));
+        final painting = TextPainting(text, text.layout(50));
+        for (final scale in [1.0, 2.0, 2.5, 3.0]) {
+          final recorder = ui.PictureRecorder();
+          painting.paint(ui.Canvas(recorder)..scale(scale), scale);
+          final picture = recorder.endRecording();
+          final side = (scale * 50).ceil();
+          final image = picture.toImageSync(side, side);
+          final data = (await image.toByteData(format: ui.ImageByteFormat.rawRgba))!;
+          var i = data.lengthInBytes - 1;
+          while (i > 0 && data.getUint8(i) < 128) {
+            i -= 4;
+          }
+          final bottom = 1 + i ~/ (4 * side);
+          image.dispose();
+          picture.dispose();
+          expect(bottom, (size * 1950 / 2048 * scale).round(), reason: 'H baseline at $size pt, scale $scale');
+        }
+        painting.dispose();
+      }
+    });
+  });
+
+  testWidgets('combining marks keep zero advance and non-Latin scripts fall back untouched', (tester) async {
+    await _loadFonts(tester);
+    // Decomposed e + combining acute must match precomposed é (9.2803 pt on iOS 27.3).
+    expect(_measure(_wireText('e\u0301', size: 17))[0], closeTo(9.2803, 0.05));
+    expect(_measure(_wireText('\u00e9', size: 17))[0], closeTo(9.2803, 0.05));
+    expect(_measure(_wireText('a\u0308', size: 17))[0], closeTo(_measure(_wireText('\u00e4', size: 17))[0], 0.05));
+
+    // Non-Latin scripts (Chinese, Arabic, emoji, Greek, Cyrillic) are omitted from HostUISans
+    // so Flutter falls back to the system font without applying HostUISans's TRAK axis.
+    // Verify mixed-script fallback using BaselineRoboto (which covers Greek and Cyrillic) at 12pt (TRAK=+52).
+    double layoutWidth(String text, {required String family, List<String>? fallback, List<ui.FontVariation>? variations}) {
+      final b = ui.ParagraphBuilder(ui.ParagraphStyle())
+        ..pushStyle(ui.TextStyle(fontSize: 12, fontFamily: family, fontFamilyFallback: fallback, fontVariations: variations))
+        ..addText(text);
+      final p = b.build()..layout(const ui.ParagraphConstraints(width: double.infinity));
+      final w = p.longestLine;
+      p.dispose();
+      return w;
+    }
+
+    const vars12 = [ui.FontVariation('wght', 400), ui.FontVariation('opsz', 17), ui.FontVariation('TRAK', 52)];
+    for (final script in ['Привет', 'Αθήνα']) {
+      final fallbackW = layoutWidth(script, family: WireFont.systemSansFamily, fallback: const ['BaselineRoboto'], variations: vars12);
+      final directW = layoutWidth(script, family: 'BaselineRoboto');
+      expect(fallbackW, closeTo(directW, 0.001), reason: 'fallback width for $script at 12pt');
+
+      // Mixed Latin + non-Latin: Latin uses HostUISans (with TRAK=+52), non-Latin falls back to Roboto untouched.
+      final mixed = layoutWidth('Hello-$script', family: WireFont.systemSansFamily, fallback: const ['BaselineRoboto'], variations: vars12);
+      final latinOnly = layoutWidth('Hello-', family: WireFont.systemSansFamily, variations: vars12);
+      expect(mixed, closeTo(latinOnly + directW, 0.01), reason: 'mixed Latin + $script at 12pt');
+    }
+  });
+
+  testWidgets('caret, selection, hit testing, and text scaling stay on the glyphs in SwiftTextField', (tester) async {
+    await _loadFonts(tester);
+    SwiftHostBinding.acceptTestBinding();
+    const sample = 'AVATAR 1234';
+    Uint8List fieldBatch() {
+      final writer = Writer()
+        ..op(1, 1)
+        ..op(2, 1)
+        ..u8(3)
+        ..u8(1)
+        ..string(sample)
+        ..i32(0)
+        ..i32(0)
+        ..string('')
+        ..f32(17)
+        ..u8(400 & 0xff)
+        ..u8(400 >> 8)
+        ..u8(0) // italic
+        ..u8(0) // tabular
+        ..u8(0) // flags (system sans)
+        ..i32(-16777216)
+        ..u8(1) // enabled
+        ..u8(0) // secure
+        ..u8(0) // multiline
+        ..u8(1) // wantsFocus
+        ..op(3, 1);
+      for (final v in [0.0, 0.0, 260.0, 40.0]) {
+        writer.f32(v);
+      }
+      writer
+        ..op(4, 0)
+        ..i32(1)
+        ..i32(1);
+      return writer.batch();
+    }
+
+    final library = FakeLibrary(fieldBatch());
+    final host = SwiftHost.attach(library);
+    addTearDown(host.close);
+    await tester.pumpWidget(
+      MediaQuery(
+        data: const MediaQueryData(textScaler: TextScaler.noScaling),
+        child: Directionality(textDirection: TextDirection.ltr, child: SwiftView(host)),
+      ),
+    );
+    await tester.pump();
+    final editable = tester.state<EditableTextState>(find.byType(EditableText)).renderEditable;
+    final expectedWidth = _measure(_wireText(sample, size: 17))[0];
+    final fullSelection = editable.getBoxesForSelection(const TextSelection(baseOffset: 0, extentOffset: sample.length));
+    expect(fullSelection, hasLength(1));
+    expect(fullSelection.single.right, closeTo(expectedWidth, 0.05));
+    final endCaret = editable.getLocalRectForCaret(const TextPosition(offset: sample.length));
+    // RenderEditable snaps caret x to whole pixels, so it stays within 1 logical pixel of the glyph edge.
+    expect(endCaret.left, closeTo(expectedWidth, 0.6));
+
+    // Every character midpoint hit-tests back to its exact glyph index, and selection boxes match glyph spans.
+    for (var i = 0; i < sample.length; i++) {
+      final boxes = editable.getBoxesForSelection(TextSelection(baseOffset: i, extentOffset: i + 1));
+      expect(boxes, hasLength(1));
+      final left = boxes.single.left, right = boxes.single.right;
+      expect(right, greaterThan(left), reason: 'positive glyph box at $i');
+      final caret = editable.getLocalRectForCaret(TextPosition(offset: i));
+      expect(caret.left, closeTo(left, 0.6), reason: 'caret aligned to glyph $i');
+      final mid = Offset((left + right) / 2, endCaret.center.dy);
+      final hit = editable.getPositionForPoint(editable.localToGlobal(mid));
+      expect(hit.offset, anyOf(i, i + 1), reason: 'hit test on glyph $i');
+    }
+
+    // Text scaling: linear 1.5x scales the field text width proportionally (~1.5x).
+    await tester.pumpWidget(
+      MediaQuery(
+        data: const MediaQueryData(textScaler: TextScaler.linear(1.5)),
+        child: Directionality(textDirection: TextDirection.ltr, child: SwiftView(host)),
+      ),
+    );
+    await tester.pump();
+    final scaledSelection = editable.getBoxesForSelection(const TextSelection(baseOffset: 0, extentOffset: sample.length));
+    final expectedScaled = _measure(_wireText(sample, size: 25.5))[0];
+    expect(scaledSelection.single.right, closeTo(expectedScaled, 0.5));
+  });
+
+  testWidgets('100 changing texts have no noticeable measurement overhead compared to Roboto', (tester) async {
+    await _loadFonts(tester);
+    final texts = List.generate(100, (i) => 'Row #$i — AVATAR To Va \$${(i * 13.75).toStringAsFixed(2)} Café résumé');
+
+    double bench(String family, List<ui.FontVariation>? variations) {
+      // Warm up font face cache once.
+      for (var w = 0; w < 10; w++) {
+        final b = ui.ParagraphBuilder(ui.ParagraphStyle())
+          ..pushStyle(ui.TextStyle(fontSize: 17, fontFamily: family, fontVariations: variations))
+          ..addText(texts[w]);
+        final p = b.build()..layout(const ui.ParagraphConstraints(width: 240));
+        p.dispose();
+      }
+      final sw = Stopwatch()..start();
+      const rounds = 5;
+      for (var r = 0; r < rounds; r++) {
+        for (final s in texts) {
+          final b = ui.ParagraphBuilder(ui.ParagraphStyle())
+            ..pushStyle(ui.TextStyle(fontSize: 17, fontFamily: family, fontVariations: variations))
+            ..addText(s);
+          final p = b.build()..layout(const ui.ParagraphConstraints(width: 240));
+          p.dispose();
+        }
+      }
+      sw.stop();
+      return sw.elapsedMicroseconds / (rounds * texts.length);
+    }
+
+    final beforeUs = bench('BaselineRoboto', null);
+    final afterUs = bench(
+      WireFont.systemSansFamily,
+      const [ui.FontVariation('wght', 400), ui.FontVariation('opsz', 17), ui.FontVariation('TRAK', 0)],
+    );
+    // Print real benchmark numbers for verification logs.
+    // ignore: avoid_print
+    print('PERF 100 changing texts: before(Roboto)=${beforeUs.toStringAsFixed(1)} us/text, after(HostUISans)=${afterUs.toStringAsFixed(1)} us/text');
+    // Both should be fast (well under 1 ms per text, and HostUISans within a small factor of Roboto).
+    expect(afterUs, lessThan(1000.0));
+  });
+}

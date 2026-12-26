@@ -20,6 +20,11 @@ flutter:
     - family: MaterialSymbolsOutlined
       fonts:
         - asset: fonts/MaterialSymbolsOutlined.ttf
+    - family: HostUISans
+      fonts:
+        - asset: fonts/HostUISans.ttf
+        - asset: fonts/HostUISans-Italic.ttf
+          style: italic
   plugin:
     platforms:
       android:
