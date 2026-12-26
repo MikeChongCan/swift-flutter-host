@@ -585,7 +585,7 @@ public struct Text: Equatable {
     }
 
     private func resolveStyle(in environment: EnvironmentValues, modifiers: [Modifier]) -> ResolvedText {
-        var font = environment.font ?? .defaultFont
+        var font = environment.font ?? environment[DefaultTextFontKey.self]
         var color: Color.Resolved? = nil
         var strikethroughStyle = environment.textStrikethrough
         var underlineStyle = environment.textUnderline
@@ -596,7 +596,7 @@ public struct Text: Equatable {
         var link: URL?
         for modifier in modifiers {
             switch modifier {
-            case .font(let value): font = value ?? .defaultFont
+            case .font(let value): font = value ?? environment[DefaultTextFontKey.self]
             case .color(let value): color = value?.resolve(in: environment)
             case .style(let style):
                 color = style._resolveColor(in: environment)

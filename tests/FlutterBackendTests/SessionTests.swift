@@ -9,10 +9,12 @@ import _SwiftUICore
     var widths: [CGFloat] = []
     var isBroken = false
     var fixedWidth: CGFloat = 100
+    var metrics: (([UInt8]) -> TextSize)?
     func measure(_ text: [UInt8], width: CGFloat) -> TextSize? {
         count += 1
         widths.append(width)
         if isBroken { return nil }
+        if let metrics { return metrics(text) }
         return TextSize(width: fixedWidth, height: 20, firstBaseline: 15, lineHeight: 20)
     }
 }
@@ -470,6 +472,79 @@ struct Batch {
         _ = frame(session, 121.1)
         _ = frame(session, 121.2)
         #expect(!session.requestFrame())
+    }
+
+    // The bridge sends the first line's unrounded metrics and the distance to the next baseline.
+    private func useBodyMetrics(lines: Int = 1) {
+        text.metrics = { bytes in
+            let limit = Int(bytes[13]) // small line limits after the font and colour
+            let count = limit == 0 ? lines : min(lines, limit)
+            return TextSize(width: 40, height: 17 * 2444.0 / 2048 + CGFloat(count - 1) * 22,
+                            firstBaseline: 17 * 1950.0 / 2048, lineHeight: 22)
+        }
+    }
+
+    @Test func theWireDistinguishesStyleLeadingFromFixedFonts() {
+        let styles: [(Font.TextStyle, CGFloat)] = [
+            (.largeTitle, 41), (.title, 34), (.title2, 28), (.title3, 25), (.headline, 22),
+            (.subheadline, 20), (.body, 22), (.callout, 21), (.footnote, 18), (.caption, 16), (.caption2, 13),
+        ]
+        let sample = session(Text("A"))
+        _ = frame(sample, 100)
+        for (style, pitch) in styles {
+            let font = Font.system(style, design: .monospaced).resolve()
+            var writer = ByteWriter()
+            writer.font(font)
+            #expect(writer.bytes[8] & 3 == 1)
+            #expect(CGFloat(writer.bytes[8] >> 2) + font.size == pitch)
+        }
+        var writer = ByteWriter()
+        writer.font(Font.system(size: 17).resolve())
+        #expect(writer.bytes[8] == 0)
+    }
+
+    @Test func systemTextRemeasuresOnThePixelGrid() throws {
+        useBodyMetrics()
+        let sample = session(Text("A"))
+        let id = try #require(frame(sample, 100).texts.keys.first)
+        guard case .text(var resolved)? = sample.backend.node(id)?.content else { Issue.record("no text"); return }
+        #expect(resolved.font.textStyle == .body)
+        let measurements: [(scale: CGFloat, height: CGFloat, baseline: CGFloat)] = [
+            (2, 20.5, 16), (3, 61.0 / 3, 49.0 / 3), (2.5, 20.4, 16), (1, 21, 16),
+        ]
+        for (index, expected) in measurements.enumerated() {
+            sample.frame(time: 101 + Double(index), size: CGSize(width: 300, height: 600), pixelRatio: expected.scale)
+            let size = sample.graph.sizeThatFits(.unspecified)
+            #expect(size.width == 40)
+            #expect(abs(size.height - expected.height) < 0.00001)
+            #expect(abs(sample.backend.firstBaseline(of: resolved) - expected.baseline) < 0.00001)
+        }
+        resolved.font.name = "Named"
+        #expect(sample.backend.firstBaseline(of: resolved) == 17 * 1950.0 / 2048)
+        #expect(sample.backend.textLineMetrics(resolved) == nil)
+        var writer = ByteWriter()
+        writer.font(resolved.font)
+        #expect(writer.bytes.last == 2)
+        #expect(resolved.unsupportedParts.contains("custom font"))
+    }
+
+    @Test func extraLinesTakeTheDistanceBetweenBaselines() {
+        useBodyMetrics(lines: 3)
+        let sample = session(Text("A\nB\nC"))
+        _ = frame(sample, 100)
+        #expect(sample.graph.sizeThatFits(.unspecified).height == 64.5)
+        #expect(sample.graph.sizeThatFits(.init(width: nil, height: 41)).height == 20.5)
+        #expect(sample.graph.sizeThatFits(.init(width: nil, height: 42.5)).height == 42.5)
+        let aligned = session(HStack(alignment: .lastTextBaseline) {
+            Text("A\nB\nC")
+            Color.red.frame(width: 10, height: 70)
+        })
+        _ = frame(aligned, 100)
+        #expect(aligned.graph.sizeThatFits(.unspecified).height == 74.5)
+        useBodyMetrics()
+        let reserved = session(Text("A").lineLimit(3, reservesSpace: true))
+        _ = frame(reserved, 100)
+        #expect(reserved.graph.sizeThatFits(.unspecified).height == 64.5)
     }
 
     @Test func aKnownTextIsMeasuredOnceUntilItsSurroundingsChange() throws {

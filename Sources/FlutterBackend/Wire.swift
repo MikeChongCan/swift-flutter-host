@@ -215,7 +215,17 @@ struct ByteWriter {
         integer(font.weight.cssValue)
         bool(font.italic)
         bool(font.monospacedDigit)
-        u8(font.design == .monospaced ? 1 : 0)
+        // Keep the family in bit 0. Bit 1 selects native font metrics. For a system
+        // style, send the extra points from type size to baseline distance in bits 2...7.
+        var flags: UInt8 = font.design == .monospaced ? 1 : 0
+        if font.name != nil {
+            flags |= 2
+        } else if let style = font.textStyle {
+            let metrics = TypeScale.metrics(style)
+            let extra = (font.size * (metrics.pitch - metrics.size) / metrics.size).rounded()
+            flags |= UInt8(min(63, max(1, extra))) << 2
+        }
+        u8(flags)
     }
 
     mutating func text(_ text: ResolvedText) {

@@ -170,6 +170,7 @@ struct MultilineTextAlignmentKey: EnvironmentKey { static let defaultValue: Text
 struct LayoutDirectionKey: EnvironmentKey { static let defaultValue: LayoutDirection = .leftToRight }
 struct ButtonStyleKey: EnvironmentKey { static let defaultValue: ButtonStyleKind = .automatic }
 private struct LabelColorsKey: EnvironmentKey { static let defaultValue = LabelColors.macOS }
+struct DefaultTextFontKey: EnvironmentKey { static let defaultValue = Font.defaultFont }
 private struct DimsDisabledContentKey: EnvironmentKey { static let defaultValue = true }
 struct AutomaticButtonStyleKey: EnvironmentKey { static let defaultValue: ButtonStyleKind = .automatic }
 struct ToggleStyleKey: EnvironmentKey { static let defaultValue: ToggleStyleKind = .automatic }

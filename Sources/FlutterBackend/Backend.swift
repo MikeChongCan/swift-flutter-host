@@ -86,7 +86,10 @@ public final class FlutterBackend: RenderBackend {
         self.images = images
         root = SceneNode(id: 0, kind: .container, released: released)
         nodes[0] = WeakNode(node: root)
-        Font.platformStyleMetrics = { TypeScale.metrics($0) }
+        Font.platformStyleMetrics = {
+            let metrics = TypeScale.metrics($0)
+            return (metrics.size, metrics.weight)
+        }
         #if !canImport(Accessibility)
         AccessibilityNotification.poster = { [weak self] notification in
             switch notification {
@@ -517,12 +520,35 @@ public final class FlutterBackend: RenderBackend {
 
     public func measureText(_ text: ResolvedText, proposal: ProposedViewSize) -> CGSize {
         let measured = size(text, width: proposal.width)
-        let height = max(measured.height, CGFloat(text.minimumLines ?? 1) * measured.lineHeight)
+        var height = measured.height
+        if text.font.name != nil {
+            height = max(height, CGFloat(text.minimumLines ?? 1) * measured.lineHeight)
+        } else if let minimum = text.minimumLines, minimum > 1, measured.lineHeight > 0, let line = textLineMetrics(text) {
+            height = max(height, line.height + CGFloat(minimum - 1) * line.pitch)
+        }
         return CGSize(width: toPixel(measured.width), height: toPixel(height))
     }
 
     public func unroundedTextWidth(_ text: ResolvedText) -> CGFloat { size(text, width: nil).width }
-    public func firstBaseline(of text: ResolvedText) -> CGFloat { size(text, width: nil).firstBaseline }
+    public var defaultTextFont: Font { .body }
+    public var measuresTextInPixels: Bool { true }
+
+    public func firstBaseline(of text: ResolvedText) -> CGFloat {
+        let baseline = size(text, width: nil).firstBaseline
+        guard text.font.name == nil else { return baseline }
+        let scale = textEnvironment.pixelRatio
+        return (baseline * scale).rounded() / scale
+    }
+
+    public func textLineMetrics(_ text: ResolvedText) -> (height: CGFloat, pitch: CGFloat)? {
+        guard text.font.name == nil else { return nil }
+        var line = text
+        line.lineLimit = 1
+        line.minimumLines = nil
+        let measured = size(line, width: nil)
+        guard measured.lineHeight > 0 else { return nil }
+        return (measured.height, measured.lineHeight)
+    }
 
     public func imageSize(_ image: ResolvedImage) -> CGSize {
         switch image.source {
@@ -559,6 +585,8 @@ public final class FlutterBackend: RenderBackend {
     }
 }
 
+/// Unrounded bridge values. For system fonts lineHeight is the distance between
+/// baselines, which can be greater than the height of a single line.
 struct TextSize {
     var width: CGFloat = 0, height: CGFloat = 0, firstBaseline: CGFloat = 0, lineHeight: CGFloat = 0
 }
@@ -577,21 +605,21 @@ protocol TextMeasuring: AnyObject {
     func measure(_ text: [UInt8], width: CGFloat) -> TextSize?
 }
 
-/// Sizes of the text styles on iOS at the default text size, as Apple's Human Interface Guidelines list them.
+/// Standard style sizes and the baseline distances of two-line text on iOS 27.3.
 enum TypeScale {
-    static func metrics(_ style: Font.TextStyle) -> (size: CGFloat, weight: Font.Weight) {
+    static func metrics(_ style: Font.TextStyle) -> (size: CGFloat, weight: Font.Weight, pitch: CGFloat) {
         switch style {
-        case .largeTitle: (34, .regular)
-        case .title: (28, .regular)
-        case .title2: (22, .regular)
-        case .title3: (20, .regular)
-        case .headline: (17, .semibold)
-        case .subheadline: (15, .regular)
-        case .body: (17, .regular)
-        case .callout: (16, .regular)
-        case .footnote: (13, .regular)
-        case .caption: (12, .regular)
-        case .caption2: (11, .regular)
+        case .largeTitle: (34, .regular, 41)
+        case .title: (28, .regular, 34)
+        case .title2: (22, .regular, 28)
+        case .title3: (20, .regular, 25)
+        case .headline: (17, .semibold, 22)
+        case .subheadline: (15, .regular, 20)
+        case .body: (17, .regular, 22)
+        case .callout: (16, .regular, 21)
+        case .footnote: (13, .regular, 18)
+        case .caption: (12, .regular, 16)
+        case .caption2: (11, .regular, 13)
         }
     }
 }
