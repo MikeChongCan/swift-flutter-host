@@ -18,6 +18,9 @@ concurrency:
 
 env:
   SWIFT_VERSION: 6.4.4
+  SWIFT_LINUX_SHA256: d43c5cd756284117b617ffc7a2bfa262073c2777eb13c26ef5f2fc68b6e28ef6
+  SWIFT_MAC_SHA256: 8ecb914aee986ea04776d845a1c9409293ff125e212945763bb6890756c005e1
+  SWIFT_WINDOWS_SHA256: ead2fd8269437d2fbb993f076f05d04824a93b685f0d290d0cedf4c35a51a525
   ANDROID_SDK_SHA256: 02cbb6152920de71709c135d21e4b6797ee136825f834ed68396246f4a20f770
   FLUTTER_VERSION: 3.50.1
   RUST_VERSION: 1.99.1
@@ -70,6 +73,7 @@ jobs:
       - uses: actions/checkout@v7
       - run: sudo apt-get -qq update && sudo apt-get -qq install -y librsvg2-bin
       - run: python3 tests/tools/image_assets_test.py
+      - run: python3 tests/tools/windows_plan_test.py
 
   http:
     name: Web adapter tests (Rust, Windows)
@@ -81,8 +85,12 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v7
-      - run: rustup toolchain install $RUST_VERSION --profile minimal && rustup default $RUST_VERSION
+      - run: rustup toolchain install "$RUST_VERSION" --profile minimal && rustup default "$RUST_VERSION"
+      - uses: ./.github/actions/dependencies
+        with: { kind: cargo, phase: restore }
       - run: cargo test --lib --release --locked
+      - uses: ./.github/actions/dependencies
+        with: { kind: cargo, phase: save }
 
   # The checks of the gate app need a real phone. Here: it builds, and every symbol of its libraries exists on Android 9.
   android:
@@ -97,20 +105,34 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
+      - uses: ./.github/actions/dependencies
+        with: { kind: gradle, phase: restore }
+      - id: products
+        uses: ./.github/actions/compiled
+        with: { phase: restore }
       - id: build
         run: |
           SECONDS=0
-          tools/android-swift tests/gate0/swift tests/gate0/app
+          if [[ "${{ steps.products.outputs.hit }}" == true ]]; then
+            tools/android-check tests/gate0/app/android/app/src/main/jniLibs/arm64-v8a
+          else
+            tools/android-swift tests/gate0/swift tests/gate0/app
+          fi
           echo "seconds=$SECONDS" >> "$GITHUB_OUTPUT"
       - run: tools/android-apk tests/gate0/app release
       - name: The app's Swift library is in the APK
         run: unzip -l tests/gate0/app/build/app/outputs/flutter-apk/app-release.apk | grep lib/arm64-v8a/libgate0.so
       - name: What the library offers to Dart and Java
         run: |
-          "$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/*/bin/llvm-nm -D --defined-only --format=just-symbols \
+          nm=("$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/*/bin/llvm-nm)
+          "${nm[0]}" -D --defined-only --format=just-symbols \
             tests/gate0/app/android/app/src/main/jniLibs/arm64-v8a/libgate0.so | grep -E '^(sf|gate0|Java)_|^JNI_' | LC_ALL=C sort | tee exports.txt
       - uses: actions/upload-artifact@v6
         with: { name: exports-android, path: exports.txt, retention-days: 3 }
+      - uses: ./.github/actions/compiled
+        with: { phase: save }
+      - uses: ./.github/actions/dependencies
+        with: { kind: gradle, phase: save }
 
   windows:
     name: Windows build
@@ -121,12 +143,27 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-windows
-        with: { tools: cargo }
+        with: { tools: cargo python }
       - shell: bash
         run: echo "START=$(date +%s)" >> "$GITHUB_ENV"
+      - id: products
+        uses: ./.github/actions/compiled
+        with: { phase: restore }
+      - uses: ./.github/actions/dependencies
+        if: steps.products.outputs.hit != 'true'
+        with: { kind: cargo, phase: restore }
       - name: Build
+        env:
+          SF_WATCH_PLANNING: '1'
+        if: steps.products.outputs.hit != 'true'
         shell: cmd
         run: .github\windows-run.cmd tools\gate0-windows.cmd release
+      - name: Build Flutter with the verified libraries
+        if: steps.products.outputs.hit == 'true'
+        shell: cmd
+        run: |
+          cd tests\gate0\app
+          ..\..\..\.github\windows-run.cmd flutter build windows --release
       - id: time
         shell: bash
         run: echo "seconds=$(($(date +%s) - START))" >> "$GITHUB_OUTPUT"
@@ -137,28 +174,48 @@ jobs:
         run: grep -oE '\b(sf|gate0)_\w+' exports-all.txt | LC_ALL=C sort -u | tee exports.txt
       - uses: actions/upload-artifact@v6
         with: { name: exports-windows, path: exports.txt, retention-days: 3 }
+      - uses: ./.github/actions/compiled
+        with: { phase: save }
 
   # Prebuilt archives. First they are made, then small apps are built on computers that have only the archive.
-  # The macro plug-in for Macs must be built on a Mac, and Macs are scarce. So it is kept in the cache until its source, swift-syntax (the only
-  # package in engine/Package.resolved) or Swift changes. The number in the key is for a change of how tools/prebuilt builds it.
+  # Check the cached Mac plug-in on Linux before deciding whether a Mac is needed.
+  # Tags always build it clean. The only cache writer is the Mac build below.
   macro-key:
     name: Is the macro plug-in for Macs there?
     runs-on: ubuntu-24.04
     outputs:
       key: ${{ steps.key.outputs.key }}
-      there: ${{ steps.cache.outputs.cache-hit }}
+      there: ${{ steps.cached.outcome == 'success' }}
     steps:
       - uses: actions/checkout@v7
       - id: key
-        run: echo "key=macro-macos-arm64-1-swift$SWIFT_VERSION-${{ hashFiles('engine/Sources/SwiftUIMacros/**', 'engine/Package.resolved') }}" | tee -a "$GITHUB_OUTPUT"
+        run: echo "key=macro-macos-26-arm64-2-swift$SWIFT_VERSION-${{ hashFiles('engine/Sources/SwiftUIMacros/**', 'engine/Package.swift', 'engine/Package.resolved', 'tools/prebuilt') }}" | tee -a "$GITHUB_OUTPUT"
       - id: cache
+        if: github.ref_type != 'tag'
         uses: actions/cache/restore@v5
-        with: { path: .build/macro/SwiftUIMacros, key: "${{ steps.key.outputs.key }}", lookup-only: true }
+        continue-on-error: true
+        with: { path: .build/macro, key: "${{ steps.key.outputs.key }}" }
+      - id: verify
+        name: Check and pack the cached plug-in
+        if: steps.cache.outcome == 'success' && steps.cache.outputs.cache-hit == 'true'
+        continue-on-error: true
+        run: |
+          cd .build/macro
+          test -s SwiftUIMacros
+          test "$(wc -l < SHA256SUMS | tr -d ' ')" = 1
+          grep -Eq '^[0-9a-f]{64}  SwiftUIMacros$' SHA256SUMS
+          sha256sum --check --strict SHA256SUMS
+          tar -cf "$RUNNER_TEMP/macro.tar" SwiftUIMacros SHA256SUMS
+      - id: cached
+        if: steps.verify.outcome == 'success'
+        uses: actions/upload-artifact@v6
+        continue-on-error: true
+        with: { name: macro-cached, path: "${{ runner.temp }}/macro.tar", if-no-files-found: error, retention-days: 3 }
 
   macro:
     name: Macro plug-in for Macs
     needs: macro-key
-    # Nothing to do when it is there. The job runs all the same: after a skipped job GitHub skips all that follow, also the release.
+    # Keep the job running even on a hit, so downstream jobs are not skipped.
     runs-on: ${{ needs.macro-key.outputs.there == 'true' && 'ubuntu-24.04' || 'macos-26' }}
     timeout-minutes: 30
     env:
@@ -168,10 +225,20 @@ jobs:
       - if: env.BUILD == 'true'
         uses: ./.github/actions/setup-swift
       - if: env.BUILD == 'true'
-        run: tools/prebuilt macro .build/macro/SwiftUIMacros && file .build/macro/SwiftUIMacros && otool -L .build/macro/SwiftUIMacros
-      - if: env.BUILD == 'true'
+        run: |
+          tools/prebuilt macro .build/macro/SwiftUIMacros
+          file .build/macro/SwiftUIMacros
+          otool -L .build/macro/SwiftUIMacros
+          cd .build/macro
+          shasum -a 256 SwiftUIMacros > SHA256SUMS
+          tar -cf "$RUNNER_TEMP/macro.tar" SwiftUIMacros SHA256SUMS
+      - if: env.BUILD == 'true' && github.ref_type != 'tag' && github.event_name != 'pull_request'
         uses: actions/cache/save@v5
-        with: { path: .build/macro/SwiftUIMacros, key: "${{ needs.macro-key.outputs.key }}" }
+        continue-on-error: true
+        with: { path: .build/macro, key: "${{ needs.macro-key.outputs.key }}" }
+      - if: env.BUILD == 'true'
+        uses: actions/upload-artifact@v6
+        with: { name: macro-built, path: "${{ runner.temp }}/macro.tar", if-no-files-found: error, retention-days: 3 }
 
   prebuilt-android:
     name: Prebuilt archive (Android)
@@ -181,11 +248,21 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-android
-      - uses: actions/cache/restore@v5
-        with: { path: .build/macro/SwiftUIMacros, key: "${{ needs.macro-key.outputs.key }}", fail-on-cache-miss: true }
+      - uses: actions/download-artifact@v7
+        with: { name: "${{ needs.macro-key.outputs.there == 'true' && 'macro-cached' || 'macro-built' }}", path: "${{ runner.temp }}/macro" }
+      - run: |
+          mkdir -p .build/macro
+          tar -xf "$RUNNER_TEMP/macro/macro.tar" -C .build/macro
+          cd .build/macro
+          sha256sum --check --strict SHA256SUMS
+      - id: products
+        uses: ./.github/actions/compiled
+        with: { phase: restore }
       - run: tools/prebuilt archive android-arm64 "$RELEASE" "$RUNNER_TEMP/out" macos-arm64=.build/macro/SwiftUIMacros
       - uses: actions/upload-artifact@v6
         with: { name: archive-android, path: "${{ runner.temp }}/out/*", compression-level: 0, retention-days: 7 }
+      - uses: ./.github/actions/compiled
+        with: { phase: save }
 
   prebuilt-windows:
     name: Prebuilt archive (Windows)
@@ -195,10 +272,18 @@ jobs:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-windows
         with: { tools: cargo python }
+      - id: products
+        uses: ./.github/actions/compiled
+        with: { phase: restore }
+      - uses: ./.github/actions/dependencies
+        if: steps.products.outputs.hit != 'true'
+        with: { kind: cargo, phase: restore }
       - shell: cmd
         run: .github\windows-run.cmd python tools\prebuilt archive windows-x64 %RELEASE% "%RUNNER_TEMP%\out"
       - uses: actions/upload-artifact@v6
         with: { name: archive-windows, path: "${{ runner.temp }}/out/*", compression-level: 0, retention-days: 7 }
+      - uses: ./.github/actions/compiled
+        with: { phase: save }
 
   consumer:
     name: Small apps without the repository
@@ -258,7 +343,8 @@ jobs:
           [ "$(grep -oE 'ndk/[0-9]+\.[0-9]+\.[0-9]+' log.txt | sort -u)" = "ndk/$(cat framework/tools/android-ndk-version)" ]
       - name: It offers the same to Dart and Java as a build from the source
         run: |
-          "$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/*/bin/llvm-nm -D --defined-only --format=just-symbols \
+          nm=("$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/*/bin/llvm-nm)
+          "${nm[0]}" -D --defined-only --format=just-symbols \
             consumer/app/android/app/src/main/jniLibs/arm64-v8a/libgate0.so | grep -E '^(sf|gate0|Java)_|^JNI_' | LC_ALL=C sort | grep -vx gate0_umbrella | diff files/exports.txt -
       - name: Each module can be used
         run: framework/tools/android-swift consumer/everything consumer/everything-app
@@ -266,6 +352,9 @@ jobs:
         if: matrix.on == 'Linux'
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
+      - uses: ./.github/actions/dependencies
+        if: matrix.on == 'Linux'
+        with: { kind: gradle, phase: restore }
       - name: Build the APK
         if: matrix.on == 'Linux'
         run: |

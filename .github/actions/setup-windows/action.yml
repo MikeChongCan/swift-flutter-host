@@ -7,10 +7,27 @@ inputs:
 runs:
   using: composite
   steps:
-    - uses: compnerd/gha-setup-swift@v0.5.1
-      with:
-        swift-version: swift-${{ env.SWIFT_VERSION }}-release
-        swift-build: ${{ env.SWIFT_VERSION }}-RELEASE
+    - name: Check and install Swift
+      shell: pwsh
+      run: |
+        $version = $env:SWIFT_VERSION
+        $installer = Join-Path $env:RUNNER_TEMP swift-installer.exe
+        $url = "https://download.swift.org/swift-$version-release/windows10/swift-$version-RELEASE/swift-$version-RELEASE-windows10.exe"
+        curl.exe --retry 3 -fsSL -o $installer $url
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        if ((Get-FileHash $installer -Algorithm SHA256).Hash -ne $env:SWIFT_WINDOWS_SHA256) {
+          throw "Swift $version installer checksum mismatch"
+        }
+        $install = Start-Process $installer -ArgumentList '/quiet' -Verb RunAs -Wait -PassThru
+        if ($install.ExitCode -notin 0,3010) { throw "Swift installer exited with $($install.ExitCode)" }
+        foreach ($scope in 'Machine','User') {
+          $sdk = [Environment]::GetEnvironmentVariable('SDKROOT', $scope)
+          if ($sdk) { "SDKROOT=$sdk" >> $env:GITHUB_ENV }
+          [Environment]::GetEnvironmentVariable('Path', $scope) -split ';' |
+            Where-Object { $_ -like '*\Swift\*' } | Out-File $env:GITHUB_PATH -Append
+        }
+    - shell: bash
+      run: swift --version | grep -F "Swift version $SWIFT_VERSION"
     - uses: subosito/flutter-action@v2
       with:
         flutter-version: ${{ env.FLUTTER_VERSION }}
