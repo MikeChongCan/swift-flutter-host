@@ -130,10 +130,36 @@ private struct Sample { let name: String, view: @MainActor () -> AnyView }
     // What an app for iOS uses of UIKit in a view.
     add("UIKit: Color(uiColor:)") { Color(uiColor: .secondarySystemBackground) }
     add("UIKit: Image(uiImage:)") { Image(uiImage: UIImage(data: Data("GIF89a".utf8) + [5, 0, 7, 0])!) }
+    // Services, as on Android: what they ask of the system is in ServiceTests.
+    add("openURL") { Doing { $0.openURL(URL(string: "https://example.com")!) } }
+    add("sensoryFeedback") { Feedback(feedback: .success) }
+    add("UIKit: UIApplication.open, openSettingsURLString") { Doing { _ in
+        UIApplication.shared.open(URL(string: "https://example.com")!)
+        UIApplication.shared.open(URL(string: UIApplication.openSettingsURLString)!)
+    } }
+    add("UIKit: UIPasteboard.string") { Doing { _ in UIPasteboard.general.string = UIPasteboard.general.string ?? "a" } }
+    add("UIKit: UIFeedbackGenerator") { Doing { _ in
+        UIImpactFeedbackGenerator(style: .soft).impactOccurred()
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        UISelectionFeedbackGenerator().selectionChanged()
+    } }
     add("UIKit: UIViewRepresentable, shows nothing") { NativeView(color: .clear) }
     add("UIKit: UIViewRepresentable, shows something") { NativeView(color: .systemRed) }
     return all
 }()
+
+/// Does something when it appears.
+private struct Doing: View {
+    @Environment(\.self) private var environment
+    let action: @MainActor (EnvironmentValues) -> Void
+    var body: some View { Text("a").onAppear { action(environment) } }
+}
+
+private struct Feedback: View {
+    @State private var count = 0
+    let feedback: SensoryFeedback
+    var body: some View { Text("a").sensoryFeedback(feedback, trigger: count).onAppear { count += 1 } }
+}
 
 private struct NativeView: UIViewRepresentable {
     let color: UIColor
@@ -157,7 +183,9 @@ private struct OwnStyle: ButtonStyle {
         for sample in samples {
             lines = []
             let session = Session(id: 9, measurer: measurer, images: ["picture": CatalogImage(size: CGSize(width: 30, height: 20))], size: CGSize(width: 300, height: 600), pixelRatio: 2, time: 100, phase: .active) {
-                ViewGraph(rootView: sample.view(), backend: $0)
+                ($0 as! FlutterBackend).system = SystemServices(
+                    open: { $1(.done) }, writeText: { _ in .done }, readText: { (.done, "a") }, hasAppSettings: true, hasNotificationHaptics: true)
+                return ViewGraph(rootView: sample.view(), backend: $0)
             }
             for time in [100.0, 100.5, 101] { session.frame(time: time, size: CGSize(width: 300, height: 600), pixelRatio: 2) }
             let missing = Set(lines.compactMap { $0.split(separator: " at ").first.map(String.init) }.filter { $0.hasPrefix("unsupported ") }.map { String($0.dropFirst(12)) })

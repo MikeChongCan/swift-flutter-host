@@ -88,7 +88,9 @@ public final class ViewGraph: AttributeGraphDelegate {
         rootEnvironment.dimsDisabledContent = backend.dimsDisabledContent
         rootEnvironment.labelColors = backend.labelColors
         CornerRule.isApple = backend.drawsAppleCorners
-        rootEnvironment.openURL = OpenURLAction { [weak backend] url in backend?.openURL(url) }
+        rootEnvironment.openURL = OpenURLAction(system: { [weak backend] url, completion in
+            if let backend { backend.openURL(url, completion: completion) } else { completion(false) }
+        })
         rootEnvironment._share = ShareAction { [weak backend] items in backend?.share(items) }
         rootEnvironment._pasteboard = PasteboardWriter { [weak backend] items in backend?.writeToPasteboard(items) }
         Pasteboard.general.backend = backend

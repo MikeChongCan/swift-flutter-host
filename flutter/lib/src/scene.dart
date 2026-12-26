@@ -8,6 +8,7 @@ import 'package:flutter/widgets.dart' show Axis, Matrix4, VoidCallback;
 
 import 'image.dart';
 import 'semantics.dart';
+import 'services.dart';
 import 'shape.dart';
 import 'text.dart';
 
@@ -356,6 +357,9 @@ class Scene {
   /// What the app uses and Swift or this package does not support. Swift has logged it.
   final reports = <String>[];
 
+  /// What Swift asks for and nobody has done yet.
+  final services = <ServiceRequest>[];
+
   /// The scroll views, those around others first.
   List<SceneNode> get scrolls {
     int depth(SceneNode node) => node.parent == null ? 0 : 1 + depth(node.parent!);
@@ -449,6 +453,8 @@ class Scene {
         node.accessibility = WireAccessibility.read(reader);
       case 9:
         node.pictureName = reader.string();
+      case 10:
+        services.add(ServiceRequest.read(reader));
       default:
         throw FormatException('unknown operation $op');
     }

@@ -11,6 +11,7 @@ import 'package:flutter/widgets.dart' hide Size;
 import 'image.dart';
 import 'native.dart';
 import 'scene.dart';
+import 'services.dart';
 import 'text.dart';
 
 /// What Swift may be told about a node (Session.Event).
@@ -220,8 +221,24 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
 
   void _imageFailed(String name, Object error) {
     native.log('error: the picture $name cannot be loaded: $error');
-    scene.reports.add('image $name');
+    _report('image $name');
+  }
+
+  /// What this package cannot show or do, for the banner. Each name once.
+  void _report(String name) {
+    if (_isClosed || scene.reports.contains(name)) return;
+    scene.reports.add(name);
     _show();
+  }
+
+  Future<void> _perform(ServiceRequest request) async {
+    try {
+      if (await request.perform()) return;
+      if (!scene.reports.contains(request.name)) native.log('unsupported ${request.name} on ${defaultTargetPlatform.name}');
+      _report(request.name);
+    } catch (error) {
+      native.log('error: ${request.name}: $error');
+    }
   }
 
   @override
@@ -281,6 +298,9 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
     if (batch != null) {
       scene.apply(batch);
       _show();
+      final requests = [...scene.services];
+      scene.services.clear();
+      requests.forEach(_perform);
     }
     if (text != null && !_isClosed) fieldWriters[node]?.call(text, start, end, fromApp: isFromApp);
   }

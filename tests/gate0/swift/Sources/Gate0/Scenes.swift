@@ -1,10 +1,10 @@
-// Gate 0, checks 2 to 6: what the app shows. `look` is no check: see Look.swift. All content is invented.
+// Gate 0, checks 2 to 6: what the app shows. `look` and `services` are pages of their own: see Look.swift, Services.swift. All content is invented.
 import FlutterBackend
 import Foundation
 import Observation
 import _SwiftUICore
 
-enum SceneNumber: Int32 { case texts = 0, life, deep, fields, look }
+enum SceneNumber: Int32 { case texts = 0, life, deep, fields, look, services }
 
 @MainActor func makeScene(_ number: Int32, _ backend: any RenderBackend) -> ViewGraph {
     switch SceneNumber(rawValue: number) {
@@ -13,6 +13,7 @@ enum SceneNumber: Int32 { case texts = 0, life, deep, fields, look }
     case .deep: ViewGraph(rootView: Deep(), backend: backend)
     case .fields: ViewGraph(rootView: Fields(), backend: backend)
     case .look: ViewGraph(rootView: Look(), backend: backend)
+    case .services: ViewGraph(rootView: Services(), backend: backend)
     }
 }
 

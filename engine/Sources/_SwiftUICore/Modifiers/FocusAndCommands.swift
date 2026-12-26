@@ -395,19 +395,37 @@ extension View {
 public struct SensoryFeedback: Hashable, Sendable {
     public enum Kind: Hashable, Sendable { case success, warning, error, selection, increase, decrease, start, stop, alignment, levelChange, pathComplete, impact }
     public let kind: Kind
+    /// For `.impact`: one of the two.
+    public var weight: Weight?, flexibility: Flexibility?
+    /// For `.impact`, 0 to 1.
+    public var intensity = 1.0
+
+    private init(kind: Kind) { self.kind = kind }
 
     public static let success = SensoryFeedback(kind: .success), warning = SensoryFeedback(kind: .warning), error = SensoryFeedback(kind: .error)
     public static let selection = SensoryFeedback(kind: .selection), increase = SensoryFeedback(kind: .increase), decrease = SensoryFeedback(kind: .decrease)
     public static let start = SensoryFeedback(kind: .start), stop = SensoryFeedback(kind: .stop)
     public static let alignment = SensoryFeedback(kind: .alignment), levelChange = SensoryFeedback(kind: .levelChange), pathComplete = SensoryFeedback(kind: .pathComplete)
-    public static func impact(weight: Weight = .medium, intensity: Double = 1) -> SensoryFeedback { SensoryFeedback(kind: .impact) }
-    public static func impact(flexibility: Flexibility, intensity: Double = 1) -> SensoryFeedback { SensoryFeedback(kind: .impact) }
+    public static func impact(weight: Weight = .medium, intensity: Double = 1) -> SensoryFeedback {
+        var feedback = SensoryFeedback(kind: .impact)
+        (feedback.weight, feedback.intensity) = (weight, intensity)
+        return feedback
+    }
+    public static func impact(flexibility: Flexibility, intensity: Double = 1) -> SensoryFeedback {
+        var feedback = SensoryFeedback(kind: .impact)
+        (feedback.flexibility, feedback.intensity) = (flexibility, intensity)
+        return feedback
+    }
 
     public struct Weight: Hashable, Sendable {
-        public static let light = Weight(), medium = Weight(), heavy = Weight()
+        private enum Value { case light, medium, heavy }
+        private let value: Value
+        public static let light = Weight(value: .light), medium = Weight(value: .medium), heavy = Weight(value: .heavy)
     }
     public struct Flexibility: Hashable, Sendable {
-        public static let rigid = Flexibility(), solid = Flexibility(), soft = Flexibility()
+        private enum Value { case rigid, solid, soft }
+        private let value: Value
+        public static let rigid = Flexibility(value: .rigid), solid = Flexibility(value: .solid), soft = Flexibility(value: .soft)
     }
 }
 

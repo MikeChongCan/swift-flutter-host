@@ -108,14 +108,38 @@ extension FocusRequest: _GraphComparable {
 }
 
 public struct OpenURLAction: @unchecked Sendable {
-    let handler: @MainActor (URL) -> Void
-    public init(handler: @escaping @MainActor (URL) -> Result) {
-        self.handler = { _ = handler($0) }
-    }
-    init(_ handler: @escaping @MainActor (URL) -> Void) { self.handler = handler }
-    @MainActor public func callAsFunction(_ url: URL) { handler(url) }
+    typealias System = @MainActor (URL, @escaping @MainActor (Bool) -> Void) -> Void
+    private let handler: @MainActor (URL) -> Result
+    /// What the window's backend does with a link. An app's own action gets it from the environment that it is put into.
+    fileprivate(set) var system: System?
 
-    public enum Result: Sendable { case handled, discarded, systemAction }
+    public init(handler: @escaping @MainActor (URL) -> Result) { self.handler = handler }
+    init(system: System?) {
+        handler = { _ in .systemAction }
+        self.system = system
+    }
+
+    @MainActor public func callAsFunction(_ url: URL) { self(url) { _ in } }
+
+    /// `completion`: whether the link was opened, as far as the platform tells.
+    @MainActor public func callAsFunction(_ url: URL, completion: @escaping (_ accepted: Bool) -> Void) {
+        // Called on the main actor only, as all of this.
+        nonisolated(unsafe) let completion = completion
+        switch handler(url).kind {
+        case .handled: completion(true)
+        case .discarded: completion(false)
+        case .system(let other):
+            if let system { system(other ?? url) { completion($0) } } else { completion(false) }
+        }
+    }
+
+    public struct Result: Sendable {
+        fileprivate enum Kind { case handled, discarded, system(URL?) }
+        fileprivate let kind: Kind
+        public static let handled = Result(kind: .handled), discarded = Result(kind: .discarded), systemAction = Result(kind: .system(nil))
+        /// The system opens another link instead.
+        public static func systemAction(_ url: URL) -> Result { Result(kind: .system(url)) }
+    }
 }
 
 public struct DismissAction: @unchecked Sendable {
@@ -131,7 +155,7 @@ struct TextFieldStyleKey: EnvironmentKey { static let defaultValue = TextFieldSt
 struct FocusRequestKey: EnvironmentKey { static let defaultValue: FocusRequest? = nil }
 struct SubmitActionKey: EnvironmentKey { static let defaultValue: (@MainActor (SubmitTriggers) -> Void)? = nil }
 struct SubmitTriggerKey: EnvironmentKey { static let defaultValue = SubmitTriggers.text }
-struct OpenURLKey: EnvironmentKey { static let defaultValue = OpenURLAction { _ in } }
+struct OpenURLKey: EnvironmentKey { static let defaultValue = OpenURLAction(system: nil) }
 struct DismissKey: EnvironmentKey { static let defaultValue = DismissAction {} }
 struct IsPresentedKey: EnvironmentKey { static let defaultValue = false }
 struct LabelStyleBoxKey: EnvironmentKey { static let defaultValue: AnyLabelStyleBox? = nil }
@@ -179,7 +203,11 @@ extension EnvironmentValues {
     }
     public var openURL: OpenURLAction {
         get { self[OpenURLKey.self] }
-        set { self[OpenURLKey.self] = newValue }
+        set {
+            var action = newValue
+            if action.system == nil { action.system = self[OpenURLKey.self].system }
+            self[OpenURLKey.self] = action
+        }
     }
     public var dismiss: DismissAction {
         get { self[DismissKey.self] }

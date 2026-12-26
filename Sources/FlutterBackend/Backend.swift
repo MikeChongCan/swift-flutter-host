@@ -88,7 +88,18 @@ public final class FlutterBackend: RenderBackend {
         nodes[0] = WeakNode(node: root)
         Font.platformStyleMetrics = { TypeScale.metrics($0) }
         #if !canImport(Accessibility)
-        AccessibilityNotification.poster = { _ in UnsupportedNotes.shared.add("AccessibilityNotification") }
+        AccessibilityNotification.poster = { [weak self] notification in
+            switch notification {
+            case .announcement(let text), .pageScrolled(let text):
+                // Apple lets every thread post.
+                let announce: @MainActor @Sendable () -> Void = {
+                    if let self { self.announce(text) } else { HostLog.write("error: an announcement after the end of its session is lost") }
+                }
+                if Thread.isMainThread { MainActor.assumeIsolated(announce) } else { DispatchQueue.main.async(execute: announce) }
+            case .layoutChanged: UnsupportedNotes.shared.add("AccessibilityNotification.LayoutChanged")
+            case .screenChanged: UnsupportedNotes.shared.add("AccessibilityNotification.ScreenChanged")
+            }
+        }
         #endif
     }
 
@@ -270,19 +281,93 @@ public final class FlutterBackend: RenderBackend {
         }
     }
 
+    // MARK: Services
+
+    var system = SystemServices.native
+    /// Not in a batch yet: they are asked for between the steps, and go to Dart with the answer to the call that is running.
+    private var services: [DartService] = []
+    var hasServices: Bool { !services.isEmpty }
+
+    public func openURL(_ url: URL) { openURL(url) { _ in } }
+
+    public func openURL(_ url: URL, completion: @escaping @MainActor (Bool) -> Void) {
+        // One letter is a drive of Windows, which would start a program from there.
+        guard let scheme = url.scheme?.lowercased(), scheme.count > 1 else {
+            HostLog.write("error: openURL needs a link with a scheme")
+            return completion(false)
+        }
+        if scheme == "file" {
+            report("openURL of a file", nil)
+            return completion(false)
+        }
+        if scheme == "app-settings", !system.hasAppSettings {
+            report("UIApplication.openSettingsURLString", nil)
+            return completion(false)
+        }
+        system.open(url) { [weak self] answer in
+            if answer == .missing { self?.report("openURL", nil) }
+            // Without the link: it can be private.
+            if answer == .failed { HostLog.write("error: the system opens no link of the scheme \(scheme)") }
+            completion(answer == .done)
+        }
+    }
+
+    /// Only text goes to other apps.
+    public func writeToPasteboard(_ items: [Any]) {
+        let texts = items.compactMap { item -> String? in
+            switch item {
+            case let text as String: text
+            case let url as URL: url.absoluteString
+            case let text as AttributedString: String(text.characters)
+            case let text as NSAttributedString: text.string
+            default: nil
+            }
+        }
+        if texts.count < items.count { report("pasteboard, write anything but text", nil) }
+        if texts.isEmpty, !items.isEmpty { return }
+        switch system.writeText(items.isEmpty ? nil : texts.joined(separator: "\n")) {
+        case .missing: report("pasteboard, write", nil)
+        case .failed: HostLog.write("error: the system did not take the text for the pasteboard")
+        case .done: break
+        }
+    }
+
+    public func readPasteboardString() -> String? {
+        let (answer, text) = system.readText()
+        if answer == .missing { report("pasteboard, read", nil) }
+        return answer == .done ? text : nil
+    }
+
+    public func readPasteboard() -> [NSItemProvider] { readPasteboardString().map { [NSItemProvider(object: $0 as NSString)] } ?? [] }
+
+    public func performHapticFeedback(_ feedback: SensoryFeedback) {
+        if feedback.intensity != 1 { report("sensoryFeedback: intensity", nil) }
+        if let haptic = DartService.Haptic(feedback, hasNotifications: system.hasNotificationHaptics) { services.append(.haptic(haptic)) }
+    }
+
+    func announce(_ text: String) { services.append(.announcement(text)) }
+
+    /// A batch of its own, nil without any.
+    func takeServices(session: Int32, frame: UInt32) -> [UInt8]? {
+        guard hasServices else { return nil }
+        defer { services = [] }
+        var operations = ByteWriter()
+        for service in services {
+            operations.u8(Wire.Op.service.rawValue)
+            operations.integer(Int32(0))
+            service.write(to: &operations)
+        }
+        return Self.batch(operations, count: UInt32(services.count), session: session, frame: frame)
+    }
+
     // MARK: Not there yet. The protocol's own versions do nothing without a word.
 
-    public func openURL(_ url: URL) { report("openURL", nil) }
     public func revealFile(_ url: URL) { report("revealFile", nil) }
     public func presentFileDialog(_ request: FileDialogRequest, completion: @escaping @MainActor ([URL]?) -> Void) {
         report("file dialog", nil)
         completion(nil)
     }
     public func share(_ items: [Any]) { report("share", nil) }
-    public func writeToPasteboard(_ items: [Any]) { report("pasteboard, write", nil) }
-    public func readPasteboard() -> [NSItemProvider] { report("pasteboard, read", nil); return [] }
-    public func readPasteboardString() -> String? { report("pasteboard, read", nil); return nil }
-    public func performHapticFeedback(_ feedback: SensoryFeedback) { report("sensoryFeedback", nil) }
     public func decodeImage(_ data: Data, scale: CGFloat) -> PlatformImage? { report("image data", nil); return nil }
     public func updateAccessibility(of view: AnyObject, node: RenderNode) {
         guard let properties = node.accessibility else { return }
@@ -306,6 +391,14 @@ public final class FlutterBackend: RenderBackend {
         }
         newReports = []
         guard operationCount > 0 else { return nil }
+        defer {
+            operations.removeAll()
+            operationCount = 0
+        }
+        return Self.batch(operations, count: operationCount, session: session, frame: frame)
+    }
+
+    private static func batch(_ operations: ByteWriter, count: UInt32, session: Int32, frame: UInt32) -> [UInt8] {
         var batch = ByteWriter()
         batch.integer(Wire.magic)
         batch.integer(Wire.major)
@@ -313,11 +406,8 @@ public final class FlutterBackend: RenderBackend {
         batch.integer(session)
         batch.integer(frame)
         batch.integer(UInt32(Wire.headerLength + operations.count))
-        batch.integer(operationCount)
-        let bytes = batch.bytes + operations.bytes
-        operations.removeAll()
-        operationCount = 0
-        return bytes
+        batch.integer(count)
+        return batch.bytes + operations.bytes
     }
 
     // MARK: Sizes

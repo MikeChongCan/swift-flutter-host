@@ -18,6 +18,7 @@ public final class SwiftHostPlugin implements FlutterPlugin {
     if (Looper.myLooper() != Looper.getMainLooper() || Process.myTid() != Process.myPid()) {
       throw new IllegalStateException("The Swift library must be loaded on the process's main thread");
     }
+    SystemServices.context = binding.getApplicationContext();
     System.loadLibrary(libraryName(binding.getApplicationContext()));
     TextChannel.register();
   }

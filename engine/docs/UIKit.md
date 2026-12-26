@@ -27,13 +27,26 @@ without content in the size asked for. Each is reported. HEIC is not known.
 
 ## Services
 
-They go to the backend of the newest window. The Flutter backend reports all of them for now. Of the engine's others, GTK has no haptics, and GTK and
-Android do not give the text of the pasteboard at once: `string` is nil. Before the first window each use is reported.
+They go to the backend of the newest window. Before the first window each use is reported. What the Flutter backend does:
 
-- `UIPasteboard.general.string`, `UIApplication.open`, and the three feedback generators (they play what `sensoryFeedback` plays).
-- `UIAccessibility.post(notification: .announcement, …)`. `isVoiceOverRunning` is always false and reported.
+| | Android | Windows |
+|---|---|---|
+| `UIPasteboard.general.string`, `PasteButton` | Works. Text only; Android gives it only to the app in front | Works, text only |
+| `UIApplication.open`, `openURL`, `Link` | Works, and says whether an app took the link | The same |
+| `openSettingsURLString` | The app's page in the settings | Reported |
+| Feedback generators, `sensoryFeedback` | Flutter's effects. Soft plays as light, rigid as heavy; an intensity is reported. Before Android 11 success, warning and error play as an impact | Reported: Flutter has none |
+| `UIAccessibility.post`, `AccessibilityNotification.Announcement`, `.PageScrolled` | The screen reader says it | The same |
+| `AccessibilityNotification.LayoutChanged`, `.ScreenChanged` | Reported | Reported |
+
+- The pasteboard is read and written directly, not through Flutter's `Clipboard`: that one answers later, and `string` must have its value at once.
+- `onCopyCommand`, `copyable` and the like are still reported: Flutter sends no copy command to Swift.
+- A link needs a scheme. `file:` is not opened (as on iOS) and reported.
+- `increase`, `decrease`, `start`, `stop` and `levelChange` play nothing, as on iOS.
+
+Of the engine's other backends, GTK has no haptics, and GTK and Android do not give the text of the pasteboard at once: `string` is nil.
+
+- `UIAccessibility.isVoiceOverRunning` is always false and reported.
 - `UIDevice`: the name and version of the real system. A pad is a window of at least 600 by 600 points.
-- `openSettingsURLString` cannot be opened and is reported.
 
 ## Views and view controllers
 

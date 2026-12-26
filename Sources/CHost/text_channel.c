@@ -16,7 +16,7 @@ JNIEXPORT void JNICALL Java_dev_swift_1host_TextChannel_register(JNIEnv *env, jc
     jmethodID method = (*env)->GetStaticMethodID(env, class, "send", "(JLjava/nio/ByteBuffer;Z)[B");
     jmethodID flush = method ? (*env)->GetStaticMethodID(env, class, "flush", "()V") : NULL;
     // Java has the exception: the plugin's class and this library do not fit.
-    if (!flush) return;
+    if (!flush || !sf_services_register(env)) return;
     if (!channel_class) channel_class = (*env)->NewGlobalRef(env, class);
     send_method = method;
     flush_method = flush;

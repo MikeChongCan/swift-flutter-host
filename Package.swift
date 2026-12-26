@@ -16,6 +16,7 @@ let package = Package(
                 .linkedLibrary("ssl", .when(platforms: [.android])), .linkedLibrary("crypto", .when(platforms: [.android])),
                 .linkedLibrary("z", .when(platforms: [.android])),
                 .linkedLibrary("user32", .when(platforms: [.windows])), .linkedLibrary("advapi32", .when(platforms: [.windows])),
+                .linkedLibrary("shell32", .when(platforms: [.windows])), .linkedLibrary("ole32", .when(platforms: [.windows])),
             ]),
         .target(name: "FlutterBackend", dependencies: ["CHost", .product(name: "_SwiftUICore", package: "SwiftUI"), .product(name: "SwiftUISymbols", package: "SwiftUI")]),
         .testTarget(name: "FlutterBackendTests", dependencies: ["FlutterBackend", "CHost", .product(name: "SwiftUIUIKit", package: "SwiftUI")], path: "tests/FlutterBackendTests"),
