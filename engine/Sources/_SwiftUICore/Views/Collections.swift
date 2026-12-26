@@ -1149,6 +1149,8 @@ public struct Picker<Label: View, SelectionValue: Hashable, Content: View>: View
     @Environment(\.pickerStyle) private var style
     @Environment(\.labelsHidden) private var labelsHidden
     @Environment(\.isInForm) private var isInForm
+    @Environment(\.interfaceFamily) private var interfaceFamily
+    @Environment(\.layoutDirection) private var direction
     @Environment(\._horizontalRadioGroup) private var horizontalRadioGroup
     @Environment(\._controlDesign) private var design
     @Environment(\.navigationContext) private var navigation
@@ -1181,12 +1183,14 @@ public struct Picker<Label: View, SelectionValue: Hashable, Content: View>: View
             }
             .buttonStyle(.plain)
             .disabled(navigation == nil)
+        } else if interfaceFamily == .phone, isInForm, !labelsHidden, style != .radioGroup, style != .inline, style != .segmented {
+            _PhoneControlRow(label: label) { selector }
         } else if isInForm, !labelsHidden, style != .radioGroup, style != .inline, style != .segmented {
             // Grouped form row: label leading, a borderless pop-up trailing.
             _FormLabeledRow { label } control: { selector }
         } else {
             HStack(alignment: style == .radioGroup || style == .inline ? .firstTextBaseline : .center, spacing: 8) {
-                if !labelsHidden {
+                if !labelsHidden && !(interfaceFamily == .phone && style == .segmented) {
                     label
                     if isInForm { Spacer(minLength: 8) }
                 }
@@ -1202,20 +1206,98 @@ public struct Picker<Label: View, SelectionValue: Hashable, Content: View>: View
         }, layout: AnyLayout(_ZStackLayout(alignment: .leading)))
     }
 
-    @ViewBuilder private var selector: some View {
+    private var selectedValueName: String? {
+        let current = AnyHashable(selection.wrappedValue)
+        return _taggedViews(content).first { selectionMatches(current, $0.0) }
+            .map { MenuItems.title(of: $0.1).0 }
+            .flatMap { $0.isEmpty ? nil : $0 }
+    }
+
+    private var segmentedOptions: some View {
         let context = SelectionContext.single(selection)
-            switch style {
-            case .segmented:
-                _ListTransformView(content: content, transform: { list, inputs in
-                    list.wrapped(in: inputs.subgraph) { traits, subgraph in
-                        makeObservedAttribute(subgraph, of: _SegmentModifier.self) {
-                            let tag = traits.value(TagTraitKey.self)
-                            return _SegmentModifier(isSelected: context.isSelected(tag), select: { context.select(tag) })
-                        }
+        return _ListTransformView(content: content, transform: { list, inputs in
+            list.wrapped(in: inputs.subgraph) { traits, subgraph in
+                makeObservedAttribute(subgraph, of: _SegmentModifier.self) {
+                    let tag = traits.value(TagTraitKey.self)
+                    return _SegmentModifier(isSelected: context.isSelected(tag), select: { context.select(tag) })
+                }
+            }
+        }, layout: AnyLayout(_SegmentedLayout(rightToLeft: interfaceFamily == .phone && direction == .rightToLeft, fitsWidth: interfaceFamily == .phone)))
+            .background(RoundedRectangle(cornerRadius: interfaceFamily == .phone ? 16 : 6)
+                .fill(interfaceFamily == .phone ? Color.secondaryBackground : Color.segmentedTrack))
+    }
+
+    private var menuOptions: some View {
+        let context = SelectionContext.single(selection)
+        return _ListTransformView(content: content, transform: { list, inputs in
+            list.wrapped(in: inputs.subgraph) { traits, subgraph in
+                makeObservedAttribute(subgraph, of: _MenuOptionModifier.self) {
+                    let tag = traits.value(TagTraitKey.self)
+                    return _MenuOptionModifier(isSelected: context.isSelected(tag), select: { context.select(tag) })
+                }
+            }
+        }, layout: AnyLayout(_VStackLayout(alignment: .leading, spacing: 0)))
+            .frame(minWidth: interfaceFamily == .phone ? 250 : 140, alignment: .leading)
+    }
+
+    @ViewBuilder private var menuPopup: some View {
+        let popup = Button { menuPresented = true } label: {
+            if interfaceFamily == .phone {
+                HStack(spacing: 6) {
+                    if isInForm {
+                        chosen.foregroundStyle(.secondary)
+                    } else {
+                        chosen.foregroundStyle(.tint)
                     }
-                }, layout: AnyLayout(_SegmentedLayout()))
-                .background(RoundedRectangle(cornerRadius: 6).fill(Color.segmentedTrack))
+                    Image(systemName: "chevron.up.chevron.down")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
+                }
+            } else {
+                // Modern pop-ups: 15pt between the title and the arrows (7.5 classic / borderless);
+                // classic ones stretch across the available width (arrows trailing).
+                HStack(spacing: 0) {
+                    chosen
+                    if design == .classic && !isInForm {
+                        Spacer(minLength: 7.5)
+                    } else {
+                        Color.clear.frame(width: isInForm || design == .classic ? 7.5 : 15, height: 0)
+                    }
+                    Image(systemName: "chevron.up.chevron.down").font(.system(size: 9, weight: .semibold)).accessibilityHidden(true)
+                }
+            }
+        }
+        if interfaceFamily == .phone {
+            popup
+                .modifier(_PickerButtonStyle(borderless: isInForm, interfaceFamily: interfaceFamily))
+                ._named(after: label)
+                .accessibilityValue(selectedValueName ?? "")
+                .modifier(_SheetModifier(isPresented: $menuPresented, onDismiss: nil, content: { menuOptions }, kind: .menu))
+        } else {
+            popup
+                .modifier(_PickerButtonStyle(borderless: isInForm, interfaceFamily: interfaceFamily))
+                .modifier(_SheetModifier(isPresented: $menuPresented, onDismiss: nil, content: { menuOptions }, kind: .menu))
+        }
+    }
+
+    @ViewBuilder private var selector: some View {
+        switch style {
+            case .segmented:
+                if interfaceFamily == .phone {
+                    let name = MenuItems.title(of: label).0
+                    if name.isEmpty {
+                        segmentedOptions.frame(maxWidth: .infinity)
+                    } else {
+                        segmentedOptions
+                            .frame(maxWidth: .infinity)
+                            .accessibilityLabel(name)
+                    }
+                } else {
+                    segmentedOptions
+                }
             case .radioGroup, .inline:
+                let context = SelectionContext.single(selection)
                 _ListTransformView(content: content, transform: { list, inputs in
                     list.wrapped(in: inputs.subgraph) { traits, subgraph in
                         makeObservedAttribute(subgraph, of: _RadioModifier.self) {
@@ -1225,41 +1307,20 @@ public struct Picker<Label: View, SelectionValue: Hashable, Content: View>: View
                     }
                 }, layout: isInForm || horizontalRadioGroup ? AnyLayout(_HStackLayout(spacing: horizontalRadioGroup && !isInForm ? 8 : 12)) : AnyLayout(_VStackLayout(alignment: .leading, spacing: 4)))
             default:
-                Button { menuPresented = true } label: {
-                    // Modern pop-ups: 15pt between the title and the arrows (7.5 classic / borderless);
-                    // classic ones stretch across the available width (arrows trailing).
-                    HStack(spacing: 0) {
-                        chosen
-                        if design == .classic && !isInForm {
-                            Spacer(minLength: 7.5)
-                        } else {
-                            Color.clear.frame(width: isInForm || design == .classic ? 7.5 : 15, height: 0)
-                        }
-                        Image(systemName: "chevron.up.chevron.down").font(.system(size: 9, weight: .semibold)).accessibilityHidden(true)
-                    }
-                }
-                .modifier(_PickerButtonStyle(borderless: isInForm))
-                .modifier(_SheetModifier(isPresented: $menuPresented, onDismiss: nil, content: {
-                    _ListTransformView(content: content, transform: { list, inputs in
-                        list.wrapped(in: inputs.subgraph) { traits, subgraph in
-                            makeObservedAttribute(subgraph, of: _MenuOptionModifier.self) {
-                                let tag = traits.value(TagTraitKey.self)
-                                return _MenuOptionModifier(isSelected: context.isSelected(tag), select: { context.select(tag) })
-                            }
-                        }
-                    }, layout: AnyLayout(_VStackLayout(alignment: .leading, spacing: 0)))
-                    .frame(minWidth: 140, alignment: .leading)
-                }, kind: .menu))
+                menuPopup
             }
     }
 }
 
-/// Pop-up pickers are bordered, except in grouped forms (a borderless 16pt pop-up).
+/// Phone pop-ups are flat and have a full-size touch target. Desktop keeps its existing borderless or bordered style.
 struct _PickerButtonStyle: ViewModifier {
     let borderless: Bool
+    let interfaceFamily: InterfaceFamily
     @Environment(\._controlDesign) private var design
     func body(content: Content) -> some View {
-        if borderless {
+        if interfaceFamily == .phone {
+            content.buttonStyle(.plain).frame(minHeight: 44)
+        } else if borderless {
             content.buttonStyle(.plain).frame(height: design == .modern ? 17.25 : 16)
         } else {
             content.buttonStyle(.bordered)
@@ -1281,15 +1342,38 @@ struct _SegmentModifier: ViewModifier {
     let isSelected: Bool
     let select: @MainActor () -> Void
     @Environment(\._controlDesign) private var design
+    @Environment(\.interfaceFamily) private var interfaceFamily
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.isEnabled) private var enabled
     func body(content: Content) -> some View {
-        // macOS segmented control: 22pt tall segments, the selected one filled.
-        content
-            .padding(.horizontal, 7.25)
-            .frame(maxWidth: .infinity)
-            .frame(height: design == .modern ? 24 : 22)
-            .background(RoundedRectangle(cornerRadius: 6).fill(isSelected ? Color.segmentedSelection : Color.clear))
-            .contentShape(Rectangle())
-            .onTapGesture(perform: select)
+        if interfaceFamily == .phone {
+            content
+                .font(.footnote)
+                .padding(.horizontal, 8)
+                .frame(maxWidth: .infinity)
+                .frame(minHeight: 28)
+                .background {
+                    if isSelected {
+                        Capsule()
+                            .fill(colorScheme == .dark ? Color(red: 0.412, green: 0.412, blue: 0.435) : Color.white)
+                            .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.24 : 0.12), radius: 2, y: 1)
+                    }
+                }
+                .padding(2)
+                .opacity(enabled ? 1 : 0.4)
+                .contentShape(Rectangle())
+                .onTapGesture { if enabled { select() } }
+                .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+        } else {
+            // macOS segmented control: 22pt tall segments, the selected one filled.
+            content
+                .padding(.horizontal, 7.25)
+                .frame(maxWidth: .infinity)
+                .frame(height: design == .modern ? 24 : 22)
+                .background(RoundedRectangle(cornerRadius: 6).fill(isSelected ? Color.segmentedSelection : Color.clear))
+                .contentShape(Rectangle())
+                .onTapGesture(perform: select)
+        }
     }
 }
 
@@ -1352,20 +1436,39 @@ struct _MenuOptionModifier: ViewModifier {
     let isSelected: Bool
     let select: @MainActor () -> Void
     @Environment(\.buttonDismissAction) private var dismiss
+    @Environment(\.interfaceFamily) private var interfaceFamily
     func body(content: Content) -> some View {
-        HStack(spacing: 6) {
-            Image(systemName: "checkmark").font(.system(size: 10, weight: .bold)).opacity(isSelected ? 1 : 0).accessibilityHidden(true)
+        let isPhone = interfaceFamily == .phone
+        let row = HStack(spacing: 6) {
+            if isPhone {
+                Image(systemName: "checkmark")
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(.tint)
+                    .opacity(isSelected ? 1 : 0)
+                    .accessibilityHidden(true)
+            } else {
+                Image(systemName: "checkmark").font(.system(size: 10, weight: .bold)).opacity(isSelected ? 1 : 0).accessibilityHidden(true)
+            }
             content
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 4)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .onTapGesture {
-            select()
-            dismiss?()
+        .padding(.horizontal, isPhone ? 16 : 8)
+        .padding(.vertical, isPhone ? 10 : 4)
+        .frame(maxWidth: .infinity, minHeight: isPhone ? 44 : nil, alignment: .leading)
+        if isPhone {
+            row.contentShape(Rectangle())
+                .onTapGesture {
+                    select()
+                    dismiss?()
+                }
+                .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+        } else {
+            row.onTapGesture {
+                select()
+                dismiss?()
+            }
+            .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
         }
-        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
     }
 }
 
@@ -2104,8 +2207,15 @@ enum GridRowCounter {
 
 /// Segmented control layout: equal-width segments filling the offered width (ideal: widest × n).
 struct _SegmentedLayout: Layout, Equatable {
+    var rightToLeft = false
+    var fitsWidth = false
+
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Void) -> CGSize {
         guard !subviews.isEmpty else { return .zero }
+        if fitsWidth, let width = proposal.width, width.isFinite {
+            let cell = ProposedViewSize(width: width / CGFloat(subviews.count), height: nil)
+            return CGSize(width: width, height: subviews.map { $0.sizeThatFits(cell).height }.max() ?? 0)
+        }
         let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
         let ideal = (sizes.map(\.width).max() ?? 0) * CGFloat(subviews.count)
         var width = ideal
@@ -2117,7 +2227,8 @@ struct _SegmentedLayout: Layout, Equatable {
         guard !subviews.isEmpty else { return }
         let width = bounds.width / CGFloat(subviews.count)
         for (index, subview) in subviews.enumerated() {
-            subview.place(at: CGPoint(x: bounds.minX + CGFloat(index) * width, y: bounds.minY), proposal: ProposedViewSize(width: width, height: bounds.height))
+            let column = rightToLeft ? subviews.count - index - 1 : index
+            subview.place(at: CGPoint(x: bounds.minX + CGFloat(column) * width, y: bounds.minY), proposal: ProposedViewSize(width: width, height: bounds.height))
         }
     }
 }
