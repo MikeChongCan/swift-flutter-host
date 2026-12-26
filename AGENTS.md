@@ -16,6 +16,7 @@ Read `VISION.md` first. Its three rules are fixed.
 |---|---|
 | `engine/` | SwiftUI engine: state, graph, layout (fork) |
 | `Sources/` | Flutter backend and C interface |
+| `addons/` | Optional packages, one for each module of another company. Nothing else depends on them |
 | `flutter/` | Dart package: host widget, bindings |
 | `tests/` | Self-checking apps, one per gate |
 | `tools/` | Build and check scripts |

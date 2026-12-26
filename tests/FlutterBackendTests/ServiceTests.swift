@@ -176,6 +176,18 @@ import _SwiftUICore
         #expect(answers == 1)
     }
 
+    /// Used by what belongs to no view, such as an add-on.
+    @Test func aNoteIsNewOnlyOnce() {
+        let host = Host()
+        var news: [Bool] = []
+        host.backend.unsupported = { name, _, isNew in if name == "Some.api" { news.append(isNew) } }
+        for _ in 0..<2 {
+            for _ in 0..<3 { UnsupportedNotes.shared.add("Some.api") }
+            _ = host.frame()
+        }
+        #expect(news == [true, false])
+    }
+
     /// The system answers on a thread of its own.
     @Test func aPickerMayAnswerOnAnyThread() async {
         let path = Array("/a/b.png".utf8)

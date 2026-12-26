@@ -30,6 +30,7 @@ Foundation's run loop fire from the message loop of that same thread. The aims a
 | `engine/` | SwiftUI engine, a fork of [v57/SwiftUI](https://github.com/v57/SwiftUI) |
 | `Sources/` | Flutter backend and C interface |
 | `flutter/` | Dart package `swift_host` |
+| `addons/` | Optional packages for modules of other companies: [PostHog](addons/PostHog/README.md) |
 | `hostnet/` | `URLSession` for Windows, on Rust ([why](docs/http.md)) |
 | `tests/` | Unit tests and the self-checking test apps |
 
@@ -50,6 +51,7 @@ Needs Swift 6.4.4 and Flutter 3.50.1; for Android also Swift's Android SDK and t
 ```sh
 swift test --package-path engine   # on a Mac
 swift test                         # on a Mac
+swift test --package-path addons/PostHog
 (cd flutter && flutter test)
 
 # Test app for Android arm64, on Linux
