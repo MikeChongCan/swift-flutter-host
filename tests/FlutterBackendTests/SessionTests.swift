@@ -388,6 +388,28 @@ struct Batch {
         #expect(Batch(session.takeBatch() ?? []).texts.values.contains("scale 3"))
     }
 
+    // A divider occupies one display pixel on iOS, including in the stack’s ideal size.
+    @Test func dividersTakeOnePixelInStackLayoutWhenTheScaleChanges() {
+        let rows = session(VStack(spacing: 0) {
+            ForEach(0..<6) { _ in Divider().frame(width: 100) }
+        })
+        let columns = session(HStack(spacing: 0) { Divider().frame(height: 90) })
+        let measurements: [(scale: CGFloat, height: CGFloat, width: CGFloat)] = [
+            (2, 3, 0.5), (3, 2, 1.0 / 3), (2.5, 2.4, 0.4), (1, 6, 1),
+        ]
+        for (index, sample) in measurements.enumerated() {
+            for session in [rows, columns] {
+                session.frame(time: 100 + Double(index), size: CGSize(width: 300, height: 600), pixelRatio: sample.scale)
+            }
+            let rowSize = rows.graph.sizeThatFits(.unspecified)
+            let columnSize = columns.graph.sizeThatFits(.unspecified)
+            #expect(rowSize.width == 100)
+            #expect(abs(rowSize.height - sample.height) < 0.00001)
+            #expect(columnSize.height == 90)
+            #expect(abs(columnSize.width - sample.width) < 0.00001)
+        }
+    }
+
     private struct Phases: View {
         @Environment(\.scenePhase) private var phase
         @State private var note = "shown"
