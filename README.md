@@ -5,10 +5,42 @@
 The goal: one SwiftUI code base for Apple platforms, Android and Windows. On Apple platforms your views use Apple's SwiftUI. On Android and
 Windows the same Swift view code runs on an open SwiftUI engine, and **Flutter draws it**.
 
-> **Early experiment, not ready for apps.** So far a test app proves the foundation: Swift and Flutter in one process, threads, text input,
-> timers, web requests, hot restart. On Android its checks pass on a real phone (Pixel 3 XL). On Windows it runs, but not all checks pass yet.
-> That one unchanged view file compiles on all systems is not shown yet: the test app imports the engine directly. Interfaces change without
-> notice, and nothing is on pub.dev.
+## Get started
+
+Copy this prompt into an AI coding agent (Claude Code, Codex, or another) on a clean Linux x64 computer or a Mac with an Apple chip:
+
+```text
+Build a small Android arm64 release APK from one SwiftUI view using swift-flutter-host's
+prebuilt `canary` archive (for Linux x64 or a Mac with an Apple chip).
+
+Follow the full guide at:
+https://github.com/MikeChongCan/swift-flutter-host/blob/main/docs/for-ai-agents.md
+
+1. Check what is already installed first. Required exact versions: Swift 6.4.4 from swift.org
+   (not Xcode's Swift on a Mac), Swift Android SDK 6.4.4, Android NDK 30.0.16248370,
+   Flutter 3.50.1, and Java 17. Ask me before installing anything system-wide.
+2. Download `swift-flutter-host-canary-android-arm64-swift6.4.4.tar.gz` and `SHA256SUMS` from
+   the `canary` release of `MikeChongCan/swift-flutter-host` and verify `SHA256SUMS`. If the
+   checksum fails, `canary` was replaced during the download: download both files again.
+3. Use `tests/prebuilt` in the repository as the model of a small app (CI builds that layout).
+   Do not compile the framework from source.
+4. Create a new small app from one SwiftUI view (`import SwiftUI`), build the Swift library
+   with `framework/tools/android-swift`, and build the release APK with
+   `framework/tools/android-apk`.
+5. Never hide or stub an unsupported API silently: report every unsupported API you hit.
+6. Report honestly what you checked (Swift build, `android-check`, APK contents). Never claim
+   the app ran on a phone unless you actually ran it on one and saw the output.
+```
+
+Without an agent: follow [Get started on Android](docs/get-started-android.mdoc) or [Get started on Windows](docs/get-started-windows.md).
+Porting an app? Read [An existing iOS app](docs/existing-ios-app.md), [System services](docs/system-services.md), and
+[Pictures and symbols](docs/images-and-symbols.md). All pages start at [docs/index.mdx](docs/index.mdx).
+
+> **Early experiment, not ready for apps.** The test app proves the runtime foundation: Swift and Flutter in one process, threads, text input,
+> timers, web requests, hot restart. On Android its checks pass on a real phone (Pixel 3 XL); on Windows it runs, but not all release checks
+> pass yet ([ROADMAP.md](ROADMAP.md)). Unchanged SwiftUI view files of real apps compile now (348 of 403 view modifier names and 90 of 120
+> views declared in the engine; 69 of 120 tested items drawn without a report in Flutter — see [docs/API-STATUS.md](docs/API-STATUS.md)),
+> though no complete real app has been shown end to end yet. Interfaces change without notice, and nothing is on pub.dev.
 
 <img src="https://github.com/MikeChongCan/swift-flutter-host/releases/download/media/demo-android.webp" width="280" alt="The test app on a phone: 100 texts change, then text is typed into fields">
 
@@ -32,11 +64,13 @@ Foundation's run loop fire from the message loop of that same thread. The aims a
 | `flutter/` | Dart package `swift_host` |
 | `addons/` | An example of a module for the SDK of another company: [PostHog](addons/PostHog/README.md). Your app [brings its own](docs/other-sdks.md) |
 | `hostnet/` | `URLSession` for Windows, on Rust ([why](docs/http.md)) |
+| `docs/` | Documentation pages (source for `website/`) |
 | `tests/` | Unit tests and the self-checking test apps |
 
 How much of the SwiftUI API is there, and what does Flutter draw already? [docs/API-STATUS.md](docs/API-STATUS.md), measured against iOS 27.
 
-Known limits: [Windows](docs/windows-limits.md), [web requests](docs/http.md).
+More docs: [how unsupported API shows itself](docs/unsupported-api.md), [known limits on Windows](docs/windows-limits.md),
+[web requests](docs/http.md), [troubleshooting](docs/troubleshooting.md).
 
 ## Use it without compiling it
 
@@ -62,9 +96,7 @@ tools/android-apk tests/gate0/app release
 tools\gate0-windows.cmd release
 ```
 
-Pictures: `tools/image-assets <folder with .xcassets> app/assets/swift_images` copies them out of the asset catalogs. Name that folder under
-`assets:` in the app's `pubspec.yaml` and attach with `images: await ImageCatalog.load()`. Symbols need nothing: `Image(systemName:)` shows
-the nearest glyph of Google's Material Symbols, because SF Symbols may only be used on Apple's systems. A name without a picture is reported.
+Pictures and symbols: see [docs/images-and-symbols.md](docs/images-and-symbols.md).
 
 CI builds the test app for Android and Windows but does not run it: its checks need a real phone and a visible desktop.
 
