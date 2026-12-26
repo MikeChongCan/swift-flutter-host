@@ -32,6 +32,60 @@ function resolveHtmlFile(pathname) {
   return null;
 }
 
+/**
+ * Checks that every `<pre>` containing `<code>` in `html` is nested inside an
+ * element whose `class` includes `expressive-code`.
+ */
+function checkCodeBlocks(html, rel, errors) {
+  const stripped = html
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi, '');
+
+  const divStack = [];
+  let ecDepth = 0;
+  let inPre = false;
+  let preInEc = false;
+  let preHasCode = false;
+  let codeBlocks = 0;
+
+  for (const match of stripped.matchAll(/<(\/?)([a-zA-Z][a-zA-Z0-9-]*)([^>]*)>/g)) {
+    const isClose = match[1] === '/';
+    const tag = match[2].toLowerCase();
+    const attrs = match[3];
+    const isSelfClosing = /\/\s*$/.test(attrs);
+
+    if (tag === 'div') {
+      if (!isClose && !isSelfClosing) {
+        const classMatch = /\bclass\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(attrs);
+        const classes = (classMatch?.[1] ?? classMatch?.[2] ?? '').split(/\s+/);
+        const isEc = classes.includes('expressive-code');
+        divStack.push(isEc);
+        if (isEc) ecDepth++;
+      } else if (isClose && divStack.length > 0) {
+        if (divStack.pop()) ecDepth--;
+      }
+    } else if (tag === 'pre') {
+      if (!isClose && !isSelfClosing) {
+        inPre = true;
+        preInEc = ecDepth > 0;
+        preHasCode = false;
+      } else if (isClose && inPre) {
+        if (preHasCode) {
+          codeBlocks++;
+          if (!preInEc) {
+            errors.push(`${rel}: <pre><code> block is outside an expressive-code container`);
+          }
+        }
+        inPre = false;
+      }
+    } else if (tag === 'code' && !isClose && inPre) {
+      preHasCode = true;
+    }
+  }
+
+  return codeBlocks;
+}
+
 const htmlFiles = walkHtml(distDir);
 if (htmlFiles.length === 0) {
   console.error('error: no HTML files found in dist/');
@@ -50,6 +104,7 @@ function idsFor(file) {
 
 const errors = [];
 let checkedLinks = 0;
+let checkedCodeBlocks = 0;
 
 for (const file of htmlFiles) {
   const rel = path.relative(distDir, file);
@@ -60,6 +115,8 @@ for (const file of htmlFiles) {
   if (h1Count !== 1) {
     errors.push(`${rel}: expected 1 <h1>, found ${h1Count}`);
   }
+
+  checkedCodeBlocks += checkCodeBlocks(html, rel, errors);
 
   for (const match of html.matchAll(/<a\b[^>]*\bhref="([^"]+)"/g)) {
     const href = match[1];
@@ -108,4 +165,6 @@ if (errors.length > 0) {
   process.exit(1);
 }
 
-console.log(`check-links: ${htmlFiles.length} HTML pages, ${checkedLinks} internal links, and llms.txt OK`);
+console.log(
+  `check-links: ${htmlFiles.length} HTML pages, ${checkedLinks} internal links, ${checkedCodeBlocks} code blocks (all expressive-code), and llms.txt OK`
+);
