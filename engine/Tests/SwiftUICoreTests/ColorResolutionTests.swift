@@ -48,4 +48,15 @@ struct ColorResolutionTests {
         environment.tint = .orange
         #expect(Color.accentColor.resolve(in: environment) == Color.orange.resolve(in: environment))
     }
+
+    @Test func separatorColorFollowsLabelColors() {
+        var environment = EnvironmentValues()
+        #expect(Color.separator.resolve(in: environment) == Color.Resolved(red: 0, green: 0, blue: 0, opacity: 0.1))
+        environment.colorScheme = .dark
+        #expect(Color.separator.resolve(in: environment) == Color.Resolved(red: 1, green: 1, blue: 1, opacity: 0.1))
+        environment.labelColors = .iOS
+        #expect(Color.separator.resolve(in: environment) == Color.Resolved(red: 84 / 255, green: 84 / 255, blue: 88 / 255, opacity: 0.6))
+        environment.colorScheme = .light
+        #expect(Color.separator.resolve(in: environment) == Color.Resolved(red: 60 / 255, green: 60 / 255, blue: 67 / 255, opacity: 0.29))
+    }
 }
