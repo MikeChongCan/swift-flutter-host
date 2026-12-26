@@ -6,5 +6,23 @@
             android:authorities="${applicationId}.swift_host.files"
             android:exported="false"
             android:grantUriPermissions="true" />
+
+        <!-- Local notifications. The permissions POST_NOTIFICATIONS and RECEIVE_BOOT_COMPLETED are for the app's own manifest. -->
+        <receiver
+            android:name="dev.swift_host.NotificationReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+                <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" />
+            </intent-filter>
+        </receiver>
+        <activity
+            android:name="dev.swift_host.NotificationActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.NoDisplay" />
     </application>
 </manifest>

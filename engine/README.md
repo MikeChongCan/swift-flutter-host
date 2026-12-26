@@ -95,6 +95,7 @@ Linux, Windows or Android (on Apple platforms the real framework is used); add t
 | [UIKit](docs/UIKit.md) | What SwiftUI apps for iOS use of UIKit | Linux, Windows, Android | `import UIKit` |
 | [PhotosUI](docs/PhotosUI.md) | `PhotosPicker`, one photo or video | Linux, Windows, Android | `import PhotosUI` |
 | [QuickLook](docs/QuickLook.md) | `.quickLookPreview`, one file, in the viewer of the user | Linux, Windows, Android | `import QuickLook` |
+| [UserNotifications](docs/UserNotifications.md) | Local notifications: ask, show, schedule, cancel, the tap back to the delegate | Android with the Flutter backend; elsewhere reported | `import UserNotifications` |
 | [SwiftUIPortability](docs/SwiftUIPortability.md) | Foundation API swift-corelibs-foundation lacks, `ChildProcess`, `DirectoryWatcher` | Linux, Windows, Android | `import SwiftUIPortability` |
 | [SecretService](docs/SecretService.md) | Secrets in the freedesktop Secret Service (libsecret) | Linux | `import SecretService` |
 

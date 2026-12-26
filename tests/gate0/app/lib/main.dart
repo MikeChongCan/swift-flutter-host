@@ -51,6 +51,12 @@ Future<void> _run() async {
       gate.result.value = '';
       return;
     }
+    if (kind == 'notify') {
+      // Local notifications, for a person (Notify.swift).
+      await gate.show(TestScene.notify);
+      gate.result.value = '';
+      return;
+    }
     if (kind != null) return await cold(kind);
     final step = gate.progress['next'] as String? ?? 'checks';
     switch (step) {

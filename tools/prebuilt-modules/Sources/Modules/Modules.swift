@@ -10,3 +10,4 @@ import SQLite3
 import SwiftData
 import SwiftUI
 import UIKit
+import UserNotifications

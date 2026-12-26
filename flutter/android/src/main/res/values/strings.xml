@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The names of the kinds of notifications in Android's settings. An app may give the same names other texts, also in other languages. -->
+<resources>
+    <string name="swift_host_notifications">Notifications</string>
+    <string name="swift_host_notifications_silent">Notifications without sound</string>
+</resources>

@@ -65,10 +65,19 @@ class MainActivity : FlutterActivity() {
                 // The last two: did the old engine end before the new one's session was there?
                 "engines" -> result.success(events.takeLast(2).joinToString())
                 "script" -> run(call.arguments as List<Map<String, Any>>, result)
-                "cold" -> result.success(intent.getStringExtra("cold"))
+                "cold" -> result.success(page())
                 else -> result.notImplemented()
             }
         }
+    }
+
+    /** The page that the start asks for. A tap on a notification starts the app as its icon does, so after the page `notify` the icon opens that page again. */
+    private fun page(): String? {
+        val pages = getSharedPreferences("pages", MODE_PRIVATE)
+        val page = intent.getStringExtra("cold")
+        if (page == null && intent.hasCategory(Intent.CATEGORY_LAUNCHER) && pages.getString("last", null) == "notify") return "notify"
+        pages.edit().putString("last", page).apply()
+        return page
     }
 
     override fun onDestroy() {

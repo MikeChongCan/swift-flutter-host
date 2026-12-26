@@ -1,0 +1,60 @@
+# UserNotifications
+
+`import UserNotifications` off Apple platforms: **local** notifications. The code is in `SwiftUIUserNotifications`, which also builds on a Mac and is
+tested there. `canImport(UserNotifications)` is true on Android, Linux and Windows for every package in the build.
+
+| | What happens |
+|---|---|
+| Flutter backend, Android | Works, see below |
+| Flutter backend, Windows; every other backend | Nothing is shown. The status is `denied`, `add` throws `notificationsNotAllowed`, and `UNUserNotificationCenter` is reported |
+
+There: ask for the permission and read it, show at once or at a date (`UNCalendarNotificationTrigger`), replace, cancel, list what is pending, clear
+what is shown, categories with buttons, `willPresent` and `didReceive` of the delegate in both forms, `userInfo` with what a property
+list can hold. `Int`, `Int64`, `Double` and `NSNumber` come back as what they were, other numbers as `Int64` or `Double`.
+
+## Android
+
+**The app's own manifest must have these two lines.** The plugin does not add them, because then every app would have them. Without one of them the log
+says what is missing.
+
+```xml
+<uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+<uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+```
+
+**Permission.** The user is asked only when the app calls `requestAuthorization`, and once, as on iOS: closing the question counts as no. Before Android 13 there is no question:
+notifications are allowed unless the user has switched them off.
+
+**Who shows it.** While the app is in front, `willPresent` decides. Else Android shows it, and neither Swift nor Dart has to run. A tap opens the app
+and then calls `didReceive`, also if the app was closed. Set the delegate when the app is launched; a tap waits for it.
+
+**When.** Never early.
+
+| | |
+|---|---|
+| Android 9 to 11 | On time |
+| Android 12 and later | On time while the app's process is active (on 12 and 13 only while the phone is awake too), else up to ten minutes late. Later still while the phone sleeps deeply or saves battery |
+| The app has `SCHEDULE_EXACT_ALARM` or `USE_EXACT_ALARM` | On time. Google Play restricts both, so name one only if your app needs it. It is used by itself; the user is never asked for it |
+
+**What stays.** Notifications are set again after a restart of the phone, an update of the app and a change of the time zone, where a trigger without a
+time zone of its own keeps its time on the clock. After "Force stop" in the settings they are set again when the app is opened. What was due
+meanwhile is shown then. Another phone does not get them: they are not in the backup.
+
+**The look.** The small icon is a bell. A drawable of the app named `swift_host_notification` replaces it: one colour on a transparent ground. The two
+channels in Android's settings are named by the strings `swift_host_notifications` and `swift_host_notifications_silent`, which an app may
+translate.
+
+## Different from Apple's
+
+- **Every button opens the app**, also one without `.foreground`; that is reported.
+- `repeats: true` sets only the next time; reported.
+- `setBadgeCount` does nothing; reported, except for 0. Android has no function for it.
+- Only the default sound.
+- Android shows three buttons; more are reported.
+- `.list` or `.sound` alone also shows the banner.
+- A notification of more than 100,000 characters, with its `userInfo`, is refused: `add` throws.
+- Push from a server is not there.
+
+Not there, so code that uses it does not compile: `UNTimeIntervalNotificationTrigger`, the methods with a
+completion handler where there is one with `async`, attachments, subtitles, text input in a button, the list of
+delivered notifications.

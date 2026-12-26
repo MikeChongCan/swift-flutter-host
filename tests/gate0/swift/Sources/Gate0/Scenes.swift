@@ -1,19 +1,22 @@
-// Gate 0, checks 2 to 6: what the app shows. `look` and `services` are pages of their own: see Look.swift, Services.swift. All content is invented.
+// Gate 0, checks 2 to 6: what the app shows. `look`, `services` and `notify` are pages of their own, in files with these names. All content is invented.
 import FlutterBackend
 import Foundation
 import Observation
 import _SwiftUICore
 
-enum SceneNumber: Int32 { case texts = 0, life, deep, fields, look, services }
+enum SceneNumber: Int32 { case texts = 0, life, deep, fields, look, services, notify }
 
 @MainActor func makeScene(_ number: Int32, _ backend: any RenderBackend) -> ViewGraph {
     switch SceneNumber(rawValue: number) {
-    case .texts: ViewGraph(rootView: Texts(), backend: backend)
-    case .life, nil: ViewGraph(rootView: Life(), backend: backend)
-    case .deep: ViewGraph(rootView: Deep(), backend: backend)
-    case .fields: ViewGraph(rootView: Fields(), backend: backend)
-    case .look: ViewGraph(rootView: Look(), backend: backend)
-    case .services: ViewGraph(rootView: Services(), backend: backend)
+    case .texts: return ViewGraph(rootView: Texts(), backend: backend)
+    case .life, nil: return ViewGraph(rootView: Life(), backend: backend)
+    case .deep: return ViewGraph(rootView: Deep(), backend: backend)
+    case .fields: return ViewGraph(rootView: Fields(), backend: backend)
+    case .look: return ViewGraph(rootView: Look(), backend: backend)
+    case .services: return ViewGraph(rootView: Services(), backend: backend)
+    case .notify:
+        NotifyModel.shared.start()
+        return ViewGraph(rootView: Notify(), backend: backend)
     }
 }
 

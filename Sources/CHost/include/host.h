@@ -142,10 +142,47 @@ typedef void (*sf_picked_fn)(int32_t id, const uint8_t *url, int32_t url_length,
 int32_t sf_pick_media(int32_t id, bool images, bool videos, sf_picked_fn done);
 /// Android: writes what a content: address stands for to a file. Not on the main thread, it can take long.
 int32_t sf_copy_media(const uint8_t *url, int32_t url_length, const uint8_t *path, int32_t path_length);
+
+// MARK: Notifications
+//
+// Android's Java side keeps them, so that they are shown without Swift and Dart (Notifications.java). Any thread may call.
+
+enum {
+    /// Answers "0": the user has not been asked, "1": not allowed, "2": allowed.
+    SF_NOTIFY_STATUS,
+    /// A notification as JSON (NotificationRecord in the engine).
+    SF_NOTIFY_ADD,
+    /// Shows it now, also while the app is in front.
+    SF_NOTIFY_SHOW,
+    /// Answers a JSON list of notifications.
+    SF_NOTIFY_PENDING,
+    /// A JSON list of identifiers; no text: all.
+    SF_NOTIFY_REMOVE,
+    SF_NOTIFY_CLEAR,
+    /// A JSON object: identifier -> list of buttons.
+    SF_NOTIFY_CATEGORIES,
+    /// From now on what is due while the app is in front waits for SF_NOTIFY_ARRIVALS.
+    SF_NOTIFY_LISTEN,
+    /// JSON lists, each notification once: due while the app is in front, and opened by the user.
+    SF_NOTIFY_ARRIVALS,
+    SF_NOTIFY_ANSWERS,
+    /// Main thread only. The answer comes as an event.
+    SF_NOTIFY_ASK,
+};
+enum { SF_NOTIFY_EVENT_WAITING = 0, SF_NOTIFY_EVENT_ALLOWED = 1, SF_NOTIFY_EVENT_NOT_ALLOWED = 2 };
+
+/// Called during sf_notify if the operation has an answer.
+typedef void (*sf_text_fn)(void *context, const uint8_t *text, int32_t length);
+/// `text` NULL: none. MISSING: this system has none.
+int32_t sf_notify(int32_t operation, const uint8_t *text, int32_t length, sf_text_fn answer, void *context);
+/// `event` comes on any thread. Call it once, before the first operation.
+void sf_notify_events(void (*event)(int32_t event));
+
 #ifdef __ANDROID__
 /// `java`: the JNIEnv of a call from the plugin's Java code. False: Java has an exception, the plugin and this library do not fit.
 bool sf_services_register(void *java);
 bool sf_media_register(void *java);
+bool sf_notifications_register(void *java);
 #endif
 
 // MARK: What every call returns (plan, rule 4)

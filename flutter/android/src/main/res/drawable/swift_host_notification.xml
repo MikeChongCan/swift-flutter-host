@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A bell, our own drawing. Android shows only its shape. An app may have a drawable of its own with this name. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M12,3 C8.5,3 6,5.7 6,9 L6,14 L4,17 L20,17 L18,14 L18,9 C18,5.7 15.5,3 12,3 Z M10,19 L14,19 C14,20.2 13.1,21 12,21 C10.9,21 10,20.2 10,19 Z" />
+</vector>

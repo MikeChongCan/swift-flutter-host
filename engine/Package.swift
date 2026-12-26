@@ -47,6 +47,7 @@ let package = Package(
         .library(name: "SwiftUIUIKit", targets: ["SwiftUIUIKit"]),
         .library(name: "SwiftUIPhotosUI", targets: ["SwiftUIPhotosUI"]),
         .library(name: "SwiftUIQuickLook", targets: ["SwiftUIQuickLook"]),
+        .library(name: "SwiftUIUserNotifications", targets: ["SwiftUIUserNotifications"]),
         .executable(name: "Demo", targets: ["Demo"]),
         .executable(name: "ReferenceApp2", targets: ["ReferenceApp2"]),
     ],
@@ -102,6 +103,8 @@ let package = Package(
         .target(name: "SwiftUIPhotosUI", dependencies: ["_SwiftUICore"] + standIns("UniformTypeIdentifiers", "CoreTransferable")),
         // quickLookPreview (`import QuickLook` off Apple platforms, see the target of that name).
         .target(name: "SwiftUIQuickLook", dependencies: ["_SwiftUICore"]),
+        // Local notifications (`import UserNotifications` off Apple platforms, see the target of that name).
+        .target(name: "SwiftUIUserNotifications", dependencies: ["_SwiftUICore"]),
         // A Swift Charts subset (import SwiftUICharts instead of Charts).
         .target(name: "SwiftUICharts", dependencies: ["_SwiftUICore"]),
         // SwiftData's SwiftUI integration (@Query, .modelContainer), over Apple's SwiftData or the stand-in's models.
@@ -136,6 +139,7 @@ let package = Package(
         .testTarget(name: "SwiftUIUIKitTests", dependencies: ["SwiftUIUIKit", "_SwiftUICore", "SwiftUIHeadless"]),
         .testTarget(name: "SwiftUIPhotosUITests", dependencies: ["SwiftUIPhotosUI", "_SwiftUICore", "SwiftUIHeadless"]),
         .testTarget(name: "SwiftUIQuickLookTests", dependencies: ["SwiftUIQuickLook", "_SwiftUICore", "SwiftUIHeadless"]),
+        .testTarget(name: "SwiftUIUserNotificationsTests", dependencies: ["SwiftUIUserNotifications", "_SwiftUICore"]),
         .testTarget(
             name: "ParityTests",
             dependencies: ["ParityScenarios", "SwiftUIHeadless"],
@@ -162,6 +166,7 @@ if standIns {
         .library(name: "Photos", targets: ["Photos"]),
         .library(name: "PhotosUI", targets: ["PhotosUI"]),
         .library(name: "QuickLook", targets: ["QuickLook"]),
+        .library(name: "UserNotifications", targets: ["UserNotifications"]),
         // Foundation APIs swift-corelibs-foundation lacks (trash, bookmarks, file coordination, Markdown
         // attributed strings, …), for libraries that don't import SwiftUI.
         .library(name: "SwiftUIPortability", targets: ["SwiftUIPortability"]),
@@ -207,6 +212,8 @@ if standIns {
         .target(name: "PhotosUI", dependencies: ["SwiftUIPhotosUI"]),
         // QuickLook: SwiftUIQuickLook under Apple's module name.
         .target(name: "QuickLook", dependencies: ["SwiftUIQuickLook"]),
+        // UserNotifications: SwiftUIUserNotifications under Apple's module name.
+        .target(name: "UserNotifications", dependencies: ["SwiftUIUserNotifications"]),
         .target(name: "COpenCombineHelpers"),
         .target(name: "Combine", dependencies: ["COpenCombineHelpers"], exclude: ["LICENSE-OpenCombine.txt"],
                 swiftSettings: [.swiftLanguageMode(.v5)]),
