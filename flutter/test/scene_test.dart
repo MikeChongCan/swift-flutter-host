@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'dart:math';
+import 'dart:ui' show Color, Path, Rect;
 
 import 'package:flutter/painting.dart' show MatrixUtils;
 import 'package:flutter/services.dart';
@@ -7,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:swift_host/src/text.dart';
 import 'package:swift_host/swift_host.dart';
 
+import 'drawing.dart';
 import 'writer.dart';
 
 void main() {
@@ -48,6 +50,128 @@ void main() {
     expect(scene.buttonAt(const Offset(30, 10))?.id, 2);
     expect(scene.buttonAt(const Offset(12, 10))?.id, 1);
     expect(scene.buttonAt(const Offset(200, 10)), isNull);
+  });
+
+  test('a clipped or untouchable label leaves its outer control tappable', () {
+    final scene = Scene();
+    final writer = Writer();
+    writer
+      ..node(1, 4, [0, 0, 44, 44], () => writer.u8(1))
+      ..node(2, 7, [8, 8, 28, 28], () => writer.rectangle(0, 0, 28, 28))
+      ..node(3, 13, [0, 50, 44, 44], () => writer.u8(4))
+      ..node(4, 11, [0, 0, 44, 44], () {})
+      ..children(1, [2])
+      ..children(3, [4])
+      ..children(0, [1, 3]);
+    scene.apply(writer.batch());
+    scene.nodes[2]!.clip = Path()..addOval(const Rect.fromLTWH(0, 0, 28, 28));
+    expect(scene.buttonAt(const Offset(9, 9))?.id, 1);
+    expect(scene.gesturesAt(const Offset(22, 72)).single.id, 3);
+    expect(scene.buttonAt(const Offset(45, 22)), isNull);
+  });
+
+  test('an explicit content shape still restricts the wrapped control', () {
+    final writer = Writer();
+    writer
+      ..node(1, 4, [0, 0, 44, 44], () => writer.u8(1))
+      ..node(2, 12, [8, 8, 28, 28], () {
+        writer.rectangle(0, 0, 28, 28);
+        writer.u8(0);
+      })
+      ..children(1, [2])
+      ..children(0, [1]);
+    final scene = Scene()..apply(writer.batch());
+    expect(scene.buttonAt(const Offset(4, 4)), isNull);
+    expect(scene.buttonAt(const Offset(22, 22))?.id, 1);
+  });
+
+  test('empty modal space blocks the page but keeps the sheet interactive', () {
+    final writer = Writer();
+    writer
+      ..node(1, 10, [0, 0, 100, 100], () => writer.scroll([100, 200]))
+      ..node(2, 13, [0, 0, 100, 100], () => writer.u8(40))
+      ..node(3, 0, [0, 0, 100, 100], () {})
+      ..op(8, 3)
+      ..u8(0)
+      ..i32(0)
+      ..i32(1 << 14)
+      ..i32(0)
+      ..u8(0)
+      ..u8(0)
+      ..u8(0)
+      ..f32(0)
+      ..i32(0)
+      ..node(4, 10, [0, 50, 100, 50], () => writer.scroll([100, 200]))
+      ..node(5, 13, [0, 0, 100, 50], () => writer.u8(4))
+      ..children(1, [2])
+      ..children(3, [4])
+      ..children(4, [5])
+      ..children(0, [1, 3]);
+    final scene = Scene()..apply(writer.batch());
+    const empty = Offset(20, 20), inside = Offset(20, 70);
+    expect(scene.scrollsAt(empty), isEmpty);
+    expect(scene.gesturesAt(empty), isEmpty);
+    expect(scene.scrollsAt(inside).single.id, 4);
+    expect(scene.gesturesAt(inside).single.id, 5);
+    expect(scene.openRowAt(empty), isNull);
+    expect(scene.openRowAt(inside), isNull);
+    scene.apply((Writer()..op(2, 5)..u8(13)..u8(40)).batch());
+    expect(scene.openRowAt(inside)?.id, 5);
+    expect(scene.openRowAt(empty)?.id, 5);
+    scene.apply((Writer()..children(0, [1])).batch());
+    expect(scene.openRowAt(inside)?.id, 2);
+    expect(scene.scrollsAt(empty).single.id, 1);
+    expect(scene.gesturesAt(empty).single.id, 2);
+  });
+
+  test('an overlay takes its own taps while other taps still close the row', () {
+    final writer = Writer();
+    writer
+      ..node(1, 10, [0, 0, 100, 100], () => writer.scroll([100, 200]))
+      ..node(2, 13, [0, 0, 100, 40], () => writer.u8(40))
+      ..node(3, 4, [0, 0, 50, 50], () => writer.u8(1))
+      ..node(4, 13, [0, 40, 100, 40], () => writer.u8(32))
+      ..children(1, [2, 4])
+      ..children(0, [1, 3]);
+    final scene = Scene()..apply(writer.batch());
+    expect(scene.openRowAt(const Offset(10, 10)), isNull);
+    expect(scene.openRowAt(const Offset(10, 45)), isNull);
+    expect(scene.openRowAt(const Offset(80, 10))?.id, 2);
+    expect(scene.openRowAt(const Offset(80, 60))?.id, 2);
+    expect(scene.openRowAt(const Offset(110, 60))?.id, 2);
+  });
+
+  test('a translucent scrim blends over the page color at the status bar', () {
+    final writer = Writer();
+    writer
+      ..node(1, 2, [0, 0, 100, 100], () => writer.u32(0xFF000000))
+      ..node(2, 6, [0, 0, 100, 100], () => writer.f32(0.3))
+      ..node(3, 2, [0, 0, 100, 100], () => writer.u32(0xFF000000))
+      ..children(2, [3])
+      ..children(0, [1, 2]);
+    final scene = Scene()..apply(writer.batch());
+    expect(scene.barColorAt(const Offset(50, 10)), const Color(0xFF000000));
+    scene.apply((Writer()..children(0, [2])).batch());
+    expect(scene.barColorAt(const Offset(50, 10))!.a, closeTo(0.3, 0.001));
+  });
+
+  test('the status bar samples the filled path of a header', () async {
+    final writer = Writer();
+    writer
+      ..node(1, 2, [0, 0, 100, 100], () => writer.u32(blue))
+      ..node(2, 5, [0, 0, 100, 40], () {
+        writer
+          ..rectangle(10, 0, 40, 20)
+          ..f32s([50, 20])
+          ..color(0x80FF0000)
+          ..color(null)
+          ..line(0);
+      })
+      ..children(0, [1, 2]);
+    final scene = Scene()..apply(writer.batch());
+    final painted = await pixels(scene);
+    expect(scene.barColorAt(const Offset(50, 10))!.toARGB32(), near(painted(50, 10)));
+    expect(scene.barColorAt(const Offset(5, 10))!.toARGB32(), blue);
   });
 
   test('a turned and scaled button gets the tap where it is painted', () {

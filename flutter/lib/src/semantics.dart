@@ -230,6 +230,16 @@ extension on SceneNode {
 /// What a screen reader finds in a scene, in its order: that of the views in Swift, unless the app gives priorities.
 List<SpokenElement> spokenElements(Scene scene) => _Reader().read(scene.root);
 
+/// The front-most view that lets nothing else be read.
+SceneNode? activeModal(SceneNode root) {
+  if (root._isSilent) return null;
+  for (final child in root.children.reversed) {
+    final found = activeModal(child);
+    if (found != null) return found;
+  }
+  return root.accessibility?.adds(Trait.modal) == true ? root : null;
+}
+
 class _Surroundings {
   const _Surroundings({required this.matrix, this.clip, this.cut, this.isInScroll = false, this.tap, this.takesTouches = true});
   final Matrix4 matrix;
@@ -242,20 +252,10 @@ class _Surroundings {
 
 class _Reader {
   List<SpokenElement> read(SceneNode root) {
-    final modal = _modal(root), start = modal ?? root, parent = start.parent;
+    final modal = activeModal(root), start = modal ?? root, parent = start.parent;
     final result = <SpokenElement>[];
     _visit(start, _Surroundings(matrix: parent?.childrenToScene ?? Matrix4.identity(), clip: modal?.visibleArea?.getBounds()), result);
     return _sorted(result);
-  }
-
-  /// The front-most view that lets nothing else be read.
-  SceneNode? _modal(SceneNode node) {
-    if (node._isSilent) return null;
-    for (final child in node.children.reversed) {
-      final found = _modal(child);
-      if (found != null) return found;
-    }
-    return node.accessibility?.adds(Trait.modal) ?? false ? node : null;
   }
 
   void _visit(SceneNode node, _Surroundings around, List<SpokenElement> result) {
@@ -521,6 +521,13 @@ class _RenderSceneSemantics extends RenderProxyBox {
       result.rect = element.rect;
       if (element.node.kind == NodeKind.textField) {
         final field = fields[id];
+        // The editor's local bounds describe its text layout. The field is
+        // placed in the scene here, with the same visible bounds as its peers.
+        if (field != null) {
+          field
+            ..transform = null
+            ..rect = element.rect;
+        }
         result.updateWith(
           config: SemanticsConfiguration()
             ..sortKey = OrdinalSortKey(place),

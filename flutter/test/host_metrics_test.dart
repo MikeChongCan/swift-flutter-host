@@ -99,6 +99,21 @@ void main() {
     expect(dark, 0);
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
+  testWidgets('a RawView reports new bounds and keyboard without phantom side insets', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(800, 600);
+    addTearDown(tester.view.reset);
+    attach();
+    await tester.pumpWidget(RawView(view: tester.view, child: SwiftView(host)), wrapWithView: false);
+    tester.view.physicalSize = const Size(1200, 600);
+    tester.view.viewInsets = const FakeViewPadding(bottom: 180);
+    await tester.pump();
+    late List<double> metrics;
+    library.onMetrics = (m) => metrics = [m.width, m.container.right, m.keyboard.right, m.keyboard.bottom];
+    host.frame();
+    expect(metrics, [1200, 0, 0, 180]);
+  });
+
   testWidgets('a bare SwiftView advertises changes before a press and releases back at the root', (tester) async {
     attach();
     await tester.pumpWidget(SwiftView(host));
@@ -112,6 +127,22 @@ void main() {
     expect(advertised, [false, true, false]);
     expect(await host.didPopRoute(), isFalse);
     expect(library.events, ['back 1']);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  testWidgets('replacing a bare SwiftView keeps Back with the live view', (tester) async {
+    attach();
+    await tester.pumpWidget(SwiftView(host, key: const ValueKey(1)));
+    library.canGoBack = true;
+    host.drain();
+    await tester.pumpWidget(SwiftView(host, key: const ValueKey(2)));
+    expect(advertised, [false, true]);
+    expect(await host.didPopRoute(), isTrue);
+    expect(library.events, ['back 1']);
+    library.canGoBack = true;
+    host.drain();
+    await tester.pumpWidget(const SizedBox.shrink());
+    expect(advertised, [false, true, false, true, false]);
+    expect(await host.didPopRoute(), isFalse);
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
   testWidgets('the status icons follow the visible Swift bar', (tester) async {

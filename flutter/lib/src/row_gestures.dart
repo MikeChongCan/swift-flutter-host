@@ -64,7 +64,6 @@ class _RowRecognizer extends OneSequenceGestureRecognizer {
   @override
   bool isPointerAllowed(PointerDownEvent event) =>
       _pointer == null && event.buttons == kPrimaryButton &&
-      event.position.dx >= leftEdge && event.position.dx < rightEdge &&
       super.isPointerAllowed(event);
 
   // A second finger must not reject the first finger's pending arena entry.
@@ -75,7 +74,7 @@ class _RowRecognizer extends OneSequenceGestureRecognizer {
   void addAllowedPointer(PointerDownEvent event) {
     final scene = host.scene;
     final hits = scene.gesturesAt(event.localPosition);
-    final open = scene.openRow;
+    final open = scene.openRowAt(event.localPosition);
     if (open != null) {
       // An exposed action is a normal button. Tapping the body or elsewhere closes the row.
       if (hits.contains(open)) {
@@ -86,7 +85,10 @@ class _RowRecognizer extends OneSequenceGestureRecognizer {
     }
     _slider = hits.where((node) => node.gesture!.isSlider).firstOrNull;
     if (_slider == null) {
-      _swipe = hits.where((node) => node.gesture!.canSwipe(1) || node.gesture!.canSwipe(-1)).firstOrNull;
+      // Reserve back gestures only against row swipes. Controls and holds still work at the edge.
+      if (event.position.dx >= leftEdge && event.position.dx < rightEdge) {
+        _swipe = hits.where((node) => node.gesture!.canSwipe(1) || node.gesture!.canSwipe(-1)).firstOrNull;
+      }
       _hold = hits.where((node) => node.gesture!.isHandle).firstOrNull ??
           hits.where((node) => node.gesture!.hasMenu || node.gesture!.canMove).firstOrNull;
       if (_swipe == null && _hold == null && _close == null) return;
@@ -105,9 +107,12 @@ class _RowRecognizer extends OneSequenceGestureRecognizer {
     }
   }
 
-  bool _isCurrent(SceneNode node) =>
+  bool _hasGesture(SceneNode node) =>
       identical(host.scene.nodes[node.id], node) && node.gesture != null &&
-      (node != _slider || node.gesture!.isSlider) && node.isTouchable && node.accessibility?.isDisabled != true;
+      (node != _slider || node.gesture!.isSlider);
+
+  bool _isCurrent(SceneNode node) =>
+      _hasGesture(node) && node.isTouchable && node.accessibility?.isDisabled != true;
 
   void _claim(SceneNode node, _Phase phase) {
     _timer?.cancel();
@@ -223,7 +228,9 @@ class _RowRecognizer extends OneSequenceGestureRecognizer {
     _ticker.stop();
     if (phase == null) resolve(GestureDisposition.rejected);
     stopTrackingPointer(pointer);
-    if (target != null && _isCurrent(target)) {
+    if (target != null && _hasGesture(target)) {
+      // A target that became disabled or hidden still needs to end its active gesture.
+      cancelled = cancelled || !_isCurrent(target);
       if (phase == _Phase.sliderStart && won) {
         _send(target, cancelled ? _Phase.sliderCancel : _Phase.sliderEnd);
       } else if (phase == _Phase.swipeStart || phase == _Phase.moveStart) {

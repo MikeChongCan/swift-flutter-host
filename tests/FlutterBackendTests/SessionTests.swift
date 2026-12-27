@@ -2,7 +2,7 @@ import CHost
 import Foundation
 import Testing
 @testable import FlutterBackend
-import _SwiftUICore
+@testable import _SwiftUICore
 
 @MainActor private final class FixedText: TextMeasuring {
     var count = 0
@@ -863,6 +863,39 @@ struct Batch {
         host.handle(.primary, node: cancel, a: 0)
         _ = frame(host, 105)
         #expect(!host.requestFrame() && !host.mustWake)
+    }
+
+    @Test func disabledGestureTargetsStillReceiveCancellation() throws {
+        var editing: [Bool] = []
+        let host = session(VStack {
+            Slider(value: .constant(0.5), onEditingChanged: { editing.append($0) })
+            List {
+                ForEach(["Row"], id: \.self) { Text($0) }.onDelete { _ in }
+            }
+        })
+        let first = frame(host, 100)
+        let slider = try #require(first.gestures.first { $0.value == 64 }?.key)
+        let row = try #require(first.gestures.first { $0.value & 32 != 0 }?.key)
+        host.handle(.accessibilityAction, node: slider, a: -10, b: 150, c: 22)
+        host.handle(.accessibilityAction, node: slider, a: -11, b: 120, c: 22)
+        host.handle(.accessibilityAction, node: row, a: -1)
+        host.handle(.accessibilityAction, node: row, a: -2, b: -80)
+        let revealed = frame(host, 101)
+        let action = try #require(revealed.texts.first { $0.value == "Delete" }?.key)
+        // Isolate the host gate from the controls' own onChange cleanup.
+        for id in [slider, row] {
+            let node = try #require(host.backend.node(id))
+            var properties = node.accessibility ?? AccessibilityProperties()
+            properties.isDisabled = true
+            node.accessibility = properties
+        }
+        host.handle(.accessibilityAction, node: slider, a: -12)
+        #expect(editing == [true])
+        host.handle(.accessibilityAction, node: slider, a: -13)
+        host.handle(.accessibilityAction, node: row, a: -7)
+        #expect(editing == [true, false])
+        _ = frame(host, 102)
+        #expect(host.backend.node(action) == nil)
     }
 
     @Test func sliderDragUsesLocalCoordinatesAndReturnsToIdle() throws {
