@@ -194,15 +194,14 @@ public struct GraphicsContext {
         public var shading: Shading?
     }
 
-    public func resolve(_ image: Image) -> ResolvedImage {
+    @MainActor public func resolve(_ image: Image) -> ResolvedImage {
         let resolved = image.resolve(in: environment)
-        let (size, baseline) = MainActor.assumeIsolated {
-            (recorder.services.imageSize(resolved), recorder.services.imageBaseline(resolved))
-        }
+        let size = recorder.services.imageSize(resolved)
+        let baseline = recorder.services.imageBaseline(resolved)
         return ResolvedImage(image: resolved, size: size, baseline: baseline ?? size.height)
     }
 
-    public func draw(_ image: Image, at point: CGPoint, anchor: UnitPoint = .center) {
+    @MainActor public func draw(_ image: Image, at point: CGPoint, anchor: UnitPoint = .center) {
         draw(resolve(image), at: point, anchor: anchor)
     }
 
@@ -211,7 +210,7 @@ public struct GraphicsContext {
         draw(image, in: CGRect(origin: origin, size: image.size))
     }
 
-    public func draw(_ image: Image, in rect: CGRect, style: FillStyle = FillStyle()) {
+    @MainActor public func draw(_ image: Image, in rect: CGRect, style: FillStyle = FillStyle()) {
         draw(resolve(image), in: rect, style: style)
     }
 
@@ -233,16 +232,16 @@ public struct GraphicsContext {
         fileprivate let environment: EnvironmentValues
         public var shading: Shading
 
-        public func measure(in size: CGSize) -> CGSize {
-            MainActor.assumeIsolated { services.measureText(text, proposal: ProposedViewSize(size)) }
+        @MainActor public func measure(in size: CGSize) -> CGSize {
+            services.measureText(text, proposal: ProposedViewSize(size))
         }
 
-        public func firstBaseline(in size: CGSize) -> CGFloat {
-            MainActor.assumeIsolated { services.textBaselines(text, width: size.width)?.first ?? services.firstBaseline(of: text) }
+        @MainActor public func firstBaseline(in size: CGSize) -> CGFloat {
+            services.textBaselines(text, width: size.width)?.first ?? services.firstBaseline(of: text)
         }
 
-        public func lastBaseline(in size: CGSize) -> CGFloat {
-            MainActor.assumeIsolated { services.textBaselines(text, width: size.width)?.last ?? services.firstBaseline(of: text) }
+        @MainActor public func lastBaseline(in size: CGSize) -> CGFloat {
+            services.textBaselines(text, width: size.width)?.last ?? services.firstBaseline(of: text)
         }
 
         fileprivate var painted: _SwiftUICore.ResolvedText {
@@ -357,7 +356,7 @@ extension Array where Element == DrawCommand {
 }
 
 public struct Canvas<Symbols: View>: View {
-    public let renderer: (inout GraphicsContext, CGSize) -> Void
+    public let renderer: @MainActor (inout GraphicsContext, CGSize) -> Void
     public let isOpaque: Bool
     public let colorMode: ColorRenderingMode
     public let rendersAsynchronously: Bool
@@ -388,7 +387,7 @@ public struct Canvas<Symbols: View>: View {
 }
 
 extension Canvas where Symbols == EmptyView {
-    public init(opaque: Bool = false, colorMode: ColorRenderingMode = .nonLinear, rendersAsynchronously: Bool = false, renderer: @escaping (inout GraphicsContext, CGSize) -> Void) {
+    public init(opaque: Bool = false, colorMode: ColorRenderingMode = .nonLinear, rendersAsynchronously: Bool = false, renderer: @escaping @MainActor (inout GraphicsContext, CGSize) -> Void) {
         self.renderer = renderer
         self.isOpaque = opaque
         self.colorMode = colorMode
