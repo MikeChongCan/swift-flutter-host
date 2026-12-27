@@ -274,6 +274,7 @@ private struct _PhoneNavigationBar: View {
                 .padding(.horizontal, 16)
                 .padding(.top, isSheet ? 16 : 0)
                 .background(background, ignoresSafeAreaEdges: [.top, .leading, .trailing])
+                .zIndex(1) // Keep the shadow above the moving title background.
                 if large, let title {
                     title.font(.system(size: 34 * typeSize._scale, weight: .bold))
                         .lineLimit(1)
@@ -407,22 +408,24 @@ private struct PhoneBarButtonFace: View {
     }
 }
 
-/// Static glass. Two very low alpha silhouettes give the shadow its falloff
-/// without a blur filter or an offscreen compositing layer.
+/// Paint the shadow behind the outside contour, then the face and its
+/// reflection. All bands use ordinary shape paint without a blur layer.
 struct PhoneBarCapsule: View {
+    private typealias Bar = PhoneMetrics.Bar
     var fill = PhoneMetrics.Bar.face
 
     var body: some View {
-        let highlight = PhoneMetrics.Bar.highlight
+        let pixel = Bar.hairline
         ZStack {
-            Capsule().fill(Color.black.opacity(1 / 255)).padding(-5).offset(y: 5)
-            Capsule().fill(Color.black.opacity(2 / 255)).padding(-2).offset(y: 2)
+            ForEach(Bar.shadowBands.indices, id: \.self) { index in
+                let band = Bar.shadowBands[index]
+                Capsule().fill(Bar.shadow).padding(-band.spread).offset(y: band.drop)
+            }
+            Capsule().strokeBorder(Bar.contour(0.55), lineWidth: pixel).padding(-2 * pixel)
+            Capsule().strokeBorder(Bar.contour(1), lineWidth: pixel).padding(-pixel)
             Capsule().fill(fill)
-            Capsule().strokeBorder(PhoneMetrics.Bar.rim, lineWidth: PhoneMetrics.Bar.rimWidth)
-            Capsule().strokeBorder(LinearGradient(colors: [highlight, .clear, highlight],
-                                                  startPoint: .top, endPoint: .bottom),
-                                   lineWidth: PhoneMetrics.Bar.rimWidth)
-                .padding(PhoneMetrics.Bar.rimWidth)
+            Capsule().strokeBorder(Bar.reflection(1), lineWidth: 2 * pixel)
+            Capsule().strokeBorder(Bar.reflection(0.38), lineWidth: 2 * pixel).padding(2 * pixel)
         }
         .allowsHitTesting(false)
     }

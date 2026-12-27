@@ -120,6 +120,30 @@ struct PhoneSheetTests {
         #expect(!host.graph.canGoBack)
     }
 
+    @Test func glassBandsStraddleTheFaceAndCastTheirShadowBelowIt() throws {
+        for scheme in [ColorScheme.light, .dark] {
+            let host = phone(PhoneBarCapsule().frame(width: 44, height: 44).environment(\.colorScheme, scheme))
+            let shapes = host.allViews.compactMap { view -> (CGRect, ResolvedShape)? in
+                guard case .shape(let shape) = view.content else { return nil }
+                return (view.absoluteFrame, shape)
+            }
+            let face = try #require(shapes.first { $0.0.width == 44 && $0.1.fill != nil }).0
+            let shadows = shapes.filter { $0.1.fill != nil && $0.0.width > 44 }
+            try #require(shadows.count == 3)
+            for (shadow, depth) in zip(shadows, [15, 24, 32]) {
+                #expect(abs((shadow.0.maxY - face.maxY) * 3 - CGFloat(depth)) < 0.001)
+            }
+            let bands = shapes.filter { $0.1.gradient != nil }.sorted { $0.0.width > $1.0.width }
+            try #require(bands.count == 4)
+            let outer = try #require(bands[1].1.gradient)
+            #expect(outer.stops.first?.color.opacity == 0.10)
+            #expect(outer.stops[2].color.opacity == 0.33)
+            let inner = try #require(bands[2].1.gradient)
+            #expect(inner.stops.first?.color.opacity == (scheme == .dark ? 0.22 : 1))
+            #expect(inner.stops[2].color.opacity == 0)
+        }
+    }
+
     @Test func toolbarFollowsAppearanceWithoutRebuildingItems() throws {
         let host = phone(NavigationStack {
             Text("Page")

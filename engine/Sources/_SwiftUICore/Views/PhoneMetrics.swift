@@ -42,8 +42,28 @@ enum PhoneMetrics {
 
         static let face = Color.dynamic(Color.rgb(244 / 255, 244 / 255, 248 / 255), Color.rgb(31 / 255, 31 / 255, 31 / 255))
         static let searchFace = Color.dynamic(Color.rgb(248 / 255, 247 / 255, 252 / 255), Color.rgb(32 / 255, 32 / 255, 32 / 255))
-        static let rim = Color.dynamic(Color.rgb(0, 0, 0, 0.1), Color.rgb(1, 1, 1, 0.07))
-        static let highlight = Color.dynamic(Color.rgb(1, 1, 1), Color.rgb(1, 1, 1, 0.22))
-        static let rimWidth: CGFloat = 2 / 3
+        static let hairline: CGFloat = 1 / 3
+        static let shadow = Color.black.opacity(1 / 255)
+        static let shadowBands: [(spread: CGFloat, drop: CGFloat)] = [(1 / 3, 14 / 3), (1, 7), (5 / 3, 9)]
+
+        // Transverse edges reflect the surroundings. The sides have a
+        // darker outer contour and little reflected light on the inside.
+        static func contour(_ strength: Double) -> LinearGradient {
+            let end = Color.black.opacity(0.10 * strength)
+            let bend = Color.black.opacity(0.21 * strength)
+            let side = Color.black.opacity(0.33 * strength)
+            return profile(end, bend, side)
+        }
+
+        static func reflection(_ strength: Double) -> LinearGradient {
+            let end = Color.dynamic(Color.rgb(1, 1, 1, strength), Color.rgb(1, 1, 1, 0.22 * strength))
+            return profile(end, end.opacity(0.30), end.opacity(0))
+        }
+
+        private static func profile(_ end: Color, _ bend: Color, _ side: Color) -> LinearGradient {
+            LinearGradient(stops: [.init(color: end, location: 0), .init(color: bend, location: 0.15),
+                                   .init(color: side, location: 0.5), .init(color: bend, location: 0.85),
+                                   .init(color: end, location: 1)], startPoint: .top, endPoint: .bottom)
+        }
     }
 }
