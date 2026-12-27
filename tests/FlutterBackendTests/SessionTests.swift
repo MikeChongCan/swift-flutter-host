@@ -22,6 +22,7 @@ import SwiftUIUIKit
 
 /// Reads the operations of a batch as Dart does.
 struct Batch {
+    var sheetExpansion: [Int32: Float] = [:]
     var scheme: UInt8?
     var fieldOptions: [Int32: (label: UInt8, dark: Bool)] = [:]
     var inputLabels: [Int32: [String]] = [:]
@@ -196,8 +197,14 @@ struct Batch {
                     kinds[id] = kind
                     switch kind {
                     case .container, .untouchable: break
-                    case .sheet: _ = float()
-                    case .touch: at += 13
+                    case .sheet: sheetExpansion[id] = float()
+                    case .touch:
+                        let flags = integer(UInt8.self)
+                        at += 12
+                        if flags & 32 != 0 {
+                            let count = Int(integer(UInt8.self))
+                            at += 8 * count
+                        }
                     case .gesture:
                         let flags = integer(UInt8.self)
                         gestures[id] = flags

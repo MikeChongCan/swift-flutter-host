@@ -14,6 +14,7 @@ final class SceneNode {
     var children: [Int32] = []
     /// The last `scrollTo` that Dart was told of.
     var scrollRequest = 0
+    var pinchStart: CGPoint?
     private let released: ReleasedNodes
 
     init(id: Int32, kind: Wire.NodeKind, released: ReleasedNodes) {
@@ -390,10 +391,24 @@ public final class FlutterBackend: RenderBackend {
         }
         if view.kind == .touch, let touch = node.actions.touch?() {
             let priority: UInt8 = touch.priority == .high ? 1 : touch.priority == .simultaneous ? 2 : 0
-            operations.u8(priority | (touch.pinch ? 4 : 0) | (touch.taps > 0 ? 8 : 0) | (touch.waitsForMoreTaps ? 16 : 0))
+            let deadlines = touch.holds
+            let holds = deadlines.filter { $0.isRepresentable }
+            if holds.count != deadlines.count { report("LongPressGesture minimumDuration", node) }
+            if holds.count > 256 { report("too many LongPressGesture deadlines", node) }
+            let extras = holds.dropFirst().prefix(255)
+            var flags = priority | (touch.pinch ? 4 : 0) | (touch.taps > 0 ? 8 : 0) | (touch.waitsForMoreTaps ? 16 : 0)
+            if !extras.isEmpty { flags |= 32 }
+            operations.u8(flags)
             operations.f32(touch.drag ?? -1)
-            operations.f32(touch.hold ?? -1)
-            operations.f32(touch.tolerance)
+            operations.f32(holds.first?.duration ?? -1)
+            operations.f32(holds.first?.tolerance ?? touch.tolerance)
+            if !extras.isEmpty {
+                operations.u8(UInt8(extras.count))
+                for hold in extras {
+                    operations.f32(hold.duration)
+                    operations.f32(hold.tolerance)
+                }
+            }
             if touch.drag == nil && touch.hold == nil && touch.taps == 0 && !touch.pinch { report("gesture", node) }
             return
         }

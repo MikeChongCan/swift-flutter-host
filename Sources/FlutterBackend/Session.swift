@@ -215,9 +215,6 @@ public final class Session {
 
     // MARK: Events
 
-    private var pinchStarts: [Int32: CGPoint] = [:]
-
-
     enum Event: Int32 { case primary = 1, submit, focusGained, focusLost, pressed, setBool, setDouble, scrolled, scrollPhase, accessibilityAction }
 
     func handle(_ event: Event, node id: Int32, a: Double, b: Double = 0, c: Double = 0) {
@@ -252,11 +249,12 @@ public final class Session {
             // Nonnegative indices select spoken actions. Negative indices carry
             // gesture phases. Rows use total translation, sliders use local x and y.
             if a < 0 {
-                if (-47 ... -40).contains(a), a.rounded() == a, b.isFinite, c.isFinite,
-                   actions.touch != nil, node.content == .effect(.tapTarget) {
+                if (-49 ... -40).contains(a), a.rounded() == a, b.isFinite, c.isFinite,
+                   actions.touch != nil, a == -43 || node.content == .effect(.tapTarget) {
                     guard a == -43 || node.accessibility?.isDisabled != true else { return }
                     let point = CGPoint(x: b, y: c)
-                    if a == -45 { pinchStarts[id] = point; return }
+                    let sceneNode = node.handle as? SceneNode
+                    if a == -45 { sceneNode?.pinchStart = point; return }
                     let phase: PointerEvent.Phase = switch a {
                     case -40: .began
                     case -42: .ended
@@ -265,13 +263,16 @@ public final class Session {
                     }
                     var event = PointerEvent(phase: phase, location: point, timestamp: sf_monotonic_time())
                     event.hostTimed = true
-                    event.holdDeadline = a == -44
+                    event.holdDeadline = a == -44 || a == -49
+                    if a == -49 { event.holdDuration = b }
                     event.tapTimeout = a == -47
                     if a == -46 {
-                        guard let start = pinchStarts[id] else { return }
+                        guard let start = sceneNode?.pinchStart else { return }
                         event.location = start
                         event.pinch = .init(magnification: b, degrees: c, startLocation: start)
-                    } else if a != -41 { pinchStarts[id] = nil }
+                    } else if a == -40 || a == -42 || a == -43 || a == -48 {
+                        sceneNode?.pinchStart = nil
+                    }
                     actions.pointer?(event)
                     return
                 }
