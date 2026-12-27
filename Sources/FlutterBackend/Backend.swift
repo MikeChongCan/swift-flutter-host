@@ -148,6 +148,8 @@ public final class FlutterBackend: RenderBackend {
         case .shape: .shape
         case .image(let image): picture(of: image).kind
         case .scrollView: .scroll
+        case .effect(.transform): .transform
+        case .effect(.projection): .projection
         case .effect(.opacity): .opacity
         case .effect(.clip): .clip
         case .effect(.contentShape(let path)) where path.isEmpty: .untouchable
@@ -253,6 +255,14 @@ public final class FlutterBackend: RenderBackend {
             if scroll.scrollRequestID != view.scrollRequest, node.contentAnimation != nil { report("scrollTo: its animation", node) }
             view.scrollRequest = scroll.scrollRequestID
             operations.scroll(scroll)
+        case let .effect(.transform(offset, scale, degrees, anchor)):
+            for value in [offset.width, offset.height, scale.width, scale.height, CGFloat(degrees), anchor.x, anchor.y] {
+                operations.f32(value)
+            }
+        case let .effect(.projection(m)):
+            for value in [m.m11, m.m12, m.m13, m.m21, m.m22, m.m23, m.m31, m.m32, m.m33] {
+                operations.f32(value)
+            }
         case .effect(.opacity(let opacity)):
             operations.f32(CGFloat(opacity))
         case .effect(.clip(let path)):

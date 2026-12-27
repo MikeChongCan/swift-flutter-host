@@ -7,7 +7,7 @@ import _SwiftUICore
 enum Wire {
     static let magic: UInt32 = 0x3142_4653 // "SFB1"
     static let major: UInt16 = 2
-    static let minor: UInt16 = 1
+    static let minor: UInt16 = 2
     static let headerLength = 24
 
     enum Op: UInt8 {
@@ -53,6 +53,7 @@ enum Wire {
         case contentShape
         /// List, menu and slider gestures. A moving row also supplies the autoscroll band and speed.
         case gesture
+        case transform = 0x60, projection
         /// Drawn as an error box with the name of what is missing.
         case unsupported = 255
     }

@@ -120,6 +120,8 @@ struct Batch {
                         let flags = integer(UInt8.self)
                         gestures[id] = flags
                         if flags & 2 != 0 { at += 8 }
+                    case .transform: at += 28
+                    case .projection: at += 36
                     case .opacity: opacities.append(float())
                     case .image: images.append(Image(name: string(), tint: integer(UInt8.self) == 1 ? integer(UInt32.self) : nil))
                     case .symbol: readSymbol()
@@ -803,6 +805,19 @@ struct Batch {
         #expect(lines.contains { $0.contains("redacted") } && lines.contains { $0.contains("Button: buttonStyle bordered") } && lines.contains { $0.contains("Button: tint") })
         session.backend.share(["a"])
         #expect(lines.contains { $0.contains("share") })
+    }
+
+    @Test func drawingTransformsSurviveTheBatch() {
+        let host = session(Color.red.frame(width: 80, height: 40)
+            .scaleEffect(x: 1.5, y: 2, anchor: .topLeading)
+            .rotationEffect(.degrees(90), anchor: .topLeading)
+            .transformEffect(CGAffineTransform(a: 1, b: 0, c: 0.5, d: 1, tx: 5, ty: 0))
+            .rotation3DEffect(.degrees(45), axis: (0, 1, 0)))
+        let batch = frame(host, 100)
+        #expect(batch.reports.isEmpty)
+        #expect(batch.kinds.values.filter { $0 == .transform }.count == 2)
+        #expect(batch.kinds.values.filter { $0 == .projection }.count == 2)
+        #expect(frame(host, 101).kinds.isEmpty)
     }
 
     /// The log and Dart's banner get each name once, the counter every use. A report never lands inside another operation.

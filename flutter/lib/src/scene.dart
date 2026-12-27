@@ -33,6 +33,8 @@ enum NodeKind {
   /// Changes hit testing without cutting the painting.
   contentShape(12),
   gesture(13),
+  transform(0x60),
+  projection(0x61),
   unsupported(255);
 
   const NodeKind(this.code);
@@ -138,7 +140,20 @@ class SceneNode {
   ui.Rect frame = ui.Rect.zero;
   double opacity = 1, scaleX = 1, scaleY = 1, anchorX = 0.5, anchorY = 0.5, offsetX = 0, offsetY = 0, degrees = 0;
 
-  bool get isTransformed => scaleX != 1 || scaleY != 1 || degrees != 0;
+  // Content and transition transforms can animate independently on the same node.
+  Matrix4? _effect;
+  (double, double, double, double, double, double, double)? _anchored;
+
+  void _updateAnchor() {
+    final (dx, dy, sx, sy, angle, ax, ay) = _anchored!;
+    final x = frame.width * ax, y = frame.height * ay;
+    _effect = Matrix4.translationValues(dx + x, dy + y, 0)
+      ..multiply(Matrix4.rotationZ(angle * math.pi / 180))
+      ..multiply(Matrix4.diagonal3Values(sx, sy, 1))
+      ..multiply(Matrix4.translationValues(-x, -y, 0));
+  }
+
+  bool get isTransformed => _effect != null || scaleX != 1 || scaleY != 1 || degrees != 0;
 
   WireText? text;
   ui.Color? color;
@@ -212,7 +227,7 @@ class SceneNode {
   /// Whether the node has a picture of its own, not only that of its children.
   bool get drawsItself => switch (kind) {
     NodeKind.text || NodeKind.color || NodeKind.unsupported || NodeKind.shape || NodeKind.image || NodeKind.symbol => true,
-    NodeKind.container || NodeKind.textField || NodeKind.button || NodeKind.opacity || NodeKind.clip || NodeKind.scroll || NodeKind.untouchable || NodeKind.contentShape || NodeKind.gesture => false,
+    NodeKind.transform || NodeKind.projection || NodeKind.container || NodeKind.textField || NodeKind.button || NodeKind.opacity || NodeKind.clip || NodeKind.scroll || NodeKind.untouchable || NodeKind.contentShape || NodeKind.gesture => false,
   };
 
   bool isEnabled = true;
@@ -265,7 +280,7 @@ class SceneNode {
   /// From this node's own coordinates to those of its parent's children.
   Matrix4 get toParent {
     final own = Matrix4.translationValues(frame.left + offsetX, frame.top + offsetY, 0);
-    if (isTransformed) {
+    if (scaleX != 1 || scaleY != 1 || degrees != 0) {
       final x = frame.width * anchorX, y = frame.height * anchorY;
       own
         ..multiply(Matrix4.translationValues(x, y, 0))
@@ -273,6 +288,7 @@ class SceneNode {
         ..multiply(Matrix4.diagonal3Values(scaleX, scaleY, 1))
         ..multiply(Matrix4.translationValues(-x, -y, 0));
     }
+    if (_effect case final effect?) own.multiply(effect);
     return own;
   }
 
@@ -296,10 +312,10 @@ class SceneNode {
   ui.Offset? toLocal(ui.Offset position) {
     final local = position - frame.topLeft - ui.Offset(offsetX, offsetY);
     if (!isTransformed) return local;
-    if (scaleX == 0 || scaleY == 0) return null;
-    final anchor = ui.Offset(frame.width * anchorX, frame.height * anchorY), from = local - anchor;
-    final angle = -degrees * math.pi / 180, sine = math.sin(angle), cosine = math.cos(angle);
-    return anchor + ui.Offset((from.dx * cosine - from.dy * sine) / scaleX, (from.dx * sine + from.dy * cosine) / scaleY);
+    final inverse = Matrix4.tryInvert(toParent);
+    if (inverse == null) return null;
+    final point = MatrixUtils.transformPoint(inverse, position);
+    return point.isFinite ? point : null;
   }
 
   /// What cuts the children, in its own coordinates.
@@ -315,7 +331,7 @@ class SceneNode {
     while (node.children.length == 1) {
       node = node.children.single;
       if (node.kind != NodeKind.contentShape && node.kind != NodeKind.opacity &&
-          node.kind != NodeKind.clip && node.kind != NodeKind.container) break;
+          node.kind != NodeKind.clip && node.kind != NodeKind.transform && node.kind != NodeKind.projection && node.kind != NodeKind.container) break;
       // A clip can restrict a wrapped content shape. Without a content shape,
       // the label's clip and hit-testing settings belong to the label alone.
       if (point != null) point = node.toLocal(point);
@@ -546,6 +562,7 @@ class Scene {
         final frame = ui.Rect.fromLTWH(reader.f32(), reader.f32(), reader.f32(), reader.f32());
         if (frame.size != node.frame.size) node._forgetParagraph();
         node.frame = frame;
+        if (node._anchored != null) node._updateAnchor();
       case 4:
         final children = List.generate(reader.i32(), (_) => nodes[reader.i32()] ?? (throw const FormatException('unknown child')));
         for (final child in node.children) {
@@ -587,6 +604,8 @@ class Scene {
   void _content(SceneNode node, WireReader reader) {
     node
       ..kind = NodeKind.of(reader.u8())
+      .._anchored = null
+      .._effect = null
       .._clip = null
       ..hitPath = null
       ..contentOpacity = 1;
@@ -608,6 +627,15 @@ class Scene {
       _movingRows.remove(node);
     }
     switch (node.kind) {
+      case NodeKind.transform:
+        final dx = reader.f32(), dy = reader.f32(), sx = reader.f32(), sy = reader.f32(), angle = reader.f32();
+        final ax = reader.f32(), ay = reader.f32();
+        node._anchored = (dx, dy, sx, sy, angle, ax, ay);
+        node._updateAnchor();
+      case NodeKind.projection:
+        final a = reader.f32(), b = reader.f32(), p = reader.f32();
+        final c = reader.f32(), d = reader.f32(), q = reader.f32();
+        node._effect = Matrix4(a,b,0,p, c,d,0,q, 0,0,1,0, reader.f32(),reader.f32(),0,reader.f32());
       case NodeKind.gesture:
         node.gesture = GestureContent.read(reader);
         _gestures.add(node);
@@ -749,7 +777,7 @@ class Scene {
     final covers = node.accessibility?.adds(Trait.modal) == true ||
         (isInside &&
             switch (node.kind) {
-              NodeKind.container || NodeKind.opacity || NodeKind.clip || NodeKind.untouchable => false,
+              NodeKind.transform || NodeKind.projection || NodeKind.container || NodeKind.opacity || NodeKind.clip || NodeKind.untouchable => false,
               NodeKind.contentShape => true,
               NodeKind.color => node.color!.a > 0,
               // Not a border: the fingers go through its inside.
@@ -841,16 +869,11 @@ class Scene {
     if (origin != null && (node.drawsItself || node._clip != null || node.kind == NodeKind.scroll)) {
       (shift, size) = _snap(origin, size);
     }
-    canvas
-      ..save()
-      ..translate(position.dx + shift.dx, position.dy + shift.dy);
+    canvas.save();
     if (node.isTransformed) {
-      final x = size.width * node.anchorX, y = size.height * node.anchorY;
-      canvas
-        ..translate(x, y)
-        ..rotate(node.degrees * math.pi / 180)
-        ..scale(node.scaleX, node.scaleY)
-        ..translate(-x, -y);
+      canvas.transform(node.toParent.storage);
+    } else {
+      canvas.translate(position.dx + shift.dx, position.dy + shift.dy);
     }
     final front = lifted?[node];
     // The stationary row clip encloses the moving gesture node. Cast the
@@ -888,6 +911,7 @@ class Scene {
         if (node.shownImage?.image case final image?) node.image!.paint(canvas, size, image);
       case NodeKind.symbol:
         node.symbol!.paint(canvas, size);
+      case NodeKind.transform || NodeKind.projection:
       case NodeKind.container || NodeKind.textField || NodeKind.button || NodeKind.opacity || NodeKind.clip || NodeKind.untouchable || NodeKind.contentShape || NodeKind.gesture:
         break;
       case NodeKind.scroll:
