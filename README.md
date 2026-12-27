@@ -34,6 +34,18 @@ https://github.com/MikeChongCan/swift-flutter-host/blob/main/docs/for-ai-agents.
    the app ran on a phone unless you actually ran it on one and saw the output.
 ```
 
+To start an app of your own, with one screen for iOS, Android and Windows, use the command line tool:
+
+```sh
+git clone https://github.com/MikeChongCan/swift-flutter-host && cd swift-flutter-host
+swift build --package-path cli -c release
+export PATH="$(swift build --package-path cli -c release --show-bin-path):$PATH"
+swf new Trails --directory ../Trails
+```
+
+It creates a project where both hosts use the same Swift packages, checks your tools, downloads the prebuilt framework, builds and runs:
+[docs/cli.md](docs/cli.md). The name `swf` may still change.
+
 Without an agent: follow [Get started on Android](docs/get-started-android.mdoc) or [Get started on Windows](docs/get-started-windows.md).
 Porting an app? Read [An existing iOS app](docs/existing-ios-app.md), [System services](docs/system-services.md), and
 [Pictures and symbols](docs/images-and-symbols.md). All pages: <https://mikechongcan.github.io/swift-flutter-host/>.
@@ -67,6 +79,7 @@ Foundation's run loop fire from the message loop of that same thread. The aims a
 | `flutter/` | Dart package `swift_host` |
 | `addons/` | An example of a module for the SDK of another company: [PostHog](addons/PostHog/README.md). Your app [brings its own](docs/other-sdks.md) |
 | `hostnet/` | `URLSession` for Windows, on Rust ([why](docs/http.md)) |
+| `cli/` | The [command line tool](docs/cli.md): new project, check of the tools, build, run |
 | `examples/` | [To-do list](examples/todo/README.md): one Swift package for the views, one for the logic, used by an iOS app and by a Flutter host |
 | `docs/` | Documentation pages, published at <https://mikechongcan.github.io/swift-flutter-host/> by `website/` |
 | `tests/` | Unit tests and the self-checking test apps |
