@@ -188,11 +188,17 @@ struct ScrollFeatureTests {
         refresh()
         host.scroll(to: CGPoint(x: 0, y: -60))
         #expect(title.absoluteFrame.minY == initial + 60)
-        for _ in 0..<10 where count.value == nil { await Task.yield() }
-        host.flush()
-        #expect(count.value == 1)
-        guard case .scrollView(let model) = scrollNode(host).content else { return }
-        #expect(!model.isRefreshing)
+        // The action can return before the task resumes to clear the spinner.
+        let deadline = ContinuousClock.now + .seconds(5)
+        repeat {
+            await Task.yield()
+            host.flush()
+            if case .scrollView(let model) = scrollNode(host).content, !model.isRefreshing {
+                #expect(count.value == 1)
+                return
+            }
+        } while ContinuousClock.now < deadline
+        Issue.record("Refresh did not settle after the action returned")
     }
 
     @Test func visualEffectUsesGeometry() {

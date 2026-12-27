@@ -104,7 +104,7 @@ private struct Sample { let name: String, view: @MainActor () -> AnyView }
     add("keyboardShortcut") { Button("a") {}.keyboardShortcut("a") }
     add("help") { Text("a").help("b") }
     add("onOpenURL") { Text("a").onOpenURL { _ in } }
-    add("refreshable") { Text("a").refreshable {} }
+    add("refreshable") { ScrollView { Text("a") }.refreshable {} }
     add("List, onMove") { List { ForEach(0..<2) { Text("\($0)") }.onMove { _, _ in } } }
     add("List, swipeActions") { List { Text("a").swipeActions { Button("b") {} } } }
     add("preferredColorScheme") { Text("a").preferredColorScheme(.dark) }
@@ -115,11 +115,13 @@ private struct Sample { let name: String, view: @MainActor () -> AnyView }
     add("searchable") { NavigationStack { Text("a").searchable(text: text) } }
     add("navigationBarTitleDisplayMode") { NavigationStack { Text("a").navigationBarTitleDisplayMode(.inline) } }
     add("navigationBarBackButtonHidden") { NavigationStack { Text("a").navigationBarBackButtonHidden() } }
-    add("presentationDetents") { Text("a").presentationDetents([.medium]) }
-    add("presentationDragIndicator") { Text("a").presentationDragIndicator(.visible) }
+    add("presentationDetents") { Text("a").sheet(isPresented: on) { Text("b").presentationDetents([.medium, .large]) } }
+    add("presentationDragIndicator") { Text("a").sheet(isPresented: on) { Text("b").presentationDragIndicator(.visible) } }
     add("submitLabel") { TextField("a", text: text).submitLabel(.done) }
     add("ignoresSafeArea") { Color.red.ignoresSafeArea() }
-    add("scrollTargetLayout") { VStack { Text("a") }.scrollTargetLayout() }
+    add("scrollTargetLayout") { ScrollView { VStack { Text("a") }.scrollTargetLayout() } }
+    add("scrollTargetBehavior") { ScrollView { VStack { Text("a") }.scrollTargetLayout() }.scrollTargetBehavior(.viewAligned) }
+    add("scrollPosition") { ScrollView { Text("a").id(1) }.scrollPosition(id: Binding<Int?>.constant(1)) }
     add("safeAreaInset") { Text("a").safeAreaInset(edge: .bottom) { Text("b") } }
     add("accessibilityLabel") { Text("a").accessibilityLabel("b") }
     add("accessibilityValue, accessibilityHint") { Text("a").accessibilityValue("b").accessibilityHint("c") }
