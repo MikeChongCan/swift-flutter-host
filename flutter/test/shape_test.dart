@@ -134,6 +134,12 @@ void main() {
       ..color(null)
       ..line(0)));
 
+    test('a NaN stop followed by a finite stop decodes without throwing', () async {
+      expect(double.nan.clamp(0.0, 1.0), 1.0);
+      final at = await painted(0, [0, .5, 1, .5], [(double.nan, red), (1, blue)]);
+      expect(at(1, 50), isNot(clear));
+    });
+
     test('along a line', () async {
       final at = await painted(0, [0, 0.5, 1, 0.5]);
       expect(at(1, 50), near(red));
