@@ -6,6 +6,7 @@ import SwiftUIHeadless
 @MainActor
 @Suite(.serialized)
 struct PhoneSheetTests {
+    private let scale: CGFloat = 386 / 402
     private let safe = EdgeInsets(top: 62, bottom: 34)
 
     private struct Quarter: CustomPresentationDetent {
@@ -35,25 +36,82 @@ struct PhoneSheetTests {
         }
     }
 
+    @Test func detentsUseLayoutHeightBeforeScaling() throws {
+        for (width, height, top, bottom) in [(402, 874, 62, 34), (390, 844, 47, 34), (375, 667, 20, 0)] {
+            let available = CGFloat(height - top - bottom)
+            let ratio = CGFloat(width - 16) / CGFloat(width)
+            for (detent, content) in [(PresentationDetent.height(220), CGFloat(220)),
+                                      (.medium, available * 0.56), (.fraction(0.5), available / 2),
+                                      (.fraction(0.9), available * 0.9)] {
+                let host = TestHost(size: CGSize(width: width, height: height), interfaceFamily: .phone) { backend in
+                    let graph = ViewGraph(rootView: Text("Page").sheet(isPresented: .constant(true)) {
+                        Color.red.frame(width: 200, height: 10).presentationDetents([detent, .large])
+                    }, backend: backend)
+                    graph.setSafeAreaInsets(container: EdgeInsets(top: CGFloat(top), bottom: CGFloat(bottom)), keyboard: EdgeInsets())
+                    return graph
+                }
+                host.finishAnimations()
+                let sheet = try #require(host.allViews.first { $0.node?.actions.sheetDrag != nil })
+                #expect(sheet.node?.actions.sheetDrag?.glassRadius != nil)
+                #expect(abs(sheet.absoluteFrame.maxY - CGFloat(height - 8)) < 0.001)
+                #expect(abs(sheet.frame.height - (content + CGFloat(bottom)) * ratio) < 0.001)
+                #expect(abs(sheet.frame.width - CGFloat(width - 16)) < 0.001)
+                let marker = try #require(sheet.allDescendants.first { $0.frame.size == CGSize(width: 200, height: 10) })
+                #expect(abs(marker.absoluteFrame.midY - (CGFloat(height - 8 - bottom) - content / 2)) < 0.001)
+            }
+        }
+    }
+
+    @Test func glassSwitchesBeforeTheEndOfTheDrag() throws {
+        let host = phone(Text("Page").sheet(isPresented: .constant(true)) {
+            Text("Content").presentationDetents([.medium, .large])
+        })
+        host.finishAnimations()
+        let sheet = try #require(host.allViews.first { $0.node?.actions.sheetDrag != nil })
+        let drag = try #require(sheet.node?.actions.sheetDrag)
+        let start = sheet.absoluteFrame.minY
+        let material = Color.rgb(1, 1, 1, 0.52)
+        let grabber = Color.rgb(0, 0, 0.04, 0.27)
+        func fills() -> [Color.Resolved] {
+            sheet.allDescendants.compactMap {
+                if case .shape(let shape) = $0.content { return shape.fill }
+                return nil
+            }
+        }
+        #expect(fills().contains(material))
+        #expect(fills().contains(grabber))
+        #expect(sheet.allDescendants.filter { if case .shape(let shape) = $0.content { return shape.gradient != nil }; return false }.count == 2)
+        drag.handle(.began, translation: 0, velocity: 0)
+        for distance: CGFloat in [160, 200, 120] {
+            drag.handle(.moved, translation: -distance, velocity: 0)
+            host.flush()
+            #expect(abs(sheet.absoluteFrame.minY - (start - distance)) < 0.001)
+            #expect(sheet.frame.width > 386 && sheet.frame.width < 402)
+            #expect((sheet.node?.actions.sheetDrag?.glassRadius != nil) == (distance < 180))
+            #expect(fills().contains(material) == (distance < 180))
+        }
+    }
+
     @Test func sheetSelectionDragAndModalOrder() throws {
         let host = phone(Detents())
         host.finishAnimations()
         let sheet = try #require(host.allViews.first { $0.node?.actions.sheetDrag != nil })
         let drag = try #require(sheet.node?.actions.sheetDrag)
-        #expect(sheet.absoluteFrame.height == 180 + safe.bottom - 8)
+        #expect(abs(sheet.absoluteFrame.height - (180 + safe.bottom) * scale) < 0.001)
         #expect(!host.allViews.contains { $0.accessibility?.traits.contains(.isModal) == true })
         let group = try #require(host.allViews.first { $0.accessibility?.label == "Sheet" })
         #expect(group.absoluteFrame == sheet.absoluteFrame)
         host.tap("Quarter")
         host.finishAnimations()
-        #expect(sheet.absoluteFrame.height == (874 - safe.top - safe.bottom) / 4 + safe.bottom - 8)
+        #expect(abs(sheet.absoluteFrame.height - ((874 - safe.top - safe.bottom) / 4 + safe.bottom) * scale) < 0.001)
         host.tap("Half")
         host.finishAnimations()
-        #expect(sheet.absoluteFrame.height == (874 - safe.top - safe.bottom) / 2 + safe.bottom - 8)
+        #expect(abs(sheet.absoluteFrame.height - ((874 - safe.top - safe.bottom) / 2 + safe.bottom) * scale) < 0.001)
+        let beforeDrag = sheet.absoluteFrame.minY
         drag.handle(.began, translation: 0, velocity: 0)
         drag.handle(.moved, translation: -60, velocity: 0)
         host.flush()
-        #expect(sheet.absoluteFrame.height == (874 - safe.top - safe.bottom) / 2 + safe.bottom - 8 + 60)
+        #expect(abs(sheet.absoluteFrame.minY - (beforeDrag - 60)) < 0.001)
         drag.handle(.ended, translation: -300, velocity: 0)
         host.flush()
         host.finishAnimations()
@@ -91,10 +149,11 @@ struct PhoneSheetTests {
             if case .effect(.clip) = $0.content { return $0.frame.height >= 44 }
             return false
         })
-        let gap = first.absoluteFrame.minY - sheet.absoluteFrame.minY
-        #expect(gap == 35)
+        // Headless frames omit transforms. Compare the two layout-space origins.
+        let gap = first.absoluteFrame.minY - scroll.absoluteFrame.minY
+        #expect(abs(gap - 35) < 0.001)
         let drag = try #require(sheet.node?.actions.sheetDrag)
-        #expect(drag.expansion == (874 - safe.bottom) / 2 - safe.top)
+        #expect(abs(drag.expansion - (812 - 8 - (778 * 0.56 + 34) * scale)) < 0.001)
         drag.handle(.began, translation: 0, velocity: 0)
         drag.handle(.moved, translation: -250, velocity: 0)
         host.flush()
@@ -200,9 +259,11 @@ struct PhoneSheetTests {
         let host = phone(Screen())
         host.finishAnimations()
         let sheet = try #require(host.allViews.first { $0.node?.actions.sheetDrag != nil })
-        #expect(sheet.absoluteFrame.height == (874 - safe.bottom) / 2 + safe.bottom - 8)
+        #expect(abs(sheet.absoluteFrame.height - (778 * 0.56 + safe.bottom) * scale) < 0.001)
         let background = try #require(sheet.allDescendants.first { $0.content == .color(Color.red.resolve(in: EnvironmentValues())) })
-        #expect(background.absoluteFrame == sheet.absoluteFrame)
+        #expect(background.frame.width == 402)
+        #expect(abs(background.frame.height * scale - sheet.frame.height) < 0.001)
+        #expect(sheet.node?.actions.sheetDrag?.glassRadius == nil)
         #expect(!sheet.allDescendants.contains { $0.frame.size == CGSize(width: 60, height: 4) })
         host.graph.setSafeAreaInsets(container: safe, keyboard: EdgeInsets(bottom: 328))
         host.flush()

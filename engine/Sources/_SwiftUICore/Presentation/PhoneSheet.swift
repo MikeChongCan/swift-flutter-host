@@ -3,8 +3,20 @@ import Foundation
 import CoreGraphics
 #endif
 
+private enum SheetGlassKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    var phoneSheetGlass: Bool {
+        get { self[SheetGlassKey.self] }
+        set { self[SheetGlassKey.self] = newValue }
+    }
+}
+
 public struct SheetDragAction {
     public internal(set) var expansion: CGFloat = 0
+    public internal(set) var glassRadius: CGFloat? = nil
     let perform: @MainActor (PointerEvent.Phase, CGFloat, CGFloat) -> Void
 
     @MainActor public func handle(_ phase: PointerEvent.Phase, translation: CGFloat, velocity: CGFloat) {
@@ -16,6 +28,7 @@ public struct SheetDragAction {
 /// fields in it keep their identity across selection changes and drags.
 private struct SheetDragModifier: ViewModifier {
     let expansion: CGFloat
+    let glassRadius: CGFloat?
     let perform: @MainActor (PointerEvent.Phase, CGFloat, CGFloat) -> Void
     typealias Body = Never
 
@@ -31,9 +44,12 @@ private struct SheetDragModifier: ViewModifier {
         child.render = child.makePlatformNode(content: child.constant(.effect(.group)), actions: actions)
         let node = child.render.parent
         let renderer = inputs.host.renderer
-        let expansion = Attribute<CGFloat>(inputs.subgraph, isEqual: { $0 == $1 }) { source.value.expansion }
+        let expansion = Attribute<(CGFloat, CGFloat?)>(inputs.subgraph, isEqual: { $0 == $1 }) {
+            (source.value.expansion, source.value.glassRadius)
+        }
         expansion.onChange = { value in
-            node.actions.sheetDrag?.expansion = value
+            node.actions.sheetDrag?.expansion = value.0
+            node.actions.sheetDrag?.glassRadius = value.1
             node.needsContent = true
             renderer.update(node, frame: node.targetFrame, content: node.targetContent)
         }
@@ -52,20 +68,39 @@ private struct SheetDragModifier: ViewModifier {
     let index: Int
     let maximum: CGFloat
     let backgroundEnabled: Bool
+    let width: CGFloat
+    let inset: CGFloat
+
+    // Stop heights include the bottom exclusion and floating margin in
+    // scene points. Drag deltas and the scroll handoff use this same space.
+    func floatingAmount(at height: CGFloat) -> CGFloat {
+        guard let last = stops.last(where: { $0.height < maximum }) else { return 0 }
+        return min(1, max(0, (maximum - height) / (maximum - last.height)))
+    }
 
     init(size: CGSize, sheet: PhoneSheet, appearance: PresentationAppearance) {
         let top = sheet.insets.top
-        maximum = max(0, size.height - top - sheet.bottomInset)
-        let context = PresentationDetent.Context(maxDetentValue: maximum, environment: sheet.environment)
+        let bottom = sheet.bottomInset
+        let limit = max(0, size.height - top)
+        let contentLimit = max(0, limit - bottom)
+        maximum = limit
+        width = min(size.width, PhoneSheet.maximumWidth)
+        inset = min(8, width / 4, limit / 2)
+        let margin = inset
+        let scale = 1 - 2 * inset / max(1, width)
+        let context = PresentationDetent.Context(maxDetentValue: contentLimit, environment: sheet.environment)
+        func extent(_ height: CGFloat) -> CGFloat {
+            height >= contentLimit ? limit : min(limit, margin + (height + bottom) * scale)
+        }
         let values = appearance.detents?.values ?? [.large]
         let available = values.compactMap { detent in
-            detent.height(in: context, top: top).map { Stop(detent: detent, height: $0) }
+            detent.height(in: context).map { Stop(detent: detent, height: extent($0)) }
         }.sorted { $0.height < $1.height }
         stops = available.isEmpty ? [Stop(detent: .large, height: maximum)] : available
         let chosen = appearance.detents?.selected ?? sheet.selected
         index = stops.firstIndex { $0.detent == chosen } ?? 0
-        if let limit = appearance.interaction?.limit?.height(in: context, top: top) {
-            backgroundEnabled = stops[index].height <= limit
+        if let limit = appearance.interaction?.limit?.height(in: context) {
+            backgroundEnabled = stops[index].height <= extent(limit)
         } else {
             backgroundEnabled = false
         }
@@ -75,7 +110,26 @@ private struct SheetDragModifier: ViewModifier {
     var largest: Stop { stops[stops.count - 1] }
 }
 
+private struct SheetRim: View {
+    let surface: UnevenRoundedRectangle
+
+    var body: some View {
+        let pixel = PhoneMetrics.Bar.hairline
+        ZStack {
+            surface.strokeBorder(Color.black.opacity(0.18), lineWidth: 2 * pixel).padding(-2 * pixel)
+            surface.strokeBorder(PhoneMetrics.Bar.reflection(0.8), lineWidth: 2 * pixel)
+            surface.strokeBorder(PhoneMetrics.Bar.reflection(0.38), lineWidth: 2 * pixel).padding(2 * pixel)
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
 extension PhoneSheet {
+    // Fit to flat black, gray and white regions behind the dimming layer.
+    private static let glassTint = Color.dynamic(Color.rgb(1, 1, 1, 0.52), Color.rgb(0.63, 0.63, 0.63, 0.2))
+    private static let glassGrabber = Color.dynamic(Color.rgb(0, 0, 0.04, 0.27), Color.rgb(0.93, 0.93, 0.97, 0.34))
+
     var body: some View {
         GeometryReader { proxy in
             let appearance = entry.appearance
@@ -89,11 +143,18 @@ extension PhoneSheet {
             let radius = max(0, appearance.cornerRadius ?? 44)
             let surface = UnevenRoundedRectangle(topLeadingRadius: radius, bottomLeadingRadius: full ? 0 : radius,
                                                  bottomTrailingRadius: full ? 0 : radius, topTrailingRadius: radius)
-            let margin: CGFloat = full ? 0 : 8
+            let floating = stops.floatingAmount(at: height)
+            let margin = stops.inset * floating
+            let scale = 1 - 2 * margin / max(1, stops.width)
+            let custom = appearance.backgroundView != nil || appearance.background != nil
+            // Native switches material near the midpoint of the final drag,
+            // while the transform continues all the way to large.
+            let glass = !custom && floating > 0.5
+            let cardHeight = max(0, height - margin)
             let indicator = appearance.indicator == .visible ||
                 (appearance.indicator != .hidden && stops.stops.count > 1)
             ZStack(alignment: .bottom) {
-                Color.black.opacity(stops.backgroundEnabled ? 0 : 0.2)
+                Color.black.opacity(stops.backgroundEnabled ? 0 : (environment.colorScheme == .dark ? 0.48 : 0.2))
                     .contentShape(Rectangle())
                     .onTapGesture { entry.interactiveDismiss() }
                     .allowsHitTesting(!stops.backgroundEnabled)
@@ -103,31 +164,46 @@ extension PhoneSheet {
                     .padding(EdgeInsets(leading: insets.leading, bottom: insets.bottom, trailing: insets.trailing))
                     .background(alignment: appearance.backgroundAlignment) {
                         if let background = appearance.backgroundView { background }
+                        else if glass { Color.clear }
                         else { Rectangle().fill(appearance.background ?? AnyShapeStyle(_PhoneNavigationLevel.sheetBackground)) }
                     }
                     .overlay(alignment: .top) {
                         if indicator {
-                            Capsule().fill(Color.secondary.opacity(0.5))
+                            Capsule().fill(glass ? Self.glassGrabber : Color.secondary.opacity(0.5))
                                 .frame(width: 60, height: 4).padding(.top, 6)
                                 .allowsHitTesting(false).accessibilityHidden(true)
                         }
                     }
                     .clipShape(surface)
-                    .frame(maxWidth: Self.maximumWidth)
-                    .frame(height: max(0, height + bottomInset - margin))
-                    .modifier(SheetDragModifier(expansion: max(0, stops.largest.height - start)) { phase, translation, velocity in
+                    .background {
+                        if glass {
+                            surface.fill(Self.glassTint)
+                                .allowsHitTesting(false)
+                        }
+                    }
+                    .overlay {
+                        if glass { SheetRim(surface: surface) }
+                    }
+                    .frame(width: stops.width, height: cardHeight / scale)
+                    .scaleEffect(scale, anchor: .bottom)
+                    .frame(width: stops.width * scale, height: cardHeight, alignment: .bottom)
+                    .modifier(SheetDragModifier(expansion: max(0, stops.largest.height - start),
+                                                glassRadius: glass ? radius * scale : nil) { phase, translation, velocity in
                         move(phase, translation: translation, velocity: velocity, stops: stops, start: start)
                     })
                     .modifier(semantics(stops, onCard: true))
-                    .padding(.horizontal, margin)
                     .padding(.bottom, margin)
                     .offset(y: pull)
                     .environment(\.isPhoneSheet, true)
-                    .environment(\.hasCustomSheetBackground, appearance.backgroundView != nil || appearance.background != nil)
+                    .environment(\.hasCustomSheetBackground, custom)
+                    .environment(\.phoneSheetGlass, glass)
                     .transition(.move(edge: .bottom))
             }
             .opacity(1)
             .modifier(semantics(stops, onCard: false))
+            .onChange(of: stops.backgroundEnabled, initial: true) { _, enabled in
+                entry.dimsPhoneBackground?.setValue(!enabled)
+            }
             .onChange(of: keyboard, initial: true) {
                 if keyboard && stops.index < stops.stops.count - 1 { select(stops.largest) }
             }

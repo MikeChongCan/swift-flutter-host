@@ -41,11 +41,11 @@ public struct PresentationDetent: Hashable, Sendable {
     public static func == (lhs: Self, rhs: Self) -> Bool { lhs.kind == rhs.kind }
     public func hash(into hasher: inout Hasher) { hasher.combine(kind) }
 
-    func height(in context: Context, top: CGFloat) -> CGFloat? {
+    func height(in context: Context) -> CGFloat? {
         let maximum = context.maxDetentValue
         let height: CGFloat?
         switch kind {
-        case .medium: height = (maximum + top) / 2
+        case .medium: height = maximum * 0.56
         case .large: height = maximum
         case .fixed(let value): height = value
         case .fraction(let value): height = maximum * value

@@ -26,6 +26,15 @@ private struct PhoneChromeStyle: Equatable {
     }
 }
 
+private enum PhonePresentationIDKey: EnvironmentKey { static let defaultValue: Int? = nil }
+
+extension EnvironmentValues {
+    var phonePresentationID: Int? {
+        get { self[PhonePresentationIDKey.self] }
+        set { self[PhonePresentationIDKey.self] = newValue }
+    }
+}
+
 /// A modal or anchored presentation shown in the host's presentation layer (above the root view).
 /// Presentations are rendered with SwiftUI views, so every backend gets them for free.
 @MainActor
@@ -49,6 +58,8 @@ final class PresentationEntry {
     fileprivate var chromeStyle: Attribute<PhoneChromeStyle?>?
     /// A phone presentation has its own appearance preference, shared by its content and chrome.
     fileprivate var preferredScheme: Attribute<ColorScheme?>?
+    /// A phone sheet publishes whether its current detent dims the page behind it.
+    var dimsPhoneBackground: Attribute<Bool>?
     /// Presenter frame in host coordinates (anchored presentations).
     let anchor: Attribute<CGRect>?
     /// For a presenter inside another presentation (a picker's menu in a sheet), its frame as of the last update:
@@ -127,6 +138,14 @@ final class PresentationRegistry {
     }
     /// Whether a `_windowCover` hides the window's views and its other presentations.
     var isCovered: Bool { top?.kind == .windowCover }
+
+    func isDimmedByPhoneSheet(above id: Int?) -> Bool {
+        for entry in entries.value.reversed() {
+            if entry.id == id { break }
+            if let dimming = entry.dimsPhoneBackground, !dimming.isDestroyed, dimming.value { return true }
+        }
+        return false
+    }
 }
 
 extension _ViewInputs {
@@ -150,6 +169,10 @@ extension _ViewInputs {
             if let preferred = scheme?.value { env.colorScheme = preferred }
             env.dismiss = DismissAction(action: dismiss)
             env.isPresented = true
+            if phone {
+                env.phonePresentationID = id
+                env.phoneSheetGlass = false
+            }
             if phone && (kind == .sheet || kind == .fullScreenCover) {
                 env.isPhoneSheet = kind == .sheet
                 env.isPhoneCover = kind == .fullScreenCover
@@ -167,6 +190,9 @@ extension _ViewInputs {
         }
         let entry = PresentationEntry(id: id, kind: kind, subgraph: subgraph, environment: contentEnvironment, anchor: frame, dismiss: dismiss, make: make)
         entry.preferredScheme = scheme
+        if phone && kind == .sheet {
+            entry.dimsPhoneBackground = Attribute(subgraph, value: false, isEqual: { $0 == $1 })
+        }
         if kind == .popover || kind == .menu, AnyAttribute.withoutDependencies({ presenterEnvironment.value.isPresented }) {
             let deferred = Attribute<CGRect?>(subgraph, value: nil, isEqual: { $0 == $1 })
             entry.deferredAnchor = deferred
@@ -247,6 +273,7 @@ struct _PresentationLayer: View {
                         chromeInputs.geometry = inputs.geometry
                         chromeInputs.environment = Attribute(placement.subgraph) {
                             var environment = placement.environment.value
+                            environment.phonePresentationID = entry.id
                             entry.chromeStyle?.value?.apply(to: &environment)
                             if let scheme = entry.preferredScheme?.value { environment.colorScheme = scheme }
                             return environment
@@ -309,6 +336,7 @@ struct _PresentationContent: View {
             contentInputs.environment = entry.environment.map(inputs.subgraph) { environment in
                 var page = environment
                 page.editMode = editMode
+                page.phoneSheetGlass = inputs.environment.value.phoneSheetGlass
                 page.hasCustomSheetBackground = inputs.environment.value.hasCustomSheetBackground
                 page[PhoneInlineTitle.self] = inputs.environment.value[PhoneInlineTitle.self]
                 page[PhoneTitleOffset.self] = inputs.environment.value[PhoneTitleOffset.self]
