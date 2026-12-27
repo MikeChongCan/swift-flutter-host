@@ -79,9 +79,8 @@ public func sf_detach(_ session: Int32) {
 
 @_cdecl("sf_frame")
 public func sf_frame(_ session: Int32, _ time: Double, _ metrics: UnsafePointer<sf_view_metrics>) -> UnsafePointer<sf_record> {
-    callFromDart(session: session) {
+    callFromDart(session: session) { [value = metrics.pointee] in
         guard let current = Session.current else { return }
-        let value = metrics.pointee
         current.setMetrics(value)
         current.frame(time: time, size: CGSize(width: value.width, height: value.height), pixelRatio: value.pixel_ratio)
     }
