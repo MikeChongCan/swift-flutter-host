@@ -368,19 +368,52 @@ extension _EnvironmentKeyWritingModifier: _EnvironmentApplying {
 
 // MARK: - .toolbar
 
-struct _ToolbarModifier: ViewModifier {
-    let collect: @MainActor (inout [(ToolbarItemPlacement, any View)]) -> Void
+private typealias ToolbarPart = @MainActor (inout [(ToolbarItemPlacement, any View)]) -> Void
+
+/// Preserve the builder's slots even when an optional sibling produces no items.
+@MainActor
+private protocol ToolbarParts {
+    var toolbarParts: [ToolbarPart] { get }
+}
+
+extension _TupleToolbarContent: ToolbarParts {
+    fileprivate var toolbarParts: [ToolbarPart] { parts }
+}
+
+extension TupleView: ToolbarParts {
+    fileprivate var toolbarParts: [ToolbarPart] {
+        Mirror(reflecting: value).children.compactMap { child in
+            guard let view = child.value as? any View else { return nil }
+            return { _collectToolbarItems(view, placement: .automatic, into: &$0) }
+        }
+    }
+}
+
+private struct _ToolbarModifier: ViewModifier {
+    let parts: [ToolbarPart]
     let site: Int
+    @State var phoneSite: Int
     @Environment(\.self) private var environment
 
+    init(_ items: Any, collect: @escaping ToolbarPart) {
+        toolbarSiteCounter += 1
+        site = toolbarSiteCounter
+        _phoneSite = State(initialValue: site)
+        parts = (items as? any ToolbarParts)?.toolbarParts ?? [collect]
+    }
+
     func body(content: Content) -> some View {
-        var collected: [(ToolbarItemPlacement, any View)] = []
-        collect(&collected)
-        let entries = collected.enumerated().map { index, item in
-            ToolbarEntry(
-                id: "\(site).\(index)", placement: item.0, content: AnyView(erasing: item.1), environment: environment,
-                button: _toolbarButton(for: item.1, environment: environment)
-            )
+        var entries: [ToolbarEntry] = []
+        for (slot, collect) in parts.enumerated() {
+            var collected: [(ToolbarItemPlacement, any View)] = []
+            collect(&collected)
+            for (index, item) in collected.enumerated() {
+                let id = environment.interfaceFamily == .phone ? "\(phoneSite).\(slot).\(index)" : "\(site).\(entries.count)"
+                entries.append(ToolbarEntry(
+                    id: id, placement: item.0, content: AnyView(erasing: item.1), environment: environment,
+                    button: _toolbarButton(for: item.1, environment: environment)
+                ))
+            }
         }
         // Items of this `.toolbar` come before those of `.toolbar`s inside the content.
         return content.transformPreference(ToolbarItemsKey.self) { items in items = entries + items }
@@ -391,15 +424,13 @@ struct _ToolbarModifier: ViewModifier {
 
 extension View {
     public func toolbar<Content: View>(@ViewBuilder content: () -> Content) -> some View {
-        toolbarSiteCounter += 1
         let items = content()
-        return modifier(_ToolbarModifier(collect: { _collectToolbarItems(items, placement: .automatic, into: &$0) }, site: toolbarSiteCounter))
+        return modifier(_ToolbarModifier(items) { _collectToolbarItems(items, placement: .automatic, into: &$0) })
     }
 
     public func toolbar<Content: ToolbarContent>(@ToolbarContentBuilder content: () -> Content) -> some View {
-        toolbarSiteCounter += 1
         let items = content()
-        return modifier(_ToolbarModifier(collect: { items._toolbarItems(into: &$0) }, site: toolbarSiteCounter))
+        return modifier(_ToolbarModifier(items) { items._toolbarItems(into: &$0) })
     }
 
     public func toolbar<Content: ToolbarContent>(id: String, @ToolbarContentBuilder content: () -> Content) -> some View {

@@ -7,7 +7,25 @@ private enum PhoneSheetKey: EnvironmentKey {
     static let defaultValue = false
 }
 
+private enum PhoneCoverKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+enum PhoneTitleOffset: EnvironmentKey {
+    static var defaultValue: Attribute<CGFloat>? { nil }
+}
+
+private enum TitleOffsetKey: PreferenceKey {
+    static var defaultValue: CGFloat { 0 }
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
+}
+
 extension EnvironmentValues {
+    var isPhoneCover: Bool {
+        get { self[PhoneCoverKey.self] }
+        set { self[PhoneCoverKey.self] = newValue }
+    }
+
     var isPhoneSheet: Bool {
         get { self[PhoneSheetKey.self] }
         set { self[PhoneSheetKey.self] = newValue }
@@ -27,8 +45,10 @@ struct _NavigationBarOptions: ViewModifier {
     @Environment(\.navigationContext) private var context
     @Environment(\.isPhoneSheet) private var isSheet
 
+    @Environment(\.isPhoneCover) private var isCover
+
     @ViewBuilder func body(content: Content) -> some View {
-        if family == .phone && (context != nil || isSheet) {
+        if family == .phone && (context != nil || isSheet || isCover) {
             content.transformPreference(NavigationBarOptionsKey.self) { options in
                 if mode != .automatic { options.mode = mode }
                 if hidden { options.hidden = true }
@@ -72,11 +92,20 @@ struct _PhoneNavigationLevel: View {
         let graph = inputs.subgraph
         let host = inputs.host
         // A pushed page normally starts with one row for Back.
-        let initial = AnyAttribute.withoutDependencies { view.value.pop == nil ? 0.0 : 44.0 }
+        let pushed = AnyAttribute.withoutDependencies { view.value.pop != nil }
+        let initial: CGFloat = pushed ? 44 : 0
+        let editMode = pushed ? _defaultEditModeBinding() : nil
+        let titleOffset = Attribute<CGFloat>(graph, value: 0, isEqual: { $0 == $1 })
         let reserved = Attribute<EdgeInsets>(graph, value: EdgeInsets(top: initial), isEqual: { $0 == $1 })
         let geometry = inputs.makeChildGeometry()
         var child = inputs.child(geometry: geometry).requesting(NavigationTitleKey.self)
             .requesting(ToolbarItemsKey.self).requesting(NavigationBarOptionsKey.self).requesting(ScrollOffsetKey.self)
+        child.environment = inputs.environment.map(graph) { environment in
+            var page = environment
+            if let editMode { page.editMode = editMode }
+            page[PhoneTitleOffset.self] = titleOffset
+            return page
+        }
         child.safeAreas = Attribute(graph, isEqual: { $0 == $1 }) { inputs.reserving(reserved.value) }
         let content = AnyView._makeView(view: view.project(inputs) { $0.content }, inputs: child)
         let layout = inputs.makeLayoutAttribute {
@@ -97,7 +126,16 @@ struct _PhoneNavigationLevel: View {
         let bottomGeometry = inputs.makeChildGeometry()
         let top = _PhoneNavigationBar._makeView(view: view.project(inputs) {
             _PhoneNavigationBar(source: source, pop: $0.pop, inlineByDefault: $0.inlineByDefault)
-        }, inputs: inputs.child(geometry: topGeometry))
+        }, inputs: inputs.child(geometry: topGeometry).requesting(TitleOffsetKey.self))
+        // The drawer follows the title without changing the scroll viewport.
+        // Keep the reverse edge out of the content's preference dependencies.
+        if let offset = top.preferences.attribute(for: TitleOffsetKey.self, in: graph) {
+            offset.onChange = { [unowned host] value in
+                guard value != titleOffset.peekValue else { return }
+                host.enqueueBeforeCommit { _ in titleOffset.setSourceValueDuringUpdate(value) }
+            }
+            offset.isEager = true
+        }
         let bottom = _PhoneBottomBar._makeView(view: _GraphValue(inputs.constant(_PhoneBottomBar(source: source))),
                                               inputs: inputs.child(geometry: bottomGeometry))
         func place(_ bar: Attribute<LayoutComputer>, alignment: Alignment) -> ViewGeometry {
@@ -191,6 +229,7 @@ private struct _PhoneNavigationBar: View {
             VStack(spacing: 0) {
                 PhoneBarLayout(rtl: direction == .rightToLeft) {
                     HStack(spacing: 8) {
+                        if direction == .rightToLeft { PhoneBarItems(items: leading) }
                         if let back {
                             Button("Back", systemImage: direction == .rightToLeft ? "chevron.right" : "chevron.left", action: back)
                                 .buttonStyle(PhoneBarButtonStyle(icon: true))
@@ -198,7 +237,7 @@ private struct _PhoneNavigationBar: View {
                                 .accessibilityLabel("Back")
                                 .accessibilityAddTraits(.isButton)
                         }
-                        PhoneBarItems(items: leading)
+                        if direction == .leftToRight { PhoneBarItems(items: leading) }
                     }
                     .frame(minHeight: 44)
                     HStack(spacing: 8) {
@@ -225,6 +264,7 @@ private struct _PhoneNavigationBar: View {
                         .frame(maxWidth: .infinity, minHeight: height, alignment: direction == .rightToLeft ? .trailing : .leading)
                         .padding(.horizontal, 16)
                         .background(background, ignoresSafeAreaEdges: [.leading, .trailing])
+                        .preference(key: TitleOffsetKey.self, value: min(offset, height))
                         .offset(y: -min(offset, height))
                         .clipped()
                         .allowsHitTesting(false)
@@ -300,8 +340,7 @@ private struct PhoneBarItems: View {
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        ForEach(items.indices, id: \.self) { index in
-            let item = items[direction == .rightToLeft ? items.count - 1 - index : index]
+        ForEach(direction == .rightToLeft ? Array(items.reversed()) : items, id: \.id) { item in
             item.content
                 .buttonStyle(PhoneBarButtonStyle(icon: item.button?.systemImage != nil))
                 .labelStyle(.iconOnly)

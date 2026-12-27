@@ -9,6 +9,7 @@ struct _PhoneSearchable<Content: View>: View {
     let prompt: String
     let placement: SearchFieldPlacement
 
+    @Environment(\.self) private var environment
     @Environment(\.searchFocusRequest) private var externalFocus
     @Environment(\.searchScopes) private var scopes
     @Environment(\.searchSuggestions) private var suggestions
@@ -50,7 +51,8 @@ struct _PhoneSearchable<Content: View>: View {
                     }
                     if bottom { bar }
                 }
-                .background(_PhoneNavigationLevel.background, ignoresSafeAreaEdges: bottom ? .bottom : .top)
+                .background(_PhoneNavigationLevel.background, ignoresSafeAreaEdges: bottom ? .bottom : [])
+                .offset(y: bottom ? 0 : -(environment[PhoneTitleOffset.self]?.value ?? 0))
             }
             .onChange(of: presented?.wrappedValue, initial: true) { _, value in
                 if let value, focused != value { focused = value }
