@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 #if canImport(CoreGraphics)
 import CoreGraphics
 #endif
@@ -65,10 +66,13 @@ public struct NavigationPath: Equatable {
 }
 
 /// Destination builders registered by `.navigationDestination(for:)`, keyed by value type.
+/// A prefilled path can evaluate its ForEach items before the root installs its
+/// modifiers. Observe registration so a missing builder is retried in that update.
+@Observable
 @MainActor
 final class NavigationDestinations {
     var builders: [ObjectIdentifier: Attribute<(Any) -> AnyView>] = [:]
-    var direct: [AnyHashable: AnyView] = [:]
+    @ObservationIgnored var direct: [AnyHashable: AnyView] = [:]
 
     func view(for value: AnyHashable) -> AnyView? {
         if let direct = direct[value] { return direct }
@@ -167,7 +171,6 @@ public struct NavigationStack<Root: View>: View {
                 }
                 .animation(reduceMotion ? nil : .easeInOut(duration: 0.35), value: depth)
             }
-            .modifier(_PhoneBarBoundary())
             .clipped()
             .background(isSheet ? _PhoneNavigationLevel.sheetBackground : _PhoneNavigationLevel.background)
             .transformPreference(NavigationBackKey.self) { nested in

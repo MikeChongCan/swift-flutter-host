@@ -22,6 +22,7 @@ public final class ViewGraph: AttributeGraphDelegate {
     private var layerOutputs: _ViewOutputs?
     private(set) var rootGeometry: Attribute<ViewGeometry>!
     private var setRoot: ((Any) -> Void)?
+    private var beforeCommit: [@MainActor (Bool) -> Void] = []
     private var afterUpdate: [@MainActor () -> Void] = []
     private var isTornDown = false
     /// An update (or animation frame) is running.
@@ -277,7 +278,22 @@ public final class ViewGraph: AttributeGraphDelegate {
             pendingTransaction = Transaction()
             updateSequence += 1
             renderer.transaction = currentTransaction
+            // Keep one transaction and animation sequence for the whole layout.
             graph.update()
+            for pass in 1...8 {
+                guard !beforeCommit.isEmpty else { break }
+                let changes = beforeCommit
+                beforeCommit.removeAll()
+                AnyAttribute.withoutDependencies {
+                    for change in changes { change(pass == 8) }
+                }
+                graph.update()
+                if pass == 8 {
+                    // Commit the tallest reservation and discard further feedback.
+                    beforeCommit.removeAll()
+                    runtimeWarning("Navigation bar preferences did not settle after 8 passes.")
+                }
+            }
             renderer.commit()
             currentTransaction = Transaction()
             renderer.transaction = Transaction()
@@ -320,13 +336,17 @@ public final class ViewGraph: AttributeGraphDelegate {
         }
     }
 
+    func enqueueBeforeCommit(_ action: @escaping @MainActor (Bool) -> Void) {
+        beforeCommit.append(action)
+    }
+
     func enqueueAfterUpdate(_ action: @escaping @MainActor () -> Void) {
         afterUpdate.append(action)
-        onNeedsUpdate?()
+        if !isUpdating { onNeedsUpdate?() }
     }
 
     public func graphNeedsUpdate(_ graph: AttributeGraph) {
-        onNeedsUpdate?()
+        if !isUpdating { onNeedsUpdate?() }
     }
 
     /// Called with the root's `.navigationTitle` (hosts use it for the window title). Setting it

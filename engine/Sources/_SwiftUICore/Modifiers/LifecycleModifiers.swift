@@ -14,7 +14,8 @@ public struct _AppearanceActionModifier: ViewModifier {
         let host = inputs.host
         let attribute = modifier.attribute
         host.enqueueAfterUpdate { [weak attribute] in
-            attribute?.value.appear?()
+            guard let attribute, !attribute.isDestroyed else { return }
+            attribute.value.appear?()
         }
         inputs.subgraph.onDestroy { [weak host] in
             guard let disappear = attribute.peekValue?.disappear else { return }
@@ -26,8 +27,11 @@ public struct _AppearanceActionModifier: ViewModifier {
     public static func _makeViewList(modifier: _GraphValue<Self>, inputs: _ViewListInputs, body: @escaping @MainActor (_ViewListInputs) -> _ViewListOutputs) -> _ViewListOutputs {
         let host = inputs.host
         let attribute = modifier.attribute
-        return makeListPresence(modifier: modifier, inputs: inputs, list: body(inputs).list) { _ in
-            host.enqueueAfterUpdate { [weak attribute] in attribute?.value.appear?() }
+        return makeListPresence(modifier: modifier, inputs: inputs, list: body(inputs).list) { [weak attribute] subgraph in
+            host.enqueueAfterUpdate { [weak attribute, weak subgraph] in
+                guard subgraph?.isValid == true else { return }
+                attribute?.value.appear?()
+            }
         } left: {
             attribute.peekValue?.disappear
         }
@@ -107,21 +111,12 @@ public struct _ValueActionModifier<Value: Equatable>: ViewModifier {
     }
 
     private static func observe(_ source: Attribute<Self>, host: ViewGraph, subgraph: Subgraph, depth: Int) {
-        let previous = LastValue<Value>()
         let observer = Attribute<Value>(subgraph, isEqual: { $0 == $1 }) { source.value.value }
         observer.order = depth
-        observer.onChange = { [weak source] newValue in
-            defer { previous.value = newValue }
-            guard let old = previous.value else {
-                if let current = source?.peekValue, current.initial {
-                    host.enqueueAfterUpdate { current.action(newValue, newValue) }
-                }
-                return
-            }
-            guard let action = source?.peekValue?.action else { return }
-            host.enqueueAfterUpdate { action(old, newValue) }
+        observer.observeSettled(in: host) { [weak source] old, value in
+            guard let current = source?.peekValue, old != nil || current.initial else { return }
+            current.action(old ?? value, value)
         }
-        observer.isEager = true
     }
 }
 

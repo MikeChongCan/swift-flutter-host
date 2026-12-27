@@ -49,79 +49,125 @@ private struct NavigationBarOptionsKey: PreferenceKey {
     }
 }
 
-/// Read a level's preferences directly in its inset views. The first layout
-/// already has the correct bar height, even when the path starts nonempty.
-private struct PhoneBarPreferences {
+/// Only the numeric reservation flows back from the bars to the level.
+/// The preference attributes can depend on the content's placed geometry.
+private struct PhoneBarInputs {
     let title: Attribute<Text?>?
     let items: Attribute<[ToolbarEntry]>?
     let options: Attribute<PhoneBarOptions>?
     let offset: Attribute<CGPoint?>?
 }
 
-private struct _PhoneBarCapture: ViewModifier {
-    let source: LastValue<PhoneBarPreferences>
-    typealias Body = Never
-
-    static func _makeView(modifier: _GraphValue<Self>, inputs: _ViewInputs, body: @escaping @MainActor (_ViewInputs) -> _ViewOutputs) -> _ViewOutputs {
-        let outputs = body(inputs.requesting(NavigationTitleKey.self).requesting(ToolbarItemsKey.self)
-            .requesting(NavigationBarOptionsKey.self).requesting(ScrollOffsetKey.self))
-        let preferences = outputs.preferences
-        let graph = inputs.subgraph
-        let source = AnyAttribute.withoutDependencies { modifier.attribute.value.source }
-        source.value = PhoneBarPreferences(
-            title: preferences.attribute(for: NavigationTitleKey.self, in: graph),
-            items: preferences.attribute(for: ToolbarItemsKey.self, in: graph),
-            options: preferences.attribute(for: NavigationBarOptionsKey.self, in: graph),
-            offset: preferences.attribute(for: ScrollOffsetKey.self, in: graph)
-        )
-        return _PhoneBarBoundary.consume(outputs, inputs: inputs)
-    }
-}
-
-/// A stack owns its bars. The surrounding sheet must not traverse the
-/// stack's GeometryReader to measure the very insets that size it.
-struct _PhoneBarBoundary: ViewModifier {
-    typealias Body = Never
-
-    static func _makeView(modifier: _GraphValue<Self>, inputs: _ViewInputs, body: @escaping @MainActor (_ViewInputs) -> _ViewOutputs) -> _ViewOutputs {
-        consume(body(inputs), inputs: inputs)
-    }
-
-    static func consume(_ content: _ViewOutputs, inputs: _ViewInputs) -> _ViewOutputs {
-        var outputs = content
-        outputs.preferences[NavigationTitleKey.self] = inputs.constant(nil)
-        outputs.preferences[ToolbarItemsKey.self] = inputs.constant([])
-        if inputs.requests(NavigationBarOptionsKey.self) {
-            outputs.preferences[NavigationBarOptionsKey.self] = inputs.constant(NavigationBarOptionsKey.defaultValue)
-        }
-        if inputs.requests(ScrollOffsetKey.self) { outputs.preferences[ScrollOffsetKey.self] = inputs.constant(nil) }
-        return outputs
-    }
-}
-
 struct _PhoneNavigationLevel: View {
     let content: AnyView
     let pop: (@MainActor () -> Void)?
     let inlineByDefault: Bool
-    @State private var source = LastValue<PhoneBarPreferences>()
 
     static let background = Color.dynamic(Color.rgb(242 / 255, 242 / 255, 247 / 255), Color.rgb(0, 0, 0))
     static let sheetBackground = Color.dynamic(Color.rgb(242 / 255, 242 / 255, 247 / 255), Color.rgb(28 / 255, 28 / 255, 30 / 255))
 
-    var body: some View {
-        content
-            .modifier(_PhoneBarCapture(source: source))
-            // Use the layout directly here. The family switch in safeAreaInset
-            // defers its content, so the outer bar would read before capture.
-            .modifier(_SafeAreaInsetLayout(edge: .top, alignment: .top, spacing: 0,
-                inset: _PhoneNavigationBar(source: source, pop: pop, inlineByDefault: inlineByDefault)))
-            .modifier(_SafeAreaInsetLayout(edge: .bottom, alignment: .bottom, spacing: 0,
-                inset: _PhoneBottomBar(source: source)))
+    var body: Never { primitiveBody(Self.self) }
+
+    static func _makeView(view: _GraphValue<Self>, inputs: _ViewInputs) -> _ViewOutputs {
+        let graph = inputs.subgraph
+        let host = inputs.host
+        // A pushed page normally starts with one row for Back.
+        let initial = AnyAttribute.withoutDependencies { view.value.pop == nil ? 0.0 : 44.0 }
+        let reserved = Attribute<EdgeInsets>(graph, value: EdgeInsets(top: initial), isEqual: { $0 == $1 })
+        let geometry = inputs.makeChildGeometry()
+        var child = inputs.child(geometry: geometry).requesting(NavigationTitleKey.self)
+            .requesting(ToolbarItemsKey.self).requesting(NavigationBarOptionsKey.self).requesting(ScrollOffsetKey.self)
+        child.safeAreas = Attribute(graph, isEqual: { $0 == $1 }) { inputs.reserving(reserved.value) }
+        let content = AnyView._makeView(view: view.project(inputs) { $0.content }, inputs: child)
+        let layout = inputs.makeLayoutAttribute {
+            PhoneLevelComputer(child: content.layout.value, reserved: reserved.value, path: inputs.path, tracer: inputs.tracer)
+        }
+        geometry.setRule {
+            let computer = layout.value as! PhoneLevelComputer
+            return computer.placeChild(in: inputs.geometry.value, child: computer.child)
+        }
+
+        let source = PhoneBarInputs(
+            title: content.preferences.attribute(for: NavigationTitleKey.self, in: graph),
+            items: content.preferences.attribute(for: ToolbarItemsKey.self, in: graph),
+            options: content.preferences.attribute(for: NavigationBarOptionsKey.self, in: graph),
+            offset: content.preferences.attribute(for: ScrollOffsetKey.self, in: graph)
+        )
+        let topGeometry = inputs.makeChildGeometry()
+        let bottomGeometry = inputs.makeChildGeometry()
+        let top = _PhoneNavigationBar._makeView(view: view.project(inputs) {
+            _PhoneNavigationBar(source: source, pop: $0.pop, inlineByDefault: $0.inlineByDefault)
+        }, inputs: inputs.child(geometry: topGeometry))
+        let bottom = _PhoneBottomBar._makeView(view: _GraphValue(inputs.constant(_PhoneBottomBar(source: source))),
+                                              inputs: inputs.child(geometry: bottomGeometry))
+        func place(_ bar: Attribute<LayoutComputer>, alignment: Alignment) -> ViewGeometry {
+            let bounds = inputs.geometry.value
+            let proposal = ProposedViewSize(bounds.size)
+            let computer = bar.value
+            return bounds.aligning(childSize: computer.sizeThatFits(proposal), child: computer,
+                                   container: ViewDimensions(size: bounds.size), alignment: alignment, proposal: proposal)
+        }
+        topGeometry.setRule { place(top.layout, alignment: .top) }
+        bottomGeometry.setRule { place(bottom.layout, alignment: .bottom) }
+        let measurement = Attribute<EdgeInsets>(graph, isEqual: { $0 == $1 }) {
+            EdgeInsets(top: topGeometry.value.size.height, bottom: bottomGeometry.value.size.height)
+        }
+        var sequence = -1
+        var tallest = EdgeInsets()
+        measurement.onChange = { [weak measurement, unowned host] size in
+            guard size != reserved.peekValue else { return }
+            host.enqueueBeforeCommit { [weak measurement, unowned host] atLimit in
+                guard let measurement, !measurement.isDestroyed, let size = measurement.peekValue else { return }
+                if sequence != host.updateSequence {
+                    sequence = host.updateSequence
+                    tallest = size
+                }
+                tallest.top = max(tallest.top, size.top)
+                tallest.bottom = max(tallest.bottom, size.bottom)
+                reserved.setSourceValueDuringUpdate(atLimit ? tallest : size)
+            }
+        }
+        measurement.isEager = true
+
+        // Consume each level's bar preferences once. Other keys still propagate.
+        var preferences = content.preferences
+        preferences[NavigationTitleKey.self] = inputs.constant(nil)
+        preferences[ToolbarItemsKey.self] = inputs.constant([])
+        if inputs.requests(NavigationBarOptionsKey.self) {
+            preferences[NavigationBarOptionsKey.self] = inputs.constant(NavigationBarOptionsKey.defaultValue)
+        }
+        if inputs.requests(ScrollOffsetKey.self) { preferences[ScrollOffsetKey.self] = inputs.constant(nil) }
+        return _ViewOutputs(layout: layout, preferences: PreferenceOutputs.combine(
+            [preferences, top.preferences, bottom.preferences], keys: inputs.preferenceKeys, subgraph: graph))
+    }
+}
+
+private final class PhoneLevelComputer: UnaryLayoutComputer {
+    let reserved: EdgeInsets
+
+    init(child: LayoutComputer, reserved: EdgeInsets, path: ViewPath, tracer: UpdateTracer) {
+        self.reserved = reserved
+        super.init(child: child, path: path, tracer: tracer)
+    }
+
+    override func computeSize(_ proposal: ProposedViewSize) -> CGSize {
+        var size = child.sizeThatFits(proposal.inset(by: reserved))
+        size.height += reserved.vertical
+        return proposal.replacingUnspecifiedDimensions(by: size)
+    }
+
+    override func placeChild(in geometry: ViewGeometry, child: LayoutComputer) -> ViewGeometry {
+        let size = ProposedViewSize(geometry.size).inset(by: reserved).replacingUnspecifiedDimensions()
+        let proposal = geometry.proposal.inset(by: reserved)
+        let available = ViewGeometry(origin: CGPoint(x: geometry.origin.x, y: geometry.origin.y + reserved.top),
+                                     size: size, proposal: proposal)
+        return available.aligning(childSize: child.sizeThatFits(proposal), child: child,
+                                  container: ViewDimensions(size: size), alignment: .center, proposal: proposal)
     }
 }
 
 private struct _PhoneNavigationBar: View {
-    let source: LastValue<PhoneBarPreferences>
+    let source: PhoneBarInputs
     let pop: (@MainActor () -> Void)?
     let inlineByDefault: Bool
     @Environment(\.layoutDirection) private var direction
@@ -129,10 +175,9 @@ private struct _PhoneNavigationBar: View {
     @Environment(\.isPhoneSheet) private var isSheet
 
     var body: some View {
-        let preferences = source.value
-        let title = preferences?.title?.value
-        let options = preferences?.options?.value ?? NavigationBarOptionsKey.defaultValue
-        let items = preferences?.items?.value ?? []
+        let title = source.title?.value
+        let options = source.options?.value ?? NavigationBarOptionsKey.defaultValue
+        let items = source.items?.value ?? []
         let leading = items.filter { $0.phonePlacement == .leading }
         let trailing = items.filter { $0.phonePlacement == .trailing }
         let principal = items.filter { $0.phonePlacement == .principal }
@@ -140,7 +185,7 @@ private struct _PhoneNavigationBar: View {
         let large = principal.isEmpty && title != nil && (options.mode == .large || (options.mode == .automatic && (isSheet || !inlineByDefault)))
         let background = isSheet ? _PhoneNavigationLevel.sheetBackground : _PhoneNavigationLevel.background
         let height = max(62, 41 * typeSize._scale + 21)
-        let offset = max(0, preferences?.offset?.value?.y ?? 0)
+        let offset = max(0, source.offset?.value?.y ?? 0)
         let collapsed = !large || offset >= height
         if title != nil || back != nil || !leading.isEmpty || !trailing.isEmpty || !principal.isEmpty {
             VStack(spacing: 0) {
@@ -222,11 +267,11 @@ private struct PhoneBarLayout: Layout {
 }
 
 private struct _PhoneBottomBar: View {
-    let source: LastValue<PhoneBarPreferences>
+    let source: PhoneBarInputs
     @Environment(\.isPhoneSheet) private var isSheet
 
     var body: some View {
-        let items = source.value?.items?.value.filter { $0.phonePlacement == .bottom } ?? []
+        let items = source.items?.value.filter { $0.phonePlacement == .bottom } ?? []
         if !items.isEmpty {
             HStack(spacing: 8) {
                 Spacer(minLength: 0)
@@ -242,7 +287,7 @@ private struct _PhoneBottomBar: View {
     }
 
     private func forUnsupportedItems() -> some View {
-        let items = source.value?.items?.value ?? []
+        let items = source.items?.value ?? []
         return EmptyView()
             ._unsupported(items.contains { $0.search != nil }, "searchable")
             ._unsupported(items.contains { $0.placement == .keyboard }, "toolbar(.keyboard)")

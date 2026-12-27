@@ -197,6 +197,28 @@ public struct _PreferenceTransformModifier<Key: PreferenceKey>: ViewModifier {
     }
 }
 
+extension Attribute where Value: Equatable {
+    /// Schedule at most one delivery per commit. Compare to the last committed
+    /// value so a provisional change that reverts is invisible to the app.
+    @MainActor
+    func observeSettled(in host: ViewGraph, action: @escaping @MainActor (Value?, Value) -> Void) {
+        var scheduled = false
+        var previous: Value?
+        onChange = { [weak self, unowned host] _ in
+            guard !scheduled else { return }
+            scheduled = true
+            host.enqueueAfterUpdate { [weak self] in
+                scheduled = false
+                guard let self, !isDestroyed, let value = peekValue, previous != value else { return }
+                let old = previous
+                previous = value
+                action(old, value)
+            }
+        }
+        isEager = true
+    }
+}
+
 public struct _PreferenceActionModifier<Key: PreferenceKey>: ViewModifier where Key.Value: Equatable {
     let action: @MainActor (Key.Value) -> Void
     public typealias Body = Never
@@ -208,12 +230,9 @@ public struct _PreferenceActionModifier<Key: PreferenceKey>: ViewModifier where 
         let child = outputs.preferences.attribute(for: Key.self, in: inputs.subgraph)
         let observer = Attribute<Key.Value>(inputs.subgraph, isEqual: { $0 == $1 }) { child?.value ?? Key.defaultValue }
         observer.order = inputs.depth
-        observer.onChange = { [weak source] value in
-            guard let source else { return }
-            let action = AnyAttribute.withoutDependencies { source.value.action }
-            host.enqueueAfterUpdate { action(value) }
+        observer.observeSettled(in: host) { [weak source] _, value in
+            source?.value.action(value)
         }
-        observer.isEager = true
         return outputs
     }
 }
@@ -345,22 +364,14 @@ public struct _GeometryActionModifier<Value: Equatable>: ViewModifier {
         let host = inputs.host
         let geometry = inputs.geometry
         let source = modifier.attribute
-        let previous = LastValue<Value>()
         let observer = Attribute<Value>(inputs.subgraph, isEqual: { $0 == $1 }) {
             source.value.transform(inputs.geometryProxy(for: geometry.value))
         }
         observer.order = inputs.depth
-        observer.onChange = { [weak source] value in
-            let old = previous.value
-            previous.value = value
-            guard let current = source?.peekValue else { return }
-            if let old {
-                host.enqueueAfterUpdate { current.action(old, value) }
-            } else if current.callsInitially {
-                host.enqueueAfterUpdate { current.action(value, value) }
-            }
+        observer.observeSettled(in: host) { [weak source] old, value in
+            guard let current = source?.peekValue, old != nil || current.callsInitially else { return }
+            current.action(old ?? value, value)
         }
-        observer.isEager = true
         // SwiftUI: content behind onGeometryChange is no longer a direct stack child (a Divider
         // in it takes the default horizontal orientation).
         var contentInputs = inputs

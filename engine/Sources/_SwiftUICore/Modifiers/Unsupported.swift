@@ -24,11 +24,10 @@ struct _UnsupportedModifier: ViewModifier {
 
     private static func observe(_ source: Attribute<Self>, host: ViewGraph, subgraph: Subgraph, depth: Int, path: ViewPath) {
         let observer = Attribute<String?>(subgraph, isEqual: { $0 == $1 }) { source.value.name }
-        let isHostEvent = AnyAttribute.withoutDependencies { source.value.isHostEvent }
         observer.order = depth
-        observer.onChange = { [weak host] name in
+        observer.onChange = { [weak host, weak source] name in
             guard let name, let backend = host?.renderer.backend else { return }
-            if isHostEvent { backend.usesHostEvent(name, path: path) } else { backend.reportUnsupported(name, path: path) }
+            if source?.peekValue?.isHostEvent == true { backend.usesHostEvent(name, path: path) } else { backend.reportUnsupported(name, path: path) }
         }
         observer.isEager = true
     }

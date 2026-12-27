@@ -205,7 +205,13 @@ struct _PresentationLayer: View {
                             isCovered: registry.entries.value.last !== entry)
                     }
                     var chromeInputs = placement
-                    if family == .desktop { chromeInputs.environment = entry.environment }
+                    if family == .desktop {
+                        chromeInputs.environment = entry.environment
+                    } else {
+                        // Every phone entry covers the host. Shared ZStack placement would
+                        // read the upper entry's layout while sizing its presenter.
+                        chromeInputs.geometry = inputs.geometry
+                    }
                     return _PresentationChrome._makeView(view: _GraphValue(chrome), inputs: chromeInputs)
                 }))
             })
