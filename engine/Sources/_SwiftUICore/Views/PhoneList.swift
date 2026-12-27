@@ -47,6 +47,17 @@ struct _PhoneListScroll<Content: View>: View {
                                                     custom: customBackground && !grouped, glass: glass)
     }
 
+    @ViewBuilder
+    private var groundLayer: some View {
+        if isSheet && !customBackground {
+            // A viewport resize may still be animating the old ground.
+            // Replace only its paint layer when the sheet switches material.
+            Rectangle().fill(ground).id(glass).transition(.identity)
+        } else {
+            Rectangle().fill(ground)
+        }
+    }
+
     var body: some View {
         ScrollView {
             _ListRows(content: content)
@@ -57,7 +68,7 @@ struct _PhoneListScroll<Content: View>: View {
                 .modifier(_PhoneListMargins(grouped: style == .phoneGrouped))
                 .frame(maxWidth: .infinity)
         }
-        .background(ground)
+        .modifier(_BackgroundModifier(background: groundLayer, alignment: .center, ignoresSafeAreaEdges: .all))
         .preference(key: PhoneGroupedListKey.self, value: style == .phoneGrouped && background != .hidden && !customBackground)
     }
 }

@@ -364,7 +364,27 @@ struct _PresentationContent: View {
         let host = inputs.host
         if let appearance = outputs.preferences.attribute(for: PresentationAppearanceKey.self, in: inputs.subgraph) {
             let observer = Attribute<PresentationAppearance>(inputs.subgraph, isEqual: { $0 == $1 }) { appearance.value }
-            observer.onChange = { value in host.enqueueAfterUpdate { entry.appearanceBox.appearance = value } }
+            observer.onChange = { value in
+                // The chrome reads preferences after layout. Carry a bound
+                // phone detent's animation across that update boundary once
+                // the presentation has published its initial selection.
+                let transaction = host.currentTransaction
+                let previous = entry.appearance.detents?.selected
+                let next = value.detents?.selected
+                let animation: Animation? = if needsBack, entry.kind == .sheet, let previous, let next,
+                                               previous != next, !transaction.disablesAnimations {
+                    transaction.animation
+                } else {
+                    nil
+                }
+                host.enqueueAfterUpdate {
+                    if let animation {
+                        withAnimation(animation) { entry.appearanceBox.appearance = value }
+                    } else {
+                        entry.appearanceBox.appearance = value
+                    }
+                }
+            }
             observer.isEager = true
         }
         if desktopToolbar {

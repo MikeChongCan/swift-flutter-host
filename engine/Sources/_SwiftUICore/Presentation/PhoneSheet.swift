@@ -195,41 +195,49 @@ extension PhoneSheet {
                         .allowsHitTesting(!stops.backgroundEnabled)
                         .accessibilityHidden(true)
                     _PhoneNavigationLevel(content: AnyView(_PresentationContent(entry: entry)), pop: nil, inlineByDefault: false)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .padding(EdgeInsets(leading: insets.leading, bottom: insets.bottom, trailing: insets.trailing))
-                        .background(alignment: appearance.backgroundAlignment) {
-                            if let background = appearance.backgroundView { background }
-                            else if glass { Color.clear }
-                            else { Rectangle().fill(appearance.background ?? AnyShapeStyle(_PhoneNavigationLevel.sheetBackground)) }
+                        // SheetExtent already sampled the motion. Keep the clip,
+                        // scale and hit target in the same geometry on this frame.
+                        .animation(nil) { content in
+                            content
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                .padding(EdgeInsets(leading: insets.leading, bottom: insets.bottom, trailing: insets.trailing))
+                                .background(alignment: appearance.backgroundAlignment) {
+                                    if let background = appearance.backgroundView {
+                                        background.modifier(_RestoreAnimationScope())
+                                    }
+                                }
+                                .overlay(alignment: .top) {
+                                    if indicator {
+                                        Capsule().fill(glass ? Self.glassGrabber : Color.secondary.opacity(0.5))
+                                            .frame(width: 60, height: 4).padding(.top, 6)
+                                            .allowsHitTesting(false).accessibilityHidden(true)
+                                    }
+                                }
+                                .clipShape(surface)
+                                .background {
+                                    if appearance.backgroundView == nil {
+                                        // The same surface draws both materials, so
+                                        // switching cannot leave a transparent frame.
+                                        let style = appearance.background ??
+                                            AnyShapeStyle(glass ? Self.glassTint : _PhoneNavigationLevel.sheetBackground)
+                                        surface.fill(style).allowsHitTesting(false)
+                                    }
+                                }
+                                .overlay {
+                                    if glass { SheetRim(surface: surface) }
+                                }
+                                .frame(width: stops.width, height: cardHeight / scale)
+                                .scaleEffect(scale, anchor: .bottom)
+                                .frame(width: stops.width * scale, height: cardHeight, alignment: .bottom)
+                                .modifier(SheetDragModifier(expansion: max(0, stops.largest.height - start),
+                                                            glassRadius: glass ? radius * scale : nil,
+                                                            glassBottomRadius: glass ? bottomRadius * scale : 0) { phase, translation, velocity in
+                                    move(phase, translation: translation, velocity: velocity, stops: stops, start: start)
+                                })
+                                .modifier(semantics(stops, onCard: true))
+                                .padding(.bottom, margin)
+                                .offset(y: pull)
                         }
-                        .overlay(alignment: .top) {
-                            if indicator {
-                                Capsule().fill(glass ? Self.glassGrabber : Color.secondary.opacity(0.5))
-                                    .frame(width: 60, height: 4).padding(.top, 6)
-                                    .allowsHitTesting(false).accessibilityHidden(true)
-                            }
-                        }
-                        .clipShape(surface)
-                        .background {
-                            if glass {
-                                surface.fill(Self.glassTint)
-                                    .allowsHitTesting(false)
-                            }
-                        }
-                        .overlay {
-                            if glass { SheetRim(surface: surface) }
-                        }
-                        .frame(width: stops.width, height: cardHeight / scale)
-                        .scaleEffect(scale, anchor: .bottom)
-                        .frame(width: stops.width * scale, height: cardHeight, alignment: .bottom)
-                        .modifier(SheetDragModifier(expansion: max(0, stops.largest.height - start),
-                                                    glassRadius: glass ? radius * scale : nil,
-                                                    glassBottomRadius: glass ? bottomRadius * scale : 0) { phase, translation, velocity in
-                            move(phase, translation: translation, velocity: velocity, stops: stops, start: start)
-                        })
-                        .modifier(semantics(stops, onCard: true))
-                        .padding(.bottom, margin)
-                        .offset(y: pull)
                         .environment(\.isPhoneSheet, true)
                         .environment(\.hasCustomSheetBackground, custom)
                         .environment(\.phoneSheetGlass, glass)
