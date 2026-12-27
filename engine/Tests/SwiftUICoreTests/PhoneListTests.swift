@@ -192,6 +192,70 @@ struct PhoneListTests {
         #expect(abs(first.absoluteFrame.minY - 167) < 0.001)
     }
 
+    @Test(arguments: [ColorScheme.light, .dark])
+    func groupedSheetColorsFollowTheDetentAndBackground(scheme: ColorScheme) throws {
+        struct Rows: View {
+            var body: some View {
+                List {
+                    Text("First")
+                    Text("Second").listRowBackground(Color.green).listRowSeparatorTint(.red)
+                    Text("Third")
+                }.listStyle(.insetGrouped)
+            }
+        }
+
+        var environment = EnvironmentValues()
+        environment.colorScheme = scheme
+        let dark = scheme == .dark
+        for (detent, custom) in [(PresentationDetent.medium, false), (.large, false), (.medium, true)] {
+            let host = phone(Text("Page").sheet(isPresented: .constant(true)) {
+                if custom {
+                    Rows().presentationDetents([detent]).presentationBackground(Color.yellow)
+                } else {
+                    Rows().presentationDetents([detent])
+                }
+            }.environment(\.colorScheme, scheme))
+            host.finishAnimations()
+
+            let rows = cells(host)
+            try #require(rows.count == 3)
+            let fills = rows.compactMap { row in
+                row.allDescendants.compactMap { view -> Color.Resolved? in
+                    guard view.frame.size == row.frame.size, case .color(let color) = view.content else { return nil }
+                    return color
+                }.first
+            }
+            try #require(fills.count == 3)
+            let glass = detent == .medium && !custom
+            let card = glass ? Color.rgb(0, 0, 0, 0.08) : Color.rgb(1, 1, 1)
+            let darkCard = glass ? Color.rgb(1, 1, 1, 0.08) : Color.rgb(44 / 255, 44 / 255, 46 / 255)
+            let expected = dark ? darkCard : card
+            #expect(fills[0].red == expected.red && fills[0].blue == expected.blue)
+            #expect(abs(fills[0].opacity - expected.opacity) < 0.001)
+            #expect(fills[1] == Color.green.resolve(in: environment))
+
+            let dividers = host.allViews.compactMap { view -> Color.Resolved? in
+                guard view.frame.width > 0, view.frame.height > 0, view.frame.height <= 1,
+                      case .color(let color) = view.content else { return nil }
+                return color
+            }
+            try #require(dividers.count == 2)
+            let lightLine = Color.rgb(0, 0, 0, glass ? 0.105 : 0.09)
+            let darkLine = glass ? Color.rgb(188 / 255, 188 / 255, 194 / 255, 0.22) : Color.rgb(1, 1, 1, 0.13)
+            let expectedLine = dark ? darkLine : lightLine
+            #expect(dividers[0].red == expectedLine.red && dividers[0].blue == expectedLine.blue)
+            #expect(abs(dividers[0].opacity - expectedLine.opacity) < 0.001)
+            #expect(dividers[1] == Color.red.resolve(in: environment))
+
+            let ground = _PhoneNavigationLevel.sheetBackground.resolve(in: environment)
+            let hasGround = host.allViews.contains { view in
+                if case .shape(let shape) = view.content { return shape.fill == ground }
+                return false
+            }
+            #expect(hasGround == !glass)
+        }
+    }
+
     @Test func formRowsFitContentInsideTheirVerticalInsets() throws {
         let host = phone(Form {
             Text("Short")

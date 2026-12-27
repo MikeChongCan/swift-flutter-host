@@ -22,6 +22,11 @@ private enum PhoneListColors {
     static let card = Color.dynamic(Color.rgb(1, 1, 1), Color.rgb(28 / 255, 28 / 255, 30 / 255))
     static let sheetCard = Color.dynamic(Color.rgb(1, 1, 1), Color.rgb(44 / 255, 44 / 255, 46 / 255))
     static let separator = Color.dynamic(Color.rgb(0, 0, 0, 0.09), Color.rgb(1, 1, 1, 0.13))
+    // The native glass card shifts its backdrop by about 15 RGB levels.
+    // A translucent fill approximates that shift without compositing each row into a layer.
+    static let glassCard = Color.dynamic(Color.rgb(0, 0, 0, 0.08), Color.rgb(1, 1, 1, 0.08))
+    static let glassSeparator = Color.dynamic(Color.rgb(0, 0, 0, 0.105),
+                                              Color.rgb(188 / 255, 188 / 255, 194 / 255, 0.22))
 }
 
 /// Lists and forms use the same flattened, lazy rows.
@@ -31,10 +36,14 @@ struct _PhoneListScroll<Content: View>: View {
     @Environment(\.scrollContentBackground) var background
     @Environment(\.isPhoneSheet) var isSheet
     @Environment(\.hasCustomSheetBackground) var customBackground
+    @Environment(\.phoneSheetGlass) private var glass
 
     private var ground: Color {
         if background == .hidden { return .clear }
-        return _PhoneNavigationLevel.pageBackground(grouped: style == .phoneGrouped, sheet: isSheet, custom: customBackground)
+        let grouped = style == .phoneGrouped
+        // A visible grouped scroll background covers a custom presentation background.
+        return _PhoneNavigationLevel.pageBackground(grouped: grouped, sheet: isSheet,
+                                                    custom: customBackground && !grouped, glass: glass)
     }
 
     var body: some View {
@@ -108,6 +117,7 @@ struct _PhoneListRow: ViewModifier {
     @Environment(\.layoutDirection) var direction
     @Environment(\.dynamicTypeSize) var typeSize
     @Environment(\.isPhoneSheet) var isSheet
+    @Environment(\.phoneSheetGlass) private var glass
     @Environment(\._defaultMinListRowHeight) var minimumHeight
     @Environment(\.defaultMinListHeaderHeight) var headerHeight
     @Environment(\.tableStripes) var stripes
@@ -140,7 +150,8 @@ struct _PhoneListRow: ViewModifier {
         if row.isSelected { return .listSelection }
         if stripes == .enabled, row.position.index % 2 == 1 { return .tableStripe }
         if !grouped { return _PhoneNavigationLevel.systemBackground }
-        return isSheet ? PhoneListColors.sheetCard : PhoneListColors.card
+        let standard = isSheet ? PhoneListColors.sheetCard : PhoneListColors.card
+        return glass ? PhoneListColors.glassCard : standard
     }
 
     private var corners: UnevenRoundedRectangle {
@@ -231,7 +242,11 @@ private struct _PhoneRowSeparators: ViewModifier {
                 let isBoundary = top ? value.row.position.previous != .row : value.row.position.next != .row
                 let separator = isBoundary ? value.row.sectionSeparator : value.row.separator
                 let tint = top ? separator.topTint : separator.bottomTint
-                return .color((tint ?? PhoneListColors.separator).resolve(in: inputs.environment.value))
+                let environment = inputs.environment.value
+                let glass = value.row.style == .phoneGrouped && environment.phoneSheetGlass
+                let standard = PhoneListColors.separator
+                let color = glass ? PhoneListColors.glassSeparator : standard
+                return .color((tint ?? color).resolve(in: environment))
             }
             geometry.setRule { [layout = primary.layout] in
                 let value = modifier.value
