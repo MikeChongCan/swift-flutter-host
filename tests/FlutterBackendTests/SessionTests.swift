@@ -32,6 +32,15 @@ struct Batch {
     var symbolGeometry: [[Float]] = []
     var mirrored: [Bool] = []
     var origins: [Int32: CGPoint] = [:]
+    var hitShapes: [Int32: Bool] = [:]
+    var decorations: [String: [Decoration]] = [:]
+    var textFlags: [String: UInt8] = [:]
+    struct Decoration: Equatable {
+        let start, end: Int32
+        let lines, pattern: UInt8
+        let color: UInt32
+    }
+    var gestures: [Int32: UInt8] = [:]
     struct Symbol: Equatable { var glyph: String, isFilled = false, weight: UInt16 = 400, size: Float, isResizable = false, color: UInt32 }
     struct Shape: Equatable { var elements: Int, size: CGSize, fill: UInt32?, stroke: UInt32?, gradientStops: Int, lineWidth: Float, dashes: [Float] }
     init(_ bytes: [UInt8]) {
@@ -105,10 +114,17 @@ struct Batch {
                     kinds[id] = kind
                     switch kind {
                     case .container, .untouchable: break
+                    case .gesture:
+                        let flags = integer(UInt8.self)
+                        gestures[id] = flags
+                        if flags & 2 != 0 { at += 8 }
                     case .opacity: opacities.append(float())
                     case .image: images.append(Image(name: string(), tint: integer(UInt8.self) == 1 ? integer(UInt32.self) : nil))
                     case .symbol: readSymbol()
                     case .clip: _ = path()
+                    case .contentShape:
+                        _ = path()
+                        hitShapes[id] = integer(UInt8.self) == 1
                     case .scroll:
                         func point() -> CGPoint { CGPoint(x: CGFloat(float()), y: CGFloat(float())) }
                         let flags = integer(UInt8.self), bounce = integer(UInt8.self), extent = point(), request = integer(Int32.self), offset = point()
@@ -131,8 +147,15 @@ struct Batch {
                         let string = string()
                         texts[id] = string
                         textColors[string] = color
+                        textFlags[string] = flags
                         if flags & 0x80 != 0 {
                             for _ in 0..<integer(Int32.self) { at += 4; readSymbol() }
+                        }
+                        if flags & 0x20 != 0 {
+                            decorations[string] = (0..<integer(Int32.self)).map { _ in
+                                Decoration(start: integer(Int32.self), end: integer(Int32.self),
+                                           lines: integer(UInt8.self), pattern: integer(UInt8.self), color: integer(UInt32.self))
+                            }
                         }
                     case .textField:
                         fieldCarriesText[id] = integer(UInt8.self) == 1
@@ -713,11 +736,11 @@ struct Batch {
         defer { HostLog.write = log }
         nonisolated(unsafe) var lines: [String] = []
         HostLog.write = { lines.append($0) }
-        let session = session(VStack { Slider(value: .constant(0.5)); Text("a").underline().redacted(reason: .placeholder)
+        let session = session(VStack { Slider(value: .constant(0.5)); Text("a").baselineOffset(1).redacted(reason: .placeholder)
             Button("b") {}.buttonStyle(.bordered).tint(.red) })
         _ = frame(session, 100)
         #expect(session.stats.unsupported >= 2)
-        #expect(lines.contains { $0.contains("slider") } && lines.contains { $0.contains("underline") })
+        #expect(lines.contains { $0.contains("slider") } && lines.contains { $0.contains("baselineOffset") })
         #expect(lines.contains { $0.contains("redacted") } && lines.contains { $0.contains("Button: buttonStyle bordered") } && lines.contains { $0.contains("Button: tint") })
         session.backend.share(["a"])
         #expect(lines.contains { $0.contains("share") })
@@ -729,16 +752,61 @@ struct Batch {
         defer { HostLog.write = log }
         nonisolated(unsafe) var lines: [String] = []
         HostLog.write = { lines.append($0) }
-        let session = session(VStack { Text("a").underline().blur(radius: 2); Text("b").underline().blur(radius: 2) })
+        let session = session(VStack { Text("a").baselineOffset(1).blur(radius: 2); Text("b").baselineOffset(1).blur(radius: 2) })
         let batch = frame(session, 100)
-        #expect(batch.reports.sorted() == ["Text: strikethrough, underline", "blur"])
+        #expect(batch.reports.sorted() == ["Text: baselineOffset", "blur"])
         #expect(Set(batch.texts.values) == ["a", "b"])
         #expect(lines.filter { $0.hasPrefix("unsupported blur at ") }.count == 1)
         #expect(session.stats.unsupported >= 4)
         #expect(frame(session, 101).reports.isEmpty)
     }
 
-    /// Dart sends no long press, no pointer, no key and nothing of the system: what waits for them says so.
+    @Test func listSwipeUsesOneStableNodeAndCommitsOnlyOnce() throws {
+        var deletes: [IndexSet] = []
+        let host = session(List {
+            ForEach(["Row"], id: \.self) { Text($0) }
+                .onDelete { deletes.append($0) }
+                .onMove { _, _ in }
+        })
+        let first = frame(host, 100)
+        let id = try #require(first.gestures.first { $0.value == 34 }?.key)
+        #expect(first.spoken[id]?.actions == ["named Delete"])
+        host.handle(.accessibilityAction, node: id, a: -1)
+        host.handle(.accessibilityAction, node: id, a: -3, b: -80)
+        let open = frame(host, 101)
+        #expect(open.gestures[id] == 42)
+        #expect(open.texts.values.contains("Delete"))
+        #expect(deletes.isEmpty)
+        host.handle(.accessibilityAction, node: id, a: -9)
+        #expect(frame(host, 102).gestures[id] == 34)
+        host.handle(.accessibilityAction, node: id, a: -1)
+        host.handle(.accessibilityAction, node: id, a: -3, b: -300)
+        host.handle(.accessibilityAction, node: id, a: -3, b: -300)
+        #expect(deletes == [IndexSet(integer: 0)])
+    }
+
+    @Test func menuOpensFromHoldOrSpokenAction() throws {
+        for event in [-8.0, 0.0] {
+            let host = session(Text("Row").contextMenu { Button("Mark") {} }.accessibilityLabel("Item"))
+            let batch = frame(host, 100)
+            let id = try #require(batch.kinds.first { $0.value == .gesture }?.key)
+            #expect(batch.spoken[id]?.label == "Item")
+            #expect(batch.spoken[id]?.actions == ["showMenu "])
+            host.handle(.accessibilityAction, node: id, a: event)
+            #expect(frame(host, 101).texts.values.contains("Mark"))
+        }
+    }
+
+    @Test func disabledMenuIgnoresHold() throws {
+        let host = session(Text("Row").contextMenu { Button("Mark") {} }.disabled(true))
+        let batch = frame(host, 100)
+        let id = try #require(batch.kinds.first { $0.value == .gesture }?.key)
+        #expect(batch.spoken[id]?.flags == 2)
+        #expect(batch.spoken[id]?.actions == [])
+        host.handle(.accessibilityAction, node: id, a: -8)
+        #expect(!frame(host, 101).texts.values.contains("Mark"))
+    }
+
     @Test func whatWaitsForAnEventThatDartDoesNotSendIsReported() {
         let batch = frame(session(VStack {
             Text("a").contextMenu { Button("b") {} }.onHover { _ in }.help("c").onKeyPress(.return) { .handled }
@@ -746,7 +814,7 @@ struct Batch {
             Button("e") {}.keyboardShortcut("e")
             Button("no shortcut") {}
         }.onOpenURL { _ in }.refreshable {}), 100)
-        #expect(batch.reports.sorted() == ["contextMenu", "help", "keyboardShortcut", "onDrag", "onDrop", "onHover", "onKeyPress", "onOpenURL", "refreshable"])
+        #expect(batch.reports.sorted() == ["help", "keyboardShortcut", "onDrag", "onDrop", "onHover", "onKeyPress", "onOpenURL", "refreshable"])
     }
 
     @Test func whatTheRootTellsItsWindowIsReported() {
@@ -838,6 +906,37 @@ struct Batch {
     @Test func dartHearsWhatTakesNoTouch() {
         let batch = frame(session(ZStack { Button("a") {}; Color.red.allowsHitTesting(false) }), 100)
         #expect(batch.kinds.values.contains(.untouchable) && batch.reports.isEmpty)
+    }
+
+    @Test func contentShapeCarriesTheHitPathAndKeepsTheTapAction() throws {
+        let host = session(Color.clear.frame(width: 60, height: 60)
+            .contentShape(.interaction, Circle(), eoFill: true)
+            .onTapGesture {}.accessibilityLabel("Open"))
+        let batch = frame(host, 100)
+        let id = try #require(batch.kinds.first { $0.value == .contentShape }?.key)
+        #expect(batch.hitShapes[id] == true)
+        #expect(batch.paths.count == 1 && batch.paths[0].count > 4)
+        #expect(batch.buttons.count == 1 && batch.spoken.values.contains { $0.label == "Open" })
+        #expect(batch.reports.isEmpty)
+    }
+
+    @Test func textDecorationsUseUTF16AndFollowTheEnvironment() {
+        let ink = Color(light: .black, dark: .white)
+        let mixed = Text("😀") + Text("AB").underline(pattern: .dot, color: ink) + Text("C").strikethrough()
+        let batch = frame(session(VStack {
+            mixed.environment(\.layoutDirection, .rightToLeft).environment(\.colorScheme, .dark)
+                .dynamicTypeSize(.accessibility2)
+            Text("both").underline().strikethrough().foregroundStyle(Color.black)
+            Text("off").underline(false).strikethrough(false)
+        }), 100)
+        #expect(batch.textFlags["😀ABC"] == 0x60)
+        #expect(batch.decorations["😀ABC"] == [
+            .init(start: 2, end: 4, lines: 1, pattern: 1, color: 0xFFFF_FFFF),
+            .init(start: 4, end: 5, lines: 2, pattern: 0, color: batch.textColors["😀ABC"]!)
+        ])
+        #expect(batch.decorations["both"] == [.init(start: 0, end: 4, lines: 3, pattern: 0, color: 0xFF00_0000)])
+        #expect(batch.decorations["off"] == nil)
+        #expect(batch.reports.isEmpty)
     }
 
     /// Rows of 20 points without a space between them.

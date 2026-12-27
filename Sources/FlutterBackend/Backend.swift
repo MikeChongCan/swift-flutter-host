@@ -137,7 +137,8 @@ public final class FlutterBackend: RenderBackend {
     }
 
     private func kind(of node: RenderNode) -> Wire.NodeKind {
-        switch node.content {
+        if node.actions.listGesture != nil || node.actions.secondaryClick != nil { return .gesture }
+        return switch node.content {
         case .empty, .effect(.group): .container
         case .text: .text
         case .color: .color
@@ -149,6 +150,7 @@ public final class FlutterBackend: RenderBackend {
         case .effect(.opacity): .opacity
         case .effect(.clip): .clip
         case .effect(.contentShape(let path)) where path.isEmpty: .untouchable
+        case .effect(.contentShape): .contentShape
         // Without a tap it is for other gestures, which come later. A button of the app around it still gets the tap.
         case .effect(.tapTarget): node.actions.primary == nil ? .container : .button
         default: .unsupported
@@ -187,6 +189,15 @@ public final class FlutterBackend: RenderBackend {
     private func writeContent(of view: SceneNode, node: RenderNode) {
         begin(.content, view.id)
         operations.u8(view.kind.rawValue)
+        if view.kind == .gesture {
+            let flags = node.actions.listGesture?.flags ?? 0
+            operations.u8(flags | (node.actions.secondaryClick == nil ? 0 : 4))
+            if flags & 2 != 0 {
+                operations.f32(ListGestureAction.autoScrollBand)
+                operations.f32(ListGestureAction.autoScrollSpeed)
+            }
+            return
+        }
         switch node.content {
         case .text(let text):
             for part in text.unsupportedParts { report("Text: \(part)", node) }
@@ -247,8 +258,11 @@ public final class FlutterBackend: RenderBackend {
             operations.path(path)
         case .empty, .effect(.group):
             break
-        case .effect(.contentShape(let path)) where path.isEmpty:
-            break
+        case .effect(.contentShape(let path)):
+            if !path.isEmpty {
+                operations.path(path)
+                operations.bool(path._usesEvenOddFill)
+            }
         default:
             let name = Self.name(of: node.content)
             report(name, node)

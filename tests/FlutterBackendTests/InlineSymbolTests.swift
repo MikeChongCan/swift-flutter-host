@@ -6,6 +6,13 @@ import _SwiftUICore
 @MainActor
 @Suite(.serialized)
 struct InlineSymbolTests {
+    @Test func unsupportedDecorationVariantsReportTheFallback() {
+        let text = Text("Item").underline(color: .red).strikethrough(true, pattern: .dashDot, color: .blue)
+        let parts = text.resolve(in: EnvironmentValues()).unsupportedParts
+        #expect(parts.contains("different underline and strikethrough styles, using strikethrough for both"))
+        #expect(parts.contains("text decoration pattern, using solid"))
+    }
+
     @Test func interpolationUsesUTF16OffsetsAndStandaloneGlyphs() {
         var environment = EnvironmentValues()
         environment.layoutDirection = .rightToLeft

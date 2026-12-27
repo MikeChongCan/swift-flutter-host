@@ -156,6 +156,19 @@ public final class Session {
             let phases: [ScrollPhase] = [.idle, .tracking, .interacting, .decelerating, .animating]
             if phases.indices.contains(Int(a)) { actions.scrollPhase?(phases[Int(a)]) }
         case .accessibilityAction:
+            // Nonnegative indices select spoken actions. Negative indices carry
+            // gesture phases on the same node, with the translation in b and c.
+            if a < 0 {
+                guard a >= -9, a.rounded() == a, b.isFinite, c.isFinite,
+                      node.accessibility?.isDisabled != true else { return }
+                let phase = -1 - Int(a)
+                if phase == 7 {
+                    actions.secondaryClick?(nil)
+                } else {
+                    actions.listGesture?.handle(phase, translation: CGSize(width: b, height: c))
+                }
+                return
+            }
             let handlers = node.accessibility?.actions ?? []
             if a >= 0, a < Double(handlers.count) { handlers[Int(a)].perform() }
         case .focusGained:
