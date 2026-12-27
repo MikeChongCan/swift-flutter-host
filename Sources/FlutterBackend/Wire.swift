@@ -7,7 +7,7 @@ import _SwiftUICore
 enum Wire {
     static let magic: UInt32 = 0x3142_4653 // "SFB1"
     static let major: UInt16 = 2
-    static let minor: UInt16 = 1
+    static let minor: UInt16 = 2
     static let headerLength = 24
 
     enum Op: UInt8 {
@@ -18,6 +18,7 @@ enum Wire {
         case accessibility, pictureName
         /// Something that Dart does once (`DartService`). For node 0.
         case service
+        case scheme = 0x9c, fieldOptions, spokenDetails, keyInterest, focusable
     }
 
     /// What Dart can do for a screen reader. It asks for it by the place in the list (Session.Event.accessibilityAction).
@@ -53,6 +54,9 @@ enum Wire {
         case contentShape
         /// List, menu and slider gestures. A moving row also supplies the autoscroll band and speed.
         case gesture
+        /// A phone sheet's drag surface, with the distance to its largest detent.
+        case sheet = 0x94
+        case touch = 0x90
         /// Drawn as an error box with the name of what is missing.
         case unsupported = 255
     }
@@ -200,7 +204,15 @@ struct ByteWriter {
             scroll.isScrollEnabled, scroll.clipsContent, scroll.dismissesKeyboard, scroll.indicatorInsets != EdgeInsets(),
         ]
         u8(flags.enumerated().reduce(0) { $0 | ($1.element ? 1 << UInt8($1.offset) : 0) })
-        u8((scroll.horizontalBounce == .basedOnSize ? 1 : 0) | (scroll.verticalBounce == .basedOnSize ? 2 : 0))
+        var behavior: UInt8 = 0
+        if scroll.horizontalBounce == .basedOnSize { behavior |= 1 }
+        if scroll.verticalBounce == .basedOnSize { behavior |= 2 }
+        if scroll.canRefresh { behavior |= 4 }
+        if scroll.isRefreshing { behavior |= 8 }
+        if scroll.snaps { behavior |= 16 }
+        if scroll.animatesScrollRequest { behavior |= 32 }
+        if scroll.refreshTitleHeight > 0 { behavior |= 64 }
+        u8(behavior)
         // From the origin of the scroll view: the margins before the content are in it.
         f32(scroll.contentOrigin.x + scroll.contentSize.width)
         f32(scroll.contentOrigin.y + scroll.contentSize.height)
@@ -218,6 +230,7 @@ struct ByteWriter {
             f32(insets.trailing)
             f32(insets.bottom)
         }
+        if scroll.refreshTitleHeight > 0 { f32(scroll.refreshTitleHeight) }
     }
 
     mutating func symbol(_ glyph: SymbolGlyph, of image: ResolvedImage) {
@@ -478,11 +491,11 @@ extension ResolvedImage {
 extension AccessibilityProperties {
     var unsupportedParts: [String] {
         var parts: [String] = []
-        if !inputLabels.isEmpty { parts.append("accessibilityInputLabels") }
+        if !inputLabels.isEmpty { parts.append("accessibilityInputLabels: voice aliases") }
         if respondsToUserInteraction != nil { parts.append("accessibilityRespondsToUserInteraction") }
         if textContentType != nil { parts.append("accessibilityTextContentType") }
         // The engine turns the entries of a rotor into custom content.
-        if !customContent.isEmpty { parts.append("accessibilityCustomContent, accessibilityRotor") }
+        if !customContent.isEmpty { parts.append("accessibilityCustomContent: rotor") }
         if activationPoint != nil { parts.append("accessibilityActivationPoint") }
         if dragPoint != nil || dropPoint != nil { parts.append("accessibilityDragPoint, accessibilityDropPoint") }
         if linkedGroup != nil { parts.append("accessibilityLinkedGroup") }
@@ -526,7 +539,6 @@ extension RenderActions {
         if hover != nil || hoverLocation != nil { parts.append("onHover") }
         if drop != nil { parts.append("onDrop") }
         if dragItem != nil { parts.append("onDrag") }
-        if keyPress != nil, !isKeyPressOptional { parts.append("onKeyPress") }
         if paste != nil { parts.append("onPasteCommand") }
         if !commands.isEmpty { parts.append("onCommand") }
         if toolTip != nil { parts.append("help") }
@@ -539,7 +551,6 @@ extension ResolvedScrollView {
     var unsupportedParts: [String] {
         var parts: [String] = []
         if axes == [.horizontal, .vertical] { parts.append("a drag in both directions at once") }
-        if snaps { parts.append("scrollTargetBehavior") }
         if flashCount > 0 { parts.append("scrollIndicatorsFlash") }
         return parts
     }
@@ -556,7 +567,6 @@ extension WindowConfiguration {
         if resizeAnchor != nil { parts.append("windowResizeAnchor") }
         if representedURL != nil { parts.append("navigationDocument") }
         if background != nil { parts.append("containerBackground") }
-        if preferredColorScheme != nil { parts.append("preferredColorScheme") }
         if isStatusBarHidden == true { parts.append("statusBarHidden") }
         if areSystemOverlaysHidden == true { parts.append("persistentSystemOverlays") }
         if allowsActivationEvents != nil { parts.append("allowsWindowActivationEvents") }

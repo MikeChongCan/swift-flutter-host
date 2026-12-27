@@ -219,6 +219,8 @@ enum {
     SF_CAN_GO_BACK = 4,
     /// This call to sf_back consumed the press.
     SF_HANDLED_BACK = 8,
+    /// The hardware key was consumed by onKeyPress or a shortcut.
+    SF_HANDLED_KEY = 16,
 };
 
 enum { SF_TEXT_FROM_APP = 1, SF_TEXT_TRANSFORMED = 2 };
@@ -262,6 +264,8 @@ typedef struct {
 //   const sf_record *sf_drain(int32_t session)
 //   const sf_record *sf_timers(int32_t session)
 //   const sf_record *sf_event(int32_t session, int32_t node, int32_t type, double a, double b, double c, const uint8_t *text, int32_t length)
+//     -70: hardware key. Focused node or 0, key scalar, modifiers, phase and UTF-8 characters.
+//     -71: incoming URL as UTF-8. Node and numbers are unused.
 //   const sf_record *sf_edit(int32_t session, int32_t node, int64_t sequence, const uint8_t *text, int32_t length, int32_t start, int32_t end, int32_t composing)
 //                                                                 start < 0: no selection
 //   const sf_record *sf_phase(int32_t session, int32_t phase)                      0 active, 1 inactive, 2 background

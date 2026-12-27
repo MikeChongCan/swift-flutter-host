@@ -99,7 +99,20 @@ public func sf_timers(_ session: Int32) -> UnsafePointer<sf_record> { callFromDa
 
 @_cdecl("sf_event")
 public func sf_event(_ session: Int32, _ node: Int32, _ type: Int32, _ a: Double, _ b: Double, _ c: Double, _ text: UnsafePointer<UInt8>?, _ length: Int32) -> UnsafePointer<sf_record> {
-    callFromDart(session: session) {
+    if type == -70 || type == -71 {
+        guard length >= 0, text != nil || length == 0 else {
+            return callFromDart(session: session) { HostLog.write("error: invalid event text") }
+        }
+        let string = String(decoding: UnsafeBufferPointer(start: text, count: Int(length)), as: UTF8.self)
+        return callFromDart(session: session) {
+            if type == -70 {
+                Session.current?.key(node: node, scalar: a, modifiers: b, phase: c, characters: string)
+            } else {
+                Session.current?.openLink(string)
+            }
+        }
+    }
+    return callFromDart(session: session) {
         guard let event = Session.Event(rawValue: type) else {
             HostLog.write("error: unknown event \(type)")
             return

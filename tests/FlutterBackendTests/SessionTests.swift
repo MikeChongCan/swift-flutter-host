@@ -21,6 +21,12 @@ import Testing
 
 /// Reads the operations of a batch as Dart does.
 struct Batch {
+    var scheme: UInt8?
+    var fieldOptions: [Int32: (label: UInt8, dark: Bool)] = [:]
+    var inputLabels: [Int32: [String]] = [:]
+    var customContent: [Int32: [AccessibilityCustomContentEntry]] = [:]
+    var keyInterest: Bool?
+    var focusable: [Int32: Bool] = [:]
     private(set) var batchCount = 0
     var operations: [Wire.Op] = [], texts: [Int32: String] = [:], fieldCarriesText: [Int32: Bool] = [:], buttons: [Int32] = [], buttonFlags: [Int32: UInt8] = [:], textColors: [String: UInt32] = [:], fields: [Int32] = [], reports: [String] = []
     var kinds: [Int32: Wire.NodeKind] = [:], opacities: [Float] = [], shapes: [Shape] = [], images: [Image] = [], symbols: [Symbol] = [], frames: [Int32: CGSize] = [:], scrolls: [Int32: Scroll] = [:], spoken: [Int32: Spoken] = [:], pictureNames: [String] = [], services: [DartService] = [], gradients: [[(location: Float, color: UInt32)]] = [], gradientGeometry: [(kind: UInt8, x: Float, y: Float, a: Float, b: Float)] = [], colorValues: [Int32: UInt32] = [:], paths: [[UInt8]] = []
@@ -93,6 +99,15 @@ struct Batch {
                 let op = Wire.Op(rawValue: integer(UInt8.self))!, id = integer(Int32.self)
                 operations.append(op)
                 switch op {
+                case .scheme: scheme = integer(UInt8.self)
+                case .fieldOptions: fieldOptions[id] = (integer(UInt8.self), integer(UInt8.self) == 1)
+                case .spokenDetails:
+                    inputLabels[id] = (0..<integer(Int32.self)).map { _ in string() }
+                    customContent[id] = (0..<integer(Int32.self)).map { _ in
+                        AccessibilityCustomContentEntry(label: string(), value: string(), isImportant: integer(UInt8.self) == 1)
+                    }
+                case .keyInterest: keyInterest = integer(UInt8.self) == 1
+                case .focusable: focusable[id] = integer(UInt8.self) == 1
                 case .create, .destroy: break
                 case .report: reports.append(string())
                 case .pictureName: pictureNames.append(string())
@@ -116,6 +131,8 @@ struct Batch {
                     kinds[id] = kind
                     switch kind {
                     case .container, .untouchable: break
+                    case .sheet: _ = float()
+                    case .touch: at += 13
                     case .gesture:
                         let flags = integer(UInt8.self)
                         gestures[id] = flags
@@ -136,6 +153,7 @@ struct Batch {
                             insets.leading = CGFloat(float()); insets.top = CGFloat(float())
                             insets.trailing = CGFloat(float()); insets.bottom = CGFloat(float())
                         }
+                        if bounce & 64 != 0 { _ = float() }
                         scrolls[id] = Scroll(flags: flags, bounce: bounce, extent: CGSize(width: extent.x, height: extent.y), request: request, offset: offset, anchor: hasAnchor ? anchor : nil, indicatorInsets: insets)
                     case .shape:
                         let elements = path(), size = CGSize(width: CGFloat(float()), height: CGFloat(float())), fill = paint(), stroke = paint(), width = float()
@@ -728,13 +746,11 @@ struct Batch {
     }
 
     @Test func aDragGestureDoesNotTakeTheTapsOfItsButton() {
-        let log = HostLog.write
-        defer { HostLog.write = log }
-        nonisolated(unsafe) var lines: [String] = []
-        HostLog.write = { lines.append($0) }
         let session = session(Button { } label: { Color.red.gesture(DragGesture()) })
-        #expect(frame(session, 100).buttons.count == 1)
-        #expect(lines.contains { $0.contains("gesture") }, "a drag does nothing yet, and says so")
+        let first = frame(session, 100)
+        #expect(first.buttons.count == 1)
+        #expect(first.kinds.values.contains(.touch))
+        #expect(!first.reports.contains("gesture"))
     }
 
     /// As on iOS: tinted text without a bezel, as large as its label.
@@ -998,12 +1014,14 @@ struct Batch {
             Button("e") {}.keyboardShortcut("e")
             Button("no shortcut") {}
         }.onOpenURL { _ in }.refreshable {}), 100)
-        #expect(batch.reports.sorted() == ["help", "keyboardShortcut", "onDrag", "onDrop", "onHover", "onKeyPress", "onOpenURL", "refreshable"])
+        #expect(batch.reports.sorted() == ["help", "onDrag", "onDrop", "onHover"])
+        #expect(batch.keyInterest == true)
     }
 
-    @Test func phoneNavigationConsumesTheTitleAndToolbarButReportsWindowPreferences() {
+    @Test func phoneNavigationConsumesTheTitleAndToolbarAndSendsTheWindowScheme() {
         let batch = frame(session(NavigationStack { Text("a").navigationTitle("b").toolbar { Button("c") {} } }.preferredColorScheme(.dark)), 100)
-        #expect(batch.reports == ["preferredColorScheme"])
+        #expect(batch.reports.isEmpty)
+        #expect(batch.scheme == 2)
         #expect(batch.texts.values.contains("b") && batch.texts.values.contains("c"))
         #expect(frame(session(NavigationStack { Text("a") }), 100).reports.isEmpty)
     }
@@ -1011,6 +1029,51 @@ struct Batch {
     /// Typing selects a row where there is a keyboard. An app that shows a list has not asked for it.
     @Test func aListDoesNotReportItsTypeSelect() {
         #expect(!frame(session(List { Text("a") }), 100).reports.contains("onKeyPress"))
+    }
+
+    @Test func aLinkWaitsForTheFirstFrameThenEachLinkGoesToTheLiveHandlerOnce() {
+        var received: [String] = []
+        let host = session(Text("Links").onOpenURL { received.append($0.absoluteString) })
+        defer { host.tearDown() }
+        host.openLink("demo://one?a=1#two")
+        #expect(received.isEmpty)
+        _ = frame(host, 100)
+        host.openLink("demo://three")
+        #expect(received == ["demo://one?a=1#two", "demo://three"])
+        #expect(!host.requestFrame())
+    }
+
+    @Test func hardwareKeysFollowTheFocusedViewAndShortcutsOnlyFireOnDown() throws {
+        var log: [String] = []
+        let host = session(VStack {
+            Text("Keys").focusable().onKeyPress(phases: .all) { press in
+                log.append("\(press.characters) \(press.phase.rawValue)")
+                return .handled
+            }
+            Text("Sibling").onKeyPress { _ in log.append("sibling"); return .handled }
+            Button("Open") { log.append("open") }.keyboardShortcut("k")
+        })
+        let batch = frame(host, 100)
+        let focus = try #require(batch.focusable.keys.first)
+        host.handle(.focusGained, node: focus, a: 0)
+        #expect(host.field == nil)
+        for phase in [1.0, 2, 4] {
+            host.key(node: focus, scalar: 97, modifiers: 0, phase: phase, characters: "a")
+            #expect(host.takeKeyAnswer())
+        }
+        host.key(node: 0, scalar: 107, modifiers: 8, phase: 1, characters: "k")
+        #expect(host.takeKeyAnswer())
+        host.key(node: 0, scalar: 107, modifiers: 8, phase: 4, characters: "")
+        #expect(!host.takeKeyAnswer())
+        #expect(log == ["a 1", "a 2", "a 4", "open"])
+    }
+
+    @Test func keyboardAppearanceAndSubmitLabelComeFromTheFieldEnvironment() throws {
+        let host = session(TextField("Field", text: .constant("")).submitLabel(.search).preferredColorScheme(.dark))
+        let batch = frame(host, 100)
+        let id = try #require(batch.fields.first)
+        #expect(batch.fieldOptions[id]?.label == 6)
+        #expect(batch.fieldOptions[id]?.dark == true)
     }
 
     /// The colours of iOS 27.3: grey without a colour of its own, half in a plain button, else as it is.
@@ -1092,9 +1155,11 @@ struct Batch {
             Text("e").accessibilityAction(.magicTap) {}.accessibilityZoomAction { _ in }.accessibilityActivationPoint(.center)
         }), 100)
         #expect(batch.reports.sorted() == [
-            "accessibility trait playsSound", "accessibilityAction magicTap", "accessibilityActivationPoint", "accessibilityCustomContent, accessibilityRotor",
-            "accessibilityInputLabels", "accessibilityZoomAction",
+            "accessibility trait playsSound", "accessibilityAction magicTap", "accessibilityActivationPoint",
+            "accessibilityCustomContent: rotor", "accessibilityInputLabels: voice aliases", "accessibilityZoomAction",
         ])
+        #expect(batch.inputLabels.values.first == ["b"])
+        #expect(batch.customContent.values.first?.first?.value == "d")
     }
 
     @Test func dartHearsWhatTakesNoTouch() {
@@ -1184,7 +1249,24 @@ struct Batch {
         #expect(scroll == .init(flags: 0b0100001, bounce: 1, extent: CGSize(width: 920, height: scroll.extent.height), anchor: CGPoint(x: 1, y: 0.5)))
         #expect(batch.reports.isEmpty)
         let other = frame(session(ScrollView([.horizontal, .vertical]) { Text("a") }.scrollTargetBehavior(.paging)), 100)
-        #expect(other.reports.sorted() == ["ScrollView: a drag in both directions at once", "ScrollView: scrollTargetBehavior"])
+        #expect(other.reports.sorted() == ["ScrollView: a drag in both directions at once"])
+    }
+
+    @Test func refreshAndSnapAreOptInAndUseTheScrollNode() throws {
+        let session = session(ScrollView {
+            VStack(spacing: 0) {
+                ForEach(0..<20) { _ in Color.red.frame(height: 100) }
+            }.scrollTargetLayout()
+        }.refreshable {}.scrollTargetBehavior(.viewAligned))
+        let first = frame(session, 100)
+        let id = try #require(first.scrolls.keys.first)
+        #expect(first.scrolls[id]?.bounce == 20)
+        #expect(first.reports.isEmpty)
+        session.handle(.accessibilityAction, node: id, a: -61, b: 249, c: 200)
+        let snapped = try #require(frame(session, 101).scrolls[id])
+        #expect(snapped.request == 1 && snapped.offset.y == 200 && snapped.bounce == 52)
+        session.handle(.accessibilityAction, node: id, a: -60)
+        #expect(frame(session, 102).scrolls[id]?.bounce == 60)
     }
 
     private struct Phase: View {

@@ -1,6 +1,9 @@
 import CHost
 import Foundation
 import _SwiftUICore
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
 
 /// One Flutter isolate showing one view graph. Every function runs inside a call from Dart (see `Calls`), except `mustWake`.
 @MainActor
@@ -31,6 +34,8 @@ public final class Session {
     private var isDark = false, isRTL = false
     private var typeSize = DynamicTypeSize.large
     private var handledBack = false
+    private var handledKey = false
+    private var opening: [URL] = []
     private var lastSequence: Int64 = 0
     var stats = sf_session_stats()
 
@@ -88,6 +93,11 @@ public final class Session {
         isPhaseUnseen = false
         frameNumber &+= 1
         if graph.needsUpdate { graph.update() }
+        if !opening.isEmpty {
+            let urls = opening
+            opening.removeAll()
+            if !AppRuntime.handleOpenURLs(urls) { HostLog.write("No view handles the incoming link") }
+        }
         if graph.hasActiveAnimations { graph.renderAnimationFrame() }
         backend.reportWindow(of: graph)
         if let removed = field?.id, backend.node(removed) == nil {
@@ -131,6 +141,34 @@ public final class Session {
     func takeBackAnswer() -> Bool {
         defer { handledBack = false }
         return handledBack
+    }
+
+    func takeKeyAnswer() -> Bool {
+        defer { handledKey = false }
+        return handledKey
+    }
+
+    func openLink(_ text: String) {
+        guard let url = URL(string: text), url.scheme != nil else {
+            HostLog.write("error: incoming link needs a valid URL with a scheme")
+            return
+        }
+        if frameNumber == 0 || graph.needsUpdate {
+            opening.append(url)
+        } else if !AppRuntime.handleOpenURLs([url]) {
+            HostLog.write("No view handles the incoming link")
+        }
+    }
+
+    func key(node: Int32, scalar: Double, modifiers: Double, phase: Double, characters: String) {
+        guard let value = UInt32(exactly: scalar), let symbol = Unicode.Scalar(value),
+              let bits = Int(exactly: modifiers), (0...15).contains(bits),
+              let action = Int(exactly: phase), [1, 2, 4].contains(action) else { return }
+        let focus = backend.node(node)
+        guard node == 0 || focus != nil else { return }
+        let press = KeyPress(key: KeyEquivalent(Character(symbol)), characters: characters,
+                             modifiers: EventModifiers(rawValue: bits), phase: KeyPress.Phases(rawValue: action))
+        handledKey = graph.handleHardwareKey(press, focused: focus)
     }
 
     func frame(time: Double, size: CGSize, pixelRatio: CGFloat) {
@@ -177,6 +215,9 @@ public final class Session {
 
     // MARK: Events
 
+    private var pinchStarts: [Int32: CGPoint] = [:]
+
+
     enum Event: Int32 { case primary = 1, submit, focusGained, focusLost, pressed, setBool, setDouble, scrolled, scrollPhase, accessibilityAction }
 
     func handle(_ event: Event, node id: Int32, a: Double, b: Double = 0, c: Double = 0) {
@@ -195,9 +236,51 @@ public final class Session {
             let phases: [ScrollPhase] = [.idle, .tracking, .interacting, .decelerating, .animating]
             if phases.indices.contains(Int(a)) { actions.scrollPhase?(phases[Int(a)]) }
         case .accessibilityAction:
+            if a == -60 {
+                actions.refresh?()
+                return
+            }
+            if a == -61 || a == -62 {
+                guard b.isFinite, c.isFinite, case .scrollView(let scroll) = node.content,
+                      scroll.snaps, scroll.isScrollEnabled else { return }
+                let horizontal = a == -62
+                let point = horizontal ? CGPoint(x: b, y: 0) : CGPoint(x: 0, y: b)
+                let velocity = horizontal ? CGVector(dx: c, dy: 0) : CGVector(dx: 0, dy: c)
+                actions.settleScroll?(point, velocity)
+                return
+            }
             // Nonnegative indices select spoken actions. Negative indices carry
             // gesture phases. Rows use total translation, sliders use local x and y.
             if a < 0 {
+                if (-47 ... -40).contains(a), a.rounded() == a, b.isFinite, c.isFinite,
+                   actions.touch != nil, node.content == .effect(.tapTarget) {
+                    guard a == -43 || node.accessibility?.isDisabled != true else { return }
+                    let point = CGPoint(x: b, y: c)
+                    if a == -45 { pinchStarts[id] = point; return }
+                    let phase: PointerEvent.Phase = switch a {
+                    case -40: .began
+                    case -42: .ended
+                    case -43: .cancelled
+                    default: .moved
+                    }
+                    var event = PointerEvent(phase: phase, location: point, timestamp: sf_monotonic_time())
+                    event.hostTimed = true
+                    event.holdDeadline = a == -44
+                    event.tapTimeout = a == -47
+                    if a == -46 {
+                        guard let start = pinchStarts[id] else { return }
+                        event.location = start
+                        event.pinch = .init(magnification: b, degrees: c, startLocation: start)
+                    } else if a != -41 { pinchStarts[id] = nil }
+                    actions.pointer?(event)
+                    return
+                }
+                if a >= -53 && a <= -50 {
+                    guard a.rounded() == a, b.isFinite, c.isFinite else { return }
+                    let phases: [PointerEvent.Phase] = [.began, .moved, .ended, .cancelled]
+                    actions.sheetDrag?.handle(phases[Int(-a) - 50], translation: b, velocity: c)
+                    return
+                }
                 guard a >= -13, a.rounded() == a, b.isFinite, c.isFinite else { return }
                 // Cancellation only unwinds an existing row or slider interaction.
                 if node.accessibility?.isDisabled == true && a != -7 && a != -13 { return }
@@ -218,12 +301,14 @@ public final class Session {
             let handlers = node.accessibility?.actions ?? []
             if a >= 0, a < Double(handlers.count) { handlers[Int(a)].perform() }
         case .focusGained:
+            guard case .textField = node.content else { actions.focusChanged?(true); return }
             field = FocusedField(id: id, node: node)
             backend.focusedField = field?.id
             // Dart may show an older text than the binding holds. An equal value changes nothing there.
             if let field { answer = (id, .write(field.observed)) }
             actions.focusChanged?(true)
         case .focusLost:
+            guard case .textField = node.content else { actions.focusChanged?(false); return }
             if field?.id == id {
                 field = nil
                 backend.focusedField = nil

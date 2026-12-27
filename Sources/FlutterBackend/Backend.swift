@@ -43,8 +43,10 @@ public final class FlutterBackend: RenderBackend {
     private var operations = ByteWriter()
     private var operationCount: UInt32 = 0
     private struct WeakNode { weak var node: SceneNode? }
-    /// Whether they have a shortcut can be asked only after the update.
-    private var newButtons: [WeakNode] = []
+    private var scheme: ColorScheme?
+    /// Shortcut closures read the current environment after the graph has settled.
+    private var changedButtons: [WeakNode] = []
+    private var shortcutNodes: Set<Int32> = []
 
     /// The field whose text Dart and Swift exchange directly: batches do not carry its text (plan, rule 20).
     var focusedField: Int32?
@@ -65,11 +67,18 @@ public final class FlutterBackend: RenderBackend {
     /// Modifiers that the engine takes but does not carry out.
     public func reportUnsupported(_ name: String, path: ViewPath) { report(name, at: "\(path)") }
 
-    /// Dart sends none of them.
-    public func usesHostEvent(_ name: String, path: ViewPath) { report(name, at: "\(path)") }
+    public func usesHostEvent(_ name: String, path: ViewPath) {
+        if name != "onOpenURL" && name != "refreshable" { report(name, at: "\(path)") }
+    }
 
-    /// What the root says to its window, or to the bars of one. Nothing here shows it.
+    /// Send the window preference and report bars that the scene did not consume.
     func reportWindow(of graph: ViewGraph) {
+        let preferred = graph.windowConfiguration.preferredColorScheme
+        if scheme != preferred {
+            scheme = preferred
+            begin(.scheme, 0)
+            operations.u8(preferred.map { $0 == .dark ? 2 : 1 } ?? 0)
+        }
         if graph.navigationTitle != nil { report("navigationTitle", nil) }
         if graph.navigationSubtitle != nil { report("navigationSubtitle", nil) }
         for item in graph.windowToolbar.items { report(item.id == "navigation.back" ? "back button" : item.search != nil ? "searchable" : "toolbar", nil) }
@@ -122,8 +131,12 @@ public final class FlutterBackend: RenderBackend {
         view.node = node
         nodes[view.id] = WeakNode(node: view)
         for name in node.actions.neverSent { report(name, node) }
-        if node.actions.keyboardShortcut != nil { newButtons.append(WeakNode(node: view)) }
         begin(.create, view.id)
+        if node.actions.keyPress != nil {
+            begin(.keyInterest, view.id)
+            operations.bool(true)
+        }
+        if node.actions.keyboardShortcut != nil { changedButtons.append(WeakNode(node: view)) }
         writeContent(of: view, node: node)
         setFrame(of: view, node: node)
         if !node.presentation.isIdentity { setPresentation(of: view, node: node) }
@@ -133,14 +146,17 @@ public final class FlutterBackend: RenderBackend {
     public func updateContent(of view: AnyObject, node: RenderNode) {
         let view = view as! SceneNode
         view.kind = kind(of: node)
+        if node.actions.keyboardShortcut != nil { changedButtons.append(WeakNode(node: view)) }
         writeContent(of: view, node: node)
     }
 
     private func kind(of node: RenderNode) -> Wire.NodeKind {
+        if node.actions.sheetDrag != nil { return .sheet }
         if node.actions.listGesture != nil || node.actions.secondaryClick != nil { return .gesture }
+        if node.actions.touch != nil && node.content == .effect(.tapTarget) { return .touch }
         if node.actions.isSliderDrag && node.content == .effect(.tapTarget) { return .gesture }
         return switch node.content {
-        case .empty, .effect(.group): .container
+        case .empty, .effect(.group), .effect(.focusable): .container
         case .text: .text
         case .color: .color
         case .textField: .textField
@@ -190,6 +206,19 @@ public final class FlutterBackend: RenderBackend {
     private func writeContent(of view: SceneNode, node: RenderNode) {
         begin(.content, view.id)
         operations.u8(view.kind.rawValue)
+        if view.kind == .sheet {
+            operations.f32(node.actions.sheetDrag?.expansion ?? 0)
+            return
+        }
+        if view.kind == .touch, let touch = node.actions.touch?() {
+            let priority: UInt8 = touch.priority == .high ? 1 : touch.priority == .simultaneous ? 2 : 0
+            operations.u8(priority | (touch.pinch ? 4 : 0) | (touch.taps > 0 ? 8 : 0) | (touch.waitsForMoreTaps ? 16 : 0))
+            operations.f32(touch.drag ?? -1)
+            operations.f32(touch.hold ?? -1)
+            operations.f32(touch.tolerance)
+            if touch.drag == nil && touch.hold == nil && touch.taps == 0 && !touch.pinch { report("gesture", node) }
+            return
+        }
         if view.kind == .gesture {
             let flags = node.actions.isSliderDrag ? Wire.sliderDrag : node.actions.listGesture?.flags ?? 0
             operations.u8(flags | (node.actions.secondaryClick == nil ? 0 : 4))
@@ -219,6 +248,22 @@ public final class FlutterBackend: RenderBackend {
             operations.bool(field.isSecure)
             operations.bool(field.isMultiline || field.wraps)
             operations.bool(field.wantsFocus)
+            if field.submitLabel != nil || field.keyboardScheme != nil {
+                begin(.fieldOptions, view.id)
+                operations.u8(field.submitLabel?.rawValue ?? 0)
+                operations.bool(field.keyboardScheme == .dark)
+            }
+            if let label = field.submitLabel {
+                switch label {
+                case .join, .route, .continue: report("submitLabel: \(label)", node)
+                default: break
+                }
+                if field.isMultiline || field.wraps { report("submitLabel: multiline", node) }
+            }
+        case .effect(.focusable(let wanted, let ring)):
+            begin(.focusable, view.id)
+            operations.bool(wanted)
+            if ring { report("focusable: focus ring", node) }
         case .button(let button):
             for part in button.unsupportedParts { report("Button: \(part)", node) }
             var flags: UInt8 = (button.isEnabled ? Wire.ButtonFlags.enabled : 0) | Wire.ButtonFlags.dims
@@ -423,17 +468,36 @@ public final class FlutterBackend: RenderBackend {
         for part in diagnostics.unsupportedParts { report(part, node) }
         begin(.accessibility, (view as! SceneNode).id)
         operations.accessibility(properties)
+        if !properties.inputLabels.isEmpty || !properties.customContent.isEmpty {
+            begin(.spokenDetails, (view as! SceneNode).id)
+            operations.i32(properties.inputLabels.count)
+            for label in properties.inputLabels { operations.string(label) }
+            operations.i32(properties.customContent.count)
+            for item in properties.customContent {
+                operations.string(item.label)
+                operations.string(item.value)
+                operations.bool(item.isImportant)
+            }
+        }
     }
 
     /// The changes since the last batch, nil without any. The caller owns the bytes: nothing here can drop them (plan, rule 8).
     func takeBatch(session: Int32, frame: UInt32) -> [UInt8]? {
         for id in released.take() {
             nodes[id] = nil
+            shortcutNodes.remove(id)
             begin(.destroy, id)
         }
+        for button in changedButtons {
+            guard let view = button.node, let node = view.node else { continue }
+            let active = node.actions.keyboardShortcut?() != nil
+            guard active != shortcutNodes.contains(view.id) else { continue }
+            if active { shortcutNodes.insert(view.id) } else { shortcutNodes.remove(view.id) }
+            begin(.keyInterest, view.id)
+            operations.bool(active)
+        }
+        changedButtons.removeAll()
         for name in UnsupportedNotes.shared.take() { report(name, at: nil) }
-        for button in newButtons { if let node = button.node?.node, node.actions.keyboardShortcut?() != nil { report("keyboardShortcut", node) } }
-        newButtons = []
         for name in newReports {
             begin(.report, 0)
             operations.string(name)
