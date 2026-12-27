@@ -304,17 +304,25 @@ class SceneNode {
 
   /// Scrolls it into view, in all scroll views around it.
   void reveal() {
-    var target = MatrixUtils.transformRect(toScene, ui.Offset.zero & frame.size);
+    // Scroll offsets are local distances. Project into each viewport before
+    // measuring the displacement so a rotated axis or a scale is applied once.
+    var from = toParent;
+    var bounds = ui.Offset.zero & frame.size;
     for (var node = parent; node != null; node = node.parent) {
       final scroll = node.scroll;
-      if (scroll == null) continue;
-      final view = MatrixUtils.transformRect(node.toScene, ui.Offset.zero & node.frame.size);
+      if (scroll == null) {
+        from = node.toParent..multiply(from);
+        continue;
+      }
+      final target = MatrixUtils.transformRect(from, bounds).shift(-node.scrollOffset);
+      final view = ui.Offset.zero & node.frame.size;
       double move(double start, double end, double from, double to) => start < from || end - start > to - from ? start - from : math.max(0, end - to);
       final dx = move(target.left, target.right, view.left, view.right), dy = move(target.top, target.bottom, view.top, view.bottom);
       if (scroll.isHorizontal && dx != 0) node.movers[Axis.horizontal]?.call(node.scrollOffset.dx + dx);
       if (scroll.isVertical && dy != 0) node.movers[Axis.vertical]?.call(node.scrollOffset.dy + dy);
       // It is somewhere in there then.
-      target = view;
+      from = node.toParent;
+      bounds = view;
     }
   }
 
@@ -486,7 +494,7 @@ class Scene {
   List<SceneNode> get scrolls {
     int depth(SceneNode node) => node.parent == null ? 0 : 1 + depth(node.parent!);
     final depths = {for (final node in _scrolls) node: depth(node)};
-    return _scrolls.toList()..sort((a, b) => depths[a]!.compareTo(depths[b]!));
+    return _scrolls.where((node) => !node.inMaskSource).toList()..sort((a, b) => depths[a]!.compareTo(depths[b]!));
   }
 
   final _scrolls = <SceneNode>{};
