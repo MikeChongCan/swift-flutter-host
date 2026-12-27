@@ -247,7 +247,7 @@ struct _SafeAreaInset<Inset: View>: ViewModifier {
     }
 }
 
-private struct _SafeAreaInsetLayout<Inset: View>: ViewModifier {
+struct _SafeAreaInsetLayout<Inset: View>: ViewModifier {
     let edge: Edge
     let alignment: Alignment
     let spacing: CGFloat

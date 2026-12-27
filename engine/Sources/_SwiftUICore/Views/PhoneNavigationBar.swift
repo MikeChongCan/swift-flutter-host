@@ -83,12 +83,12 @@ struct _PhoneNavigationLevel: View {
     var body: some View {
         content
             .modifier(_PhoneBarCapture(source: source))
-            .safeAreaInset(edge: .top, spacing: 0) {
-                _PhoneNavigationBar(source: source, pop: pop, inlineByDefault: inlineByDefault)
-            }
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                _PhoneBottomBar(source: source)
-            }
+            // Use the layout directly here. The family switch in safeAreaInset
+            // defers its content, so the outer bar would read before capture.
+            .modifier(_SafeAreaInsetLayout(edge: .top, alignment: .top, spacing: 0,
+                inset: _PhoneNavigationBar(source: source, pop: pop, inlineByDefault: inlineByDefault)))
+            .modifier(_SafeAreaInsetLayout(edge: .bottom, alignment: .bottom, spacing: 0,
+                inset: _PhoneBottomBar(source: source)))
     }
 }
 
