@@ -57,11 +57,13 @@ struct PhoneControlsTests {
         let label = try #require(host.view(withText: "Due")).absoluteFrame
         let track = try #require(shapes(host).first { $0.frame.width == 63 }).absoluteFrame
         let thumb = try #require(shapes(host).first { $0.frame.width == 37 }).absoluteFrame
-        #expect(label.height > 30 && label.minX > track.maxX)
+        #expect(label.minX > track.maxX)
         #expect(thumb.midX > track.midX)
         let disabled = try element("Due", in: host)
         #expect(disabled.isDisabled && disabled.actions.isEmpty)
         let light = TestHost(Toggle("Due", isOn: .constant(false)), interfaceFamily: .phone)
+        let normal = try #require(light.view(withText: "Due")).absoluteFrame
+        #expect(label.height > normal.height * 1.5)
         let lightTrack = try #require(shapes(light).first { $0.frame.width == 63 })
         let darkTrack = try #require(shapes(host).first { $0.frame.width == 63 })
         #expect(lightTrack.content != darkTrack.content)
@@ -134,13 +136,18 @@ struct PhoneControlsTests {
     }
 
     @Test func sliderKeepsLargeEndLabelsAndAName() throws {
-        let host = TestHost(Slider(value: .constant(0.5)) { Text("Volume") }
+        let slider = Slider(value: .constant(0.5)) { Text("Volume") }
             minimumValueLabel: { Text("1") } maximumValueLabel: { Text("2") }
-            .dynamicTypeSize(.accessibility2)
-            .environment(\.layoutDirection, .rightToLeft), interfaceFamily: .phone)
+            .environment(\.layoutDirection, .rightToLeft)
+        let normal = TestHost(slider, interfaceFamily: .phone)
+        let host = TestHost(slider.dynamicTypeSize(.accessibility2), interfaceFamily: .phone)
         let low = try #require(host.view(withText: "1")).absoluteFrame
         let high = try #require(host.view(withText: "2")).absoluteFrame
-        #expect(low.height > 30 && low.minX > high.maxX)
+        let normalLow = try #require(normal.view(withText: "1")).absoluteFrame
+        let normalHigh = try #require(normal.view(withText: "2")).absoluteFrame
+        #expect(low.height > normalLow.height * 1.5)
+        #expect(high.height > normalHigh.height * 1.5)
+        #expect(low.minX > high.maxX)
         #expect(try element("Volume", in: host).value == 0.5.formatted(.percent))
     }
 
