@@ -99,6 +99,21 @@ void main() {
     expect(dark, 0);
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
+  testWidgets('a RawView reports new bounds and keyboard without phantom side insets', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(800, 600);
+    addTearDown(tester.view.reset);
+    attach();
+    await tester.pumpWidget(RawView(view: tester.view, child: SwiftView(host)), wrapWithView: false);
+    tester.view.physicalSize = const Size(1200, 600);
+    tester.view.viewInsets = const FakeViewPadding(bottom: 180);
+    await tester.pump();
+    late List<double> metrics;
+    library.onMetrics = (m) => metrics = [m.width, m.container.right, m.keyboard.right, m.keyboard.bottom];
+    host.frame();
+    expect(metrics, [1200, 0, 0, 180]);
+  });
+
   testWidgets('a bare SwiftView advertises changes before a press and releases back at the root', (tester) async {
     attach();
     await tester.pumpWidget(SwiftView(host));

@@ -35,9 +35,9 @@ Uint8List _fields(List<int> ids, {int caret = -1, int minor = 0}) {
   return writer.batch(minor: minor);
 }
 
-void _field(Writer writer, int id, {int caret = -1, String? prompt}) {
+void _field(Writer writer, int id, {int caret = -1, String? prompt, int color = 0, bool create = true}) {
+  if (create) writer.op(1, id);
   writer
-    ..op(1, id)
     ..op(2, id)
     ..u8(3)
     ..u8(1)
@@ -48,10 +48,11 @@ void _field(Writer writer, int id, {int caret = -1, String? prompt}) {
     ..f32(16)
     ..u8(400 & 0xff)
     ..u8(400 >> 8);
-  for (var i = 0; i < 3 + 4; i++) {
-    writer.u8(0);
-  }
   writer
+    ..u8(0)
+    ..u8(0)
+    ..u8(0)
+    ..u32(color)
     ..u8(1)
     ..u8(0)
     ..u8(0)
@@ -95,6 +96,43 @@ void main() {
     await tester.testTextInput.receiveAction(TextInputAction.search);
     await tester.pump();
     expect(library.events.where((event) => event == 'submit 1'), hasLength(1));
+  });
+
+  testWidgets('the prompt follows Swift primary colors even against the platform appearance', (tester) async {
+    final writer = Writer();
+    _field(writer, 1, prompt: 'Notes', color: 0xFFFFFFFF);
+    writer
+      ..op(3, 1)
+      ..f32s([0, 0, 250, 44]);
+    _children(writer, [1]);
+    await showBatch(tester, writer.batch(minor: 1));
+    final prompt = find.text('Notes');
+    expect(tester.widget<Text>(prompt).style!.color, const Color(0x4DEBEBF5));
+
+    final update = Writer();
+    _field(update, 1, prompt: 'Notes', color: 0xFF000000, create: false);
+    library.batch(update.batch(minor: 1));
+    host.drain();
+    await tester.pumpWidget(MediaQuery(
+      data: const MediaQueryData(platformBrightness: Brightness.dark),
+      child: SwiftView(host),
+    ));
+    expect(tester.widget<Text>(prompt).style!.color, const Color(0x4D3C3C43));
+  });
+
+  testWidgets('a RawView supplies the editor with live metrics through SwiftView', (tester) async {
+    final writer = Writer();
+    _field(writer, 1, prompt: 'Notes');
+    writer
+      ..op(3, 1)
+      ..f32s([0, 0, 250, 44]);
+    _children(writer, [1]);
+    library = FakeLibrary(writer.batch(minor: 1));
+    host = SwiftHost.attach(library);
+    addTearDown(host.close);
+    await tester.pumpWidget(RawView(view: tester.view, child: SwiftView(host)), wrapWithView: false);
+    expect(find.byType(EditableText), findsOneWidget);
+    expect(MediaQuery.of(tester.element(find.byType(EditableText))).size, tester.view.physicalSize / tester.view.devicePixelRatio);
   });
 
   testWidgets('empty fields keep their prompt on focus and follow appearance and direction', (tester) async {

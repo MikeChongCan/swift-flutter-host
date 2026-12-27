@@ -50,8 +50,17 @@ class _SwiftViewState extends State<SwiftView> {
 
   @override
   Widget build(BuildContext context) {
+    final query = MediaQuery.maybeOf(context);
+    if (query != null) return _buildScene(context, query);
+    // RawView leaves the MediaQuery to us. The editor also needs it as an ancestor.
+    return MediaQuery.fromView(
+      view: View.of(context),
+      child: Builder(builder: (context) => _buildScene(context, MediaQuery.of(context))),
+    );
+  }
+
+  Widget _buildScene(BuildContext context, MediaQueryData query) {
     final host = widget.host;
-    final query = MediaQuery.maybeOf(context) ?? MediaQueryData.fromView(View.of(context));
     final direction = Directionality.maybeOf(context) ?? host.platformDirection;
     final dark = query.platformBrightness == Brightness.dark;
     final background = dark && widget.background == const Color(0xFFFFFFFF) ? const Color(0xFF000000) : widget.background;
@@ -505,9 +514,13 @@ class SwiftTextFieldState extends State<SwiftTextField> {
       height: lines == null ? null : lines.pitch / scaledSize,
     );
     final strut = lines == null ? null : StrutStyle.fromTextStyle(style, forceStrutHeight: false);
-    final placeholderColor = MediaQuery.platformBrightnessOf(context) == Brightness.dark
-        ? const Color(0x4DEBEBF5)
-        : const Color(0x4D3C3C43);
+    // Swift resolves the primary label in the field's own environment.
+    final dark = switch (content.color) {
+      const Color(0xFFFFFFFF) => true,
+      const Color(0xFF000000) => false,
+      _ => MediaQuery.platformBrightnessOf(context) == Brightness.dark,
+    };
+    final placeholderColor = dark ? const Color(0x4DEBEBF5) : const Color(0x4D3C3C43);
     final editor = EditableText(
       controller: controller,
       focusNode: focus,
