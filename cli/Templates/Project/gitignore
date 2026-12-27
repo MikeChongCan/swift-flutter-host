@@ -1,0 +1,10 @@
+.DS_Store
+.build/
+.build-*/
+.swiftpm/
+/apple/Derived/
+/apple/*.xcodeproj/
+/apple/*.xcworkspace/
+/flutter/framework/
+/flutter/app/windows/swift-libraries/
+/flutter/app/android/app/src/main/jniLibs/
