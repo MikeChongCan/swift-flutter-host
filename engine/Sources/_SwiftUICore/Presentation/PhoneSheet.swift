@@ -116,8 +116,9 @@ extension PhoneSheet {
                     .frame(maxWidth: Self.maximumWidth)
                     .frame(height: max(0, height + bottomInset - margin))
                     .modifier(SheetDragModifier(expansion: max(0, stops.largest.height - start)) { phase, translation, velocity in
-                        move(phase, translation: translation, velocity: velocity, stops: stops)
+                        move(phase, translation: translation, velocity: velocity, stops: stops, start: start)
                     })
+                    .modifier(semantics(stops, onCard: true))
                     .padding(.horizontal, margin)
                     .padding(.bottom, margin)
                     .offset(y: pull)
@@ -126,21 +127,21 @@ extension PhoneSheet {
                     .transition(.move(edge: .bottom))
             }
             .opacity(1)
-            .accessibilityElement(children: .contain)
-            .accessibilityLabel("Sheet")
-            .accessibilityValue("\(stops.index + 1) of \(stops.stops.count)")
-            .accessibilityAddTraits(stops.backgroundEnabled ? [] : .isModal)
-            ._accessibilityAction(.adjust(.increment)) {
-                if stops.index + 1 < stops.stops.count { select(stops.stops[stops.index + 1]) }
-            }
-            ._accessibilityAction(.adjust(.decrement)) {
-                if stops.index > 0 { select(stops.stops[stops.index - 1]) }
-                else { entry.interactiveDismiss() }
-            }
+            .modifier(semantics(stops, onCard: false))
             .onChange(of: keyboard, initial: true) {
                 if keyboard && stops.index < stops.stops.count - 1 { select(stops.largest) }
             }
             .onChange(of: stops.current.detent) { drag = nil }
+        }
+    }
+
+    // A modal owns the backdrop too. With background interaction the
+    // accessibility group must end at the card, leaving the page reachable.
+    private func semantics(_ stops: SheetStops, onCard: Bool) -> SheetSemantics {
+        SheetSemantics(enabled: onCard == stops.backgroundEnabled, modal: !onCard,
+                       index: stops.index, count: stops.stops.count) { next in
+            if next < 0 { entry.interactiveDismiss() }
+            else if stops.stops.indices.contains(next) { select(stops.stops[next]) }
         }
     }
 
@@ -155,7 +156,7 @@ extension PhoneSheet {
         }
     }
 
-    private func move(_ phase: PointerEvent.Phase, translation: CGFloat, velocity: CGFloat, stops: SheetStops) {
+    private func move(_ phase: PointerEvent.Phase, translation: CGFloat, velocity: CGFloat, stops: SheetStops, start: CGFloat) {
         switch phase {
         case .began: drag = 0
         case .moved:
@@ -165,7 +166,7 @@ extension PhoneSheet {
             withAnimation(.easeOut(duration: 0.22)) { drag = nil }
         case .ended:
             guard drag != nil else { return }
-            let predicted = stops.current.height - translation - velocity * 0.15
+            let predicted = start - translation - velocity * 0.15
             if predicted < stops.stops[0].height / 2 {
                 entry.interactiveDismiss()
                 if entry.isPresented?() == true { select(stops.stops[0]) }
@@ -174,5 +175,26 @@ extension PhoneSheet {
                 select(closest)
             }
         }
+    }
+}
+
+private struct SheetSemantics: ViewModifier {
+    let enabled: Bool
+    let modal: Bool
+    let index: Int
+    let count: Int
+    let select: @MainActor (Int) -> Void
+
+    func body(content: Content) -> some View {
+        content
+            ._accessibility { properties in
+                guard enabled else { return }
+                properties.children = .contain
+                properties.label = "Sheet"
+                properties.value = "\(index + 1) of \(count)"
+                if modal { properties.addedTraits.insert(.isModal) }
+            }
+            ._accessibilityAction(.adjust(.increment), isEnabled: enabled) { select(index + 1) }
+            ._accessibilityAction(.adjust(.decrement), isEnabled: enabled) { select(index - 1) }
     }
 }

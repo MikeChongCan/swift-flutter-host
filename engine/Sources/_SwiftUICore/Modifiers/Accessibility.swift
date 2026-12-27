@@ -141,8 +141,9 @@ extension View {
     }
 
     /// An action whose handler is read from the latest modifier value when it runs.
-    func _accessibilityAction(_ kind: AccessibilityActionHandler.Kind, handler: @escaping @MainActor () -> Void) -> some View {
+    func _accessibilityAction(_ kind: AccessibilityActionHandler.Kind, isEnabled: Bool = true, handler: @escaping @MainActor () -> Void) -> some View {
         modifier(_AccessibilityModifier(edit: { properties, latest in
+            guard isEnabled else { return }
             properties.actions.removeAll { $0.kind == kind }
             properties.actions.append(AccessibilityActionHandler(kind: kind) { latest()._handler?() })
         }, handler: handler))
