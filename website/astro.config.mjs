@@ -56,6 +56,7 @@ export default defineConfig({
             { label: 'Overview', slug: '' },
             { label: 'Get started on Android', slug: 'get-started-android' },
             { label: 'Get started on Windows', slug: 'get-started-windows' },
+            { label: 'Command line tool', slug: 'cli' },
             { label: 'For AI agents', slug: 'for-ai-agents' },
           ],
         },
