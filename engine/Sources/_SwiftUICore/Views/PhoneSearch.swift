@@ -62,14 +62,14 @@ struct _PhoneSearchable<Content: View>: View {
     private var bar: some View {
         HStack(spacing: 12) {
             if active && rtl { cancel }
-            HStack(spacing: 6) {
+            HStack(spacing: PhoneMetrics.Bar.promptGap) {
                 if !rtl { glass }
                 if rtl && !text.wrappedValue.isEmpty { clear }
                 editor
                 if !rtl && !text.wrappedValue.isEmpty { clear }
                 if rtl { glass }
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, PhoneMetrics.Bar.searchInset)
             .frame(maxWidth: .infinity, minHeight: max(PhoneMetrics.Bar.searchHeight, 22 * typeSize._scale + 16))
             .background { PhoneBarCapsule(fill: PhoneMetrics.Bar.searchFace) }
             .contentShape(Capsule())
@@ -98,7 +98,10 @@ struct _PhoneSearchable<Content: View>: View {
 
     private var glass: some View {
         Image(systemName: "magnifyingglass")
-            .font(.system(size: 20))
+            .resizable()
+            .font(.system(size: 17))
+            .frame(width: PhoneMetrics.Bar.magnifier.width, height: PhoneMetrics.Bar.magnifier.height)
+            .offset(y: -PhoneMetrics.Bar.magnifierLift)
             .accessibilityHidden(true)
     }
 

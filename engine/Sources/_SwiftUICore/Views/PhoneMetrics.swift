@@ -34,6 +34,10 @@ enum PhoneMetrics {
         static let symbolSize: CGFloat = 22
         static let searchHeight: CGFloat = 48
         static let searchMargin: CGFloat = 28
+        static let magnifier = CGSize(width: CGFloat(49) / 3, height: CGFloat(50) / 3)
+        static let searchInset: CGFloat = 14
+        static let promptGap: CGFloat = 10
+        static let magnifierLift: CGFloat = 1 / 3
         static let searchGap: CGFloat = 8
 
         static let face = Color.dynamic(Color.rgb(244 / 255, 244 / 255, 248 / 255), Color.rgb(31 / 255, 31 / 255, 31 / 255))
