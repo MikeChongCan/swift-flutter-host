@@ -107,9 +107,12 @@ class _RowRecognizer extends OneSequenceGestureRecognizer {
     }
   }
 
-  bool _isCurrent(SceneNode node) =>
+  bool _hasGesture(SceneNode node) =>
       identical(host.scene.nodes[node.id], node) && node.gesture != null &&
-      (node != _slider || node.gesture!.isSlider) && node.isTouchable && node.accessibility?.isDisabled != true;
+      (node != _slider || node.gesture!.isSlider);
+
+  bool _isCurrent(SceneNode node) =>
+      _hasGesture(node) && node.isTouchable && node.accessibility?.isDisabled != true;
 
   void _claim(SceneNode node, _Phase phase) {
     _timer?.cancel();
@@ -225,7 +228,9 @@ class _RowRecognizer extends OneSequenceGestureRecognizer {
     _ticker.stop();
     if (phase == null) resolve(GestureDisposition.rejected);
     stopTrackingPointer(pointer);
-    if (target != null && _isCurrent(target)) {
+    if (target != null && _hasGesture(target)) {
+      // A target that became disabled or hidden still needs to end its active gesture.
+      cancelled = cancelled || !_isCurrent(target);
       if (phase == _Phase.sliderStart && won) {
         _send(target, cancelled ? _Phase.sliderCancel : _Phase.sliderEnd);
       } else if (phase == _Phase.swipeStart || phase == _Phase.moveStart) {

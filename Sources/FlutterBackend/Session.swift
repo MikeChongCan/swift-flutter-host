@@ -198,8 +198,9 @@ public final class Session {
             // Nonnegative indices select spoken actions. Negative indices carry
             // gesture phases. Rows use total translation, sliders use local x and y.
             if a < 0 {
-                guard a >= -13, a.rounded() == a, b.isFinite, c.isFinite,
-                      node.accessibility?.isDisabled != true else { return }
+                guard a >= -13, a.rounded() == a, b.isFinite, c.isFinite else { return }
+                // Cancellation only unwinds an existing row or slider interaction.
+                if node.accessibility?.isDisabled == true && a != -7 && a != -13 { return }
                 if a <= -10 {
                     guard actions.isSliderDrag, node.content == .effect(.tapTarget) else { return }
                     let phases: [PointerEvent.Phase] = [.began, .moved, .ended, .cancelled]

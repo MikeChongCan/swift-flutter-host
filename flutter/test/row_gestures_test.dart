@@ -14,6 +14,20 @@ void main() {
   const hold = Duration(milliseconds: 500);
   List<String> events() => library.events.where((event) => event.startsWith('gesture') || event.startsWith('primary')).toList();
 
+  void disable(Writer writer, int id) {
+    writer
+      ..op(8, id)
+      ..u8(2)
+      ..i32(0)
+      ..i32(0)
+      ..i32(0)
+      ..u8(0)
+      ..u8(0)
+      ..u8(0)
+      ..f32(0)
+      ..i32(0);
+  }
+
   Future<void> show(
     WidgetTester tester,
     int flags, {
@@ -64,19 +78,7 @@ void main() {
         ..children(6, [7, 8]);
     }
     writer.children(2, [if (flags & 8 != 0) 4, 3]);
-    if (disabled) {
-      writer
-        ..op(8, 2)
-        ..u8(2)
-        ..i32(0)
-        ..i32(0)
-        ..i32(0)
-        ..u8(0)
-        ..u8(0)
-        ..u8(0)
-        ..f32(0)
-        ..i32(0);
-    }
+    if (disabled) disable(writer, 2);
     library = FakeLibrary(writer.batch());
     host = SwiftHost.attach(library);
     addTearDown(host.close);
@@ -138,6 +140,42 @@ void main() {
     ]);
     await tester.pumpAndSettle();
     expect(tester.binding.hasScheduledFrame, isFalse);
+  });
+
+  testWidgets('disabling a slider before release cancels its active drag once', (tester) async {
+    await show(tester, 0, slider: true, scroll: false);
+    final finger = await tester.startGesture(touch);
+    await finger.moveBy(const Offset(40, 0));
+    final writer = Writer();
+    disable(writer, 6);
+    library.batch(writer.batch());
+    host.frame();
+    await finger.up();
+    expect(events(), [
+      'gesture 6 -10.0 60.0 22.0',
+      'gesture 6 -11.0 100.0 22.0',
+      'gesture 6 -13.0 100.0 22.0',
+    ]);
+  });
+
+  testWidgets('hiding a row cancels its swipe on the next move without committing on release', (tester) async {
+    await show(tester, 32);
+    final finger = await tester.startGesture(touch);
+    await finger.moveBy(const Offset(-30, 0));
+    library.batch((Writer()..op(6, 2)..f32s([0, 1, 1, 0.5, 0.5, 0, 0, 0])).batch());
+    host.frame();
+    await finger.moveBy(const Offset(-20, 0));
+    await finger.up();
+    expect(events(), ['gesture 2 -1.0 -30.0 0.0', 'gesture 2 -2.0 -30.0 0.0', 'gesture 2 -7.0 -50.0 0.0']);
+  });
+
+  testWidgets('an untouchable ancestor cancels an active reorder on release', (tester) async {
+    await show(tester, 6, handle: true);
+    final finger = await tester.startGesture(const Offset(270, 140));
+    library.batch((Writer()..op(2, 1)..u8(11)).batch());
+    host.frame();
+    await finger.up();
+    expect(events(), ['gesture 5 -4.0 0.0 0.0', 'gesture 5 -7.0 0.0 0.0']);
   });
 
   testWidgets('horizontal drag sends total translation, ends once and cancels the button tap', (tester) async {
