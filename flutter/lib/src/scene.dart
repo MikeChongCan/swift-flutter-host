@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart' show ValueNotifier, kDebugMode;
+import 'package:flutter/gestures.dart' show Drag, DragStartDetails;
 import 'package:flutter/painting.dart' show EdgeInsets, MatrixUtils;
 import 'package:flutter/widgets.dart' show Axis, Matrix4, VoidCallback;
 
@@ -230,7 +231,7 @@ class SceneNode {
 
   /// A held row must follow the finger on every frame, without an animation per step.
   void Function(double offset)? jumpVertically;
-  void Function(double velocity)? flingVertically;
+  Drag Function(DragStartDetails, VoidCallback)? startVerticalDrag;
 
   /// How far the children are moved to the left and up. Zero for all but scroll views.
   ui.Offset scrollOffset = ui.Offset.zero;

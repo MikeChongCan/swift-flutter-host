@@ -75,6 +75,57 @@ void main() {
     expect(library.events, contains('scrollPhase 1 0.0'));
   });
 
+  testWidgets('a flick before vsync reports its start before movement and release', (tester) async {
+    await show(tester, list(bounce: 16));
+    final finger = await tester.startGesture(const Offset(100, 350));
+    await finger.moveBy(const Offset(0, -40), timeStamp: const Duration(milliseconds: 10));
+    await finger.moveBy(const Offset(0, -80), timeStamp: const Duration(milliseconds: 30));
+    await finger.moveBy(const Offset(0, -60), timeStamp: const Duration(milliseconds: 45));
+    await finger.up(timeStamp: const Duration(milliseconds: 48));
+    host.frame();
+    expect(library.events, containsAllInOrder([
+      'scrollPhase 1 1.0',
+      'scrollPhase 1 2.0',
+      startsWith('scrolled 1 '),
+      'scrollPhase 1 3.0',
+      startsWith('gesture 1 -61.0'),
+    ]));
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('a short pull reveals the refresh spinner below a header with no inset', (tester) async {
+    await show(tester, list(bounce: 4));
+    final finger = await drag(tester, const Offset(100, 200), const Offset(0, 80));
+    await frame(tester);
+    expect(-offset().dy, inExclusiveRange(0, 60));
+    final spinner = find.byType(CupertinoActivityIndicator);
+    expect(spinner, findsOneWidget);
+    expect(tester.getRect(spinner).top, greaterThanOrEqualTo(100));
+    expect(tester.getRect(spinner).bottom, lessThanOrEqualTo(100 - offset().dy));
+    await finger.up();
+    await rest(tester);
+  });
+
+  testWidgets('changing refresh and snap options preserves a running fling', (tester) async {
+    await show(tester, list(height: 20000));
+    final state = tester.state<ScrollableState>(find.byType(Scrollable));
+    await tester.flingFrom(const Offset(100, 350), const Offset(0, -200), 3000);
+    await frame(tester);
+    for (final bounce in [4, 0, 16, 0]) {
+      final before = offset().dy;
+      library.batch((Writer()
+            ..op(2, 1)
+            ..u8(10)
+            ..scroll([200, 20000], bounce: bounce))
+          .batch());
+      await frame(tester);
+      expect(tester.state<ScrollableState>(find.byType(Scrollable)), same(state));
+      await frame(tester);
+      expect(offset().dy, greaterThan(before));
+    }
+    await rest(tester);
+  });
+
   testWidgets('only a released pull refreshes, and completion settles at zero', (tester) async {
     await show(tester, list(bounce: 4, height: 180));
     final cancelled = await drag(tester, const Offset(100, 130), const Offset(0, 500));
