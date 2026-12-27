@@ -30,21 +30,21 @@ class _SwiftViewState extends State<SwiftView> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    widget.host.setStandaloneView(ModalRoute.of(context) == null);
+    widget.host.setStandaloneView(ModalRoute.of(context) == null, owner: this);
   }
 
   @override
   void didUpdateWidget(SwiftView oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.host != oldWidget.host) {
-      oldWidget.host.setStandaloneView(false);
-      widget.host.setStandaloneView(ModalRoute.of(context) == null);
+      oldWidget.host.setStandaloneView(false, owner: this);
+      widget.host.setStandaloneView(ModalRoute.of(context) == null, owner: this);
     }
   }
 
   @override
   void dispose() {
-    widget.host.setStandaloneView(false);
+    widget.host.setStandaloneView(false, owner: this);
     super.dispose();
   }
 

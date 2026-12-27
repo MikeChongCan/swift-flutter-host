@@ -164,7 +164,9 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
   late final NativeCallable<MeasureNative> _measure;
   late final Pointer<NativeViewMetrics> _frameMetrics;
   late _Metrics _metrics;
-  bool _hasView = false, _standalone = false, _canGoBack = false;
+  bool _hasView = false, _canGoBack = false;
+  final _standaloneViews = <Object>{};
+  bool get _standalone => _standaloneViews.isNotEmpty;
   bool get canGoBack => _canGoBack;
   Timer? _timer;
   double _timerDue = double.infinity;
@@ -240,7 +242,10 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
   void close() {
     if (_isClosed) return;
     _isClosed = true;
-    _setStandalone(false);
+    if (_standalone) {
+      _standaloneViews.clear();
+      _advertiseBack();
+    }
     native.detach(session);
     if (SwiftHostBinding.host == this) SwiftHostBinding.host = null;
     WidgetsBinding.instance.removeObserver(this);
@@ -296,14 +301,17 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   /// A route supplies its own PopScope. A bare SwiftView must tell Android itself.
-  void setStandaloneView(bool standalone) {
-    if (!_isClosed) _setStandalone(standalone);
-  }
-
-  void _setStandalone(bool standalone) {
-    if (_standalone == standalone) return;
-    _standalone = standalone;
-    _advertiseBack();
+  void setStandaloneView(bool standalone, {Object? owner}) {
+    if (_isClosed) return;
+    // A replacement can mount before the previous view is disposed.
+    final wasStandalone = _standalone;
+    final view = owner ?? this;
+    if (standalone) {
+      _standaloneViews.add(view);
+    } else {
+      _standaloneViews.remove(view);
+    }
+    if (_standalone != wasStandalone) _advertiseBack();
   }
 
   void _advertiseBack() {

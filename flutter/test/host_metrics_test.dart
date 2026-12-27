@@ -129,6 +129,22 @@ void main() {
     expect(library.events, ['back 1']);
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
+  testWidgets('replacing a bare SwiftView keeps Back with the live view', (tester) async {
+    attach();
+    await tester.pumpWidget(SwiftView(host, key: const ValueKey(1)));
+    library.canGoBack = true;
+    host.drain();
+    await tester.pumpWidget(SwiftView(host, key: const ValueKey(2)));
+    expect(advertised, [false, true]);
+    expect(await host.didPopRoute(), isTrue);
+    expect(library.events, ['back 1']);
+    library.canGoBack = true;
+    host.drain();
+    await tester.pumpWidget(const SizedBox.shrink());
+    expect(advertised, [false, true, false, true, false]);
+    expect(await host.didPopRoute(), isFalse);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
   testWidgets('the status icons follow the visible Swift bar', (tester) async {
     attach();
     await tester.pumpWidget(SwiftView(host));
