@@ -70,6 +70,8 @@ public struct ResolvedButton: Equatable, Sendable {
     /// A `.button`-style toggle that is on: drawn with the selected (darker) bezel.
     public var isOn = false
     public var colorScheme: ColorScheme = .light
+    /// Changes to the shortcut also invalidate a phone button's keyboard interest.
+    public var hasShortcut = false
 }
 
 public struct ResolvedToggle: Equatable, Sendable {
@@ -82,6 +84,8 @@ public struct ResolvedToggle: Equatable, Sendable {
 }
 
 public struct ResolvedTextField: Equatable, Sendable {
+    public var submitLabel: SubmitLabel?
+    public var keyboardScheme: ColorScheme?
     public var text: String
     public var placeholder: String
     public var isEnabled: Bool
@@ -178,6 +182,10 @@ public struct ResolvedScrollView: Equatable, Sendable {
     public var flashCount = 0
     /// Whether it rests only where `scrollTargetBehavior` says (`RenderActions.scrollSnapTarget`)
     public var snaps = false
+    public var canRefresh = false
+    public var isRefreshing = false
+    public var refreshTitleHeight: CGFloat = 0
+    public var animatesScrollRequest = false
     /// Whether dragging the content puts the on-screen keyboard away (`scrollDismissesKeyboard`)
     public var dismissesKeyboard = false
     public var indicatorInsets = EdgeInsets()
@@ -269,10 +277,13 @@ public struct RenderActions {
     public var hoverLocation: (@MainActor (CGPoint?) -> Void)?
     /// Raw pointer events in the node's local coordinates (gestures).
     public var pointer: (@MainActor (PointerEvent) -> Void)?
+    public var touch: (@MainActor () -> TouchRequirements)?
     /// A phone slider's pointer action needs horizontal drag arbitration.
     public var isSliderDrag = false
     /// A phone list row's horizontal swipe or held vertical drag.
     public var listGesture: ListGestureAction?
+    /// A phone sheet receives a vertical drag after the host arbitrates its scroll views.
+    public var sheetDrag: SheetDragAction?
     /// The button's `.keyboardShortcut` now; nil without one or while the button is disabled.
     public var keyboardShortcut: (@MainActor () -> KeyboardShortcut?)?
     /// Right click / long press (context menus).
@@ -289,6 +300,10 @@ public struct RenderActions {
     /// Scroll views: where a user scroll that ended at the given offset should settle (paging,
     /// view-aligned targets); nil keeps the offset.
     public var scrollSnapTarget: (@MainActor (CGPoint) -> CGPoint?)?
+    /// A pull or a spoken refresh action starts one task per scroll view.
+    public var refresh: (@MainActor () -> Void)?
+    /// Settle a projected end position with the host's current gesture velocity.
+    public var settleScroll: (@MainActor (CGPoint, CGVector) -> Void)?
     /// Drop destination: accepted type identifiers (UTType identifiers on Apple platforms).
     public var dropTypes: [String] = []
     /// Drag enters (`true`) / leaves (`false`) the node.
@@ -317,6 +332,10 @@ public struct RenderActions {
 
 public struct PointerEvent: Sendable {
     public enum Phase: Sendable { case began, moved, ended, cancelled }
+    /// Flutter delivers hold deadlines from its own event loop.
+    public var hostTimed = false
+    public var holdDeadline = false
+    public var tapTimeout = false
     public var phase: Phase
     public var location: CGPoint
     public var timestamp: Double

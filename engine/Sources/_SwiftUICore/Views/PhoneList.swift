@@ -25,9 +25,10 @@ struct _PhoneListScroll<Content: View>: View {
     let style: ResolvedListStyle
     @Environment(\.scrollContentBackground) var background
     @Environment(\.isPhoneSheet) var isSheet
+    @Environment(\.hasCustomSheetBackground) var customBackground
 
     private var ground: Color {
-        if background == .hidden { return .clear }
+        if background == .hidden || customBackground { return .clear }
         if style == .phonePlain { return PhoneListColors.plain }
         return isSheet ? _PhoneNavigationLevel.sheetBackground : _PhoneNavigationLevel.background
     }

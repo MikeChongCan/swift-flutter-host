@@ -188,7 +188,9 @@ extension View {
     /// The scheme of the window this view is in, as Apple's: the host applies it to the whole window (title bar,
     /// controls) where it can (`WindowConfiguration.preferredColorScheme`); the views inside take it at once.
     public func preferredColorScheme(_ colorScheme: ColorScheme?) -> some View {
-        transformEnvironment(\.colorScheme) { scheme in if let colorScheme { scheme = colorScheme } }
+        transformEnvironment(\.self) { environment in
+            if environment.interfaceFamily == .desktop, let colorScheme { environment.colorScheme = colorScheme }
+        }
             ._windowConfiguration { if let colorScheme { $0.preferredColorScheme = colorScheme } }
     }
 }

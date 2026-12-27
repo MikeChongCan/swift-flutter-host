@@ -29,9 +29,81 @@ extension PlatformEffectModifier {
         let content = Attribute<RenderContent>(inputs.subgraph, isEqual: { $0 == $1 }) {
             .effect(modifier.value.effect(size: geometry.value.size))
         }
-        let actions = Self.hasActions ? AnyAttribute.withoutDependencies { modifier.attribute.value.actions(modifier: modifier.attribute) } : nil
+        var actions = Self.hasActions ? AnyAttribute.withoutDependencies { modifier.attribute.value.actions(modifier: modifier.attribute) } : nil
         // A phone's long press and the screen reader's Show Menu use the same handler.
         let environment = inputs.environment
+        let phoneGesture = actions?.touch != nil && AnyAttribute.withoutDependencies { environment.value.interfaceFamily == .phone }
+        var requirements: Attribute<TouchRequirements>?
+        if phoneGesture, let read = actions?.touch, let pointer = actions?.pointer {
+            let current = Attribute<TouchRequirements>(inputs.subgraph, isEqual: { $0 == $1 }) { read() }
+            requirements = current
+            actions?.touch = { current.value }
+            let spaces = inputs.coordinateSpaces
+            let inherited = inputs.accessibility.flatMap { $0.isConsumed ? nil : $0.properties }
+            let send: @MainActor (PointerEvent) -> Void = { event in
+                AnyAttribute.withoutDependencies {
+                    var translated = event
+                    let origin = GeometryProxy(geometry: geometry.value, spaces: spaces).frame(in: current.value.space).origin
+                    translated.location.x += origin.x
+                    translated.location.y += origin.y
+                    pointer(translated)
+                }
+            }
+            actions?.pointer = send
+            let properties = Attribute<AccessibilityProperties>(inputs.subgraph, isEqual: { $0 == $1 }) {
+                var value = inherited?.value ?? AccessibilityProperties()
+                value.isDisabled = value.isDisabled || !environment.value.isEnabled
+                guard !value.isDisabled, modifier.value.effect(size: geometry.value.size) == .tapTarget else { return value }
+                let request = current.value
+                let size = geometry.value.size
+                let center = CGPoint(x: size.width / 2, y: size.height / 2)
+                func add(_ kind: AccessibilityActionHandler.Kind, delta: CGSize = .zero, scale: Double? = nil) {
+                    guard !value.actions.contains(where: { $0.kind == kind }) else { return }
+                    value.actions.append(AccessibilityActionHandler(kind: kind) {
+                        let start = Date.timeIntervalSinceReferenceDate
+                        for index in 0..<max(request.taps, 1) {
+                            var event = PointerEvent(phase: .began, location: center, timestamp: start + Double(index) * 0.1)
+                            event.hostTimed = true
+                            send(event)
+                            event.phase = .moved
+                            if request.hold != nil {
+                                event.holdDeadline = true
+                                send(event)
+                                event.holdDeadline = false
+                            }
+                            if delta != .zero || scale != nil {
+                                event.location.x += delta.width
+                                event.location.y += delta.height
+                                event.timestamp += 0.05
+                                if let scale { event.pinch = .init(magnification: scale, degrees: scale > 1 ? 15 : -15, startLocation: center) }
+                                send(event)
+                            }
+                            event.phase = .ended
+                            send(event)
+                        }
+                    })
+                }
+                if request.taps > 0 { add(.standard(.default)) }
+                if request.hold != nil { add(.named("Long press")) }
+                if let minimum = request.drag {
+                    let step = max(44, minimum)
+                    add(.named("Drag right"), delta: CGSize(width: step, height: 0))
+                    add(.named("Drag left"), delta: CGSize(width: -step, height: 0))
+                    add(.named("Drag up"), delta: CGSize(width: 0, height: -step))
+                    add(.named("Drag down"), delta: CGSize(width: 0, height: step))
+                }
+                if request.pinch {
+                    add(.adjust(.increment), scale: 1.25)
+                    add(.adjust(.decrement), scale: 0.8)
+                }
+                if value.children == nil { value.children = .combine }
+                return value
+            }
+            inputs.accessibility = AccessibilityAttachment(properties: properties)
+            inputs.subgraph.onDestroy {
+                pointer(PointerEvent(phase: .cancelled, location: .zero, timestamp: 0))
+            }
+        }
         if let show = actions?.secondaryClick, AnyAttribute.withoutDependencies({ environment.value.interfaceFamily == .phone }) {
             let inherited = inputs.accessibility.flatMap { $0.isConsumed ? nil : $0.properties }
             let properties = Attribute<AccessibilityProperties>(inputs.subgraph, isEqual: { $0 == $1 }) {
@@ -46,9 +118,19 @@ extension PlatformEffectModifier {
             inputs.accessibility = AccessibilityAttachment(properties: properties)
         }
         let render = inputs.makePlatformNode(content: content, actions: actions)
+        if let requirements {
+            let node = render.parent
+            let renderer = inputs.host.renderer
+            requirements.onChange = { _ in
+                guard node.handle != nil else { return }
+                node.needsContent = true
+                renderer.update(node, frame: node.targetFrame, content: node.targetContent)
+            }
+            requirements.isEager = true
+        }
         var childInputs = inputs
         childInputs.render = render
-        if Self.hasActions, AnyAttribute.withoutDependencies({ modifier.attribute.value.isSimultaneousGesture }) {
+        if Self.hasActions, !phoneGesture, AnyAttribute.withoutDependencies({ modifier.attribute.value.isSimultaneousGesture }) {
             let gesture = _RenderNodeRef()
             gesture.node = render.parent
             childInputs.simultaneousGesture = gesture

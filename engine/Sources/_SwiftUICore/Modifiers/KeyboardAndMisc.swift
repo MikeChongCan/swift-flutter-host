@@ -299,12 +299,6 @@ public struct GlassEffectContainer<Content: View>: View {
 }
 
 public enum ScrollBounceBehavior: Sendable { case automatic, always, basedOnSize }
-public protocol ScrollTargetBehavior {}
-public struct PagingScrollTargetBehavior: ScrollTargetBehavior { public init() {} }
-public struct ViewAlignedScrollTargetBehavior: ScrollTargetBehavior { public init() {} }
-extension ScrollTargetBehavior where Self == PagingScrollTargetBehavior { public static var paging: PagingScrollTargetBehavior { .init() } }
-extension ScrollTargetBehavior where Self == ViewAlignedScrollTargetBehavior { public static var viewAligned: ViewAlignedScrollTargetBehavior { .init() } }
-
 extension View {
     public func menuStyle<S: MenuStyle>(_ style: S) -> some View {
         transformEnvironment(\.self) { environment in
@@ -356,12 +350,28 @@ extension View {
         modifier(_ScrollPositionModifier(id: id, anchor: anchor))
     }
 
-    public func scrollTargetLayout(isEnabled: Bool = true) -> some View { _unsupported(isEnabled) }
+    public func scrollTargetLayout(isEnabled: Bool = true) -> some View {
+        modifier(_ScrollTargetLayoutModifier(enabled: isEnabled))
+    }
 
     public func matchedTransitionSource<ID: Hashable>(id: ID, in namespace: Namespace.ID) -> some View { _unsupported() }
 }
 
-/// Scrolls the enclosed scroll view to the bound id whenever it changes (programmatic only).
+struct _ScrollTargetLayoutModifier: ViewModifier {
+    let enabled: Bool
+    typealias Body = Never
+
+    static func _makeView(modifier: _GraphValue<Self>, inputs: _ViewInputs,
+                          body: @escaping @MainActor (_ViewInputs) -> _ViewOutputs) -> _ViewOutputs {
+        var child = inputs
+        if !inputs.insideTargetLayout, inputs.scrollTargets != nil {
+            child.targetLayout = modifier.project(inputs) { $0.enabled }.attribute
+        }
+        return body(child)
+    }
+}
+
+/// Scrolls to bound ids and reports the id at the viewport's anchor.
 struct _ScrollPositionModifier<ID: Hashable>: ViewModifier {
     @Binding var id: ID?
     let anchor: UnitPoint?
@@ -373,18 +383,13 @@ struct _ScrollPositionModifier<ID: Hashable>: ViewModifier {
             .environment(\.scrollProxyBox, box)
             .onChange(of: id, initial: true) { _, newValue in
                 // Ids reported from user scrolling don't scroll back.
-                guard let newValue, newValue != reported else { return }
-                ScrollViewProxy(box: box).scrollTo(newValue, anchor: anchor)
+                guard let newValue else { reported = nil; return }
+                if newValue == reported { reported = nil; return }
+                box.targets?.position(AnyHashable(newValue), anchor: anchor)
             }
-            .onScrollGeometryChange(for: CGRect.self, of: \.visibleRect) { _, visible in
-                // The binding follows scrolling: the first target whose frame reaches into view.
-                guard let targets = box.targets else { return }
-                let vertical = targets.axes.contains(.vertical)
-                let first = targets.allIDs.compactMap { key -> (ID, CGFloat)? in
-                    guard let typed = key.base as? ID, let frame = targets.frame(for: key) else { return nil }
-                    let visibleEnd = vertical ? frame.maxY > visible.minY + 0.5 : frame.maxX > visible.minX + 0.5
-                    return visibleEnd ? (typed, vertical ? frame.minY : frame.minX) : nil
-                }.min { $0.1 < $1.1 }?.0
+            .onScrollGeometryChange(for: CGRect.self, of: \.visibleRect) { _, _ in
+                guard let targets = box.targets, targets.userMoved else { return }
+                let first = targets.visibleID(anchor: anchor) { $0.base is ID }?.base as? ID
                 guard let first, first != id else { return }
                 reported = first
                 id = first
@@ -406,29 +411,38 @@ public struct ScrollPosition: Equatable {
     var target: Target
     /// Bumped by every `scrollTo` so repeated requests scroll again.
     var request = 0
-    public private(set) var isPositionedByUser = false
-    /// The current offset (updated as the scroll view scrolls).
-    var offset: CGPoint?
+    public var isPositionedByUser = false {
+        didSet {
+            if isPositionedByUser, viewID == nil { target = .none }
+        }
+    }
+    var idType: ObjectIdentifier?
 
-    public init<T: Hashable>(idType: T.Type = Never.self) { target = .none }
-    public init<T: Hashable>(idType: T.Type = Never.self, edge: Edge) { target = .edge(edge) }
-    public init<T: Hashable>(idType: T.Type = Never.self, point: CGPoint) { target = .point(point) }
-    public init<T: Hashable>(idType: T.Type = Never.self, x: CGFloat) { target = .x(x) }
-    public init<T: Hashable>(idType: T.Type = Never.self, y: CGFloat) { target = .y(y) }
-    public init(id: some Hashable, anchor: UnitPoint? = nil) { target = .id(AnyHashable(id), anchor) }
+    public init<T: Hashable>(idType: T.Type = Never.self) {
+        self.idType = ObjectIdentifier(idType)
+        target = .none
+    }
+    public init<T: Hashable>(idType: T.Type = Never.self, edge: Edge) { self.init(idType: idType); target = .edge(edge) }
+    public init<T: Hashable>(idType: T.Type = Never.self, point: CGPoint) { self.init(idType: idType); target = .point(point) }
+    public init<T: Hashable>(idType: T.Type = Never.self, x: CGFloat) { self.init(idType: idType); target = .x(x) }
+    public init<T: Hashable>(idType: T.Type = Never.self, y: CGFloat) { self.init(idType: idType); target = .y(y) }
+    public init<ID: Hashable>(id: ID, anchor: UnitPoint? = nil) { self.init(idType: ID.self); target = .id(AnyHashable(id), anchor) }
 
     public var edge: Edge? { if case .edge(let edge) = target { edge } else { nil } }
     public var point: CGPoint? {
         switch target {
         case .point(let point): point
-        default: isPositionedByUser ? offset : nil
+        default: nil
         }
     }
     public var viewID: AnyHashable? { if case .id(let id, _) = target { id } else { nil } }
     public func viewID<T: Hashable>(type: T.Type) -> T? { viewID?.base as? T }
 
     public mutating func scrollTo(edge: Edge) { set(.edge(edge)) }
-    public mutating func scrollTo(id: some Hashable, anchor: UnitPoint? = nil) { set(.id(AnyHashable(id), anchor)) }
+    public mutating func scrollTo<ID: Hashable>(id: ID, anchor: UnitPoint? = nil) {
+        idType = ObjectIdentifier(ID.self)
+        set(.id(AnyHashable(id), anchor))
+    }
     public mutating func scrollTo(point: CGPoint) { set(.point(point)) }
     public mutating func scrollTo(x: CGFloat) { set(.x(x)) }
     public mutating func scrollTo(y: CGFloat) { set(.y(y)) }
@@ -439,10 +453,9 @@ public struct ScrollPosition: Equatable {
         isPositionedByUser = false
     }
 
-    mutating func userScrolled(to offset: CGPoint, viewID: AnyHashable?) {
-        self.offset = offset
+    mutating func userScrolled(viewID: AnyHashable?) {
         isPositionedByUser = true
-        target = viewID.map { .id($0, nil) } ?? .point(offset)
+        target = viewID.map { .id($0, nil) } ?? .none
     }
 }
 
@@ -460,45 +473,33 @@ struct _ScrollPositionBindingModifier: ViewModifier {
                 geometry = new
                 if lastRequest != position.request {
                     perform()
-                } else if position.offset != new.contentOffset {
-                    position.userScrolled(to: new.contentOffset, viewID: firstVisibleID(in: new.visibleRect))
+                } else if let targets = box.targets, targets.userMoved {
+                    let type = position.idType
+                    let id = targets.visibleID(anchor: anchor) { ObjectIdentifier(Swift.type(of: $0.base)) == type }
+                    if !position.isPositionedByUser || id != position.viewID { position.userScrolled(viewID: id) }
                 }
             }
             .onChange(of: position.request, initial: true) { perform() }
     }
 
-    private func firstVisibleID(in visible: CGRect) -> AnyHashable? {
-        guard let targets = box.targets else { return nil }
-        let vertical = targets.axes.contains(.vertical)
-        return targets.allIDs.compactMap { key -> (AnyHashable, CGFloat)? in
-            guard let frame = targets.frame(for: key) else { return nil }
-            return (vertical ? frame.maxY > visible.minY + 0.5 : frame.maxX > visible.minX + 0.5) ? (key, vertical ? frame.minY : frame.minX) : nil
-        }.min { $0.1 < $1.1 }?.0
-    }
-
     private func perform() {
         guard let targets = box.targets, let geometry else { return }
         lastRequest = position.request
-        let size = geometry.containerSize
-        let content = geometry.contentSize
-        var frame: CGRect?
-        var targetAnchor: UnitPoint? = .topLeading
+        var point = geometry.contentOffset
         switch position.target {
         case .none: return
-        case .edge(.top): frame = CGRect(x: geometry.contentOffset.x, y: 0, width: 1, height: 1)
-        case .edge(.bottom): frame = CGRect(x: geometry.contentOffset.x, y: max(0, content.height - 1), width: 1, height: 1); targetAnchor = .bottom
-        case .edge(.leading): frame = CGRect(x: 0, y: geometry.contentOffset.y, width: 1, height: 1)
-        case .edge(.trailing): frame = CGRect(x: max(0, content.width - 1), y: geometry.contentOffset.y, width: 1, height: 1); targetAnchor = .trailing
+        case .edge(.top): point.y = 0
+        case .edge(.bottom): point.y = geometry.contentSize.height + geometry.contentInsets.vertical
+        case .edge(.leading): point.x = 0
+        case .edge(.trailing): point.x = geometry.contentSize.width + geometry.contentInsets.horizontal
         case .id(let id, let anchor):
-            frame = targets.frame(for: id)
-            targetAnchor = anchor ?? self.anchor
-        case .point(let point): frame = CGRect(origin: point, size: size)
-        case .x(let x): frame = CGRect(x: x, y: geometry.contentOffset.y, width: size.width, height: size.height)
-        case .y(let y): frame = CGRect(x: geometry.contentOffset.x, y: y, width: size.width, height: size.height)
+            targets.position(id, anchor: anchor ?? self.anchor)
+            return
+        case .point(let requested): point = requested
+        case .x(let x): point.x = x
+        case .y(let y): point.y = y
         }
-        guard let frame else { return }
-        targets.scroll?(frame, targetAnchor)
-        position.offset = nil
+        targets.scrollToOffset?(point)
     }
 }
 

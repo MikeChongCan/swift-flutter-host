@@ -139,6 +139,7 @@ public struct NavigationStack<Root: View>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.isPresented) private var isPresented
     @Environment(\.isPhoneSheet) private var isSheet
+    @Environment(\.hasCustomSheetBackground) private var customBackground
 
     public init(@ViewBuilder root: () -> Root) {
         self.root = root()
@@ -192,7 +193,7 @@ public struct NavigationStack<Root: View>: View {
                 .animation(reduceMotion ? nil : .easeInOut(duration: 0.35), value: depth)
             }
             .modifier(PhoneNavigationClip())
-            .background(isSheet ? _PhoneNavigationLevel.sheetBackground : _PhoneNavigationLevel.background)
+            .background(customBackground ? Color.clear : isSheet ? _PhoneNavigationLevel.sheetBackground : _PhoneNavigationLevel.background)
             .transformPreference(NavigationBackKey.self) { nested in
                 if depth > 0 { nested.append(path) }
             }
@@ -241,7 +242,7 @@ public struct NavigationStack<Root: View>: View {
         return _PhoneNavigationLevel(content: content, pop: index == 0 ? nil : pop, inlineByDefault: isPresented)
             .frame(maxWidth: maxWidth, maxHeight: .infinity)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(isSheet ? _PhoneNavigationLevel.sheetBackground : _PhoneNavigationLevel.background)
+            .background(customBackground ? Color.clear : isSheet ? _PhoneNavigationLevel.sheetBackground : _PhoneNavigationLevel.background)
             .allowsHitTesting(active)
             .accessibilityHidden(!active)
             .transformPreference(NavigationBackKey.self) { if !active { $0 = [] } }

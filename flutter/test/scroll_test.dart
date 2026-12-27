@@ -1,5 +1,8 @@
 import 'dart:typed_data';
 
+// Keep the SDK spinner while the host supports Flutter 3.50 without extra packages.
+// ignore: deprecated_member_use
+import 'package:flutter/cupertino.dart' show CupertinoActivityIndicator;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:swift_host/swift_host.dart';
@@ -70,6 +73,56 @@ void main() {
     await rest(tester);
     expect(library.events, isNot(contains('primary 2')));
     expect(library.events, contains('scrollPhase 1 0.0'));
+  });
+
+  testWidgets('only a released pull refreshes, and completion settles at zero', (tester) async {
+    await show(tester, list(bounce: 4, height: 180));
+    final cancelled = await drag(tester, const Offset(100, 130), const Offset(0, 500));
+    await frame(tester);
+    expect(find.byType(CupertinoActivityIndicator), findsOneWidget);
+    await cancelled.cancel();
+    await rest(tester);
+    expect(library.events, isNot(contains('gesture 1 -60.0 0.0 0.0')));
+    final finger = await drag(tester, const Offset(100, 130), const Offset(0, 500));
+    await finger.up();
+    await frame(tester);
+    expect(library.events.where((event) => event == 'gesture 1 -60.0 0.0 0.0'), hasLength(1));
+    void update(int flags) {
+      library.batch((Writer()
+            ..op(2, 1)
+            ..u8(10)
+            ..scroll([200, 180], bounce: flags))
+          .batch());
+    }
+    update(12);
+    await frame(tester);
+    for (var i = 0; i < 30; i++) {
+      await frame(tester);
+    }
+    expect(offset().dy, closeTo(-60, 0.1));
+    update(4);
+    await frame(tester);
+    await rest(tester);
+    expect(offset(), Offset.zero);
+    expect(find.byType(CupertinoActivityIndicator), findsNothing);
+  });
+
+  testWidgets('a snapped target animates through the ordinary offset stream', (tester) async {
+    await show(tester, list(bounce: 16));
+    final finger = await drag(tester, const Offset(100, 300), const Offset(0, -120));
+    await finger.up();
+    await frame(tester);
+    expect(library.events, contains(startsWith('gesture 1 -61.0')));
+    library.batch((Writer()
+          ..op(2, 1)
+          ..u8(10)
+          ..scroll([200, 2000], bounce: 48, request: 1, offset: [0, 300]))
+        .batch());
+    await frame(tester);
+    expect(offset().dy, lessThan(300));
+    await rest(tester);
+    expect(offset().dy, closeTo(300, 0.1));
+    expect(sent().last, endsWith(' 1.0'));
   });
 
   testWidgets('the indicator uses the physical margins without reducing the viewport', (tester) async {

@@ -274,7 +274,7 @@ public struct _PlatformButton<Label: View>: View {
             // In inactive windows, accent-colored prominent buttons draw as plain bordered ones.
             var drawnStyle = style.value
             if drawnStyle == .borderedProminent, tint == nil, !env.appearsActive { drawnStyle = .bordered }
-            return .button(ResolvedButton(style: drawnStyle, isEnabled: env.isEnabled && env.allowsHitTesting, tint: tint, repeats: env._buttonRepeats, borderShape: env.buttonBorderShape, isOn: env._toggleButtonIsOn, colorScheme: env.colorScheme))
+            return .button(ResolvedButton(style: drawnStyle, isEnabled: env.isEnabled && env.allowsHitTesting, tint: tint, repeats: env._buttonRepeats, borderShape: env.buttonBorderShape, isOn: env._toggleButtonIsOn, colorScheme: env.colorScheme, hasShortcut: env.interfaceFamily == .phone && env.keyboardShortcut != nil))
         }
         var actions = RenderActions()
         let viewAttribute = view.attribute
@@ -287,7 +287,7 @@ public struct _PlatformButton<Label: View>: View {
         }
         actions.keyboardShortcut = {
             let env = AnyAttribute.withoutDependencies { environment.value }
-            return env.isEnabled ? env.keyboardShortcut : nil
+            return env.isEnabled && env.allowsHitTesting ? env.keyboardShortcut : nil
         }
         let render = inputs.makePlatformNode(content: content, actions: actions)
         let services = inputs.services
@@ -950,6 +950,10 @@ struct _TextInput: View {
                 writingTools: env.writingToolsBehavior, showsFormattingControls: env.textInputFormattingControlVisibility == .visible,
                 alignment: env.multilineTextAlignment
             )
+            if env.interfaceFamily == .phone {
+                resolved.submitLabel = env.submitLabel
+                resolved.keyboardScheme = env.colorScheme
+            }
             #if !canImport(ObjectiveC)
             resolved.keyboardType = env.keyboardType.rawValue
             switch env.textInputAutocapitalization?.kind {

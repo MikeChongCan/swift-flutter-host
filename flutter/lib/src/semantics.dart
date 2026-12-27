@@ -37,6 +37,21 @@ class WireAccessibility {
 
   /// In Swift's order: an action is performed by its place.
   final List<(SpokenAction, String)> actions;
+  List<String> inputLabels = const [];
+  List<(String, String, bool)> customContent = const [];
+
+  String get spokenHint => [
+    if (hint case final hint? when hint.isNotEmpty) hint,
+    for (final (name, value, important) in customContent)
+      if (!important) '$name, $value',
+    ...inputLabels,
+  ].join(', ');
+
+  String spokenLabel(String name) => [
+    if (name.isNotEmpty) name,
+    for (final (label, value, important) in customContent)
+      if (important) '$label, $value',
+  ].join(', ');
 
   bool get isHidden => _flags & 1 != 0;
   bool get isDisabled => _flags & 2 != 0;
@@ -95,7 +110,8 @@ class SpokenElement {
       ..isSemanticBoundary = true
       ..textDirection = host.scene.textDirection
       ..sortKey = OrdinalSortKey(order);
-    if (label.isNotEmpty) config.label = label;
+    final spoken = said?.spokenLabel(label) ?? label;
+    if (spoken.isNotEmpty) config.label = spoken;
     if (isScrolledAway) config.isHidden = true;
     if (isButton) config.isButton = true;
     if (isImage) config.isImage = true;
@@ -112,7 +128,7 @@ class SpokenElement {
     if (node.scroll != null && node.kind == NodeKind.scroll) _scrolls(config, host);
     if (said != null) {
       if (said.value case final value?) config.value = value;
-      if (said.hint case final hint?) config.hint = hint;
+      if (said.spokenHint.isNotEmpty) config.hint = said.spokenHint;
       if (said.identifier case final identifier?) config.identifier = identifier;
     }
     final deeds = [...node.deeds, ...others];
@@ -145,6 +161,9 @@ class SpokenElement {
       }
       named[action] = run(deed)!;
     }
+    if (node.scroll case final scroll? when scroll.canRefresh && !scroll.isRefreshing && isEnabled) {
+      named[const CustomSemanticsAction(label: 'Refresh')] = () => host.releaseScroll(node, -60);
+    }
     if (named.isNotEmpty) config.customSemanticsActions = named;
     return config;
   }
@@ -160,8 +179,16 @@ class SpokenElement {
       ..scrollPosition = (scroll.isVertical ? offset.dy : offset.dx).clamp(0, scroll.isVertical ? bottom : right).toDouble();
     if (!scroll.isEnabled) return;
     // A little of the page before stays, as with Flutter's own scroll views.
-    void by(Axis axis, double pages) =>
-        axis == Axis.vertical ? node.movers[axis]?.call(offset.dy + pages * size.height) : node.movers[axis]?.call(offset.dx + pages * size.width);
+    void by(Axis axis, double pages) {
+      if (host.scene.isCoveredByModal(node)) return;
+      final vertical = axis == Axis.vertical;
+      final target = vertical ? offset.dy + pages * size.height : offset.dx + pages * size.width;
+      if (scroll.snaps) {
+        host.releaseScroll(node, vertical ? -61 : -62, target);
+      } else {
+        node.movers[axis]?.call(target);
+      }
+    }
     if (scroll.isVertical && offset.dy < bottom) config.onScrollUp = () => by(Axis.vertical, 0.8);
     if (scroll.isVertical && offset.dy > 0) config.onScrollDown = () => by(Axis.vertical, -0.8);
     if (scroll.isHorizontal && offset.dx < right) config.onScrollLeft = () => by(Axis.horizontal, 0.8);
@@ -472,9 +499,10 @@ class _RenderFieldStop extends RenderProxyBox {
       ..isMergingSemanticsOfDescendants = true
       ..textDirection = host.scene.textDirection
       ..isEnabled = node.field?.isEnabled ?? true;
-    if (stop != null && stop.label.isNotEmpty) config.label = stop.label;
+    final label = said?.spokenLabel(stop?.label ?? '') ?? stop?.label ?? '';
+    if (label.isNotEmpty) config.label = label;
     if (stop?.isScrolledAway ?? false) config.isHidden = true;
-    if (said?.hint case final hint?) config.hint = hint;
+    if (said?.spokenHint case final hint? when hint.isNotEmpty) config.hint = hint;
     if (said?.identifier case final identifier?) config.identifier = identifier;
   }
 }

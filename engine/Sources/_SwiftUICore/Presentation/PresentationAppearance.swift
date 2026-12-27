@@ -27,9 +27,14 @@ public struct PresentationSizing: Hashable, Sendable {
 /// What a sheet's content asks of its presentation.
 public struct PresentationAppearance: Equatable, @unchecked Sendable {
     public var background: AnyShapeStyle?
+    var backgroundView: AnyView?
+    var backgroundAlignment: Alignment = .center
     public var cornerRadius: CGFloat?
     public var sizing = PresentationSizing.automatic
     public var isInteractiveDismissDisabled = false
+    var detents: SheetDetents?
+    var indicator: Visibility?
+    var interaction: PresentationBackgroundInteraction?
     /// Presents a confirmation instead of dismissing interactively.
     public var dismissConfirmation: (@MainActor () -> Void)?
 
@@ -37,8 +42,10 @@ public struct PresentationAppearance: Equatable, @unchecked Sendable {
 
     public static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.cornerRadius == rhs.cornerRadius && lhs.sizing == rhs.sizing && lhs.isInteractiveDismissDisabled == rhs.isInteractiveDismissDisabled
+            && lhs.detents == rhs.detents && lhs.indicator == rhs.indicator && lhs.interaction == rhs.interaction
             && (lhs.dismissConfirmation == nil) == (rhs.dismissConfirmation == nil)
             && GraphComparison.isIdentical(lhs.background, rhs.background)
+            && lhs.backgroundAlignment == rhs.backgroundAlignment && GraphComparison.isIdentical(lhs.backgroundView, rhs.backgroundView)
     }
 }
 
@@ -46,10 +53,17 @@ public struct PresentationAppearanceKey: PreferenceKey {
     public static var defaultValue: PresentationAppearance { PresentationAppearance() }
     public static func reduce(value: inout PresentationAppearance, nextValue: () -> PresentationAppearance) {
         let next = nextValue()
-        value.background = next.background ?? value.background
+        if let background = next.background {
+            value.background = background
+            value.backgroundView = next.backgroundView
+            value.backgroundAlignment = next.backgroundAlignment
+        }
         value.cornerRadius = next.cornerRadius ?? value.cornerRadius
         if next.sizing != .automatic { value.sizing = next.sizing }
         value.isInteractiveDismissDisabled = value.isInteractiveDismissDisabled || next.isInteractiveDismissDisabled
+        value.detents = next.detents ?? value.detents
+        value.indicator = next.indicator ?? value.indicator
+        value.interaction = next.interaction ?? value.interaction
         value.dismissConfirmation = next.dismissConfirmation ?? value.dismissConfirmation
     }
 }
@@ -60,11 +74,14 @@ extension View {
     }
 
     public func presentationBackground<S: ShapeStyle>(_ style: S) -> some View {
-        _presentationAppearance { $0.background = AnyShapeStyle(style) }
+        _presentationAppearance {
+            $0.background = AnyShapeStyle(style)
+            $0.backgroundView = nil
+        }
     }
 
     public func presentationBackground<V: View>(alignment: Alignment = .center, @ViewBuilder content: () -> V) -> some View {
-        background(alignment: alignment, content: content)._presentationAppearance { $0.background = AnyShapeStyle(Color.clear) }
+        modifier(SheetBackground(alignment: alignment, background: content()))
     }
 
     public func presentationCornerRadius(_ radius: CGFloat?) -> some View { _presentationAppearance { $0.cornerRadius = radius } }
@@ -90,17 +107,38 @@ extension View {
     }
 
     // iOS sheet behaviors without a macOS counterpart (sheets are window-modal panels).
-    public func presentationBackgroundInteraction(_ interaction: PresentationBackgroundInteraction) -> some View { _unsupported() }
     public func presentationCompactAdaptation(_ adaptation: PresentationAdaptation) -> some View { _unsupported(adaptation != .automatic) }
     public func presentationCompactAdaptation(horizontal: PresentationAdaptation, vertical: PresentationAdaptation) -> some View { _unsupported(horizontal != .automatic || vertical != .automatic) }
     public func presentationContentInteraction(_ behavior: PresentationContentInteraction) -> some View { _unsupported(behavior != .automatic) }
 }
 
-public struct PresentationBackgroundInteraction: Sendable {
-    public static let automatic = PresentationBackgroundInteraction()
-    public static let enabled = PresentationBackgroundInteraction()
-    public static let disabled = PresentationBackgroundInteraction()
-    public static func enabled(upThrough detent: PresentationDetent) -> PresentationBackgroundInteraction { .enabled }
+private struct SheetBackground<Background: View>: ViewModifier {
+    @Environment(\.isPhoneSheet) private var inSheet
+    let alignment: Alignment
+    let background: Background
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if inSheet {
+            content._presentationAppearance {
+                $0.background = AnyShapeStyle(Color.clear)
+                $0.backgroundView = AnyView(background)
+                $0.backgroundAlignment = alignment
+            }
+        } else {
+            content.background(alignment: alignment) { background }
+                ._presentationAppearance { $0.background = AnyShapeStyle(Color.clear) }
+        }
+    }
+}
+
+public struct PresentationBackgroundInteraction: Equatable, Sendable {
+    let limit: PresentationDetent?
+    public static let automatic = PresentationBackgroundInteraction(limit: nil)
+    public static let enabled = PresentationBackgroundInteraction(limit: .large)
+    public static let disabled = PresentationBackgroundInteraction(limit: nil)
+    public static func enabled(upThrough detent: PresentationDetent) -> PresentationBackgroundInteraction {
+        PresentationBackgroundInteraction(limit: detent)
+    }
 }
 
 public enum PresentationAdaptation: Sendable { case automatic, none, popover, sheet, fullScreenCover }

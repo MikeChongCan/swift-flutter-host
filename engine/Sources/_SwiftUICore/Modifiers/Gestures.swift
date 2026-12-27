@@ -6,14 +6,40 @@ import CoreGraphics
 // Gestures are recognized in the core from raw pointer events delivered by the backend
 // (`RenderActions.pointer`), so every platform behaves the same.
 
+/// Information Flutter needs before deciding which pointer stream wins.
+public struct TouchRequirements: Equatable, Sendable {
+    public var taps = 0
+    public var waitsForMoreTaps = false
+    public var drag: CGFloat?
+    public var hold: Double?
+    public var tolerance: CGFloat = 10
+    public var pinch = false
+    public var priority: GesturePriority = .normal
+    var space: CoordinateSpace = .local
+
+    func combining(_ other: Self) -> Self {
+        var result = self
+        result.taps = max(taps, other.taps)
+        result.drag = [drag, other.drag].compactMap { $0 }.min()
+        result.hold = [hold, other.hold].compactMap { $0 }.min()
+        if hold == nil { result.tolerance = other.tolerance }
+        if drag == nil { result.space = other.space }
+        result.pinch = pinch || other.pinch
+        return result
+    }
+}
+
 @MainActor
 public class _GestureRecognizer {
     enum State { case possible, active, ended, failed }
     var state = State.possible
+    var requirements = TouchRequirements()
     /// Called when the gesture ends or fails (resets `@GestureState`).
     var resetHandlers: [@MainActor () -> Void] = []
 
     func handle(_ event: PointerEvent) {}
+    func releasePress() {}
+    func tapTimeout() {}
 
     /// Goes on from `previous`, the recognizer of the touch before: every touch gets a recognizer of its own (with
     /// the closures of the latest update), and a double tap takes two.
@@ -63,8 +89,9 @@ class _TapRecognizer<Value>: _TypedRecognizer<Value> {
     let count: Int
     private var taps = 0
     private var start: PointerEvent?
+    private var lastLocation: CGPoint?
     private var lastTapTime: Double = -1
-    init(count: Int) { self.count = count }
+    init(count: Int) { self.count = count; super.init(); requirements.taps = count }
 
     func value(_ event: PointerEvent) -> Value { fatalError("Overridden") }
 
@@ -72,12 +99,13 @@ class _TapRecognizer<Value>: _TypedRecognizer<Value> {
         guard let previous = previous as? _TapRecognizer<Value>, previous.state == .possible else { return }
         taps = previous.taps
         lastTapTime = previous.lastTapTime
+        lastLocation = previous.lastLocation
     }
 
     override func handle(_ event: PointerEvent) {
         switch event.phase {
         case .began:
-            if event.timestamp - lastTapTime > 0.4 { taps = 0 }
+            if event.timestamp - lastTapTime > 0.4 || lastLocation.map({ distance($0, event.location) > 10 }) == true { taps = 0 }
             start = event
         case .moved:
             if event.pinch != nil { return finish(.failed) }
@@ -85,6 +113,7 @@ class _TapRecognizer<Value>: _TypedRecognizer<Value> {
         case .ended:
             guard let start, distance(start.location, event.location) <= 10 else { return finish(.failed) }
             taps += 1
+            lastLocation = event.location
             lastTapTime = event.timestamp
             if taps >= count {
                 taps = 0
@@ -105,7 +134,11 @@ public struct SpatialTapGesture: Gesture {
         self.coordinateSpace = coordinateSpace
     }
 
-    public func _makeRecognizer() -> _TypedRecognizer<Value> { SpatialRecognizer(count: count) }
+    public func _makeRecognizer() -> _TypedRecognizer<Value> {
+        let recognizer = SpatialRecognizer(count: count)
+        recognizer.requirements.space = coordinateSpace
+        return recognizer
+    }
 
     final class SpatialRecognizer: _TapRecognizer<Value> {
         override func value(_ event: PointerEvent) -> Value { Value(location: event.location) }
@@ -117,22 +150,43 @@ public struct LongPressGesture: Gesture {
     public var minimumDuration: Double
     public var maximumDistance: CGFloat
 
+    var pressing: ((Bool) -> Void)?
+
     public init(minimumDuration: Double = 0.5, maximumDistance: CGFloat = 10) {
         self.minimumDuration = minimumDuration
         self.maximumDistance = maximumDistance
     }
 
-    public func _makeRecognizer() -> _TypedRecognizer<Bool> { LongPressRecognizer(duration: minimumDuration, maximumDistance: maximumDistance) }
+    public func _makeRecognizer() -> _TypedRecognizer<Bool> {
+        let recognizer = LongPressRecognizer(duration: minimumDuration, maximumDistance: maximumDistance)
+        recognizer.pressing = pressing
+        return recognizer
+    }
 
     final class LongPressRecognizer: _TypedRecognizer<Bool> {
         let duration: Double
         let maximumDistance: CGFloat
         var start: PointerEvent?
         var generation = 0
+        var pressing: ((Bool) -> Void)?
+        var isPressing = false
+        override func finish(_ final: State) {
+            super.finish(final)
+            if final == .failed || start?.hostTimed != true { releasePress() }
+        }
+        override func releasePress() {
+            if isPressing {
+                isPressing = false
+                pressing?(false)
+            }
+        }
 
         init(duration: Double, maximumDistance: CGFloat) {
             self.duration = duration
             self.maximumDistance = maximumDistance
+            super.init()
+            requirements.hold = duration
+            requirements.tolerance = maximumDistance
         }
 
         override func handle(_ event: PointerEvent) {
@@ -140,7 +194,10 @@ public struct LongPressGesture: Gesture {
             case .began:
                 start = event
                 state = .active
+                isPressing = true
+                pressing?(true)
                 emitChanged(true)
+                if event.hostTimed { return }
                 generation += 1
                 let current = generation
                 DispatchQueue.main.asyncAfter(deadline: .now() + duration) { [weak self] in
@@ -153,6 +210,8 @@ public struct LongPressGesture: Gesture {
                 if let start, distance(start.location, event.location) > maximumDistance {
                     generation += 1
                     finish(.failed)
+                } else if event.holdDeadline, state == .active {
+                    emitEnded(true)
                 }
             case .ended:
                 if let start, state == .active, event.timestamp - start.timestamp >= duration {
@@ -192,7 +251,12 @@ public struct DragGesture: Gesture {
         self.coordinateSpace = coordinateSpace
     }
 
-    public func _makeRecognizer() -> _TypedRecognizer<Value> { DragRecognizer(minimumDistance: minimumDistance) }
+    public func _makeRecognizer() -> _TypedRecognizer<Value> {
+        let recognizer = DragRecognizer(minimumDistance: minimumDistance)
+        recognizer.requirements.drag = minimumDistance
+        recognizer.requirements.space = coordinateSpace
+        return recognizer
+    }
 
     final class DragRecognizer: _TypedRecognizer<Value> {
         let minimumDistance: CGFloat
@@ -293,6 +357,8 @@ final class _PinchRecognizer<Value>: _TypedRecognizer<Value> {
     init(starts: @escaping (PointerEvent.Pinch) -> Bool, value: @escaping (PointerEvent.Pinch) -> Value) {
         self.starts = starts
         self.value = value
+        super.init()
+        requirements.pinch = true
     }
 
     override func handle(_ event: PointerEvent) {
@@ -359,7 +425,9 @@ public struct _MapGesture<Base: Gesture, Value>: Gesture {
 @MainActor
 final class _ForwardingRecognizer<Value>: _TypedRecognizer<Value> {
     let inner: _GestureRecognizer
-    init(inner: _GestureRecognizer) { self.inner = inner }
+    override func releasePress() { inner.releasePress() }
+    override func tapTimeout() { inner.tapTimeout() }
+    init(inner: _GestureRecognizer) { self.inner = inner; super.init(); requirements = inner.requirements }
     override func handle(_ event: PointerEvent) {
         inner.handle(event)
         if inner.state == .failed, state != .failed { finish(.failed) }
@@ -398,10 +466,11 @@ public struct SimultaneousGesture<First: Gesture, Second: Gesture>: Gesture {
         let a = first._makeRecognizer()
         let b = second._makeRecognizer()
         let combined = _MultiRecognizer<Value>(children: [a, b])
-        a.changed.append { [unowned combined] in combined.emitChanged(Value(first: $0, second: nil)) }
-        b.changed.append { [unowned combined] in combined.emitChanged(Value(first: nil, second: $0)) }
-        a.ended.append { [unowned combined] in combined.report(Value(first: $0, second: nil)) }
-        b.ended.append { [unowned combined] in combined.report(Value(first: nil, second: $0)) }
+        var latest = Value(first: nil, second: nil)
+        a.changed.append { [unowned combined] in latest.first = $0; combined.emitChanged(latest) }
+        b.changed.append { [unowned combined] in latest.second = $0; combined.emitChanged(latest) }
+        a.ended.append { [unowned combined] in latest.first = $0; combined.completion = latest }
+        b.ended.append { [unowned combined] in latest.second = $0; combined.completion = latest }
         return combined
     }
 }
@@ -445,24 +514,44 @@ public struct ExclusiveGesture<First: Gesture, Second: Gesture>: Gesture {
 final class _MultiRecognizer<Value>: _TypedRecognizer<Value> {
     let children: [_GestureRecognizer]
     let exclusive: Bool
+    var completion: Value?
+    private var deferredTap: PointerEvent?
+    override func tapTimeout() {
+        guard let event = deferredTap, state == .possible else { return }
+        deferredTap = nil
+        children[1].handle(event)
+    }
+    override func releasePress() { for child in children { child.releasePress() } }
     init(children: [_GestureRecognizer], exclusive: Bool = false) {
         self.children = children
         self.exclusive = exclusive
+        super.init()
+        requirements = children.reduce(TouchRequirements()) { $0.combining($1.requirements) }
+        requirements.waitsForMoreTaps = exclusive && children[0].requirements.taps > children[1].requirements.taps && children[1].requirements.taps > 0
     }
     override func handle(_ event: PointerEvent) {
         for child in children where child.state != .failed && child.state != .ended {
+            if event.hostTimed, event.phase == .ended, requirements.waitsForMoreTaps,
+               child === children[1], children[0].state == .possible {
+                deferredTap = event
+                return
+            }
             child.handle(event)
-            if exclusive, child.state == .ended { break }
+            if exclusive, child.state == .ended {
+                var cancel = event
+                cancel.phase = .cancelled
+                for other in children where other !== child && other.state == .active { other.handle(cancel) }
+                break
+            }
         }
+        if event.phase == .cancelled { return finish(.failed) }
         if children.allSatisfy({ $0.state == .failed }) { return finish(.failed) }
         // One of two gestures ending leaves the other going (a pinch ends when a finger lifts, a drag goes on).
         guard !exclusive, state != .ended, children.contains(where: { $0.state == .ended }) else { return }
         if event.phase == .ended || event.phase == .cancelled || children.allSatisfy({ $0.state == .ended || $0.state == .failed }) {
-            finish(.ended)
+            if let completion { emitEnded(completion) }
         }
     }
-    /// A child ended: tells the handlers, and leaves ending the whole to `handle`.
-    func report(_ value: Value) { for handler in ended { handler(value) } }
     override func resume(from previous: _GestureRecognizer) {
         guard let previous = previous as? _MultiRecognizer<Value> else { return }
         for (child, old) in zip(children, previous.children) { child.resume(from: old) }
@@ -473,16 +562,22 @@ final class _MultiRecognizer<Value>: _TypedRecognizer<Value> {
 final class _SequenceRecognizer<Value>: _TypedRecognizer<Value> {
     let first: _GestureRecognizer
     let second: _GestureRecognizer
+    override func releasePress() { first.releasePress(); second.releasePress() }
     init(first: _GestureRecognizer, second: _GestureRecognizer) {
         self.first = first
         self.second = second
+        super.init()
+        requirements = first.requirements.combining(second.requirements)
     }
     override func handle(_ event: PointerEvent) {
         if first.state != .ended {
             first.handle(event)
             if first.state == .failed { finish(.failed) }
             if first.state == .ended, event.phase != .ended {
-                second.handle(PointerEvent(phase: .began, location: event.location, timestamp: event.timestamp))
+                var next = event
+                next.phase = .began
+                next.holdDeadline = false
+                second.handle(next)
             }
         } else {
             second.handle(event)
@@ -543,7 +638,7 @@ extension GestureState: _GraphComparable {
 
 // MARK: - Attaching gestures
 
-public enum GesturePriority { case normal, simultaneous, high }
+public enum GesturePriority: Sendable { case normal, simultaneous, high }
 
 public struct GestureMask: OptionSet, Sendable {
     public let rawValue: Int
@@ -563,17 +658,29 @@ public struct _GestureModifier<G: Gesture>: PlatformEffectModifier {
     static var hasActions: Bool { true }
     let gesture: G
     var isEnabled = true
-    var isSimultaneousGesture = false
+    var priority: GesturePriority = .normal
+    var isSimultaneousGesture: Bool { priority == .simultaneous }
     static var pathComponent: String { "gesture" }
     func effect(size: CGSize) -> DisplayEffect { isEnabled ? .tapTarget : .group }
 
     func actions(modifier: Attribute<Self>) -> RenderActions {
         let session = GestureSession()
         var actions = RenderActions()
+        actions.touch = { [weak modifier] in
+            guard let modifier else { return TouchRequirements() }
+            let current = modifier.value
+            var requirements = current.gesture._makeRecognizer().requirements
+            requirements.priority = current.priority
+            return requirements
+        }
         actions.pointer = { [weak modifier] event in
             guard let modifier else { return }
             AnyAttribute.withoutDependencies {
-                guard modifier.value.isEnabled else { session.recognizer = nil; return }
+                if event.tapTimeout { session.recognizer?.tapTimeout(); return }
+                defer {
+                    if event.phase == .ended || event.phase == .cancelled { session.recognizer?.releasePress() }
+                }
+                guard event.phase == .cancelled || modifier.value.isEnabled else { return }
                 if event.phase == .began || session.recognizer == nil || session.recognizer?.state == .ended || session.recognizer?.state == .failed {
                     if event.phase != .began { return }
                     let recognizer = modifier.value.gesture._makeRecognizer()
@@ -601,36 +708,33 @@ extension View {
     }
 
     public func simultaneousGesture<G: Gesture>(_ gesture: G, including mask: GestureMask = .all) -> some View {
-        modifier(_GestureModifier(gesture: gesture, isEnabled: mask.contains(.gesture), isSimultaneousGesture: true))
+        modifier(_GestureModifier(gesture: gesture, isEnabled: mask.contains(.gesture), priority: .simultaneous))
     }
 
     public func simultaneousGesture<G: Gesture>(_ gesture: G, isEnabled: Bool) -> some View {
-        modifier(_GestureModifier(gesture: gesture, isEnabled: isEnabled, isSimultaneousGesture: true))
+        modifier(_GestureModifier(gesture: gesture, isEnabled: isEnabled, priority: .simultaneous))
     }
 
     public func simultaneousGesture<G: Gesture>(_ gesture: G, name: String, isEnabled: Bool = true) -> some View {
-        modifier(_GestureModifier(gesture: gesture, isEnabled: isEnabled, isSimultaneousGesture: true))
+        modifier(_GestureModifier(gesture: gesture, isEnabled: isEnabled, priority: .simultaneous))
     }
 
     public func highPriorityGesture<G: Gesture>(_ gesture: G, isEnabled: Bool) -> some View {
-        modifier(_GestureModifier(gesture: gesture, isEnabled: isEnabled))
+        modifier(_GestureModifier(gesture: gesture, isEnabled: isEnabled, priority: .high))
     }
 
     public func highPriorityGesture<G: Gesture>(_ gesture: G, name: String, isEnabled: Bool = true) -> some View {
-        modifier(_GestureModifier(gesture: gesture, isEnabled: isEnabled))
+        modifier(_GestureModifier(gesture: gesture, isEnabled: isEnabled, priority: .high))
     }
 
     public func highPriorityGesture<G: Gesture>(_ gesture: G, including mask: GestureMask = .all) -> some View {
-        modifier(_GestureModifier(gesture: gesture, isEnabled: mask.contains(.gesture)))
+        modifier(_GestureModifier(gesture: gesture, isEnabled: mask.contains(.gesture), priority: .high))
     }
 
     public func onLongPressGesture(minimumDuration: Double = 0.5, maximumDistance: CGFloat = 10, perform action: @escaping @MainActor () -> Void, onPressingChanged: ((Bool) -> Void)? = nil) -> some View {
-        gesture(LongPressGesture(minimumDuration: minimumDuration, maximumDistance: maximumDistance)
-            .onChanged { pressing in onPressingChanged?(pressing) }
-            .onEnded { _ in
-                onPressingChanged?(false)
-                action()
-            })
+        var press = LongPressGesture(minimumDuration: minimumDuration, maximumDistance: maximumDistance)
+        press.pressing = onPressingChanged
+        return gesture(press.onEnded { _ in action() })
     }
 
     public func onTapGesture(count: Int = 1, coordinateSpace: CoordinateSpace = .local, perform action: @escaping @MainActor (CGPoint) -> Void) -> some View {

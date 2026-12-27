@@ -9,6 +9,7 @@ import 'package:flutter/widgets.dart';
 
 import 'host.dart';
 import 'row_gestures.dart';
+import 'sheet_gestures.dart';
 import 'scene.dart';
 import 'scroll.dart';
 import 'semantics.dart';
@@ -62,49 +63,55 @@ class _SwiftViewState extends State<SwiftView> {
   Widget _buildScene(BuildContext context, MediaQueryData query) {
     final host = widget.host;
     final direction = Directionality.maybeOf(context) ?? host.platformDirection;
-    final dark = query.platformBrightness == Brightness.dark;
-    final background = dark && widget.background == const Color(0xFFFFFFFF) ? const Color(0xFF000000) : widget.background;
+    bool dark() => host.scene.dark ?? query.platformBrightness == Brightness.dark;
+    Color? background() => dark() && widget.background == const Color(0xFFFFFFFF) ? const Color(0xFF000000) : widget.background;
     final scene = ListenableBuilder(
       // Another host counts its nodes from 1 again: nothing of the old one may be used for them.
       key: ObjectKey(host),
       listenable: host,
-      builder: (context, _) => PopScope<Object?>(
-        canPop: !host.canGoBack,
-        onPopInvokedWithResult: (didPop, _) {
-          if (!didPop) host.handleBack();
-        },
-        child: SceneSemantics(
-          host,
-          child: _SceneCanvas(
+      builder: (context, _) => ColoredBox(
+        color: background() ?? const Color(0x00000000),
+        child: PopScope<Object?>(
+          canPop: !host.canGoBack,
+          onPopInvokedWithResult: (didPop, _) {
+            if (!didPop) host.handleBack();
+          },
+          child: SceneSemantics(
             host,
-            children: [
-              _SceneButtons(host, child: const SizedBox.expand()),
-              for (final node in host.scene.scrolls)
-                _Placed(node, key: ValueKey(node.id), accepts: (position) => host.scene.scrollsAt(position).contains(node), child: SceneScroll(host, node)),
-              if (host.scene.hasGestures) Positioned.fill(child: RowGestures(host)),
-              for (final node in host.scene.fields)
-                _Placed(
-                  node,
-                  key: ValueKey(node.id),
-                  accepts: (position) => host.scene.fieldAt(node, position),
-                  child: IgnorePointer(
-                    ignoring: !node.isTouchable,
-                    child: ExcludeFocus(
-                      excluding: host.scene.isCoveredByModal(node),
-                      child: FieldSemantics(host, node, child: SwiftTextField(host, node, node.field!)),
+            child: _SceneCanvas(
+              host,
+              children: [
+                _SceneButtons(host, child: const SizedBox.expand()),
+                for (final node in host.scene.scrolls)
+                  _Placed(node, key: ValueKey(node.id), accepts: (position) => host.scene.scrollsAt(position).contains(node), child: SceneScroll(host, node)),
+                if (host.scene.hasGestures) Positioned.fill(child: RowGestures(host)),
+                if (host.scene.hasSheets) Positioned.fill(child: SheetGestures(host)),
+                for (final node in host.scene.focusable)
+                  Positioned.fill(key: ValueKey(node.id), child: _Focusable(host, node, node.wantsFocus!)),
+                for (final node in host.scene.fields)
+                  _Placed(
+                    node,
+                    key: ValueKey(node.id),
+                    accepts: (position) => host.scene.fieldAt(node, position),
+                    child: IgnorePointer(
+                      ignoring: !node.isTouchable,
+                      child: ExcludeFocus(
+                        excluding: host.scene.isCoveredByModal(node),
+                        child: FieldSemantics(host, node, child: SwiftTextField(host, node, node.field!)),
+                      ),
                     ),
                   ),
-                ),
-              // A release build only has the log.
-              if (kDebugMode && host.scene.reports.isNotEmpty) Align(alignment: Alignment.bottomRight, child: UnsupportedBanner(host.scene.reports)),
-            ],
+                // A release build only has the log.
+                if (kDebugMode && host.scene.reports.isNotEmpty) Align(alignment: Alignment.bottomRight, child: UnsupportedBanner(host.scene.reports)),
+              ],
+            ),
           ),
         ),
       ),
     );
     Widget content = Directionality(
       textDirection: direction,
-      child: background == null ? scene : ColoredBox(color: background, child: scene),
+      child: scene,
     );
     if (defaultTargetPlatform == TargetPlatform.android) {
       content = ListenableBuilder(
@@ -112,7 +119,7 @@ class _SwiftViewState extends State<SwiftView> {
         child: content,
         builder: (context, child) {
           final bar = host.scene.barColorAt(Offset(query.size.width / 2, query.viewPadding.top / 2));
-          final base = background ?? (dark ? const Color(0xFF000000) : const Color(0xFFFFFFFF));
+          final base = background() ?? (dark() ? const Color(0xFF000000) : const Color(0xFFFFFFFF));
           final visible = bar == null ? base : Color.alphaBlend(bar, base);
           return AnnotatedRegion<SystemUiOverlayStyle>(
             value: SystemUiOverlayStyle(
@@ -380,6 +387,63 @@ class _Area extends CustomClipper<Path> {
   bool shouldReclip(_Area old) => old.path != path;
 }
 
+/// The focusable controls share the scene's hit test, including clipping and modal order.
+class _Focusable extends StatefulWidget {
+  const _Focusable(this.host, this.node, this.wanted);
+  final SwiftHost host;
+  final SceneNode node;
+  final bool wanted;
+
+  @override
+  State<_Focusable> createState() => _FocusableState();
+}
+
+class _FocusableState extends State<_Focusable> {
+  final focus = FocusNode();
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.wanted) focus.requestFocus();
+  }
+
+  @override
+  void didUpdateWidget(_Focusable old) {
+    super.didUpdateWidget(old);
+    if (widget.wanted != old.wanted) widget.wanted ? focus.requestFocus() : focus.unfocus();
+  }
+
+  @override
+  void dispose() {
+    if (widget.host.focusedNode == widget.node.id) widget.host.focusedNode = null;
+    focus.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Focus(
+    focusNode: focus,
+    includeSemantics: false,
+    canRequestFocus: !widget.host.scene.isCoveredByModal(widget.node),
+    onFocusChange: (focused) {
+      final host = widget.host, id = widget.node.id;
+      if (focused) {
+        host.focusedNode = id;
+      } else if (host.focusedNode == id) {
+        host.focusedNode = null;
+      }
+      host.send(focused ? HostEvent.focusGained : HostEvent.focusLost, id);
+    },
+    child: Listener(
+      behavior: HitTestBehavior.translucent,
+      onPointerDown: (event) {
+        if (widget.host.scene.focusAt(event.localPosition) == widget.node) focus.requestFocus();
+      },
+      child: const SizedBox.expand(),
+    ),
+  );
+}
+
 /// Flutter's own text field, whose text belongs to Swift's binding (plan, rules 19 to 21).
 class SwiftTextField extends StatefulWidget {
   const SwiftTextField(this.host, this.node, this.content, {super.key});
@@ -441,6 +505,7 @@ class SwiftTextFieldState extends State<SwiftTextField> {
   @override
   void dispose() {
     final host = widget.host, id = _id;
+    if (host.focusedNode == id) host.focusedNode = null;
     host.fieldWriters.remove(id);
     // Only the view has gone, and nobody listens to the focus any more.
     if (_hadFocus && _isInScene) scheduleMicrotask(() => host.send(HostEvent.focusLost, id));
@@ -449,7 +514,15 @@ class SwiftTextFieldState extends State<SwiftTextField> {
     super.dispose();
   }
 
-  void _focusChanged() => widget.host.send(focus.hasFocus ? HostEvent.focusGained : HostEvent.focusLost, _id);
+  void _focusChanged() {
+    final host = widget.host;
+    if (focus.hasFocus) {
+      host.focusedNode = _id;
+    } else if (host.focusedNode == _id) {
+      host.focusedNode = null;
+    }
+    host.send(focus.hasFocus ? HostEvent.focusGained : HostEvent.focusLost, _id);
+  }
 
   /// The user changed the text, the selection or the composition. Swift gets it in this call and may answer in it.
   void _edited() {
@@ -515,7 +588,7 @@ class SwiftTextFieldState extends State<SwiftTextField> {
     );
     final strut = lines == null ? null : StrutStyle.fromTextStyle(style, forceStrutHeight: false);
     // Swift resolves the primary label in the field's own environment.
-    final dark = switch (content.color) {
+    final dark = content.darkKeyboard ?? switch (content.color) {
       const Color(0xFFFFFFFF) => true,
       const Color(0xFF000000) => false,
       _ => MediaQuery.platformBrightnessOf(context) == Brightness.dark,
@@ -536,7 +609,16 @@ class SwiftTextFieldState extends State<SwiftTextField> {
       cursorHeight: lines == null ? null : (lines.height * ratio).ceil() / ratio,
       cursorColor: const Color(0xFF007AFF),
       backgroundCursorColor: const Color(0xFF8E8E93),
-      textInputAction: search ? TextInputAction.search : null,
+      keyboardAppearance: dark ? Brightness.dark : Brightness.light,
+      textInputAction: switch (content.submitLabel) {
+        1 => TextInputAction.done,
+        2 => TextInputAction.go,
+        3 => TextInputAction.send,
+        6 => TextInputAction.search,
+        7 => TextInputAction.unspecified,
+        8 => TextInputAction.next,
+        _ => search ? TextInputAction.search : null,
+      },
       onSubmitted: (_) => widget.host.send(HostEvent.submit, _id),
       onEditingComplete: () {},
       selectionControls: null,

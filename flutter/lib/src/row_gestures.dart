@@ -26,6 +26,13 @@ class RowGestures extends StatelessWidget {
         behavior: HitTestBehavior.opaque,
         excludeFromSemantics: true,
         gestures: {
+          if (host.scene.hasTouch)
+            _TouchRecognizer: GestureRecognizerFactoryWithHandlers<_TouchRecognizer>(
+              () => _TouchRecognizer(host),
+              (recognizer) => recognizer
+                ..left = math.max(insets.left, rtl ? 0.0 : fallback)
+                ..right = screen.size.width - math.max(insets.right, rtl ? fallback : 0.0),
+            ),
           _RowRecognizer: GestureRecognizerFactoryWithHandlers<_RowRecognizer>(
             () => _RowRecognizer(host),
             (recognizer) => recognizer
@@ -255,6 +262,186 @@ class _RowRecognizer extends OneSequenceGestureRecognizer {
   void dispose() {
     _finish(cancelled: true);
     _ticker.dispose();
+    super.dispose();
+  }
+}
+
+/// Swift owns recognition and callbacks. Compete for a Flutter pointer only
+/// once the corresponding Swift gesture can take it. Simultaneous observers
+/// keep their routes even when a button or scroll view wins.
+class _TouchRecognizer extends OneSequenceGestureRecognizer {
+  _TouchRecognizer(this.host);
+  final SwiftHost host;
+  double left = 0, right = 0;
+  final _points = <int, Offset>{};
+  final _timers = <SceneNode, Timer>{};
+  final _pendingTaps = <SceneNode, Timer>{};
+  final _targets = <SceneNode>[];
+  Offset _origin = Offset.zero, _span = Offset.zero;
+  bool _claimed = false, _atEdge = false;
+  SceneNode? _primary;
+
+  @override
+  String get debugDescription => 'SwiftUI touch';
+
+  bool _current(SceneNode node) =>
+      identical(host.scene.nodes[node.id], node) &&
+      node.gesture?.touchFlags != null && node.isTouchable &&
+      node.accessibility?.isDisabled != true && !host.scene.isCoveredByModal(node);
+
+  Offset _local(SceneNode node, Offset point) =>
+      MatrixUtils.transformPoint(Matrix4.inverted(node.toScene), point);
+
+  void _send(SceneNode node, double phase, Offset position) {
+    if (!identical(host.scene.nodes[node.id], node)) return;
+    final local = _local(node, position);
+    host.send(HostEvent.accessibilityAction, node.id, phase, local.dx, local.dy);
+  }
+
+  void _claim(SceneNode node) {
+    if (_claimed || node != _primary) return;
+    _claimed = true;
+    resolve(GestureDisposition.accepted);
+  }
+
+  @override
+  void handleNonAllowedPointer(PointerDownEvent event) {}
+
+  @override
+  void addAllowedPointer(PointerDownEvent event) {
+    final point = event.localPosition;
+    final hits = host.scene.gesturesAt(point);
+    if (_points.isNotEmpty) {
+      if (_points.length != 1 || !_targets.any((n) => n.gesture?.pinch == true && hits.contains(n))) return;
+      _points[event.pointer] = point;
+      super.addAllowedPointer(event);
+      _span = point - _origin;
+      for (final node in _targets.toList()) {
+        if (node.gesture?.pinch != true) {
+          _cancel(node);
+        } else {
+          _claim(node);
+          _send(node, -45, (_origin + point) / 2);
+        }
+      }
+      return;
+    }
+    if (host.scene.openRowAt(point) != null) return;
+    final candidates = hits.where((n) => n.gesture?.touchFlags != null && _current(n));
+    _targets.addAll(candidates.where((n) => n.gesture!.simultaneous));
+    _primary = candidates.where((n) => n.gesture!.high).lastOrNull;
+    if (_primary == null && !hits.any((n) => n.gesture!.isSlider || n.gesture!.isHandle)) {
+      _primary = candidates.where((n) => !n.gesture!.simultaneous).firstOrNull;
+    }
+    if (_primary != null) _targets.add(_primary!);
+    if (_targets.isEmpty) return;
+    _atEdge = event.position.dx < left || event.position.dx >= right;
+    _origin = _points[event.pointer] = point;
+    super.addAllowedPointer(event);
+    for (final node in _targets) {
+      final gesture = node.gesture!;
+      _pendingTaps.remove(node)?.cancel();
+      _send(node, -40, point);
+      if (gesture.drag == 0 && !_atEdge) _claim(node);
+      if (gesture.hold >= 0) {
+        _timers[node] = Timer(Duration(microseconds: (gesture.hold * 1e6).round()), () {
+          _timers.remove(node);
+          if (!_current(node)) return _cancel(node);
+          _claim(node);
+          _send(node, -44, _points.values.first);
+        });
+      }
+    }
+    if (_primary == null) resolve(GestureDisposition.rejected);
+  }
+
+  @override
+  void handleEvent(PointerEvent event) {
+    if (!_points.containsKey(event.pointer)) return;
+    _points[event.pointer] = event.localPosition;
+    final position = _points.values.first;
+    final delta = position - _origin;
+    for (final node in _targets.toList()) {
+      if (!_current(node)) {
+        _cancel(node);
+        continue;
+      }
+      final gesture = node.gesture!;
+      if (event is PointerMoveEvent) {
+        if (_points.length == 2) {
+          final span = _points.values.last - position;
+          if (_span.distance > 0) {
+            final theta = span.direction - _span.direction;
+            host.send(HostEvent.accessibilityAction, node.id, -46, span.distance / _span.distance,
+                math.atan2(math.sin(theta), math.cos(theta)) * 180 / math.pi);
+          }
+          continue;
+        }
+        if (delta.distance > gesture.tolerance) _timers.remove(node)?.cancel();
+        if (_atEdge && delta.dx.abs() > delta.dy.abs() && delta.distance > 5) {
+          _cancel(node);
+          continue;
+        }
+        if (gesture.drag >= 0 && delta.distance >= gesture.drag) _claim(node);
+        _send(node, -41, position);
+      } else if (event is PointerUpEvent && gesture.taps && delta.distance <= 10 &&
+          (gesture.high || host.scene.buttonAt(_origin) == null)) {
+        _claim(node);
+      }
+    }
+    if (event is PointerUpEvent || event is PointerCancelEvent) {
+      _finish(cancel: event is PointerCancelEvent);
+    }
+  }
+
+  void _cancel(SceneNode node) {
+    _timers.remove(node)?.cancel();
+    if (_targets.remove(node)) _send(node, -43, _origin);
+    if (node == _primary) _primary = null;
+  }
+
+  void _finish({required bool cancel}) {
+    if (_points.isEmpty) return;
+    if (!_claimed) resolve(GestureDisposition.rejected);
+    for (final node in _targets.toList()) {
+      if (cancel || !_current(node)) {
+        _cancel(node);
+      } else {
+        _timers.remove(node)?.cancel();
+        final position = _points.values.first;
+        _send(node, -42, position);
+        if (node.gesture?.waitsForMoreTaps == true) {
+          _pendingTaps[node] = Timer(const Duration(milliseconds: 400), () {
+            _pendingTaps.remove(node);
+            if (_current(node)) _send(node, -47, position);
+          });
+        }
+      }
+    }
+    for (final pointer in _points.keys) {
+      stopTrackingPointer(pointer);
+    }
+    _points.clear();
+    _targets.clear();
+    _primary = null;
+    _claimed = false;
+  }
+
+  @override
+  void rejectGesture(int pointer) {
+    if (_points.containsKey(pointer) && _primary != null) _cancel(_primary!);
+  }
+
+  @override
+  void acceptGesture(int pointer) {}
+
+  @override
+  void didStopTrackingLastPointer(int pointer) {}
+
+  @override
+  void dispose() {
+    _finish(cancel: true);
+    for (final timer in _pendingTaps.values) { timer.cancel(); }
     super.dispose();
   }
 }

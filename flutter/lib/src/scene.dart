@@ -38,6 +38,7 @@ enum NodeKind {
   transform(0x60),
   projection(0x61),
   drawing(0x78),
+  sheet(0x94),
   unsupported(255);
 
   const NodeKind(this.code);
@@ -68,6 +69,8 @@ class FieldContent {
   final WireFont font;
   final ui.Color color;
   final bool isEnabled, isSecure, isMultiline, wantsFocus;
+  int submitLabel = 0;
+  bool? darkKeyboard;
 }
 
 /// What Swift says of a scroll view. The offset is not in it: that belongs to Flutter.
@@ -83,6 +86,7 @@ class ScrollContent {
     indicatorInsets = _flags & 128 == 0
         ? EdgeInsets.zero
         : EdgeInsets.fromLTRB(reader.f32(), reader.f32(), reader.f32(), reader.f32());
+    refreshTitleHeight = _bounce & 64 == 0 ? 0 : reader.f32();
   }
 
   final int _flags, _bounce;
@@ -95,6 +99,7 @@ class ScrollContent {
   final ui.Offset requestedOffset, _anchor;
   final bool _hasAnchor;
   late final EdgeInsets indicatorInsets;
+  late final double refreshTitleHeight;
 
   /// Which part of the content is shown first, 0 to 1.
   ui.Offset? get anchor => _hasAnchor ? _anchor : null;
@@ -108,6 +113,10 @@ class ScrollContent {
   bool get dismissesKeyboard => _flags & 64 != 0;
   bool get bouncesOnlyIfLargeHorizontally => _bounce & 1 != 0;
   bool get bouncesOnlyIfLargeVertically => _bounce & 2 != 0;
+  bool get canRefresh => _bounce & 4 != 0;
+  bool get isRefreshing => _bounce & 8 != 0;
+  bool get snaps => _bounce & 16 != 0;
+  bool get animatesRequest => _bounce & 32 != 0;
 }
 
 /// The directions are physical. Swift resolves leading and trailing before sending them.
@@ -118,6 +127,21 @@ class GestureContent {
       speed = reader.f32();
     }
   }
+
+  GestureContent.touch(WireReader reader)
+      : _flags = 0,
+        touchFlags = reader.u8(),
+        drag = reader.f32(),
+        hold = reader.f32(),
+        tolerance = reader.f32();
+
+  int? touchFlags;
+  double drag = -1, hold = -1, tolerance = 0;
+  bool get high => (touchFlags ?? 0) & 1 != 0;
+  bool get simultaneous => (touchFlags ?? 0) & 2 != 0;
+  bool get pinch => (touchFlags ?? 0) & 4 != 0;
+  bool get waitsForMoreTaps => (touchFlags ?? 0) & 16 != 0;
+  bool get taps => (touchFlags ?? 0) & 8 != 0;
 
   final int _flags;
   double edge = 0, speed = 0;
@@ -202,9 +226,11 @@ class SceneNode {
 
   ScrollContent? scroll;
   GestureContent? gesture;
+  double sheetExpansion = 0;
 
   /// A held row must follow the finger on every frame, without an animation per step.
   void Function(double offset)? jumpVertically;
+  void Function(double velocity)? flingVertically;
 
   /// How far the children are moved to the left and up. Zero for all but scroll views.
   ui.Offset scrollOffset = ui.Offset.zero;
@@ -226,6 +252,7 @@ class SceneNode {
 
   /// What accessibility modifiers say.
   WireAccessibility? accessibility;
+  bool? wantsFocus;
 
   /// What a screen reader calls a picture. Empty: nothing.
   String pictureName = '';
@@ -240,7 +267,7 @@ class SceneNode {
   /// Whether the node has a picture of its own, not only that of its children.
   bool get drawsItself => switch (kind) {
     NodeKind.text || NodeKind.color || NodeKind.unsupported || NodeKind.shape || NodeKind.image || NodeKind.symbol || NodeKind.drawing => true,
-    NodeKind.transform || NodeKind.projection || NodeKind.container || NodeKind.textField || NodeKind.button || NodeKind.opacity || NodeKind.clip || NodeKind.scroll || NodeKind.untouchable || NodeKind.contentShape || NodeKind.gesture => false,
+    NodeKind.transform || NodeKind.projection || NodeKind.container || NodeKind.textField || NodeKind.button || NodeKind.opacity || NodeKind.clip || NodeKind.scroll || NodeKind.untouchable || NodeKind.contentShape || NodeKind.gesture || NodeKind.sheet => false,
   };
 
   bool isEnabled = true;
@@ -437,6 +464,9 @@ class Scene {
   final _dataImages = <int, EncodedPicture>{};
 
   ui.Image? encodedImage(int id) => _dataImages[id]?.image;
+  bool? dark;
+  final keyHandlers = <int>{};
+  final focusable = <SceneNode>{};
 
   /// Of the whole view, for the screen reader. Texts bring their own.
   ui.TextDirection textDirection = ui.TextDirection.ltr;
@@ -516,7 +546,10 @@ class Scene {
 
   final _scrolls = <SceneNode>{};
   final _gestures = <SceneNode>{};
+  final _sheets = <SceneNode>{};
+  bool get hasSheets => _sheets.isNotEmpty;
   final _movingRows = <SceneNode>{};
+  bool get hasTouch => _gestures.any((node) => node.gesture?.touchFlags != null);
   bool get hasGestures => _gestures.isNotEmpty;
 
   /// A tap away from the row closes it, except on a layer in front of its list.
@@ -624,7 +657,10 @@ class Scene {
         nodes.remove(id);
         _scrolls.remove(node);
         _gestures.remove(node);
+        _sheets.remove(node);
         _movingRows.remove(node);
+        keyHandlers.remove(id);
+        focusable.remove(node);
       case 6:
         node
           ..opacity = reader.f32()
@@ -643,12 +679,33 @@ class Scene {
         node.pictureName = reader.string();
       case 10:
         services.add(ServiceRequest.read(reader));
+      case 0x9c:
+        final scheme = reader.u8();
+        dark = scheme == 0 ? null : scheme == 2;
+      case 0x9d:
+        node.field!
+          ..submitLabel = reader.u8()
+          ..darkKeyboard = reader.flag();
+      case 0x9e:
+        node.accessibility!
+          ..inputLabels = List.generate(reader.i32(), (_) => reader.string())
+          ..customContent = List.generate(reader.i32(), (_) => (reader.string(), reader.string(), reader.flag()));
+      case 0x9f:
+        if (reader.flag()) {
+          keyHandlers.add(id);
+        } else {
+          keyHandlers.remove(id);
+        }
+      case 0xa0:
+        node.wantsFocus = reader.flag();
+        focusable.add(node);
       default:
         throw FormatException('unknown operation $op');
     }
   }
 
   void _content(SceneNode node, WireReader reader, {bool fromData = false}) {
+    if (focusable.remove(node)) node.wantsFocus = null;
     final code = reader.u8();
     node.layer = code >= 0x64 && code <= 0x68 ? SceneLayer.read(code, reader) : null;
     node.shadow = code == 0x62 || code == 0x63 ? DropShadow.read(reader) : null;
@@ -656,6 +713,7 @@ class Scene {
       ..kind = switch (code) {
         0x62 || >= 0x64 && <= 0x68 => NodeKind.container,
         0x63 => NodeKind.shape,
+        0x90 => NodeKind.gesture,
         _ => NodeKind.of(code),
       }
       .._anchored = null
@@ -685,6 +743,7 @@ class Scene {
       node.gesture = null;
       _movingRows.remove(node);
     }
+    _sheets.remove(node);
     switch (node.kind) {
       case NodeKind.transform:
         final dx = reader.f32(), dy = reader.f32(), sx = reader.f32(), sy = reader.f32(), angle = reader.f32();
@@ -695,8 +754,11 @@ class Scene {
         final a = reader.f32(), b = reader.f32(), p = reader.f32();
         final c = reader.f32(), d = reader.f32(), q = reader.f32();
         node._effect = Matrix4(a,b,0,p, c,d,0,q, 0,0,1,0, reader.f32(),reader.f32(),0,reader.f32());
+      case NodeKind.sheet:
+        node.sheetExpansion = reader.f32();
+        _sheets.add(node);
       case NodeKind.gesture:
-        node.gesture = GestureContent.read(reader);
+        node.gesture = code == 0x90 ? GestureContent.touch(reader) : GestureContent.read(reader);
         _gestures.add(node);
         if (node.gesture!.isMoving) _movingRows.add(node);
       case NodeKind.container || NodeKind.untouchable:
@@ -745,8 +807,13 @@ class Scene {
         if (scroll.request != node.scrollRequest) {
           node
             ..scrollRequest = scroll.request
-            ..isAnchored = true
-            .._moveScroll(scroll.requestedOffset);
+            ..isAnchored = true;
+          if (scroll.animatesRequest && node.movers.isNotEmpty) {
+            node.movers[Axis.horizontal]?.call(scroll.requestedOffset.dx);
+            node.movers[Axis.vertical]?.call(scroll.requestedOffset.dy);
+          } else {
+            node._moveScroll(scroll.requestedOffset);
+          }
         }
       case NodeKind.unsupported:
         node.unsupported = reader.string();
@@ -786,6 +853,13 @@ class Scene {
   bool fieldAt(SceneNode field, ui.Offset position) =>
       identical(_hit(root, position), field) && identical(_buttonOrFieldAt(root, position), field);
 
+  SceneNode? focusAt(ui.Offset position) {
+    for (var node = _hit(root, position); node != null; node = node.parent) {
+      if (node.wantsFocus != null) return node;
+    }
+    return null;
+  }
+
   bool isCoveredByModal(SceneNode node) {
     final modal = activeModal(root);
     if (modal == null) return false;
@@ -806,7 +880,7 @@ class Scene {
     }
     // The backdrop belongs to the modal. Empty space in a sheet must not
     // fall through to a button or an editable field in the presenting page.
-    if (node.accessibility?.adds(Trait.modal) == true) return node;
+    if (node.accessibility?.adds(Trait.modal) == true || node.kind == NodeKind.sheet && (ui.Offset.zero & node.frame.size).contains(local)) return node;
     if (!(ui.Offset.zero & node.frame.size).contains(local)) return null;
     return node.kind == NodeKind.textField || (node.kind == NodeKind.button && node.isEnabled) ? node : null;
   }
@@ -816,6 +890,13 @@ class Scene {
     final result = <SceneNode>[];
     _hit(root, position, scrolls: result);
     return result;
+  }
+
+  SceneNode? sheetAt(ui.Offset position) {
+    for (var node = _hit(root, position); node != null; node = node.parent) {
+      if (node.kind == NodeKind.sheet) return node;
+    }
+    return null;
   }
 
   /// Like scrollsAt, but for a slider, a row, its handle and any menu around it.
@@ -840,7 +921,8 @@ class Scene {
     final covers = node.accessibility?.adds(Trait.modal) == true ||
         (isInside &&
             switch (node.kind) {
-              NodeKind.transform || NodeKind.projection || NodeKind.container || NodeKind.opacity || NodeKind.clip || NodeKind.untouchable => false,
+              NodeKind.container => node.wantsFocus != null,
+              NodeKind.transform || NodeKind.projection || NodeKind.opacity || NodeKind.clip || NodeKind.untouchable => false,
               NodeKind.contentShape => true,
               NodeKind.color => node.color!.a > 0,
               // Not a border: the fingers go through its inside.
@@ -1012,7 +1094,7 @@ class Scene {
       case NodeKind.symbol:
         node.symbol!.paint(canvas, size);
       case NodeKind.transform || NodeKind.projection:
-      case NodeKind.container || NodeKind.textField || NodeKind.button || NodeKind.opacity || NodeKind.clip || NodeKind.untouchable || NodeKind.contentShape || NodeKind.gesture:
+      case NodeKind.container || NodeKind.textField || NodeKind.button || NodeKind.opacity || NodeKind.clip || NodeKind.untouchable || NodeKind.contentShape || NodeKind.gesture || NodeKind.sheet:
         break;
       case NodeKind.scroll:
         if (node.scroll!.clips) canvas.clipRect(ui.Offset.zero & size);

@@ -361,6 +361,20 @@ final class ViewListContainer {
         items.setLabel("items \(inputs.path)")
         items.order = inputs.depth
         self.items = items
+        if filter == nil, let targets = inputs.scrollTargets, let enabled = inputs.targetLayout {
+            let spaceOrigin = inputs.spaceOrigin
+            targets.addLayout(self) { [weak self] in
+                guard enabled.value, let self else { return [] }
+                let origin = spaceOrigin?.peekValue ?? .zero
+                return self.items.value.compactMap { item in
+                    guard let frame = item.space?.frame ?? item.geometry?.peekValue?.frame else { return nil }
+                    return (item.id.lastExplicit, frame.offsetBy(dx: origin.x, dy: origin.y))
+                }
+            }
+            inputs.subgraph.onDestroy { [weak targets, weak self] in
+                if let self { targets?.removeLayout(self) }
+            }
+        }
         let isStatic = list.isStatic
         if let filter {
             // A filtered (lazy) container keeps the flattened list in its own attribute: it changes
@@ -446,6 +460,8 @@ final class ViewListContainer {
         let renderer = inputs.host.renderer
         let itemGroup = renderer.makeGroup(path: inputs.path)
         var childInputs = inputs
+        childInputs.insideTargetLayout = inputs.insideTargetLayout || inputs.targetLayout != nil
+        childInputs.targetLayout = nil
         childInputs.subgraph = subgraph
         childInputs.depth += 1
         childInputs.stackAxis = childAxis

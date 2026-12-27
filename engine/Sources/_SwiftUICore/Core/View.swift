@@ -194,6 +194,9 @@ public struct _ViewInputs {
     var scrollViewport: Attribute<CGRect>?
     /// Scroll targets of the enclosing scroll view (`.id` views, lazy stacks) for ScrollViewReader.
     var scrollTargets: ScrollTargets?
+    /// Only the first marked layout contributes its direct children to snapping.
+    var targetLayout: Attribute<Bool>?
+    var insideTargetLayout = false
     /// Where this view's geometry space starts in the enclosing scroll content (or root) space:
     /// nil there, the item's origin inside an item that starts its own space (see
     /// `ViewListContainer.isolatesItems`).

@@ -17,6 +17,8 @@ public final class ViewGraph: AttributeGraphDelegate {
     let safeAreas: Attribute<SafeAreas>
     private let proposal: Attribute<ProposedViewSize>
     private let environment: Attribute<EnvironmentValues>
+    /// The host's scheme survives a temporary override from the root preference.
+    private var systemScheme: ColorScheme
     private var rootOutputs: _ViewOutputs!
     private(set) var presentations: PresentationRegistry!
     private var layerOutputs: _ViewOutputs?
@@ -120,6 +122,7 @@ public final class ViewGraph: AttributeGraphDelegate {
         rootEnvironment._fileDialogs = FileDialogPresenter { [weak backend] request, completion in
             if let backend { backend.presentFileDialog(request, completion: completion) } else { completion(nil) }
         }
+        systemScheme = rootEnvironment.colorScheme
         self.environment = Attribute(rootSubgraph, value: rootEnvironment)
         graph.delegate = self
         animationTime = Attribute(rootSubgraph, value: 0, isEqual: { $0 == $1 })
@@ -183,7 +186,15 @@ public final class ViewGraph: AttributeGraphDelegate {
         let windowAttribute = rootOutputs.preferences.attribute(for: WindowConfigurationKey.self, in: rootSubgraph)
         let windowObserver = Attribute<WindowConfiguration>(rootSubgraph, isEqual: { $0 == $1 }) { windowAttribute?.value ?? WindowConfiguration() }
         windowObserver.onChange = { [unowned self] configuration in
-            enqueueAfterUpdate { [unowned self] in windowConfiguration = configuration }
+            enqueueAfterUpdate { [unowned self] in
+                windowConfiguration = configuration
+                guard phone else { return }
+                var values = _environment
+                let scheme = configuration.preferredColorScheme ?? systemScheme
+                guard values.colorScheme != scheme else { return }
+                values.colorScheme = scheme
+                self.environment.setValue(values)
+            }
         }
         windowObserver.isEager = true
 
@@ -242,7 +253,13 @@ public final class ViewGraph: AttributeGraphDelegate {
 
     public func setEnvironment(_ transform: (inout EnvironmentValues) -> Void) {
         var values = environment.peekValue ?? EnvironmentValues()
+        let phone = values.interfaceFamily == .phone
+        if phone { values.colorScheme = systemScheme }
         transform(&values)
+        if phone {
+            systemScheme = values.colorScheme
+            if let scheme = windowConfiguration.preferredColorScheme { values.colorScheme = scheme }
+        }
         environment.setValue(values)
     }
 
@@ -403,6 +420,10 @@ public final class ViewGraph: AttributeGraphDelegate {
     @discardableResult
     public func performKeyboardShortcut(_ shortcut: KeyboardShortcut) -> Bool {
         guard !isCovered else { return false }
+        return performShortcut(shortcut, in: renderer.root)
+    }
+
+    private func performShortcut(_ shortcut: KeyboardShortcut, in root: RenderNode) -> Bool {
         func visit(_ node: RenderNode) -> Bool {
             if node.actions.keyboardShortcut?() == shortcut, let action = node.actions.primary {
                 action()
@@ -411,7 +432,47 @@ public final class ViewGraph: AttributeGraphDelegate {
             for child in node.children where visit(child) { return true }
             return false
         }
-        return visit(renderer.root)
+        return visit(root)
+    }
+
+    /// Hardware input follows the focused view's ancestry. Shortcuts are available
+    /// throughout the front presentation, including when nothing has focus.
+    public func handleHardwareKey(_ press: KeyPress, focused: RenderNode?) -> Bool {
+        func modal(in node: RenderNode) -> RenderNode? {
+            for child in node.children.reversed() {
+                if let modal = modal(in: child) { return modal }
+            }
+            return node.accessibility?.traits.contains(.isModal) == true ? node : nil
+        }
+        let scope = modal(in: renderer.root) ?? renderer.root
+        if let focused {
+            if focused.accessibility?.isDisabled == true { return false }
+            if case .textField(let field) = focused.content, !field.isEnabled { return false }
+            var path: [RenderNode] = []
+            var current: RenderNode? = focused
+            while let node = current {
+                path.append(node)
+                if node === scope { break }
+                current = node.parent
+            }
+            guard path.last === scope else { return false }
+            // An onKeyPress inside a focusable modifier is part of that control.
+            func inside(_ node: RenderNode) -> Bool {
+                for child in node.children.reversed() {
+                    if child.accessibility?.isDisabled == true { continue }
+                    if case .effect(.focusable) = child.content { continue }
+                    if inside(child) || child.actions.keyPress?(press) == .handled { return true }
+                }
+                return false
+            }
+            if inside(focused) { return true }
+            for node in path where node.actions.keyPress?(press) == .handled { return true }
+            if case .textField = focused.content,
+               press.modifiers.intersection([.command, .control, .option]).isEmpty,
+               press.key != .escape { return false }
+        }
+        guard press.phase == .down else { return false }
+        return performShortcut(KeyboardShortcut(press.key, modifiers: press.modifiers), in: scope)
     }
 
     /// Routes a key press to `onKeyPress` handlers, innermost (last in tree order) first. Returns

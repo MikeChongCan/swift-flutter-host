@@ -84,7 +84,12 @@ class FakeLibrary implements NativeLibrary {
     return _answer()..ref.flags |= 8;
   };
   @override
-  Pointer<NativeRecord> Function(int, int, int, double, double, double, Pointer<Uint8>, int) get event => (_, node, event, a, b, c, _, _) {
+  Pointer<NativeRecord> Function(int, int, int, double, double, double, Pointer<Uint8>, int) get event => (_, node, event, a, b, c, data, length) {
+    if (event == -70 || event == -71) {
+      final text = utf8.decode(data.asTypedList(length));
+      events.add(event == -70 ? 'key $node $a $b $c $text' : 'link $text');
+      return _answer()..ref.flags |= 16;
+    }
     final kind = HostEvent.values[event - 1];
     events.add(switch (kind) {
       HostEvent.accessibilityAction when a < 0 => 'gesture $node $a $b $c',

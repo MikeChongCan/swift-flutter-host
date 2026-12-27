@@ -29,6 +29,9 @@ enum PhoneMetrics {
     static let menuValueSpacing: CGFloat = 4
 
     enum Bar {
+        static func largeTitleHeight(_ size: DynamicTypeSize) -> CGFloat {
+            max(62, 41 * size._scale + 21)
+        }
         static let buttonHeight: CGFloat = 44
         static let textPadding: CGFloat = 16
         static let symbolSize: CGFloat = 22

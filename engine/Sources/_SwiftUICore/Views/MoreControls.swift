@@ -149,6 +149,7 @@ public struct DismissAction: @unchecked Sendable {
 
 struct AllowsHitTestingKey: EnvironmentKey { static let defaultValue = true }
 struct KeyboardShortcutKey: EnvironmentKey { static let defaultValue: KeyboardShortcut? = nil }
+struct SubmitLabelKey: EnvironmentKey { static let defaultValue: SubmitLabel? = nil }
 struct ControlSizeKey: EnvironmentKey { static let defaultValue = ControlSize.regular }
 struct LabelsHiddenKey: EnvironmentKey { static let defaultValue = false }
 struct TextFieldStyleKey: EnvironmentKey { static let defaultValue = TextFieldStyleKind.automatic }
@@ -201,6 +202,10 @@ extension EnvironmentValues {
         get { self[SubmitTriggerKey.self] }
         set { self[SubmitTriggerKey.self] = newValue }
     }
+    var submitLabel: SubmitLabel? {
+        get { self[SubmitLabelKey.self] }
+        set { self[SubmitLabelKey.self] = newValue }
+    }
     public var openURL: OpenURLAction {
         get { self[OpenURLKey.self] }
         set {
@@ -239,9 +244,10 @@ extension View {
         environment(\.keyboardShortcut, KeyboardShortcut(key, modifiers: modifiers))
     }
 
-    /// Shortcuts are not remapped for keyboard layouts (`localization` is accepted).
+    /// Shortcuts are matched against the keyboard's logical key.
     public func keyboardShortcut(_ key: KeyEquivalent, modifiers: EventModifiers = .command, localization: KeyboardShortcut.Localization) -> some View {
         keyboardShortcut(key, modifiers: modifiers)
+            ._unsupported(localization != .automatic, "keyboardShortcut: localization")
     }
 
     public func keyboardShortcut(_ shortcut: KeyboardShortcut?) -> some View {
@@ -266,7 +272,9 @@ extension View {
         }
     }
 
-    public func submitLabel(_ label: SubmitLabel) -> some View { _unsupported(label != .return) }
+    public func submitLabel(_ label: SubmitLabel) -> some View {
+        modifier(_SubmitLabelModifier(label: label))
+    }
 }
 
 public struct SubmitTriggers: OptionSet, Sendable {
@@ -276,7 +284,16 @@ public struct SubmitTriggers: OptionSet, Sendable {
     public static let search = SubmitTriggers(rawValue: 2)
 }
 
-public enum SubmitLabel: Sendable { case done, go, send, join, route, search, `return`, next, `continue` }
+public enum SubmitLabel: UInt8, Sendable { case done = 1, go, send, join, route, search, `return`, next, `continue` }
+
+private struct _SubmitLabelModifier: ViewModifier {
+    @Environment(\.interfaceFamily) var family
+    let label: SubmitLabel
+    func body(content: Content) -> some View {
+        content.environment(\.submitLabel, family == .phone ? label : nil)
+            ._unsupported(family == .desktop && label != .return, "submitLabel")
+    }
+}
 
 // MARK: - FocusState
 

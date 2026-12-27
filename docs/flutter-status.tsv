@@ -76,22 +76,22 @@ TimelineView
 disabled	
 hidden	
 onTapGesture	
-onLongPressGesture	gesture
-gesture(DragGesture)	gesture
+onLongPressGesture	
+gesture(DragGesture)	
 allowsHitTesting	
 contentShape	
 contextMenu	
 onHover	onHover
 onDrag	onDrag
 dropDestination	onDrop
-onKeyPress	onKeyPress
-keyboardShortcut	keyboardShortcut
+onKeyPress	
+keyboardShortcut	
 help	help
-onOpenURL	onOpenURL
-refreshable	refreshable
+onOpenURL	
+refreshable	
 List, onMove	
 List, swipeActions	
-preferredColorScheme	preferredColorScheme
+preferredColorScheme	
 sheet	
 alert	
 popover	
@@ -99,11 +99,13 @@ toolbar
 searchable	
 navigationBarTitleDisplayMode	
 navigationBarBackButtonHidden	
-presentationDetents	presentationDetents
-presentationDragIndicator	presentationDragIndicator
-submitLabel	submitLabel
+presentationDetents	
+presentationDragIndicator	
+submitLabel	
 ignoresSafeArea	
-scrollTargetLayout	scrollTargetLayout
+scrollTargetLayout	
+scrollTargetBehavior	
+scrollPosition	
 safeAreaInset	
 accessibilityLabel	
 accessibilityValue, accessibilityHint	
@@ -112,8 +114,8 @@ accessibilityHidden
 accessibilityElement	
 accessibilityAction	
 accessibilityAdjustableAction	
-accessibilityCustomContent	accessibilityCustomContent, accessibilityRotor
-accessibilityInputLabels	accessibilityInputLabels
+accessibilityCustomContent	accessibilityCustomContent: rotor
+accessibilityInputLabels	accessibilityInputLabels: voice aliases
 UIKit: Color(uiColor:)	
 UIKit: Image(uiImage:)	
 openURL	
