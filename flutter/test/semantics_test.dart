@@ -339,6 +339,42 @@ void main() {
     handle.dispose();
   });
 
+  testWidgets('a scaled sheet button shares its painted, touch and spoken bounds', (tester) async {
+    final handle = tester.ensureSemantics();
+    const scale = 386 / 402;
+    await show(tester, (writer) => writer
+      ..node(1, 0x94, [8, 30, 386, 193], () => writer.f32(0))
+      ..node(2, 0x60, [-8, -8, 402, 201], () => writer.f32s([0, 0, scale, scale, 0, .5, 1]))
+      ..button(3, [10, 20, 100, 40])
+      ..says(3, label: 'Save')
+      ..node(4, 2, [0, 0, 100, 40], () => writer.u32(red))
+      ..children(0, [1])
+      ..children(1, [2])
+      ..children(2, [3])
+      ..children(3, [4]));
+
+    const outside = Offset(16, 60), inside = Offset(20, 60);
+    await tester.runAsync(() async {
+      final painted = await pixels(host.scene);
+      expect(painted(16, 60), clear);
+      expect(painted(20, 60), red);
+    });
+    final save = find1(tester, 'Save');
+    expect(save.rect.left, closeTo(8 + 10 * scale, 0.001));
+    expect(save.rect.top, closeTo(30 + 20 * scale, 0.001));
+    expect(save.rect.width, closeTo(100 * scale, 0.001));
+    expect(save.rect.height, closeTo(40 * scale, 0.001));
+    expect(save.rect.contains(outside), isFalse);
+    expect(save.rect.contains(inside), isTrue);
+
+    await tester.tapAt(outside);
+    await tester.tapAt(inside);
+    expect(library.events.where((event) => event.startsWith('primary')), ['primary 3']);
+    perform(save, SemanticsAction.tap);
+    expect(library.events.where((event) => event.startsWith('primary')), ['primary 3', 'primary 3']);
+    handle.dispose();
+  });
+
   testWidgets('texts, pictures and buttons in the order of Swift, a button as one stop', (tester) async {
     final handle = tester.ensureSemantics();
     await show(tester, (writer) => writer

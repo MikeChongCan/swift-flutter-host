@@ -37,7 +37,7 @@ class _SheetRecognizer extends OneSequenceGestureRecognizer {
   int? _pointer;
   SceneNode? _sheet, _scroll;
   Offset _start = Offset.zero, _delta = Offset.zero;
-  double _offset = 0, _expansion = 0, _translation = 0;
+  double _offsetInScene = 0, _expansion = 0, _translation = 0;
   bool _won = false, _claimed = false, _dragging = false;
   VelocityTracker? _velocity;
   Drag? _scrollDrag;
@@ -59,7 +59,7 @@ class _SheetRecognizer extends OneSequenceGestureRecognizer {
     if (sheet == null) return;
     _sheet = sheet;
     _scroll = scene.scrollsAt(event.localPosition).where((node) => node.scroll!.isVertical && node.scroll!.isEnabled).firstOrNull;
-    _offset = math.max(0.0, _scroll?.scrollOffset.dy ?? 0.0);
+    _offsetInScene = math.max(0.0, _scroll?.scrollOffset.dy ?? 0.0) * _scrollScale;
     _expansion = sheet.sheetExpansion;
     _pointer = event.pointer;
     _start = event.localPosition;
@@ -69,6 +69,16 @@ class _SheetRecognizer extends OneSequenceGestureRecognizer {
 
   bool get _current =>
       identical(host.scene.nodes[_sheet!.id], _sheet) && _sheet!.isTouchable && !host.scene.isCoveredByModal(_sheet!);
+
+  /// Scene distance covered by one vertical point of the scroll content.
+  double get _scrollScale {
+    final matrix = _scroll?.toScene;
+    if (matrix == null) return 1;
+    final origin = MatrixUtils.transformPoint(matrix, Offset.zero);
+    final unit = MatrixUtils.transformPoint(matrix, const Offset(0, 1));
+    final scale = (unit - origin).distance;
+    return scale.isFinite && scale > 0 ? scale : 1;
+  }
 
   @override
   void acceptGesture(int pointer) {
@@ -89,7 +99,7 @@ class _SheetRecognizer extends OneSequenceGestureRecognizer {
       _velocity!.addPosition(event.timeStamp, event.localPosition);
       if (!_claimed) {
         if (_delta.distance <= computeHitSlop(event.kind, gestureSettings)) return;
-        if (_delta.dx.abs() >= _delta.dy.abs() || _delta.dy < 0 && (_expansion == 0 || _offset > 0)) {
+        if (_delta.dx.abs() >= _delta.dy.abs() || _delta.dy < 0 && (_expansion == 0 || _offsetInScene > 0)) {
           _finish();
           return;
         }
@@ -104,10 +114,10 @@ class _SheetRecognizer extends OneSequenceGestureRecognizer {
   }
 
   void _move() {
-    final distance = _delta.dy - _offset;
+    final distance = _delta.dy - _offsetInScene;
     final scroll = _scroll;
     if (scroll != null && scroll.scroll?.isEnabled == true) {
-      final target = math.max(0.0, -distance - (_offset > 0 ? 0 : _expansion));
+      final target = math.max(0.0, -distance - (_offsetInScene > 0 ? 0 : _expansion)) / _scrollScale;
       // Use the scroll position's drag so keyboard dismissal, phase changes,
       // snapping and flings work across the handoff.
       final delta = scroll.scrollOffset.dy - target;
@@ -118,7 +128,7 @@ class _SheetRecognizer extends OneSequenceGestureRecognizer {
       if (target == 0) _scrollDrag?.cancel();
     }
     if (!_dragging) {
-      if (_offset > 0 && distance <= 0) return;
+      if (_offsetInScene > 0 && distance <= 0) return;
       _dragging = true;
       host.send(HostEvent.accessibilityAction, _sheet!.id, -50);
     }
@@ -133,6 +143,7 @@ class _SheetRecognizer extends OneSequenceGestureRecognizer {
     final drag = _dragging;
     final transfer = !cancelled && _current && _scroll?.scroll?.isEnabled == true;
     final velocity = _velocity!.getVelocity().pixelsPerSecond.dy;
+    final scrollVelocity = transfer ? velocity / _scrollScale : 0.0;
     _pointer = null;
     _sheet = _scroll = null;
     _velocity = null;
@@ -140,7 +151,7 @@ class _SheetRecognizer extends OneSequenceGestureRecognizer {
     if (!drag) resolve(GestureDisposition.rejected);
     stopTrackingPointer(pointer);
     if (transfer) {
-      _scrollDrag?.end(DragEndDetails(velocity: Velocity(pixelsPerSecond: Offset(0, velocity)), primaryVelocity: velocity));
+      _scrollDrag?.end(DragEndDetails(velocity: Velocity(pixelsPerSecond: Offset(0, scrollVelocity)), primaryVelocity: scrollVelocity));
     } else {
       _scrollDrag?.cancel();
     }

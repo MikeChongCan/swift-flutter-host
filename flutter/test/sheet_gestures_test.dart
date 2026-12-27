@@ -15,15 +15,18 @@ void main() {
 
   List<String> events() => library.events.where((event) => event.startsWith('gesture') || event.startsWith('primary')).toList();
 
-  Future<void> show(WidgetTester tester, {bool expands = false, double offset = 0, bool snaps = false, double? slop}) async {
+  Future<void> show(WidgetTester tester, {bool expands = false, double offset = 0, bool snaps = false, double? slop, double scale = 1}) async {
     final writer = Writer();
     writer
       ..node(1, 0x94, [0, 100, 300, 500], () => writer.f32(expands ? 200 : 0))
       ..node(2, 10, [0, 100, 300, 400], () => writer.scroll([300, 900], flags: 0x7E, bounce: snaps ? 16 : 0, request: 1, offset: [0, offset]))
-      ..node(3, 4, [0, 0, 300, 150], () => writer.u8(3))
+      ..node(3, 4, [0, 0, 300, 150], () => writer.u8(3));
+    if (scale != 1) writer.node(4, 0x60, [0, 0, 300, 500], () => writer.f32s([0, 0, scale, scale, 0, 0, 0]));
+    writer
       ..children(0, [1])
-      ..children(1, [2])
+      ..children(1, [scale == 1 ? 2 : 4])
       ..children(2, [3]);
+    if (scale != 1) writer.children(4, [2]);
     library = FakeLibrary(writer.batch(minor: 2));
     host = SwiftHost.attach(library);
     addTearDown(host.close);
@@ -135,6 +138,34 @@ void main() {
     expect(host.scene.nodes[2]!.scrollOffset.dy, 0);
     expect(events().first, startsWith('gesture 1 -50.0'));
     expect(events().last, startsWith('gesture 1 -51.0 40.0'));
+    await finger.up();
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('a scaled scroll reaches its top before passing scene distance to the sheet', (tester) async {
+    const scale = 386 / 402;
+    await show(tester, offset: 60, scale: scale);
+    final finger = await tester.startGesture(start);
+    await finger.moveBy(const Offset(0, 40));
+    expect(host.scene.nodes[2]!.scrollOffset.dy, closeTo(60 - 40 / scale, 0.001));
+    expect(events(), isEmpty);
+    await finger.moveBy(const Offset(0, 60));
+    expect(host.scene.nodes[2]!.scrollOffset.dy, 0);
+    expect(events().first, startsWith('gesture 1 -50.0'));
+    final movement = events().last.split(' ');
+    expect(movement.take(3), ['gesture', '1', '-51.0']);
+    expect(double.parse(movement[3]), closeTo(100 - 60 * scale, 0.001));
+    await finger.up();
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('an expanding sheet passes the extra drag to the scaled scroll in local points', (tester) async {
+    const scale = 386 / 402;
+    await show(tester, expands: true, scale: scale);
+    final finger = await tester.startGesture(start);
+    await finger.moveBy(const Offset(0, -250));
+    expect(events().last, startsWith('gesture 1 -51.0 -200.0'));
+    expect(host.scene.nodes[2]!.scrollOffset.dy, closeTo(50 / scale, 0.001));
     await finger.up();
     await tester.pumpAndSettle();
   });
