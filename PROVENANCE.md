@@ -8,6 +8,7 @@
 | `flutter/fonts/HostUISans.ttf` and `HostUISans-Italic.ttf` | Inter (https://github.com/rsms/inter), subsetted, renamed, and given iOS horizontal metrics by `tools/build-ui-font.py` from `tools/ios-font-metrics.json` | SIL OFL 1.1 | Inter v4.1 (`flutter/LICENSE`) |
 | The numbers of the OKLab conversion in `Sources/FlutterBackend/Gradients.swift` | Björn Ottosson, https://bottosson.github.io/posts/oklab/ | public domain | 2020-12-23 |
 | `addons/PostHog` | Our own code. The names, signatures and defaults are those of https://github.com/PostHog/posthog-ios (MIT) | MIT | the names of 3.98.2 |
+| CLI argument parsing | https://github.com/apple/swift-argument-parser | Apache-2.0 | `cli/Package.resolved` |
 | Runners, Gradle files and icons of the Todo example (`examples/todo/flutter/app`), CLI template (`cli/Templates/Project/flutter/app`) and test apps (`tests/*/app/android`, `tests/*/app/windows`) | `flutter create`, Flutter 3.50.1, then our changes | BSD-3-Clause (`licenses/Flutter-LICENSE.txt`) | see `.metadata` |
 | `hostnet/rust` | crates.io, versions in `Cargo.lock` | see below | reqwest 0.13.5, hyper 1.13.1, tokio 1.55.0, native-tls 0.2.18, flate2 1.1.11 and what they need |
 | Crates of the test `tests/rust` (not in the host or its package) | crates.io, versions in `Cargo.lock` | rusqlite MIT, SQLite public domain, thiserror MIT or Apache-2.0, UniFFI MPL-2.0 | made by `tools/android-rust`, not in git |

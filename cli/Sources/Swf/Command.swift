@@ -1,0 +1,85 @@
+import ArgumentParser
+import Foundation
+
+let cwd = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
+
+func resource(_ path: String) -> URL {
+    (Bundle.module.resourceURL ?? Bundle.module.bundleURL).appendingPathComponent(path)
+}
+
+let toolName = (try? String(contentsOf: resource("name.txt"), encoding: .utf8))?
+    .trimmingCharacters(in: .whitespacesAndNewlines) ?? URL(fileURLWithPath: CommandLine.arguments[0]).lastPathComponent
+
+@main
+struct Command: ParsableCommand {
+    static let configuration = CommandConfiguration(
+        commandName: toolName, abstract: "Build a shared Swift app for iOS, Android and Windows.",
+        subcommands: [New.self, Doctor.self, Share.self]
+    )
+}
+
+func repository() throws -> URL {
+    // Keep the tool in its checkout so check and share always use the same data as the scripts.
+    var root = Bundle.module.bundleURL
+    while root.pathComponents.count > 1 {
+        root.deleteLastPathComponent()
+        if FileManager.default.fileExists(atPath: root.appendingPathComponent("tools/share").path) {
+            return root
+        }
+    }
+    throw ValidationError("Missing checkout. Run swift build --package-path cli in the repository and use that executable.")
+}
+
+func execute(_ args: [String], at directory: URL = cwd, pipe: Pipe? = nil) throws -> String {
+    let process = Process()
+    #if os(Windows)
+    let executable = args[0]
+    let env = ProcessInfo.processInfo.environment
+    let candidates = (env["PATH"] ?? env["Path"] ?? "").split(separator: ";")
+    guard let binary = candidates.map({ URL(fileURLWithPath: String($0)).appendingPathComponent(executable + ".exe") })
+        .first(where: { FileManager.default.fileExists(atPath: $0.path) }) else {
+        throw ValidationError("Missing \(executable). Run \(toolName) doctor windows.")
+    }
+    process.executableURL = binary
+    process.arguments = Array(args.dropFirst())
+    #else
+    process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+    process.arguments = args
+    #endif
+    process.currentDirectoryURL = directory
+    if let pipe {
+        process.standardOutput = pipe
+        process.standardError = pipe
+    }
+    try process.run()
+    let output = pipe.map { String(decoding: $0.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self) } ?? ""
+    process.waitUntilExit()
+    guard process.terminationStatus == 0 else {
+        throw ValidationError("\(args[0]) exited with \(process.terminationStatus). \(output)")
+    }
+    return output
+}
+
+func capture(_ args: [String], at directory: URL = cwd) throws -> String {
+    try execute(args, at: directory, pipe: Pipe())
+}
+
+struct Share: ParsableCommand {
+    static let configuration = CommandConfiguration(abstract: "Count shared and platform-specific lines with tools/share.")
+    @Argument var folder = "."
+    @Flag var markdown = false
+
+    func run() throws {
+        #if os(Windows)
+        let python = "python"
+        #else
+        let python = "python3"
+        #endif
+        let script = try repository().appendingPathComponent("tools/share")
+        do {
+            _ = try execute([python, script.path, folder] + (markdown ? ["--markdown"] : []))
+        } catch {
+            throw ValidationError("Check Python 3 and generated.txt, then run \(toolName) share from the project root.")
+        }
+    }
+}
