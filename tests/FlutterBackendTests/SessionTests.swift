@@ -139,6 +139,9 @@ struct Batch {
                             insets.trailing = CGFloat(float()); insets.bottom = CGFloat(float())
                         }
                         scrolls[id] = Scroll(flags: flags, bounce: bounce, extent: CGSize(width: extent.x, height: extent.y), request: request, offset: offset, anchor: hasAnchor ? anchor : nil, indicatorInsets: insets)
+                    case .mask, .maskSource, .compositingGroup: break
+                    case .blur: at += 5
+                    case .blend: at += 1
                     case .shadow: at += 16
                     case .shape, .shadowedShape:
                         if kind == .shadowedShape { at += 16 }
@@ -809,6 +812,18 @@ struct Batch {
         #expect(lines.contains { $0.contains("share") })
     }
 
+    @Test func layersAndAlignedMasks() {
+        let host = session(Color.red.frame(width: 80, height: 40)
+            .mask(alignment: .trailing) { Color.white.frame(width: 20) }
+            .shadow(radius: 8).blur(radius: 4, opaque: true).drawingGroup().blendMode(.multiply))
+        let batch = frame(host, 100)
+        #expect(batch.reports.isEmpty)
+        for kind: Wire.NodeKind in [.mask, .maskSource, .blur, .shadow, .compositingGroup, .blend] {
+            #expect(batch.kinds.values.contains(kind))
+        }
+        #expect(frame(host, 101).kinds.isEmpty)
+    }
+
     @Test func drawingTransformsSurviveTheBatch() {
         let host = session(Color.red.frame(width: 80, height: 40)
             .scaleEffect(x: 1.5, y: 2, anchor: .topLeading)
@@ -830,10 +845,11 @@ struct Batch {
         HostLog.write = { lines.append($0) }
         let session = session(VStack { Text("a").baselineOffset(1).blur(radius: 2); Text("b").baselineOffset(1).blur(radius: 2) })
         let batch = frame(session, 100)
-        #expect(batch.reports.sorted() == ["Text: baselineOffset", "blur"])
+        #expect(batch.kinds.values.filter { $0 == .blur }.count == 2)
+        #expect(batch.reports == ["Text: baselineOffset"])
         #expect(Set(batch.texts.values) == ["a", "b"])
-        #expect(lines.filter { $0.hasPrefix("unsupported blur at ") }.count == 1)
-        #expect(session.stats.unsupported >= 4)
+        #expect(lines.filter { $0.hasPrefix("unsupported Text: baselineOffset at ") }.count == 1)
+        #expect(session.stats.unsupported >= 2)
         #expect(frame(session, 101).reports.isEmpty)
     }
 

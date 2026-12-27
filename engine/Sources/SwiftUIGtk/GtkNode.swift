@@ -351,7 +351,7 @@ final class GtkNode {
                 cairo_set_line_width(cr, 2)
                 cairo_stroke(cr)
             }
-        case .maskSource, .group, .tapTarget, .transform, .projection, .pointer, .contentShape:
+        case .maskSource, .blur, .compositingGroup, .group, .tapTarget, .transform, .projection, .pointer, .contentShape:
             drawChildren(cr, backend: backend)
         }
     }

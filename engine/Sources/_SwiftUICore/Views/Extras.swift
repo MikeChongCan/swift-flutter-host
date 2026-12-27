@@ -359,7 +359,7 @@ extension View {
     public func safeAreaPadding(_ length: CGFloat) -> some View { safeAreaPadding(.all, length) }
     public func safeAreaPadding(_ insets: EdgeInsets) -> some View { modifier(_SafeAreaPadding(insets: insets)) }
 
-    /// Masks with a shape (alpha masks of arbitrary views need compositing support and are ignored).
+    /// Uses the aligned view’s alpha as a mask.
     public func mask<M: View>(alignment: Alignment = .center, @ViewBuilder _ mask: () -> M) -> some View {
         modifier(_MaskModifier(mask: mask(), alignment: alignment))
     }
@@ -380,8 +380,9 @@ extension View {
         _PhaseAnimatorView(base: self, phases: Array(phases), trigger: trigger, loops: false, content: content, animation: animation)
     }
 
-    // Blur needs a platform blur filter (excluded from this implementation, like shaders).
-    public func blur(radius: CGFloat, opaque: Bool = false) -> some View { _unsupported(radius > 0) }
+    public func blur(radius: CGFloat, opaque: Bool = false) -> some View {
+        modifier(_LayerEffect(value: .blur(radius: max(0, radius), opaque: opaque)))
+    }
     public func contentTransition(_ transition: ContentTransition) -> some View { environment(\.contentTransition, transition) }
     public func monospaced(_ isActive: Bool = true) -> some View {
         transformEnvironment(\.font) { font in if isActive { font = (font ?? .body).monospaced() } }

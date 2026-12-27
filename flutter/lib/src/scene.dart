@@ -161,6 +161,14 @@ class SceneNode {
   FieldContent? field;
   WireShape? shape;
   DropShadow? shadow;
+  SceneLayer? layer;
+  bool get isMaskSource => layer?.kind == LayerKind.maskSource;
+  bool get inMaskSource {
+    for (SceneNode? n = this; n != null; n = n.parent) {
+      if (n.isMaskSource) return true;
+    }
+    return false;
+  }
   WireSymbol? symbol;
   WireImage? image;
 
@@ -373,7 +381,7 @@ class SceneNode {
   /// Whether a touch can reach it.
   bool get isTouchable {
     for (SceneNode? node = this; node != null; node = node.parent) {
-      if (node.kind == NodeKind.untouchable || node.totalOpacity <= 0) return false;
+      if (node.isMaskSource || node.kind == NodeKind.untouchable || node.totalOpacity <= 0) return false;
     }
     return true;
   }
@@ -528,7 +536,7 @@ class Scene {
     _spokenFields = null;
   }
 
-  Iterable<SceneNode> get fields => nodes.values.where((node) => node.kind == NodeKind.textField);
+  Iterable<SceneNode> get fields => nodes.values.where((node) => node.kind == NodeKind.textField && !node.inMaskSource);
 
   /// Applies one or more batches, in order.
   void apply(Uint8List bytes) {
@@ -605,10 +613,11 @@ class Scene {
 
   void _content(SceneNode node, WireReader reader) {
     final code = reader.u8();
+    node.layer = code >= 0x64 && code <= 0x68 ? SceneLayer.read(code, reader) : null;
     node.shadow = code == 0x62 || code == 0x63 ? DropShadow.read(reader) : null;
     node
       ..kind = switch (code) {
-        0x62 => NodeKind.container,
+        0x62 || >= 0x64 && <= 0x68 => NodeKind.container,
         0x63 => NodeKind.shape,
         _ => NodeKind.of(code),
       }
@@ -741,7 +750,7 @@ class Scene {
   }
 
   SceneNode? _buttonOrFieldAt(SceneNode node, ui.Offset position) {
-    if (node.totalOpacity <= 0 || node.kind == NodeKind.untouchable) return null;
+    if (node.isMaskSource || node.totalOpacity <= 0 || node.kind == NodeKind.untouchable) return null;
     final local = node.toLocal(position);
     if (local == null || !node._acceptsTouch(local)) return null;
     if (node.coversActions(local)) return _buttonOrFieldAt(node.children.last, local);
@@ -772,7 +781,7 @@ class Scene {
 
   /// The front-most node at the position, collecting the scroll views and gestures around it.
   SceneNode? _hit(SceneNode node, ui.Offset position, {List<SceneNode>? scrolls, List<SceneNode>? gestures}) {
-    if (node.totalOpacity <= 0 || node.kind == NodeKind.untouchable) return null;
+    if (node.isMaskSource || node.totalOpacity <= 0 || node.kind == NodeKind.untouchable) return null;
     final local = node.toLocal(position);
     if (local == null || !node._acceptsTouch(local)) return null;
     final (shift, size) = node.kind == NodeKind.shape ? node._placement : (ui.Offset.zero, node.frame.size);
@@ -866,8 +875,11 @@ class Scene {
   ui.Canvas _paint(ui.Canvas canvas, SceneNode node, double around, ui.Offset? parentOrigin,
       Map<SceneNode, SceneNode>? lifted, _EmbeddedChildren? embedded) {
     final isHeld = node.kind == NodeKind.button && node.dimsWhenHeld && node.isEnabled && identical(node, heldButton.value);
-    final opacity = around * node.totalOpacity * (isHeld ? node.heldOpacity : 1);
-    if (opacity <= 0) return canvas;
+    final inheritedOpacity = around * node.totalOpacity * (isHeld ? node.heldOpacity : 1);
+    final isolated = node.layer?.active == true;
+    // A fully transparent mask must still erase its destination.
+    if (inheritedOpacity <= 0 && !node.isMaskSource) return canvas;
+    final opacity = isolated ? 1.0 : inheritedOpacity;
     final position = node.frame.topLeft + ui.Offset(node.offsetX, node.offsetY);
     // Snap the two edges in scene coordinates, once. A fractional parent must
     // not move all its descendants. Rotated or scaled subtrees keep their transform.
@@ -883,6 +895,7 @@ class Scene {
     } else {
       canvas.translate(position.dx + shift.dx, position.dy + shift.dy);
     }
+    node.layer?.begin(canvas, size, inheritedOpacity);
     if (node.shadow case final shadow? when shadow.color.a > 0) {
       final child = node.children.length == 1 ? node.children.single : null;
       final source = node.kind == NodeKind.shape ? node : child;
@@ -964,6 +977,7 @@ class Scene {
       }
       if (front != null) canvas = _paint(canvas, front, opacity, childOrigin, lifted, embedded);
     }
+    if (isolated) canvas.restore();
     canvas.restore();
     if (embedded != null && embedded.ids.contains(node.id)) {
       return embedded.paint(canvas, node, opacity);
@@ -997,6 +1011,7 @@ class _EmbeddedChildren {
     canvas
       ..save()
       ..transform(node.toParent.storage);
+    node.layer?.begin(canvas, node.frame.size, node.visibleOpacity);
     if (node._placedClip case final clip?) canvas.clipPath(clip);
     if (node.scroll?.clips == true) {
       final (shift, size) = node._placement;

@@ -38,6 +38,12 @@ struct GeometryEffectTests {
         host.allViews.compactMap { if case .effect(.projection(let p)) = $0.content { return p } else { return nil } }
     }
 
+    @Test func blurInterpolatesRadiusAndKeepsTargetEdgeMode() {
+        let start = RenderContent.effect(.blur(radius: 0, opaque: false))
+        let end = RenderContent.effect(.blur(radius: 8, opaque: true))
+        #expect(RenderContent.interpolate(start, end, 0.5) == .effect(.blur(radius: 4, opaque: true)))
+    }
+
     @Test func projectionTransformAlgebra() {
         let t = ProjectionTransform(CGAffineTransform(translationX: 10, y: 5).scaledBy(x: 2, y: 2))
         #expect(t.isAffine && !t.isIdentity)

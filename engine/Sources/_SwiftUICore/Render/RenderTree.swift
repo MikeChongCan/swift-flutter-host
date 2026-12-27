@@ -192,6 +192,8 @@ public enum DisplayEffect: Equatable, Sendable {
     /// A projective transform in the view's coordinates (`GeometryEffect`, 3D rotation).
     case projection(ProjectionTransform)
     case shadow(ResolvedShadow)
+    case blur(radius: CGFloat, opaque: Bool)
+    case compositingGroup
     /// The container is masked by its last child, a `.maskSource` node (`.mask { ... }`).
     case mask
     /// The mask content: drawn only as the alpha mask of its `.mask` parent.
@@ -450,6 +452,7 @@ public struct ControlMetrics: Hashable, Sendable {
 /// A rendering backend: creates/updates platform views for render nodes.
 @MainActor
 public protocol RenderBackend: PlatformServices {
+    var supportsCompositing: Bool { get }
     var interfaceFamily: InterfaceFamily { get }
     /// The view that hosts the root of the tree.
     var rootHandle: AnyObject { get }
@@ -507,6 +510,7 @@ public protocol RenderBackend: PlatformServices {
 }
 
 extension RenderBackend {
+    public var supportsCompositing: Bool { false }
     public var interfaceFamily: InterfaceFamily { .desktop }
     public func replaceChildren(of view: AnyObject, node: RenderNode, range: Range<Int>, with children: [AnyObject], all: [AnyObject]) {
         setChildren(of: view, node: node, to: all)

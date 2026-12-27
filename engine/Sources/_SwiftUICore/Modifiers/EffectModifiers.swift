@@ -101,6 +101,32 @@ public struct _TransformEffect: PlatformEffectModifier, Equatable {
     func effect(size: CGSize) -> DisplayEffect { .transform(offset: offset, scale: scale, rotationDegrees: rotation, anchor: anchor) }
 }
 
+struct _LayerEffect: ViewModifier {
+    typealias Body = Never
+    let value: DisplayEffect
+
+    static func _makeView(modifier: _GraphValue<Self>, inputs: _ViewInputs, body: @escaping @MainActor (_ViewInputs) -> _ViewOutputs) -> _ViewOutputs {
+        if !inputs.host.renderer.backend.supportsCompositing {
+            let unsupported = modifier.project(inputs) { value -> _UnsupportedModifier in
+                switch value.value {
+                case .blur(let radius, _): return _UnsupportedModifier(name: radius > 0 ? "blur" : nil)
+                default: return _UnsupportedModifier(name: "compositingGroup")
+                }
+            }
+            return _UnsupportedModifier._makeView(modifier: unsupported, inputs: inputs, body: body)
+        }
+        let layer = modifier.project(inputs) { _Compositor(value: $0.value) }
+        return _Compositor._makeView(modifier: layer, inputs: inputs, body: body)
+    }
+}
+
+private struct _Compositor: PlatformEffectModifier {
+    static var hasActions: Bool { false }
+    static var pathComponent: String { "layer" }
+    let value: DisplayEffect
+    func effect(size: CGSize) -> DisplayEffect { value }
+}
+
 public struct _ShadowEffect: PlatformEffectModifier {
     static var hasActions: Bool { false }
     let shadow: Color
@@ -174,8 +200,10 @@ extension View {
         if kind.contains(.interaction) { modifier(_ContentShapeEffect(shape: shape, eoFill: eoFill)) } else { self }
     }
 
-    public func compositingGroup() -> some View { _unsupported() }
-    public func drawingGroup(opaque: Bool = false, colorMode: ColorRenderingMode = .nonLinear) -> some View { _unsupported() }
+    public func compositingGroup() -> some View { modifier(_LayerEffect(value: .compositingGroup)) }
+    public func drawingGroup(opaque: Bool = false, colorMode: ColorRenderingMode = .nonLinear) -> some View {
+        compositingGroup()._unsupported(opaque || colorMode != .nonLinear)
+    }
 
     public func clipped(antialiased: Bool = false) -> some View { modifier(_ClipEffect(shape: Rectangle())) }
 

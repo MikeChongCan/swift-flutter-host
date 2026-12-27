@@ -36,6 +36,7 @@ final class ReleasedNodes: @unchecked Sendable {
 /// Turns the render tree's changes into batches for Dart and asks Dart for text sizes.
 @MainActor
 public final class FlutterBackend: RenderBackend {
+    public var supportsCompositing: Bool { true }
     private let root: SceneNode
     private let released = ReleasedNodes()
     private var nodes: [Int32: WeakNode] = [:]
@@ -149,6 +150,11 @@ public final class FlutterBackend: RenderBackend {
         case .effect(.shadow): .shadow
         case .image(let image): picture(of: image).kind
         case .scrollView: .scroll
+        case .effect(.blur): .blur
+        case .effect(.mask): .mask
+        case .effect(.maskSource): .maskSource
+        case .effect(.compositingGroup): .compositingGroup
+        case .effect(.blendMode): .blend
         case .effect(.transform): .transform
         case .effect(.projection): .projection
         case .effect(.opacity): .opacity
@@ -256,6 +262,15 @@ public final class FlutterBackend: RenderBackend {
             if scroll.scrollRequestID != view.scrollRequest, node.contentAnimation != nil { report("scrollTo: its animation", node) }
             view.scrollRequest = scroll.scrollRequestID
             operations.scroll(scroll)
+        case .effect(.blur(let radius, let opaque)):
+            operations.f32(radius)
+            operations.bool(opaque)
+        case .effect(.mask), .effect(.maskSource), .effect(.compositingGroup):
+            break
+        case .effect(.blendMode(let mode)):
+            let code = Wire.blendCode(mode)
+            if code == nil { report("blendMode plusDarker", node) }
+            operations.u8(code ?? 0)
         case .effect(.shadow(let shadow)):
             operations.dropShadow(shadow)
         case let .effect(.transform(offset, scale, degrees, anchor)):

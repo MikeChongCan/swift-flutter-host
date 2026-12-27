@@ -1237,7 +1237,7 @@ class EffectNodeView: FlippedView, PlatformNodeView {
             isTapTarget = true
         case .mask:
             isMaskContainer = true
-        case .maskSource, .group:
+        case .maskSource, .blur, .compositingGroup, .group:
             break
         case .contentShape(let path):
             hitShape = path.cgPath

@@ -27,6 +27,14 @@ enum Wire {
         case activate, escape, named, showMenu, increment, decrement, scrollTop, scrollBottom, scrollLeading, scrollTrailing
     }
 
+    static func blendCode(_ mode: BlendMode) -> UInt8? {
+        guard mode != .plusDarker else { return nil }
+        let modes: [BlendMode] = [.normal, .multiply, .screen, .overlay, .darken, .lighten,
+            .colorDodge, .colorBurn, .softLight, .hardLight, .difference, .exclusion,
+            .hue, .saturation, .color, .luminosity, .sourceAtop, .destinationOver, .destinationOut, .plusLighter]
+        return modes.firstIndex(of: mode).map(UInt8.init)
+    }
+
     enum ButtonFlags {
         static let enabled: UInt8 = 1
         /// Dart shows it dimmed while it is held (0.20 for default/borderless in light mode).
@@ -54,6 +62,7 @@ enum Wire {
         /// List, menu and slider gestures. A moving row also supplies the autoscroll band and speed.
         case gesture
         case transform = 0x60, projection, shadow, shadowedShape
+        case blur = 0x64, mask, maskSource, compositingGroup, blend
         /// Drawn as an error box with the name of what is missing.
         case unsupported = 255
     }

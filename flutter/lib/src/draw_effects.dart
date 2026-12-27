@@ -26,3 +26,44 @@ class DropShadow {
     return paint;
   }
 }
+
+const drawBlendModes = [
+  ui.BlendMode.srcOver, ui.BlendMode.multiply, ui.BlendMode.screen, ui.BlendMode.overlay,
+  ui.BlendMode.darken, ui.BlendMode.lighten, ui.BlendMode.colorDodge, ui.BlendMode.colorBurn,
+  ui.BlendMode.softLight, ui.BlendMode.hardLight, ui.BlendMode.difference, ui.BlendMode.exclusion,
+  ui.BlendMode.hue, ui.BlendMode.saturation, ui.BlendMode.color, ui.BlendMode.luminosity,
+  ui.BlendMode.srcATop, ui.BlendMode.dstOver, ui.BlendMode.dstOut, ui.BlendMode.plus,
+];
+
+enum LayerKind { blur, mask, maskSource, group, blend }
+
+class SceneLayer {
+  SceneLayer.read(int code, WireReader reader) : kind = LayerKind.values[code - 0x64] {
+    if (kind == LayerKind.blur) {
+      sigma = blurSigma(reader.f32());
+      opaque = reader.flag();
+    }
+    if (kind == LayerKind.blend) blend = drawBlendModes[reader.u8()];
+  }
+
+  final LayerKind kind;
+  double sigma = 0;
+  bool opaque = false;
+  ui.BlendMode blend = ui.BlendMode.srcOver;
+
+  bool get active => kind != LayerKind.blur || sigma > 0;
+
+  void begin(ui.Canvas canvas, ui.Size size, double opacity) {
+    if (!active) return;
+    final paint = ui.Paint()
+      ..color = ui.Color.fromRGBO(0, 0, 0, opacity)
+      ..blendMode = kind == LayerKind.maskSource ? ui.BlendMode.dstIn : blend;
+    if (sigma > 0) {
+      if (opaque) canvas.clipRect(ui.Offset.zero & size);
+      paint.imageFilter = ui.ImageFilter.blur(
+        sigmaX: sigma, sigmaY: sigma, tileMode: opaque ? ui.TileMode.clamp : ui.TileMode.decal,
+      );
+    }
+    canvas.saveLayer(null, paint);
+  }
+}
