@@ -283,7 +283,7 @@ struct PhoneListTests {
             }
             try #require(fills.count == 3)
             let glass = detent == .medium && !custom
-            let card = glass ? Color.rgb(0, 0, 0, 0.08) : Color.rgb(1, 1, 1)
+            let card = glass ? Color.rgb(0, 0, 0.12, 0.067) : Color.rgb(1, 1, 1)
             let darkCard = glass ? Color.rgb(1, 1, 1, 0.08) : Color.rgb(44 / 255, 44 / 255, 46 / 255)
             let expected = dark ? darkCard : card
             #expect(fills[0].red == expected.red && fills[0].blue == expected.blue)

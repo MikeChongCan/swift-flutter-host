@@ -130,8 +130,8 @@ private struct SheetRim: View {
         let pixel = PhoneMetrics.Bar.hairline
         ZStack {
             surface.strokeBorder(Color.black.opacity(0.18), lineWidth: 2 * pixel).padding(-2 * pixel)
-            surface.strokeBorder(PhoneMetrics.Bar.reflection(0.8), lineWidth: 2 * pixel)
-            surface.strokeBorder(PhoneMetrics.Bar.reflection(0.38), lineWidth: 2 * pixel).padding(2 * pixel)
+            surface.strokeBorder(PhoneMetrics.Bar.reflection(0.8), lineWidth: pixel)
+            surface.strokeBorder(PhoneMetrics.Bar.reflection(0.34), lineWidth: 2 * pixel).padding(pixel)
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)

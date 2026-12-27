@@ -100,7 +100,11 @@ struct PhoneSheetTests {
         }
         #expect(fills().contains(material))
         #expect(fills().contains(grabber))
-        #expect(sheet.allDescendants.filter { if case .shape(let shape) = $0.content { return shape.gradient != nil }; return false }.count == 2)
+        let rim = sheet.allDescendants.compactMap { view -> CGFloat? in
+            guard case .shape(let shape) = view.content, shape.gradient != nil else { return nil }
+            return shape.lineWidth
+        }
+        #expect(rim.sorted() == [PhoneMetrics.Bar.hairline, 2 * PhoneMetrics.Bar.hairline])
         drag.handle(.began, translation: 0, velocity: 0)
         for distance: CGFloat in [160, 200, 120] {
             drag.handle(.moved, translation: -distance, velocity: 0)

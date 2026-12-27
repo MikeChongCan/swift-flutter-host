@@ -24,7 +24,8 @@ private enum PhoneListColors {
     static let separator = Color.dynamic(Color.rgb(0, 0, 0, 0.09), Color.rgb(1, 1, 1, 0.13))
     // The native glass card shifts its backdrop by about 15 RGB levels.
     // A translucent fill approximates that shift without compositing each row into a layer.
-    static let glassCard = Color.dynamic(Color.rgb(0, 0, 0, 0.08), Color.rgb(1, 1, 1, 0.08))
+    // On the grouped ground the dimmed blue channel remains slightly stronger.
+    static let glassCard = Color.dynamic(Color.rgb(0, 0, 0.12, 0.067), Color.rgb(1, 1, 1, 0.08))
     static let glassSeparator = Color.dynamic(Color.rgb(0, 0, 0, 0.105),
                                               Color.rgb(188 / 255, 188 / 255, 194 / 255, 0.22))
 }
