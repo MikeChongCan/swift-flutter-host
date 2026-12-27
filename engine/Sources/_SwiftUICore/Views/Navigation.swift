@@ -205,12 +205,12 @@ public struct NavigationStack<Root: View>: View {
     private func phoneLevel(_ index: Int, content: AnyView, depth: Int, width: CGFloat) -> some View {
         let active = index == depth
         let path = self.path
-        let pop: (@MainActor () -> Void)? = index == 0 ? nil : {
+        let pop: @MainActor () -> Void = {
             guard path.wrappedValue.count == index else { return }
             path.wrappedValue.removeLast()
         }
         let offset = active ? 0 : width * (direction == .rightToLeft ? 0.3 : -0.3)
-        return _PhoneNavigationLevel(content: content, pop: pop, inlineByDefault: isPresented)
+        return _PhoneNavigationLevel(content: content, pop: index == 0 ? nil : pop, inlineByDefault: isPresented)
             .frame(maxWidth: 700, maxHeight: .infinity)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(_PhoneNavigationLevel.background)
