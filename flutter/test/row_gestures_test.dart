@@ -22,6 +22,7 @@ void main() {
     bool disabled = false,
     bool handle = false,
     bool slider = false,
+    double sliderLeft = 60,
     EdgeInsets edges = EdgeInsets.zero,
     TextDirection direction = TextDirection.ltr,
     double inset = 0,
@@ -56,7 +57,7 @@ void main() {
     }
     if (slider) {
       writer
-        ..node(6, 13, [60, 18, 200, 44], () => writer.u8(64))
+        ..node(6, 13, [sliderLeft, 18, 200, 44], () => writer.u8(64))
         ..node(7, 4, [0, 0, 100, 44], () => writer.u8(1))
         ..node(8, 4, [100, 0, 100, 44], () => writer.u8(1))
         ..children(3, [6])
@@ -184,6 +185,30 @@ void main() {
     await show(tester, 1);
     await tester.dragFrom(const Offset(10, 140), const Offset(80, 0));
     expect(events(), isEmpty);
+  });
+
+  testWidgets('a slider can start at its leading thumb inside a system gesture inset', (tester) async {
+    await show(tester, 1, slider: true, sliderLeft: 16, edges: const EdgeInsets.only(left: 32));
+    final finger = await tester.startGesture(const Offset(16, 140));
+    await finger.moveBy(const Offset(40, 0));
+    await finger.up();
+    expect(events(), ['gesture 6 -10.0 0.0 22.0', 'gesture 6 -11.0 40.0 22.0', 'gesture 6 -12.0 40.0 22.0']);
+  });
+
+  testWidgets('a trailing handle starts inside the right system gesture inset', (tester) async {
+    await show(tester, 6, handle: true, inset: 500, edges: const EdgeInsets.only(right: 32));
+    final finger = await tester.startGesture(const Offset(790, 140));
+    await finger.moveBy(const Offset(0, 30));
+    await finger.up();
+    expect(events(), ['gesture 5 -4.0 0.0 0.0', 'gesture 5 -5.0 0.0 30.0', 'gesture 5 -6.0 0.0 30.0']);
+  });
+
+  testWidgets('a menu opens on hold inside the fallback back strip', (tester) async {
+    await show(tester, 5);
+    final finger = await tester.startGesture(const Offset(10, 140));
+    await tester.pump(hold);
+    await finger.up();
+    expect(events(), ['gesture 2 -8.0 0.0 0.0']);
   });
 
   testWidgets('a standalone menu opens once on hold and never on release', (tester) async {

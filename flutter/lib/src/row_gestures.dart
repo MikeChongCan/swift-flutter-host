@@ -64,7 +64,6 @@ class _RowRecognizer extends OneSequenceGestureRecognizer {
   @override
   bool isPointerAllowed(PointerDownEvent event) =>
       _pointer == null && event.buttons == kPrimaryButton &&
-      event.position.dx >= leftEdge && event.position.dx < rightEdge &&
       super.isPointerAllowed(event);
 
   // A second finger must not reject the first finger's pending arena entry.
@@ -86,7 +85,10 @@ class _RowRecognizer extends OneSequenceGestureRecognizer {
     }
     _slider = hits.where((node) => node.gesture!.isSlider).firstOrNull;
     if (_slider == null) {
-      _swipe = hits.where((node) => node.gesture!.canSwipe(1) || node.gesture!.canSwipe(-1)).firstOrNull;
+      // Reserve back gestures only against row swipes. Controls and holds still work at the edge.
+      if (event.position.dx >= leftEdge && event.position.dx < rightEdge) {
+        _swipe = hits.where((node) => node.gesture!.canSwipe(1) || node.gesture!.canSwipe(-1)).firstOrNull;
+      }
       _hold = hits.where((node) => node.gesture!.isHandle).firstOrNull ??
           hits.where((node) => node.gesture!.hasMenu || node.gesture!.canMove).firstOrNull;
       if (_swipe == null && _hold == null && _close == null) return;
