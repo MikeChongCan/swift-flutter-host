@@ -91,10 +91,32 @@ struct PhoneListTests {
         })
         #expect(title.absoluteFrame.minX == 36)
         let foot = try #require(host.view(withText: "Details"))
-        #expect(foot.absoluteFrame.minX == 36 && abs(foot.absoluteFrame.minY - 297 - 1.0 / 3) < 0.001)
+        #expect(foot.absoluteFrame.minX == 36 && abs(foot.absoluteFrame.minY - 301 - 1.0 / 3) < 0.001)
         guard case .text(let text) = foot.content else { Issue.record("Expected a footer"); return }
         #expect(text.font.size == 13)
         #expect(separators(host).count == 1)
+    }
+
+    @Test(arguments: [false, true])
+    func footersKeepTheirInsetsAcrossLineCountsAndRowHeights(twoLines: Bool) throws {
+        let note = twoLines ? "One\nTwo" : "One"
+        let host = phone(NavigationStack {
+            Form {
+                Section { Text("Short") } footer: { Text(note) }
+                Section { Text("Tall").frame(height: 65) } footer: { Text(note) }
+                Section("Titled") { Text("End") }
+            }.navigationTitle("Notes").navigationBarTitleDisplayMode(.inline)
+        })
+        let rows = cells(host)
+        let notes = host.views(withText: note)
+        try #require(rows.count == 3 && notes.count == 2)
+        for (row, foot) in zip(rows, notes) {
+            #expect(abs(foot.absoluteFrame.minY - row.absoluteFrame.maxY - 8) < 0.001)
+        }
+        let gap = rows[1].absoluteFrame.minY - notes[0].absoluteFrame.maxY
+        #expect(abs(gap - 6 - 53.0 / 3) < 0.001)
+        let titled = rows[2].absoluteFrame.minY - notes[1].absoluteFrame.maxY
+        #expect(abs(titled - 6 - 121.0 / 3) < 0.001)
     }
 
     @Test func groupedHeaderAndSeparatorAlignWithTheThreeTimesGrid() throws {

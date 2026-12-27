@@ -13,6 +13,9 @@ enum PhoneMetrics {
     static let groupRadius: CGFloat = 26
     static let separatorHeight: CGFloat = 1
     static let headerHeight: CGFloat = 40 + 1 / 3
+    static let footerTop: CGFloat = 8
+    static let footerBottom: CGFloat = 6
+    static let afterFooter: CGFloat = 17 + 2 / 3
     static let groupSpacing: CGFloat = 35
 
     static let switchOverhang: CGFloat = 2

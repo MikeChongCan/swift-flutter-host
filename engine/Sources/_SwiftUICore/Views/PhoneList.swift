@@ -114,6 +114,14 @@ struct _PhoneListRow: ViewModifier {
         return grouped ? row.sectionSpacing ?? PhoneMetrics.groupSpacing : 0
     }
 
+    private var sectionGap: CGFloat {
+        guard grouped && row.position.index != 0 else { return firstGap }
+        if let spacing = row.sectionSpacing { return spacing }
+        // A footer already carries the bottom inset before a titled section.
+        if row.position.previous == .footer { return row.role == .header ? 0 : PhoneMetrics.afterFooter }
+        return row.role == .header ? PhoneMetrics.sectionHeaderGap : PhoneMetrics.groupSpacing
+    }
+
     private var grouped: Bool { row.style == .phoneGrouped }
     private var leading: Alignment { direction == .rightToLeft ? .trailing : .leading }
     private var trailing: Alignment { direction == .rightToLeft ? .leading : .trailing }
@@ -147,16 +155,17 @@ struct _PhoneListRow: ViewModifier {
                         actions.buttonStyle(.borderless).labelStyle(.iconOnly).padding(.horizontal, row.style.rowInsets.trailing)
                     }
                 }
-                .padding(.top, grouped && row.position.index != 0 ? row.sectionSpacing ?? PhoneMetrics.sectionHeaderGap : firstGap)
+                .padding(.top, sectionGap)
         case .footer:
             content
                 .font(.system(size: 13 * typeSize._scale))
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, row.style.rowInsets.leading)
-                .padding(.top, 4)
+                .padding(.top, grouped ? PhoneMetrics.footerTop : 4)
+                .padding(.bottom, grouped ? PhoneMetrics.footerBottom : 0)
                 .frame(maxWidth: .infinity, alignment: leading)
         case .sectionGap:
-            Color.clear.frame(height: grouped && row.position.index != 0 ? row.sectionSpacing ?? PhoneMetrics.groupSpacing : firstGap)
+            Color.clear.frame(height: sectionGap)
         case .accessory:
             content.frame(maxWidth: .infinity)
         case .row:
