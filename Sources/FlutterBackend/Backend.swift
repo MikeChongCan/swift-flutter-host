@@ -323,6 +323,12 @@ public final class FlutterBackend: RenderBackend {
                 operations.text(text)
             case let .image(image, box):
                 operations.u8(5)
+                guard [box.origin.x, box.origin.y, box.width, box.height].allSatisfy({ Float($0).isFinite }) else {
+                    report("GraphicsContext: non-finite image bounds", node)
+                    rect(.zero)
+                    operations.u8(3) // Missing image, preserving the command count.
+                    continue
+                }
                 rect(box)
                 for part in image.unsupportedParts { report("Image: \(part)", node) }
                 switch picture(of: image) {

@@ -32,6 +32,11 @@ Future<Uint8List> _png(int width, int height, int left, int right) async {
 
 const green = 0xFF00FF00;
 
+class _ClippedCanvas extends TestRecordingCanvas {
+  @override
+  ui.Rect getLocalClipBounds() => const ui.Rect.fromLTWH(4000, 0, 30, 10);
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -221,6 +226,39 @@ void main() {
       for (final x in [0, 10, 20]) {
         expect(at(x + 2, 5), red);
         expect(at(x + 7, 5), blue);
+      }
+    });
+
+    test('capped tiles only enumerate the visible part of a wide destination', () async {
+      final writer = Writer();
+      send(writer);
+      reference(writer, 1);
+      writer
+        ..op(0x73, 1)
+        ..u8(1)
+        ..f32s([2, 1, 2, 1])
+        ..children(0, [1]);
+      await _loaded(scene, () => scene.apply(writer.batch()));
+      final picture = scene.nodes[1]!.image!;
+      final canvas = _ClippedCanvas();
+      picture.paint(canvas, const ui.Size(10000, 10), scene.encodedImage(1)!, scale: 2);
+      expect(canvas.invocations.length, inInclusiveRange(1, 40));
+      final invalid = _ClippedCanvas();
+      picture.paint(invalid, const ui.Size(double.infinity, 10), scene.encodedImage(1)!);
+      expect(invalid.invocations, isEmpty);
+
+      // More visible cells than the per-tile path can afford. Check both
+      // axes and the phase of the middle region at Float's upper limit.
+      scene.apply((Writer()
+            ..op(3, 1)
+            ..f32s([0, 0, 3.4e38, 3.4e38]))
+          .batch());
+      final at = await pixels(scene);
+      for (final y in [0, 5, 80]) {
+        expect(at(3, y), red);
+        expect(at(6, y), blue);
+        expect(at(93, y), red);
+        expect(at(96, y), blue);
       }
     });
 

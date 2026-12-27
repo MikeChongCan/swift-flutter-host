@@ -930,6 +930,16 @@ struct Batch {
         #expect(frame(host, 101).kinds.isEmpty)
     }
 
+    @Test func canvasReportsUnrepresentableImageBoundsAndKeepsFollowingCommands() {
+        let batch = frame(session(Canvas { context, _ in
+            context.draw(Image(systemName: "minus"), in: CGRect(x: 0, y: 0, width: CGFloat.infinity, height: 10))
+            context.draw(Text("After"), at: .zero)
+        }), 100)
+        #expect(batch.reports.contains("GraphicsContext: non-finite image bounds"))
+        #expect(batch.symbols.isEmpty)
+        #expect(batch.texts.values.contains("After"))
+    }
+
     @Test func canvasCommandsAndNestedLayersSurviveTheBatch() {
         let view = Canvas { context, size in
             context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(.blue))

@@ -149,7 +149,7 @@ class WireImage {
 
   /// Fills the node: Swift has made it as large as the picture, or as large as a `resizable` one shall be.
   void paint(ui.Canvas canvas, ui.Size size, ui.Image image, {double scale = 1}) {
-    if (size.isEmpty) return;
+    if (size.isEmpty || !size.isFinite || !scale.isFinite || scale <= 0) return;
     final paint = ui.Paint()..filterQuality = ui.FilterQuality.medium;
     if (tint case final tint?) paint.colorFilter = ui.ColorFilter.mode(tint, ui.BlendMode.srcIn);
     final bounds = ui.Offset.zero & size;
@@ -175,24 +175,78 @@ class WireImage {
     paint
       ..isAntiAlias = false
       ..filterQuality = ui.FilterQuality.low;
+    final clip = tile ? canvas.getLocalClipBounds().intersect(bounds) : bounds;
+    if (clip.isEmpty || !clip.isFinite) return;
     final x = _slices(image.width, size.width, caps.left, caps.right, scale);
     final y = _slices(image.height, size.height, caps.top, caps.bottom, scale);
     for (final column in x) {
       for (final row in y) {
-        canvas.drawImageRect(
-          image,
-          ui.Rect.fromLTRB(column.start, row.start, column.end, row.end),
-          ui.Rect.fromLTRB(column.left, row.left, column.right, row.right),
-          paint,
-        );
+        final source = ui.Rect.fromLTRB(column.start, row.start, column.end, row.end);
+        final target = ui.Rect.fromLTRB(column.left, row.left, column.right, row.right);
+        final visible = target.intersect(clip);
+        if (visible.isEmpty || source.isEmpty) continue;
+        if (!column.repeat && !row.repeat) {
+          canvas.drawImageRect(image, source, target, paint);
+          continue;
+        }
+        final width = column.repeat ? source.width / scale : target.width;
+        final height = row.repeat ? source.height / scale : target.height;
+        // Keep the phase of the original tile grid even if the clip starts
+        // halfway through a tile. Never advance a floating-point coordinate
+        // until it reaches the far edge of an unbounded destination.
+        final left = visible.left - (visible.left - target.left) % width;
+        final top = visible.top - (visible.top - target.top) % height;
+        final nx = ((visible.right - left) / width).ceilToDouble();
+        final ny = ((visible.bottom - top) / height).ceilToDouble();
+        if (nx <= 0 || ny <= 0) continue;
+        if (nx * ny > 256 || !nx.isFinite || !ny.isFinite) {
+          _pattern(canvas, image, source, visible, target.topLeft, width, height, paint);
+          continue;
+        }
+        for (var ix = 0; ix < nx; ix++) {
+          for (var iy = 0; iy < ny; iy++) {
+            final dx = left + ix * width, dy = top + iy * height;
+            final w = math.min(width, target.right - dx), h = math.min(height, target.bottom - dy);
+            if (w <= 0 || h <= 0) continue;
+            final crop = ui.Rect.fromLTWH(source.left, source.top, source.width * (w / width), source.height * (h / height));
+            canvas.drawImageRect(image, crop, ui.Rect.fromLTWH(dx, dy, w, h), paint);
+          }
+        }
       }
     }
   }
 
-  /// Split one axis in source pixels and destination points. Keep opposing caps
-  /// in proportion when they cannot both fit. A partial tile starts at the same pixel.
-  List<({double start, double end, double left, double right})> _slices(int pixels, double extent, double before, double after, double scale) {
-    final result = <({double start, double end, double left, double right})>[];
+  // For dense grids repeat just this slice on the GPU. The intermediate
+  // texture is bounded by the source image, independent of destination size.
+  static void _pattern(ui.Canvas canvas, ui.Image image, ui.Rect source, ui.Rect visible,
+      ui.Offset origin, double width, double height, ui.Paint paint) {
+    final recorder = ui.PictureRecorder();
+    final w = source.width.ceil(), h = source.height.ceil();
+    final copy = ui.Paint()
+      ..isAntiAlias = false
+      ..filterQuality = ui.FilterQuality.low;
+    ui.Canvas(recorder).drawImageRect(image, source, ui.Rect.fromLTWH(0, 0, w.toDouble(), h.toDouble()), copy);
+    final picture = recorder.endRecording();
+    final cell = picture.toImageSync(w, h);
+    picture.dispose();
+    final matrix = Float64List(16)
+      ..[0] = width / w
+      ..[5] = height / h
+      ..[10] = 1
+      ..[12] = origin.dx
+      ..[13] = origin.dy
+      ..[15] = 1;
+    final shader = ui.ImageShader(cell, ui.TileMode.repeated, ui.TileMode.repeated, matrix);
+    canvas.drawRect(visible, paint..shader = shader);
+    paint.shader = null;
+    shader.dispose();
+    cell.dispose();
+  }
+
+  /// Each axis has at most three regions, regardless of the number of tiles.
+  List<({double start, double end, double left, double right, bool repeat})> _slices(
+      int pixels, double extent, double before, double after, double scale) {
+    final result = <({double start, double end, double left, double right, bool repeat})>[];
     final source = pixels / scale;
     before = before.clamp(0.0, source).toDouble();
     after = after.clamp(0.0, source).toDouble();
@@ -206,19 +260,9 @@ class WireImage {
     final fit = before + after > extent ? extent / (before + after) : 1.0;
     final first = before * fit, last = extent - after * fit;
     final start = before * scale, end = pixels - after * scale;
-    if (first > 0) result.add((start: 0, end: start, left: 0, right: first));
-    if (first < last) {
-      if (tile) {
-        final step = (end - start) / scale;
-        for (var at = first; at < last; at += step) {
-          final limit = math.min(last, at + step);
-          result.add((start: start, end: math.min(end, start + (limit - at) * scale), left: at, right: limit));
-        }
-      } else {
-        result.add((start: start, end: end, left: first, right: last));
-      }
-    }
-    if (last < extent) result.add((start: end, end: pixels.toDouble(), left: last, right: extent));
+    if (first > 0) result.add((start: 0, end: start, left: 0, right: first, repeat: false));
+    if (first < last) result.add((start: start, end: end, left: first, right: last, repeat: tile));
+    if (last < extent) result.add((start: end, end: pixels.toDouble(), left: last, right: extent, repeat: false));
     return result;
   }
 }
