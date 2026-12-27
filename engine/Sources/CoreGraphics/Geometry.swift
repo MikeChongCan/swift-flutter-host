@@ -80,6 +80,8 @@ public struct CGVector: Hashable, Sendable, Codable {
     public init() { dx = 0; dy = 0 }
     public init(dx: CGFloat, dy: CGFloat) { self.dx = dx; self.dy = dy }
     public init(dx: Double, dy: Double) { self.dx = CGFloat(dx); self.dy = CGFloat(dy) }
+    /// Without it, whole numbers (`CGVector(dx: 0, dy: 1)`) fit the two above equally well, and do not compile.
+    public init(dx: Int, dy: Int) { self.dx = CGFloat(dx); self.dy = CGFloat(dy) }
     public static let zero = CGVector()
 }
 

@@ -25,23 +25,31 @@ final class CheckTests: XCTestCase {
         XCTAssertTrue(findings.isEmpty)
     }
 
-    func testRealInventoryAndConditionalForms() throws {
+    func testConditionalFormsAndWindowsLineEnds() throws {
+        let flutterStatus = "view or modifier\treported as missing\nshadow\teffect shadow\nButton, bordered style\tButton: buttonStyle bordered\nblur\t\n"
+        let catalog = try Check.Catalog(apiStatus: apiStatus, flutterStatus: flutterStatus)
+        let source = """
+        // MissingView
+        let alert = 1
+        Text("demo").shadow(radius: 3).blur(radius: 2).buttonStyle(.bordered)
+        MissingView()
+        Text("other").missingModifier(.automatic)
+        """
+        let matches = Check.findings(in: source.replacingOccurrences(of: "\n", with: "\r\n"), path: "Demo.swift", catalog: catalog)
+        XCTAssertEqual(matches.map(\.api), ["shadow", "bordered", "MissingView", "missingModifier"])
+        XCTAssertEqual(matches.map(\.line), [3, 3, 4, 5])
+        XCTAssertEqual(matches.map(\.kind), [.reported, .reported, .missing, .missing])
+    }
+
+    /// The lists of this repository change with every new API, so no name is written here.
+    func testReadsTheListsOfThisRepository() throws {
         let docs = try repository().appendingPathComponent("docs")
         let catalog = try Check.Catalog(
             apiStatus: String(contentsOf: docs.appendingPathComponent("API-STATUS.md"), encoding: .utf8),
             flutterStatus: String(contentsOf: docs.appendingPathComponent("flutter-status.tsv"), encoding: .utf8)
         )
-        let source = """
-        // MeshGradient
-        let alert = 1
-        Text("demo").shadow(radius: 3).buttonStyle(.bordered)
-        MeshGradient()
-        Text("other").navigationTransition(.automatic)
-        """
-        let matches = Check.findings(in: source.replacingOccurrences(of: "\n", with: "\r\n"), path: "Demo.swift", catalog: catalog)
-        XCTAssertEqual(matches.map(\.api), ["shadow", "bordered", "MeshGradient", "navigationTransition"])
-        XCTAssertEqual(matches.map(\.line), [3, 3, 4, 5])
-        XCTAssertEqual(matches.map(\.kind), [.reported, .reported, .missing, .missing])
+        let missing = try XCTUnwrap(catalog.missing.subtracting(catalog.reported).sorted().first { $0.first?.isUppercase == true })
+        XCTAssertEqual(Check.findings(in: "\(missing)()", path: "Demo.swift", catalog: catalog).map(\.kind), [.missing])
     }
 
     private var apiStatus: String {
