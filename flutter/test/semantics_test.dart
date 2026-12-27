@@ -121,6 +121,8 @@ void main() {
   }
 
   SemanticsNode root(WidgetTester tester) => tester.getSemantics(find.byType(SwiftView));
+  Iterable<SemanticsNode> fields(WidgetTester tester) =>
+      nodes(root(tester)).where((node) => !node.isMergedIntoParent && node.getSemanticsData().flagsCollection.isTextField);
   SemanticsNode find1(WidgetTester tester, String label) => nodes(root(tester)).singleWhere((node) => node.label == label);
   List<String> labels(WidgetTester tester) => [
     for (final node in nodes(root(tester)))
@@ -332,8 +334,34 @@ void main() {
       ..children(3, [4, 5])
       ..children(0, [1, 2, 3]));
     expect(labels(tester), ['sheet']);
+    expect(fields(tester), isEmpty);
     await change(tester, (writer) => writer.says(3));
     expect(labels(tester), ['page', 'name', 'sheet']);
+    expect(fields(tester).single.label, 'name');
+    handle.dispose();
+  });
+
+  testWidgets('empty unfocused fields have a name and their bounds in scene coordinates', (tester) async {
+    final handle = tester.ensureSemantics();
+    await show(tester, (writer) => writer
+      ..node(1, 0, [15, 30, 240, 160], () {})
+      ..field(2, [10, 5, 170, 40], '', 'Search')
+      ..field(3, [10, 65, 200, 44], '', 'Placeholder')
+      ..says(3, label: 'Title', hint: 'Required')
+      ..children(1, [2, 3])
+      ..children(0, [1]));
+    final editors = fields(tester).toList();
+    expect(editors.map((node) => node.label), ['Search', 'Title']);
+    expect(editors.map((node) => node.rect), [
+      const Rect.fromLTWH(25, 35, 170, 40),
+      const Rect.fromLTWH(25, 95, 200, 44),
+    ]);
+    expect(editors.last.hint, 'Required');
+    expect(editors.first.getSemanticsData().value, isEmpty);
+    expect(editors.first.getSemanticsData().flagsCollection.isFocused, Tristate.isFalse);
+    perform(editors.first, SemanticsAction.tap);
+    await tester.pump();
+    expect(library.events, contains('focusGained 2'));
     handle.dispose();
   });
 

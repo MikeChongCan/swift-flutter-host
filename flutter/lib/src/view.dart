@@ -3,7 +3,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show defaultTargetPlatform, kDebugMode;
 import 'package:flutter/gestures.dart';
-import 'package:flutter/rendering.dart' show BoxParentData, RenderProxyBox, RenderShiftedBox;
+import 'package:flutter/rendering.dart' show BoxParentData, PipelineOwner, RenderProxyBox, RenderShiftedBox, RenderStack;
 import 'package:flutter/services.dart' show SystemUiOverlayStyle, TextInputAction;
 import 'package:flutter/widgets.dart';
 
@@ -66,11 +66,10 @@ class _SwiftViewState extends State<SwiftView> {
         },
         child: SceneSemantics(
           host,
-          child: Stack(
+          child: _SceneCanvas(
+            host,
             children: [
-              Positioned.fill(
-                child: _SceneButtons(host, child: CustomPaint(painter: _ScenePainter(host))),
-              ),
+              _SceneButtons(host, child: const SizedBox.expand()),
               for (final node in host.scene.scrolls)
                 _Placed(node, key: ValueKey(node.id), accepts: (position) => host.scene.scrollsAt(position).contains(node), child: SceneScroll(host, node)),
               if (host.scene.hasGestures) Positioned.fill(child: RowGestures(host)),
@@ -81,7 +80,10 @@ class _SwiftViewState extends State<SwiftView> {
                   accepts: (position) => host.scene.fieldAt(node, position),
                   child: IgnorePointer(
                     ignoring: !node.isTouchable,
-                    child: Opacity(opacity: node.visibleOpacity, child: FieldSemantics(host, node, child: SwiftTextField(host, node, node.field!))),
+                    child: ExcludeFocus(
+                      excluding: host.scene.isCoveredByModal(node),
+                      child: FieldSemantics(host, node, child: SwiftTextField(host, node, node.field!)),
+                    ),
                   ),
                 ),
               // A release build only has the log.
@@ -150,34 +152,104 @@ class _RenderViewBounds extends RenderProxyBox {
   }
 }
 
-/// Puts a widget where the scene has its node, cut like it. Always the same widgets, so the child keeps its state while it moves or fades.
-class _Placed extends StatelessWidget {
-  const _Placed(this.node, {super.key, this.accepts, required this.child});
-  final SceneNode node;
-  final bool Function(Offset position)? accepts;
-  final Widget child;
+/// Flutter lays out and hit-tests the children as a stack. Swift's tree decides
+/// when to paint each embedded widget, independently of the gesture order.
+class _SceneCanvas extends MultiChildRenderObjectWidget {
+  const _SceneCanvas(this.host, {required super.children});
+  final SwiftHost host;
 
   @override
-  Widget build(BuildContext context) => Positioned.fill(
-    child: PassOn(
-      accepts: accepts,
-      child: _Clipped(
-        node.visibleArea,
-        child: Stack(
-          clipBehavior: Clip.none,
-          children: [
-            Positioned(
-              left: 0,
-              top: 0,
-              width: node.frame.width,
-              height: node.frame.height,
-              child: Transform(transform: node.toScene, child: child),
+  _RenderSceneCanvas createRenderObject(BuildContext context) => _RenderSceneCanvas(host.scene);
+
+  @override
+  void updateRenderObject(BuildContext context, _RenderSceneCanvas renderObject) => renderObject.markNeedsPaint();
+}
+
+class _RenderSceneCanvas extends RenderStack {
+  _RenderSceneCanvas(this.scene) : super(alignment: Alignment.topLeft, fit: StackFit.expand);
+  final Scene scene;
+  late final _repaint = Listenable.merge([scene.loadedImages, scene.heldButton]);
+
+  @override
+  void attach(PipelineOwner owner) {
+    super.attach(owner);
+    _repaint.addListener(markNeedsPaint);
+  }
+
+  @override
+  void detach() {
+    _repaint.removeListener(markNeedsPaint);
+    super.detach();
+  }
+
+  @override
+  void paintStack(PaintingContext context, Offset offset) {
+    final embedded = <int, RenderBox>{};
+    for (var child = firstChild; child != null; child = childAfter(child)) {
+      if (child is _RenderPlaced) embedded[child.id] = child;
+    }
+
+    // Painting a child can finish the current picture and start a new canvas.
+    Canvas canvas() => context.canvas
+      ..save()
+      ..translate(offset.dx, offset.dy);
+    scene.paintWithChildren(canvas, embedded.keys.toSet(), (node, opacity) {
+      context.canvas.restore();
+      final child = embedded[node.id]!;
+      // The widget already has the ancestor opacities. A held button can
+      // dim it further without rebuilding the widget tree.
+      if (opacity < node.visibleOpacity) {
+        context.pushOpacity(
+          offset,
+          (255 * opacity / node.visibleOpacity).round(),
+          (context, offset) => context.paintChild(child, offset),
+        );
+      } else {
+        context.paintChild(child, offset);
+      }
+    });
+    context.canvas.restore();
+
+    // The gesture surfaces and debug banner stay outside the scene.
+    for (var child = firstChild; child != null; child = childAfter(child)) {
+      if (child is! _RenderPlaced) context.paintChild(child, offset);
+    }
+  }
+}
+
+/// The same widgets stay mounted as their node moves, clips or fades.
+class _Placed extends SingleChildRenderObjectWidget {
+  _Placed(SceneNode node, {super.key, required bool Function(Offset) accepts, required Widget child})
+    : id = node.id,
+      super(
+        child: PassOn(
+          accepts: accepts,
+          child: _Clipped(
+            node.visibleArea,
+            child: Stack(
+              clipBehavior: Clip.none,
+              children: [
+                Positioned(
+                  left: 0,
+                  top: 0,
+                  width: node.frame.width,
+                  height: node.frame.height,
+                  child: Transform(transform: node.toScene, child: Opacity(opacity: node.visibleOpacity, child: child)),
+                ),
+              ],
             ),
-          ],
+          ),
         ),
-      ),
-    ),
-  );
+      );
+  final int id;
+
+  @override
+  _RenderPlaced createRenderObject(BuildContext context) => _RenderPlaced(id);
+}
+
+class _RenderPlaced extends RenderProxyBox {
+  _RenderPlaced(this.id);
+  final int id;
 }
 
 /// Sends the taps of the painted buttons to Swift, and shows which one is held.
@@ -297,17 +369,6 @@ class _Area extends CustomClipper<Path> {
 
   @override
   bool shouldReclip(_Area old) => old.path != path;
-}
-
-class _ScenePainter extends CustomPainter {
-  _ScenePainter(this.host) : super(repaint: Listenable.merge([host, host.scene.loadedImages, host.scene.heldButton]));
-  final SwiftHost host;
-
-  @override
-  void paint(Canvas canvas, Size size) => host.scene.paint(canvas);
-
-  @override
-  bool shouldRepaint(_ScenePainter old) => old.host != host;
 }
 
 /// Flutter's own text field, whose text belongs to Swift's binding (plan, rules 19 to 21).

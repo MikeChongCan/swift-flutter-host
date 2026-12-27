@@ -660,7 +660,17 @@ class Scene {
     return node?.kind == NodeKind.button ? node : null;
   }
 
-  bool fieldAt(SceneNode field, ui.Offset position) => identical(_buttonOrFieldAt(root, position), field);
+  bool fieldAt(SceneNode field, ui.Offset position) =>
+      identical(_hit(root, position), field) && identical(_buttonOrFieldAt(root, position), field);
+
+  bool isCoveredByModal(SceneNode node) {
+    final modal = activeModal(root);
+    if (modal == null) return false;
+    for (SceneNode? current = node; current != null; current = current.parent) {
+      if (current == modal) return false;
+    }
+    return true;
+  }
 
   SceneNode? _buttonOrFieldAt(SceneNode node, ui.Offset position) {
     if (node.totalOpacity <= 0 || node.kind == NodeKind.untouchable) return null;
@@ -681,26 +691,30 @@ class Scene {
   /// The scroll views at a position, the inner ones first. What covers them, for example a sheet, keeps them still.
   List<SceneNode> scrollsAt(ui.Offset position) {
     final result = <SceneNode>[];
-    _isCovered(root, position, result);
+    _hit(root, position, scrolls: result);
     return result;
   }
 
   /// Like scrollsAt, but for a slider, a row, its handle and any menu around it.
   List<SceneNode> gesturesAt(ui.Offset position) {
     final result = <SceneNode>[];
-    _isCovered(root, position, null, result);
+    _hit(root, position, gestures: result);
     return result;
   }
 
-  /// Whether something of the node is at the position. Collects the scroll views around the front-most thing there.
-  bool _isCovered(SceneNode node, ui.Offset position, List<SceneNode>? scrolls, [List<SceneNode>? gestures]) {
-    if (node.totalOpacity <= 0 || node.kind == NodeKind.untouchable) return false;
+  /// The front-most node at the position, collecting the scroll views and gestures around it.
+  SceneNode? _hit(SceneNode node, ui.Offset position, {List<SceneNode>? scrolls, List<SceneNode>? gestures}) {
+    if (node.totalOpacity <= 0 || node.kind == NodeKind.untouchable) return null;
     final local = node.toLocal(position);
-    if (local == null || !node._acceptsTouch(local)) return false;
+    if (local == null || !node._acceptsTouch(local)) return null;
     final (shift, size) = node.kind == NodeKind.shape ? node._placement : (ui.Offset.zero, node.frame.size);
     final isInside = (shift & size).contains(local);
-    final hit =
-        node.children.reversed.any((child) => _isCovered(child, local + node.scrollOffset, scrolls, gestures)) ||
+    SceneNode? hit;
+    for (final child in node.children.reversed) {
+      hit = _hit(child, local + node.scrollOffset, scrolls: scrolls, gestures: gestures);
+      if (hit != null) break;
+    }
+    final covers = node.accessibility?.adds(Trait.modal) == true ||
         (isInside &&
             switch (node.kind) {
               NodeKind.container || NodeKind.opacity || NodeKind.clip || NodeKind.untouchable => false,
@@ -712,12 +726,22 @@ class Scene {
               NodeKind.unsupported => !node.unsupported.startsWith('effect '),
               _ => true,
             });
-    if (hit && isInside && node.kind == NodeKind.scroll) scrolls?.add(node);
-    if (hit && isInside && node.kind == NodeKind.gesture && node.accessibility?.isDisabled != true) gestures?.add(node);
-    return hit;
+    if (hit == null && !covers) return null;
+    if (isInside && node.kind == NodeKind.scroll) scrolls?.add(node);
+    if (isInside && node.kind == NodeKind.gesture && node.accessibility?.isDisabled != true) gestures?.add(node);
+    return hit ?? node;
   }
 
-  void paint(ui.Canvas canvas) {
+  void paint(ui.Canvas canvas) => _draw(canvas, null);
+
+  /// Flutter may finish the current picture when it paints a composited child.
+  /// The caller supplies a fresh scene-local canvas after each such boundary.
+  void paintWithChildren(ui.Canvas Function() canvas, Set<int> childIds, void Function(SceneNode, double) paintChild) {
+    final initial = canvas();
+    _draw(initial, childIds.isEmpty ? null : _EmbeddedChildren(canvas, childIds, paintChild, initial.getSaveCount()));
+  }
+
+  void _draw(ui.Canvas canvas, _EmbeddedChildren? embedded) {
     // Paint the lifted branch last up to its scroll viewport. Keep the scene's
     // child order intact for accessibility, hit testing and the next frame.
     final lifted = _movingRows.isEmpty ? null : <SceneNode, SceneNode>{};
@@ -730,7 +754,7 @@ class Scene {
         child = parent;
       }
     }
-    _paint(canvas, root, 1, ui.Offset.zero, lifted);
+    _paint(canvas, root, 1, ui.Offset.zero, lifted, embedded);
   }
 
   double _edge(double value) {
@@ -771,10 +795,11 @@ class Scene {
 
   /// `around` is the opacity of everything around the node. Like SwiftUI, an opacity fades each part of what is in it by itself, so
   /// where two of them overlap the lower one shines through the upper one.
-  void _paint(ui.Canvas canvas, SceneNode node, double around, ui.Offset? parentOrigin, Map<SceneNode, SceneNode>? lifted) {
+  ui.Canvas _paint(ui.Canvas canvas, SceneNode node, double around, ui.Offset? parentOrigin,
+      Map<SceneNode, SceneNode>? lifted, _EmbeddedChildren? embedded) {
     final isHeld = node.kind == NodeKind.button && node.dimsWhenHeld && node.isEnabled && identical(node, heldButton.value);
     final opacity = around * node.totalOpacity * (isHeld ? node.heldOpacity : 1);
-    if (opacity <= 0) return;
+    if (opacity <= 0) return canvas;
     final position = node.frame.topLeft + ui.Offset(node.offsetX, node.offsetY);
     // Snap the two edges in scene coordinates, once. A fractional parent must
     // not move all its descendants. Rotated or scaled subtrees keep their transform.
@@ -838,10 +863,48 @@ class Scene {
       if (shift != ui.Offset.zero) canvas.translate(-shift.dx, -shift.dy);
       final childOrigin = origin == null ? null : origin - node.scrollOffset;
       for (final child in node.children) {
-        if (child != front) _paint(canvas, child, opacity, childOrigin, lifted);
+        if (child != front) canvas = _paint(canvas, child, opacity, childOrigin, lifted, embedded);
       }
-      if (front != null) _paint(canvas, front, opacity, childOrigin, lifted);
+      if (front != null) canvas = _paint(canvas, front, opacity, childOrigin, lifted, embedded);
     }
     canvas.restore();
+    if (embedded != null && embedded.ids.contains(node.id)) {
+      return embedded.paint(canvas, node, opacity);
+    }
+    return canvas;
+  }
+}
+
+class _EmbeddedChildren {
+  _EmbeddedChildren(this.canvasForScene, this.ids, this.paintChild, this.depth);
+  final ui.Canvas Function() canvasForScene;
+  final Set<int> ids;
+  final void Function(SceneNode, double) paintChild;
+  int depth;
+
+  ui.Canvas paint(ui.Canvas previous, SceneNode node, double opacity) {
+    // End all ancestor saves before handing the picture back to Flutter.
+    // The child has its own transform and clip for painting, hits and semantics.
+    previous.restoreToCount(depth);
+    paintChild(node, opacity);
+    final canvas = canvasForScene();
+    depth = canvas.getSaveCount();
+    _resume(canvas, node.parent);
+    return canvas;
+  }
+
+  /// Rebuild only the ancestor state needed to continue with the next sibling.
+  void _resume(ui.Canvas canvas, SceneNode? node) {
+    if (node == null) return;
+    _resume(canvas, node.parent);
+    canvas
+      ..save()
+      ..transform(node.toParent.storage);
+    if (node._placedClip case final clip?) canvas.clipPath(clip);
+    if (node.scroll?.clips == true) {
+      final (shift, size) = node._placement;
+      canvas.clipRect(shift & size);
+    }
+    canvas.translate(-node.scrollOffset.dx, -node.scrollOffset.dy);
   }
 }
