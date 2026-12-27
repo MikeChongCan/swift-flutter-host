@@ -181,6 +181,7 @@ struct ListContext {
     let selection: SelectionContext?
     let isForm: Bool
     var style: ResolvedListStyle = .automatic
+    var gestures: _ListGestureState?
 }
 
 extension ListContext: _GraphComparable {
@@ -269,6 +270,7 @@ public struct AutomaticFormStyle: FormStyle {
 struct _FormScroll<Content: View>: View {
     let content: Content
     let columns: Bool
+    @State private var gestures = _ListGestureState()
     var body: some View {
         ScrollView {
             _FormStack(content: content)
@@ -276,7 +278,7 @@ struct _FormScroll<Content: View>: View {
                 .padding(20)
                 .frame(maxWidth: .infinity)
         }
-        .environment(\.listContext, ListContext(selection: nil, isForm: true))
+        .environment(\.listContext, ListContext(selection: nil, isForm: true, gestures: gestures))
         .environment(\.formUsesColumns, columns)
     }
 }
@@ -316,6 +318,8 @@ struct _ListRowModifier: ViewModifier {
     var itemTint: Color?
     var swipeActions: [AnyView] = []
     var reorder: (token: Int, index: Int, move: @MainActor (IndexSet, Int) -> Void)?
+    var moveTarget: _ListMoveTarget?
+    var rowDisabled = false
     var typeSelect: String?
     var tag: AnyHashable?
     var sectionActions: AnyView?
@@ -340,7 +344,7 @@ struct _ListRowModifier: ViewModifier {
                 .padding(.vertical, 6)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .modifier(_OptionalTap(action: select))
-                .modifier(_RowContextMenu(swipeActions: swipeActions, delete: delete))
+                .modifier(_ListRowInteractions(swipeActions: swipeActions, delete: delete, reorder: reorder, target: moveTarget, rowDisabled: rowDisabled))
         } else if role == .header {
             header(content)
         } else if role == .accessory {
@@ -404,8 +408,7 @@ struct _ListRowModifier: ViewModifier {
                 .padding(.top, position.index == 0 ? style.contentInsets.top : 0)
                 .padding(.bottom, position.next == .row ? rowSpacing ?? 0 : 0)
                 .modifier(_OptionalTap(action: select))
-                .modifier(_RowContextMenu(swipeActions: swipeActions, delete: delete))
-                .modifier(_OptionalReorder(reorder: reorder))
+                .modifier(_ListRowInteractions(swipeActions: swipeActions, delete: delete, reorder: reorder, target: moveTarget, rowDisabled: rowDisabled))
                 .modifier(_TypeSelectRow(text: typeSelect, tag: tag))
         }
     }
@@ -596,8 +599,11 @@ private func makeListRowModifier(traits: ViewTraits, environment: EnvironmentVal
     row.badge = traits.value(ListBadgeTraitKey.self)
     row.itemTint = traits.value(ListItemTintTraitKey.self)
     row.swipeActions = traits.value(SwipeActionsTraitKey.self)
-    if let move = traits.value(MoveActionTraitKey.self), let index, !traits.value(MoveDisabledTraitKey.self) {
-        row.reorder = (traits.value(MoveTokenTraitKey.self), index, move)
+    row.rowDisabled = traits.value(_ListRowDisabledTraitKey.self)
+    if let move = traits.value(MoveActionTraitKey.self), let index {
+        let token = traits.value(MoveTokenTraitKey.self)
+        row.moveTarget = _ListMoveTarget(token: token, index: index, count: traits.value(_MoveCountTraitKey.self))
+        if !traits.value(MoveDisabledTraitKey.self) { row.reorder = (token, index, move) }
     }
     row.typeSelect = traits.value(TypeSelectEquivalentTraitKey.self)
     row.tag = tag
@@ -630,6 +636,7 @@ public struct List<SelectionValue: Hashable, Content: View>: View {
     @Environment(\.appearsActive) private var appearsActive
     @Environment(\.sidebarSearchField) private var sidebarSearch
     @State private var typeSelect = TypeSelectRegistry()
+    @State private var gestures = _ListGestureState()
 
     private var background: Color {
         guard contentBackground != .hidden else { return .clear }
@@ -670,7 +677,7 @@ public struct List<SelectionValue: Hashable, Content: View>: View {
         .overlay {
             if style == .bordered { Rectangle().strokeBorder(Color.listBorder, lineWidth: 1) }
         }
-        .environment(\.listContext, ListContext(selection: selection, isForm: false, style: style))
+        .environment(\.listContext, ListContext(selection: selection, isForm: false, style: style, gestures: gestures))
         .environment(\.typeSelectRegistry, typeSelect)
         .modifier(_KeyPressModifier(phases: .down, matches: { press in
             !press.characters.isEmpty && press.characters.unicodeScalars.allSatisfy { CharacterSet.alphanumerics.contains($0) }
@@ -817,11 +824,13 @@ public struct _DeletableForEach<Data: RandomAccessCollection, ID: Hashable, Cont
         }
         let token = Attribute<Int>(inputs.subgraph, value: ObjectIdentifier(moveAction).hashValue)
         let forEach = view.project(inputs) { $0.base }
+        let count = Attribute<Int>(inputs.subgraph, isEqual: { $0 == $1 }) { forEach.value.data.count }
         let list = base.mapElements(in: inputs.subgraph) { element in
             var copy = element
             copy.traits[DeleteActionTraitKey.self] = action
             copy.traits[MoveActionTraitKey.self] = moveAction
             copy.traits[MoveTokenTraitKey.self] = token
+            copy.traits[_MoveCountTraitKey.self] = count
             if let tag = element.traits[TagTraitKey.self] {
                 copy.traits[DeleteIndexTraitKey.self] = Attribute<Int?>(inputs.subgraph) {
                     let current = forEach.attribute.value

@@ -266,6 +266,8 @@ public struct RenderActions {
     public var hoverLocation: (@MainActor (CGPoint?) -> Void)?
     /// Raw pointer events in the node's local coordinates (gestures).
     public var pointer: (@MainActor (PointerEvent) -> Void)?
+    /// A phone list row's horizontal swipe or held vertical drag.
+    public var listGesture: ListGestureAction?
     /// The button's `.keyboardShortcut` now; nil without one or while the button is disabled.
     public var keyboardShortcut: (@MainActor () -> KeyboardShortcut?)?
     /// Right click / long press (context menus).

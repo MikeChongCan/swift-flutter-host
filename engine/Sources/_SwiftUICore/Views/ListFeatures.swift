@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 #if canImport(CoreGraphics)
 import CoreGraphics
 #endif
@@ -58,6 +59,11 @@ public enum MoveDisabledTraitKey: _ViewTraitKey {
     public static var defaultValue: Bool { false }
 }
 
+/// List chrome surrounds the element, outside its own environment modifiers.
+enum _ListRowDisabledTraitKey: _ViewTraitKey {
+    static var defaultValue: Bool { false }
+}
+
 public enum MoveActionTraitKey: _ViewTraitKey {
     public static var defaultValue: (@MainActor (IndexSet, Int) -> Void)? { nil }
 }
@@ -70,6 +76,13 @@ public enum MoveTokenTraitKey: _ViewTraitKey {
 /// Swipe actions (macOS offers them in the row's context menu).
 public enum SwipeActionsTraitKey: _ViewTraitKey {
     public static var defaultValue: [AnyView] { [] }
+}
+
+struct _RowSwipeActions: View {
+    let edge: HorizontalEdge
+    let allowsFullSwipe: Bool
+    let content: AnyView
+    var body: some View { content }
 }
 
 public enum SectionActionsTraitKey: _ViewTraitKey {
@@ -163,7 +176,7 @@ extension View {
 
     /// Swipe actions; on macOS they are offered in the row's context menu.
     public func swipeActions<T: View>(edge: HorizontalEdge = .trailing, allowsFullSwipe: Bool = true, @ViewBuilder content: () -> T) -> some View {
-        let view = AnyView(content())
+        let view = AnyView(_RowSwipeActions(edge: edge, allowsFullSwipe: allowsFullSwipe, content: AnyView(content())))
         return _transformTrait(SwipeActionsTraitKey.self) { $0.append(view) }
     }
 
@@ -219,6 +232,47 @@ public struct _TraitTransformModifier<Key: _ViewTraitKey>: ViewModifier {
             return copy
         }
         return _ViewListOutputs(list: list)
+    }
+}
+
+// MARK: - Editing
+
+public enum EditMode: Hashable, Sendable {
+    case inactive, active, transient
+    public var isEditing: Bool { self != .inactive }
+}
+
+private enum EditModeKey: EnvironmentKey {
+    static var defaultValue: Binding<EditMode>? { nil }
+}
+
+extension EnvironmentValues {
+    public var editMode: Binding<EditMode>? {
+        get { self[EditModeKey.self] }
+        set { self[EditModeKey.self] = newValue }
+    }
+}
+
+@Observable private final class _EditModeState {
+    var mode = EditMode.inactive
+}
+
+@MainActor
+func _defaultEditModeBinding() -> Binding<EditMode> {
+    let state = _EditModeState()
+    return Binding(get: { state.mode }, set: { state.mode = $0 })
+}
+
+public struct EditButton: View {
+    @Environment(\.editMode) private var editMode
+    public init() {}
+
+    public var body: some View {
+        let editing = editMode?.wrappedValue.isEditing == true
+        Button(editing ? "Done" : "Edit") {
+            editMode?.wrappedValue = editing ? .inactive : .active
+        }
+        .disabled(editMode == nil)
     }
 }
 
