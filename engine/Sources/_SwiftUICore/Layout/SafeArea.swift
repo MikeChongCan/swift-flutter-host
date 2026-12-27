@@ -81,23 +81,28 @@ struct SafeAreas: Equatable {
 }
 
 extension _ViewInputs {
-    private func distances(for placed: ViewGeometry) -> EdgeInsets {
+    private func distances(for placed: ViewGeometry) -> (EdgeInsets, CGFloat) {
         let size = host.hostProposal
         let offset = coordinateSpaces?.globalOffset() ?? .zero
         let frame = placed.frame.offsetBy(dx: offset.x, dy: offset.y)
-        return EdgeInsets(top: frame.minY, leading: frame.minX,
-                          bottom: (size.height ?? frame.maxY) - frame.maxY,
-                          trailing: (size.width ?? frame.maxX) - frame.maxX).physical(host.hostLayoutDirection)
+        let distances = EdgeInsets(top: frame.minY, leading: frame.minX,
+                                   bottom: (size.height ?? frame.maxY) - frame.maxY,
+                                   trailing: (size.width ?? frame.maxX) - frame.maxX)
+        // Subtracting the placed frame from the host loses precision at
+        // the scale of the host dimensions, not the much smaller insets.
+        let tolerance = host.renderer.backend.interfaceFamily == .phone
+            ? 4 * max((size.height ?? frame.maxY).ulp, (size.width ?? frame.maxX).ulp) : 0
+        return (distances.physical(host.hostLayoutDirection), tolerance)
     }
 
     func reserving(_ insets: EdgeInsets) -> SafeAreas {
         var result = safeAreas.value
         guard insets != EdgeInsets() else { return result }
-        let distances = distances(for: geometry.value)
+        let (distances, tolerance) = distances(for: geometry.value)
         let current = result.combined
         let values = insets.physical(environment.value.layoutDirection).physical(host.hostLayoutDirection)
         for edge in Edge.allCases where values[edge] != 0 {
-            if distances[edge] > result.origin[edge] + current[edge] {
+            if distances[edge] > result.origin[edge] + current[edge] + tolerance {
                 result.origin[edge] = distances[edge]
                 result.container[edge] = 0
                 result.keyboard[edge] = 0
@@ -131,12 +136,12 @@ extension _ViewInputs {
         let before = areas.combined
         guard before != EdgeInsets() else { return EdgeInsets() }
         let after = ignoring(regions, edges: edges).combined
-        let distances = distances(for: placed)
+        let (distances, tolerance) = distances(for: placed)
         var expansion = EdgeInsets()
         for edge in Edge.allCases {
             let distance = distances[edge] - areas.origin[edge]
-            if distance <= before[edge] {
-                expansion[edge] = max(0, distance - after[edge])
+            if distance <= before[edge] + tolerance {
+                expansion[edge] = max(0, min(distance, before[edge]) - after[edge])
             }
         }
         return expansion.physical(host.hostLayoutDirection)

@@ -108,6 +108,26 @@ extension EnvironmentValues {
 
 struct _DirectDestinationID: Hashable { let id: Int }
 
+/// Clip sliding pages at the stack's outer edges. The pages themselves
+/// still lay out inside the safe rectangle, including their bar insets.
+private struct PhoneNavigationClip: ViewModifier {
+    typealias Body = Never
+
+    static func _makeView(modifier: _GraphValue<Self>, inputs: _ViewInputs,
+                          body: @escaping @MainActor (_ViewInputs) -> _ViewOutputs) -> _ViewOutputs {
+        let bounds = Attribute<ViewGeometry>(inputs.subgraph, isEqual: { $0 == $1 }) {
+            let placed = inputs.geometry.value
+            return placed.expanded(by: inputs.safeAreaExpansion(for: placed))
+        }
+        let clip = Attribute<RenderContent>(inputs.subgraph, isEqual: { $0 == $1 }) {
+            .effect(.clip(Rectangle().path(in: CGRect(origin: .zero, size: bounds.value.size))))
+        }
+        var child = inputs
+        child.render = inputs.child(geometry: bounds, path: "clip").makePlatformNode(content: clip)
+        return body(child)
+    }
+}
+
 public struct NavigationStack<Root: View>: View {
     let root: Root
     let externalPath: Binding<[AnyHashable]>?
@@ -171,7 +191,7 @@ public struct NavigationStack<Root: View>: View {
                 }
                 .animation(reduceMotion ? nil : .easeInOut(duration: 0.35), value: depth)
             }
-            .clipped()
+            .modifier(PhoneNavigationClip())
             .background(isSheet ? _PhoneNavigationLevel.sheetBackground : _PhoneNavigationLevel.background)
             .transformPreference(NavigationBackKey.self) { nested in
                 if depth > 0 { nested.append(path) }

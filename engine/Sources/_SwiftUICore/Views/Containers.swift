@@ -22,8 +22,15 @@ public struct ScrollView<Content: View>: View {
         let inputs = inputs.with(path: "ScrollView")
         let axes = Attribute<Axis.Set>(inputs.subgraph, isEqual: { $0 == $1 }) { view.attribute.value.axes }
         let geometry = inputs.geometry
+        let phone = inputs.host.renderer.backend.interfaceFamily == .phone
         let safeInsets = Attribute<EdgeInsets>(inputs.subgraph, isEqual: { $0 == $1 }) {
-            inputs.safeAreaExpansion(for: geometry.value)
+            var edges = Edge.Set.all
+            if phone {
+                let scrolling = axes.value
+                if !scrolling.contains(.vertical) { edges.subtract(.vertical) }
+                if !scrolling.contains(.horizontal) { edges.subtract(.horizontal) }
+            }
+            return inputs.safeAreaExpansion(for: geometry.value, edges: edges)
         }
         let margins = Attribute<EdgeInsets>(inputs.subgraph, isEqual: { $0 == $1 }) {
             let env = inputs.environment.value
@@ -203,10 +210,14 @@ public struct ScrollView<Content: View>: View {
                 (environment.value.scrollGeometryObservers, environment.value.scrollTargetVisibilityObservers)
             }
             if !observers.isEmpty {
-                host.enqueueAfterUpdate { for observer in observers { observer.update(scrollGeometry) } }
+                host.enqueueAfterUpdate { [weak visibleRect] in
+                    guard let visibleRect, !visibleRect.isDestroyed else { return }
+                    for observer in observers { observer.update(scrollGeometry) }
+                }
             }
             if !visibilityObservers.isEmpty, let targets {
-                host.enqueueAfterUpdate {
+                host.enqueueAfterUpdate { [weak visibleRect] in
+                    guard let visibleRect, !visibleRect.isDestroyed else { return }
                     let viewport = visibleRect.value
                     let frames = targets.allIDs.compactMap { id in targets.frame(for: id).map { (id, $0) } }
                         .sorted { ($0.1.minY, $0.1.minX) < ($1.1.minY, $1.1.minX) }
@@ -224,8 +235,10 @@ public struct ScrollView<Content: View>: View {
         }
         var preferences = contentOutputs.preferences
         if inputs.requests(ScrollOffsetKey.self) {
+            // A horizontal pager leaves title collapse to the vertical scroller inside it.
+            let nested = phone ? preferences.attribute(for: ScrollOffsetKey.self, in: inputs.subgraph) : nil
             preferences[ScrollOffsetKey.self] = Attribute<CGPoint?>(inputs.subgraph, isEqual: { $0 == $1 }) {
-                axes.value.contains(.vertical) ? offset.value : nil
+                axes.value.contains(.vertical) ? offset.value : nested?.value
             }
         }
         return _ViewOutputs(layout: layout, preferences: preferences)
