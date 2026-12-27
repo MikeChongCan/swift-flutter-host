@@ -44,7 +44,7 @@ swf new Trails --directory ../Trails
 ```
 
 It creates a project where both hosts use the same Swift packages, checks your tools, downloads the prebuilt framework, builds and runs:
-[docs/cli.md](docs/cli.md). The name `swf` may still change.
+[docs/cli.md](docs/cli.md).
 
 Without an agent: follow [Get started on Android](docs/get-started-android.mdoc) or [Get started on Windows](docs/get-started-windows.md).
 Porting an app? Read [An existing iOS app](docs/existing-ios-app.md), [System services](docs/system-services.md), and

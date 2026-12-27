@@ -7,6 +7,7 @@ const DOC_EXT_RE = /\.(md|mdx|mdoc)$/i;
 /**
  * Rewrites relative links inside `docs/` so the same file works on GitHub and in Starlight:
  * - Links to `../...` outside `docs/` become GitHub blob URLs.
+ * - Links to other files inside `docs/` become GitHub blob URLs too.
  * - Links to local `.md`, `.mdx`, `.mdoc` files become Starlight site paths (`<base>/slug/`).
  */
 export function rewriteDocLink(href) {
@@ -33,5 +34,8 @@ export function rewriteDocLink(href) {
     return `${BASE}/${slug}/${suffix}`;
   }
 
-  return href;
+  if (rawPath.startsWith('/')) return href;
+  // Any other file beside the pages (a table, for example) is not part of the site.
+  const repoPath = path.posix.normalize(path.posix.join('docs', rawPath));
+  return `${REPO_BLOB_BASE}/${repoPath}${suffix}`;
 }
