@@ -190,7 +190,7 @@ extension SessionTests {
         #expect(first.batchCount == 1)
         // 600 points less the 24/16 safe area and the inline bar. Sheets
         // add 16 points of padding above the same 44-point button row.
-        let bar = sheet ? 60 : 44
+        let bar = sheet ? 70 : 54
         let title = try #require(first.texts.first { $0.value == "H\(560 - bar)" }?.key)
         let content = try #require(first.texts.first { $0.value == "Content" }?.key)
         let titleSize = try #require(first.frames[title])
@@ -210,7 +210,7 @@ extension SessionTests {
         for _ in 0..<60 {
             let rowCenter = try top(title) + titleSize.height / 2
             let start = try top(content)
-            #expect(rowCenter == CGFloat(24 + bar - 22))
+            #expect(rowCenter == CGFloat(24 + (sheet ? 16 : 0) + 22))
             #expect(start == CGFloat(24 + bar))
             if !host.session.requestFrame() { break }
             _ = host.frame()
