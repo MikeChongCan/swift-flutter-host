@@ -1,5 +1,7 @@
 import 'dart:typed_data';
 
+// Keep the SDK spinner while the host supports Flutter 3.50 without extra packages.
+// ignore: deprecated_member_use
 import 'package:flutter/cupertino.dart' show CupertinoActivityIndicator;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';

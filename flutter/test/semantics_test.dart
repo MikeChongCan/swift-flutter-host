@@ -132,7 +132,6 @@ void main() {
 
   testWidgets('custom content and alternate names reach the reader', (tester) async {
     final handle = tester.ensureSemantics();
-    addTearDown(handle.dispose);
     await show(tester, (writer) => writer
       ..button(1, [0, 0, 100, 50])
       ..says(1, label: 'Run', hint: 'Go')
@@ -149,6 +148,7 @@ void main() {
       ..u8(0)
       ..children(0, [1]));
     expect(find1(tester, 'Run, Count, Three').hint, 'Go, Note, Quiet, Start, Begin');
+    handle.dispose();
   });
 
   testWidgets('texts, pictures and buttons in the order of Swift, a button as one stop', (tester) async {
@@ -406,7 +406,6 @@ void main() {
 
   testWidgets('the reader can refresh a short list, but a modal blocks a stale action', (tester) async {
     final handle = tester.ensureSemantics();
-    addTearDown(handle.dispose);
     await show(tester, (writer) => writer
       ..node(1, 10, [0, 100, 200, 100], () => writer.scroll([200, 50], bounce: 4))
       ..children(0, [1]));
@@ -424,6 +423,7 @@ void main() {
     host.releaseScroll(host.scene.nodes[1]!, -60);
     host.frame();
     expect(library.events.where((event) => event.startsWith('gesture')), hasLength(1));
+    handle.dispose();
   });
 
   testWidgets('a reader scrolls, and finds what is scrolled away', (tester) async {

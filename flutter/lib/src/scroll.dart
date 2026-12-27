@@ -1,5 +1,7 @@
 import 'dart:math' as math;
 
+// Keep the SDK spinner while the host supports Flutter 3.50 without extra packages.
+// ignore: deprecated_member_use
 import 'package:flutter/cupertino.dart' show CupertinoActivityIndicator;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
@@ -89,7 +91,10 @@ class _ScrollerState extends State<_Scroller> {
     }
   }
 
+  // Flutter can end a winning drag even on pointer cancellation.
+  bool _cancelled = false;
   void _release(double velocity) {
+    if (_cancelled) return;
     final position = _controller.position;
     if (_refreshable && !_refreshing && position.pixels <= -_pullThreshold) {
       widget.host.releaseScroll(widget.node, -60);
@@ -179,12 +184,18 @@ class _ScrollerState extends State<_Scroller> {
         viewportBuilder: (context, offset) => _Extent(offset, widget.axis, _isVertical ? content.extent.height : content.extent.width, _refreshing ? _refreshHeight : 0),
       ),
     );
-    if (!_refreshable && !_refreshing) return scrollbar;
+    if (!_hasRelease && !_refreshing) return scrollbar;
+    final surface = Listener(
+      onPointerDown: (_) => _cancelled = false,
+      onPointerCancel: (_) => _cancelled = true,
+      child: scrollbar,
+    );
+    if (!_refreshable && !_refreshing) return surface;
     final pull = math.max(0.0, -_offset);
     final top = content.indicatorInsets.top - content.refreshTitleHeight + pull - _refreshHeight;
     return Stack(
       children: [
-        Positioned.fill(child: scrollbar),
+        Positioned.fill(child: surface),
         if (pull > 0 && top >= 0)
           Positioned(
             top: top,
