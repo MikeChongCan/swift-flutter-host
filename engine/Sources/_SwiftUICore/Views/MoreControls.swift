@@ -664,7 +664,7 @@ public struct Stepper<Label: View>: View {
         }
         .background(Capsule().fill(Color.gray.opacity(0.15)).frame(height: 32))
         ._accessibility { properties in
-            properties.children = .ignore
+            properties.children = .contain
             if properties.label == nil { properties.name(after: label) }
             if properties.value == nil { properties.value = valueDescription?() }
             properties.isDisabled = !isEnabled
@@ -678,7 +678,9 @@ public struct Stepper<Label: View>: View {
     }
 
     private func stepButton(increment: Bool, enabled: Bool) -> some View {
-        Button { change(byIncreasing: increment) } label: {
+        let title = MenuItems.title(of: label).0
+        let action = increment ? "Increment" : "Decrement"
+        return Button { change(byIncreasing: increment) } label: {
             ZStack {
                 Capsule().fill(Color.primary).frame(width: 14, height: 2)
                 if increment { Capsule().fill(Color.primary).frame(width: 2, height: 14) }
@@ -688,6 +690,7 @@ public struct Stepper<Label: View>: View {
         }
         .buttonStyle(.plain)
         .disabled(!enabled)
+        .accessibilityLabel(title.isEmpty ? action : "\(title), \(action)")
     }
 
     private func change(byIncreasing increment: Bool) {

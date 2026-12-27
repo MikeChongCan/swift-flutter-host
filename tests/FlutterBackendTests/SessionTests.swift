@@ -713,11 +713,11 @@ struct Batch {
         defer { HostLog.write = log }
         nonisolated(unsafe) var lines: [String] = []
         HostLog.write = { lines.append($0) }
-        let session = session(VStack { Slider(value: .constant(0.5)); Text("a").underline().redacted(reason: .placeholder)
+        let session = session(VStack { ColorPicker("Color", selection: .constant(.red)); Text("a").baselineOffset(2).redacted(reason: .placeholder)
             Button("b") {}.buttonStyle(.bordered).tint(.red) })
         _ = frame(session, 100)
         #expect(session.stats.unsupported >= 2)
-        #expect(lines.contains { $0.contains("slider") } && lines.contains { $0.contains("underline") })
+        #expect(lines.contains { $0.contains("colorWell") } && lines.contains { $0.contains("baselineOffset") })
         #expect(lines.contains { $0.contains("redacted") } && lines.contains { $0.contains("Button: buttonStyle bordered") } && lines.contains { $0.contains("Button: tint") })
         session.backend.share(["a"])
         #expect(lines.contains { $0.contains("share") })
@@ -819,9 +819,18 @@ struct Batch {
         #expect(!isShown)
     }
 
-    @Test func theEnginesOwnSymbolsSayWhatTheyDo() {
-        let batch = frame(session(Stepper("Count", onIncrement: {}, onDecrement: {})), 100)
-        #expect(Set(batch.spoken.values.compactMap(\.label)).isSuperset(of: ["Increment", "Decrement"]))
+    @Test func theEnginesOwnSymbolsSayWhatTheyDo() throws {
+        var count = 0
+        let session = session(Stepper("Count", onIncrement: { count += 1 }, onDecrement: { count -= 1 }))
+        let batch = frame(session, 100)
+        let group = try #require(batch.spoken.values.first { $0.label == "Count" })
+        #expect(group.children == 2 && group.actions == ["increment ", "decrement "])
+        let increment = try #require(batch.spoken.first { $0.value.label == "Count, Increment" }?.key)
+        let decrement = try #require(batch.spoken.first { $0.value.label == "Count, Decrement" }?.key)
+        session.handle(.primary, node: increment, a: 0)
+        #expect(count == 1)
+        session.handle(.primary, node: decrement, a: 0)
+        #expect(count == 0)
     }
 
     @Test func whatAScreenReaderCannotDoIsReported() {
