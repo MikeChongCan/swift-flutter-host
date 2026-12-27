@@ -321,12 +321,20 @@ struct _PhoneDateSelection {
         let clock = calendar.dateComponents([.hour, .minute, .second, .nanosecond], from: current)
         let requestedHour = hour ?? clock.hour ?? 0
         let requestedMinute = minute ?? clock.minute ?? 0
+        // A wall time can name two instants. Reselecting it must preserve the exact one.
+        if current >= interval.start, current < interval.end,
+           requestedHour == clock.hour, requestedMinute == clock.minute,
+           range?.contains(current) != false {
+            return current
+        }
         let fraction = Double(clock.nanosecond ?? 0) / 1_000_000_000
+        let target = DateComponents(hour: requestedHour, minute: requestedMinute, second: clock.second)
         func occurrence(_ policy: Calendar.RepeatedTimePolicy) -> Date? {
-            guard let time = calendar.date(bySettingHour: requestedHour, minute: requestedMinute,
-                                           second: clock.second ?? 0, of: day,
-                                           matchingPolicy: .nextTimePreservingSmallerComponents,
-                                           repeatedTimePolicy: policy) else { return nil }
+            // Search from just before midnight so a gap preserves minutes and seconds
+            // instead of rounding to the first valid time after the transition.
+            guard let time = calendar.nextDate(after: interval.start.addingTimeInterval(-1), matching: target,
+                                               matchingPolicy: .nextTimePreservingSmallerComponents,
+                                               repeatedTimePolicy: policy) else { return nil }
             let result = time.addingTimeInterval(fraction)
             guard result >= interval.start && result < interval.end else { return nil }
             let bounded = range.map { min(max(result, $0.lowerBound), $0.upperBound) } ?? result

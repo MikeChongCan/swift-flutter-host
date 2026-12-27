@@ -168,6 +168,11 @@ struct PhoneDatePickerTests {
         model.date = date(11, 4, 1, 30, zone: zone)
         let secondOccurrence = date(11, 3, 6, 30)
         #expect(picker.candidate(on: secondOccurrence) == secondOccurrence)
+        for instant in [date(11, 3, 5, 30), secondOccurrence] {
+            model.date = instant.addingTimeInterval(0.125)
+            #expect(picker.candidate(on: instant) == model.date)
+            #expect(picker.candidate(on: instant, hour: 1, minute: 30) == model.date)
+        }
     }
 
     @Test func unavailablePhoneStylesReportAndDesktopKeepsNativeControl() {
