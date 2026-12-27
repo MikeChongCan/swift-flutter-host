@@ -12,10 +12,15 @@ struct _InsetGroupedSupport: ViewModifier {
     }
 }
 
+/// Each navigation level reads only the visible list background in its own content.
+struct PhoneGroupedListKey: PreferenceKey {
+    static var defaultValue: Bool { false }
+    static func reduce(value: inout Bool, nextValue: () -> Bool) { value = value || nextValue() }
+}
+
 private enum PhoneListColors {
     static let card = Color.dynamic(Color.rgb(1, 1, 1), Color.rgb(28 / 255, 28 / 255, 30 / 255))
     static let sheetCard = Color.dynamic(Color.rgb(1, 1, 1), Color.rgb(44 / 255, 44 / 255, 46 / 255))
-    static let plain = Color.dynamic(Color.rgb(1, 1, 1), Color.rgb(0, 0, 0))
     static let separator = Color.dynamic(Color.rgb(0, 0, 0, 0.09), Color.rgb(1, 1, 1, 0.13))
 }
 
@@ -29,8 +34,8 @@ struct _PhoneListScroll<Content: View>: View {
 
     private var ground: Color {
         if background == .hidden || customBackground { return .clear }
-        if style == .phonePlain { return PhoneListColors.plain }
-        return isSheet ? _PhoneNavigationLevel.sheetBackground : _PhoneNavigationLevel.background
+        if style == .phonePlain { return _PhoneNavigationLevel.background }
+        return isSheet ? _PhoneNavigationLevel.sheetBackground : _PhoneNavigationLevel.groupedBackground
     }
 
     var body: some View {
@@ -44,6 +49,7 @@ struct _PhoneListScroll<Content: View>: View {
                 .frame(maxWidth: .infinity)
         }
         .background(ground)
+        .preference(key: PhoneGroupedListKey.self, value: style == .phoneGrouped && background != .hidden && !customBackground)
     }
 }
 
@@ -132,7 +138,7 @@ struct _PhoneListRow: ViewModifier {
     private var card: Color {
         if row.isSelected { return .listSelection }
         if stripes == .enabled, row.position.index % 2 == 1 { return .tableStripe }
-        if !grouped { return PhoneListColors.plain }
+        if !grouped { return _PhoneNavigationLevel.background }
         return isSheet ? PhoneListColors.sheetCard : PhoneListColors.card
     }
 

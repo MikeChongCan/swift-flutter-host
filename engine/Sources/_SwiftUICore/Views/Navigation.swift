@@ -193,7 +193,7 @@ public struct NavigationStack<Root: View>: View {
                 .animation(reduceMotion ? nil : .easeInOut(duration: 0.35), value: depth)
             }
             .modifier(PhoneNavigationClip())
-            .background(customBackground ? Color.clear : isSheet ? _PhoneNavigationLevel.sheetBackground : _PhoneNavigationLevel.background)
+            .background(_PhoneNavigationLevel.pageBackground(grouped: false, sheet: isSheet, custom: customBackground))
             .transformPreference(NavigationBackKey.self) { nested in
                 if depth > 0 { nested.append(path) }
             }
@@ -242,7 +242,11 @@ public struct NavigationStack<Root: View>: View {
         return _PhoneNavigationLevel(content: content, pop: index == 0 ? nil : pop, inlineByDefault: isPresented)
             .frame(maxWidth: maxWidth, maxHeight: .infinity)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(customBackground ? Color.clear : isSheet ? _PhoneNavigationLevel.sheetBackground : _PhoneNavigationLevel.background)
+            .backgroundPreferenceValue(PhoneGroupedListKey.self) { grouped in
+                Rectangle().fill(_PhoneNavigationLevel.pageBackground(grouped: grouped, sheet: isSheet, custom: customBackground))
+                    .ignoresSafeArea()
+            }
+            .transformPreference(PhoneGroupedListKey.self) { $0 = false }
             .allowsHitTesting(active)
             .accessibilityHidden(!active)
             .transformPreference(NavigationBackKey.self) { if !active { $0 = [] } }

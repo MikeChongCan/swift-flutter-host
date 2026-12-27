@@ -538,6 +538,30 @@ struct Batch {
         #expect(session.graph._environment.colorScheme == .light)
     }
 
+    @Test func phonePagesChooseTheirOwnBackgroundAfterAGroupedList() throws {
+        for scheme in [ColorScheme.light, .dark] {
+            let grouped: UInt32 = scheme == .light ? 0xfff2f2f7 : 0xff000000
+            let plain: UInt32 = scheme == .light ? 0xffffffff : 0xff000000
+            for detail in [AnyView(VStack { Text("Detail") }), AnyView(ScrollView { Text("Detail") }),
+                           AnyView(List { Text("Detail") }.listStyle(.plain))] {
+                let host = session(NavigationStack {
+                    List { NavigationLink("Open") { detail.navigationTitle("Page") } }
+                        .listStyle(.insetGrouped)
+                        .navigationTitle("Root")
+                }.environment(\.colorScheme, scheme))
+                let root = frame(host, 100)
+                #expect(root.shapes.contains { $0.size.width == 300 && $0.size.height > 300 && $0.fill == grouped })
+                host.handle(.primary, node: try #require(root.buttons.first), a: 0)
+                let pushed = frame(host, 101)
+                #expect(pushed.texts.values.contains("Detail"))
+                let surfaces = pushed.shapes.filter { $0.size.width == 300 && $0.size.height >= 44 }
+                #expect(surfaces.contains { $0.size.height == 600 && $0.fill == plain })
+                #expect(surfaces.contains { $0.size.height < 200 && $0.fill == plain })
+                #expect(surfaces.allSatisfy { $0.fill == plain })
+            }
+        }
+    }
+
     @Test func backIsSessionScopedAndReportedOnlyOnce() {
         let session = session(NavigationStack {
             NavigationLink("Go", value: 1).navigationDestination(for: Int.self) { Text("Detail \($0)") }

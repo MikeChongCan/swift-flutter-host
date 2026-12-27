@@ -92,6 +92,7 @@ private struct NavigationBarOptionsKey: PreferenceKey {
 /// Only the numeric reservation flows back from the bars to the level.
 /// The preference attributes can depend on the content's placed geometry.
 private struct PhoneBarInputs {
+    let grouped: Attribute<Bool>?
     let title: Attribute<Text?>?
     let items: Attribute<[ToolbarEntry]>?
     let options: Attribute<PhoneBarOptions>?
@@ -103,8 +104,15 @@ struct _PhoneNavigationLevel: View {
     let pop: (@MainActor () -> Void)?
     let inlineByDefault: Bool
 
-    static let background = Color.dynamic(Color.rgb(242 / 255, 242 / 255, 247 / 255), Color.rgb(0, 0, 0))
+    static let background = Color.dynamic(Color.rgb(1, 1, 1), Color.rgb(0, 0, 0))
+    static let groupedBackground = Color.dynamic(Color.rgb(242 / 255, 242 / 255, 247 / 255), Color.rgb(0, 0, 0))
     static let sheetBackground = Color.dynamic(Color.rgb(242 / 255, 242 / 255, 247 / 255), Color.rgb(28 / 255, 28 / 255, 30 / 255))
+
+    static func pageBackground(grouped: Bool, sheet: Bool, custom: Bool) -> Color {
+        if custom { return .clear }
+        if sheet { return sheetBackground }
+        return grouped ? groupedBackground : background
+    }
 
     var body: Never { primitiveBody(Self.self) }
 
@@ -120,7 +128,7 @@ struct _PhoneNavigationLevel: View {
         let reserved = Attribute<EdgeInsets>(graph, value: EdgeInsets(top: initial), isEqual: { $0 == $1 })
         let geometry = inputs.makeChildGeometry()
         var child = inputs.child(geometry: geometry).requesting(NavigationTitleKey.self)
-            .requesting(ToolbarItemsKey.self).requesting(NavigationBarOptionsKey.self).requesting(ScrollOffsetKey.self)
+            .requesting(PhoneGroupedListKey.self).requesting(ToolbarItemsKey.self).requesting(NavigationBarOptionsKey.self).requesting(ScrollOffsetKey.self)
         child.environment = inputs.environment.map(graph) { environment in
             var page = environment
             if let editMode { page.editMode = editMode }
@@ -139,6 +147,7 @@ struct _PhoneNavigationLevel: View {
         }
 
         let source = PhoneBarInputs(
+            grouped: content.preferences.attribute(for: PhoneGroupedListKey.self, in: graph),
             title: content.preferences.attribute(for: NavigationTitleKey.self, in: graph),
             items: content.preferences.attribute(for: ToolbarItemsKey.self, in: graph),
             options: content.preferences.attribute(for: NavigationBarOptionsKey.self, in: graph),
@@ -251,7 +260,7 @@ private struct _PhoneNavigationBar: View {
         let principal = items.filter { $0.phonePlacement == .principal }
         let back = options.hidden ? nil : pop
         let large = principal.isEmpty && title != nil && (options.mode == .large || (options.mode == .automatic && (isSheet || !inlineByDefault)))
-        let background = customBackground ? Color.clear : isSheet ? _PhoneNavigationLevel.sheetBackground : _PhoneNavigationLevel.background
+        let background = _PhoneNavigationLevel.pageBackground(grouped: source.grouped?.value == true, sheet: isSheet, custom: customBackground)
         let height = PhoneMetrics.Bar.largeTitleHeight(typeSize)
         // A refresh reserves space above the large title, while a normal
         // bounce leaves the navigation bar where it is.
@@ -355,7 +364,7 @@ private struct _PhoneBottomBar: View {
             }
             .padding(.horizontal, 16)
             .frame(minHeight: 44)
-            .background(customBackground ? Color.clear : isSheet ? _PhoneNavigationLevel.sheetBackground : _PhoneNavigationLevel.background,
+            .background(_PhoneNavigationLevel.pageBackground(grouped: source.grouped?.value == true, sheet: isSheet, custom: customBackground),
                         ignoresSafeAreaEdges: [.bottom, .leading, .trailing])
         }
         forUnsupportedItems()
