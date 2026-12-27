@@ -1,0 +1,10 @@
+#!/bin/bash
+# Run from the generated apple folder. Usage: ios-app build|run <scheme> [simulator]
+set -euo pipefail
+repo=$(cd "$(dirname "$0")/.." && pwd)
+tuist generate --no-open
+args=(--workspace "$PWD/$2.xcworkspace" --scheme "$2" --platform ios-simulator)
+if [ -n "${3:-}" ]; then args+=(--device "$3"); fi
+# A new app may not have a git repository yet.
+if ! git rev-parse --show-toplevel >/dev/null 2>&1; then args+=(--repo "$repo"); fi
+exec super-build xcode "$1" "${args[@]}" --format text
