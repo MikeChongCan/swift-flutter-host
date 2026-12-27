@@ -9,6 +9,21 @@ struct CLIError: Error, CustomStringConvertible {
     init(_ message: String) { description = message }
 }
 
+// Compare whole components. This is for display only, never for building destinations.
+func displayPath(_ url: URL) -> String {
+    var target = url.pathComponents[...]
+    var origin = cwd.pathComponents[...]
+    #if os(Windows)
+    if target.first != origin.first { return url.path }
+    #endif
+    while let component = origin.first, component == target.first {
+        origin.removeFirst()
+        target.removeFirst()
+    }
+    let parts = origin.map { _ in ".." } + Array(target)
+    return parts.isEmpty ? "." : parts.joined(separator: "/")
+}
+
 func resource(_ path: String) -> URL {
     (Bundle.module.resourceURL ?? Bundle.module.bundleURL).appendingPathComponent(path)
 }

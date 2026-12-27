@@ -23,12 +23,10 @@ struct Check: ParsableCommand {
         guard !files.isEmpty else {
             throw CLIError("No Swift files found in \(input.path). Run `\(toolName) check <Swift file or directory>` with a Swift source path.")
         }
-        let base = input.hasDirectoryPath ? input : input.deletingLastPathComponent()
         var findings: [Finding] = []
-        for file in files {
+        for (file, relative) in files {
             let source = try String(contentsOf: file, encoding: .utf8)
-            let displayPath = Self.relativePath(file, to: base)
-            findings += Self.findings(in: source, path: displayPath, catalog: catalog)
+            findings += Self.findings(in: source, path: relative, catalog: catalog)
         }
 
         for finding in findings {
@@ -61,7 +59,7 @@ struct Check: ParsableCommand {
         return findings
     }
 
-    static func swiftFiles(at input: URL) throws -> [URL] {
+    static func swiftFiles(at input: URL) throws -> [(url: URL, path: String)] {
         let fm = FileManager.default
         var isDirectory: ObjCBool = false
         guard fm.fileExists(atPath: input.path, isDirectory: &isDirectory) else {
@@ -71,33 +69,28 @@ struct Check: ParsableCommand {
             guard input.pathExtension == "swift" else {
                 throw CLIError("Expected a Swift file or directory: \(input.path). Run `\(toolName) check <Swift file or directory>`.")
             }
-            return [input]
+            return [(input, input.lastPathComponent)]
         }
 
         let ignored: Set<String> = ["build", "framework", "Carthage", "Derived", "DerivedData", "node_modules", "Pods"]
-        var result: [URL] = []
-        func walk(_ directory: URL) throws {
+        var result: [(URL, String)] = []
+        func walk(_ directory: URL, prefix: String) throws {
             let children = try fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey],
                                                       options: [.skipsHiddenFiles])
             for child in children.sorted(by: { $0.path < $1.path }) {
                 let values = try child.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
                 if values.isSymbolicLink == true { continue }
+                let relative = prefix + child.lastPathComponent
                 if values.isDirectory == true {
-                    if !ignored.contains(child.lastPathComponent) { try walk(child) }
+                    if !ignored.contains(child.lastPathComponent) { try walk(child, prefix: relative + "/") }
                 } else if child.pathExtension == "swift" {
-                    result.append(child)
+                    result.append((child, relative))
                 }
             }
         }
-        try walk(input)
+        // Follow the requested root, but never recurse into links inside it.
+        try walk(input.resolvingSymlinksInPath(), prefix: "")
         return result
-    }
-
-    private static func relativePath(_ file: URL, to base: URL) -> String {
-        let filePath = file.standardizedFileURL.path
-        let basePath = base.standardizedFileURL.path
-        let prefix = basePath.hasSuffix("/") ? basePath : basePath + "/"
-        return filePath.hasPrefix(prefix) ? String(filePath.dropFirst(prefix.count)) : filePath
     }
 
     private static func codeOnly(_ source: String) -> String {

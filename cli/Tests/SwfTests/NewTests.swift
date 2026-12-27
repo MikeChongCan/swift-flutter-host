@@ -16,7 +16,9 @@ struct NewTests {
         let files = try manager.subpathsOfDirectory(atPath: root.path).filter {
             try root.appendingPathComponent($0).resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true
         }
-        #expect(paths == files.map { root.appendingPathComponent($0).path }.sorted())
+        #expect(paths.allSatisfy { !$0.hasPrefix("/") })
+        let printed = paths.map { URL(fileURLWithPath: $0, relativeTo: cwd).standardizedFileURL.path }
+        #expect(printed == files.map { root.appendingPathComponent($0).standardizedFileURL.path }.sorted())
 
         let todo = try repository().appendingPathComponent("examples/todo")
         // Ignore local builds, unpacked frameworks and IDE files in the example.
@@ -48,6 +50,70 @@ struct NewTests {
         #expect(try JSONDecoder().decode([String: String].self, from: metadata) == ["name": "Hike", "id": "org.example.hike"])
         let icon = "flutter/app/windows/runner/resources/app_icon.ico"
         #expect(try Data(contentsOf: root.appendingPathComponent(icon)) == Data(contentsOf: todo.appendingPathComponent(icon)))
+    }
+
+    #if !os(Windows)
+    @Test func nextStepsMatchPathsThroughLinkedParent() throws {
+        defer { try? manager.removeItem(at: root) }
+        let real = root.appendingPathComponent("output")
+        try manager.createDirectory(at: real, withIntermediateDirectories: true)
+        try manager.createSymbolicLink(at: root.appendingPathComponent("link"), withDestinationURL: real)
+        // SwiftPM places the resources beside the products or inside the test bundle.
+        var products = Bundle.module.bundleURL.deletingLastPathComponent()
+        let testBundle = products.deletingLastPathComponent().deletingLastPathComponent()
+        if testBundle.pathExtension == "xctest" { products = testBundle.deletingLastPathComponent() }
+        let binary = products.appendingPathComponent(toolName)
+        let args = [binary.path, "new", "Hike", "--directory", "link/My App"]
+        let preview = try capture(args + ["--dry-run"], at: root)
+        #expect(preview.contains("link/My App/project.json\n"))
+        #expect(!preview.contains("Next steps"))
+        let result = try capture(args, at: root)
+        #expect(result.hasPrefix(preview))
+        #expect(result.contains("cd 'link/My App'\n"))
+        #if os(macOS)
+        #expect(result.hasSuffix("  \(toolName) doctor ios\n  \(toolName) build ios\n"))
+        #else
+        #expect(result.hasSuffix("  \(toolName) doctor android\n  \(toolName) framework android\n  \(toolName) build android\n"))
+        #endif
+    }
+
+    @Test func linkedResourcesAndDestinationKeepProjectRoot() throws {
+        defer { try? manager.removeItem(at: root) }
+        let real = root.appendingPathComponent("real output")
+        let output = root.appendingPathComponent("dest")
+        let templates = root.appendingPathComponent("templates link")
+        try manager.createDirectory(at: real, withIntermediateDirectories: true)
+        try manager.createSymbolicLink(at: output, withDestinationURL: real)
+        try manager.createSymbolicLink(at: templates, withDestinationURL: resource("Templates"))
+
+        let command = try New.parse(["Hike", "--directory", output.path])
+        let paths = try command.generate(template: templates.appendingPathComponent("Project"))
+        #expect(try projectInfo(real)["name"] as? String == "Hike")
+        #expect(manager.fileExists(atPath: real.appendingPathComponent("Packages/HikeCore/Package.swift").path))
+        #expect(!manager.fileExists(atPath: real.appendingPathComponent("Project").path))
+        #expect(paths.contains(displayPath(output.appendingPathComponent("project.json"))))
+        #expect(paths.allSatisfy { manager.fileExists(atPath: $0) })
+        let sources = try Check.swiftFiles(at: output)
+        #expect(sources.contains { $0.path == "apple/Sources/HikeApp.swift" })
+    }
+    #endif
+
+    @Test func errorsShowTheRemedyWithoutUsage() throws {
+        let invalid = try New.parse(["123"])
+        do {
+            _ = try invalid.generate()
+            Issue.record("Expected an invalid project name")
+        } catch {
+            let message = Command.fullMessage(for: error, columns: 100)
+            #expect(message.contains("\(toolName) new TrailGuide"))
+            #expect(!message.contains("Usage:"))
+        }
+    }
+
+    @Test func relativeDryRunPaths() throws {
+        let preview = try New.parse(["Hike", "--directory", "sample apps/Hike", "--dry-run"]).generate()
+        #expect(preview.contains("sample apps/Hike/project.json"))
+        #expect(preview.allSatisfy { $0.hasPrefix("sample apps/Hike/") })
     }
 
     @Test func collisionRequiresForce() throws {
