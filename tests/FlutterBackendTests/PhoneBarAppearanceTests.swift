@@ -24,8 +24,18 @@ extension SessionTests {
             host.setMetrics(metrics)
             host.frame(time: 100 + Double(index), size: CGSize(width: 300, height: 600), pixelRatio: 2)
             let batch = Batch(try #require(host.takeBatch()))
-            let faces = batch.shapes.filter { $0.size == CGSize(width: 36, height: 36) }
-            #expect(faces.map(\.fill) == [dark ? 0xFF1F_1F1F : 0xFFF4_F4F8])
+            let faces = batch.shapes.filter { $0.size == CGSize(width: 44, height: 44) }
+            #expect(faces.compactMap(\.fill) == [dark ? 0xFF1F_1F1F : 0xFFF4_F4F8])
+            let rims = batch.shapes.filter { $0.gradientStops >= 5 }
+            // Subsequent batches carry only the reflections that changed
+            // with appearance. The outer contour stays in the scene.
+            let widths = index == 0 ? [136, 134, 132, 128] : [132, 128]
+            #expect(rims.count == widths.count)
+            for (rim, pixels) in zip(rims.sorted(by: { $0.size.width > $1.size.width }), widths) {
+                #expect(abs(rim.size.width * 3 - CGFloat(pixels)) < 0.001)
+                #expect(abs(rim.lineWidth * 3 - (pixels > 132 ? 1 : 2)) < 0.001)
+            }
+            #expect(batch.reports.isEmpty)
             #expect(batch.symbols.map(\.color) == [dark ? 0xFFFF_FFFF : 0xFF00_0000])
         }
     }

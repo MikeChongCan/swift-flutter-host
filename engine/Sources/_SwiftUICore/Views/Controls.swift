@@ -550,7 +550,7 @@ public struct Toggle<Label: View>: View {
     @Environment(\.tint) private var tint
     @Environment(\.layoutDirection) private var direction
     @Environment(\.labelsHidden) private var labelsHidden
-    @Environment(\.isInForm) private var isInForm
+    @Environment(\.listContext) private var listContext
     @Environment(\.controlSize) private var controlSize
     @Environment(\.font) private var font
 
@@ -577,7 +577,7 @@ public struct Toggle<Label: View>: View {
                 .environment(\._toggleButtonIsOn, isOn.wrappedValue)
         } else if family == .phone && (kind == .switch || kind == .automatic) {
             phoneSwitch
-        } else if isInForm && (kind == .switch || kind == .automatic) {
+        } else if listContext?.isForm == true && (kind == .switch || kind == .automatic) {
             // Grouped form row: a mini switch trailing.
             if labelsHidden {
                 _ToggleControl(isOn: isOn)._named(after: label).environment(\.toggleStyle, .switch).controlSize(.mini)
@@ -607,16 +607,21 @@ public struct Toggle<Label: View>: View {
                                 .init(red: 0.353, green: 0.353, blue: 0.369))
         let track = on || mixed ? tint ?? Color.green : off
         let offset: CGFloat = mixed ? 0 : (on != (direction == .rightToLeft) ? 11 : -11)
+        let hitInset = listContext == nil ? 0 : (PhoneMetrics.tapHeight - PhoneMetrics.rowContentHeight) / 2
         return _PhoneControlRow(label: labelsHidden ? nil : label) {
             ZStack {
                 Capsule().fill(track)
                 Capsule().fill(Color.white).frame(width: 37, height: 24).offset(x: offset)
             }
             .frame(width: 63, height: 28)
+            .modifier(PhoneControlTarget(height: PhoneMetrics.rowContentHeight, fixed: true))
+            .padding(direction == .rightToLeft ? .leading : .trailing,
+                     listContext != nil && !labelsHidden ? -PhoneMetrics.switchOverhang : 0)
             .opacity(isEnabled ? 1 : 0.5)
         }
-        .frame(minHeight: 44)
+        .padding(.vertical, hitInset)
         .onTapGesture { if isEnabled { isOn.wrappedValue.toggle() } }
+        .padding(.vertical, -hitInset)
         ._accessibility { properties in
             properties.children = .combine
             if properties.label == nil { properties.name(after: label) }
@@ -630,6 +635,24 @@ public struct Toggle<Label: View>: View {
                 })
             }
         }
+    }
+}
+
+/// The hit target extends into cell padding. Only the control's intrinsic
+/// content contributes to row layout, including when its label wraps.
+struct PhoneControlTarget: ViewModifier {
+    let height: CGFloat
+    var fixed = false
+    @Environment(\.listContext) private var context
+
+    func body(content: Content) -> some View {
+        let extensionHeight = context == nil ? 0 : (PhoneMetrics.tapHeight - height) / 2
+        // Fixed tracks already draw beyond their label line. Text and date
+        // buttons must retain their full intrinsic size at larger type sizes.
+        content
+            .padding(.vertical, fixed ? 0 : extensionHeight)
+            .frame(minHeight: PhoneMetrics.tapHeight)
+            .padding(.vertical, -extensionHeight)
     }
 }
 

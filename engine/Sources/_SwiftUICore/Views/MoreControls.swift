@@ -662,7 +662,8 @@ public struct Stepper<Label: View>: View {
             Rectangle().fill(Color.separator).frame(width: 1, height: 18)
             stepButton(increment: !rtl, enabled: rtl ? decrease : increase)
         }
-        .background(Capsule().fill(Color.gray.opacity(0.15)).frame(height: 32))
+        .background(Capsule().fill(Color.gray.opacity(0.15)).frame(height: PhoneMetrics.stepperHeight))
+        .modifier(PhoneControlTarget(height: PhoneMetrics.rowContentHeight, fixed: true))
         ._accessibility { properties in
             properties.children = .contain
             if properties.label == nil { properties.name(after: label) }
@@ -685,7 +686,7 @@ public struct Stepper<Label: View>: View {
                 Capsule().fill(Color.primary).frame(width: 14, height: 2)
                 if increment { Capsule().fill(Color.primary).frame(width: 2, height: 14) }
             }
-            .frame(width: 46, height: 44)
+            .frame(width: 46, height: PhoneMetrics.tapHeight)
             .opacity(enabled ? 1 : 0.3)
         }
         .buttonStyle(.plain)

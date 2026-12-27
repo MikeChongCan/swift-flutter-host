@@ -44,6 +44,28 @@ struct PhoneSearchTests {
         #expect(!host.graph.hasActiveAnimations)
     }
 
+    @Test func bottomSearchKeepsItsOuterMarginAcrossHomeInsets() throws {
+        let host = TestHost(Screen(model: SearchModel()), size: CGSize(width: 393, height: 700), interfaceFamily: .phone)
+        for inset: CGFloat in [0, 34, 0] {
+            host.graph.setSafeAreaInsets(container: EdgeInsets(top: 62, bottom: inset), keyboard: EdgeInsets())
+            host.flush()
+            let input = try field(host)
+            #expect(input.absoluteFrame.midY == 648)
+            let icon = try #require(host.allViews.first { view in
+                if case .image(let image) = view.content { return image.source == .system("magnifyingglass") }
+                return false
+            }).absoluteFrame
+            #expect(abs(icon.minX * 3 - 126) < 0.001 && abs(icon.minY * 3 - 1918) < 0.001)
+            #expect(abs(icon.width * 3 - 49) < 0.001 && abs(icon.height * 3 - 50) < 0.001)
+            let face = try #require(host.allViews.first { view in
+                guard case .shape(let shape) = view.content, shape.fill != nil else { return false }
+                return view.absoluteFrame.height == 48 && view.absoluteFrame.contains(input.absoluteFrame)
+            })
+            #expect(face.absoluteFrame == CGRect(x: 28, y: 624, width: 337, height: 48))
+            idle(host)
+        }
+    }
+
     @Test func filtersWhileEditingAndFollowsKeyboard() throws {
         let model = SearchModel()
         let host = TestHost(Screen(model: model), size: CGSize(width: 402, height: 874), interfaceFamily: .phone)

@@ -79,21 +79,142 @@ struct PhoneListTests {
             }
         })
         let rows = cells(host)
-        #expect(rows.map(\.absoluteFrame) == [
-            CGRect(x: 16, y: 102, width: 370, height: 52),
-            CGRect(x: 16, y: 154, width: 370, height: 52),
-            CGRect(x: 16, y: 240, width: 370, height: 52)
-        ])
+        try #require(rows.count == 3)
+        for (row, pixel) in zip(rows, [307, 463, 724]) {
+            let frame = row.absoluteFrame
+            #expect(frame.minX == 16 && frame.size == CGSize(width: 370, height: 52))
+            #expect(abs(frame.minY * 3 - CGFloat(pixel)) < 0.001)
+        }
         let title = try #require(host.view(withText: "Tasks"))
         #expect(host.allViews.contains { view in
             view.accessibility?.traits.contains(.isHeader) == true && (view === title || view.allDescendants.contains { $0 === title })
         })
         #expect(title.absoluteFrame.minX == 36)
         let foot = try #require(host.view(withText: "Details"))
-        #expect(foot.absoluteFrame.minX == 36 && foot.absoluteFrame.minY == 296)
+        #expect(foot.absoluteFrame.minX == 36 && abs(foot.absoluteFrame.minY - 301 - 1.0 / 3) < 0.001)
         guard case .text(let text) = foot.content else { Issue.record("Expected a footer"); return }
         #expect(text.font.size == 13)
         #expect(separators(host).count == 1)
+    }
+
+    @Test(arguments: [false, true])
+    func footersKeepTheirInsetsAcrossLineCountsAndRowHeights(twoLines: Bool) throws {
+        let note = twoLines ? "One\nTwo" : "One"
+        let host = phone(NavigationStack {
+            Form {
+                Section { Text("Short") } footer: { Text(note) }
+                Section { Text("Tall").frame(height: 65) } footer: { Text(note) }
+                Section("Titled") { Text("End") }
+            }.navigationTitle("Notes").navigationBarTitleDisplayMode(.inline)
+        })
+        let rows = cells(host)
+        let notes = host.views(withText: note)
+        try #require(rows.count == 3 && notes.count == 2)
+        for (row, foot) in zip(rows, notes) {
+            #expect(abs(foot.absoluteFrame.minY - row.absoluteFrame.maxY - 8) < 0.001)
+        }
+        let gap = rows[1].absoluteFrame.minY - notes[0].absoluteFrame.maxY
+        #expect(abs(gap - 6 - 53.0 / 3) < 0.001)
+        let titled = rows[2].absoluteFrame.minY - notes[1].absoluteFrame.maxY
+        #expect(abs(titled - 6 - 121.0 / 3) < 0.001)
+    }
+
+    @Test func groupedHeaderAndSeparatorAlignWithTheThreeTimesGrid() throws {
+        let host = phone(NavigationStack {
+            List { Section("Trees") { Text("Elm"); Text("Pine") } }
+                .navigationTitle("Forest")
+        }.environment(\.displayScale, 3))
+        let line = try #require(separators(host).first)
+        #expect(abs(line.minY * 3 - 778) < 0.001)
+        #expect(line.height * 3 == 3)
+    }
+
+    @Test func singleAndSwipeableRowsUseTheSameContinuousCorners() throws {
+        let host = phone(List {
+            Section { Text("Small") }
+            Section {
+                Text("Start").swipeActions { Button("Move") {} }
+                Text("End")
+            }
+        })
+        let rows = cells(host)
+        try #require(rows.count == 3)
+        for (index, row) in rows.enumerated() {
+            let top: CGFloat = index == 2 ? 0 : 26
+            let bottom: CGFloat = index == 1 ? 0 : 26
+            let shape = UnevenRoundedRectangle(topLeadingRadius: top, bottomLeadingRadius: bottom,
+                                               bottomTrailingRadius: bottom, topTrailingRadius: top)
+            #expect(row.content == .effect(.clip(shape.path(in: CGRect(origin: .zero, size: row.frame.size)))))
+        }
+    }
+
+    @Test func inlineGroupsLeaveScrollableSpaceBeforeTheFirstSection() throws {
+        let form = phone(NavigationStack {
+            Form { Text("Name") }.navigationTitle("Edit").navigationBarTitleDisplayMode(.inline)
+        })
+        let grouped = phone(NavigationStack {
+            List { Section("Type") { Text("Oak") } }.listStyle(.insetGrouped)
+                .navigationTitle("Trees").navigationBarTitleDisplayMode(.inline)
+        })
+        let plain = phone(NavigationStack {
+            List { Text("Tree") }.listStyle(.plain)
+                .navigationTitle("Trees").navigationBarTitleDisplayMode(.inline)
+        })
+        let plainHeader = phone(NavigationStack {
+            List { Section("Type") { Text("Oak") } }.listStyle(.plain)
+                .navigationTitle("Trees").navigationBarTitleDisplayMode(.inline)
+        })
+        let first = try #require(cells(plainHeader).first)
+        #expect(abs(first.absoluteFrame.minY - (178 + 1.0 / 3)) < 0.001)
+        #expect(cells(form).first?.absoluteFrame.minY == 151)
+        let titled = try #require(cells(grouped).first)
+        #expect(abs(titled.absoluteFrame.minY - (156 + 1.0 / 3)) < 0.001)
+        #expect(cells(plain).first?.absoluteFrame.minY == 116)
+        #expect(!form.graph.needsUpdate && !grouped.graph.needsUpdate)
+    }
+
+    @Test func inlineSheetStartsTheFirstGroupRelativeToItsOwnBar() throws {
+        struct Screen: View {
+            @State var show = false
+            var body: some View {
+                Button("Open") { show = true }.sheet(isPresented: $show) {
+                    NavigationStack {
+                        Form { Section { Text("Species") } }
+                            .navigationTitle("Tree").navigationBarTitleDisplayMode(.inline)
+                    }
+                }
+            }
+        }
+        let host = phone(Screen())
+        host.tap("Open")
+        host.finishAnimations()
+        let first = try #require(cells(host).first)
+        #expect(abs(first.absoluteFrame.minY - 167) < 0.001)
+    }
+
+    @Test func formRowsFitContentInsideTheirVerticalInsets() throws {
+        let host = phone(Form {
+            Text("Short")
+            Toggle("Light", isOn: .constant(true))
+            Picker("Type", selection: Binding.constant(1)) { Text("Oak").tag(1) }.pickerStyle(.menu)
+            DatePicker("Day", selection: .constant(Date()), displayedComponents: .date)
+            Stepper("Count", value: .constant(1))
+            VStack(spacing: 0) { Text("One"); Text("Two") }
+            DatePicker("Time", selection: .constant(Date()), displayedComponents: .hourAndMinute)
+        })
+        let rows = cells(host)
+        try #require(rows.count == 7)
+        #expect(rows[6].frame.height == 66)
+        #expect(rows.prefix(3).map(\.frame.height) == [52, 52, 52])
+        #expect(abs(rows[3].frame.height - 64 - 2.0 / 3) < 0.001)
+        #expect(rows[4].frame.height == 52)
+        let chip = try #require(rows[3].allDescendants.first { view in
+            if case .shape = view.content { return true }
+            return false
+        })
+        #expect(abs(chip.frame.height - 34 - 1.0 / 3) < 0.001)
+        #expect(abs(chip.absoluteFrame.minY - rows[3].absoluteFrame.minY - 15) <= 1.0 / 3)
+        #expect(rows[5].frame.height == 2 * (host.view(withText: "One")?.frame.height ?? 0) + 30)
     }
 
     @Test func controlsShareTheFormMinimumRowHeight() {
@@ -111,9 +232,9 @@ struct PhoneListTests {
             Text("Bottom").listRowInsets(.leading, 8)
         }.listStyle(.plain))
         #expect(cells(host).map(\.absoluteFrame) == [
-            CGRect(x: 0, y: 62, width: 402, height: 44),
-            CGRect(x: 0, y: 106, width: 402, height: 44),
-            CGRect(x: 0, y: 150, width: 402, height: 44)
+            CGRect(x: 0, y: 62, width: 402, height: 52),
+            CGRect(x: 0, y: 114, width: 402, height: 52),
+            CGRect(x: 0, y: 166, width: 402, height: 52)
         ])
         let line = try #require(separators(host).first)
         #expect(separators(host).count == 1 && line.minX == 48 && line.maxX == 402)
@@ -140,11 +261,20 @@ struct PhoneListTests {
             Text("Last")
         }.environment(\.layoutDirection, .rightToLeft))
         let symbol = try #require(host.allViews.first { view in
-            if case .image(let image) = view.content { return image.source == .system("chevron.left") }
+            if case .shape(let shape) = view.content { return shape.lineWidth == 1.92 }
             return false
         })
+        if case .shape(let mark) = symbol.content {
+            try #require(mark.path.elements.count == 3)
+            guard case .move(let base) = mark.path.elements.first,
+                  case .line(let point) = mark.path.elements[1] else {
+                Issue.record("Missing disclosure path")
+                return
+            }
+            #expect(point.x < base.x)
+        }
         #expect(symbol.accessibility?.isHidden == true)
-        #expect(symbol.absoluteFrame.minX == 36)
+        #expect(abs(symbol.absoluteFrame.midX - (36 + 35.0 / 6)) < 0.001)
         #expect(host.view(withText: "Next")?.absoluteFrame.maxX == 366)
         #expect(separators(host).first?.minX == 36 && separators(host).first?.maxX == 366)
     }

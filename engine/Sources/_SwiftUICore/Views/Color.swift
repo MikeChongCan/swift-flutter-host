@@ -211,6 +211,9 @@ public struct LabelColors: Hashable, Sendable {
     /// Nil: the opacities of the text colours, as parts of the first one.
     var ownColor: [Float]?
     var separatorLight: Color.Resolved, separatorDark: Color.Resolved
+    /// In a phone cell, hierarchical styles are levels of the primary ink.
+    /// This leaves explicit label colors and automatic button tint alone.
+    var levelsOfPrimary = false
 
     public static let macOS = LabelColors(
         light: [0.85, 0.5, 0.26, 0.1].map { Color.rgb(0, 0, 0, $0) },
@@ -393,8 +396,8 @@ public struct HierarchicalShapeStyle: ShapeStyle, Hashable {
         // Explicit levels (`foregroundStyle(_:_:_:)`) win. The last one holds for those after it.
         if styles.count > 1 { return styles[min(level, styles.count - 1)]._resolvePaint(in: environment) }
         let labels = environment.labelColors, scheme = environment.colorScheme
-        if let style = styles.first {
-            var base = style._resolveColor(in: environment)
+        if labels.levelsOfPrimary || !styles.isEmpty {
+            var base = styles.first?._resolveColor(in: environment) ?? labels.color(0, in: scheme)
             base.opacity *= labels.opacity(ofOwnColor: level, in: scheme)
             return .color(base)
         }

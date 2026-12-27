@@ -15,12 +15,23 @@ enum PhoneTitleOffset: EnvironmentKey {
     static var defaultValue: Attribute<CGFloat>? { nil }
 }
 
+enum PhoneInlineTitle: EnvironmentKey {
+    static var defaultValue: Attribute<Bool>? { nil }
+}
+
+private enum InlineTitleKey: PreferenceKey {
+    static var defaultValue: Bool { false }
+    static func reduce(value: inout Bool, nextValue: () -> Bool) { value = nextValue() }
+}
+
 private enum TitleOffsetKey: PreferenceKey {
     static var defaultValue: CGFloat { 0 }
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
 }
 
 extension EnvironmentValues {
+    var phoneInlineBar: Attribute<Bool>? { self[PhoneInlineTitle.self] }
+
     var isPhoneCover: Bool {
         get { self[PhoneCoverKey.self] }
         set { self[PhoneCoverKey.self] = newValue }
@@ -95,6 +106,7 @@ struct _PhoneNavigationLevel: View {
         let pushed = AnyAttribute.withoutDependencies { view.value.pop != nil }
         let initial: CGFloat = pushed ? 44 : 0
         let editMode = pushed ? _defaultEditModeBinding() : nil
+        let inlineTitle = Attribute<Bool>(graph, value: false, isEqual: { $0 == $1 })
         let titleOffset = Attribute<CGFloat>(graph, value: 0, isEqual: { $0 == $1 })
         let reserved = Attribute<EdgeInsets>(graph, value: EdgeInsets(top: initial), isEqual: { $0 == $1 })
         let geometry = inputs.makeChildGeometry()
@@ -103,6 +115,7 @@ struct _PhoneNavigationLevel: View {
         child.environment = inputs.environment.map(graph) { environment in
             var page = environment
             if let editMode { page.editMode = editMode }
+            page[PhoneInlineTitle.self] = inlineTitle
             page[PhoneTitleOffset.self] = titleOffset
             return page
         }
@@ -126,9 +139,16 @@ struct _PhoneNavigationLevel: View {
         let bottomGeometry = inputs.makeChildGeometry()
         let top = _PhoneNavigationBar._makeView(view: view.project(inputs) {
             _PhoneNavigationBar(source: source, pop: $0.pop, inlineByDefault: $0.inlineByDefault)
-        }, inputs: inputs.child(geometry: topGeometry).requesting(TitleOffsetKey.self))
+        }, inputs: inputs.child(geometry: topGeometry).requesting(TitleOffsetKey.self).requesting(InlineTitleKey.self))
         // The drawer follows the title without changing the scroll viewport.
         // Keep the reverse edge out of the content's preference dependencies.
+        if let inline = top.preferences.attribute(for: InlineTitleKey.self, in: graph) {
+            inline.onChange = { [unowned host] value in
+                guard value != inlineTitle.peekValue else { return }
+                host.enqueueBeforeCommit { _ in inlineTitle.setSourceValueDuringUpdate(value) }
+            }
+            inline.isEager = true
+        }
         if let offset = top.preferences.attribute(for: TitleOffsetKey.self, in: graph) {
             offset.onChange = { [unowned host] value in
                 guard value != titleOffset.peekValue else { return }
@@ -254,6 +274,7 @@ private struct _PhoneNavigationBar: View {
                 .padding(.horizontal, 16)
                 .padding(.top, isSheet ? 16 : 0)
                 .background(background, ignoresSafeAreaEdges: [.top, .leading, .trailing])
+                .zIndex(1) // Keep the shadow above the moving title background.
                 if large, let title {
                     title.font(.system(size: 34 * typeSize._scale, weight: .bold))
                         .lineLimit(1)
@@ -270,6 +291,7 @@ private struct _PhoneNavigationBar: View {
                         .allowsHitTesting(false)
                 }
             }
+            .preference(key: InlineTitleKey.self, value: !large)
         }
     }
 }
@@ -342,7 +364,7 @@ private struct PhoneBarItems: View {
     var body: some View {
         ForEach(direction == .rightToLeft ? Array(items.reversed()) : items, id: \.id) { item in
             item.content
-                .buttonStyle(PhoneBarButtonStyle(icon: item.button?.systemImage != nil))
+                .buttonStyle(PhoneBarButtonStyle(icon: item.button?.systemImage != nil, confirmation: item.placement == .confirmationAction))
                 .labelStyle(.iconOnly)
                 // An item captures its content environment at the toolbar site. Appearance
                 // follows the live bar even when the item itself has not changed.
@@ -358,9 +380,10 @@ private struct PhoneBarItems: View {
 
 private struct PhoneBarButtonStyle: ButtonStyle {
     let icon: Bool
+    var confirmation = false
 
     func makeBody(configuration: Configuration) -> some View {
-        PhoneBarButtonFace(configuration: configuration, icon: icon)
+        PhoneBarButtonFace(configuration: configuration, icon: icon, confirmation: confirmation)
     }
 }
 
@@ -369,17 +392,41 @@ private struct PhoneBarButtonFace: View {
     let icon: Bool
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.isEnabled) private var enabled
-    private static let fill = Color.dynamic(Color.rgb(244 / 255, 244 / 255, 248 / 255), Color.rgb(31 / 255, 31 / 255, 31 / 255))
+    let confirmation: Bool
 
     var body: some View {
+        let size = icon ? PhoneMetrics.Bar.symbolSize : 17
+        let weight: Font.Weight = icon ? .regular : confirmation ? .semibold : .medium
         configuration.label
-            .font(.system(size: 17 * typeSize._scale, weight: .semibold))
+            .font(.system(size: size * typeSize._scale, weight: weight))
             .lineLimit(1)
             .foregroundStyle(configuration.role == .destructive ? Color.red : Color.primary)
-            .padding(.horizontal, icon ? 0 : 14)
-            .frame(minWidth: 36, minHeight: 36)
-            .background(Self.fill, in: Capsule())
-            .frame(minWidth: 44, minHeight: 44)
+            .padding(.horizontal, icon ? 0 : PhoneMetrics.Bar.textPadding)
+            .frame(minWidth: PhoneMetrics.Bar.buttonHeight, minHeight: PhoneMetrics.Bar.buttonHeight)
+            .background { PhoneBarCapsule() }
             .opacity(!enabled ? 0.4 : configuration.isPressed ? 0.6 : 1)
+    }
+}
+
+/// Paint the shadow behind the outside contour, then the face and its
+/// reflection. All bands use ordinary shape paint without a blur layer.
+struct PhoneBarCapsule: View {
+    private typealias Bar = PhoneMetrics.Bar
+    var fill = PhoneMetrics.Bar.face
+
+    var body: some View {
+        let pixel = Bar.hairline
+        ZStack {
+            ForEach(Bar.shadowBands.indices, id: \.self) { index in
+                let band = Bar.shadowBands[index]
+                Capsule().fill(Bar.shadow).padding(-band.spread).offset(y: band.drop)
+            }
+            Capsule().strokeBorder(Bar.contour(0.55), lineWidth: pixel).padding(-2 * pixel)
+            Capsule().strokeBorder(Bar.contour(1), lineWidth: pixel).padding(-pixel)
+            Capsule().fill(fill)
+            Capsule().strokeBorder(Bar.reflection(1), lineWidth: 2 * pixel)
+            Capsule().strokeBorder(Bar.reflection(0.38), lineWidth: 2 * pixel).padding(2 * pixel)
+        }
+        .allowsHitTesting(false)
     }
 }

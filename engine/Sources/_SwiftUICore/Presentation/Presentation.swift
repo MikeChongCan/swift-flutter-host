@@ -299,6 +299,7 @@ struct _PresentationContent: View {
             contentInputs.environment = entry.environment.map(inputs.subgraph) { environment in
                 var page = environment
                 page.editMode = editMode
+                page[PhoneInlineTitle.self] = inputs.environment.value[PhoneInlineTitle.self]
                 page[PhoneTitleOffset.self] = inputs.environment.value[PhoneTitleOffset.self]
                 return page
             }

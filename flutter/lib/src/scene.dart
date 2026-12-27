@@ -855,15 +855,19 @@ class Scene {
     final front = lifted?[node];
     // The stationary row clip encloses the moving gesture node. Cast the
     // shadow before clipping the contents, still inside the scroll viewport.
+    final outline = node._clip?.inSize(node.frame.size, size).path;
     if (front?.gesture?.isMoving == true) {
-      canvas.drawRect(
-        front!.frame.shift(const ui.Offset(0, 2)),
-        ui.Paint()
-          ..color = ui.Color.fromRGBO(0, 0, 0, 0.18 * opacity)
-          ..maskFilter = const ui.MaskFilter.blur(ui.BlurStyle.normal, 4),
-      );
+      final paint = ui.Paint()
+        ..color = ui.Color.fromRGBO(0, 0, 0, 0.18 * opacity)
+        ..maskFilter = const ui.MaskFilter.blur(ui.BlurStyle.normal, 4);
+      const drop = ui.Offset(0, 2);
+      if (outline == null) {
+        canvas.drawRect(front!.frame.shift(drop), paint);
+      } else {
+        canvas.drawPath(outline.shift(drop), paint);
+      }
     }
-    if (node._clip case final clip?) canvas.clipPath(clip.inSize(node.frame.size, size).path);
+    if (outline != null) canvas.clipPath(outline);
     final isFaded = opacity < 1 && node.drawsItself;
     if (isFaded) {
       canvas.saveLayer(null, ui.Paint()..color = ui.Color.fromRGBO(0, 0, 0, opacity));

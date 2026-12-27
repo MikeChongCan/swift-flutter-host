@@ -86,14 +86,15 @@ struct _PhoneDatePicker<Label: View>: View {
     }
 
     private func chip(_ text: String, active: Bool) -> some View {
-        Text(verbatim: text)
+        let height = components.contains(.hourAndMinute) ? PhoneMetrics.timeHeight : PhoneMetrics.dateHeight
+        return Text(verbatim: text)
             .font(.body)
             .foregroundStyle(active ? Color.accentColor : Color.primary)
             .padding(.horizontal, 12)
-            .padding(.vertical, 7)
-            .frame(minHeight: 36)
+            .padding(.vertical, 6)
+            .frame(minHeight: height)
             .background(Capsule().fill(Color.primary.opacity(0.065)))
-            .frame(minHeight: 44)
+            .modifier(PhoneControlTarget(height: components.contains(.hourAndMinute) ? height : PhoneMetrics.dateLayoutHeight))
     }
 }
 

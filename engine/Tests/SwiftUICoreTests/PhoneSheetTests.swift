@@ -54,6 +54,15 @@ struct PhoneSheetTests {
         #expect(host.view(withText: "Save")?.absoluteFrame.midY == 100)
         #expect(host.view(withText: "Cancel")?.absoluteFrame.midY == 100)
         #expect(host.graph.windowToolbar.items.isEmpty)
+        for label in ["Cancel", "Save"] {
+            let text = try #require(host.view(withText: label)).absoluteFrame
+            let face = try #require(host.allViews.first { view in
+                guard case .shape(let shape) = view.content, shape.fill != nil else { return false }
+                return view.absoluteFrame.height == 44 && view.absoluteFrame.contains(text)
+            })
+            #expect(face.absoluteFrame.minX == text.minX - 16)
+            #expect(face.absoluteFrame.maxX == text.maxX + 16)
+        }
         let scroll = try #require(host.allViews.first { if case .scrollView = $0.content { return true }; return false })
         host.graph.setSafeAreaInsets(container: safe, keyboard: EdgeInsets(bottom: 328))
         host.flush()
@@ -111,6 +120,30 @@ struct PhoneSheetTests {
         #expect(!host.graph.canGoBack)
     }
 
+    @Test func glassBandsStraddleTheFaceAndCastTheirShadowBelowIt() throws {
+        for scheme in [ColorScheme.light, .dark] {
+            let host = phone(PhoneBarCapsule().frame(width: 44, height: 44).environment(\.colorScheme, scheme))
+            let shapes = host.allViews.compactMap { view -> (CGRect, ResolvedShape)? in
+                guard case .shape(let shape) = view.content else { return nil }
+                return (view.absoluteFrame, shape)
+            }
+            let face = try #require(shapes.first { $0.0.width == 44 && $0.1.fill != nil }).0
+            let shadows = shapes.filter { $0.1.fill != nil && $0.0.width > 44 }
+            try #require(shadows.count == 3)
+            for (shadow, depth) in zip(shadows, [15, 24, 32]) {
+                #expect(abs((shadow.0.maxY - face.maxY) * 3 - CGFloat(depth)) < 0.001)
+            }
+            let bands = shapes.filter { $0.1.gradient != nil }.sorted { $0.0.width > $1.0.width }
+            try #require(bands.count == 4)
+            let outer = try #require(bands[1].1.gradient)
+            #expect(outer.stops.first?.color.opacity == 0.10)
+            #expect(outer.stops[2].color.opacity == 0.33)
+            let inner = try #require(bands[2].1.gradient)
+            #expect(inner.stops.first?.color.opacity == (scheme == .dark ? 0.22 : 1))
+            #expect(inner.stops[2].color.opacity == 0)
+        }
+    }
+
     @Test func toolbarFollowsAppearanceWithoutRebuildingItems() throws {
         let host = phone(NavigationStack {
             Text("Page")
@@ -124,13 +157,17 @@ struct PhoneSheetTests {
             host.flush()
             host.finishAnimations()
             let symbol = try #require(host.allViews.first { if case .image = $0.content { return true }; return false })
-            let capsule = try #require(host.allViews.first { if case .shape = $0.content { return $0.frame.size == CGSize(width: 36, height: 36) }; return false })
+            let capsule = try #require(host.allViews.first { view in
+                guard case .shape(let shape) = view.content, shape.fill != nil else { return false }
+                return view.frame.size == CGSize(width: 44, height: 44)
+            })
             guard case .image(let image) = symbol.content, case .shape(let face) = capsule.content else {
                 Issue.record("Expected symbol and capsule")
                 return
             }
             let expected = scheme == .dark ? Color.rgb(31 / 255, 31 / 255, 31 / 255) : Color.rgb(244 / 255, 244 / 255, 248 / 255)
             #expect(face.fill == expected)
+            #expect(image.pointSize == 22 && image.weight == .regular)
             #expect(image.tint == Color.primary.resolve(in: host.graph._environment))
         }
     }

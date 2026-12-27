@@ -157,8 +157,7 @@ enum ResolvedListStyle: Equatable {
     var isPhone: Bool { self == .phoneGrouped || self == .phonePlain }
     /// Rows are at least this tall (content is centered).
     var minRowHeight: CGFloat {
-        if self == .phoneGrouped { return 52 }
-        if self == .phonePlain { return 44 }
+        if isPhone { return PhoneMetrics.rowContentHeight + 2 * PhoneMetrics.rowInset }
         return isSidebar ? 28 : 24
     }
     /// Separators below rows and section headers (not in sidebars or striped lists).
@@ -177,8 +176,8 @@ enum ResolvedListStyle: Equatable {
         switch self {
         case .automatic, .inset, .bordered: EdgeInsets(top: 4, leading: 6, bottom: 4, trailing: 6)
         case .plain: EdgeInsets(top: 4, leading: 8, bottom: 4, trailing: 8)
-        case .phoneGrouped: EdgeInsets(top: 15, leading: 20, bottom: 15, trailing: 20)
-        case .phonePlain: EdgeInsets(top: 11, leading: 16, bottom: 11, trailing: 16)
+        case .phoneGrouped: EdgeInsets(top: PhoneMetrics.rowInset, leading: 20, bottom: PhoneMetrics.rowInset, trailing: 20)
+        case .phonePlain: EdgeInsets(top: PhoneMetrics.rowInset, leading: 16, bottom: PhoneMetrics.rowInset, trailing: 16)
         case .sidebar, .sidebarColumn: EdgeInsets(top: 4, leading: 6, bottom: 4, trailing: 6)
         }
     }
@@ -433,13 +432,7 @@ struct _ListRowModifier: ViewModifier {
     }
 
     var contentInsets: EdgeInsets {
-        var defaults = style.rowInsets
-        // Phone form controls provide their own 44-point minimum tap area.
-        if isForm, style.isPhone {
-            defaults.top = style == .phoneGrouped ? 4 : 0
-            defaults.bottom = defaults.top
-        }
-        var insets = partialInsets.applied(to: rowInsets ?? defaults)
+        var insets = partialInsets.applied(to: rowInsets ?? style.rowInsets)
         // Outline lists: rows start after the 13pt disclosure column (25pt from the list edge,
         // 26 in plain lists), 13pt deeper per level.
         if hasOutline { insets.leading += (style == .plain ? 18 : 9) + CGFloat(outlineLevel) * 13 }
@@ -745,6 +738,14 @@ struct _ListRows<Content: View>: View {
         let accessoryRole = Attribute(inputs.subgraph, value: ListElementRole.accessory)
         listInputs.flattensSections = true
         listInputs.outlineLevel = 0
+        if inputs.host.renderer.backend.interfaceFamily == .phone {
+            // Elements capture their environment before the row modifier runs.
+            listInputs.environment = Attribute(inputs.subgraph) {
+                var environment = inputs.environment.value
+                environment.labelColors.levelsOfPrimary = true
+                return environment
+            }
+        }
         let rows = Content._makeViewList(view: view.project(inputs) { $0.content }, inputs: listInputs).list
         let list = ViewList(nodes: [
             .nested(.index(0), accessory.mapElements(in: inputs.subgraph) { element in
@@ -974,13 +975,15 @@ public struct Section<Parent: View, Content: View, Footer: View>: View {
             traits[ListElementRoleKey.self] = Attribute(inputs.subgraph, value: role)
             return .element(ViewListElement(traits: traits) { placement in
                 var child = inputs.instantiate(placement)
-                // Headers style their own content. Only the footer needs the
-                // row wrapper's typography alongside the section environment.
-                if role == .footer, placement.host.renderer.backend.interfaceFamily == .phone {
+                // Headers and footers use the surrounding ground's label colors.
+                if placement.host.renderer.backend.interfaceFamily == .phone {
                     child.environment = Attribute(placement.subgraph) {
                         var environment = inputs.environment.value
-                        environment.font = placement.environment.value.font
-                        environment.foregroundStyles = placement.environment.value.foregroundStyles
+                        environment.labelColors.levelsOfPrimary = false
+                        if role == .footer {
+                            environment.font = placement.environment.value.font
+                            environment.foregroundStyles = placement.environment.value.foregroundStyles
+                        }
                         return environment
                     }
                 }
@@ -1316,17 +1319,21 @@ public struct Picker<Label: View, SelectionValue: Hashable, Content: View>: View
     @ViewBuilder private var menuPopup: some View {
         let popup = Button { menuPresented = true } label: {
             if interfaceFamily == .phone {
-                HStack(spacing: 6) {
-                    if isInForm {
-                        chosen.foregroundStyle(.secondary)
-                    } else {
-                        chosen.foregroundStyle(.tint)
+                let secondary = isInForm && style == .automatic
+                HStack(spacing: PhoneMetrics.menuValueSpacing) {
+                    chosen
+                    // Separate marks keep their width independent of the gap between them.
+                    VStack(spacing: PhoneMetrics.menuChevronGap) {
+                        Image(systemName: "chevron.up").resizable()
+                            .frame(width: PhoneMetrics.menuChevron.width, height: PhoneMetrics.menuChevron.height)
+                        Image(systemName: "chevron.down").resizable()
+                            .frame(width: PhoneMetrics.menuChevron.width, height: PhoneMetrics.menuChevron.height)
                     }
-                    Image(systemName: "chevron.up.chevron.down")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                        .accessibilityHidden(true)
+                    .font(.system(size: PhoneMetrics.menuChevronSize, weight: .semibold))
+                    .frame(width: PhoneMetrics.menuAccessoryWidth)
+                    .accessibilityHidden(true)
                 }
+                .foregroundStyle(secondary ? AnyShapeStyle(Color.secondary) : AnyShapeStyle(.tint))
             } else {
                 // Modern pop-ups: 15pt between the title and the arrows (7.5 classic / borderless);
                 // classic ones stretch across the available width (arrows trailing).
@@ -1392,7 +1399,7 @@ struct _PickerButtonStyle: ViewModifier {
     @Environment(\._controlDesign) private var design
     func body(content: Content) -> some View {
         if interfaceFamily == .phone {
-            content.buttonStyle(.plain).frame(minHeight: 44)
+            content.buttonStyle(.plain).modifier(PhoneControlTarget(height: PhoneMetrics.rowContentHeight))
         } else if borderless {
             content.buttonStyle(.plain).frame(height: design == .modern ? 17.25 : 16)
         } else {

@@ -520,7 +520,10 @@ class SwiftTextFieldState extends State<SwiftTextField> {
       const Color(0xFF000000) => false,
       _ => MediaQuery.platformBrightnessOf(context) == Brightness.dark,
     };
-    final placeholderColor = dark ? const Color(0x4DEBEBF5) : const Color(0x4D3C3C43);
+    final search = widget.node.accessibility?.adds(Trait.searchField) == true;
+    final placeholderColor = search
+        ? (dark ? const Color(0xFF6D6D6D) : const Color(0xFF909094))
+        : (dark ? const Color(0x4DEBEBF5) : const Color(0x4D3C3C43));
     final editor = EditableText(
       controller: controller,
       focusNode: focus,
@@ -533,7 +536,7 @@ class SwiftTextFieldState extends State<SwiftTextField> {
       cursorHeight: lines == null ? null : (lines.height * ratio).ceil() / ratio,
       cursorColor: const Color(0xFF007AFF),
       backgroundCursorColor: const Color(0xFF8E8E93),
-      textInputAction: widget.node.accessibility?.adds(Trait.searchField) == true ? TextInputAction.search : null,
+      textInputAction: search ? TextInputAction.search : null,
       onSubmitted: (_) => widget.host.send(HostEvent.submit, _id),
       onEditingComplete: () {},
       selectionControls: null,

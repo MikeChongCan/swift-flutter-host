@@ -312,10 +312,11 @@ public struct NavigationLink<Label: View, Destination: View>: View {
                     .frame(maxWidth: .infinity, alignment: rtl ? .trailing : .leading)
                     .padding(rtl ? .leading : .trailing, 22)
                     .overlay(alignment: rtl ? .leading : .trailing) {
-                        Image(systemName: rtl ? "chevron.left" : "chevron.right")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(.tertiary)
-                            .frame(width: 16, height: 16)
+                        PhoneLinkChevron(rtl: rtl)
+                            .stroke(Color.secondary.opacity(0.5), style: StrokeStyle(
+                                lineWidth: PhoneMetrics.linkStroke, lineCap: .round, lineJoin: .round))
+                            .frame(width: PhoneMetrics.linkChevron.width, height: PhoneMetrics.linkChevron.height)
+                            .frame(width: PhoneMetrics.linkAccessoryWidth)
                             .accessibilityHidden(true)
                             .allowsHitTesting(false)
                     }
@@ -625,4 +626,20 @@ public struct NavigationView<Content: View>: View {
     let content: Content
     public init(@ViewBuilder content: () -> Content) { self.content = content() }
     public var body: some View { NavigationStack { content } }
+}
+
+/// Inset the centerline by half the stroke to keep the round ends in the accessory box.
+private struct PhoneLinkChevron: Shape {
+    let rtl: Bool
+
+    func path(in rect: CGRect) -> Path {
+        let inset = PhoneMetrics.linkStroke / 2
+        let box = rect.insetBy(dx: inset, dy: inset)
+        let base = rtl ? box.maxX : box.minX
+        return Path {
+            $0.move(to: CGPoint(x: base, y: box.minY))
+            $0.addLine(to: CGPoint(x: rtl ? box.minX : box.maxX, y: box.midY))
+            $0.addLine(to: CGPoint(x: base, y: box.maxY))
+        }
+    }
 }
