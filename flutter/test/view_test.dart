@@ -72,6 +72,31 @@ void main() {
     await tester.pumpWidget(Directionality(textDirection: TextDirection.ltr, child: SwiftView(host)));
   }
 
+  testWidgets('a search field offers Search and submits once', (tester) async {
+    final writer = Writer();
+    _field(writer, 1, prompt: 'Find');
+    writer
+      ..op(3, 1)
+      ..f32s([0, 0, 250, 44])
+      ..op(8, 1)
+      ..u8(0)
+      ..i32(0)
+      ..i32(1 << 4)
+      ..i32(0)
+      ..u8(0)
+      ..u8(0)
+      ..u8(0)
+      ..f32(0)
+      ..i32(0);
+    _children(writer, [1]);
+    await showBatch(tester, writer.batch());
+    await tester.showKeyboard(find.byType(EditableText));
+    expect(tester.widget<EditableText>(find.byType(EditableText)).textInputAction, TextInputAction.search);
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await tester.pump();
+    expect(library.events.where((event) => event == 'submit 1'), hasLength(1));
+  });
+
   testWidgets('empty fields keep their prompt on focus and follow appearance and direction', (tester) async {
     final writer = Writer();
     _field(writer, 1, prompt: 'Notes');

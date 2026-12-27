@@ -818,6 +818,51 @@ struct Batch {
         #expect(frame(session, 101).reports.isEmpty)
     }
 
+    @Test func phoneSearchKeepsItsFieldAndStopsRequestingFrames() throws {
+        struct Page: View {
+            @State var query = ""
+            @State var submitted = ""
+            var body: some View {
+                NavigationStack {
+                    List {
+                        Text("Query=\(query)")
+                        Text("Sent=\(submitted)")
+                    }
+                    .navigationTitle("Tasks")
+                    .searchable(text: $query, prompt: "Search titles and notes")
+                    .onSubmit(of: .search) { submitted = query }
+                }
+            }
+        }
+        let host = session(Page())
+        let start = frame(host, 100)
+        let id = try #require(start.fields.first)
+        #expect(start.spoken[id]?.label == "Search titles and notes")
+        #expect(start.spoken[id]?.added == AccessibilityTraits.isSearchField.rawValue)
+        #expect(!start.reports.contains("searchable"))
+        #expect(!start.reports.contains("accessibility trait isSearchField"))
+        #expect(!host.requestFrame() && !host.mustWake)
+        host.handle(.focusGained, node: id, a: 0)
+        let focus = frame(host, 101)
+        let cancel = try #require(focus.spoken.first { $0.value.label == "Cancel" }?.key)
+        #expect(!host.requestFrame() && !host.mustWake)
+        host.edit(.init(text: "Bake", selection: 4..<4), node: id, sequence: 1)
+        let typed = frame(host, 102)
+        let clear = try #require(typed.spoken.first { $0.value.label == "Clear" }?.key)
+        #expect(typed.texts.values.contains("Query=Bake"))
+        #expect(host.field?.id == id)
+        #expect(!host.requestFrame() && !host.mustWake)
+        host.handle(.submit, node: id, a: 0)
+        #expect(frame(host, 103).texts.values.contains("Sent=Bake"))
+        #expect(!host.requestFrame() && !host.mustWake)
+        host.handle(.primary, node: clear, a: 0)
+        #expect(frame(host, 104).texts.values.contains("Query="))
+        #expect(!host.requestFrame() && !host.mustWake)
+        host.handle(.primary, node: cancel, a: 0)
+        _ = frame(host, 105)
+        #expect(!host.requestFrame() && !host.mustWake)
+    }
+
     @Test func sliderDragUsesLocalCoordinatesAndReturnsToIdle() throws {
         struct Screen: View {
             @State var level = 0.5

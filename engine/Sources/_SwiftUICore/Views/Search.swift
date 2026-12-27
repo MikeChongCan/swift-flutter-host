@@ -240,6 +240,14 @@ struct _Searchable<Content: View>: View {
     @Environment(\.self) private var environment
 
     var body: some View {
+        if environment.interfaceFamily == .phone {
+            _PhoneSearchable(content: content, text: text, presented: isPresented, prompt: prompt, placement: placement)
+        } else {
+            desktop
+        }
+    }
+
+    @ViewBuilder private var desktop: some View {
         let text = self.text
         let isActive = isFieldFocused || !text.wrappedValue.isEmpty || (isPresented?.wrappedValue ?? false)
         let focus = $isFieldFocused

@@ -417,7 +417,10 @@ public final class FlutterBackend: RenderBackend {
     public func decodeImage(_ data: Data, scale: CGFloat) -> PlatformImage? { report("image data", nil); return nil }
     public func updateAccessibility(of view: AnyObject, node: RenderNode) {
         guard let properties = node.accessibility else { return }
-        for part in properties.unsupportedParts { report(part, node) }
+        var diagnostics = properties
+        // Flutter uses this trait on editors for the keyboard's Search action.
+        if case .textField = node.content { diagnostics.addedTraits.remove(.isSearchField) }
+        for part in diagnostics.unsupportedParts { report(part, node) }
         begin(.accessibility, (view as! SceneNode).id)
         operations.accessibility(properties)
     }

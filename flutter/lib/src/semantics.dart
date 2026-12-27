@@ -53,7 +53,7 @@ class WireAccessibility {
 
 /// AccessibilityTraits
 abstract final class Trait {
-  static const button = 1 << 0, header = 1 << 1, selected = 1 << 2, link = 1 << 3, image = 1 << 5, keyboardKey = 1 << 7, modal = 1 << 14, toggle = 1 << 15;
+  static const button = 1 << 0, header = 1 << 1, selected = 1 << 2, link = 1 << 3, searchField = 1 << 4, image = 1 << 5, keyboardKey = 1 << 7, modal = 1 << 14, toggle = 1 << 15;
 }
 
 /// What to tell Swift: the event, the node, and the event's number.
