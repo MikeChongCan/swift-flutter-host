@@ -393,16 +393,8 @@ class Scene {
 
   final ImageCatalog images;
 
-  ui.TextDirection _textDirection = ui.TextDirection.ltr;
-  ui.TextDirection get textDirection => _textDirection;
-  set textDirection(ui.TextDirection direction) {
-    if (_textDirection == direction) return;
-    _textDirection = direction;
-    for (final node in nodes.values) {
-      node._forgetParagraph();
-      node.text?.direction = direction;
-    }
-  }
+  /// Of the whole view, for the screen reader. Texts bring their own.
+  ui.TextDirection textDirection = ui.TextDirection.ltr;
 
   /// Counts the pictures that came after the batch that shows them.
   final loadedImages = ValueNotifier(0);
@@ -592,7 +584,7 @@ class Scene {
       case NodeKind.text:
         node
           .._forgetParagraph()
-          ..text = WireText.read(reader, direction: textDirection);
+          ..text = WireText.read(reader);
       case NodeKind.color:
         node.color = ui.Color(reader.u32());
       case NodeKind.textField:
