@@ -147,6 +147,127 @@ void main() {
     });
   });
 
+  group('encoded pictures', () {
+    late Scene scene;
+    late Uint8List data;
+
+    setUp(() async {
+      scene = Scene();
+      addTearDown(scene.dispose);
+      data = await _png(20, 10, red, blue);
+    });
+
+    void send(Writer writer) {
+      writer
+        ..op(0x70, 1)
+        ..i32(data.length)
+        ..bytes(data);
+    }
+
+    void reference(Writer writer, int id, {int? tint}) {
+      writer
+        ..op(1, id)
+        ..op(0x72, id)
+        ..u8(8)
+        ..i32(1)
+        ..f32(2)
+        ..color(tint)
+        ..op(3, id)
+        ..f32s([0, id == 1 ? 0 : 20, 30, 10]);
+    }
+
+    test('one decode serves two views and survives a tint change', () async {
+      final writer = Writer();
+      send(writer);
+      reference(writer, 1);
+      reference(writer, 2, tint: green);
+      writer.children(0, [1, 2]);
+      await _loaded(scene, () => scene.apply(writer.batch()));
+      final decoded = scene.encodedImage(1);
+      expect(decoded, isNotNull);
+      expect(scene.loadedImages.value, 1);
+      final at = await pixels(scene);
+      expect(at(2, 5), red);
+      expect(at(27, 5), blue);
+      expect(at(2, 25), green);
+      scene.apply((Writer()
+            ..op(0x72, 2)
+            ..u8(8)
+            ..i32(1)
+            ..f32(2)
+            ..color(blue)
+            ..op(5, 1))
+          .batch());
+      expect(scene.encodedImage(1), same(decoded));
+      expect((await pixels(scene))(2, 25), blue);
+      scene.apply((Writer()
+            ..op(5, 2)
+            ..op(0x71, 1))
+          .batch());
+      expect(scene.encodedImage(1), isNull);
+    });
+
+    test('a scale of two makes a 20 pixel pattern repeat every 10 points', () async {
+      final writer = Writer();
+      send(writer);
+      reference(writer, 1);
+      writer
+        ..op(0x73, 1)
+        ..u8(1)
+        ..f32s([0, 0, 0, 0])
+        ..children(0, [1]);
+      await _loaded(scene, () => scene.apply(writer.batch()));
+      final at = await pixels(scene);
+      for (final x in [0, 10, 20]) {
+        expect(at(x + 2, 5), red);
+        expect(at(x + 7, 5), blue);
+      }
+    });
+
+    test('a partial tile starts at the first pixel of the middle, between fixed caps', () async {
+      final writer = Writer();
+      send(writer);
+      reference(writer, 1);
+      writer
+        ..op(0x73, 1)
+        ..u8(1)
+        ..f32s([2, 1, 2, 1])
+        ..children(0, [1]);
+      await _loaded(scene, () => scene.apply(writer.batch()));
+      final at = await pixels(scene);
+      for (final x in [2, 8, 14, 20, 26]) {
+        expect(at(x + 1, 5), red);
+      }
+      for (final x in [6, 12, 18, 24, 29]) {
+        expect(at(x, 5), blue);
+      }
+      scene.apply((Writer()
+            ..op(3, 1)
+            ..f32s([0, 0, 2, 1]))
+          .batch());
+      final small = await pixels(scene);
+      expect(small(0, 0), red);
+      expect(small(1, 0), blue);
+    });
+
+    test('a decoder error reaches the host, unless the resource was already released', () async {
+      final failed = Completer<String>();
+      scene.onImageError = (name, _) => failed.complete(name);
+      data = Uint8List.fromList([1, 2, 3]);
+      final writer = Writer();
+      send(writer);
+      scene.apply(writer.batch());
+      expect(await failed.future.timeout(const Duration(seconds: 10)), 'data');
+      scene.onImageError = (_, _) => fail('the resource is gone');
+      final late = Writer()..op(0x71, 1);
+      send(late);
+      late.op(0x71, 1);
+      scene.apply(late.batch());
+      await Future<void>.delayed(Duration.zero);
+      expect(scene.loadedImages.value, 0);
+    });
+  });
+
   group('a picture', () {
     late _Files files;
     setUp(() async {

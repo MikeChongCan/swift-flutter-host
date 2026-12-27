@@ -38,10 +38,12 @@ class WireReader {
   int u32() => _data.getUint32(_advance(4), Endian.little);
   int i32() => _data.getInt32(_advance(4), Endian.little);
   double f32() => _data.getFloat32(_advance(4), Endian.little);
-  String string() {
+  Uint8List bytes() {
     final count = i32(), at = _advance(count);
-    return decodeText(Uint8List.sublistView(_bytes, at, at + count));
+    return Uint8List.sublistView(_bytes, at, at + count);
   }
+
+  String string() => decodeText(bytes());
 }
 
 class WireFont {
