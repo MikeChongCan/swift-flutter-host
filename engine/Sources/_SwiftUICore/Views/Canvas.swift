@@ -199,7 +199,10 @@ public struct GraphicsContext {
     }
 
     @MainActor public func resolve(_ image: Image) -> ResolvedImage {
-        let resolved = image.resolve(in: environment)
+        var resolved = image.resolve(in: environment)
+        // Canvas measures symbol ink, including for a non-resizable point draw.
+        // Use the same box here and when the backend paints the recorded image.
+        if case .system = resolved.source { resolved.isResizable = true }
         let size = recorder.services.imageSize(resolved)
         let baseline = recorder.services.imageBaseline(resolved)
         return ResolvedImage(image: resolved, size: size, baseline: baseline ?? size.height)
@@ -224,6 +227,8 @@ public struct GraphicsContext {
             let paint = shading.resolve(in: environment)
             if case .gradient = paint { UnsupportedNotes.shared.add("GraphicsContext: gradient image shading") }
             resolved.tint = paint.colorValue
+            // An explicit shading replaces the source palette, even for a filled symbol.
+            resolved.paletteColors = []
         }
         if !style.isAntialiased { UnsupportedNotes.shared.add("GraphicsContext: image without antialiasing") }
         resolved.isResizable = true

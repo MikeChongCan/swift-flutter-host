@@ -222,6 +222,12 @@ public final class FlutterBackend: RenderBackend {
         }
     }
 
+    private func writeSymbol(_ glyph: SymbolGlyph, exact: Bool, image: ResolvedImage, node: RenderNode) {
+        if image.capInsets != EdgeInsets() || image.resizingMode == .tile { report("resizable capInsets or tile", node) }
+        if !exact, case .system(let name) = image.source { report("image \(name), a simpler one is shown", node) }
+        operations.symbol(glyph, of: image)
+    }
+
     /// Resource IDs belong to the session, not to a UIImage that can outlive it.
     private final class ImageResource {
         let id: Int32
@@ -340,9 +346,8 @@ public final class FlutterBackend: RenderBackend {
                 for part in image.unsupportedParts { report("Image: \(part)", node) }
                 switch picture(of: image) {
                 case let .symbol(glyph, exact):
-                    if !exact, case .system(let name) = image.source { report("image \(name), a simpler one is shown", node) }
                     operations.u8(0)
-                    operations.symbol(glyph, of: image)
+                    writeSymbol(glyph, exact: exact, image: image, node: node)
                 case let .asset(name, asset):
                     if asset.isTemplate, image.tint == nil { report("Image: template intent of the asset catalog", node) }
                     operations.u8(1)
@@ -477,9 +482,7 @@ public final class FlutterBackend: RenderBackend {
             for part in image.unsupportedParts { report("Image: \(part)", node) }
             switch picture! {
             case .symbol(let glyph, let isExact):
-                if image.capInsets != EdgeInsets() || image.resizingMode == .tile { report("resizable capInsets or tile", node) }
-                if !isExact, case .system(let name) = image.source { report("image \(name), a simpler one is shown", node) }
-                operations.symbol(glyph, of: image)
+                writeSymbol(glyph, exact: isExact, image: image, node: node)
             case .asset, .data:
                 if case .asset(let name, let asset) = picture {
                     if asset.isTemplate, image.tint == nil { report("Image: template intent of the asset catalog", node) }

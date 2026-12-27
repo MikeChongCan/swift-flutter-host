@@ -54,6 +54,7 @@ struct Batch {
     var children: [Int32: [Int32]] = [:]
     var shapeFills: [Int32: UInt32] = [:]
     var drawingTags: [UInt8] = []
+    var drawingImageRects: [[Float]] = []
     struct Symbol: Equatable { var glyph: String, isFilled = false, weight: UInt16 = 400, size: Float, isResizable = false, color: UInt32 }
     struct Shape: Equatable { var elements: Int, size: CGSize, fill: UInt32?, stroke: UInt32?, gradientStops: Int, lineWidth: Float, dashes: [Float] }
     init(_ bytes: [UInt8]) {
@@ -134,7 +135,7 @@ struct Batch {
                     at += 16
                     readText(id)
                 case 5:
-                    at += 16
+                    drawingImageRects.append((0..<4).map { _ in float() })
                     let kind = integer(UInt8.self)
                     if kind == 0 { readSymbol() }
                     if kind == 1 || kind == 2 {
@@ -1011,6 +1012,61 @@ struct Batch {
         #expect(first.symbols.count == 1)
         #expect(first.reports.isEmpty)
         #expect(frame(session, 101).drawingTags.isEmpty)
+    }
+
+    @Test func canvasStyleGradientsUsePathCoordinates() {
+        let gradient = Gradient(colors: [.red, .blue])
+        let style = LinearGradient(gradient: gradient, startPoint: .top, endPoint: .bottom)
+        let batch = frame(session(Canvas { context, _ in
+            let path = Path(CGRect(x: 20, y: 30, width: 80, height: 60))
+            context.fill(path, with: .style(style))
+            context.stroke(path, with: .foreground, lineWidth: 8)
+            context.fill(path, with: .linearGradient(gradient, startPoint: CGPoint(x: 0.5, y: 0), endPoint: CGPoint(x: 0.5, y: 1)))
+        }.foregroundStyle(style)), 100)
+        #expect(batch.gradientGeometry.map(\.kind) == [4, 4, 0])
+    }
+
+    @Test func canvasPointSymbolsMeasureAndDrawTheSameInkBox() {
+        let batch = frame(session(Canvas { context, _ in
+            let minus = context.resolve(Image(systemName: "minus"))
+            context.draw(minus, at: .zero)
+            context.draw(minus, in: CGRect(x: 0, y: 0, width: 40, height: 60))
+            context.draw(Image(systemName: "minus").resizable(), at: .zero)
+        }), 100)
+        #expect(batch.drawingImageRects.count == 3)
+        let boxes = batch.symbolGeometry
+        #expect(boxes.count == 3)
+        guard boxes.count == 3, batch.drawingImageRects.count == 3 else { return }
+        for i in [0, 2] {
+            #expect(batch.drawingImageRects[i].suffix(2) == boxes[i].prefix(2))
+            #expect(boxes[i][1] == boxes[i][6])
+            #expect(boxes[i][0] > 3 * boxes[i][1])
+        }
+        #expect(Array(batch.drawingImageRects[1].suffix(2)) == [40, 60])
+    }
+
+    @Test func canvasSymbolResizeLimitationsAreReported() {
+        let batch = frame(session(Canvas { context, _ in
+            context.draw(Image(systemName: "star").resizable(capInsets: EdgeInsets(top: 2)), at: .zero)
+            context.draw(Image(systemName: "star").resizable(resizingMode: .tile), in: CGRect(x: 0, y: 0, width: 40, height: 60))
+        }), 100)
+        #expect(batch.reports.contains("resizable capInsets or tile"))
+    }
+
+    @Test func canvasSymbolShadingOverridesPaletteAndHierarchy() {
+        let green = Color(.sRGB, red: 0, green: 1, blue: 0)
+        for mode in [SymbolRenderingMode.palette, .hierarchical] {
+            let batch = frame(session(Canvas { context, _ in
+                var symbol = context.resolve(Image(systemName: "checkmark.circle.fill"))
+                context.draw(symbol, at: .zero)
+                symbol.shading = .color(green)
+                context.draw(symbol, at: .zero)
+            }.foregroundStyle(Color.red, Color.blue).symbolRenderingMode(mode)), 100)
+            #expect(batch.symbols.count == 2)
+            #expect(batch.symbols.first?.color != 0xff00ff00)
+            #expect(batch.symbols.last?.color == 0xff00ff00)
+            #expect(batch.reports.contains("Image: symbolRenderingMode \(mode)"))
+        }
     }
 
     @Test func drawingTransformsSurviveTheBatch() {
