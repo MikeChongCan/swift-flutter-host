@@ -10,6 +10,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:swift_host/src/text.dart';
 import 'package:swift_host/swift_host.dart';
 
+import 'drawing.dart';
 import 'fake_library.dart';
 import 'writer.dart';
 
@@ -17,6 +18,7 @@ Uint8List _wireText(
   String string, {
   double size = 17,
   int weight = 400,
+  int color = 0xFF000000,
   bool italic = false,
   bool tabular = false,
   int flags = 0,
@@ -29,7 +31,7 @@ Uint8List _wireText(
   void i32(int value) => bytes.add((ByteData(4)..setInt32(0, value, Endian.little)).buffer.asUint8List());
   f32(size);
   bytes.add([weight & 0xff, weight >> 8, italic ? 1 : 0, tabular ? 1 : 0, flags]);
-  i32(-16777216);
+  i32(color);
   i32(lineLimit);
   bytes.addByte(alignment);
   f32(tracking);
@@ -92,6 +94,43 @@ Future<void> _loadFonts(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets('a bold H casts a radius three shadow three points below its stem', (tester) async {
+    await _loadFonts(tester);
+    await tester.runAsync(() async {
+      // Red locates the ink edge separately from the black shadow's alpha.
+      final text = _wireText('H', size: 34, weight: 700, color: red);
+      final writer = Writer();
+      writer
+        ..node(1, 0x62, [12, 8, 50, 41], () => writer..u32(0xFF000000)..f32s([3, 0, 3]))
+        ..node(2, 1, [0, 0, 50, 41], () => writer.bytes(text))
+        ..children(0, [1])
+        ..children(1, [2]);
+      final scene = Scene()..pixelRatio = 3..apply(writer.batch());
+      final recorder = ui.PictureRecorder();
+      scene.paint(ui.Canvas(recorder)..scale(3));
+      final picture = recorder.endRecording();
+      final image = await picture.toImage(216, 216);
+      final bytes = (await image.toByteData(format: ui.ImageByteFormat.rawRgba))!;
+      image.dispose();
+      picture.dispose();
+      scene.dispose();
+      int peak(int y, int channel) {
+        var value = 0;
+        for (var x = 0; x < 216; x++) {
+          final sample = bytes.getUint8((216 * y + x) * 4 + channel);
+          if (sample > value) value = sample;
+        }
+        return value;
+      }
+      final baseline = List.generate(216, (y) => y).lastWhere((y) => peak(y, 0) >= 128);
+      final tail = [for (var y = 1; y <= 36; y++) peak(baseline + y, 3)];
+      // Ratios at 6 and 9 pt relative to the sample at the 3 pt drop.
+      expect(tail[8], greaterThan(30));
+      expect(tail[17] / tail[8], closeTo(0.32, 0.08));
+      expect(tail[26] / tail[8], closeTo(0.05, 0.04));
+    });
+  });
+
   testWidgets('all 9 weights at Text (17pt) and Display (28pt) match iOS 27.3', (tester) async {
     await _loadFonts(tester);
     const expected17 = {
