@@ -37,6 +37,8 @@ jobs:
       - uses: ./.github/actions/versions
       - uses: ./.github/actions/setup-swift
       - run: swift test --package-path ${{ matrix.path }}
+      - if: matrix.path == '.'
+        run: swift test --package-path cli
 
   dart:
     name: Dart tests
@@ -322,6 +324,35 @@ jobs:
       - uses: actions/upload-artifact@v6
         with: { name: consumer, path: consumer.tar.gz, retention-days: 3 }
 
+  cli:
+    name: CLI starter with this run's Android archive
+    needs: [release-files]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/versions
+      - uses: actions/download-artifact@v7
+        with: { pattern: "{archive-android,SHA256SUMS}", merge-multiple: true, path: files }
+      - uses: ./.github/actions/setup-android
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+      - uses: ./.github/actions/dependencies
+        with: { kind: gradle, phase: restore }
+      - run: swift test --package-path cli
+      - run: |
+          tool="$(swift build --package-path cli --show-bin-path)/$(cat cli/name.txt)"
+          "$tool" new Trails --id org.example.trails --directory "$RUNNER_TEMP/Trails"
+          cd "$RUNNER_TEMP/Trails"
+          swift test --package-path Packages/TrailsCore
+          "$tool" framework android --release "$RELEASE" --from "$GITHUB_WORKSPACE/files"
+          test "$(jq -r .framework.commit project.json)" = "$GITHUB_SHA"
+          "$tool" check
+          "$tool" share
+          "$tool" build android
+          unzip -l flutter/app/build/app/outputs/flutter-apk/app-release.apk | grep -F lib/arm64-v8a/libapp_bridge.so
+
   example-todo:
     name: TodoCore tests and Todo APK
     needs: [prebuilt-android]
@@ -510,7 +541,7 @@ jobs:
 
   publish:
     name: Publish ${{ github.ref_type == 'tag' && github.ref_name || 'canary' }}
-    needs: [swift, dart, tools, linux, http, android, windows, use-android, use-windows, release-files]
+    needs: [swift, dart, tools, linux, http, android, windows, use-android, use-windows, release-files, cli]
     if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
     runs-on: ubuntu-24.04
     timeout-minutes: 20

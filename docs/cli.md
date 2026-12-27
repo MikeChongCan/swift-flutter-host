@@ -1,0 +1,30 @@
+# Create a shared Swift app
+
+Build the CLI from the repository root. Keep the checkout and the resource bundle beside the built executable. The CLI uses this checkout’s API inventory, iOS script and line counter.
+
+```sh
+swift build --package-path cli -c release
+export PATH="$(swift build --package-path cli -c release --show-bin-path):$PATH"
+swf new Trails --id org.example.trails --directory Trails
+cd Trails
+swift test --package-path Packages/TrailsCore
+```
+
+Start the name with a letter and use ASCII letters and digits. The default directory is the name. The default ID is `com.example.` followed by the lowercase name. Preview files with `--dry-run`. Use `--force` only to replace matching files.
+
+The starter sorts trails by length. Select a trail to see its distance and description. Edit the models and tests in `Packages/TrailsCore` and the views in `Packages/TrailsUI`.
+
+## Build and run
+
+Run commands from the project root. `doctor` checks the [toolchain pins](../cli/versions.env) and prints install instructions. It installs nothing.
+
+- On a Mac, run `swf doctor ios`, then `swf build ios` or `swf run ios`. Tuist and [super-build](https://github.com/MikeChongCan/super-build) use the iOS simulator. Select one with `--device "simulator name"` on `run`. iOS uses Apple’s SwiftUI.
+- On Linux x64 or Apple silicon, follow [Android setup](get-started-android.mdoc). Run `swf doctor android`, `swf framework android`, then `swf build android`. The locally signed arm64 APK is in `flutter/app/build/app/outputs/flutter-apk/`. Use `swf run android --device DEVICE_ID` to build and launch it.
+- Windows x64 is **untested**. In a [Developer Command Prompt](get-started-windows.md) with the CLI on PATH, run `swf doctor windows`, `swf framework windows`, then `swf build windows` or `swf run windows`.
+
+`framework` downloads [canary](prebuilt.md) by default. Use `--release v1.2.3` for a tag or add `--from DIR` for a trusted local archive and its SHA256SUMS. It verifies the checksum and manifest, retries a moving canary and records the commit in `project.json`. One target occupies `flutter/framework` at a time. Preview with `--dry-run` and replace the entire installation with `--force`.
+
+## Inspect the app
+
+- `swf check` prints file and line for known missing API names and exits unsuccessfully if it finds any. `--strict` also fails on APIs reported by the backend. This source scan uses the checkout’s [API inventory](API-STATUS.md) and [Flutter sample](flutter-status.tsv). It cannot resolve types and overloads, inspect runtime values or prove that a view renders correctly.
+- `swf share --markdown` runs [tools/share](../tools/share) with Python 3. Keep `generated.txt` current when editing runner files.

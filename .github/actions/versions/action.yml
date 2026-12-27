@@ -4,4 +4,4 @@ runs:
   using: composite
   steps:
     - shell: bash
-      run: sed 's/\r$//' cli/versions.env >> "$GITHUB_ENV"
+      run: sed 's/\r$//' "$GITHUB_WORKSPACE/cli/versions.env" >> "$GITHUB_ENV"
