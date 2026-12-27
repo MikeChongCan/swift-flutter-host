@@ -91,7 +91,7 @@ class _TapRecognizer<Value>: _TypedRecognizer<Value> {
     private var start: PointerEvent?
     private var lastLocation: CGPoint?
     private var lastTapTime: Double = -1
-    init(count: Int) { self.count = count; requirements.taps = count }
+    init(count: Int) { self.count = count; super.init(); requirements.taps = count }
 
     func value(_ event: PointerEvent) -> Value { fatalError("Overridden") }
 
@@ -184,6 +184,7 @@ public struct LongPressGesture: Gesture {
         init(duration: Double, maximumDistance: CGFloat) {
             self.duration = duration
             self.maximumDistance = maximumDistance
+            super.init()
             requirements.hold = duration
             requirements.tolerance = maximumDistance
         }
@@ -355,8 +356,9 @@ final class _PinchRecognizer<Value>: _TypedRecognizer<Value> {
 
     init(starts: @escaping (PointerEvent.Pinch) -> Bool, value: @escaping (PointerEvent.Pinch) -> Value) {
         self.starts = starts
-        requirements.pinch = true
         self.value = value
+        super.init()
+        requirements.pinch = true
     }
 
     override func handle(_ event: PointerEvent) {
@@ -425,7 +427,7 @@ final class _ForwardingRecognizer<Value>: _TypedRecognizer<Value> {
     let inner: _GestureRecognizer
     override func releasePress() { inner.releasePress() }
     override func tapTimeout() { inner.tapTimeout() }
-    init(inner: _GestureRecognizer) { self.inner = inner; requirements = inner.requirements }
+    init(inner: _GestureRecognizer) { self.inner = inner; super.init(); requirements = inner.requirements }
     override func handle(_ event: PointerEvent) {
         inner.handle(event)
         if inner.state == .failed, state != .failed { finish(.failed) }
@@ -523,6 +525,7 @@ final class _MultiRecognizer<Value>: _TypedRecognizer<Value> {
     init(children: [_GestureRecognizer], exclusive: Bool = false) {
         self.children = children
         self.exclusive = exclusive
+        super.init()
         requirements = children.reduce(TouchRequirements()) { $0.combining($1.requirements) }
         requirements.waitsForMoreTaps = exclusive && children[0].requirements.taps > children[1].requirements.taps && children[1].requirements.taps > 0
     }
@@ -563,6 +566,7 @@ final class _SequenceRecognizer<Value>: _TypedRecognizer<Value> {
     init(first: _GestureRecognizer, second: _GestureRecognizer) {
         self.first = first
         self.second = second
+        super.init()
         requirements = first.requirements.combining(second.requirements)
     }
     override func handle(_ event: PointerEvent) {
