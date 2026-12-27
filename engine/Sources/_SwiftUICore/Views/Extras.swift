@@ -17,6 +17,7 @@ public enum TimelineScheduleMode: Sendable { case normal, lowFrequency }
 
 @MainActor @preconcurrency
 public protocol TimelineSchedule {
+    typealias Mode = TimelineScheduleMode
     associatedtype Entries: Sequence = [Date] where Entries.Element == Date
     /// Seconds between updates (nil: the schedule's own `entries(from:mode:)`).
     var _interval: Double? { get }
@@ -32,9 +33,8 @@ extension TimelineSchedule where Entries == [Date] {
     public func entries(from startDate: Date, mode: TimelineScheduleMode) -> [Date] { [startDate] }
 }
 
-/// What updates a timeline's date: a repeating timer for a schedule with an interval, else the schedule's own dates as
-/// one-shot timers (each fire updates the date and arms the next date still ahead). `plan` drops the previous plan, so
-/// a view updated with a different schedule re-plans from now, as in SwiftUI.
+/// A repeating timer stays on the schedule's phase, including after a delayed frame.
+/// Finite and custom schedules arm one future entry at a time.
 @MainActor final class TimelineTimer {
     private var dates: AnyIterator<Date>?
     private weak var date: Attribute<Date>?
@@ -46,22 +46,31 @@ extension TimelineSchedule where Entries == [Date] {
 
     func plan<Schedule: TimelineSchedule>(_ schedule: Schedule) {
         invalidate()
+        let now = Date()
         if let interval = schedule._interval {
-            let timer = Timer(fire: Date(timeIntervalSinceNow: interval), interval: interval, repeats: true) { [weak self] _ in
-                MainActor.assumeIsolated { self?.date?.setValue(Date()) }
+            guard interval.isFinite, interval > 0 else {
+                UnsupportedNotes.shared.add("TimelineView: invalid interval")
+                return
+            }
+            let start = schedule.entries(from: now, mode: .normal).first(where: { _ in true }) ?? now
+            date?.setValue(start)
+            let timer = Timer(fire: start.addingTimeInterval(interval), interval: interval, repeats: true) { [weak self] timer in
+                let scheduled = timer.fireDate
+                MainActor.assumeIsolated { self?.date?.setValue(scheduled) }
             }
             RunLoop.main.add(timer, forMode: .common)
             self.timer = timer
         } else {
-            let now = Date()
             dates = AnyIterator(schedule.entries(from: now, mode: .normal).makeIterator())
-            armNext(after: now)
+            armNext(after: now, initial: true)
         }
     }
 
-    private func armNext(after now: Date) {
+    private func armNext(after now: Date, initial: Bool = false) {
+        var current: Date?
         while let next = dates?.next() {
-            guard next > now else { continue }
+            guard next > now else { current = next; continue }
+            if initial { date?.setValue(current ?? next) }
             let timer = Timer(fire: next, interval: 0, repeats: false) { [weak self] _ in
                 MainActor.assumeIsolated { self?.fire(at: next) }
             }
@@ -69,10 +78,13 @@ extension TimelineSchedule where Entries == [Date] {
             self.timer = timer
             return
         }
+        if let current { date?.setValue(current) }
+        timer = nil
+        dates = nil
     }
 
     private func fire(at scheduled: Date) {
-        date?.setValue(Date())
+        date?.setValue(scheduled)
         armNext(after: max(scheduled, Date()))
     }
 
@@ -83,19 +95,52 @@ extension TimelineSchedule where Entries == [Date] {
     }
 }
 
+/// Compute dates from the anchor rather than adding the interval repeatedly.
+private func timelineDates(from anchor: Date, by interval: Double, at date: Date) -> AnySequence<Date> {
+    guard interval.isFinite, interval > 0 else { return AnySequence([]) }
+    let start = max(0, floor(date.timeIntervalSince(anchor) / interval))
+    return AnySequence { () -> AnyIterator<Date> in
+        var index = start
+        return AnyIterator {
+            defer { index += 1 }
+            return anchor.addingTimeInterval(index * interval)
+        }
+    }
+}
+
 public struct PeriodicTimelineSchedule: TimelineSchedule {
+    let startDate: Date
     let interval: Double
+    public init(from startDate: Date, by interval: Double) {
+        self.startDate = startDate
+        self.interval = interval
+    }
     public var _interval: Double? { interval }
+    public func entries(from startDate: Date, mode: TimelineScheduleMode) -> AnySequence<Date> {
+        timelineDates(from: self.startDate, by: interval, at: startDate)
+    }
 }
 
 public struct EveryMinuteTimelineSchedule: TimelineSchedule {
+    public init() {}
     public var _interval: Double? { 60 }
+    public func entries(from startDate: Date, mode: TimelineScheduleMode) -> AnySequence<Date> {
+        timelineDates(from: .distantPast, by: 60, at: startDate)
+    }
 }
 
 public struct AnimationTimelineSchedule: TimelineSchedule {
     let minimumInterval: Double?
     let paused: Bool
+    public init(minimumInterval: Double? = nil, paused: Bool = false) {
+        self.minimumInterval = minimumInterval
+        self.paused = paused
+    }
     public var _interval: Double? { paused ? nil : max(minimumInterval ?? 1.0 / 60, 1.0 / 120) }
+    public func entries(from startDate: Date, mode: TimelineScheduleMode) -> AnySequence<Date> {
+        guard mode == .normal, let interval = _interval else { return AnySequence([]) }
+        return timelineDates(from: startDate, by: interval, at: startDate)
+    }
 }
 
 public struct ExplicitTimelineSchedule: TimelineSchedule {
@@ -104,7 +149,7 @@ public struct ExplicitTimelineSchedule: TimelineSchedule {
 }
 
 extension TimelineSchedule where Self == PeriodicTimelineSchedule {
-    public static func periodic(from startDate: Date, by interval: Double) -> PeriodicTimelineSchedule { PeriodicTimelineSchedule(interval: interval) }
+    public static func periodic(from startDate: Date, by interval: Double) -> PeriodicTimelineSchedule { PeriodicTimelineSchedule(from: startDate, by: interval) }
 }
 
 extension TimelineSchedule where Self == EveryMinuteTimelineSchedule {
@@ -126,6 +171,7 @@ extension TimelineSchedule where Self == ExplicitTimelineSchedule {
 
 /// Re-evaluates its content on a schedule (a timer drives a date source attribute).
 public struct TimelineView<Schedule: TimelineSchedule, Content: View>: View {
+    public typealias Context = TimelineViewDefaultContext
     let schedule: Schedule
     let content: (TimelineViewDefaultContext) -> Content
 
@@ -155,111 +201,18 @@ public struct TimelineView<Schedule: TimelineSchedule, Content: View>: View {
             host.enqueueAfterUpdate { timer?.plan(newSchedule) }
         }
         schedule.isEager = true
+        let environment = inputs.environment
         let content = makeObservedAttribute(inputs.subgraph, of: Content.self) {
             let timeline = view.attribute.value
             let interval = timeline.schedule._interval
-            let cadence: TimelineViewDefaultContext.Cadence = (interval ?? 60) < 1 ? .live : (interval ?? 60) < 60 ? .seconds : .minutes
+            // On iOS 27.3 the cadence is minutes even when the schedule fires faster.
+            let cadence: Context.Cadence = environment.value.interfaceFamily == .phone || (interval ?? 60) >= 60
+                ? .minutes : (interval ?? 60) < 1 ? .live : .seconds
             return timeline.content(TimelineViewDefaultContext(date: date.value, cadence: cadence))
         }
         return Content._makeView(view: _GraphValue(content), inputs: inputs)
     }
 }
-
-// MARK: - Canvas
-
-/// Immediate-mode drawing recorded as commands and replayed by the backend. Not isolated, as in SwiftUI: a
-/// canvas's renderer may draw from a nonisolated context.
-public struct GraphicsContext {
-    public enum Shading {
-        case color(Color)
-        case _style(AnyShapeStyle)
-
-        public static func style<S: ShapeStyle>(_ style: S) -> Shading {
-            if let erased = style as? AnyShapeStyle { return ._style(erased) }
-            return ._style(AnyShapeStyle(style))
-        }
-
-        public static func linearGradient(_ gradient: Gradient, startPoint: CGPoint, endPoint: CGPoint) -> Shading {
-            .style(LinearGradient(gradient: gradient, startPoint: .top, endPoint: .bottom))
-        }
-    }
-
-    let recorder: DrawingRecorder
-    var transform = CGAffineTransform.identity
-    public var opacity: Double = 1
-    public let environment: EnvironmentValues
-
-    public mutating func translateBy(x: CGFloat, y: CGFloat) { transform = transform.translatedBy(x: x, y: y) }
-    public mutating func scaleBy(x: CGFloat, y: CGFloat) { transform = transform.scaledBy(x: x, y: y) }
-    public mutating func rotate(by angle: Angle) { transform = transform.rotated(by: CGFloat(angle.radians)) }
-
-    private func paint(_ shading: Shading) -> ResolvedPaint {
-        switch shading {
-        case .color(let color):
-            var resolved = color.resolve(in: environment)
-            resolved.opacity *= Float(opacity)
-            return .color(resolved)
-        case ._style(let style):
-            return opacity == 1 ? style._resolvePaint(in: environment) : style.opacity(opacity)._resolvePaint(in: environment)
-        }
-    }
-
-    public func fill(_ path: Path, with shading: Shading, style: FillStyle = FillStyle()) {
-        recorder.commands.append(.fill(path.applying(transform), paint(shading)))
-    }
-
-    public func stroke(_ path: Path, with shading: Shading, lineWidth: CGFloat = 1) {
-        recorder.commands.append(.stroke(path.applying(transform), paint(shading), StrokeStyle(lineWidth: lineWidth)))
-    }
-
-    public func stroke(_ path: Path, with shading: Shading, style: StrokeStyle) {
-        recorder.commands.append(.stroke(path.applying(transform), paint(shading), style))
-    }
-
-    public func draw(_ text: Text, at point: CGPoint, anchor: UnitPoint = .center) {
-        recorder.commands.append(.text(text.resolve(in: environment), point.applying(transform), anchor))
-    }
-}
-
-final class DrawingRecorder: @unchecked Sendable {
-    var commands: [DrawCommand] = []
-}
-
-public enum DrawCommand: Equatable, Sendable {
-    case fill(Path, ResolvedPaint)
-    case stroke(Path, ResolvedPaint, StrokeStyle)
-    case text(ResolvedText, CGPoint, UnitPoint)
-}
-
-public struct Canvas<Symbols: View>: View {
-    let renderer: (inout GraphicsContext, CGSize) -> Void
-
-    public var body: Never { primitiveBody(Self.self) }
-
-    public static func _makeView(view: _GraphValue<Self>, inputs: _ViewInputs) -> _ViewOutputs {
-        let inputs = inputs.with(path: "Canvas")
-        let geometry = inputs.geometry
-        let environment = inputs.environment
-        let content = makeObservedAttribute(inputs.subgraph, of: RenderContent.self, isEqual: { $0 == $1 }) {
-            let recorder = DrawingRecorder()
-            var context = GraphicsContext(recorder: recorder, environment: environment.value)
-            view.attribute.value.renderer(&context, geometry.value.size)
-            return .drawing(recorder.commands)
-        }
-        inputs.makePlatformNode(content: content)
-        let tracer = inputs.tracer
-        let path = inputs.path
-        return _ViewOutputs(layout: inputs.makeLayoutAttribute { FlexibleLayoutComputer(path: path, tracer: tracer) })
-    }
-}
-
-extension Canvas where Symbols == EmptyView {
-    public init(opaque: Bool = false, colorMode: ColorRenderingMode = .nonLinear, rendersAsynchronously: Bool = false, renderer: @escaping (inout GraphicsContext, CGSize) -> Void) {
-        self.renderer = renderer
-    }
-}
-
-public enum ColorRenderingMode: Sendable { case nonLinear, linear, extendedLinear }
 
 // MARK: - Misc containers
 

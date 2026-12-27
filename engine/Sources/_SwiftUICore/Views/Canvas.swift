@@ -1,0 +1,399 @@
+import Foundation
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
+
+/// Context copies share a drawing destination. The state that subsequent draws use belongs to each copy.
+public struct GraphicsContext {
+    public typealias BlendMode = _SwiftUICore.BlendMode
+
+    public enum Shading {
+        case color(Color)
+        case _style(AnyShapeStyle)
+        case _gradient(Gradient, ResolvedGradient.Kind, GradientOptions)
+
+        public static var foreground: Shading { .style(ForegroundStyle()) }
+
+        public static func style<S: ShapeStyle>(_ style: S) -> Shading {
+            if let erased = style as? AnyShapeStyle { return ._style(erased) }
+            return ._style(AnyShapeStyle(style))
+        }
+
+        public static func color(_ space: Color.RGBColorSpace = .sRGB, red: Double, green: Double, blue: Double, opacity: Double = 1) -> Shading {
+            .color(Color(space, red: red, green: green, blue: blue, opacity: opacity))
+        }
+
+        public static func color(_ space: Color.RGBColorSpace = .sRGB, white: Double, opacity: Double = 1) -> Shading {
+            .color(Color(space, white: white, opacity: opacity))
+        }
+
+        public static func linearGradient(_ gradient: Gradient, startPoint: CGPoint, endPoint: CGPoint, options: GradientOptions = []) -> Shading {
+            ._gradient(gradient, .linear(start: UnitPoint(x: startPoint.x, y: startPoint.y), end: UnitPoint(x: endPoint.x, y: endPoint.y)), options)
+        }
+
+        public static func radialGradient(_ gradient: Gradient, center: CGPoint, startRadius: CGFloat, endRadius: CGFloat, options: GradientOptions = []) -> Shading {
+            ._gradient(gradient, .radial(center: UnitPoint(x: center.x, y: center.y), startRadius: startRadius, endRadius: endRadius), options)
+        }
+
+        public static func conicGradient(_ gradient: Gradient, center: CGPoint, angle: Angle = .zero, options: GradientOptions = []) -> Shading {
+            ._gradient(gradient, .angular(center: UnitPoint(x: center.x, y: center.y), startAngle: angle.degrees, endAngle: angle.degrees + 360), options)
+        }
+
+        func resolve(in environment: EnvironmentValues) -> ResolvedPaint {
+            switch self {
+            case .color(let color): return .color(color.resolve(in: environment))
+            case ._style(let style): return style._resolvePaint(in: environment)
+            case let ._gradient(gradient, kind, options):
+                if !options.isEmpty { UnsupportedNotes.shared.add("GraphicsContext: gradient options") }
+                return .gradient(ResolvedGradient(kind: kind, stops: gradient.resolve(in: environment), colorSpace: gradient.space))
+            }
+        }
+    }
+
+    public struct GradientOptions: OptionSet, Sendable {
+        public let rawValue: UInt32
+        public init(rawValue: UInt32) { self.rawValue = rawValue }
+        public static let linearColor = Self(rawValue: 1)
+        public static let `repeat` = Self(rawValue: 2)
+        public static let mirror = Self(rawValue: 4)
+    }
+
+    public struct ClipOptions: OptionSet, Sendable {
+        public let rawValue: UInt32
+        public init(rawValue: UInt32) { self.rawValue = rawValue }
+        public static let inverse = Self(rawValue: 1)
+    }
+
+    public struct BlurOptions: OptionSet, Sendable {
+        public let rawValue: UInt32
+        public init(rawValue: UInt32) { self.rawValue = rawValue }
+        public static let opaque = Self(rawValue: 1)
+        public static let dithersResult = Self(rawValue: 2)
+    }
+
+    public struct ShadowOptions: OptionSet, Sendable {
+        public let rawValue: UInt32
+        public init(rawValue: UInt32) { self.rawValue = rawValue }
+        public static let shadowOnly = Self(rawValue: 1)
+        public static let shadowAbove = Self(rawValue: 2)
+        public static let invertsAlpha = Self(rawValue: 4)
+        public static let disablesGroup = Self(rawValue: 8)
+    }
+
+    public struct FilterOptions: OptionSet, Sendable {
+        public let rawValue: UInt32
+        public init(rawValue: UInt32) { self.rawValue = rawValue }
+        public static let linearColor = Self(rawValue: 1)
+    }
+
+    public struct Filter: Sendable {
+        enum Kind: Sendable {
+            case blur(CGFloat, BlurOptions)
+            case shadow(Color, CGFloat, CGSize, BlendMode, ShadowOptions)
+            case projection(ProjectionTransform)
+        }
+        let kind: Kind
+
+        public static func blur(radius: CGFloat, options: BlurOptions = []) -> Filter {
+            Filter(kind: .blur(radius, options))
+        }
+
+        public static func shadow(color: Color = Color(white: 0, opacity: 0.33), radius: CGFloat, x: CGFloat = 0, y: CGFloat = 0,
+                                  blendMode: BlendMode = .normal, options: ShadowOptions = []) -> Filter {
+            Filter(kind: .shadow(color, radius, CGSize(width: x, height: y), blendMode, options))
+        }
+
+        public static func projectionTransform(_ matrix: ProjectionTransform) -> Filter {
+            Filter(kind: .projection(matrix))
+        }
+    }
+
+    private var recorder: DrawingRecorder
+    private var state = DrawingState()
+    public var environment: EnvironmentValues
+    public var transform: CGAffineTransform {
+        get { state.transform }
+        set { state.transform = newValue }
+    }
+    public var opacity: Double {
+        get { state.opacity }
+        set { state.opacity = newValue }
+    }
+    public var blendMode: BlendMode {
+        get { state.blendMode }
+        set { state.blendMode = newValue }
+    }
+
+    init(recorder: DrawingRecorder, environment: EnvironmentValues) {
+        self.recorder = recorder
+        self.environment = environment
+    }
+
+    public mutating func translateBy(x: CGFloat, y: CGFloat) { transform = transform.translatedBy(x: x, y: y) }
+    public mutating func scaleBy(x: CGFloat, y: CGFloat) { transform = transform.scaledBy(x: x, y: y) }
+    public mutating func rotate(by angle: Angle) { transform = transform.rotated(by: CGFloat(angle.radians)) }
+    public mutating func concatenate(_ matrix: CGAffineTransform) { transform = matrix.concatenating(transform) }
+
+    public mutating func clip(to path: Path, style: FillStyle = FillStyle(), options: ClipOptions = []) {
+        // The clip stays in canvas coordinates when the user space subsequently changes.
+        var clip = path.applying(transform)
+        clip._usesEvenOddFill = style.isEOFilled
+        state.clips.append(.init(path: clip, inverse: options.contains(.inverse), antialiased: style.isAntialiased))
+    }
+
+    public var clipBoundingRect: CGRect {
+        let inverse = transform.inverted()
+        var bounds = CGRect(origin: .zero, size: recorder.size).applying(inverse)
+        for clip in state.clips where !clip.inverse {
+            bounds = bounds.intersection(clip.path.applying(inverse).boundingRect)
+        }
+        return bounds
+    }
+
+    public mutating func addFilter(_ filter: Filter, options: FilterOptions = []) {
+        if !options.isEmpty { UnsupportedNotes.shared.add("GraphicsContext: linear color filter") }
+        switch filter.kind {
+        case let .blur(radius, flags):
+            if flags.contains(.dithersResult) { UnsupportedNotes.shared.add("GraphicsContext: blur dithering") }
+            if radius > 0 { state.filters.append(.blur(radius: radius, opaque: flags.contains(.opaque))) }
+        case let .shadow(color, radius, offset, blend, flags):
+            if blend != .normal || !flags.isEmpty { UnsupportedNotes.shared.add("GraphicsContext: shadow options") }
+            state.filters.append(.shadow(ResolvedShadow(color: color.resolve(in: environment), radius: max(0, radius), offset: offset)))
+        case .projection(let matrix):
+            state.filters.append(.projection(matrix))
+        }
+    }
+
+    public func drawLayer(content: (inout GraphicsContext) throws -> Void) rethrows {
+        var child = self
+        child.recorder = DrawingRecorder(size: recorder.size, services: recorder.services)
+        child.state = DrawingState(transform: transform)
+        try content(&child)
+        recorder.append(.layer(child.recorder.commands), state: state)
+    }
+
+    public func fill(_ path: Path, with shading: Shading, style: FillStyle = FillStyle()) {
+        var path = path
+        path._usesEvenOddFill = style.isEOFilled
+        if !style.isAntialiased { UnsupportedNotes.shared.add("GraphicsContext: fill without antialiasing") }
+        recorder.append(.fill(path, shading.resolve(in: environment)), state: state)
+    }
+
+    public func stroke(_ path: Path, with shading: Shading, lineWidth: CGFloat = 1) {
+        stroke(path, with: shading, style: StrokeStyle(lineWidth: lineWidth))
+    }
+
+    public func stroke(_ path: Path, with shading: Shading, style: StrokeStyle) {
+        recorder.append(.stroke(path, shading.resolve(in: environment), style), state: state)
+    }
+
+    public struct ResolvedImage {
+        fileprivate var image: _SwiftUICore.ResolvedImage
+        public let size: CGSize
+        public let baseline: CGFloat
+        public var shading: Shading?
+    }
+
+    public func resolve(_ image: Image) -> ResolvedImage {
+        let resolved = image.resolve(in: environment)
+        let (size, baseline) = MainActor.assumeIsolated {
+            (recorder.services.imageSize(resolved), recorder.services.imageBaseline(resolved))
+        }
+        return ResolvedImage(image: resolved, size: size, baseline: baseline ?? size.height)
+    }
+
+    public func draw(_ image: Image, at point: CGPoint, anchor: UnitPoint = .center) {
+        draw(resolve(image), at: point, anchor: anchor)
+    }
+
+    public func draw(_ image: ResolvedImage, at point: CGPoint, anchor: UnitPoint = .center) {
+        let origin = CGPoint(x: point.x - anchor.x * image.size.width, y: point.y - anchor.y * image.size.height)
+        draw(image, in: CGRect(origin: origin, size: image.size))
+    }
+
+    public func draw(_ image: Image, in rect: CGRect, style: FillStyle = FillStyle()) {
+        draw(resolve(image), in: rect, style: style)
+    }
+
+    public func draw(_ image: ResolvedImage, in rect: CGRect, style: FillStyle = FillStyle()) {
+        var resolved = image.image
+        if let shading = image.shading {
+            let paint = shading.resolve(in: environment)
+            if case .gradient = paint { UnsupportedNotes.shared.add("GraphicsContext: gradient image shading") }
+            resolved.tint = paint.colorValue
+        }
+        if !style.isAntialiased { UnsupportedNotes.shared.add("GraphicsContext: image without antialiasing") }
+        resolved.isResizable = true
+        recorder.append(.image(resolved, rect), state: state)
+    }
+
+    public struct ResolvedText {
+        fileprivate let text: _SwiftUICore.ResolvedText
+        fileprivate let services: any PlatformServices
+        fileprivate let environment: EnvironmentValues
+        public var shading: Shading
+
+        public func measure(in size: CGSize) -> CGSize {
+            MainActor.assumeIsolated { services.measureText(text, proposal: ProposedViewSize(size)) }
+        }
+
+        public func firstBaseline(in size: CGSize) -> CGFloat {
+            MainActor.assumeIsolated { services.textBaselines(text, width: size.width)?.first ?? services.firstBaseline(of: text) }
+        }
+
+        public func lastBaseline(in size: CGSize) -> CGFloat {
+            MainActor.assumeIsolated { services.textBaselines(text, width: size.width)?.last ?? services.firstBaseline(of: text) }
+        }
+
+        fileprivate var painted: _SwiftUICore.ResolvedText {
+            var result = text
+            let paint = shading.resolve(in: environment)
+            result.color = paint.colorValue
+            if case .gradient(let gradient) = paint { result.gradient = gradient }
+            return result
+        }
+    }
+
+    public func resolve(_ text: Text) -> ResolvedText {
+        let resolved = text.resolve(in: environment)
+        let shading: Shading = .color(Color(_light: resolved.color, dark: resolved.color))
+        return ResolvedText(text: resolved, services: recorder.services, environment: environment, shading: shading)
+    }
+
+    public func draw(_ text: Text, at point: CGPoint, anchor: UnitPoint = .center) {
+        recorder.append(.text(text.resolve(in: environment), point, anchor), state: state)
+    }
+
+    public func draw(_ text: ResolvedText, at point: CGPoint, anchor: UnitPoint = .center) {
+        recorder.append(.text(text.painted, point, anchor), state: state)
+    }
+
+    public func draw(_ text: Text, in rect: CGRect) {
+        recorder.append(.textBox(text.resolve(in: environment), rect), state: state)
+    }
+
+    public func draw(_ text: ResolvedText, in rect: CGRect) {
+        recorder.append(.textBox(text.painted, rect), state: state)
+    }
+}
+
+/// A change of state replaces the previous state, including when an earlier copy draws again.
+/// Consecutive primitives with the same state need only one record.
+public struct DrawingState: Equatable, Sendable {
+    public struct Clip: Equatable, Sendable {
+        public let path: Path
+        public let inverse: Bool
+        public let antialiased: Bool
+    }
+    public var transform = CGAffineTransform.identity
+    public var opacity: Double = 1
+    public var blendMode: BlendMode = .normal
+    public var clips: [Clip] = []
+    public var filters: [DisplayEffect] = []
+}
+
+final class DrawingRecorder {
+    let size: CGSize
+    let services: any PlatformServices
+    private var last = DrawingState()
+    private(set) var commands: [DrawCommand] = []
+
+    init(size: CGSize, services: any PlatformServices) {
+        self.size = size
+        self.services = services
+    }
+
+    func append(_ command: DrawCommand, state: DrawingState) {
+        if state != last {
+            commands.append(.state(state))
+            last = state
+        }
+        commands.append(command)
+    }
+}
+
+public enum DrawCommand: Equatable, Sendable {
+    case state(DrawingState)
+    case fill(Path, ResolvedPaint)
+    case stroke(Path, ResolvedPaint, StrokeStyle)
+    case text(ResolvedText, CGPoint, UnitPoint)
+    case textBox(ResolvedText, CGRect)
+    case image(ResolvedImage, CGRect)
+    case layer([DrawCommand])
+}
+
+extension Array where Element == DrawCommand {
+    /// The older native backends receive the same pretransformed paths and points as before.
+    public var legacyDrawing: [DrawCommand] {
+        var state = DrawingState()
+        func paint(_ value: ResolvedPaint) -> ResolvedPaint {
+            guard state.opacity != 1 else { return value }
+            switch value {
+            case .color(var color):
+                color.opacity *= Float(state.opacity)
+                return .color(color)
+            case .gradient(var gradient):
+                for i in gradient.stops.indices { gradient.stops[i].color.opacity *= Float(state.opacity) }
+                return .gradient(gradient)
+            }
+        }
+        return compactMap { command in
+            switch command {
+            case .state(let next):
+                state = next
+                if !state.clips.isEmpty || !state.filters.isEmpty || state.blendMode != .normal {
+                    UnsupportedNotes.shared.add("GraphicsContext: clipping, filters or blend mode")
+                }
+                return nil
+            case let .fill(path, color): return .fill(path.applying(state.transform), paint(color))
+            case let .stroke(path, color, style): return .stroke(path.applying(state.transform), paint(color), style)
+            case let .text(text, point, anchor): return .text(text, point.applying(state.transform), anchor)
+            case .textBox, .image, .layer:
+                UnsupportedNotes.shared.add("GraphicsContext: text rectangle, image or layer")
+                return nil
+            }
+        }
+    }
+}
+
+public struct Canvas<Symbols: View>: View {
+    public let renderer: (inout GraphicsContext, CGSize) -> Void
+    public let isOpaque: Bool
+    public let colorMode: ColorRenderingMode
+    public let rendersAsynchronously: Bool
+
+    public var body: Never { primitiveBody(Self.self) }
+
+    public static func _makeView(view: _GraphValue<Self>, inputs: _ViewInputs) -> _ViewOutputs {
+        let inputs = inputs.with(path: "Canvas")
+        let geometry = inputs.geometry
+        let environment = inputs.environment
+        let services = inputs.services
+        // Moving an unchanged canvas is a frame update. Only its size is an input to the renderer.
+        let size = Attribute<CGSize>(inputs.subgraph, isEqual: { $0 == $1 }) { geometry.value.size }
+        let content = makeObservedAttribute(inputs.subgraph, of: RenderContent.self, isEqual: { $0 == $1 }) {
+            let canvas = view.attribute.value
+            if canvas.colorMode != .nonLinear { UnsupportedNotes.shared.add("Canvas: linear color mode") }
+            if canvas.rendersAsynchronously { UnsupportedNotes.shared.add("Canvas: asynchronous rendering") }
+            let recorder = DrawingRecorder(size: size.value, services: services)
+            var context = GraphicsContext(recorder: recorder, environment: environment.value)
+            canvas.renderer(&context, size.value)
+            return .drawing(recorder.commands)
+        }
+        inputs.makePlatformNode(content: content)
+        let tracer = inputs.tracer
+        let path = inputs.path
+        return _ViewOutputs(layout: inputs.makeLayoutAttribute { FlexibleLayoutComputer(path: path, tracer: tracer) })
+    }
+}
+
+extension Canvas where Symbols == EmptyView {
+    public init(opaque: Bool = false, colorMode: ColorRenderingMode = .nonLinear, rendersAsynchronously: Bool = false, renderer: @escaping (inout GraphicsContext, CGSize) -> Void) {
+        self.renderer = renderer
+        self.isOpaque = opaque
+        self.colorMode = colorMode
+        self.rendersAsynchronously = rendersAsynchronously
+    }
+}
+
+public enum ColorRenderingMode: Sendable { case nonLinear, linear, extendedLinear }

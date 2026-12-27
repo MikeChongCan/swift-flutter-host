@@ -63,6 +63,83 @@ struct ExtrasTests {
         #expect(commands.count == 2)
     }
 
+    @Test func canvasCopiesShareCommandsButKeepTheirOwnState() throws {
+        let host = TestHost(Canvas { context, size in
+            var copy = context
+            copy.translateBy(x: 40, y: 20)
+            copy.scaleBy(x: 2, y: 1)
+            copy.clip(to: Path(CGRect(x: 0, y: 0, width: 20, height: 20)))
+            copy.translateBy(x: 10, y: 0)
+            #expect(copy.clipBoundingRect == CGRect(x: -10, y: 0, width: 20, height: 20))
+            copy.opacity = 0.5
+            copy.fill(Path(CGRect(origin: .zero, size: size)), with: .color(.blue), style: FillStyle(eoFill: true))
+            copy.drawLayer { child in
+                #expect(child.opacity == 1)
+                child.draw(Text("Inside"), at: .zero)
+            }
+            context.draw(Image(systemName: "heart"), in: CGRect(x: 10, y: 10, width: 30, height: 20))
+        }.frame(width: 300, height: 160))
+        let drawing = try #require(host.allViews.first { if case .drawing = $0.content { return true }; return false })
+        guard case .drawing(let commands) = drawing.content, commands.count == 5,
+              case .state(let clipped) = commands[0], case .fill(let path, _) = commands[1],
+              case .layer(let layer) = commands[2], case .state(let restored) = commands[3],
+              case .image(_, let rect) = commands[4] else { Issue.record("unexpected drawing"); return }
+        #expect(clipped.clips.first?.path.boundingRect == CGRect(x: 40, y: 20, width: 40, height: 20))
+        #expect(clipped.transform.tx == 60)
+        #expect(clipped.opacity == 0.5)
+        #expect(path._usesEvenOddFill)
+        #expect(layer.count == 2)
+        #expect(restored == DrawingState())
+        #expect(rect == CGRect(x: 10, y: 10, width: 30, height: 20))
+    }
+
+    @Test func canvasRedrawsOnResizeButNotOnMovement() {
+        let host = TestHost(Canvas { context, size in
+            Counter.hit("draw")
+            context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(.green))
+        }.frame(height: 50), size: CGSize(width: 100, height: 200))
+        let initial = Counter["draw"]
+        #expect(initial > 0)
+        host.graph.setProposedSize(ProposedViewSize(width: 100, height: 400))
+        host.flush()
+        #expect(Counter["draw"] == initial)
+        host.graph.setProposedSize(ProposedViewSize(width: 150, height: 400))
+        host.flush()
+        #expect(Counter["draw"] == initial + 1)
+    }
+
+    @Test func timelineDatesKeepTheirPhaseAndPausedAnimationsHaveNoEntries() {
+        let start = Date(timeIntervalSinceReferenceDate: 20)
+        let periodic = PeriodicTimelineSchedule(from: start, by: 2)
+        let dates = periodic.entries(from: start.addingTimeInterval(5), mode: .normal)
+        #expect(Array(dates.prefix(3)) == [24, 26, 28].map { Date(timeIntervalSinceReferenceDate: $0) })
+        let minute = EveryMinuteTimelineSchedule().entries(from: start, mode: .normal)
+        #expect(minute.first(where: { _ in true }) == Date(timeIntervalSinceReferenceDate: 0))
+        let paused = AnimationTimelineSchedule(paused: true)
+        #expect(paused.entries(from: start, mode: .normal).first(where: { _ in true }) == nil)
+        #expect(AnimationTimelineSchedule().entries(from: start, mode: .lowFrequency).first(where: { _ in true }) == nil)
+    }
+
+    @Test func timelineOnlyInvalidatesItsOwnCanvasAtExplicitDates() {
+        let start = Date().addingTimeInterval(-1)
+        let host = TestHost(VStack {
+            Canvas { _, _ in Counter.hit("rest") }
+            TimelineView(.explicit([start, Date().addingTimeInterval(0.1)])) { context in
+                Canvas { canvas, size in
+                    Counter.hit("moving")
+                    canvas.fill(Path(CGRect(origin: .zero, size: size)), with: .color(context.date == start ? .red : .blue))
+                }
+            }
+        }, interfaceFamily: .phone)
+        let rest = Counter["rest"], moving = Counter["moving"]
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        host.flush()
+        #expect(Counter["rest"] == rest)
+        #expect(Counter["moving"] == moving + 1)
+        host.flush()
+        #expect(Counter["moving"] == moving + 1)
+    }
+
     @Test func tableRendersHeadersAndRows() {
         struct Person: Identifiable { let id: Int; let name: String; let age: Int }
         let people = [Person(id: 1, name: "Ada", age: 36), Person(id: 2, name: "Alan", age: 41)]

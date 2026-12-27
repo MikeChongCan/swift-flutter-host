@@ -371,9 +371,11 @@ extension ByteWriter {
         case .colorWell(let color):
             self.color(color)
         case .drawing(let commands):
+            let commands = commands.legacyDrawing
             i32(commands.count)
             for command in commands {
                 switch command {
+                case .state, .image, .textBox, .layer: continue
                 case let .fill(path, paint):
                     u8(0); self.path(path); self.paint(paint)
                 case let .stroke(path, paint, style):
