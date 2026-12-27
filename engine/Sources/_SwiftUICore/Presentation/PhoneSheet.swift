@@ -110,7 +110,7 @@ private struct SheetDragModifier: ViewModifier {
             detent.height(in: context).map { Stop(detent: detent, height: extent($0)) }
         }.sorted { $0.height < $1.height }
         stops = available.isEmpty ? [Stop(detent: .large, height: maximum)] : available
-        let chosen = appearance.detents?.selected ?? sheet.selected
+        let chosen = sheet.selected ?? appearance.detents?.selected
         index = stops.firstIndex { $0.detent == chosen } ?? 0
         if let limit = appearance.interaction?.limit?.height(in: context) {
             backgroundEnabled = stops[index].height <= extent(limit)
@@ -138,6 +138,20 @@ private struct SheetRim: View {
     }
 }
 
+/// Sample the visible extent before layout so the sheet, scroll viewport and
+/// lazy rows all use the same geometry throughout a detent animation.
+private struct SheetExtent<Content: View>: View, Animatable {
+    var extent: CGFloat
+    let content: (CGFloat) -> Content
+
+    var animatableData: CGFloat {
+        get { extent }
+        set { extent = newValue }
+    }
+
+    var body: some View { content(extent) }
+}
+
 extension PhoneSheet {
     // Fit to flat black, gray and white regions behind the dimming layer.
     private static let glassTint = Color.dynamic(Color.rgb(1, 1, 1, 0.52), Color.rgb(0.63, 0.63, 0.63, 0.2))
@@ -150,83 +164,87 @@ extension PhoneSheet {
             let keyboard = insets.bottom > bottomInset
             let start = keyboard ? stops.maximum : stops.current.height
             let minimum = stops.stops[0].height
-            let height = max(minimum, min(keyboard ? stops.maximum : stops.largest.height, start - (drag ?? 0)))
-            let pull = max(0, minimum - start + (drag ?? 0))
-            let full = height >= stops.maximum
-            let floating = stops.floatingAmount(at: height)
-            let margin = stops.inset * floating
-            let scale = 1 - 2 * margin / max(1, stops.width)
-            let radius = max(0, appearance.cornerRadius ?? (44 - 4 * floating))
-            // The floating lower edge follows the display with an 8 pt gutter.
-            // Square displays still have a small corner. Keep the ordinary
-            // rounded card when the platform supplies no display geometry.
-            let display = stops.width == proxy.size.width ? environment.phoneDisplayCornerRadius : nil
-            let lower = display.map { max(22, $0 - stops.inset) } ?? 40
-            let bottomRadius = full ? 0 : max(0, appearance.cornerRadius ?? lower * floating)
-            let surface = UnevenRoundedRectangle(topLeadingRadius: radius, bottomLeadingRadius: bottomRadius,
-                                                 bottomTrailingRadius: bottomRadius, topTrailingRadius: radius)
-            let custom = appearance.backgroundView != nil || appearance.background != nil
-            // Native switches material near the midpoint of the final drag,
-            // while the transform continues all the way to large.
-            let glass = !custom && floating > 0.5
-            let cardHeight = max(0, height - margin)
-            let indicator = appearance.indicator == .visible ||
-                (appearance.indicator != .hidden && stops.stops.count > 1)
-            ZStack(alignment: .bottom) {
-                Color.black.opacity(stops.backgroundEnabled ? 0 : (environment.colorScheme == .dark ? 0.48 : 0.2))
-                    .contentShape(Rectangle())
-                    .onTapGesture { entry.interactiveDismiss() }
-                    .allowsHitTesting(!stops.backgroundEnabled)
-                    .accessibilityHidden(true)
-                _PhoneNavigationLevel(content: AnyView(_PresentationContent(entry: entry)), pop: nil, inlineByDefault: false)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .padding(EdgeInsets(leading: insets.leading, bottom: insets.bottom, trailing: insets.trailing))
-                    .background(alignment: appearance.backgroundAlignment) {
-                        if let background = appearance.backgroundView { background }
-                        else if glass { Color.clear }
-                        else { Rectangle().fill(appearance.background ?? AnyShapeStyle(_PhoneNavigationLevel.sheetBackground)) }
-                    }
-                    .overlay(alignment: .top) {
-                        if indicator {
-                            Capsule().fill(glass ? Self.glassGrabber : Color.secondary.opacity(0.5))
-                                .frame(width: 60, height: 4).padding(.top, 6)
-                                .allowsHitTesting(false).accessibilityHidden(true)
+            let extent = min(keyboard ? stops.maximum : stops.largest.height, start - (drag ?? 0))
+            SheetExtent(extent: extent) { extent in
+                let height = max(minimum, extent)
+                let pull = max(0, minimum - extent)
+                let full = height >= stops.maximum
+                let floating = stops.floatingAmount(at: height)
+                let margin = stops.inset * floating
+                let scale = 1 - 2 * margin / max(1, stops.width)
+                let radius = max(0, appearance.cornerRadius ?? (44 - 4 * floating))
+                // The floating lower edge follows the display with an 8 pt gutter.
+                // Square displays still have a small corner. Keep the ordinary
+                // rounded card when the platform supplies no display geometry.
+                let display = stops.width == proxy.size.width ? environment.phoneDisplayCornerRadius : nil
+                let lower = display.map { max(22, $0 - stops.inset) } ?? 40
+                let bottomRadius = full ? 0 : max(0, appearance.cornerRadius ?? lower * floating)
+                let surface = UnevenRoundedRectangle(topLeadingRadius: radius, bottomLeadingRadius: bottomRadius,
+                                                     bottomTrailingRadius: bottomRadius, topTrailingRadius: radius)
+                let custom = appearance.backgroundView != nil || appearance.background != nil
+                // Native switches material near the midpoint of the final drag,
+                // while the transform continues all the way to large.
+                let glass = !custom && floating > 0.5
+                let cardHeight = max(0, height - margin)
+                let indicator = appearance.indicator == .visible ||
+                    (appearance.indicator != .hidden && stops.stops.count > 1)
+                return ZStack(alignment: .bottom) {
+                    Color.black.opacity(stops.backgroundEnabled ? 0 : (environment.colorScheme == .dark ? 0.48 : 0.2))
+                        .contentShape(Rectangle())
+                        .onTapGesture { entry.interactiveDismiss() }
+                        .allowsHitTesting(!stops.backgroundEnabled)
+                        .accessibilityHidden(true)
+                    _PhoneNavigationLevel(content: AnyView(_PresentationContent(entry: entry)), pop: nil, inlineByDefault: false)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .padding(EdgeInsets(leading: insets.leading, bottom: insets.bottom, trailing: insets.trailing))
+                        .background(alignment: appearance.backgroundAlignment) {
+                            if let background = appearance.backgroundView { background }
+                            else if glass { Color.clear }
+                            else { Rectangle().fill(appearance.background ?? AnyShapeStyle(_PhoneNavigationLevel.sheetBackground)) }
                         }
-                    }
-                    .clipShape(surface)
-                    .background {
-                        if glass {
-                            surface.fill(Self.glassTint)
-                                .allowsHitTesting(false)
+                        .overlay(alignment: .top) {
+                            if indicator {
+                                Capsule().fill(glass ? Self.glassGrabber : Color.secondary.opacity(0.5))
+                                    .frame(width: 60, height: 4).padding(.top, 6)
+                                    .allowsHitTesting(false).accessibilityHidden(true)
+                            }
                         }
-                    }
-                    .overlay {
-                        if glass { SheetRim(surface: surface) }
-                    }
-                    .frame(width: stops.width, height: cardHeight / scale)
-                    .scaleEffect(scale, anchor: .bottom)
-                    .frame(width: stops.width * scale, height: cardHeight, alignment: .bottom)
-                    .modifier(SheetDragModifier(expansion: max(0, stops.largest.height - start),
-                                                glassRadius: glass ? radius * scale : nil,
-                                                glassBottomRadius: glass ? bottomRadius * scale : 0) { phase, translation, velocity in
-                        move(phase, translation: translation, velocity: velocity, stops: stops, start: start)
-                    })
-                    .modifier(semantics(stops, onCard: true))
-                    .padding(.bottom, margin)
-                    .offset(y: pull)
-                    .environment(\.isPhoneSheet, true)
-                    .environment(\.hasCustomSheetBackground, custom)
-                    .environment(\.phoneSheetGlass, glass)
-                    .transition(.move(edge: .bottom))
+                        .clipShape(surface)
+                        .background {
+                            if glass {
+                                surface.fill(Self.glassTint)
+                                    .allowsHitTesting(false)
+                            }
+                        }
+                        .overlay {
+                            if glass { SheetRim(surface: surface) }
+                        }
+                        .frame(width: stops.width, height: cardHeight / scale)
+                        .scaleEffect(scale, anchor: .bottom)
+                        .frame(width: stops.width * scale, height: cardHeight, alignment: .bottom)
+                        .modifier(SheetDragModifier(expansion: max(0, stops.largest.height - start),
+                                                    glassRadius: glass ? radius * scale : nil,
+                                                    glassBottomRadius: glass ? bottomRadius * scale : 0) { phase, translation, velocity in
+                            move(phase, translation: translation, velocity: velocity, stops: stops, start: start)
+                        })
+                        .modifier(semantics(stops, onCard: true))
+                        .padding(.bottom, margin)
+                        .offset(y: pull)
+                        .environment(\.isPhoneSheet, true)
+                        .environment(\.hasCustomSheetBackground, custom)
+                        .environment(\.phoneSheetGlass, glass)
+                        .transition(.move(edge: .bottom))
+                }
+                .opacity(1)
+                .modifier(semantics(stops, onCard: false))
             }
-            .opacity(1)
-            .modifier(semantics(stops, onCard: false))
             .onChange(of: stops.backgroundEnabled, initial: true) { _, enabled in
                 entry.dimsPhoneBackground?.setValue(!enabled)
             }
             .onChange(of: keyboard, initial: true) {
                 if keyboard && stops.index < stops.stops.count - 1 { select(stops.largest) }
             }
+            .onChange(of: appearance.detents?.selected) { selected = nil }
             .onChange(of: stops.current.detent) { drag = nil }
         }
     }
@@ -244,8 +262,12 @@ extension PhoneSheet {
     private func select(_ stop: SheetStops.Stop) {
         withAnimation(.easeOut(duration: 0.22)) {
             drag = nil
-            if let selection = entry.appearance.detents?.selection {
+            if let detents = entry.appearance.detents, let selection = detents.selection {
                 if selection.wrappedValue != stop.detent { selection.wrappedValue = stop.detent }
+                // The sheet preference arrives after commit. Start the motion now
+                // if the binding accepted the new selection.
+                let accepted = selection.wrappedValue
+                if accepted != detents.selected { selected = accepted }
             } else {
                 selected = stop.detent
             }

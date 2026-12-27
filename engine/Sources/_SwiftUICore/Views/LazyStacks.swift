@@ -253,7 +253,7 @@ final class LazyStackState {
         let newIDs = flat.ids
         guard newIDs != ids else { return }
         ids = newIDs
-        index = Dictionary(newIDs.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
+        index = flat.indexByID
         explicitIndex = nil
         var sizeValues = [CGFloat](repeating: 0, count: newIDs.count)
         var sizeKnown = [CGFloat](repeating: 0, count: newIDs.count)
@@ -423,7 +423,8 @@ final class LazyStackComputer: LayoutComputer {
 extension _ViewInputs {
     /// Lazy stack: inside a scroll view only elements near the viewport are instantiated.
     func makeLazyStack(axis: Axis, crossGuide: (AlignmentKey, any AlignmentID.Type), spacing: CGFloat?, list: ViewList,
-                       eagerLayout: Attribute<some Layout>, pinned: Attribute<ViewListID?>? = nil) -> _ViewOutputs {
+                       eagerLayout: Attribute<some Layout>, pinned: Attribute<ViewListID?>? = nil,
+                       usesFullListPositions: Bool = false) -> _ViewOutputs {
         guard let viewport = scrollViewport else {
             return makeLayoutContainer(layout: eagerLayout, list: list)
         }
@@ -439,7 +440,7 @@ extension _ViewInputs {
             }
             return indices
         }
-        let container = ViewListContainer(list: list, inputs: self, childAxis: axis) { flat in
+        let container = ViewListContainer(list: list, inputs: self, childAxis: axis, usesFullListPositions: usesFullListPositions) { flat in
             state.setList(flat)
             // Peek (no dependency): the viewport's size depends on this stack's layout. Viewport
             // changes re-run this filter through the observer below.

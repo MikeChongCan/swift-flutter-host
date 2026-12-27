@@ -192,6 +192,93 @@ struct PhoneSheetTests {
         #expect(sheet.node?.actions.sheetDrag?.expansion == 0)
     }
 
+    @Test(arguments: [false, true])
+    func groupedListKeepsItsCardUnderVisibleRowsWhileSheetSettles(bound: Bool) throws {
+        struct Screen: View {
+            let bound: Bool
+            @State private var selected = PresentationDetent.medium
+
+            var body: some View {
+                Text("Page").sheet(isPresented: .constant(true)) {
+                    if bound { rows.presentationDetents([.medium, .large], selection: $selected) }
+                    else { rows.presentationDetents([.medium, .large]) }
+                }
+            }
+
+            private var rows: some View {
+                List {
+                    ForEach(0..<40) { index in Text("Row \(index)").frame(height: 52) }
+                }
+                .listStyle(.insetGrouped)
+            }
+        }
+        let host = phone(Screen(bound: bound))
+        host.finishAnimations()
+        let sheet = try #require(host.allViews.first { $0.node?.actions.sheetDrag != nil })
+        let scroll = try #require(sheet.allDescendants.first {
+            if case .scrollView = $0.content { return true }
+            return false
+        })
+        let mediumHeight = scroll.frame.height
+        let drag = try #require(sheet.node?.actions.sheetDrag)
+        if bound {
+            drag.handle(.began, translation: 0, velocity: 0)
+            drag.handle(.moved, translation: -300, velocity: 0)
+            host.flush()
+            drag.handle(.ended, translation: -300, velocity: 0)
+            host.flush()
+            host.finishAnimations()
+            try #require(sheet.absoluteFrame.minY == safe.top)
+        }
+        let translation: CGFloat = bound ? 210 : -160
+        drag.handle(.began, translation: 0, velocity: 0)
+        drag.handle(.moved, translation: translation, velocity: 0)
+        host.flush()
+        let draggedHeight = scroll.frame.height
+        func cellContaining(_ row: HeadlessView) -> HeadlessView? {
+            sequence(first: row, next: { $0.superview }).first {
+                if case .effect(.clip) = $0.content { return true }
+                return false
+            }
+        }
+        let draggedRows = try scroll.allDescendants.compactMap { row -> (label: String, top: CGFloat, bottom: CGFloat)? in
+            guard let label = row.text else { return nil }
+            let frame = try #require(cellContaining(row)).absoluteFrame.offsetBy(dx: 0, dy: -scroll.absoluteFrame.minY)
+            return frame.minY < draggedHeight ? (label, frame.minY, frame.maxY) : nil
+        }
+        try #require(draggedRows.contains { $0.top > mediumHeight })
+
+        drag.handle(.ended, translation: translation, velocity: 0)
+        host.flush()
+        var sawSettlingFrame = false
+        var sawPartiallyVisibleRow = false
+        for frame in 0...14 {
+            let height = scroll.frame.height
+            let settling = mediumHeight + 1 < height && height < draggedHeight - 1
+            sawSettlingFrame = sawSettlingFrame || settling
+            let drawnRows = scroll.allDescendants
+            for (label, top, bottom) in draggedRows where top < height - 0.001 {
+                sawPartiallyVisibleRow = sawPartiallyVisibleRow || (settling && bottom > height)
+                let row = try #require(drawnRows.first { $0.text == label }, "\(label) is visible in frame \(frame)")
+                let cell = try #require(cellContaining(row))
+                let card = try #require(cell.allDescendants.first {
+                    if case .color = $0.content { return $0.absoluteFrame == cell.absoluteFrame }
+                    return false
+                })
+                let branch = sequence(first: card, next: { $0.superview }).prefix { $0 !== scroll }
+                #expect(branch.allSatisfy { $0.presentation.opacity == 1 }, "\(label) fades in frame \(frame)")
+                let radius = label == "Row 0" ? PhoneMetrics.groupRadius : 0
+                let shape = UnevenRoundedRectangle(topLeadingRadius: radius, topTrailingRadius: radius)
+                #expect(cell.content == .effect(.clip(shape.path(in: CGRect(origin: .zero, size: cell.frame.size)))),
+                        "\(label) has a card corner inside the section in frame \(frame)")
+            }
+            host.advance(by: 1.0 / 60)
+        }
+        #expect(sawSettlingFrame)
+        #expect(sawPartiallyVisibleRow)
+        #expect(abs(scroll.frame.height - mediumHeight) < 0.001)
+    }
+
     @Test func keyboardExpandedSheetUsesCurrentInsetsAndDragStart() throws {
         struct Screen: View {
             @State var open = true

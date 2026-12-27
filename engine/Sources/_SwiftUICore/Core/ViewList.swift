@@ -274,6 +274,7 @@ public struct ViewList {
 final class FlatViewList {
     let ids: [ViewListID]
     let elements: [ViewListElement]
+    private(set) lazy var indexByID = Dictionary(ids.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
 
     init(_ flat: [(ViewListID, ViewListElement)]) {
         ids = flat.map(\.0)
@@ -330,6 +331,7 @@ final class ViewListContainer {
     let inputs: _ViewInputs
     let group: RenderNode
     private(set) var items: Attribute<[Item]>!
+    private var fullList: Attribute<FlatViewList>?
     private var live: [ViewListID: Item] = [:]
     private var indexByID: [ViewListID: Int] = [:]
     /// Produces the geometry of the child at an index; installed by the owning layout.
@@ -342,7 +344,8 @@ final class ViewListContainer {
     private var placer: Attribute<Int>?
     static let eagerIsolationThreshold = 16
 
-    init(list: ViewList, inputs: _ViewInputs, childAxis: Axis?, filter: (@MainActor (FlatViewList) -> [(ViewListID, ViewListElement)])? = nil) {
+    init(list: ViewList, inputs: _ViewInputs, childAxis: Axis?, usesFullListPositions: Bool = false,
+         filter: (@MainActor (FlatViewList) -> [(ViewListID, ViewListElement)])? = nil) {
         self.inputs = inputs
         self.isolationThreshold = filter == nil ? Self.eagerIsolationThreshold : 0
         self.group = inputs.host.renderer.makeGroup(path: inputs.path)
@@ -386,6 +389,7 @@ final class ViewListContainer {
                 return FlatViewList(flat)
             }
             flatList.setLabel("flat list \(inputs.path)")
+            if usesFullListPositions { fullList = flatList }
             items.setRule { [unowned self] in
                 let flat = flatList.value
                 if !isStatic { self.inputs.tracer.record(.listUpdate, self.inputs.path) }
@@ -566,6 +570,13 @@ final class ViewListContainer {
 
     /// Where the child `id` sits among its siblings (reads the item list).
     func position(of id: ViewListID) -> ListItemPosition {
+        if let flat = fullList?.value {
+            guard let index = flat.indexByID[id] else { return ListItemPosition() }
+            func role(_ i: Int) -> ListElementRole? {
+                flat.elements.indices.contains(i) ? flat.elements[i].traits.value(ListElementRoleKey.self) : nil
+            }
+            return ListItemPosition(index: index, count: flat.count, previous: role(index - 1), next: role(index + 1), first: role(0))
+        }
         let items = self.items.value
         guard let index = indexByID[id] else { return ListItemPosition() }
         @MainActor func role(_ i: Int) -> ListElementRole? {

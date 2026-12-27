@@ -738,7 +738,8 @@ struct _ListRows<Content: View>: View {
         let accessoryRole = Attribute(inputs.subgraph, value: ListElementRole.accessory)
         listInputs.flattensSections = true
         listInputs.outlineLevel = 0
-        if inputs.host.renderer.backend.interfaceFamily == .phone {
+        let phone = inputs.host.renderer.backend.interfaceFamily == .phone
+        if phone {
             // Elements capture their environment before the row modifier runs.
             listInputs.environment = Attribute(inputs.subgraph) {
                 var environment = inputs.environment.value
@@ -767,7 +768,7 @@ struct _ListRows<Content: View>: View {
         // Keep the held row alive when auto-scroll moves its original slot
         // offscreen. Releasing it re-filters the list even if scrolling stopped.
         let pinned: Attribute<ViewListID?>?
-        if inputs.host.renderer.backend.interfaceFamily == .phone {
+        if phone {
             pinned = makeObservedAttribute(inputs.subgraph, of: ViewListID?.self, isEqual: { $0 == $1 }) {
                 inputs.environment.value.listContext?.gestures?.movingID
             }
@@ -775,8 +776,10 @@ struct _ListRows<Content: View>: View {
             pinned = nil
         }
         let leading = HorizontalAlignment.leading
+        // Only section boundaries round phone cards. The viewport can cut any other row in half.
         return inputs.makeLazyStack(axis: .vertical, crossGuide: (leading.key, leading.id), spacing: 0, list: chromed,
-                                    eagerLayout: inputs.constant(_VStackLayout(alignment: .leading, spacing: 0)), pinned: pinned)
+                                    eagerLayout: inputs.constant(_VStackLayout(alignment: .leading, spacing: 0)), pinned: pinned,
+                                    usesFullListPositions: phone)
     }
 }
 
