@@ -59,7 +59,11 @@ private struct _PhoneListMargins: ViewModifier {
             rows.makeUnaryLayout(component: "listMargins", body: body) { child, path in
                 let safe = host.safeAreas.value.combined.physical(host.hostLayoutDirection)
                 let margin: CGFloat = modifier.value.grouped ? 16 : 0
-                let insets = EdgeInsets(leading: safe.leading > 0 ? 0 : margin, bottom: margin,
+                // Inline navigation leaves a scrollable gap. A collapsed
+                // large title keeps its original scroll geometry.
+                let inline = inputs.environment.value[PhoneInlineTitle.self]?.value == true
+                let top = inline ? PhoneMetrics.inlineBarGap : 0
+                let insets = EdgeInsets(top: top, leading: safe.leading > 0 ? 0 : margin, bottom: margin,
                                         trailing: safe.trailing > 0 ? 0 : margin)
                 return PaddingComputer(insets: insets, child: child, path: path, tracer: inputs.tracer)
             }
@@ -102,6 +106,14 @@ struct _PhoneListRow: ViewModifier {
     @Environment(\.defaultMinListHeaderHeight) var headerHeight
     @Environment(\.tableStripes) var stripes
 
+    @Environment(\.phoneInlineBar) private var inline
+
+    private var firstGap: CGFloat {
+        guard row.position.index == 0 && inline?.value == true else { return 0 }
+        if row.role == .header { return grouped ? 0 : PhoneMetrics.sectionHeaderGap }
+        return grouped ? row.sectionSpacing ?? PhoneMetrics.groupSpacing : 0
+    }
+
     private var grouped: Bool { row.style == .phoneGrouped }
     private var leading: Alignment { direction == .rightToLeft ? .trailing : .leading }
     private var trailing: Alignment { direction == .rightToLeft ? .leading : .trailing }
@@ -116,8 +128,8 @@ struct _PhoneListRow: ViewModifier {
     }
 
     private var corners: UnevenRoundedRectangle {
-        let top: CGFloat = grouped && start ? 20 : 0
-        let bottom: CGFloat = grouped && end ? 20 : 0
+        let top: CGFloat = grouped && start ? PhoneMetrics.groupRadius : 0
+        let bottom: CGFloat = grouped && end ? PhoneMetrics.groupRadius : 0
         return UnevenRoundedRectangle(topLeadingRadius: top, bottomLeadingRadius: bottom,
                                       bottomTrailingRadius: bottom, topTrailingRadius: top)
     }
@@ -129,13 +141,13 @@ struct _PhoneListRow: ViewModifier {
                 .accessibilityAddTraits(.isHeader)
                 .padding(.horizontal, row.style.rowInsets.leading)
                 .padding(.vertical, 8)
-                .frame(maxWidth: .infinity, minHeight: headerHeight ?? (grouped ? 40 : 32), alignment: leading)
+                .frame(maxWidth: .infinity, minHeight: headerHeight ?? PhoneMetrics.headerHeight, alignment: leading)
                 .overlay(alignment: trailing) {
                     if let actions = row.sectionActions {
                         actions.buttonStyle(.borderless).labelStyle(.iconOnly).padding(.horizontal, row.style.rowInsets.trailing)
                     }
                 }
-                .padding(.top, grouped && row.position.index != 0 ? row.sectionSpacing ?? 22 : 0)
+                .padding(.top, grouped && row.position.index != 0 ? row.sectionSpacing ?? PhoneMetrics.sectionHeaderGap : firstGap)
         case .footer:
             content
                 .font(.system(size: 13 * typeSize._scale))
@@ -144,11 +156,11 @@ struct _PhoneListRow: ViewModifier {
                 .padding(.top, 4)
                 .frame(maxWidth: .infinity, alignment: leading)
         case .sectionGap:
-            Color.clear.frame(height: grouped && row.position.index != 0 ? row.sectionSpacing ?? 34 : 0)
+            Color.clear.frame(height: grouped && row.position.index != 0 ? row.sectionSpacing ?? PhoneMetrics.groupSpacing : firstGap)
         case .accessory:
             content.frame(maxWidth: .infinity)
         case .row:
-            cell(content)
+            cell(content).padding(.top, firstGap)
         }
     }
 
@@ -219,8 +231,11 @@ private struct _PhoneRowSeparators: ViewModifier {
                 let leading = guide.map { value.rtl ? size.width - $0 : $0 } ?? leadingInset
                 let left = value.rtl ? trailingInset : leading
                 let right = value.rtl ? leading : trailingInset
-                let height: CGFloat = 1 / max(1, inputs.environment.value.displayScale)
-                let origin = CGPoint(x: displayed.origin.x + left, y: top ? displayed.origin.y : displayed.frame.maxY - height)
+                let scale = max(1, inputs.environment.value.displayScale)
+                let height = PhoneMetrics.separatorHeight
+                let edge = top ? displayed.origin.y : displayed.frame.maxY
+                let y = (edge * scale).rounded() / scale
+                let origin = CGPoint(x: displayed.origin.x + left, y: top ? y : y - height)
                 let lineSize = CGSize(width: max(0, size.width - left - right), height: height)
                 return ViewGeometry(origin: origin, size: lineSize, proposal: ProposedViewSize(lineSize))
             }

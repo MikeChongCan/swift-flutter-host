@@ -157,8 +157,7 @@ enum ResolvedListStyle: Equatable {
     var isPhone: Bool { self == .phoneGrouped || self == .phonePlain }
     /// Rows are at least this tall (content is centered).
     var minRowHeight: CGFloat {
-        if self == .phoneGrouped { return 52 }
-        if self == .phonePlain { return 44 }
+        if isPhone { return PhoneMetrics.rowContentHeight + 2 * PhoneMetrics.rowInset }
         return isSidebar ? 28 : 24
     }
     /// Separators below rows and section headers (not in sidebars or striped lists).
@@ -177,8 +176,8 @@ enum ResolvedListStyle: Equatable {
         switch self {
         case .automatic, .inset, .bordered: EdgeInsets(top: 4, leading: 6, bottom: 4, trailing: 6)
         case .plain: EdgeInsets(top: 4, leading: 8, bottom: 4, trailing: 8)
-        case .phoneGrouped: EdgeInsets(top: 15, leading: 20, bottom: 15, trailing: 20)
-        case .phonePlain: EdgeInsets(top: 11, leading: 16, bottom: 11, trailing: 16)
+        case .phoneGrouped: EdgeInsets(top: PhoneMetrics.rowInset, leading: 20, bottom: PhoneMetrics.rowInset, trailing: 20)
+        case .phonePlain: EdgeInsets(top: PhoneMetrics.rowInset, leading: 16, bottom: PhoneMetrics.rowInset, trailing: 16)
         case .sidebar, .sidebarColumn: EdgeInsets(top: 4, leading: 6, bottom: 4, trailing: 6)
         }
     }
@@ -433,13 +432,7 @@ struct _ListRowModifier: ViewModifier {
     }
 
     var contentInsets: EdgeInsets {
-        var defaults = style.rowInsets
-        // Phone form controls provide their own 44-point minimum tap area.
-        if isForm, style.isPhone {
-            defaults.top = style == .phoneGrouped ? 4 : 0
-            defaults.bottom = defaults.top
-        }
-        var insets = partialInsets.applied(to: rowInsets ?? defaults)
+        var insets = partialInsets.applied(to: rowInsets ?? style.rowInsets)
         // Outline lists: rows start after the 13pt disclosure column (25pt from the list edge,
         // 26 in plain lists), 13pt deeper per level.
         if hasOutline { insets.leading += (style == .plain ? 18 : 9) + CGFloat(outlineLevel) * 13 }
@@ -1406,7 +1399,7 @@ struct _PickerButtonStyle: ViewModifier {
     @Environment(\._controlDesign) private var design
     func body(content: Content) -> some View {
         if interfaceFamily == .phone {
-            content.buttonStyle(.plain).frame(minHeight: 44)
+            content.buttonStyle(.plain).modifier(PhoneControlTarget(height: PhoneMetrics.rowContentHeight))
         } else if borderless {
             content.buttonStyle(.plain).frame(height: design == .modern ? 17.25 : 16)
         } else {

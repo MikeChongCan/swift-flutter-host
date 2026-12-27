@@ -1,3 +1,5 @@
+import 'dart:ui' as ui;
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:swift_host/swift_host.dart';
 
@@ -27,6 +29,11 @@ void main() {
     expect(lifted(50, 40), blue);
     expect(lifted(50, 62), lessThan(red));
     expect(lifted(50, 90), red);
+    // A lifted capsule has no square shadow in its outer corners.
+    scene.nodes[2]!.clip = ui.Path()..addOval(const ui.Rect.fromLTWH(0, 0, 80, 30));
+    final rounded = await pixels(scene);
+    expect(rounded(50, 62), lessThan(red));
+    expect(rounded(10, 62), greaterThan(lifted(10, 62)));
     final end = Writer()
       ..op(2, 3)
       ..u8(13)

@@ -15,12 +15,23 @@ enum PhoneTitleOffset: EnvironmentKey {
     static var defaultValue: Attribute<CGFloat>? { nil }
 }
 
+enum PhoneInlineTitle: EnvironmentKey {
+    static var defaultValue: Attribute<Bool>? { nil }
+}
+
+private enum InlineTitleKey: PreferenceKey {
+    static var defaultValue: Bool { false }
+    static func reduce(value: inout Bool, nextValue: () -> Bool) { value = nextValue() }
+}
+
 private enum TitleOffsetKey: PreferenceKey {
     static var defaultValue: CGFloat { 0 }
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
 }
 
 extension EnvironmentValues {
+    var phoneInlineBar: Attribute<Bool>? { self[PhoneInlineTitle.self] }
+
     var isPhoneCover: Bool {
         get { self[PhoneCoverKey.self] }
         set { self[PhoneCoverKey.self] = newValue }
@@ -95,6 +106,7 @@ struct _PhoneNavigationLevel: View {
         let pushed = AnyAttribute.withoutDependencies { view.value.pop != nil }
         let initial: CGFloat = pushed ? 44 : 0
         let editMode = pushed ? _defaultEditModeBinding() : nil
+        let inlineTitle = Attribute<Bool>(graph, value: false, isEqual: { $0 == $1 })
         let titleOffset = Attribute<CGFloat>(graph, value: 0, isEqual: { $0 == $1 })
         let reserved = Attribute<EdgeInsets>(graph, value: EdgeInsets(top: initial), isEqual: { $0 == $1 })
         let geometry = inputs.makeChildGeometry()
@@ -103,6 +115,7 @@ struct _PhoneNavigationLevel: View {
         child.environment = inputs.environment.map(graph) { environment in
             var page = environment
             if let editMode { page.editMode = editMode }
+            page[PhoneInlineTitle.self] = inlineTitle
             page[PhoneTitleOffset.self] = titleOffset
             return page
         }
@@ -126,9 +139,16 @@ struct _PhoneNavigationLevel: View {
         let bottomGeometry = inputs.makeChildGeometry()
         let top = _PhoneNavigationBar._makeView(view: view.project(inputs) {
             _PhoneNavigationBar(source: source, pop: $0.pop, inlineByDefault: $0.inlineByDefault)
-        }, inputs: inputs.child(geometry: topGeometry).requesting(TitleOffsetKey.self))
+        }, inputs: inputs.child(geometry: topGeometry).requesting(TitleOffsetKey.self).requesting(InlineTitleKey.self))
         // The drawer follows the title without changing the scroll viewport.
         // Keep the reverse edge out of the content's preference dependencies.
+        if let inline = top.preferences.attribute(for: InlineTitleKey.self, in: graph) {
+            inline.onChange = { [unowned host] value in
+                guard value != inlineTitle.peekValue else { return }
+                host.enqueueBeforeCommit { _ in inlineTitle.setSourceValueDuringUpdate(value) }
+            }
+            inline.isEager = true
+        }
         if let offset = top.preferences.attribute(for: TitleOffsetKey.self, in: graph) {
             offset.onChange = { [unowned host] value in
                 guard value != titleOffset.peekValue else { return }
@@ -270,6 +290,7 @@ private struct _PhoneNavigationBar: View {
                         .allowsHitTesting(false)
                 }
             }
+            .preference(key: InlineTitleKey.self, value: !large)
         }
     }
 }
