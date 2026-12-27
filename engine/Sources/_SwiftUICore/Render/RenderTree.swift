@@ -72,6 +72,8 @@ public struct ResolvedButton: Equatable, Sendable {
     public var colorScheme: ColorScheme = .light
     /// Changes to the shortcut also invalidate a phone button's keyboard interest.
     public var hasShortcut = false
+    /// The button paints its list row's press feedback.
+    public var isListRow = false
 }
 
 public struct ResolvedToggle: Equatable, Sendable {

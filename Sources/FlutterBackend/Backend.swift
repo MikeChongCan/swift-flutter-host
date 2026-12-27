@@ -478,12 +478,17 @@ public final class FlutterBackend: RenderBackend {
             if ring { report("focusable: focus ring", node) }
         case .button(let button):
             for part in button.unsupportedParts { report("Button: \(part)", node) }
-            var flags: UInt8 = (button.isEnabled ? Wire.ButtonFlags.enabled : 0) | Wire.ButtonFlags.dims
-            if button.style == .plain || button.style == .bordered || button.style == .borderedProminent {
-                flags |= Wire.ButtonFlags.dimsPlain
-            }
-            if button.style != .plain && button.colorScheme == .dark {
-                flags |= Wire.ButtonFlags.dimsDark
+            var flags: UInt8 = button.isEnabled ? Wire.ButtonFlags.enabled : 0
+            if button.isListRow {
+                flags |= Wire.ButtonFlags.hearsPress
+            } else {
+                flags |= Wire.ButtonFlags.dims
+                if button.style == .plain || button.style == .bordered || button.style == .borderedProminent {
+                    flags |= Wire.ButtonFlags.dimsPlain
+                }
+                if button.style != .plain && button.colorScheme == .dark {
+                    flags |= Wire.ButtonFlags.dimsDark
+                }
             }
             operations.u8(flags)
         case .effect(.tapTarget):

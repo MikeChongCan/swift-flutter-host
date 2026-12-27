@@ -310,7 +310,7 @@ struct _PresentationContent: View {
                 var page = environment
                 page.editMode = editMode
                 page.hasCustomSheetBackground = inputs.environment.value.hasCustomSheetBackground
-                page[PhoneInlineTitle.self] = inputs.environment.value[PhoneInlineTitle.self]
+                page[PhoneBarModeKey.self] = inputs.environment.value[PhoneBarModeKey.self]
                 page[PhoneTitleOffset.self] = inputs.environment.value[PhoneTitleOffset.self]
                 return page
             }
