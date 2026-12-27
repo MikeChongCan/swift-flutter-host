@@ -175,8 +175,8 @@ struct _PhoneListRow: ViewModifier {
             .modifier(_PhoneRowSeparators(row: row, insets: insets, rtl: direction == .rightToLeft, striped: stripes == .enabled))
             .modifier(_OptionalTap(action: row.select))
             .modifier(_ListRowInteractions(swipeActions: row.swipeActions, delete: row.delete,
-                                           reorder: row.reorder, target: row.moveTarget, rowDisabled: row.rowDisabled))
-            .clipShape(corners)
+                                           reorder: row.reorder, target: row.moveTarget, rowDisabled: row.rowDisabled,
+                                           corners: corners))
             .padding(.bottom, end ? 0 : row.rowSpacing ?? 0)
             .modifier(_TypeSelectRow(text: row.typeSelect, tag: row.tag))
     }

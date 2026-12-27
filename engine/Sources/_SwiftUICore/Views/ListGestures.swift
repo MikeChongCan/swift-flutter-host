@@ -273,6 +273,7 @@ struct _ListRowInteractions: ViewModifier {
     let reorder: (token: Int, index: Int, move: @MainActor (IndexSet, Int) -> Void)?
     let target: _ListMoveTarget?
     let rowDisabled: Bool
+    var corners: UnevenRoundedRectangle? = nil
     @Environment(\.listContext) private var context
     @Environment(\.interfaceFamily) private var family
     @Environment(\.layoutDirection) private var direction
@@ -318,9 +319,13 @@ struct _ListRowInteractions: ViewModifier {
                         }
                     }
                 }
-                .clipped()
+                // Move the clip with the entire row. The renderer paints the
+                // lifted gesture branch last and casts its shadow outside this clip.
+                .clipShape(corners ?? UnevenRoundedRectangle())
                 .offset(y: shift.height)
                 .onChange(of: row.flags & ~(8 | 128)) { state.close(row.owner) }
+        } else if let corners {
+            content.clipShape(corners)
         } else {
             content
                 .modifier(_RowContextMenu(swipeActions: swipeActions, delete: delete))
