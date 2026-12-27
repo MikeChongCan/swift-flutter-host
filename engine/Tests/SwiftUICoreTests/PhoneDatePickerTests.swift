@@ -7,8 +7,8 @@ import Testing
 @MainActor
 @Suite(.serialized)
 struct PhoneDatePickerTests {
-    @Observable
-    private final class Model {
+    @MainActor @Observable
+    final class Model {
         var date: Date
         init(_ date: Date) { self.date = date }
         var binding: Binding<Date> { Binding(get: { self.date }, set: { self.date = $0 }) }

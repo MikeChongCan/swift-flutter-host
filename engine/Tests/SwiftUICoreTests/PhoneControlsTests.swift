@@ -7,7 +7,7 @@ import _SwiftUICore
 @MainActor
 @Suite(.serialized)
 struct PhoneControlsTests {
-    @Observable private final class Volume {
+    @Observable final class Volume {
         var value = 0.5
         var editing: [Bool] = []
     }
