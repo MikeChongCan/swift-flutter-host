@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/cupertino.dart' show CupertinoActivityIndicator;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
@@ -41,9 +42,14 @@ class _Scroller extends StatefulWidget {
 }
 
 class _ScrollerState extends State<_Scroller> {
+  // A released refresh holds one indicator's height. Pulling farther arms it.
+  static const double _refreshHeight = 60, _pullThreshold = 150;
+  bool get _refreshable => _isVertical && widget.content.canRefresh;
+  bool get _refreshing => _isVertical && widget.content.isRefreshing;
+  bool get _hasRelease => _refreshable || widget.content.snaps;
   bool get _isVertical => widget.axis == Axis.vertical;
   double get _offset => _isVertical ? widget.node.scrollOffset.dy : widget.node.scrollOffset.dx;
-  late final _controller = _Controller(_offset, onActivity: _began, onHold: _held);
+  late final _controller = _Controller(_offset, onActivity: _began, onHold: _held, hasRelease: () => _hasRelease, onRelease: _release);
 
   void _held(bool wasMoving) => wasMoving ? widget.node.stoppedByTouch.add(widget.axis) : widget.node.stoppedByTouch.remove(widget.axis);
 
@@ -53,16 +59,47 @@ class _ScrollerState extends State<_Scroller> {
     _controller.addListener(_moved);
     widget.node.requestListeners[widget.axis] = _adopt;
     widget.node.movers[widget.axis] = _moveTo;
-    if (_isVertical) widget.node.jumpVertically = _jump;
+    if (_isVertical) {
+      widget.node.jumpVertically = _jump;
+      widget.node.flingVertically = _fling;
+    }
   }
 
   @override
   void dispose() {
     widget.node.requestListeners.remove(widget.axis);
     widget.node.movers.remove(widget.axis);
-    if (_isVertical) widget.node.jumpVertically = null;
+    if (_isVertical) {
+      widget.node.jumpVertically = null;
+      widget.node.flingVertically = null;
+    }
     _controller.dispose();
     super.dispose();
+  }
+
+  @override
+  void didUpdateWidget(_Scroller oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!_isVertical || oldWidget.content.isRefreshing == _refreshing || !_controller.hasClients) return;
+    final position = _controller.position;
+    if (_refreshing && position.pixels <= 0) {
+      position.animateTo(-_refreshHeight, duration: const Duration(milliseconds: 220), curve: Curves.easeOut);
+    } else if (!_refreshing && position.pixels < 0) {
+      _moveTo(0);
+    }
+  }
+
+  void _release(double velocity) {
+    final position = _controller.position;
+    if (_refreshable && !_refreshing && position.pixels <= -_pullThreshold) {
+      widget.host.releaseScroll(widget.node, -60);
+      return;
+    }
+    if (!widget.content.snaps || position.outOfRange) return;
+    // Ask the same physics that will start the fling where it would end.
+    final simulation = position.physics.createBallisticSimulation(position, velocity);
+    final target = (simulation?.x(1) ?? position.pixels).clamp(position.minScrollExtent, position.maxScrollExtent).toDouble();
+    widget.host.releaseScroll(widget.node, _isVertical ? -61 : -62, target, velocity);
   }
 
   /// Swift has moved the content.
@@ -75,6 +112,14 @@ class _ScrollerState extends State<_Scroller> {
     if (!_controller.hasClients) return;
     final position = _controller.position;
     position.animateTo(offset.clamp(position.minScrollExtent, position.maxScrollExtent), duration: const Duration(milliseconds: 300), curve: Curves.ease);
+  }
+
+  void _fling(double velocity) {
+    if (!_controller.hasClients || !widget.content.isEnabled) return;
+    final position = _controller.position as _Position;
+    if (velocity.abs() < position.physics.minFlingVelocity) return;
+    if (_hasRelease) _release(velocity);
+    position.goBallistic(velocity);
   }
 
   void _jump(double offset) {
@@ -107,7 +152,7 @@ class _ScrollerState extends State<_Scroller> {
     final bouncesAlways = !(_isVertical ? content.bouncesOnlyIfLargeVertically : content.bouncesOnlyIfLargeHorizontally);
     final hasIndicator = _isVertical ? content.showsVerticalIndicator : content.showsHorizontalIndicator;
     // As on iOS: only while the content moves. The numbers are chosen by eye.
-    return RawScrollbar(
+    final scrollbar = RawScrollbar(
       controller: _controller,
       interactive: false,
       thickness: 3,
@@ -131,8 +176,32 @@ class _ScrollerState extends State<_Scroller> {
             : bouncesAlways
             ? const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics())
             : const BouncingScrollPhysics(),
-        viewportBuilder: (context, offset) => _Extent(offset, widget.axis, _isVertical ? content.extent.height : content.extent.width),
+        viewportBuilder: (context, offset) => _Extent(offset, widget.axis, _isVertical ? content.extent.height : content.extent.width, _refreshing ? _refreshHeight : 0),
       ),
+    );
+    if (!_refreshable && !_refreshing) return scrollbar;
+    final pull = math.max(0.0, -_offset);
+    final top = content.indicatorInsets.top - content.refreshTitleHeight + pull - _refreshHeight;
+    return Stack(
+      children: [
+        Positioned.fill(child: scrollbar),
+        if (pull > 0 && top >= 0)
+          Positioned(
+            top: top,
+            left: 0,
+            right: 0,
+            height: _refreshHeight,
+            child: IgnorePointer(
+              child: ExcludeSemantics(
+                child: Center(
+                  child: _refreshing
+                      ? const CupertinoActivityIndicator()
+                      : CupertinoActivityIndicator.partiallyRevealed(progress: math.min(1.0, pull / _pullThreshold)),
+                ),
+              ),
+            ),
+          ),
+      ],
     );
   }
 }
@@ -159,13 +228,15 @@ class _Behavior extends ScrollBehavior {
 }
 
 class _Controller extends ScrollController {
-  _Controller(double offset, {required this.onActivity, required this.onHold}) : super(initialScrollOffset: offset, keepScrollOffset: false);
+  _Controller(double offset, {required this.onActivity, required this.onHold, required this.hasRelease, required this.onRelease}) : super(initialScrollOffset: offset, keepScrollOffset: false);
   final void Function(ScrollActivity activity) onActivity;
   final void Function(bool wasMoving) onHold;
+  final bool Function() hasRelease;
+  final void Function(double velocity) onRelease;
 
   @override
   ScrollPosition createScrollPosition(ScrollPhysics physics, ScrollContext context, ScrollPosition? oldPosition) =>
-      _Position(physics: physics, context: context, initialPixels: initialScrollOffset, keepScrollOffset: false, oldPosition: oldPosition, onActivity: onActivity, onHold: onHold);
+      _Position(physics: physics, context: context, initialPixels: initialScrollOffset, keepScrollOffset: false, oldPosition: oldPosition, onActivity: onActivity, onHold: onHold, hasRelease: hasRelease, onRelease: onRelease);
 }
 
 class _Position extends ScrollPositionWithSingleContext {
@@ -177,9 +248,13 @@ class _Position extends ScrollPositionWithSingleContext {
     super.oldPosition,
     required this.onActivity,
     required this.onHold,
+    required this.hasRelease,
+    required this.onRelease,
   });
   final void Function(ScrollActivity activity) onActivity;
   final void Function(bool wasMoving) onHold;
+  final bool Function() hasRelease;
+  final void Function(double velocity) onRelease;
 
   @override
   ScrollHoldController hold(VoidCallback holdCancelCallback) {
@@ -193,6 +268,12 @@ class _Position extends ScrollPositionWithSingleContext {
     if (newActivity != null) onActivity(newActivity);
   }
 
+  @override
+  Drag drag(DragStartDetails details, VoidCallback dragCancelCallback) {
+    final drag = super.drag(details, dragCancelCallback);
+    return hasRelease() ? _ReleaseDrag(drag, onRelease) : drag;
+  }
+
   /// Without a word to the listeners: Swift knows it. The layout of this frame brings the bounds that belong to it.
   void adopt(double offset) {
     goIdle();
@@ -200,30 +281,51 @@ class _Position extends ScrollPositionWithSingleContext {
   }
 }
 
+/// Scrollable cancels and releases both enter goBallistic. Only a real
+/// release can arm refresh or request a new scroll target.
+class _ReleaseDrag implements Drag {
+  _ReleaseDrag(this.delegate, this.onRelease);
+  final Drag delegate;
+  final void Function(double velocity) onRelease;
+
+  @override
+  void update(DragUpdateDetails details) => delegate.update(details);
+
+  @override
+  void end(DragEndDetails details) {
+    onRelease(-(details.primaryVelocity ?? 0));
+    delegate.end(details);
+  }
+
+  @override
+  void cancel() => delegate.cancel();
+}
+
 /// Tells the physics how large the viewport and the content are, in the layout of the frame that has the rows for it.
 class _Extent extends LeafRenderObjectWidget {
-  const _Extent(this.offset, this.axis, this.extent);
+  const _Extent(this.offset, this.axis, this.extent, this.inset);
   final ViewportOffset offset;
   final Axis axis;
-  final double extent;
+  final double extent, inset;
 
   @override
-  RenderObject createRenderObject(BuildContext context) => _RenderExtent(offset, axis, extent);
+  RenderObject createRenderObject(BuildContext context) => _RenderExtent(offset, axis, extent, inset);
 
   @override
-  void updateRenderObject(BuildContext context, _RenderExtent renderObject) => renderObject.update(offset, extent);
+  void updateRenderObject(BuildContext context, _RenderExtent renderObject) => renderObject.update(offset, extent, inset);
 }
 
 class _RenderExtent extends RenderBox {
-  _RenderExtent(this._offset, this._axis, this._extent);
+  _RenderExtent(this._offset, this._axis, this._extent, this._inset);
   ViewportOffset _offset;
   final Axis _axis;
-  double _extent;
+  double _extent, _inset;
 
-  void update(ViewportOffset offset, double extent) {
-    if (identical(offset, _offset) && extent == _extent) return;
+  void update(ViewportOffset offset, double extent, double inset) {
+    if (identical(offset, _offset) && extent == _extent && inset == _inset) return;
     _offset = offset;
     _extent = extent;
+    _inset = inset;
     markNeedsLayout();
   }
 
@@ -234,7 +336,7 @@ class _RenderExtent extends RenderBox {
     do {
       _offset.applyViewportDimension(viewport);
       // False: it has corrected the offset and wants to see the bounds again.
-    } while (!_offset.applyContentDimensions(0, math.max(0, _extent - viewport)));
+    } while (!_offset.applyContentDimensions(-_inset, math.max(0, _extent - viewport)));
   }
 }
 

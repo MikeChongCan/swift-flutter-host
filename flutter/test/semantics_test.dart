@@ -130,6 +130,27 @@ void main() {
   ];
   void perform(SemanticsNode node, SemanticsAction action, [Object? argument]) => node.owner!.performAction(node.id, action, argument);
 
+  testWidgets('custom content and alternate names reach the reader', (tester) async {
+    final handle = tester.ensureSemantics();
+    addTearDown(handle.dispose);
+    await show(tester, (writer) => writer
+      ..button(1, [0, 0, 100, 50])
+      ..says(1, label: 'Run', hint: 'Go')
+      ..op(0x9e, 1)
+      ..i32(2)
+      ..string('Start')
+      ..string('Begin')
+      ..i32(2)
+      ..string('Count')
+      ..string('Three')
+      ..u8(1)
+      ..string('Note')
+      ..string('Quiet')
+      ..u8(0)
+      ..children(0, [1]));
+    expect(find1(tester, 'Run, Count, Three').hint, 'Go, Note, Quiet, Start, Begin');
+  });
+
   testWidgets('texts, pictures and buttons in the order of Swift, a button as one stop', (tester) async {
     final handle = tester.ensureSemantics();
     await show(tester, (writer) => writer
@@ -381,6 +402,28 @@ void main() {
     await change(tester, (writer) => writer.says(2, label: 'First name'));
     expect(labels(tester), ['before', 'First name', 'after']);
     handle.dispose();
+  });
+
+  testWidgets('the reader can refresh a short list, but a modal blocks a stale action', (tester) async {
+    final handle = tester.ensureSemantics();
+    addTearDown(handle.dispose);
+    await show(tester, (writer) => writer
+      ..node(1, 10, [0, 100, 200, 100], () => writer.scroll([200, 50], bounce: 4))
+      ..children(0, [1]));
+    final list = nodes(root(tester)).singleWhere((node) => node.scrollExtentMax != null);
+    final action = list.getSemanticsData().customSemanticsActionIds!.single;
+    perform(list, SemanticsAction.customAction, action);
+    host.frame();
+    expect(library.events, contains('gesture 1 -60.0 0.0 0.0'));
+    library.events.clear();
+    perform(list, SemanticsAction.customAction, action);
+    await change(tester, (writer) => writer
+      ..button(2, [0, 0, 200, 200])
+      ..says(2, label: 'Modal', added: _modal)
+      ..children(0, [1, 2]));
+    host.releaseScroll(host.scene.nodes[1]!, -60);
+    host.frame();
+    expect(library.events.where((event) => event.startsWith('gesture')), hasLength(1));
   });
 
   testWidgets('a reader scrolls, and finds what is scrolled away', (tester) async {

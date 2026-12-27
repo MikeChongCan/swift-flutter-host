@@ -155,6 +155,8 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
   final NativeLibrary native;
   final Scene scene;
   final fieldWriters = <int, FieldWrite>{};
+  int? focusedNode;
+  bool _listeningForKeys = false;
   int session = 0;
 
   /// The time spent in calls to Swift and in applying their results, and the second part alone.
@@ -235,6 +237,8 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
     SwiftHostBinding.library = native;
     SwiftHostBinding.host = this;
     binding.addObserver(this);
+    final initial = binding.platformDispatcher.defaultRouteName;
+    if (Uri.tryParse(initial)?.hasScheme == true) openURL(initial);
     binding.scheduleFrame();
   }
 
@@ -249,6 +253,7 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
     native.detach(session);
     if (SwiftHostBinding.host == this) SwiftHostBinding.host = null;
     WidgetsBinding.instance.removeObserver(this);
+    if (_listeningForKeys) FocusManager.instance.removeEarlyKeyEventHandler(_key);
     _timer?.cancel();
     _port.close();
     _measure.close();
@@ -325,6 +330,64 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
   @override
   Future<bool> didPopRoute() async => _standalone && handleBack();
 
+  @override
+  Future<bool> didPushRouteInformation(RouteInformation routeInformation) async =>
+      _standalone && openURL(routeInformation.uri.toString());
+
+  /// For an embedding that receives links itself, including a Windows protocol launch.
+  bool openURL(String url) {
+    if (_isClosed || Uri.tryParse(url)?.hasScheme != true) return false;
+    _textEvent(-71, 0, 0, 0, 0, url);
+    return true;
+  }
+
+  static final _specialKeys = {
+    LogicalKeyboardKey.enter: 13,
+    LogicalKeyboardKey.numpadEnter: 13,
+    LogicalKeyboardKey.escape: 27,
+    LogicalKeyboardKey.backspace: 8,
+    LogicalKeyboardKey.delete: 127,
+    LogicalKeyboardKey.tab: 9,
+    LogicalKeyboardKey.space: 32,
+    LogicalKeyboardKey.arrowUp: 0xf700,
+    LogicalKeyboardKey.arrowDown: 0xf701,
+    LogicalKeyboardKey.arrowLeft: 0xf702,
+    LogicalKeyboardKey.arrowRight: 0xf703,
+    LogicalKeyboardKey.home: 0xf729,
+    LogicalKeyboardKey.end: 0xf72b,
+    LogicalKeyboardKey.pageUp: 0xf72c,
+    LogicalKeyboardKey.pageDown: 0xf72d,
+    LogicalKeyboardKey.clear: 0xf739,
+  };
+
+  KeyEventResult _key(KeyEvent event) {
+    const ignored = KeyEventResult.ignored;
+    if (_isClosed || event.synthesized || (!_standalone && focusedNode == null)) return ignored;
+    final key = event.logicalKey;
+    final scalar = _specialKeys[key] ?? (key.keyLabel.runes.length == 1 ? key.keyLabel.toLowerCase().runes.first : null);
+    if (scalar == null) return ignored;
+    final keyboard = HardwareKeyboard.instance;
+    final apple = defaultTargetPlatform == TargetPlatform.iOS || defaultTargetPlatform == TargetPlatform.macOS;
+    final modifiers = (keyboard.isShiftPressed ? 1 : 0) |
+        (keyboard.isAltPressed ? 4 : 0) |
+        (keyboard.isControlPressed ? (apple ? 2 : 8) : 0) |
+        (keyboard.isMetaPressed ? (apple ? 8 : 2) : 0);
+    final phase = event is KeyUpEvent ? 4 : event is KeyRepeatEvent ? 2 : 1;
+    final handled = _textEvent(-70, focusedNode ?? 0, scalar.toDouble(), modifiers.toDouble(), phase.toDouble(), event.character ?? '');
+    return handled ? KeyEventResult.handled : ignored;
+  }
+
+  bool _textEvent(int type, int node, double a, double b, double c, String text) => _call(() {
+    final bytes = utf8.encode(text);
+    final data = allocate<Uint8>(bytes.length);
+    try {
+      data.asTypedList(bytes.length).setAll(0, bytes);
+      return native.event(session, node, type, a, b, c, data, bytes.length);
+    } finally {
+      free(data);
+    }
+  });
+
   void _imageFailed(String name, Object error) {
     native.log('error: the picture $name cannot be loaded: $error');
     _report('image $name');
@@ -373,7 +436,8 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
     }
     if (record == nullptr) throw SwiftHostException('The Swift library refused to attach: no scene, or another version of the interface');
     _isApplying = true;
-    final handledBack = record.ref.flags & 8 != 0 && record.ref.session == session;
+    // The synchronous answers for back (8) and a hardware key (16).
+    final handled = record.ref.flags & (8 | 16) != 0 && record.ref.session == session;
     callTime.start();
     applyTime.start();
     try {
@@ -386,7 +450,7 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
     while (_waiting.isNotEmpty && !_isCalling && !_isApplying) {
       _waiting.removeFirst()();
     }
-    return handledBack;
+    return handled;
   }
 
   void _apply(NativeRecord record) {
@@ -409,6 +473,14 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
     _arm(record.deadline);
     if (batch != null) {
       scene.apply(batch);
+      if (_listeningForKeys != scene.keyHandlers.isNotEmpty) {
+        _listeningForKeys = scene.keyHandlers.isNotEmpty;
+        if (_listeningForKeys) {
+          FocusManager.instance.addEarlyKeyEventHandler(_key);
+        } else {
+          FocusManager.instance.removeEarlyKeyEventHandler(_key);
+        }
+      }
       _show();
       final requests = [...scene.services];
       scene.services.clear();
@@ -472,6 +544,14 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
       _call(() => native.event(session, node, event.index + 1, a, b, c, nullptr, 0));
 
   final _moved = <SceneNode>{}, _phases = <SceneNode, int>{};
+  final _releases = <SceneNode, (int, double, double, double)>{};
+
+  /// A drag can end during layout. Ask Swift where to settle after sending
+  /// the last offset, and discard a release superseded by a new request.
+  void releaseScroll(SceneNode node, double event, [double target = 0, double velocity = 0]) {
+    _releases[node] = (node.scrollRequest, event, target, velocity);
+    WidgetsBinding.instance.scheduleFrame();
+  }
 
   /// Flutter has moved the content of a scroll view. Swift hears it at the start of the next frame, once for all touches until then.
   void scrolled(SceneNode node, Offset offset) {
@@ -482,6 +562,7 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
 
   /// The same for what the content does (Session.Event.scrollPhase). It can change during Flutter's layout, when Swift must not be called.
   void scrollPhase(SceneNode node, int phase) {
+    if (phase == 1 || phase == 2) _releases.remove(node);
     if (phase == 0 && !node.isMoving && !_phases.containsKey(node)) return;
     node.isMoving = phase != 0;
     _phases[node] = phase;
@@ -498,6 +579,15 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
     _phases.clear();
     moved.forEach(_sendOffset);
     phases.forEach((node, phase) => send(HostEvent.scrollPhase, node.id, phase.toDouble()));
+    if (_releases.isNotEmpty) {
+      final releases = {..._releases};
+      _releases.clear();
+      releases.forEach((node, release) {
+        if (isInScene(node) && node.scrollRequest == release.$1 && node.isTouchable && !scene.isCoveredByModal(node)) {
+          send(HostEvent.accessibilityAction, node.id, release.$2, release.$3, release.$4);
+        }
+      });
+    }
     return moved.isNotEmpty;
   }
 

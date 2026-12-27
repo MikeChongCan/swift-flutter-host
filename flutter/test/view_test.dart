@@ -221,6 +221,29 @@ void main() {
     library.events.clear();
   }
 
+  testWidgets('a preferred scheme and submit label update the existing editor', (tester) async {
+    final writer = Writer();
+    _field(writer, 1);
+    writer
+      ..op(0x9c, 0)
+      ..u8(2)
+      ..op(0x9d, 1)
+      ..u8(6)
+      ..u8(1)
+      ..op(3, 1)
+      ..f32s([0, 0, 250, 44])
+      ..children(0, [1]);
+    await showBatch(tester, writer.batch(minor: 2));
+    final editor = tester.widget<EditableText>(find.byType(EditableText));
+    expect(editor.keyboardAppearance, Brightness.dark);
+    expect(editor.textInputAction, TextInputAction.search);
+    expect(host.scene.dark, true);
+    library.batch((Writer()..op(0x9c, 0)..u8(0)).batch(minor: 2));
+    host.drain();
+    await tester.pump();
+    expect(host.scene.dark, isNull);
+  });
+
   testWidgets('the focus of a removed field goes to no other field, and its edits go nowhere', (tester) async {
     await show(tester);
     final writer = Writer()..op(5, 2);

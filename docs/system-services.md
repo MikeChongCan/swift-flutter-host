@@ -8,6 +8,7 @@ These system services work through Flutter and the native host code in `Sources/
 |---|---|---|---|
 | Clipboard | `UIPasteboard.general.string` | Plain text only; only while focused | Plain text only |
 | Open links | `openURL`, `Link`, `UIApplication.shared.open` | Yes, including `openSettingsURLString` | Registered URL schemes; no `openSettingsURLString` |
+| Receive links | `onOpenURL` | Flutter deep links | Forward a registered protocol launch to the host |
 | Haptics | `sensoryFeedback`, `UIFeedbackGenerator` | Yes (notification haptics on Android 11+) | Not supported (reported) |
 | Photo picker | `PhotosPicker`, `.photosPicker(...)` | System photo picker (document picker fallback) | Native file open dialog |
 | File preview | `.quickLookPreview(_:)` | External app via read-only `ContentProvider` | External app via ShellExecute (programs blocked) |
@@ -37,6 +38,38 @@ If Foundation does not know the zone, the log names the requested zone and the o
   - The URL must have a scheme longer than one character (single-letter schemes are rejected so Windows drive paths cannot be run).
   - `file:` URLs are refused and reported (`openURL of a file`); use `.quickLookPreview(_:)` for local files.
   - If no app handles the scheme, the completion handler receives `false` and an error is logged (without printing the URL).
+
+## Receiving links
+
+Attach `onOpenURL` to a view that is present when the link arrives. The host passes the full URL, including the query and fragment, to the live handlers. At launch it waits for the first graph update. Validate the scheme, host and path before acting on a link.
+
+On Android, enable Flutter's built-in deep linking on the app's activity and add a filter for the links it owns. For example, this filter accepts `demo://items/42`.
+
+```xml
+<meta-data android:name="flutter_deeplinking_enabled" android:value="true" />
+<intent-filter>
+    <action android:name="android.intent.action.VIEW" />
+    <category android:name="android.intent.category.DEFAULT" />
+    <category android:name="android.intent.category.BROWSABLE" />
+    <data android:scheme="demo" android:host="items" />
+</intent-filter>
+```
+
+For HTTPS links, use a verified Android App Link and publish the matching Digital Asset Links file. A standalone `SwiftView` takes the initial route and subsequent Flutter route updates that contain a scheme. An embedding with its own router should forward incoming URLs to `host.openURL(uri.toString())` once.
+
+On Windows, register the application's protocol in the package manifest or installer. Pass the activation URI to Dart on launch and forward later activations to the running instance. Call `host.openURL(uri.toString())` on the UI isolate after `SwiftHost.attach`. The host does not register a protocol or start a second instance on its own.
+
+## Appearance and keyboard
+
+`preferredColorScheme` sets the scheme for a phone presentation. The window follows the system when the preference clears. The status bar uses the color behind it. Fields use the scheme of their own presentation for keyboard appearance and placeholder colors.
+
+`submitLabel` selects the IME action for a single-line field. Flutter maps Done, Go, Send, Search, Return and Next. The IME decides the displayed text. Join, Route, Continue and multiline labels are reported. The existing `onSubmit` action still handles submission.
+
+Hardware keys go to the focused view's `onKeyPress` handlers first. An unhandled key down can activate a button's `keyboardShortcut` in the front presentation. Control maps to Command and Meta maps to Control on Android and Windows. Plain typing stays with the focused editor. Shortcut localization and focus rings are reported where requested.
+
+## Accessibility details
+
+Flutter receives `accessibilityInputLabels` as spoken hints. It has no separate voice-command alias list. High-priority `accessibilityCustomContent` joins the label and other entries join the hint. The host reports the missing voice aliases and custom-content rotor.
 
 ## Haptics
 
