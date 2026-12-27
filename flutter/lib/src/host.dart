@@ -192,10 +192,7 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
   void _attach(int scene) {
     final binding = WidgetsBinding.instance;
     _port = RawReceivePort((Object? _) => drain());
-    _measure = NativeCallable<MeasureNative>.isolateLocal(
-      (Pointer<Uint8> bytes, int length, double width, Pointer<Float> result) => measureText(bytes, length, width, result, direction: this.scene.textDirection),
-      exceptionalReturn: 2,
-    );
+    _measure = NativeCallable<MeasureNative>.isolateLocal(measureText, exceptionalReturn: 2);
     _phase = _phaseOf(binding.lifecycleState);
     final info = allocate<AttachInfo>(sizeOf<AttachInfo>());
     _frameMetrics = allocate<NativeViewMetrics>(sizeOf<NativeViewMetrics>());
