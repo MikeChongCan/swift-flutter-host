@@ -32,6 +32,7 @@ struct _ListMoveTarget {
     let token: Int
     let index: Int
     let count: Int
+    var listID: ViewListID?
 }
 
 struct _ListSwipeButton {
@@ -71,6 +72,14 @@ final class _ListGestureState {
     }
 
     private(set) var active: Interaction?
+
+    // The move index is local to a ForEach. The lazy list needs the full
+    // identity, including the section, until the gesture ends.
+    var movingID: ViewListID? {
+        guard case .moving(let owner, _, _) = active else { return nil }
+        return rows[owner]?.listID
+    }
+
     // Layout coordinates may be local to different lazy row containers.
     // Compare presented frames in one space, ignoring the scroll displacement
     // already included in the pointer translation.
@@ -78,6 +87,7 @@ final class _ListGestureState {
         weak var node: RenderNode?
         let token: Int?
         let index: Int?
+        let listID: ViewListID?
 
         @MainActor var snapshot: Row? {
             guard let node else { return nil }
@@ -86,8 +96,8 @@ final class _ListGestureState {
     }
     @ObservationIgnored private var rows: [ObjectIdentifier: Target] = [:]
 
-    func register(_ owner: ObjectIdentifier, node: RenderNode, row: Row) {
-        rows[owner] = Target(node: node, token: row.token, index: row.index)
+    func register(_ owner: ObjectIdentifier, node: RenderNode, row: Row, listID: ViewListID?) {
+        rows[owner] = Target(node: node, token: row.token, index: row.index, listID: listID)
         if case .moving(let id, let start, _) = active, id == owner,
            start.token != row.token || start.index != row.index {
             active = nil
@@ -136,7 +146,11 @@ final class _ListGestureState {
             let distance = start + x
             let edge = distance > 0 ? row.left : row.right
             let width = min(source.frame.width, row.buttonWidth * CGFloat(edge.buttons.count))
-            guard width > 0 else { active = nil; return }
+            guard width > 0 else {
+                // Clamp at closed without losing the drag if it reverses.
+                active = phase == 1 ? .swiping(owner, start: start, offset: 0) : nil
+                return
+            }
             let direction: CGFloat = distance > 0 ? 1 : -1
             let full = edge.allowsFullSwipe && edge.buttons.first?.enabled == true
             if phase == 1 {
@@ -223,7 +237,7 @@ struct _ListGestureModifier: ViewModifier {
         let source = modifier.attribute
         var actions = RenderActions()
         actions.listGesture = ListGestureAction(perform: { [weak source] phase, translation in
-            guard let source else { return }
+            guard let source, !source.isDestroyed else { return }
             let row = source.value.row
             row.state.handle(phase, translation, row: row)
         })
@@ -248,7 +262,7 @@ struct _ListGestureModifier: ViewModifier {
             }
             frame.onChange = { value in
                 let row = source.value.row
-                row.state.register(row.owner, node: node, row: value)
+                row.state.register(row.owner, node: node, row: value, listID: row.target?.listID)
             }
             frame.isEager = true
             let row = AnyAttribute.withoutDependencies { source.value.row }

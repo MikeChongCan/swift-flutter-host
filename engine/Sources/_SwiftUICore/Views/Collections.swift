@@ -577,8 +577,10 @@ extension ViewList {
             var copy = element
             copy.make = { placement in
                 let position = placement.listItem?.position(in: placement.subgraph)
+                let id = placement.listItem?.id
                 let modifier = makeObservedAttribute(placement.subgraph, of: _ListRowModifier.self) {
                     var row = makeListRowModifier(traits: element.traits, environment: environment.value)
+                    row.moveTarget?.listID = id
                     row.role = element.traits.value(ListElementRoleKey.self)
                     row.position = position?.value ?? ListItemPosition()
                     row.hasOutline = hasOutline?.value ?? false
@@ -761,9 +763,19 @@ struct _ListRows<Content: View>: View {
             return flat.contains { $0.1.deferred == nil && $0.1.traits[OutlineDisclosureTraitKey.self] != nil }
         }
         let chromed = list.listRows(in: inputs.subgraph, environment: inputs.environment, hasOutline: hasOutline)
-        // Lists are lazy: only rows near the visible area are built.
+        // Keep the held row alive when auto-scroll moves its original slot
+        // offscreen. Releasing it re-filters the list even if scrolling stopped.
+        let pinned: Attribute<ViewListID?>?
+        if inputs.host.renderer.backend.interfaceFamily == .phone {
+            pinned = makeObservedAttribute(inputs.subgraph, of: ViewListID?.self, isEqual: { $0 == $1 }) {
+                inputs.environment.value.listContext?.gestures?.movingID
+            }
+        } else {
+            pinned = nil
+        }
         let leading = HorizontalAlignment.leading
-        return inputs.makeLazyStack(axis: .vertical, crossGuide: (leading.key, leading.id), spacing: 0, list: chromed, eagerLayout: inputs.constant(_VStackLayout(alignment: .leading, spacing: 0)))
+        return inputs.makeLazyStack(axis: .vertical, crossGuide: (leading.key, leading.id), spacing: 0, list: chromed,
+                                    eagerLayout: inputs.constant(_VStackLayout(alignment: .leading, spacing: 0)), pinned: pinned)
     }
 }
 
@@ -962,9 +974,15 @@ public struct Section<Parent: View, Content: View, Footer: View>: View {
             traits[ListElementRoleKey.self] = Attribute(inputs.subgraph, value: role)
             return .element(ViewListElement(traits: traits) { placement in
                 var child = inputs.instantiate(placement)
-                // Phone section typography is supplied by the row wrapper.
-                if placement.host.renderer.backend.interfaceFamily == .phone {
-                    child.environment = placement.environment
+                // Headers style their own content. Only the footer needs the
+                // row wrapper's typography alongside the section environment.
+                if role == .footer, placement.host.renderer.backend.interfaceFamily == .phone {
+                    child.environment = Attribute(placement.subgraph) {
+                        var environment = inputs.environment.value
+                        environment.font = placement.environment.value.font
+                        environment.foregroundStyles = placement.environment.value.foregroundStyles
+                        return environment
+                    }
                 }
                 return V._makeView(view: view.project(inputs) { project($0) }, inputs: child)
             })

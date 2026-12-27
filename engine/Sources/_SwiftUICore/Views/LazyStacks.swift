@@ -362,18 +362,22 @@ final class LazyStackComputer: LayoutComputer {
 
 extension _ViewInputs {
     /// Lazy stack: inside a scroll view only elements near the viewport are instantiated.
-    func makeLazyStack(axis: Axis, crossGuide: (AlignmentKey, any AlignmentID.Type), spacing: CGFloat?, list: ViewList, eagerLayout: Attribute<some Layout>) -> _ViewOutputs {
+    func makeLazyStack(axis: Axis, crossGuide: (AlignmentKey, any AlignmentID.Type), spacing: CGFloat?, list: ViewList,
+                       eagerLayout: Attribute<some Layout>, pinned: Attribute<ViewListID?>? = nil) -> _ViewOutputs {
         guard let viewport = scrollViewport else {
             return makeLayoutContainer(layout: eagerLayout, list: list)
         }
         let state = LazyStackState(axis: axis, spacing: spacing, tracer: tracer)
         let geometry = self.geometry
         let host = self.host
-        func range(_ viewport: CGRect) -> ClosedRange<CGFloat> {
+        func wantedIndices(_ viewport: CGRect) -> [Int] {
             let origin = geometry.peekValue?.origin ?? .zero
-            // Exactly the visible area, like SwiftUI.
             let start = viewport.origin[axis] - origin[axis]
-            return start...(start + viewport.size[axis])
+            var indices = state.visibleIndices(in: start...(start + viewport.size[axis]))
+            if let id = pinned?.value, let index = state.index[id], !indices.contains(index) {
+                indices.insert(index, at: indices.firstIndex { $0 > index } ?? indices.endIndex)
+            }
+            return indices
         }
         let container = ViewListContainer(list: list, inputs: self, childAxis: axis) { flat in
             state.setList(flat)
@@ -382,7 +386,7 @@ extension _ViewInputs {
             // Until the viewport is known (first pass) nothing is built; the viewport observer
             // re-runs this once layout established it, within the same update.
             guard let current = viewport.peekValue else { return [] }
-            return state.visibleIndices(in: range(current)).map { flat[$0] }
+            return wantedIndices(current).map { flat[$0] }
         }
         let items = container.items!
         let viewportObserver = Attribute<CGRect>(subgraph, isEqual: { $0 == $1 }) { viewport.value }
@@ -406,7 +410,7 @@ extension _ViewInputs {
             tracer.record(.placement, path)
             let result = engine.place(in: geometry.value)
             // Measured sizes may change which rows should be visible: re-filter after this pass.
-            let wanted = state.visibleIndices(in: range(viewport.peekValue ?? .zero))
+            let wanted = wantedIndices(viewport.peekValue ?? .zero)
             if wanted.count != engine.children.count || zip(wanted, engine.children).contains(where: { $0 != $1.index }) {
                 host.enqueueAfterUpdate { items.invalidate() }
             }
