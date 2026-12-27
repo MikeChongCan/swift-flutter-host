@@ -660,6 +660,8 @@ class Scene {
     return node?.kind == NodeKind.button ? node : null;
   }
 
+  bool fieldAt(SceneNode field, ui.Offset position) => identical(_buttonOrFieldAt(root, position), field);
+
   SceneNode? _buttonOrFieldAt(SceneNode node, ui.Offset position) {
     if (node.totalOpacity <= 0 || node.kind == NodeKind.untouchable) return null;
     final local = node.toLocal(position);
@@ -669,7 +671,11 @@ class Scene {
       final hit = _buttonOrFieldAt(child, local + node.scrollOffset);
       if (hit != null) return hit;
     }
-    return (node.kind == NodeKind.textField || (node.kind == NodeKind.button && node.isEnabled)) && (ui.Offset.zero & node.frame.size).contains(local) ? node : null;
+    // The backdrop belongs to the modal. Empty space in a sheet must not
+    // fall through to a button or an editable field in the presenting page.
+    if (node.accessibility?.adds(Trait.modal) == true) return node;
+    if (!(ui.Offset.zero & node.frame.size).contains(local)) return null;
+    return node.kind == NodeKind.textField || (node.kind == NodeKind.button && node.isEnabled) ? node : null;
   }
 
   /// The scroll views at a position, the inner ones first. What covers them, for example a sheet, keeps them still.

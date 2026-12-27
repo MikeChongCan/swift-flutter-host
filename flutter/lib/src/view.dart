@@ -78,6 +78,7 @@ class _SwiftViewState extends State<SwiftView> {
                 _Placed(
                   node,
                   key: ValueKey(node.id),
+                  accepts: (position) => host.scene.fieldAt(node, position),
                   child: IgnorePointer(
                     ignoring: !node.isTouchable,
                     child: Opacity(opacity: node.visibleOpacity, child: FieldSemantics(host, node, child: SwiftTextField(host, node, node.field!))),

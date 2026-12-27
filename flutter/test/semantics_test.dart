@@ -300,6 +300,24 @@ void main() {
     handle.dispose();
   });
 
+  testWidgets('a modal blocks taps on underlying buttons and fields until dismissed', (tester) async {
+    await show(tester, (writer) => writer
+      ..button(1, [0, 0, 200, 40])
+      ..field(2, [0, 50, 200, 40], '', 'name')
+      ..node(3, 0, [0, 0, 200, 200], () {})
+      ..says(3, added: _modal)
+      ..button(4, [0, 0, 44, 44])
+      ..children(3, [4])
+      ..children(0, [1, 2, 3]));
+    final scene = host.scene, field = scene.nodes[2]!;
+    expect(scene.buttonAt(const Offset(10, 10))?.id, 4);
+    expect(scene.buttonAt(const Offset(100, 20)), isNull);
+    expect(scene.fieldAt(field, const Offset(100, 60)), isFalse);
+    await change(tester, (writer) => writer.children(0, [1, 2]));
+    expect(scene.buttonAt(const Offset(100, 20))?.id, 1);
+    expect(scene.fieldAt(field, const Offset(100, 60)), isTrue);
+  });
+
   testWidgets('behind a modal view and in a view without opacity nothing is read', (tester) async {
     final handle = tester.ensureSemantics();
     await show(tester, (writer) => writer
