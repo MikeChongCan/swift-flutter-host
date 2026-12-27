@@ -114,6 +114,28 @@ void main() {
     expect(rect.size.width, closeTo(40, .001));
     expect(rect.size.height, closeTo(100, .001));
   });
+  test('a vanishing edge never reaches semantics or scroll movers', () {
+    final w = Writer();
+    w
+      ..node(1, 10, [0, 0, 100, 60], () => w.scroll([200, 200], flags: 0x3f))
+      ..node(2, 0x61, [0, 70, 64, 20], () => w.f32s([1, 0, -1 / 64, 0, 1, 0, 0, 0, 1]))
+      ..field(3, [0, 0, 64, 20], 'pole', 'placeholder')
+      ..field(4, [0, 0, 20, 20], 'finite', 'placeholder')
+      ..field(5, [0, 0, 16, 8], 'inset', 'placeholder')
+      ..children(0, [1])
+      ..children(1, [2, 4])
+      ..children(2, [3, 5]);
+    final scene = Scene()..apply(w.batch(minor: 2));
+    final offsets = <double>[];
+    scene.nodes[1]!.movers
+      ..[Axis.horizontal] = offsets.add
+      ..[Axis.vertical] = offsets.add;
+    scene.nodes[3]!.reveal();
+    expect(scene.spokenFields.keys, [5, 4]);
+    expect(offsets, isEmpty);
+    expect(scene.reports.single, contains('projectionEffect'));
+  });
+
   late FakeLibrary library;
   late SwiftHost host;
 
@@ -151,6 +173,21 @@ void main() {
       if (node.label.isNotEmpty) node.label,
   ];
   void perform(SemanticsNode node, SemanticsAction action, [Object? argument]) => node.owner!.performAction(node.id, action, argument);
+
+  testWidgets('a vanishing edge is reported once and never enters the semantics tree', (tester) async {
+    await show(tester, (w) => w
+      ..node(1, 10, [0, 0, 100, 60], () => w.scroll([100, 200]))
+      ..node(2, 0x61, [0, 70, 64, 20], () => w.f32s([1, 0, -1 / 64, 0, 1, 0, 0, 0, 1]))
+      ..text(3, [0, 0, 64, 20], 'pole')
+      ..text(4, [0, 0, 20, 20], 'finite')
+      ..children(0, [1])
+      ..children(1, [2, 4])
+      ..children(2, [3]));
+    await tester.pump();
+    expect(labels(tester), contains('finite'));
+    expect(labels(tester), isNot(contains('pole')));
+    expect(library.logs.where((line) => line.contains('projectionEffect')), hasLength(1));
+  });
 
   testWidgets('custom content and alternate names reach the reader', (tester) async {
     final handle = tester.ensureSemantics();

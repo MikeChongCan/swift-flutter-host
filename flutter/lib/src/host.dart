@@ -150,6 +150,13 @@ void _writeMetrics(NativeViewMetrics target, _Metrics metrics) {
 class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
   SwiftHost._(this.native, ImageCatalog images) : scene = Scene(images: images) {
     scene.onImageError = _imageFailed;
+    scene.onProjectionError = (message) {
+      native.log('unsupported $message');
+      // A reader can discover this while Flutter is assembling semantics.
+      scheduleMicrotask(() {
+        if (!_isClosed) notifyListeners();
+      });
+    };
   }
 
   final NativeLibrary native;

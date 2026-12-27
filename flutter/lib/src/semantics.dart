@@ -294,6 +294,8 @@ class _Reader {
     final tap = !takesTouches ? null : node.kind == NodeKind.button ? (node._takesTap ? node._tap : null) : around.tap;
 
     SpokenElement? element() {
+      // A child can still have finite bounds inside a larger projected frame.
+      if (!node.hasFiniteBounds(bounds)) return null;
       final cut = around.cut?.intersect(bounds);
       if (cut != null && (cut.width <= 0 || cut.height <= 0)) return null;
       final clip = around.clip, seen = clip == null ? bounds : bounds.intersect(clip), isSeen = seen.width > 0 && seen.height > 0;
@@ -333,6 +335,7 @@ class _Reader {
 
     final cut = node.childClipBounds;
     final inner = cut == null ? null : MatrixUtils.transformRect(matrix, cut);
+    if (inner != null && !node.hasFiniteBounds(inner)) return;
     final surroundings = _Surroundings(
       matrix: matrix.multiplied(Matrix4.translationValues(-node.scrollOffset.dx, -node.scrollOffset.dy, 0)),
       clip: inner == null ? around.clip : around.clip?.intersect(inner) ?? inner,

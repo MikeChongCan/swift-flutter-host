@@ -334,6 +334,13 @@ class SceneNode {
     return own;
   }
 
+  /// At the vanishing line the projected rectangle has no finite extent.
+  bool hasFiniteBounds(ui.Rect bounds) {
+    if (bounds.isFinite && bounds.size.isFinite) return true;
+    _scene?._reportProjectionError();
+    return false;
+  }
+
   /// Scrolls it into view, in all scroll views around it.
   void reveal() {
     // Scroll offsets are local distances. Project into each viewport before
@@ -347,6 +354,7 @@ class SceneNode {
         continue;
       }
       final target = MatrixUtils.transformRect(from, bounds).shift(-node.scrollOffset);
+      if (!hasFiniteBounds(target)) return;
       final view = ui.Offset.zero & node.frame.size;
       double move(double start, double end, double from, double to) => start < from || end - start > to - from ? start - from : math.max(0, end - to);
       final dx = move(target.left, target.right, view.left, view.right), dy = move(target.top, target.bottom, view.top, view.bottom);
@@ -533,6 +541,15 @@ class Scene {
 
   /// What the app uses and Swift or this package does not support. Swift has logged it.
   final reports = <String>[];
+
+  void Function(String message) onProjectionError = (_) {};
+
+  void _reportProjectionError() {
+    const message = 'projectionEffect / rotation3DEffect: non-finite bounds for accessibility or scrolling';
+    if (reports.contains(message)) return;
+    reports.add(message);
+    onProjectionError(message);
+  }
 
   /// What Swift asks for and nobody has done yet.
   final services = <ServiceRequest>[];
