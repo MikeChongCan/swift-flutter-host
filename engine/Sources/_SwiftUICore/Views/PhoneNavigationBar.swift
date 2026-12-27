@@ -3,6 +3,17 @@ import Foundation
 import CoreGraphics
 #endif
 
+private enum PhoneSheetKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    var isPhoneSheet: Bool {
+        get { self[PhoneSheetKey.self] }
+        set { self[PhoneSheetKey.self] = newValue }
+    }
+}
+
 private struct PhoneBarOptions {
     var mode: NavigationBarItem.TitleDisplayMode = .automatic
     var hidden = false
@@ -14,9 +25,10 @@ struct _NavigationBarOptions: ViewModifier {
     let api: String
     @Environment(\.interfaceFamily) private var family
     @Environment(\.navigationContext) private var context
+    @Environment(\.isPhoneSheet) private var isSheet
 
     @ViewBuilder func body(content: Content) -> some View {
-        if family == .phone && context != nil {
+        if family == .phone && (context != nil || isSheet) {
             content.transformPreference(NavigationBarOptionsKey.self) { options in
                 if mode != .automatic { options.mode = mode }
                 if hidden { options.hidden = true }
@@ -79,6 +91,7 @@ struct _PhoneNavigationLevel: View {
     @State private var source = LastValue<PhoneBarPreferences>()
 
     static let background = Color.dynamic(Color.rgb(242 / 255, 242 / 255, 247 / 255), Color.rgb(0, 0, 0))
+    static let sheetBackground = Color.dynamic(Color.rgb(242 / 255, 242 / 255, 247 / 255), Color.rgb(28 / 255, 28 / 255, 30 / 255))
 
     var body: some View {
         content
@@ -98,6 +111,7 @@ private struct _PhoneNavigationBar: View {
     let inlineByDefault: Bool
     @Environment(\.layoutDirection) private var direction
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.isPhoneSheet) private var isSheet
 
     var body: some View {
         let preferences = source.value
@@ -108,7 +122,8 @@ private struct _PhoneNavigationBar: View {
         let trailing = items.filter { $0.phonePlacement == .trailing }
         let principal = items.filter { $0.phonePlacement == .principal }
         let back = options.hidden ? nil : pop
-        let large = principal.isEmpty && title != nil && (options.mode == .large || (options.mode == .automatic && !inlineByDefault))
+        let large = principal.isEmpty && title != nil && (options.mode == .large || (options.mode == .automatic && (isSheet || !inlineByDefault)))
+        let background = isSheet ? _PhoneNavigationLevel.sheetBackground : _PhoneNavigationLevel.background
         let height = max(62, 41 * typeSize._scale + 21)
         let offset = max(0, preferences?.offset?.value?.y ?? 0)
         let collapsed = !large || offset >= height
@@ -118,7 +133,7 @@ private struct _PhoneNavigationBar: View {
                     HStack(spacing: 8) {
                         if let back {
                             Button("Back", systemImage: direction == .rightToLeft ? "chevron.right" : "chevron.left", action: back)
-                                .buttonStyle(PhoneBarButtonStyle(scale: typeSize._scale, enabled: true, icon: true))
+                                .buttonStyle(PhoneBarButtonStyle(icon: true))
                                 .labelStyle(.iconOnly)
                                 .accessibilityLabel("Back")
                                 .accessibilityAddTraits(.isButton)
@@ -138,7 +153,8 @@ private struct _PhoneNavigationBar: View {
                     HStack(spacing: 8) { PhoneBarItems(items: trailing) }
                 }
                 .padding(.horizontal, 16)
-                .background(_PhoneNavigationLevel.background, ignoresSafeAreaEdges: [.top, .leading, .trailing])
+                .padding(.top, isSheet ? 16 : 0)
+                .background(background, ignoresSafeAreaEdges: [.top, .leading, .trailing])
                 if large, let title {
                     title.font(.system(size: 34 * typeSize._scale, weight: .bold))
                         .lineLimit(1)
@@ -148,7 +164,7 @@ private struct _PhoneNavigationBar: View {
                         .padding(.bottom, 7)
                         .frame(maxWidth: .infinity, minHeight: height, alignment: direction == .rightToLeft ? .trailing : .leading)
                         .padding(.horizontal, 16)
-                        .background(_PhoneNavigationLevel.background, ignoresSafeAreaEdges: [.leading, .trailing])
+                        .background(background, ignoresSafeAreaEdges: [.leading, .trailing])
                         .offset(y: -min(offset, height))
                         .clipped()
                         .allowsHitTesting(false)
@@ -192,6 +208,7 @@ private struct PhoneBarLayout: Layout {
 
 private struct _PhoneBottomBar: View {
     let source: LastValue<PhoneBarPreferences>
+    @Environment(\.isPhoneSheet) private var isSheet
 
     var body: some View {
         let items = source.value?.items?.value.filter { $0.phonePlacement == .bottom } ?? []
@@ -203,7 +220,8 @@ private struct _PhoneBottomBar: View {
             }
             .padding(.horizontal, 16)
             .frame(minHeight: 44)
-            .background(_PhoneNavigationLevel.background, ignoresSafeAreaEdges: [.bottom, .leading, .trailing])
+            .background(isSheet ? _PhoneNavigationLevel.sheetBackground : _PhoneNavigationLevel.background,
+                        ignoresSafeAreaEdges: [.bottom, .leading, .trailing])
         }
         forUnsupportedItems()
     }
@@ -219,17 +237,17 @@ private struct _PhoneBottomBar: View {
 private struct PhoneBarItems: View {
     let items: [ToolbarEntry]
     @Environment(\.layoutDirection) private var direction
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         ForEach(items.indices, id: \.self) { index in
             let item = items[direction == .rightToLeft ? items.count - 1 - index : index]
             item.content
-                .buttonStyle(PhoneBarButtonStyle(
-                    scale: item.environment.dynamicTypeSize._scale,
-                    enabled: item.button?.isEnabled ?? item.environment.isEnabled,
-                    icon: item.button?.systemImage != nil
-                ))
+                .buttonStyle(PhoneBarButtonStyle(icon: item.button?.systemImage != nil))
                 .labelStyle(.iconOnly)
+                // An item captures its content environment at the toolbar site. Appearance
+                // follows the live bar even when the item itself has not changed.
+                .environment(\.colorScheme, scheme)
                 .environment(\.self, item.environment)
                 ._accessibility { properties in
                     if properties.label == nil { properties.label = item.button?.title ?? item.button?.help }
@@ -240,17 +258,26 @@ private struct PhoneBarItems: View {
 }
 
 private struct PhoneBarButtonStyle: ButtonStyle {
-    let scale: CGFloat
-    let enabled: Bool
     let icon: Bool
-    private static let fill = Color.dynamic(Color.rgb(244 / 255, 244 / 255, 248 / 255), Color.rgb(31 / 255, 31 / 255, 31 / 255))
 
     func makeBody(configuration: Configuration) -> some View {
+        PhoneBarButtonFace(configuration: configuration, icon: icon)
+    }
+}
+
+private struct PhoneBarButtonFace: View {
+    let configuration: ButtonStyleConfiguration
+    let icon: Bool
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.isEnabled) private var enabled
+    private static let fill = Color.dynamic(Color.rgb(244 / 255, 244 / 255, 248 / 255), Color.rgb(31 / 255, 31 / 255, 31 / 255))
+
+    var body: some View {
         configuration.label
-            .font(.system(size: 17 * scale, weight: .semibold))
+            .font(.system(size: 17 * typeSize._scale, weight: .semibold))
             .lineLimit(1)
             .foregroundStyle(configuration.role == .destructive ? Color.red : Color.primary)
-            .padding(.horizontal, icon ? 0 : 8)
+            .padding(.horizontal, icon ? 0 : 14)
             .frame(minWidth: 36, minHeight: 36)
             .background(Self.fill, in: Capsule())
             .frame(minWidth: 44, minHeight: 44)

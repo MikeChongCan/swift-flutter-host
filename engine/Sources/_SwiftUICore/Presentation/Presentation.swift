@@ -220,7 +220,8 @@ struct _PresentationContent: View {
         let entry = AnyAttribute.withoutDependencies { view.attribute.value.entry }
         var contentInputs = inputs.requesting(PresentationAppearanceKey.self)
         let isSheet = entry.kind == .sheet || entry.kind == .fullScreenCover
-        if isSheet { contentInputs = contentInputs.requesting(ToolbarItemsKey.self) }
+        let desktopToolbar = isSheet && inputs.host.renderer.backend.interfaceFamily == .desktop
+        if desktopToolbar { contentInputs = contentInputs.requesting(ToolbarItemsKey.self) }
         let needsBack = isSheet && inputs.host.renderer.backend.interfaceFamily == .phone
         if needsBack { contentInputs = contentInputs.requesting(NavigationBackKey.self) }
         var outputs = entry.make(contentInputs)
@@ -234,7 +235,7 @@ struct _PresentationContent: View {
             observer.onChange = { value in host.enqueueAfterUpdate { entry.appearanceBox.appearance = value } }
             observer.isEager = true
         }
-        if isSheet {
+        if desktopToolbar {
             // The sheet shows its own toolbar items (`_SheetActionBar`); the window's toolbar doesn't get them.
             if let items = outputs.preferences.attribute(for: ToolbarItemsKey.self, in: inputs.subgraph) {
                 let observer = Attribute<[ToolbarEntry]>(inputs.subgraph, isEqual: { $0 == $1 }) { items.value }
@@ -274,6 +275,8 @@ struct _PresentationChrome: View {
         let radius = appearance.cornerRadius ?? 10
         let insets = family == .phone ? safeAreas.value.combined.physical(direction) : EdgeInsets()
         switch entry.kind {
+        case .sheet where family == .phone:
+            PhoneSheet(entry: entry, insets: insets)
         case .sheet:
             let actions = entry.toolbar.value.filter { !$0.isSidebarItem && $0.search == nil && $0.placement != .principal }
             ZStack {
@@ -282,24 +285,28 @@ struct _PresentationChrome: View {
                     _PresentationContent(entry: entry)
                     if !actions.isEmpty { _SheetActionBar(items: actions) }
                 }
-                    .frame(minWidth: family == .phone ? 0 : appearance.sizing.minimumSize.width,
-                           idealWidth: appearance.sizing.idealSize?.width,
-                           maxWidth: family == .phone ? 600 : nil,
-                           minHeight: family == .phone ? 0 : appearance.sizing.minimumSize.height,
-                           idealHeight: appearance.sizing.idealSize?.height)
+                    .frame(minWidth: appearance.sizing.minimumSize.width, idealWidth: appearance.sizing.idealSize?.width,
+                           minHeight: appearance.sizing.minimumSize.height, idealHeight: appearance.sizing.idealSize?.height)
                     .background(RoundedRectangle(cornerRadius: radius).fill(appearance.background ?? AnyShapeStyle(Color.controlBackground)))
                     .clipShape(RoundedRectangle(cornerRadius: radius))
                     .shadow(color: .black.opacity(0.3), radius: 16, y: 6)
-                    .padding(insets.adding(EdgeInsets(.all, family == .phone ? 16 : 40)))
+                    .padding(40)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
+        case .fullScreenCover where family == .phone:
+            _PhoneNavigationLevel(content: AnyView(_PresentationContent(entry: entry)), pop: nil, inlineByDefault: false)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .padding(insets)
+                .background(Rectangle().fill(appearance.background ?? AnyShapeStyle(BackgroundStyle())))
+                .contentShape(Rectangle())
+                .environment(\.isPhoneSheet, false)
+                .transition(.move(edge: .bottom))
         case .fullScreenCover:
             let actions = entry.toolbar.value.filter { !$0.isSidebarItem && $0.search == nil && $0.placement != .principal }
             VStack(spacing: 0) {
                 _PresentationContent(entry: entry).frame(maxWidth: .infinity, maxHeight: .infinity)
                 if !actions.isEmpty { _SheetActionBar(items: actions) }
             }
-            .padding(insets)
             .background(Rectangle().fill(appearance.background ?? AnyShapeStyle(BackgroundStyle())))
             .transition(.move(edge: .bottom))
         case .windowCover:
@@ -334,6 +341,33 @@ struct _PresentationChrome: View {
                     .opacity(measuring ? 0 : 1)
             }
         }
+    }
+}
+
+private struct PhoneSheet: View {
+    let entry: PresentationEntry
+    let insets: EdgeInsets
+
+    var body: some View {
+        let appearance = entry.appearance
+        let radius = max(0, appearance.cornerRadius ?? 44)
+        let surface = UnevenRoundedRectangle(topLeadingRadius: radius, topTrailingRadius: radius)
+        ZStack {
+            Color.black.opacity(0.2).accessibilityHidden(true)
+            // A nested NavigationStack consumes its own preferences. Bare sheets
+            // use this same bar, including the captured dismiss environment.
+            _PhoneNavigationLevel(content: AnyView(_PresentationContent(entry: entry)), pop: nil, inlineByDefault: false)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .padding(EdgeInsets(leading: insets.leading, bottom: insets.bottom, trailing: insets.trailing))
+                .background(Rectangle().fill(appearance.background ?? AnyShapeStyle(_PhoneNavigationLevel.sheetBackground)))
+                .clipShape(surface)
+                .frame(maxWidth: 600, maxHeight: .infinity)
+                .padding(.top, insets.top)
+                .environment(\.isPhoneSheet, true)
+                .transition(.move(edge: .bottom))
+        }
+        // Both the backdrop and the sheet belong to the modal accessibility group.
+        .contentShape(Rectangle())
     }
 }
 

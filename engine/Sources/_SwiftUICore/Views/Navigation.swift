@@ -114,6 +114,7 @@ public struct NavigationStack<Root: View>: View {
     @Environment(\.layoutDirection) private var direction
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.isPresented) private var isPresented
+    @Environment(\.isPhoneSheet) private var isSheet
 
     public init(@ViewBuilder root: () -> Root) {
         self.root = root()
@@ -157,9 +158,9 @@ public struct NavigationStack<Root: View>: View {
         if family == .phone {
             GeometryReader { proxy in
                 ZStack {
-                    phoneLevel(0, content: AnyView(root), depth: depth, width: proxy.size.width)
+                    phoneLevel(0, content: AnyView(root), depth: depth, proxy: proxy)
                     ForEach(Array(path.wrappedValue.enumerated()), id: \.offset) { index, value in
-                        phoneLevel(index + 1, content: destination(for: value), depth: depth, width: proxy.size.width)
+                        phoneLevel(index + 1, content: destination(for: value), depth: depth, proxy: proxy)
                             .environment(\.dismiss, DismissAction { if path.wrappedValue.count > index { path.wrappedValue.removeLast(path.wrappedValue.count - index) } })
                             .environment(\.isPresented, true)
                     }
@@ -167,7 +168,7 @@ public struct NavigationStack<Root: View>: View {
                 .animation(reduceMotion ? nil : .easeInOut(duration: 0.35), value: depth)
             }
             .clipped()
-            .background(_PhoneNavigationLevel.background)
+            .background(isSheet ? _PhoneNavigationLevel.sheetBackground : _PhoneNavigationLevel.background)
             .transformPreference(NavigationBackKey.self) { nested in
                 if depth > 0 { nested.append(path) }
             }
@@ -202,8 +203,11 @@ public struct NavigationStack<Root: View>: View {
         }
     }
 
-    private func phoneLevel(_ index: Int, content: AnyView, depth: Int, width: CGFloat) -> some View {
+    private func phoneLevel(_ index: Int, content: AnyView, depth: Int, proxy: GeometryProxy) -> some View {
         let active = index == depth
+        let width = proxy.size.width
+        let sides = proxy.safeAreaInsets
+        let maxWidth: CGFloat = sides.leading > 0 || sides.trailing > 0 ? .infinity : 700
         let path = self.path
         let pop: @MainActor () -> Void = {
             guard path.wrappedValue.count == index else { return }
@@ -211,9 +215,9 @@ public struct NavigationStack<Root: View>: View {
         }
         let offset = active ? 0 : width * (direction == .rightToLeft ? 0.3 : -0.3)
         return _PhoneNavigationLevel(content: content, pop: index == 0 ? nil : pop, inlineByDefault: isPresented)
-            .frame(maxWidth: 700, maxHeight: .infinity)
+            .frame(maxWidth: maxWidth, maxHeight: .infinity)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(_PhoneNavigationLevel.background)
+            .background(isSheet ? _PhoneNavigationLevel.sheetBackground : _PhoneNavigationLevel.background)
             .allowsHitTesting(active)
             .accessibilityHidden(!active)
             .transformPreference(NavigationBackKey.self) { if !active { $0 = [] } }
