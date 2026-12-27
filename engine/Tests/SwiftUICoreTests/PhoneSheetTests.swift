@@ -68,8 +68,10 @@ struct PhoneSheetTests {
                 Text("Content").presentationDetents([.medium, .large])
             })
             host.graph.setEnvironment { $0.phoneDisplayCornerRadius = display }
+            host.flush()
             host.finishAnimations()
-            let drag = try #require(host.allViews.compactMap { $0.node?.actions.sheetDrag }.first)
+            let actions = host.allViews.compactMap { $0.node?.actions.sheetDrag }
+            let drag = try #require(actions.first)
             #expect(drag.glassRadius == 40 * scale)
             #expect(drag.glassBottomRadius == expected * scale)
         }
@@ -77,7 +79,8 @@ struct PhoneSheetTests {
             Text("Content").presentationDetents([.medium, .large]).presentationCornerRadius(16)
         })
         host.finishAnimations()
-        let drag = try #require(host.allViews.compactMap { $0.node?.actions.sheetDrag }.first)
+        let actions = host.allViews.compactMap { $0.node?.actions.sheetDrag }
+        let drag = try #require(actions.first)
         #expect(drag.glassRadius == 16 * scale)
         #expect(drag.glassBottomRadius == 16 * scale)
     }

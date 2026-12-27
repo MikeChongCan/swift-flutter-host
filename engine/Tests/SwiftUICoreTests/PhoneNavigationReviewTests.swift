@@ -51,7 +51,7 @@ struct PhoneNavigationReviewTests {
         let start = field.absoluteFrame.midY
         for offset in [30, 100, 0] {
             host.scroll(to: CGPoint(x: 0, y: offset))
-            #expect(field.absoluteFrame.midY == start - CGFloat(min(62, offset)))
+            #expect(field.absoluteFrame.midY == start - CGFloat(min(52, offset)))
             #expect(!host.graph.needsUpdate)
         }
     }

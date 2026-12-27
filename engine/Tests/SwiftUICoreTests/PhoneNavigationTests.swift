@@ -65,11 +65,14 @@ struct PhoneNavigationTests {
     @Test func inlineSheetReservesTopMarginAndClearance() {
         let host = phone(Text("Root").sheet(isPresented: .constant(true)) {
             NavigationStack {
-                VStack { Text("Body"); Spacer() }.navigationTitle("Sheet").navigationBarTitleDisplayMode(.inline)
+                GeometryReader { _ in Text("Body") }.navigationTitle("Sheet").navigationBarTitleDisplayMode(.inline)
             }
         })
         host.finishAnimations()
-        #expect(host.view(withText: "Body")?.absoluteFrame.minY == 62 + 70)
+        let bodyTop = host.view(withText: "Body")?.absoluteFrame.minY
+        #expect(bodyTop == 132)
+        let titleCenter = host.view(withText: "Sheet")?.absoluteFrame.midY
+        #expect(titleCenter == 100)
     }
 
     @Test func firstLayoutAndScrollCollapse() throws {
