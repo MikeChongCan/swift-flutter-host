@@ -41,6 +41,9 @@ extension Shared {
         @Test func theSizeComesFromTheFile() {
             #expect(UIImage(data: png)?.size == CGSize(width: 3, height: 2))
             #expect(UIImage(data: png)?.scale == 1)
+            #expect(UIImage(data: png, scale: 2)?.size == CGSize(width: 1.5, height: 1))
+            #expect(UIImage(data: png, scale: 2)?.scale == 2)
+            #expect(UIImage(data: png, scale: .nan) == nil)
             #expect(UIImage(data: jpeg(orientation: nil))?.size == CGSize(width: 640, height: 480))
             #expect(UIImage(data: jpeg(orientation: 3))?.size == CGSize(width: 640, height: 480))
             #expect(UIImage(data: jpeg(orientation: 6))?.size == CGSize(width: 480, height: 640))

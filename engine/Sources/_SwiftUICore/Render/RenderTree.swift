@@ -494,6 +494,8 @@ public protocol RenderBackend: PlatformServices {
     func readPasteboardString() -> String?
     /// Decodes image data (PNG, JPEG, ...) into a platform image.
     func decodeImage(_ data: Data, scale: CGFloat) -> PlatformImage?
+    /// Whether the backend draws cap insets and tiles for bitmap images.
+    var supportsImageResizing: Bool { get }
     /// The same cut to `maxPixelSize` on its long side, without holding up the main thread where the backend can.
     func decodeImage(_ data: Data, maxPixelSize: Int?) async -> PlatformImage?
     /// Called before the renderer applies a batch of changes (a commit or an animation frame); every
@@ -532,6 +534,7 @@ extension RenderBackend {
     public func writeToPasteboard(_ items: [Any]) {}
     public func performHapticFeedback(_ feedback: SensoryFeedback) {}
     public func decodeImage(_ data: Data, scale: CGFloat) -> PlatformImage? { nil }
+    public var supportsImageResizing: Bool { false }
     public func decodeImage(_ data: Data, maxPixelSize: Int?) async -> PlatformImage? { decodeImage(data, scale: 1) }
     public func readPasteboard() -> [NSItemProvider] { [] }
     public func readPasteboardString() -> String? { nil }

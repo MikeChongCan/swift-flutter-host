@@ -1,4 +1,6 @@
 import Foundation
+import CoreTransferable
+import UniformTypeIdentifiers
 #if canImport(CoreGraphics)
 import CoreGraphics
 #endif
@@ -13,6 +15,8 @@ public struct ResolvedImage: Hashable, Sendable {
 
     public var source: Source
     public var isResizable: Bool
+    public var capInsets = EdgeInsets()
+    public var resizingMode: Image.ResizingMode = .stretch
     /// Symbol point size (from the font) for SF Symbols.
     public var pointSize: CGFloat
     public var weight: Font.Weight
@@ -65,6 +69,21 @@ public struct PlatformImage: Hashable, @unchecked Sendable {
 /// Sendable as Apple's is: its source never changes, and a platform image's object isn't mutated after it's made.
 extension Image: @unchecked Sendable {}
 
+extension Image: Transferable {
+    public static var transferRepresentation: some TransferRepresentation {
+        DataRepresentation(importedContentType: .png, importing: importedImage)
+        DataRepresentation(importedContentType: .jpeg, importing: importedImage)
+    }
+
+    private static func importedImage(_ data: Data) async throws -> Image {
+        guard let file = _EncodedImage(data: data) else { throw CocoaError(.fileReadCorruptFile) }
+        return await MainActor.run {
+            let platform = ImageDecoder.backend?.decodeImage(data, scale: 1) ?? PlatformImage(object: file, size: file.size)
+            return Image(_platformImage: platform)
+        }
+    }
+}
+
 public struct Image: Equatable {
     public enum Scale: Hashable, Sendable { case small, medium, large }
     public enum Interpolation: Hashable, Sendable { case none, low, medium, high }
@@ -81,6 +100,8 @@ public struct Image: Equatable {
 
     var source: ResolvedImage.Source
     var isResizable = false
+    var capInsets = EdgeInsets()
+    var resizingMode: ResizingMode = .stretch
     var isTemplate: Bool
     var variableValue: Double?
     var accessibilityLabel: String?
@@ -124,11 +145,12 @@ public struct Image: Equatable {
 
     public enum ResizingMode: Hashable, Sendable { case tile, stretch }
 
-    /// Always stretched as a whole.
     public func resizable(capInsets: EdgeInsets = EdgeInsets(), resizingMode: ResizingMode = .stretch) -> Image {
         var copy = self
         copy.isResizable = true
-        return _noteUnsupported(copy, capInsets != EdgeInsets() || resizingMode == .tile, "resizable capInsets or tile")
+        copy.capInsets = capInsets
+        copy.resizingMode = resizingMode
+        return copy
     }
 
     public enum TemplateRenderingMode: Hashable, Sendable { case template, original }
@@ -153,6 +175,8 @@ public struct Image: Equatable {
         var resolved = ResolvedImage(source: source, isResizable: isResizable, pointSize: font.size, weight: font.weight, tint: tint, scale: environment.imageScale, variableValue: variableValue)
         resolved.accessibilityLabel = accessibilityLabel
         resolved.isDecorative = isDecorative
+        resolved.capInsets = capInsets
+        resolved.resizingMode = resizingMode
         if environment._isRedacted { resolved.redactedColor = ForegroundStyle()._resolveColor(in: environment) }
         if case .system = source {
             resolved.layoutDirection = environment.layoutDirection
@@ -174,13 +198,18 @@ extension Image: View {
     public static func _makeView(view: _GraphValue<Image>, inputs: _ViewInputs) -> _ViewOutputs {
         let inputs = inputs.with(path: "Image")
         let environment = inputs.environment
+        let backend = inputs.host.renderer.backend
+        let path = inputs.path
         let resolved = Attribute<ResolvedImage>(inputs.subgraph, isEqual: { $0 == $1 }) {
-            view.attribute.value.resolve(in: environment.value)
+            let image = view.attribute.value.resolve(in: environment.value)
+            if !backend.supportsImageResizing, image.capInsets != EdgeInsets() || image.resizingMode == .tile {
+                backend.reportUnsupported("resizable capInsets or tile", path: path)
+            }
+            return image
         }
         inputs.makeLeafPlatformNode { .image(resolved.value) }
         let services = inputs.services
         let tracer = inputs.tracer
-        let path = inputs.path
         let layout = inputs.makeLayoutAttribute {
             ImageLayoutComputer(image: resolved.value, services: services, path: path, tracer: tracer)
         }
