@@ -745,6 +745,14 @@ struct _ListRows<Content: View>: View {
         let accessoryRole = Attribute(inputs.subgraph, value: ListElementRole.accessory)
         listInputs.flattensSections = true
         listInputs.outlineLevel = 0
+        if inputs.host.renderer.backend.interfaceFamily == .phone {
+            // Elements capture their environment before the row modifier runs.
+            listInputs.environment = Attribute(inputs.subgraph) {
+                var environment = inputs.environment.value
+                environment.labelColors.levelsOfPrimary = true
+                return environment
+            }
+        }
         let rows = Content._makeViewList(view: view.project(inputs) { $0.content }, inputs: listInputs).list
         let list = ViewList(nodes: [
             .nested(.index(0), accessory.mapElements(in: inputs.subgraph) { element in
@@ -974,13 +982,15 @@ public struct Section<Parent: View, Content: View, Footer: View>: View {
             traits[ListElementRoleKey.self] = Attribute(inputs.subgraph, value: role)
             return .element(ViewListElement(traits: traits) { placement in
                 var child = inputs.instantiate(placement)
-                // Headers style their own content. Only the footer needs the
-                // row wrapper's typography alongside the section environment.
-                if role == .footer, placement.host.renderer.backend.interfaceFamily == .phone {
+                // Headers and footers use the surrounding ground's label colors.
+                if placement.host.renderer.backend.interfaceFamily == .phone {
                     child.environment = Attribute(placement.subgraph) {
                         var environment = inputs.environment.value
-                        environment.font = placement.environment.value.font
-                        environment.foregroundStyles = placement.environment.value.foregroundStyles
+                        environment.labelColors.levelsOfPrimary = false
+                        if role == .footer {
+                            environment.font = placement.environment.value.font
+                            environment.foregroundStyles = placement.environment.value.foregroundStyles
+                        }
                         return environment
                     }
                 }
