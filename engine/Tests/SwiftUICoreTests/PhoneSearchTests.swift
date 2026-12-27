@@ -44,6 +44,22 @@ struct PhoneSearchTests {
         #expect(!host.graph.hasActiveAnimations)
     }
 
+    @Test func bottomSearchKeepsItsOuterMarginAcrossHomeInsets() throws {
+        let host = TestHost(Screen(model: SearchModel()), size: CGSize(width: 393, height: 700), interfaceFamily: .phone)
+        for inset: CGFloat in [0, 34, 0] {
+            host.graph.setSafeAreaInsets(container: EdgeInsets(top: 62, bottom: inset), keyboard: EdgeInsets())
+            host.flush()
+            let input = try field(host)
+            #expect(input.absoluteFrame.midY == 648)
+            let face = try #require(host.allViews.first { view in
+                guard case .shape(let shape) = view.content, shape.fill != nil else { return false }
+                return view.absoluteFrame.height == 48 && view.absoluteFrame.contains(input.absoluteFrame)
+            })
+            #expect(face.absoluteFrame == CGRect(x: 28, y: 624, width: 337, height: 48))
+            idle(host)
+        }
+    }
+
     @Test func filtersWhileEditingAndFollowsKeyboard() throws {
         let model = SearchModel()
         let host = TestHost(Screen(model: model), size: CGSize(width: 402, height: 874), interfaceFamily: .phone)

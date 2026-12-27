@@ -54,6 +54,15 @@ struct PhoneSheetTests {
         #expect(host.view(withText: "Save")?.absoluteFrame.midY == 100)
         #expect(host.view(withText: "Cancel")?.absoluteFrame.midY == 100)
         #expect(host.graph.windowToolbar.items.isEmpty)
+        for label in ["Cancel", "Save"] {
+            let text = try #require(host.view(withText: label)).absoluteFrame
+            let face = try #require(host.allViews.first { view in
+                guard case .shape(let shape) = view.content, shape.fill != nil else { return false }
+                return view.absoluteFrame.height == 44 && view.absoluteFrame.contains(text)
+            })
+            #expect(face.absoluteFrame.minX == text.minX - 16)
+            #expect(face.absoluteFrame.maxX == text.maxX + 16)
+        }
         let scroll = try #require(host.allViews.first { if case .scrollView = $0.content { return true }; return false })
         host.graph.setSafeAreaInsets(container: safe, keyboard: EdgeInsets(bottom: 328))
         host.flush()
@@ -124,13 +133,17 @@ struct PhoneSheetTests {
             host.flush()
             host.finishAnimations()
             let symbol = try #require(host.allViews.first { if case .image = $0.content { return true }; return false })
-            let capsule = try #require(host.allViews.first { if case .shape = $0.content { return $0.frame.size == CGSize(width: 36, height: 36) }; return false })
+            let capsule = try #require(host.allViews.first { view in
+                guard case .shape(let shape) = view.content, shape.fill != nil else { return false }
+                return view.frame.size == CGSize(width: 44, height: 44)
+            })
             guard case .image(let image) = symbol.content, case .shape(let face) = capsule.content else {
                 Issue.record("Expected symbol and capsule")
                 return
             }
             let expected = scheme == .dark ? Color.rgb(31 / 255, 31 / 255, 31 / 255) : Color.rgb(244 / 255, 244 / 255, 248 / 255)
             #expect(face.fill == expected)
+            #expect(image.pointSize == 22 && image.weight == .regular)
             #expect(image.tint == Color.primary.resolve(in: host.graph._environment))
         }
     }

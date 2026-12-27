@@ -363,7 +363,7 @@ private struct PhoneBarItems: View {
     var body: some View {
         ForEach(direction == .rightToLeft ? Array(items.reversed()) : items, id: \.id) { item in
             item.content
-                .buttonStyle(PhoneBarButtonStyle(icon: item.button?.systemImage != nil))
+                .buttonStyle(PhoneBarButtonStyle(icon: item.button?.systemImage != nil, confirmation: item.placement == .confirmationAction))
                 .labelStyle(.iconOnly)
                 // An item captures its content environment at the toolbar site. Appearance
                 // follows the live bar even when the item itself has not changed.
@@ -379,9 +379,10 @@ private struct PhoneBarItems: View {
 
 private struct PhoneBarButtonStyle: ButtonStyle {
     let icon: Bool
+    var confirmation = false
 
     func makeBody(configuration: Configuration) -> some View {
-        PhoneBarButtonFace(configuration: configuration, icon: icon)
+        PhoneBarButtonFace(configuration: configuration, icon: icon, confirmation: confirmation)
     }
 }
 
@@ -390,17 +391,39 @@ private struct PhoneBarButtonFace: View {
     let icon: Bool
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.isEnabled) private var enabled
-    private static let fill = Color.dynamic(Color.rgb(244 / 255, 244 / 255, 248 / 255), Color.rgb(31 / 255, 31 / 255, 31 / 255))
+    let confirmation: Bool
 
     var body: some View {
+        let size = icon ? PhoneMetrics.Bar.symbolSize : 17
+        let weight: Font.Weight = icon ? .regular : confirmation ? .semibold : .medium
         configuration.label
-            .font(.system(size: 17 * typeSize._scale, weight: .semibold))
+            .font(.system(size: size * typeSize._scale, weight: weight))
             .lineLimit(1)
             .foregroundStyle(configuration.role == .destructive ? Color.red : Color.primary)
-            .padding(.horizontal, icon ? 0 : 14)
-            .frame(minWidth: 36, minHeight: 36)
-            .background(Self.fill, in: Capsule())
-            .frame(minWidth: 44, minHeight: 44)
+            .padding(.horizontal, icon ? 0 : PhoneMetrics.Bar.textPadding)
+            .frame(minWidth: PhoneMetrics.Bar.buttonHeight, minHeight: PhoneMetrics.Bar.buttonHeight)
+            .background { PhoneBarCapsule() }
             .opacity(!enabled ? 0.4 : configuration.isPressed ? 0.6 : 1)
+    }
+}
+
+/// Static glass. Two very low alpha silhouettes give the shadow its falloff
+/// without a blur filter or an offscreen compositing layer.
+struct PhoneBarCapsule: View {
+    var fill = PhoneMetrics.Bar.face
+
+    var body: some View {
+        let highlight = PhoneMetrics.Bar.highlight
+        ZStack {
+            Capsule().fill(Color.black.opacity(1 / 255)).padding(-5).offset(y: 5)
+            Capsule().fill(Color.black.opacity(2 / 255)).padding(-2).offset(y: 2)
+            Capsule().fill(fill)
+            Capsule().strokeBorder(PhoneMetrics.Bar.rim, lineWidth: PhoneMetrics.Bar.rimWidth)
+            Capsule().strokeBorder(LinearGradient(colors: [highlight, .clear, highlight],
+                                                  startPoint: .top, endPoint: .bottom),
+                                   lineWidth: PhoneMetrics.Bar.rimWidth)
+                .padding(PhoneMetrics.Bar.rimWidth)
+        }
+        .allowsHitTesting(false)
     }
 }

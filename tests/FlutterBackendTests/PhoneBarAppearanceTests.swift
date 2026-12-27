@@ -24,8 +24,10 @@ extension SessionTests {
             host.setMetrics(metrics)
             host.frame(time: 100 + Double(index), size: CGSize(width: 300, height: 600), pixelRatio: 2)
             let batch = Batch(try #require(host.takeBatch()))
-            let faces = batch.shapes.filter { $0.size == CGSize(width: 36, height: 36) }
-            #expect(faces.map(\.fill) == [dark ? 0xFF1F_1F1F : 0xFFF4_F4F8])
+            let faces = batch.shapes.filter { $0.size == CGSize(width: 44, height: 44) }
+            #expect(faces.compactMap(\.fill) == [dark ? 0xFF1F_1F1F : 0xFFF4_F4F8])
+            #expect(faces.compactMap(\.stroke) == [dark ? 0x12FF_FFFF : 0x1A00_0000])
+            #expect(batch.reports.isEmpty)
             #expect(batch.symbols.map(\.color) == [dark ? 0xFFFF_FFFF : 0xFF00_0000])
         }
     }

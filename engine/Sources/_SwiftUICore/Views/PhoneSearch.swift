@@ -70,14 +70,14 @@ struct _PhoneSearchable<Content: View>: View {
                 if rtl { glass }
             }
             .padding(.horizontal, 12)
-            .frame(maxWidth: .infinity, minHeight: max(48, 22 * typeSize._scale + 16))
-            .background(Capsule().fill(Color.dynamic(Color.rgb(1, 1, 1), Color.rgb(0.16, 0.16, 0.17))))
+            .frame(maxWidth: .infinity, minHeight: max(PhoneMetrics.Bar.searchHeight, 22 * typeSize._scale + 16))
+            .background { PhoneBarCapsule(fill: PhoneMetrics.Bar.searchFace) }
             .contentShape(Capsule())
             .onTapGesture { if enabled { focused = true } }
             if active && !rtl { cancel }
         }
-        .padding(.horizontal, bottom && !focused ? 28 : 8)
-        .padding(.vertical, 8)
+        .padding(.horizontal, bottom && !focused ? PhoneMetrics.Bar.searchMargin : PhoneMetrics.Bar.searchGap)
+        .modifier(PhoneSearchPadding(bottom: bottom))
     }
 
     private var editor: some View {
@@ -126,5 +126,25 @@ struct _PhoneSearchable<Content: View>: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Cancel")
+    }
+}
+
+/// The resting capsule has the same outer margin below as at either side.
+/// The host has already excluded the home indicator from its proposal.
+private struct PhoneSearchPadding: ViewModifier {
+    let bottom: Bool
+    typealias Body = Never
+
+    static func _makeView(modifier: _GraphValue<Self>, inputs: _ViewInputs,
+                          body: @escaping @MainActor (_ViewInputs) -> _ViewOutputs) -> _ViewOutputs {
+        let host = inputs.host
+        return inputs.makeUnaryLayout(component: "searchPadding", body: body) { child, path in
+            let safe = host.safeAreas.value
+            let gap = PhoneMetrics.Bar.searchGap
+            let resting = modifier.value.bottom && safe.keyboard.bottom <= safe.container.bottom
+            let lower = resting ? PhoneMetrics.Bar.searchMargin - safe.container.bottom : gap
+            return PaddingComputer(insets: EdgeInsets(top: gap, bottom: lower), child: child,
+                                   path: path, tracer: inputs.tracer)
+        }
     }
 }

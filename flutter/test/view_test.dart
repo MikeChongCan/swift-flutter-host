@@ -91,6 +91,13 @@ void main() {
       ..i32(0);
     _children(writer, [1]);
     await showBatch(tester, writer.batch());
+    expect(tester.widget<Text>(find.text('Find')).style!.color, const Color(0xFF909094));
+    final update = Writer();
+    _field(update, 1, prompt: 'Find', color: 0xFFFFFFFF, create: false);
+    library.batch(update.batch());
+    host.drain();
+    await tester.pump();
+    expect(tester.widget<Text>(find.text('Find')).style!.color, const Color(0xFF6D6D6D));
     await tester.showKeyboard(find.byType(EditableText));
     expect(tester.widget<EditableText>(find.byType(EditableText)).textInputAction, TextInputAction.search);
     await tester.testTextInput.receiveAction(TextInputAction.search);

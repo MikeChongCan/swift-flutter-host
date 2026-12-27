@@ -24,4 +24,19 @@ enum PhoneMetrics {
     static let menuChevronGap: CGFloat = 8 / 3
     static let menuAccessoryWidth: CGFloat = 38 / 3
     static let menuValueSpacing: CGFloat = 14 / 3
+
+    enum Bar {
+        static let buttonHeight: CGFloat = 44
+        static let textPadding: CGFloat = 16
+        static let symbolSize: CGFloat = 22
+        static let searchHeight: CGFloat = 48
+        static let searchMargin: CGFloat = 28
+        static let searchGap: CGFloat = 8
+
+        static let face = Color.dynamic(Color.rgb(244 / 255, 244 / 255, 248 / 255), Color.rgb(31 / 255, 31 / 255, 31 / 255))
+        static let searchFace = Color.dynamic(Color.rgb(248 / 255, 247 / 255, 252 / 255), Color.rgb(32 / 255, 32 / 255, 32 / 255))
+        static let rim = Color.dynamic(Color.rgb(0, 0, 0, 0.1), Color.rgb(1, 1, 1, 0.07))
+        static let highlight = Color.dynamic(Color.rgb(1, 1, 1), Color.rgb(1, 1, 1, 0.22))
+        static let rimWidth: CGFloat = 2 / 3
+    }
 }
