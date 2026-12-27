@@ -27,13 +27,15 @@ struct Doctor: ParsableCommand {
         let wanted: String
         let install: String
         let ok: Bool
+        let optional: Bool
 
-        init(_ name: String, _ found: String?, _ wanted: String, _ install: String, matches: Bool = true) {
+        init(_ name: String, _ found: String?, _ wanted: String, _ install: String, matches: Bool = true, optional: Bool = false) {
             self.name = name
             self.found = found
             self.wanted = wanted
             self.install = install
-            self.ok = found != nil && matches
+            self.optional = optional
+            self.ok = optional || (found != nil && matches)
         }
     }
 
@@ -55,7 +57,8 @@ struct Doctor: ParsableCommand {
         for target in platform.map({ [$0] }) ?? supported {
             print(target)
             for check in Self.checks(target, pins: pins, env: env, command: { try? capture($0) }) {
-                print("  \(check.ok ? "OK" : "FAIL") \(check.name) | found \(check.found ?? "missing") | wanted \(check.wanted) | \(check.install)")
+                let label = check.optional ? "OPTIONAL" : (check.ok ? "OK" : "FAIL")
+                print("  \(label) \(check.name) | found \(check.found ?? "missing") | wanted \(check.wanted) | \(check.install)")
                 if !check.ok { failed = true }
             }
         }
@@ -70,12 +73,12 @@ struct Doctor: ParsableCommand {
         if target == "ios" {
             return [
                 Check("Xcode", firstLine(["xcodebuild", "-version"], startingWith: "Xcode "), "Xcode with iOS SDK",
-                      "Install Xcode from the App Store and select it with xcode-select."),
+                      "Run brew install mas && mas install 497799835, then sudo xcode-select -s /Applications/Xcode.app."),
                 Check("iOS simulator SDK", firstLine(["xcrun", "--sdk", "iphonesimulator", "--show-sdk-version"]),
-                      "iOS SDK", "Install the iOS platform in Xcode Settings."),
+                      "iOS SDK", "Run xcodebuild -downloadPlatform iOS."),
                 Check("Tuist", firstLine(["tuist", "version"]), "Tuist in PATH", "Run brew install tuist."),
-                Check("super-build", firstLine(["which", "super-build"]), "super-build in PATH",
-                      "Install from https://github.com/MikeChongCan/super-build.")
+                Check("super-build", firstLine(["which", "super-build"]), "optional",
+                      "Uses xcodebuild when absent.", optional: true)
             ]
         }
 

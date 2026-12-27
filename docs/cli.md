@@ -18,7 +18,14 @@ The starter sorts trails by length. Select a trail to see its distance and descr
 
 Run commands from the project root. `doctor` checks the [toolchain pins](../cli/versions.env) and prints install instructions. It installs nothing.
 
-- On a Mac, run `swf doctor ios`, then `swf build ios` or `swf run ios`. Tuist and [super-build](https://github.com/MikeChongCan/super-build) use the iOS simulator. Select one with `--device "simulator name"` on `run`. iOS uses Apple’s SwiftUI.
+### iOS
+
+Install Xcode with an iOS simulator runtime and Tuist (`brew install tuist`). Run `swf doctor ios`, then `swf build ios` or `swf run ios`. The app uses Apple’s SwiftUI.
+
+Both commands print the selected builder. If [super-build](https://github.com/MikeChongCan/super-build) is on PATH, it handles the build or run. It is optional. Otherwise `xcodebuild` writes to `apple/.build/DerivedData`, which Git ignores. For `run`, `xcrun simctl` boots an available iOS simulator if needed, installs the app and launches it. The fallback prefers a booted simulator. Use `swf run ios --device "simulator name"` or pass a UDID from `xcrun simctl list devices available`.
+
+### Android and Windows
+
 - On Linux x64 or Apple silicon, follow [Android setup](get-started-android.mdoc). Run `swf doctor android`, `swf framework android`, then `swf build android`. The locally signed arm64 APK is in `flutter/app/build/app/outputs/flutter-apk/`. Use `swf run android --device DEVICE_ID` to build and launch it.
 - Windows x64 is **untested**. In a [Developer Command Prompt](get-started-windows.md) with the CLI on PATH, run `swf doctor windows`, `swf framework windows`, then `swf build windows` or `swf run windows`.
 

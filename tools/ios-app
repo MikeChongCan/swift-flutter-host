@@ -1,10 +1,56 @@
 #!/bin/bash
 # Run from the generated apple folder. Usage: ios-app build|run <scheme> [simulator]
 set -euo pipefail
-repo=$(cd "$(dirname "$0")/.." && pwd)
+action=$1 scheme=$2 requested=${3:-}
+workspace="$PWD/$scheme.xcworkspace"
+fail() { echo "error: $*" >&2; exit 1; }
+command -v tuist >/dev/null || fail "Missing Tuist. Run brew install tuist."
+for tool in xcodebuild xcrun; do
+  command -v "$tool" >/dev/null || fail "Missing $tool. Run brew install mas && mas install 497799835, then sudo xcode-select -s /Applications/Xcode.app."
+done
+
 tuist generate --no-open
-args=(--workspace "$PWD/$2.xcworkspace" --scheme "$2" --platform ios-simulator)
-if [ -n "${3:-}" ]; then args+=(--device "$3"); fi
-# A new app may not have a git repository yet.
-if ! git rev-parse --show-toplevel >/dev/null 2>&1; then args+=(--repo "$repo"); fi
-exec super-build xcode "$1" "${args[@]}" --format text
+if command -v super-build >/dev/null; then
+  echo "Building with super-build"
+  args=(--workspace "$workspace" --scheme "$scheme" --platform ios-simulator)
+  if [ -n "$requested" ]; then args+=(--device "$requested"); fi
+  # A new app may not have a git repository yet.
+  if ! git rev-parse --show-toplevel >/dev/null 2>&1; then
+    args+=(--repo "$(cd "$(dirname "$0")/.." && pwd)")
+  fi
+  exec super-build xcode "$action" "${args[@]}" --format text
+fi
+
+echo "Building with xcodebuild"
+derived="$PWD/.build/DerivedData"
+destination="generic/platform=iOS Simulator"
+if [ "$action" = run ]; then
+  # Match an exact name or UDID, preferring a booted simulator. Skip runtimes
+  # older than the template's deployment target and non-iOS devices.
+  device=$(xcrun simctl list devices available | awk -v wanted="$requested" '
+    /^-- / { ios = ($2 == "iOS" && $3 + 0 >= 18); next }
+    ios && /\((Booted|Shutdown)\)[[:space:]]*$/ {
+      name = $0
+      sub(/^[[:space:]]+/, "", name)
+      sub(/ \([[:xdigit:]-]+\) \((Booted|Shutdown)\)[[:space:]]*$/, "", name)
+      id = $(NF-1)
+      gsub(/[()]/, "", id)
+      if (wanted != "" && wanted != name && wanted != id) next
+      if (!first) first = id
+      if (!booted && $NF == "(Booted)") booted = id
+    }
+    END { print booted ? booted : first }')
+  [ -n "$device" ] || fail "No matching iOS simulator. Run xcodebuild -downloadPlatform iOS and xcrun simctl list devices available."
+  destination="platform=iOS Simulator,id=$device"
+fi
+
+xcodebuild -workspace "$workspace" -scheme "$scheme" -configuration Debug \
+  -destination "$destination" -derivedDataPath "$derived" build
+if [ "$action" = run ]; then
+  app="$derived/Build/Products/Debug-iphonesimulator/$scheme.app"
+  bundle=$(plutil -extract CFBundleIdentifier raw -o - "$app/Info.plist")
+  xcrun simctl bootstatus "$device" -b
+  open -a Simulator
+  xcrun simctl install "$device" "$app"
+  xcrun simctl launch --terminate-running-process "$device" "$bundle"
+fi

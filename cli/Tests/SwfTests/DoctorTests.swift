@@ -3,6 +3,12 @@ import Testing
 @testable import Swf
 
 struct DoctorTests {
+    #if !os(Windows)
+    @Test func iosBuilderSelection() throws {
+        _ = try capture(["bash", "tests/tools/ios_app_test.sh"], at: repository())
+    }
+    #endif
+
     @Test func androidToolsAndSDKs() throws {
         let pins = try versions()
         let swift = try #require(pins["SWIFT_VERSION"])
@@ -43,7 +49,18 @@ struct DoctorTests {
         let pins = try versions()
         let ios = Doctor.checks("ios", pins: pins, env: [:]) { _ in nil }
         #expect(ios.map(\.name) == ["Xcode", "iOS simulator SDK", "Tuist", "super-build"])
-        #expect(ios.allSatisfy { !$0.ok })
+        #expect(ios.filter { !$0.ok }.map(\.name) == ["Xcode", "iOS simulator SDK", "Tuist"])
+        let standard = Doctor.checks("ios", pins: pins, env: [:]) { args in
+            switch args.first {
+            case "xcodebuild": return "Xcode 27"
+            case "xcrun": return "27.0"
+            case "tuist": return "4.0"
+            default: return nil
+            }
+        }
+        #expect(standard.allSatisfy { $0.ok })
+        #expect(standard.filter(\.optional).map(\.name) == ["super-build"])
+        #expect(standard.last?.found == nil)
         let windows = Doctor.checks("windows", pins: pins, env: [:]) { _ in nil }
         #expect(windows.contains { $0.name == "Windows SDK" })
         #expect(!windows.contains { $0.name.hasPrefix("Android") })
