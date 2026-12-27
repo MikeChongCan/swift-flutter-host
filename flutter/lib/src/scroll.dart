@@ -32,6 +32,63 @@ class SceneScroll extends StatelessWidget {
   );
 }
 
+// The thumb fades inside a repaint boundary, even after the last scroll event.
+// Switch to the live backdrop only while Flutter can paint it.
+class _SceneScrollbar extends RawScrollbar {
+  const _SceneScrollbar({
+    required this.scene,
+    required this.node,
+    required this.axis,
+    required super.controller,
+    required EdgeInsets insets,
+    required bool hasIndicator,
+    required super.child,
+  }) : super(
+      interactive: false,
+      thickness: 3,
+      radius: const Radius.circular(1.5),
+      mainAxisMargin: 3,
+      crossAxisMargin: 3,
+      minThumbLength: 36,
+      minOverscrollLength: 8,
+      padding: insets,
+      timeToFade: const Duration(milliseconds: 700),
+      fadeDuration: const Duration(milliseconds: 250),
+      // Always the same widgets, so that a fling goes on when the indicator is hidden.
+      thumbColor: hasIndicator ? const Color(0x80808080) : const Color(0x00000000),
+    );
+
+  final Scene scene;
+  final SceneNode node;
+  final Axis axis;
+
+  @override
+  RawScrollbarState<_SceneScrollbar> createState() => _SceneScrollbarState();
+}
+
+class _SceneScrollbarState extends RawScrollbarState<_SceneScrollbar> {
+  @override
+  void initState() {
+    super.initState();
+    scrollbarPainter.fadeoutOpacityAnimation.addListener(_updateIndicator);
+  }
+
+  void _updateIndicator() {
+    final visible = scrollbarPainter.fadeoutOpacityAnimation.value > 0;
+    final axes = widget.node.visibleIndicators;
+    if ((visible ? axes.add(widget.axis) : axes.remove(widget.axis)) && widget.scene.hasGlassSheets) {
+      widget.scene.indicatorChanges.value++;
+    }
+  }
+
+  @override
+  void dispose() {
+    scrollbarPainter.fadeoutOpacityAnimation.removeListener(_updateIndicator);
+    widget.node.visibleIndicators.remove(widget.axis);
+    super.dispose();
+  }
+}
+
 class _Scroller extends StatefulWidget {
   const _Scroller(this.host, this.node, this.axis, this.content);
   final SwiftHost host;
@@ -149,20 +206,13 @@ class _ScrollerState extends State<_Scroller> {
     final bouncesAlways = !(_isVertical ? content.bouncesOnlyIfLargeVertically : content.bouncesOnlyIfLargeHorizontally);
     final hasIndicator = _isVertical ? content.showsVerticalIndicator : content.showsHorizontalIndicator;
     // As on iOS: only while the content moves. The numbers are chosen by eye.
-    final scrollbar = RawScrollbar(
+    final scrollbar = _SceneScrollbar(
+      scene: widget.host.scene,
+      node: widget.node,
+      axis: widget.axis,
       controller: _controller,
-      interactive: false,
-      thickness: 3,
-      radius: const Radius.circular(1.5),
-      mainAxisMargin: 3,
-      crossAxisMargin: 3,
-      minThumbLength: 36,
-      minOverscrollLength: 8,
-      padding: content.indicatorInsets,
-      timeToFade: const Duration(milliseconds: 700),
-      fadeDuration: const Duration(milliseconds: 250),
-      // Always the same widgets, so that a fling goes on when the indicator is hidden.
-      thumbColor: hasIndicator ? const Color(0x80808080) : const Color(0x00000000),
+      insets: content.indicatorInsets,
+      hasIndicator: hasIndicator,
       child: Scrollable(
         axisDirection: _isVertical ? AxisDirection.down : AxisDirection.right,
         controller: _controller,

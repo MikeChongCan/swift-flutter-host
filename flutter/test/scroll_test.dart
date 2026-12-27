@@ -186,7 +186,7 @@ void main() {
         })
         ..children(0, [1]);
     });
-    expect(tester.widget<RawScrollbar>(find.byType(RawScrollbar)).padding, const EdgeInsets.fromLTRB(5, 20, 9, 35));
+    expect(tester.widget<RawScrollbar>(find.bySubtype<RawScrollbar>()).padding, const EdgeInsets.fromLTRB(5, 20, 9, 35));
     expect(tester.state<ScrollableState>(find.byType(Scrollable)).position.maxScrollExtent, 700);
   });
 

@@ -25,6 +25,16 @@ class Drawing {
   final ShownImage? Function(String, ShownImage?) _asset;
   final ui.Image? Function(int) _encoded;
   final _assets = <String, ShownImage?>{};
+  final _dataIds = <int>{};
+
+  // A decoded picture can arrive without a new drawing command.
+  Iterable<ui.Image?> get paintedImages sync* {
+    for (final asset in _assets.values) {
+      yield asset?.image;
+    }
+    yield* _dataIds.map(_encoded);
+  }
+
   final _dispose = <void Function()>[];
   late final _Draw _draw;
 
@@ -114,6 +124,7 @@ class Drawing {
     final picture = WireImage.read(reader, fromData: kind == 2)..readResize(reader);
     final name = picture.name;
     if (name != null) _assets[name] = null;
+    if (picture.id case final id?) _dataIds.add(id);
     return (canvas, size, scale) {
       final asset = _assets[name];
       final image = name == null ? _encoded(picture.id!) : asset?.image;

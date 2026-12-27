@@ -232,6 +232,8 @@ class SceneNode {
     return _scene?._snap(position, frame.size) ?? (ui.Offset.zero, frame.size);
   }
 
+  // Flutter paints these independently of the scene.
+  late final visibleIndicators = <Axis>{};
   ScrollContent? scroll;
   GestureContent? gesture;
   double sheetExpansion = 0;
@@ -507,6 +509,7 @@ class Scene {
 
   /// Counts the pictures that came after the batch that shows them.
   final loadedImages = ValueNotifier(0);
+  final indicatorChanges = ValueNotifier(0);
 
   /// The button under the finger.
   final heldButton = ValueNotifier<SceneNode?>(null);
@@ -591,6 +594,7 @@ class Scene {
   final _gestures = <SceneNode>{};
   final _sheets = <SceneNode>{};
   bool get hasSheets => _sheets.isNotEmpty;
+  int get glassSheetCount => _sheets.where((node) => node.sheetGlassRadius != null).length;
   bool get hasGlassSheets => _sheets.any((node) => node.sheetGlassRadius != null);
   final _movingRows = <SceneNode>{};
   bool get hasTouch => _gestures.any((node) => node.gesture?.touchFlags != null);
@@ -1017,13 +1021,14 @@ class Scene {
     Set<int> childIds,
     void Function(SceneNode, double) paintChild, {
     void Function(SceneNode)? paintBackdrop,
+    List<Object?>? Function()? backdropInputs,
   }) {
     final initial = canvas();
     final backdrop = hasGlassSheets ? paintBackdrop : null;
-    _draw(initial, childIds.isEmpty && backdrop == null ? null : _EmbeddedChildren(canvas, childIds, paintChild, backdrop));
+    _draw(initial, childIds.isEmpty && backdrop == null ? null : _EmbeddedChildren(canvas, childIds, paintChild, backdrop), backdropInputs);
   }
 
-  void _draw(ui.Canvas canvas, _EmbeddedChildren? embedded) {
+  void _draw(ui.Canvas canvas, _EmbeddedChildren? embedded, [List<Object?>? Function()? inputs]) {
     // Paint the lifted branch last up to its scroll viewport. Keep the scene's
     // child order intact for accessibility, hit testing and the next frame.
     final lifted = _movingRows.isEmpty ? null : <SceneNode, SceneNode>{};
@@ -1036,7 +1041,7 @@ class Scene {
         child = parent;
       }
     }
-    _paint(canvas, root, 1, ui.Offset.zero, lifted, embedded);
+    _paint(canvas, root, 1, ui.Offset.zero, lifted, embedded, inputs);
   }
 
   double _edge(double value) {
@@ -1078,7 +1083,7 @@ class Scene {
   /// `around` is the opacity of everything around the node. Like SwiftUI, an opacity fades each part of what is in it by itself, so
   /// where two of them overlap the lower one shines through the upper one.
   ui.Canvas _paint(ui.Canvas canvas, SceneNode node, double around, ui.Offset? parentOrigin,
-      Map<SceneNode, SceneNode>? lifted, _EmbeddedChildren? embedded) {
+      Map<SceneNode, SceneNode>? lifted, _EmbeddedChildren? embedded, List<Object?>? Function()? inputs) {
     final isHeld = node.kind == NodeKind.button && node.dimsWhenHeld && node.isEnabled && identical(node, heldButton.value);
     final inheritedOpacity = around * node.totalOpacity * (isHeld ? node.heldOpacity : 1);
     final isolated = node.layer?.active == true;
@@ -1108,6 +1113,26 @@ class Scene {
       node.layer?.begin(target, size, inheritedOpacity);
     }
     begin(canvas);
+    // In paint order, including lifted rows, shadow sources and masks.
+    // A sheet samples the prefix before its own geometry is appended.
+    // Layout-only ancestors of the sheet move too. Only retain geometry
+    // where it affects a drawing operation, clip or compositing group.
+    final trace = inputs?.call();
+    final front = lifted?[node];
+    final contributes = trace != null && (node.drawsItself || node._clip != null || isolated ||
+        node.shadow != null || node.scroll?.clips == true || front?.gesture?.isMoving == true);
+    if (contributes) {
+      trace.add((node.kind, size, inheritedOpacity, node._clip, node.shadow, node.layer,
+          node.scroll?.clips, front?.frame, origin == null ? node.toScene : origin + shift));
+      if (node.drawsItself) {
+        trace.add((node.color, node.text, node.shape, node.drawing, node.symbol, node.unsupported));
+        if (node.image case final picture?) {
+          trace.add((picture, picture.tile, picture.caps, node.shownImage?.scale,
+              picture.id == null ? node.shownImage?.image : encodedImage(picture.id!)));
+        }
+        if (node.drawing case final drawing?) trace.addAll(drawing.paintedImages);
+      }
+    }
     if (node.shadow case final shadow? when shadow.color.a > 0) {
       final child = node.children.length == 1 ? node.children.single : null;
       final source = node.kind == NodeKind.shape ? node : child;
@@ -1131,13 +1156,12 @@ class Scene {
       } else {
         canvas.saveLayer(null, shadow.layerPaint);
         for (final child in node.children) {
-          _paint(canvas, child, opacity, origin, lifted, null);
+          _paint(canvas, child, opacity, origin, lifted, null, inputs);
         }
         canvas.restore();
       }
       canvas.restore();
     }
-    final front = lifted?[node];
     // The stationary row clip encloses the moving gesture node. Cast the
     // shadow before clipping the contents, still inside the scroll viewport.
     final outline = node._clip?.inSize(node.frame.size, size).path;
@@ -1193,7 +1217,7 @@ class Scene {
       // Each picture of a masked subtree must end with its own alpha source.
       // The source is ordinary scene drawing, even when the content includes a widget.
       void finish(ui.Canvas target) {
-        if (mask != null) _paint(target, mask, opacity, childOrigin, lifted, null);
+        if (mask != null) _paint(target, mask, opacity, childOrigin, lifted, null, inputs);
         if (isolated) target.restore();
         target.restore();
       }
@@ -1207,15 +1231,17 @@ class Scene {
         embedded.ancestors.add((resume: resume, finish: finish));
       }
       for (final child in node.children) {
-        if (child != front && child != mask) canvas = _paint(canvas, child, opacity, childOrigin, lifted, embedded);
+        if (child != front && child != mask) canvas = _paint(canvas, child, opacity, childOrigin, lifted, embedded, inputs);
       }
-      if (front != null && front != mask) canvas = _paint(canvas, front, opacity, childOrigin, lifted, embedded);
+      if (front != null && front != mask) canvas = _paint(canvas, front, opacity, childOrigin, lifted, embedded, inputs);
       embedded?.ancestors.removeLast();
       finish(canvas);
     } else {
       if (isolated) canvas.restore();
       canvas.restore();
     }
+    // Distinguish a child from a sibling with the same local geometry.
+    if (contributes) trace.add(null);
     if (embedded != null && embedded.ids.contains(node.id)) {
       // The widget already applies visibleOpacity. Only a held button can
       // further dim it, even when a layer has reset the drawing opacity.

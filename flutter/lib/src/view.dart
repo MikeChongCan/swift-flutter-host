@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
-import 'package:flutter/foundation.dart' show defaultTargetPlatform, kDebugMode;
+import 'package:flutter/foundation.dart' show defaultTargetPlatform, kDebugMode, listEquals;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart' show BackdropFilterLayer, BoxParentData, PipelineOwner, RenderProxyBox, RenderShiftedBox, RenderStack;
 import 'package:flutter/services.dart' show SystemUiOverlayStyle, TextInputAction;
@@ -81,6 +81,7 @@ class _SwiftViewState extends State<SwiftView> {
             host,
             child: _SceneCanvas(
               host,
+              background(),
               children: [
                 _SceneButtons(host, child: const SizedBox.expand()),
                 for (final node in host.scene.scrolls)
@@ -172,52 +173,35 @@ class _RenderViewBounds extends RenderProxyBox {
 /// Flutter lays out and hit-tests the children as a stack. Swift's tree decides
 /// when to paint each embedded widget, independently of the gesture order.
 class _SceneCanvas extends MultiChildRenderObjectWidget {
-  const _SceneCanvas(this.host, {required super.children});
+  const _SceneCanvas(this.host, this.background, {required super.children});
   final SwiftHost host;
 
-  @override
-  _RenderSceneCanvas createRenderObject(BuildContext context) => _RenderSceneCanvas(host.scene);
+  final Color? background;
 
   @override
-  void updateRenderObject(BuildContext context, _RenderSceneCanvas renderObject) => renderObject.updateScene();
+  _RenderSceneCanvas createRenderObject(BuildContext context) => _RenderSceneCanvas(host.scene, background);
+
+  @override
+  void updateRenderObject(BuildContext context, _RenderSceneCanvas renderObject) => renderObject.updateScene(background);
 }
 
 class _RenderSceneCanvas extends RenderStack {
-  _RenderSceneCanvas(this.scene) : _hasGlass = scene.hasGlassSheets, super(alignment: Alignment.topLeft, fit: StackFit.expand);
+  _RenderSceneCanvas(this.scene, this.background) : _hasGlass = scene.hasGlassSheets, super(alignment: Alignment.topLeft, fit: StackFit.expand);
   final Scene scene;
   bool _hasGlass;
-  late final _repaint = Listenable.merge([scene.loadedImages, scene.heldButton]);
+  late final _repaint = Listenable.merge([scene.loadedImages, scene.heldButton, scene.indicatorChanges]);
 
   // Measured across a black to white edge behind an iOS partial sheet.
   static final _sheetBlur = ui.ImageFilter.blur(sigmaX: 15, sigmaY: 15);
 
-  // Track painted geometry, including interactive drags, settling animations
-  // and keyboard changes. A repaint of the underlying page is not motion.
-  final _glassBounds = <SceneNode, Rect>{};
-  final _settling = <SceneNode, Timer>{};
-
-  bool _moving(SceneNode node, Rect bounds) {
-    final previous = _glassBounds[node];
-    _glassBounds[node] = bounds;
-    if (previous != null && previous != bounds) {
-      _settling[node]?.cancel();
-      _settling[node] = Timer(const Duration(milliseconds: 80), () {
-        _settling.remove(node);
-        markNeedsPaint();
-      });
-    }
-    return _settling.containsKey(node);
-  }
+  Color? background;
+  final _glass = <SceneNode, _GlassImage>{};
 
   @override
   bool get alwaysNeedsCompositing => _hasGlass;
 
-  void updateScene() {
-    _glassBounds.removeWhere((node, _) {
-      if (node.sheetGlassRadius != null && identical(scene.nodes[node.id], node)) return false;
-      _settling.remove(node)?.cancel();
-      return true;
-    });
+  void updateScene(Color? color) {
+    background = color;
     final hasGlass = scene.hasGlassSheets;
     if (hasGlass != _hasGlass) {
       _hasGlass = hasGlass;
@@ -234,11 +218,7 @@ class _RenderSceneCanvas extends RenderStack {
 
   @override
   void detach() {
-    for (final timer in _settling.values) {
-      timer.cancel();
-    }
-    _settling.clear();
-    _glassBounds.clear();
+    _discardUnused({});
     _repaint.removeListener(markNeedsPaint);
     super.detach();
   }
@@ -250,15 +230,35 @@ class _RenderSceneCanvas extends RenderStack {
       if (child is _RenderPlaced) embedded[child.id] = child;
     }
 
-    // A composited child or backdrop can finish the current picture.
-    Canvas canvas() => context.canvas
-      ..save()
-      ..translate(offset.dx, offset.dy);
+    // Only an opaque host owns all the pixels behind its first sheet.
+    final used = <SceneNode>{};
+    var remaining = _hasGlass ? scene.glassSheetCount : 0;
+    final page = _hasGlass && background?.a == 1 ? _GlassPage(size, background!, scene.pixelRatio) : null;
+    Canvas canvas() {
+      if (page != null && page.recording) return page.begin();
+      return context.canvas..save()..translate(offset.dx, offset.dy);
+    }
+    void finish() {
+      if (page != null && page.recording) {
+        page.end(context.canvas, offset);
+      } else {
+        context.canvas.restore();
+      }
+    }
     scene.paintWithChildren(
       canvas,
       embedded.keys.toSet(),
       (node, opacity) {
-        context.canvas.restore();
+        finish();
+        // EditableText, the refresh spinner and the fading scroll thumb
+        // have independently repainted layers. Let Flutter sample them live.
+        final scroll = node.scroll;
+        if (node.field != null || (scroll != null && (
+            (scroll.showsVerticalIndicator && node.visibleIndicators.contains(Axis.vertical)) ||
+            (scroll.showsHorizontalIndicator && node.visibleIndicators.contains(Axis.horizontal)) ||
+            ((scroll.canRefresh || scroll.isRefreshing) && node.scrollOffset.dy < 0)))) {
+          page?.recording = false;
+        }
         final child = embedded[node.id]!;
         // The widget already has the ancestor opacities. A held button can
         // dim it further without rebuilding the widget tree.
@@ -272,9 +272,40 @@ class _RenderSceneCanvas extends RenderStack {
           context.paintChild(child, offset);
         }
       },
-      paintBackdrop: _hasGlass ? (node) => _paintSheetBackdrop(context, offset, node) : null,
+      backdropInputs: page == null ? null : () => page.recording ? page.inputs : null,
+      paintBackdrop: !_hasGlass ? null : (node) {
+        finish();
+        remaining--;
+        final bounds = MatrixUtils.transformRect(node.toScene, Offset.zero & node.frame.size);
+        if (!node.hasFiniteBounds(bounds) || bounds.isEmpty || !bounds.overlaps(Offset.zero & size)) return;
+        final top = ui.Radius.circular(node.sheetGlassRadius!);
+        final bottom = ui.Radius.circular(node.sheetGlassBottomRadius ?? node.sheetGlassRadius!);
+        final clip = ui.RRect.fromRectAndCorners(bounds, topLeft: top, topRight: top, bottomLeft: bottom, bottomRight: bottom);
+        if (page != null && page.recording) {
+          used.add(node);
+          final glass = _glass[node] ??= _GlassImage();
+          final image = glass.resolve(page);
+          // Include the lower sheet's glass and shadow in the next sheet's input.
+          if (remaining == 0) page.recording = false;
+          page.inputs.add(clip);
+          final target = canvas();
+          _shadow(target, clip, Offset.zero);
+          target
+            ..clipRRect(clip)
+            ..drawImageRect(image, Offset.zero & Size(image.width.toDouble(), image.height.toDouble()),
+                Offset.zero & size, ui.Paint()..filterQuality = ui.FilterQuality.low);
+          finish();
+        } else {
+          _shadow(context.canvas, clip.shift(offset), offset);
+          context.pushClipRRect(true, offset, bounds, clip, (context, offset) {
+            context.pushLayer(BackdropFilterLayer(filter: _sheetBlur), (_, _) {}, offset);
+          });
+        }
+      },
     );
-    context.canvas.restore();
+    finish();
+    page?.dispose();
+    _discardUnused(used);
 
     // The gesture surfaces and debug banner stay outside the scene.
     for (var child = firstChild; child != null; child = childAfter(child)) {
@@ -282,21 +313,17 @@ class _RenderSceneCanvas extends RenderStack {
     }
   }
 
-  void _paintSheetBackdrop(PaintingContext context, Offset offset, SceneNode node) {
-    context.canvas.restore();
-    final bounds = MatrixUtils.transformRect(node.toScene, Offset.zero & node.frame.size);
-    if (!node.hasFiniteBounds(bounds) || bounds.isEmpty || !bounds.overlaps(Offset.zero & size)) return;
-    // During motion let the translucent material sample the live page
-    // directly. Skip both the backdrop readback and the outer shadow. Restore blur even if
-    // there is no further scene update when the finger stops.
-    if (_moving(node, bounds)) return;
-    final top = ui.Radius.circular(node.sheetGlassRadius!);
-    final bottom = ui.Radius.circular(node.sheetGlassBottomRadius ?? node.sheetGlassRadius!);
-    final clip = ui.RRect.fromRectAndCorners(bounds, topLeft: top, topRight: top, bottomLeft: bottom, bottomRight: bottom);
-    // Keep the shadow outside the translucent fill. The measured edge
-    // darkens by about 4% at the top and 8% below the sheet.
-    final card = clip.shift(offset);
-    context.canvas
+  void _discardUnused(Set<SceneNode> used) {
+    _glass.removeWhere((node, glass) {
+      if (used.contains(node)) return false;
+      glass.dispose();
+      return true;
+    });
+  }
+
+  void _shadow(Canvas canvas, ui.RRect card, Offset offset) {
+    // Keep the shadow outside the translucent fill.
+    canvas
       ..save()
       ..clipPath(ui.Path()
         ..fillType = ui.PathFillType.evenOdd
@@ -309,10 +336,72 @@ class _RenderSceneCanvas extends RenderStack {
           ..maskFilter = const ui.MaskFilter.blur(ui.BlurStyle.normal, 15),
       )
       ..restore();
-    context.pushClipRRect(true, offset, bounds, clip, (context, offset) {
-      context.pushLayer(BackdropFilterLayer(filter: _sheetBlur), (_, _) {}, offset);
-    });
   }
+}
+
+/// Record each slice once. The screen and any later sheet replay exactly the
+/// same drawing commands, including the dimmer, masks and image sampling.
+class _GlassPage {
+  _GlassPage(this.size, this.color, this.ratio) : inputs = [size, color, ratio];
+  final Size size;
+  final Color color;
+  final double ratio;
+  final List<Object?> inputs;
+  final pictures = <ui.Picture>[];
+  bool recording = true;
+  late ui.PictureRecorder _recorder;
+
+  Canvas begin() {
+    _recorder = ui.PictureRecorder();
+    return Canvas(_recorder, Offset.zero & size);
+  }
+
+  void end(Canvas screen, Offset offset) {
+    final picture = _recorder.endRecording();
+    pictures.add(picture);
+    screen..save()..translate(offset.dx, offset.dy)..drawPicture(picture)..restore();
+  }
+
+  void dispose() {
+    for (final picture in pictures) {
+      picture.dispose();
+    }
+  }
+}
+
+class _GlassImage {
+  List<Object?>? _inputs;
+  ui.Image? _image;
+
+  ui.Image resolve(_GlassPage page) {
+    if (listEquals(_inputs, page.inputs)) return _image!;
+    // About one eighth of the device resolution. Preserve at least one
+    // sample per two points even at low device pixel ratios.
+    final scale = math.max(0.5, page.ratio / 8);
+    final width = (page.size.width * scale).ceil(), height = (page.size.height * scale).ceil();
+    final sx = width / page.size.width, sy = height / page.size.height;
+    final recorder = ui.PictureRecorder();
+    final bounds = Rect.fromLTWH(0, 0, width.toDouble(), height.toDouble());
+    final canvas = Canvas(recorder, bounds)
+      ..saveLayer(bounds, ui.Paint()..imageFilter = ui.ImageFilter.blur(sigmaX: 15 * sx, sigmaY: 15 * sy, tileMode: ui.TileMode.clamp))
+      ..drawRect(bounds, ui.Paint()..color = page.color)
+      ..scale(sx, sy);
+    for (final picture in page.pictures) {
+      canvas.drawPicture(picture);
+    }
+    canvas.restore();
+    final picture = recorder.endRecording();
+    try {
+      final next = picture.toImageSync(width, height);
+      _image?.dispose();
+      _inputs = List.of(page.inputs);
+      return _image = next;
+    } finally {
+      picture.dispose();
+    }
+  }
+
+  void dispose() => _image?.dispose();
 }
 
 /// The same widgets stay mounted as their node moves, clips or fades.
