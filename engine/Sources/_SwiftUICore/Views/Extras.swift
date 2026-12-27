@@ -98,7 +98,9 @@ extension TimelineSchedule where Entries == [Date] {
 /// Compute dates from the anchor rather than adding the interval repeatedly.
 private func timelineDates(from anchor: Date, by interval: Double, at date: Date) -> AnySequence<Date> {
     guard interval.isFinite, interval > 0 else { return AnySequence([]) }
-    let start = max(0, floor(date.timeIntervalSince(anchor) / interval))
+    // iOS extends the grid on both sides of the anchor. The first entry
+    // lies on the anchor side of the query, including before a future start.
+    let start = (date.timeIntervalSince(anchor) / interval).rounded(.towardZero)
     return AnySequence { () -> AnyIterator<Date> in
         var index = start
         return AnyIterator {

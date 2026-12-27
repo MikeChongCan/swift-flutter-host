@@ -120,6 +120,16 @@ struct ExtrasTests {
         #expect(AnimationTimelineSchedule().entries(from: start, mode: .lowFrequency).first(where: { _ in true }) == nil)
     }
 
+    @Test func periodicDatesExtendBackFromAFutureAnchor() {
+        let anchor = Date(timeIntervalSinceReferenceDate: 2)
+        let schedule = PeriodicTimelineSchedule(from: anchor, by: 0.5)
+        for offset in [0.0, 0.01] {
+            let dates = schedule.entries(from: Date(timeIntervalSinceReferenceDate: offset), mode: .normal)
+            let first = offset == 0 ? 0.0 : 0.5
+            #expect(dates.prefix(4).map(\.timeIntervalSinceReferenceDate) == [first, first + 0.5, first + 1, first + 1.5])
+        }
+    }
+
     @Test func timelineOnlyInvalidatesItsOwnCanvasAtExplicitDates() {
         let start = Date().addingTimeInterval(-1)
         let host = TestHost(VStack {
