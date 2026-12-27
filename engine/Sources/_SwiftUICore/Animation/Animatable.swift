@@ -123,7 +123,7 @@ public protocol AnimatableModifier: Animatable, ViewModifier {}
 /// delta; earlier layers keep running, so retargeting mid-flight (e.g. on every mouse move)
 /// keeps the motion's velocity instead of restarting from rest.
 @MainActor
-private final class AnimatorState<Data: VectorArithmetic> {
+private struct AnimatorState<Data: VectorArithmetic> {
     struct Layer {
         var delta: Data
         var animation: Animation
@@ -151,7 +151,9 @@ func animatedIfNeeded<V>(_ value: Attribute<V>, host: ViewGraph, scope: Animatio
 
 @MainActor
 private func makeAnimator<A: Animatable>(_ source: Attribute<A>, host: ViewGraph, scope: AnimationScope?, subgraph: Subgraph) -> Attribute<A> {
-    let state = AnimatorState<A.AnimatableData>()
+    var state = AnimatorState<A.AnimatableData>()
+    var baseline = state
+    var sequence = -1
     subgraph.onDestroy { [weak host] in
         if state.isRunning { host?.animatorStopped() }
         state.layers.removeAll()
@@ -159,19 +161,33 @@ private func makeAnimator<A: Animatable>(_ source: Attribute<A>, host: ViewGraph
     let attribute = Attribute<A>(subgraph) {
         var value = source.value
         let target = value.animatableData
-        defer { state.target = target }
+        // A layout may try multiple targets before one commit. Each retarget
+        // starts from the same visible motion, including any interrupted layers.
+        let wasRunning = state.isRunning
+        if state.target != target {
+            if sequence == host.updateSequence {
+                state = baseline
+            } else {
+                sequence = host.updateSequence
+                baseline = state
+            }
+        }
+        defer {
+            state.target = target
+            if state.isRunning != wasRunning {
+                if state.isRunning { host.animatorStarted() } else { host.animatorStopped() }
+            }
+        }
         guard let previous = state.target else { return value }
         if previous != target {
             let transaction = scope?.resolve(host.currentTransaction) ?? host.currentTransaction
             if let animation = transaction.animation, !transaction.disablesAnimations {
-                if !state.isRunning { host.animatorStarted() }
                 var delta = target
                 delta -= previous
                 state.layers.append(AnimatorState.Layer(delta: delta, animation: animation, start: host.now))
                 // Bound rapid retargeting: the oldest layers settle immediately.
                 if state.layers.count > 24 { state.layers.removeFirst(state.layers.count - 24) }
             } else {
-                if state.isRunning { host.animatorStopped() }
                 state.layers.removeAll()
             }
         }
@@ -186,10 +202,7 @@ private func makeAnimator<A: Animatable>(_ source: Attribute<A>, host: ViewGraph
             presented -= remaining
             return false
         }
-        if !state.isRunning {
-            host.animatorStopped()
-            return value
-        }
+        guard state.isRunning else { return value }
         value.animatableData = presented
         return value
     }
