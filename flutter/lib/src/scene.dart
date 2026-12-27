@@ -262,6 +262,14 @@ class SceneNode {
   WireAccessibility? accessibility;
   bool? wantsFocus;
 
+  bool get isVisibleModal {
+    if (accessibility?.adds(Trait.modal) != true) return false;
+    for (SceneNode? node = this; node != null; node = node.parent) {
+      if (node.accessibility?.isHidden == true) return false;
+    }
+    return true;
+  }
+
   /// What a screen reader calls a picture. Empty: nothing.
   String pictureName = '';
 
@@ -474,7 +482,8 @@ class Scene {
   ui.Image? encodedImage(int id) => _dataImages[id]?.image;
   bool? dark;
   final keyHandlers = <int>{};
-  final focusable = <SceneNode>{};
+  final _focusable = <SceneNode>{};
+  Iterable<SceneNode> get focusable => _focusable.where((node) => !node.inMaskSource);
 
   /// Of the whole view, for the screen reader. Texts bring their own.
   ui.TextDirection textDirection = ui.TextDirection.ltr;
@@ -568,7 +577,7 @@ class Scene {
     if (target == null) return rows.first;
     final branches = <SceneNode, SceneNode>{};
     for (var child = target; child.parent != null; child = child.parent!) {
-      if (child.accessibility?.adds(Trait.modal) == true) break;
+      if (child.isVisibleModal) break;
       branches[child.parent!] = child;
     }
     for (final row in rows) {
@@ -668,7 +677,7 @@ class Scene {
         _sheets.remove(node);
         _movingRows.remove(node);
         keyHandlers.remove(id);
-        focusable.remove(node);
+        _focusable.remove(node);
       case 6:
         node
           ..opacity = reader.f32()
@@ -706,14 +715,14 @@ class Scene {
         }
       case 0xa0:
         node.wantsFocus = reader.flag();
-        focusable.add(node);
+        _focusable.add(node);
       default:
         throw FormatException('unknown operation $op');
     }
   }
 
   void _content(SceneNode node, WireReader reader, {bool fromData = false}) {
-    if (focusable.remove(node)) node.wantsFocus = null;
+    if (_focusable.remove(node)) node.wantsFocus = null;
     final code = reader.u8();
     node.layer = code >= 0x64 && code <= 0x68 ? SceneLayer.read(code, reader) : null;
     node.shadow = code == 0x62 || code == 0x63 ? DropShadow.read(reader) : null;
@@ -872,18 +881,26 @@ class Scene {
   bool fieldAt(SceneNode field, ui.Offset position) =>
       identical(_hit(root, position), field) && identical(_buttonOrFieldAt(root, position), field);
 
+  bool canFocus(SceneNode node) {
+    if (!node.isTouchable || isCoveredByModal(node)) return false;
+    for (SceneNode? current = node; current != null; current = current.parent) {
+      if (current.accessibility?.isDisabled == true) return false;
+    }
+    return true;
+  }
+
   SceneNode? focusAt(ui.Offset position) {
     for (var node = _hit(root, position); node != null; node = node.parent) {
-      if (node.wantsFocus != null) return node;
+      if (node.kind == NodeKind.textField) return null;
+      if (node.wantsFocus != null) return canFocus(node) ? node : null;
     }
     return null;
   }
 
   bool isCoveredByModal(SceneNode node) {
-    final modal = activeModal(root);
-    if (modal == null) return false;
+    final scope = modalScope(root);
     for (SceneNode? current = node; current != null; current = current.parent) {
-      if (current == modal) return false;
+      if (scope.contains(current)) return false;
     }
     return true;
   }
@@ -899,8 +916,8 @@ class Scene {
     }
     // The backdrop belongs to the modal. Empty space in a sheet must not
     // fall through to a button or an editable field in the presenting page.
-    if (node.accessibility?.adds(Trait.modal) == true || node.kind == NodeKind.sheet && (ui.Offset.zero & node.frame.size).contains(local)) return node;
     if (!(ui.Offset.zero & node.frame.size).contains(local)) return null;
+    if (node.isVisibleModal || node.kind == NodeKind.sheet) return node;
     return node.kind == NodeKind.textField || (node.kind == NodeKind.button && node.isEnabled) ? node : null;
   }
 
@@ -937,7 +954,7 @@ class Scene {
       hit = _hit(child, local + node.scrollOffset, scrolls: scrolls, gestures: gestures);
       if (hit != null) break;
     }
-    final covers = node.accessibility?.adds(Trait.modal) == true ||
+    final covers = isInside && node.isVisibleModal ||
         (isInside &&
             switch (node.kind) {
               NodeKind.container => node.wantsFocus != null,

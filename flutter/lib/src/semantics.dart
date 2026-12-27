@@ -85,6 +85,10 @@ class SpokenElement {
   /// It is scrolled away. A screen reader can bring it back.
   bool isScrolledAway = false;
   String label = '';
+  final childHints = <String>[];
+
+  String get spokenLabel => _said?.spokenLabel(label) ?? label;
+  String get spokenHint => [if (_said?.spokenHint case final hint? when hint.isNotEmpty) hint, ...childHints].join(', ');
 
   /// What an activation does.
   Deed? tap;
@@ -110,8 +114,9 @@ class SpokenElement {
       ..isSemanticBoundary = true
       ..textDirection = host.scene.textDirection
       ..sortKey = OrdinalSortKey(order);
-    final spoken = said?.spokenLabel(label) ?? label;
+    final spoken = spokenLabel;
     if (spoken.isNotEmpty) config.label = spoken;
+    if (spokenHint.isNotEmpty) config.hint = spokenHint;
     if (isScrolledAway) config.isHidden = true;
     if (isButton) config.isButton = true;
     if (isImage) config.isImage = true;
@@ -128,7 +133,6 @@ class SpokenElement {
     if (node.scroll != null && node.kind == NodeKind.scroll) _scrolls(config, host);
     if (said != null) {
       if (said.value case final value?) config.value = value;
-      if (said.spokenHint.isNotEmpty) config.hint = said.spokenHint;
       if (said.identifier case final identifier?) config.identifier = identifier;
     }
     final deeds = [...node.deeds, ...others];
@@ -235,7 +239,7 @@ extension on SceneNode {
         said.combinesChildren ||
         said.isOn != null ||
         said.adds(Trait.button) ||
-        said.actions.any((action) => action.$1 == SpokenAction.activate);
+        (gesture?.touchFlags == null && said.actions.any((action) => action.$1 == SpokenAction.activate));
   }
 
   /// It says something about its children as a group.
@@ -247,6 +251,8 @@ extension on SceneNode {
             said.label != null ||
             said.value != null ||
             said.hint != null ||
+            said.customContent.isNotEmpty ||
+            said.inputLabels.isNotEmpty ||
             said.identifier != null ||
             said.sortPriority != 0 ||
             said.adds(~0) ||
@@ -257,14 +263,18 @@ extension on SceneNode {
 /// What a screen reader finds in a scene, in its order: that of the views in Swift, unless the app gives priorities.
 List<SpokenElement> spokenElements(Scene scene) => _Reader().read(scene.root);
 
-/// The front-most view that lets nothing else be read.
-SceneNode? activeModal(SceneNode root) {
-  if (root._isSilent) return null;
-  for (final child in root.children.reversed) {
-    final found = activeModal(child);
-    if (found != null) return found;
+/// A modal hides what is behind it. Later layers, including a sheet that
+/// allows interaction with its presenter, share the same scope.
+List<SceneNode> modalScope(SceneNode root) {
+  List<SceneNode>? find(SceneNode node) {
+    if (node._isSilent) return null;
+    for (var index = node.children.length - 1; index >= 0; index--) {
+      final scope = find(node.children[index]);
+      if (scope != null) return scope..addAll(node.children.skip(index + 1));
+    }
+    return node.accessibility?.adds(Trait.modal) == true ? [node] : null;
   }
-  return root.accessibility?.adds(Trait.modal) == true ? root : null;
+  return find(root) ?? [root];
 }
 
 class _Surroundings {
@@ -279,16 +289,18 @@ class _Surroundings {
 
 class _Reader {
   List<SpokenElement> read(SceneNode root) {
-    final modal = activeModal(root), start = modal ?? root, parent = start.parent;
     final result = <SpokenElement>[];
-    _visit(start, _Surroundings(matrix: parent?.childrenToScene ?? Matrix4.identity(), clip: modal?.visibleArea?.getBounds()), result);
+    for (final start in modalScope(root)) {
+      _visit(start, _Surroundings(matrix: start.parent?.childrenToScene ?? Matrix4.identity(), clip: start.visibleArea?.getBounds()), result);
+    }
     return _sorted(result);
   }
 
   void _visit(SceneNode node, _Surroundings around, List<SpokenElement> result) {
     if (node._isSilent) return;
     // A picture without a name is decoration.
-    if (node.isPicture && node.ownName!.isEmpty) return;
+    if (node.isPicture && node.ownName!.isEmpty && node.accessibility?.customContent.isNotEmpty != true &&
+        node.accessibility?.inputLabels.isNotEmpty != true) return;
     final matrix = around.matrix.multiplied(node.toParent), bounds = MatrixUtils.transformRect(matrix, Offset.zero & node.frame.size);
     final takesTouches = around.takesTouches && node.kind != NodeKind.untouchable;
     final tap = !takesTouches ? null : node.kind == NodeKind.button ? (node._takesTap ? node._tap : null) : around.tap;
@@ -315,11 +327,12 @@ class _Reader {
       if (said?.ignoresChildren ?? false) {
         stop.label = node.ownName ?? '';
       } else {
-        final words = <String>[];
+        final words = <String>[], details = <String>[];
         for (final child in node.children) {
-          _collect(child, words, others, withControls: combines);
+          _collect(child, words, others, withControls: combines, details: details, hints: stop.childHints);
         }
-        stop.label = node.ownName ?? words.join(', ');
+        final name = node.ownName ?? words.join(', ');
+        stop.label = [if (name.isNotEmpty) name, ...details].join(', ');
         if (combines) {
           _combine(stop, others, takesTouches);
         } else {
@@ -348,6 +361,14 @@ class _Reader {
     if (!isGroup) return;
     final group = element();
     if (group == null) return;
+    // A gesture on one label keeps its actions on that label. A form or
+    // another control retains its own stops and the gesture surrounds it.
+    if (node.gesture?.touchFlags != null && node.accessibility?.containsChildren != true && children.length == 1 &&
+        children.single.node.kind == NodeKind.text && children.single.node.accessibility == null) {
+      group.label = node.ownName ?? children.single.label;
+      result.add(group);
+      return;
+    }
     result.add(
       group
         ..label = node.accessibility?.label ?? ''
@@ -390,11 +411,16 @@ class _Reader {
 
   static bool _saysSomething(SpokenElement element) {
     final said = element.node.accessibility;
-    return element.label.trim().isNotEmpty || element.children.isNotEmpty || element.tap != null || (said?.value ?? '').isNotEmpty || (said?.actions.isNotEmpty ?? false);
+    return element.spokenLabel.trim().isNotEmpty || element.spokenHint.isNotEmpty || element.children.isNotEmpty ||
+        element.tap != null || (said?.value ?? '').isNotEmpty || (said?.actions.isNotEmpty ?? false);
   }
 
   /// The words in a node. Controls go to `controls`; their words count only if asked for.
-  void _collect(SceneNode node, List<String> words, List<SceneNode>? controls, {required bool withControls}) {
+  void _collect(SceneNode node, List<String> words, List<SceneNode>? controls, {
+    required bool withControls,
+    List<String>? details,
+    List<String>? hints,
+  }) {
     if (node._isSilent) return;
     if (withControls) {
       if (node.kind == NodeKind.button || node.deeds.isNotEmpty) controls?.add(node);
@@ -409,10 +435,15 @@ class _Reader {
       if (own.trim().isNotEmpty) words.add(own);
     } else if (!(node.accessibility?.ignoresChildren ?? false)) {
       for (final child in node.children) {
-        _collect(child, words, controls, withControls: withControls);
+        _collect(child, words, controls, withControls: withControls, details: details, hints: hints);
       }
     }
     if (value != null && value.isNotEmpty) words.add(value);
+    if (node.accessibility case final said?) {
+      final detail = said.spokenLabel('');
+      if (detail.isNotEmpty) details?.add(detail);
+      if (said.spokenHint.isNotEmpty) hints?.add(said.spokenHint);
+    }
   }
 
   static List<SpokenElement> _sorted(List<SpokenElement> elements) {

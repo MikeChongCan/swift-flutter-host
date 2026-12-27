@@ -173,6 +173,135 @@ void main() {
     handle.dispose();
   });
 
+  testWidgets('custom details survive grouping and combining without a name', (tester) async {
+    final handle = tester.ensureSemantics();
+    await show(tester, (writer) => writer
+      ..node(1, 0, [0, 0, 100, 40], () {})
+      ..says(1)
+      ..text(2, [0, 0, 100, 40], 'Alice')
+      ..children(1, [2])
+      ..node(3, 2, [0, 40, 100, 40], () => writer.u32(red))
+      ..says(3, children: 1)
+      ..button(4, [0, 80, 100, 40])
+      ..text(5, [0, 0, 100, 40], 'Bob')
+      ..says(5)
+      ..children(4, [5])
+      ..children(0, [1, 3, 4])
+      ..op(0x9e, 1)
+      ..i32(1)
+      ..string('Call')
+      ..i32(0)
+      ..op(0x9e, 3)
+      ..i32(0)
+      ..i32(1)
+      ..string('Status')
+      ..string('Online')
+      ..u8(1)
+      ..op(0x9e, 5)
+      ..i32(1)
+      ..string('Dial')
+      ..i32(2)
+      ..string('Status')
+      ..string('Busy')
+      ..u8(1)
+      ..string('Note')
+      ..string('Later')
+      ..u8(0));
+    expect(nodes(root(tester)).map((node) => node.hint), contains('Call'));
+    expect(labels(tester), contains('Status, Online'));
+    expect(find1(tester, 'Bob, Status, Busy').hint, 'Note, Later, Dial');
+    handle.dispose();
+  });
+
+  testWidgets('a tap gesture keeps fields, scrolls and buttons separate', (tester) async {
+    final handle = tester.ensureSemantics();
+    await show(tester, (writer) => writer
+      ..node(1, 0x90, [0, 0, 200, 200], () {
+        writer..u8(8)..f32s([-1, -1, 15]);
+      })
+      ..says(1, actions: [(1, '')])
+      ..field(2, [0, 0, 100, 40], '', 'name')
+      ..node(3, 10, [0, 40, 200, 100], () => writer.scroll([200, 400]))
+      ..button(4, [0, 0, 100, 40])
+      ..says(4, label: 'Send')
+      ..children(3, [4])
+      ..children(1, [2, 3])
+      ..children(0, [1]));
+    expect(fields(tester).single.label, 'name');
+    expect(find1(tester, 'Send').getSemanticsData().flagsCollection.isButton, isTrue);
+    expect(nodes(root(tester)).any((node) => node.scrollExtentMax != null), isTrue);
+    handle.dispose();
+  });
+
+  testWidgets('focusable containers yield to editors and report removal once', (tester) async {
+    await show(tester, (writer) => writer
+      ..node(1, 0, [0, 0, 200, 200], () {})
+      ..op(0xa0, 1)
+      ..u8(0)
+      ..field(2, [0, 0, 100, 40], '', 'name')
+      ..children(1, [2])
+      ..children(0, [1]));
+    await tester.tapAt(const Offset(20, 20));
+    await tester.pump();
+    expect(library.events, contains('focusGained 2'));
+    expect(library.events, isNot(contains('focusGained 1')));
+    await tester.tapAt(const Offset(20, 100));
+    await tester.pump();
+    expect(library.events, contains('focusGained 1'));
+    await change(tester, (writer) => writer..op(2, 1)..u8(0));
+    await tester.pump();
+    expect(library.events.where((event) => event == 'focusLost 1'), hasLength(1));
+  });
+
+  testWidgets('a tap gesture on a label keeps its activation', (tester) async {
+    final handle = tester.ensureSemantics();
+    await show(tester, (writer) => writer
+      ..node(1, 0x90, [0, 0, 100, 40], () {
+        writer..u8(8)..f32s([-1, -1, 15]);
+      })
+      ..says(1, actions: [(1, '')])
+      ..text(2, [0, 0, 100, 40], 'Open')
+      ..children(1, [2])
+      ..children(0, [1]));
+    expect(find1(tester, 'Open').getSemanticsData().hasAction(SemanticsAction.tap), isTrue);
+    handle.dispose();
+  });
+
+  testWidgets('disabled, invisible and mask focus targets cannot take focus', (tester) async {
+    await show(tester, (writer) {
+      for (final (id, kind) in [(1, 0), (2, 6), (3, 0x66), (4, 11)]) {
+        writer
+          ..node(id, kind, [0, id * 40.0, 100, 40], () {
+            if (kind == 6) writer.f32(0);
+          })
+          ..node(id + 4, 0, [0, 0, 100, 40], () {})
+          ..op(0xa0, id + 4)
+          ..u8(1)
+          ..children(id, [id + 4]);
+      }
+      writer..says(1, flags: 2)..children(0, [1, 2, 3, 4]);
+    });
+    await tester.pump();
+    expect(host.scene.focusAt(const Offset(20, 60)), isNull);
+    expect(library.events.where((event) => event.startsWith('focusGained')), isEmpty);
+  });
+
+  testWidgets('an interactive sheet above a modal excludes the page', (tester) async {
+    final handle = tester.ensureSemantics();
+    await show(tester, (writer) => writer
+      ..field(1, [0, 0, 100, 40], '', 'page')
+      ..node(2, 0, [0, 0, 200, 200], () {})
+      ..says(2, added: _modal)
+      ..text(3, [0, 0, 100, 40], 'parent')
+      ..children(2, [3])
+      ..text(4, [0, 100, 100, 40], 'child')
+      ..children(0, [1, 2, 4]));
+    expect(labels(tester), ['parent', 'child']);
+    expect(host.scene.isCoveredByModal(host.scene.nodes[1]!), isTrue);
+    expect(host.scene.isCoveredByModal(host.scene.nodes[4]!), isFalse);
+    handle.dispose();
+  });
+
   testWidgets('texts, pictures and buttons in the order of Swift, a button as one stop', (tester) async {
     final handle = tester.ensureSemantics();
     await show(tester, (writer) => writer
