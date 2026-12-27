@@ -19,7 +19,7 @@ enum AppTarget: String, ExpressibleByArgument {
 
     func invoke(launch: Bool, device: String? = nil) throws {
         guard let name = try projectInfo(cwd)["name"] as? String, name.wholeMatch(of: /[A-Za-z][A-Za-z0-9]*/) != nil else {
-            throw ValidationError("Invalid name in project.json. Restore the name from \(toolName) new.")
+            throw CLIError("Invalid name in project.json. Restore the name from \(toolName) new.")
         }
         let flutter = cwd.appendingPathComponent("flutter")
         let app = flutter.appendingPathComponent("app")
@@ -27,7 +27,7 @@ enum AppTarget: String, ExpressibleByArgument {
             let expected = self == .android ? ArchiveTarget.android : .windows
             guard let manifest = try? Manifest.read(flutter.appendingPathComponent("framework")),
                   manifest.target == expected.triple else {
-                throw ValidationError("Framework missing or wrong target. Run \(toolName) framework \(rawValue) --force.")
+                throw CLIError("Framework missing or wrong target. Run \(toolName) framework \(rawValue) --force.")
             }
         }
         do {
@@ -45,7 +45,7 @@ enum AppTarget: String, ExpressibleByArgument {
                                     + (device.map { ["-d", $0] } ?? []), at: app)
                 }
             case .windows:
-                guard device == nil else { throw ValidationError("Use \(toolName) run windows without --device.") }
+                guard device == nil else { throw CLIError("Use \(toolName) run windows without --device.") }
                 _ = try execute(["cmd", "/c", #"framework\tools\windows-swift.cmd"#, "swift", "app", "app_bridge"], at: flutter)
                 _ = try execute(["cmd", "/c", "flutter", "build", "windows"], at: app)
                 if launch {
@@ -63,7 +63,7 @@ enum AppTarget: String, ExpressibleByArgument {
                     message += "\n\(check.name) requires \(check.wanted). \(check.install)"
                 }
             }
-            throw ValidationError("\(message)\nCheck the toolchain with \(toolName) doctor \(rawValue).")
+            throw CLIError("\(message)\nCheck the toolchain with \(toolName) doctor \(rawValue).")
         }
     }
 }

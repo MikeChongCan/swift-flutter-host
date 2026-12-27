@@ -83,6 +83,12 @@ struct DoctorTests {
         #expect(standard.allSatisfy { $0.ok })
         #expect(standard.filter(\.optional).map(\.name) == ["super-build"])
         #expect(standard.last?.found == nil)
+        for check in standard {
+            #expect(!check.summary.contains(check.install))
+        }
+        for check in ios where !check.ok {
+            #expect(check.summary.contains(check.install))
+        }
         let windows = Doctor.checks("windows", pins: pins, env: [:]) { _ in nil }
         #expect(windows.contains { $0.name == "Windows SDK" })
         #expect(!windows.contains { $0.name.hasPrefix("Android") })

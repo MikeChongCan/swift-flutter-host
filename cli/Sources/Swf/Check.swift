@@ -21,7 +21,7 @@ struct Check: ParsableCommand {
         let input = URL(filePath: path ?? ".", relativeTo: cwd).standardizedFileURL
         let files = try Self.swiftFiles(at: input)
         guard !files.isEmpty else {
-            throw ValidationError("No Swift files found in \(input.path). Run `\(toolName) check <Swift file or directory>` with a Swift source path.")
+            throw CLIError("No Swift files found in \(input.path). Run `\(toolName) check <Swift file or directory>` with a Swift source path.")
         }
         let base = input.hasDirectoryPath ? input : input.deletingLastPathComponent()
         var findings: [Finding] = []
@@ -65,11 +65,11 @@ struct Check: ParsableCommand {
         let fm = FileManager.default
         var isDirectory: ObjCBool = false
         guard fm.fileExists(atPath: input.path, isDirectory: &isDirectory) else {
-            throw ValidationError("Path not found: \(input.path). Run `\(toolName) check <Swift file or directory>`.")
+            throw CLIError("Path not found: \(input.path). Run `\(toolName) check <Swift file or directory>`.")
         }
         if !isDirectory.boolValue {
             guard input.pathExtension == "swift" else {
-                throw ValidationError("Expected a Swift file or directory: \(input.path). Run `\(toolName) check <Swift file or directory>`.")
+                throw CLIError("Expected a Swift file or directory: \(input.path). Run `\(toolName) check <Swift file or directory>`.")
             }
             return [input]
         }
@@ -209,7 +209,7 @@ struct Check: ParsableCommand {
                 }
             }
             guard !missing.isEmpty, !reported.isEmpty, flutterStatus.hasPrefix("view or modifier\treported as missing") else {
-                throw ValidationError("Missing API inventory. Run tools/api-status.sh and try again.")
+                throw CLIError("Missing API inventory. Run tools/api-status.sh and try again.")
             }
 
             for row in flutterStatus.split(whereSeparator: \.isNewline).dropFirst() {

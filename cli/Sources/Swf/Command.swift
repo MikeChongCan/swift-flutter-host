@@ -3,6 +3,12 @@ import Foundation
 
 let cwd = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
 
+// ArgumentParser adds usage to ValidationError. Operational errors already give a remedy.
+struct CLIError: Error, CustomStringConvertible {
+    let description: String
+    init(_ message: String) { description = message }
+}
+
 func resource(_ path: String) -> URL {
     (Bundle.module.resourceURL ?? Bundle.module.bundleURL).appendingPathComponent(path)
 }
@@ -53,7 +59,7 @@ func repository() throws -> URL {
             return root
         }
     }
-    throw ValidationError("Missing checkout. Run swift build --package-path cli in the repository and use that executable.")
+    throw CLIError("Missing checkout. Run swift build --package-path cli in the repository and use that executable.")
 }
 
 func execute(_ args: [String], at directory: URL = cwd, pipe: Pipe? = nil) throws -> String {
@@ -65,7 +71,7 @@ func execute(_ args: [String], at directory: URL = cwd, pipe: Pipe? = nil) throw
     guard let binary = candidates.map({ URL(fileURLWithPath: String($0)).appendingPathComponent(executable + ".exe") })
         .first(where: { FileManager.default.fileExists(atPath: $0.path) }) else {
         let fix = installCommand(for: executable) ?? "\(toolName) doctor windows"
-        throw ValidationError("Missing \(executable). Run \(fix).")
+        throw CLIError("Missing \(executable). Run \(fix).")
     }
     process.executableURL = binary
     process.arguments = Array(args.dropFirst())
@@ -83,10 +89,10 @@ func execute(_ args: [String], at directory: URL = cwd, pipe: Pipe? = nil) throw
     process.waitUntilExit()
     // On Unix env launches successfully even when it cannot find the requested tool.
     if process.terminationStatus == 127, let fix = installCommand(for: args[0]) {
-        throw ValidationError("Missing \(args[0]). Run \(fix).")
+        throw CLIError("Missing \(args[0]). Run \(fix).")
     }
     guard process.terminationStatus == 0 else {
-        throw ValidationError("\(args[0]) exited with \(process.terminationStatus). \(output)")
+        throw CLIError("\(args[0]) exited with \(process.terminationStatus). \(output)")
     }
     return output
 }

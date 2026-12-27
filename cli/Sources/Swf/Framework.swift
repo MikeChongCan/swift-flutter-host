@@ -20,7 +20,7 @@ func projectInfo(_ root: URL) throws -> [String: Any] {
     guard let data = try? Data(contentsOf: file),
           let info = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
           info["name"] is String, info["id"] is String else {
-        throw ValidationError("Missing or invalid project.json. Change to the folder created by \(toolName) new.")
+        throw CLIError("Missing or invalid project.json. Change to the folder created by \(toolName) new.")
     }
     return info
 }
@@ -39,7 +39,7 @@ func verifiedDownload(version: String, archive: String, stage: URL, attempts: In
                   header[2].count == 40, header[2].allSatisfy(\.isHexDigit),
                   matches.count == 1, let entry = matches.first, entry.count == 66 + archive.count,
                   entry.prefix(64).allSatisfy(\.isHexDigit) else {
-                throw ValidationError("Invalid SHA256SUMS or missing \(archive).")
+                throw CLIError("Invalid SHA256SUMS or missing \(archive).")
             }
             try fetch(archive)
             #if os(Windows)
@@ -50,7 +50,7 @@ func verifiedDownload(version: String, archive: String, stage: URL, attempts: In
             let args = ["sha256sum", archive]
             #endif
             let hashes = try capture(args, at: stage).lowercased().split(whereSeparator: \.isWhitespace)
-            guard hashes.contains(entry.prefix(64)) else { throw ValidationError("SHA256 mismatch for \(archive).") }
+            guard hashes.contains(entry.prefix(64)) else { throw CLIError("SHA256 mismatch for \(archive).") }
             return String(header[2])
         } catch {
             if attempt == attempts { throw error }
@@ -58,7 +58,7 @@ func verifiedDownload(version: String, archive: String, stage: URL, attempts: In
             Thread.sleep(forTimeInterval: Double(attempt))
         }
     }
-    throw ValidationError("No download attempts.")
+    throw CLIError("No download attempts.")
 }
 
 struct Framework: ParsableCommand {
@@ -74,18 +74,18 @@ struct Framework: ParsableCommand {
     func install(in root: URL) throws {
         guard release == "canary" || release.wholeMatch(of: /v[0-9][0-9A-Za-z.-]*/) != nil,
               let swift = try versions()["SWIFT_VERSION"] else {
-            throw ValidationError("Expected a release such as --release v1.2.3 or --release canary.")
+            throw CLIError("Expected a release such as --release v1.2.3 or --release canary.")
         }
         var info = try projectInfo(root)
         let fm = FileManager.default
         let flutter = root.appendingPathComponent("flutter")
         let destination = flutter.appendingPathComponent("framework")
         guard (try? flutter.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == false else {
-            throw ValidationError("Expected a flutter directory. Run \(toolName) new in a fresh directory.")
+            throw CLIError("Expected a flutter directory. Run \(toolName) new in a fresh directory.")
         }
         let existing = fm.fileExists(atPath: destination.path)
         if existing && !force && !dryRun {
-            throw ValidationError("flutter/framework exists. To replace it run \(toolName) framework \(target.rawValue) --release \(release) --force.")
+            throw CLIError("flutter/framework exists. To replace it run \(toolName) framework \(target.rawValue) --release \(release) --force.")
         }
         let version = release == "canary" ? release : String(release.dropFirst())
         let base = "swift-flutter-host-\(version)-\(target.triple)-swift\(swift)"
@@ -113,12 +113,12 @@ struct Framework: ParsableCommand {
                                           attempts: release == "canary" && from == nil ? 3 : 1, fetch: fetch)
             _ = try capture(["tar", "-xf", archive], at: stage)
         } catch {
-            throw ValidationError("\(error) Check the release files and retry \(toolName) framework \(target.rawValue) --release \(release).")
+            throw CLIError("\(error) Check the release files and retry \(toolName) framework \(target.rawValue) --release \(release).")
         }
         let unpacked = stage.appendingPathComponent(base)
         guard let manifest = try? Manifest.read(unpacked), manifest.commit == commit,
               manifest.version == version, manifest.target == target.triple, manifest.swift == "swift-\(swift)-RELEASE" else {
-            throw ValidationError("Manifest disagrees with SHA256SUMS or the target. Retry \(toolName) framework \(target.rawValue).")
+            throw CLIError("Manifest disagrees with SHA256SUMS or the target. Retry \(toolName) framework \(target.rawValue).")
         }
         if dryRun {
             for file in try fm.subpathsOfDirectory(atPath: unpacked.path).sorted() {

@@ -2,7 +2,7 @@ import ArgumentParser
 import Foundation
 
 func versions() throws -> [String: String] {
-    let error = ValidationError("Missing or invalid versions.env. Rebuild the CLI from a complete checkout.")
+    let error = CLIError("Missing or invalid versions.env. Rebuild the CLI from a complete checkout.")
     guard let text = try? String(contentsOf: resource("versions.env"), encoding: .utf8) else { throw error }
     var values: [String: String] = [:]
     for line in text.split(whereSeparator: \.isNewline) {
@@ -29,6 +29,12 @@ struct Doctor: ParsableCommand {
         let ok: Bool
         let optional: Bool
 
+        var summary: String {
+            let label = optional ? "OPTIONAL" : (ok ? "OK" : "FAIL")
+            let status = "\(label) \(name) | found \(found ?? "missing") | wanted \(wanted)"
+            return ok ? status : "\(status) | \(install)"
+        }
+
         init(_ name: String, _ found: String?, _ wanted: String, _ install: String, matches: Bool = true, optional: Bool = false) {
             self.name = name
             self.found = found
@@ -48,7 +54,7 @@ struct Doctor: ParsableCommand {
         let supported = ["android"]
         #endif
         if let platform, !supported.contains(platform) {
-            throw ValidationError("This computer supports \(supported.joined(separator: ", ")). Run \(toolName) doctor on a supported computer.")
+            throw CLIError("This computer supports \(supported.joined(separator: ", ")). Run \(toolName) doctor on a supported computer.")
         }
 
         let pins = try versions()
@@ -57,8 +63,7 @@ struct Doctor: ParsableCommand {
         for target in platform.map({ [$0] }) ?? supported {
             print(target)
             for check in Self.checks(target, pins: pins, env: env, command: { try? capture($0) }) {
-                let label = check.optional ? "OPTIONAL" : (check.ok ? "OK" : "FAIL")
-                print("  \(label) \(check.name) | found \(check.found ?? "missing") | wanted \(check.wanted) | \(check.install)")
+                print("  \(check.summary)")
                 if !check.ok { failed = true }
             }
         }
