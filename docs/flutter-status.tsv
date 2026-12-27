@@ -19,7 +19,7 @@ TextField
 SecureField	
 TextEditor	
 Toggle	
-Slider	gesture
+Slider	
 Stepper	
 Picker	
 pickerStyle navigationLink	
@@ -89,7 +89,7 @@ sheet	effect shadow
 alert	effect shadow
 popover	effect shadow
 toolbar	
-searchable	searchable
+searchable	
 navigationBarTitleDisplayMode	
 navigationBarBackButtonHidden	
 presentationDetents	presentationDetents
