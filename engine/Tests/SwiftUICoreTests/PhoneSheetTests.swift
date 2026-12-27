@@ -175,6 +175,15 @@ struct PhoneSheetTests {
         #expect(host.graph.handleHardwareKey(key, focused: nil))
     }
 
+    @Test func gestureDoesNotCombineFormControls() throws {
+        let host = phone(VStack {
+            TextField("Name", text: .constant(""))
+            ScrollView { Button("Submit") {} }
+        }.gesture(TapGesture()))
+        let gesture = try #require(host.allViews.first { $0.accessibility?.actions.contains { $0.kind == .standard(.default) } == true })
+        #expect(gesture.accessibility?.children != .combine)
+    }
+
     @Test func keyboardExpandsMediumAndKeepsTheCustomBackground() throws {
         struct Screen: View {
             @State var open = true
