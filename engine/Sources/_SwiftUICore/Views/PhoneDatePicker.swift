@@ -105,7 +105,7 @@ private struct PhoneCalendar: View {
 
     var body: some View {
         ScrollView(showsIndicators: false) {
-            if let month = picker.calendar.dateInterval(of: .month, for: visibleMonth ?? picker.date) {
+            if let month = picker.calendar.dateInterval(of: .month, for: visibleMonth ?? picker.initialMonth) {
                 VStack(spacing: 4) {
                     monthHeader(month)
                     days(month)
@@ -117,6 +117,7 @@ private struct PhoneCalendar: View {
         }
         .frame(maxWidth: 299)
         .onChange(of: picker.date) { visibleMonth = nil }
+        .onChange(of: picker.range) { visibleMonth = nil }
     }
 
     private func monthHeader(_ month: DateInterval) -> some View {
@@ -234,15 +235,23 @@ private struct PhoneTimeChooser: View {
         let formatter = picker.format(minutes ? "mm" : "j")
         if minutes { formatter.dateFormat = "mm" }
         let fullTime = picker.format("jmm")
+        // Format wall-clock components in a fixed zone so even a disabled
+        // hour in a daylight-saving gap has a localized label.
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        fullTime.timeZone = formatter.timeZone
+        let clock = picker.calendar.dateComponents([.hour, .minute], from: picker.date)
         return ScrollView(showsIndicators: false) {
             VStack(spacing: 0) {
                 ForEach(0..<count, id: \.self) { value in
                     let candidate = picker.candidate(on: picker.date, hour: minutes ? nil : value, minute: minutes ? value : nil)
+                    let hour = minutes ? clock.hour ?? 0 : value
+                    let minute = minutes ? value : candidate.map { picker.calendar.component(.minute, from: $0) } ?? clock.minute ?? 0
+                    let displayTime = Date(timeIntervalSinceReferenceDate: TimeInterval(hour * 3600 + minute * 60))
                     let selected = current == value
                     Button {
                         if let candidate { picker.selection.wrappedValue = candidate }
                     } label: {
-                        Text(verbatim: candidate.map { formatter.string(from: $0) } ?? String(value))
+                        Text(verbatim: formatter.string(from: displayTime))
                             .font(.body)
                             .foregroundStyle(selected ? Color.accentColor : Color.primary)
                             .frame(maxWidth: .infinity, minHeight: rowHeight)
@@ -250,7 +259,7 @@ private struct PhoneTimeChooser: View {
                     }
                     .disabled(candidate == nil)
                     .dateButton(label: minutes ? "Minute" : "Hour",
-                                value: candidate.map { fullTime.string(from: $0) } ?? String(value),
+                                value: fullTime.string(from: displayTime),
                                 selected: selected)
                 }
             }
@@ -298,6 +307,14 @@ struct _PhoneDateSelection {
     }
 
     var date: Date { selection.wrappedValue }
+
+    /// Changing a range need not change the binding. Start on a selectable
+    /// month without writing a new date until a day is chosen.
+    var initialMonth: Date {
+        let current = date
+        guard let range else { return current }
+        return min(max(current, range.lowerBound), range.upperBound)
+    }
 
     func format(_ template: String) -> DateFormatter {
         let formatter = DateFormatter()
