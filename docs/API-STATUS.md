@@ -9,17 +9,17 @@ Made by `tools/api-status.sh`; do not edit by hand. Compared with the public, no
 | | Declared |
 |---|---|
 | View modifiers, by name (`padding`) | **348 of 403 (86%)** |
-| of these, modifiers that compile but **do nothing** | 35, of which 33 are reported to the app |
+| of these, modifiers that compile but **do nothing** | 32, of which 30 are reported to the app |
 | View modifiers, each form (`padding(_:_:)`) | 447 of 556 (80%) |
 | Views (types that conform to `View`) | **91 of 120 (76%)** |
 | All types and protocols | 492 of 726 (68%) |
-| Their members: functions, properties, initializers | 2187 of 4645 (47%) |
+| Their members: functions, properties, initializers | 2242 of 4645 (48%) |
 
 A form counts when its name and argument labels are the same. Two forms that differ only in types count as one. Members that the engine gives in another way (for example from a protocol) count as missing, so the last row is a lower limit. The engine is read as built for macOS, plus the types and modifiers that it has only on other systems.
 
 ## 2. Drawn by Flutter: does it show?
 
-**101 of 122** often used views and modifiers are taken without a report. This is a sample that we chose, not a share of the whole API. `StatusTests` measures it: it shows each one and collects what the Flutter backend reports as missing. No report does not prove that the picture is right.
+**119 of 129** often used views and modifiers are taken without a report. This is a sample that we chose, not a share of the whole API. `StatusTests` measures it: it shows each one and collects what the Flutter backend reports as missing. No report does not prove that the picture is right.
 
 | View or modifier | Flutter backend |
 |---|---|
@@ -28,7 +28,7 @@ A form counts when its name and argument labels are the same. Two forms that dif
 | Image(systemName:), not in our table | missing: image nothing |
 | Image, in the asset catalog | no report |
 | Image, resizable, aspectRatio | no report |
-| Image, resizable(capInsets:) | missing: resizable capInsets or tile |
+| Image, resizable(capInsets:) | no report |
 | Image, not in the asset catalog | missing: image nothing |
 | Label | no report |
 | Color | no report |
@@ -36,8 +36,8 @@ A form counts when its name and argument labels are the same. Two forms that dif
 | Button, destructive role | no report |
 | Button, tint | no report |
 | Button, a style of the app | no report |
-| Button, bordered style | missing: Button: buttonStyle bordered |
-| Button, bordered prominent style | missing: Button: buttonStyle borderedProminent |
+| Button, bordered style | no report |
+| Button, bordered prominent style | no report |
 | Button, plain style | no report |
 | TextField | no report |
 | SecureField | no report |
@@ -57,7 +57,7 @@ A form counts when its name and argument labels are the same. Two forms that dif
 | RoundedRectangle | no report |
 | stroke, strokeBorder | no report |
 | LinearGradient | no report |
-| Canvas | missing: drawing |
+| Canvas | no report |
 | VStack, HStack, ZStack | no report |
 | Grid | no report |
 | GeometryReader | no report |
@@ -82,14 +82,21 @@ A form counts when its name and argument labels are the same. Two forms that dif
 | lineLimit | no report |
 | multilineTextAlignment | no report |
 | opacity | no report |
-| scaleEffect | missing: effect transform |
-| rotationEffect | missing: effect transform |
+| scaleEffect | no report |
+| rotationEffect | no report |
+| transformEffect | no report |
+| rotation3DEffect | no report |
 | clipShape | no report |
 | cornerRadius | no report |
 | border | no report |
-| shadow | missing: effect shadow |
-| blur | missing: blur |
-| mask | missing: effect mask, effect maskSource |
+| shadow | no report |
+| blur | no report |
+| mask | no report |
+| compositingGroup | no report |
+| drawingGroup | no report |
+| blendMode, multiply | no report |
+| blendMode, plusDarker | missing: blendMode plusDarker |
+| TimelineView | no report |
 | disabled | no report |
 | hidden | no report |
 | onTapGesture | no report |
@@ -110,8 +117,8 @@ A form counts when its name and argument labels are the same. Two forms that dif
 | List, swipeActions | no report |
 | preferredColorScheme | no report |
 | sheet | no report |
-| alert | missing: effect shadow |
-| popover | missing: effect shadow |
+| alert | no report |
+| popover | no report |
 | toolbar | no report |
 | searchable | no report |
 | navigationBarTitleDisplayMode | no report |
@@ -134,7 +141,7 @@ A form counts when its name and argument labels are the same. Two forms that dif
 | accessibilityCustomContent | missing: accessibilityCustomContent: rotor |
 | accessibilityInputLabels | missing: accessibilityInputLabels: voice aliases |
 | UIKit: Color(uiColor:) | no report |
-| UIKit: Image(uiImage:) | missing: image data |
+| UIKit: Image(uiImage:) | no report |
 | openURL | no report |
 | sensoryFeedback | no report |
 | UIKit: UIApplication.open, openSettingsURLString | no report |
@@ -240,9 +247,9 @@ A form counts when its name and argument labels are the same. Two forms that dif
 
 The engine takes these and gives the view back unchanged. A debug build shows a banner with their names, a release build logs each one once. A value that asks for what happens anyway, like `navigationBarBackButtonHidden(false)`, is not reported.
 
-<details><summary>Modifiers, reported: 33</summary>
+<details><summary>Modifiers, reported: 30</summary>
 
-`accessibilityChartDescriptor`, `backgroundExtensionEffect`, `blur`, `compositingGroup`, `dragConfiguration`, `dragContainer`, `dragContainerSelection`, `drawingGroup`, `flipsForRightToLeftLayoutDirection`, `geometryGroup`, `glassEffectID`, `handlesExternalEvents`, `hoverEffect`, `indexViewStyle`, `invalidatableContent`, `matchedTransitionSource`, `menuActionDismissBehavior`, `menuOrder`, `presentationCompactAdaptation`, `presentationContentInteraction`, `scrollEdgeEffectStyle`, `searchPresentationToolbarBehavior`, `searchSelection`, `searchToolbarBehavior`, `springLoadingBehavior`, `symbolColorRenderingMode`, `symbolVariableValueMode`, `textScale`, `textSelectionAffinity`, `toolbarRole`, `toolbarTitleMenu`, `typesettingLanguage`, `writingDirection`
+`accessibilityChartDescriptor`, `backgroundExtensionEffect`, `dragConfiguration`, `dragContainer`, `dragContainerSelection`, `flipsForRightToLeftLayoutDirection`, `geometryGroup`, `glassEffectID`, `handlesExternalEvents`, `hoverEffect`, `indexViewStyle`, `invalidatableContent`, `matchedTransitionSource`, `menuActionDismissBehavior`, `menuOrder`, `presentationCompactAdaptation`, `presentationContentInteraction`, `scrollEdgeEffectStyle`, `searchPresentationToolbarBehavior`, `searchSelection`, `searchToolbarBehavior`, `springLoadingBehavior`, `symbolColorRenderingMode`, `symbolVariableValueMode`, `textScale`, `textSelectionAffinity`, `toolbarRole`, `toolbarTitleMenu`, `typesettingLanguage`, `writingDirection`
 
 </details>
 
