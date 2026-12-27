@@ -318,6 +318,12 @@ final class NodeAnimation {
         }
     }
 
+    /// A replaced string lays out in its new size while its position keeps moving.
+    func applyImmediately(size: CGSize) {
+        baseFrame.size = size
+        for index in layers.indices { layers[index].frame.size = size }
+    }
+
     /// A non-animated change while animating applies at once: the frame shifts every layer by the
     /// change (so running motion continues around it), new content replaces all layers' content.
     func applyImmediately(frame: CGRect?, content: RenderContent?) {
@@ -691,7 +697,19 @@ public final class Renderer {
             node.needsContent = false
             if contentChanged { tracer.record(.renderContent, node.path) }
             if frameChanged { tracer.record(.renderFrame, node.path) }
-            if let animation = animation(for: node), created[ObjectIdentifier(node)] == nil {
+            let animation = animation(for: node)
+            if contentChanged, backend.interfaceFamily == .phone, (animation != nil || node.animation != nil),
+               case let (.text(current), .text(target)) = (node.content, node.targetContent), current.string != target.string {
+                // The new string is painted immediately. Its layout must use the new size on the
+                // same frame, including when an earlier animation is still moving the view.
+                let size = node.targetFrame.size
+                node.animation?.applyImmediately(size: size)
+                if node.frame.size != size {
+                    node.frame.size = size
+                    backend.setFrame(of: handle, node: node)
+                }
+            }
+            if let animation, created[ObjectIdentifier(node)] == nil {
                 let group = groupForCommit()
                 if node.animation?.group == nil { group?.remaining += 1 }
                 // Earlier animations keep running (non-interpolable content simply takes the
