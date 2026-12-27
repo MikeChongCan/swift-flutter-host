@@ -33,9 +33,8 @@ struct _PhoneListScroll<Content: View>: View {
     @Environment(\.hasCustomSheetBackground) var customBackground
 
     private var ground: Color {
-        if background == .hidden || customBackground { return .clear }
-        if style == .phonePlain { return _PhoneNavigationLevel.background }
-        return isSheet ? _PhoneNavigationLevel.sheetBackground : _PhoneNavigationLevel.groupedBackground
+        if background == .hidden { return .clear }
+        return _PhoneNavigationLevel.pageBackground(grouped: style == .phoneGrouped, sheet: isSheet, custom: customBackground)
     }
 
     var body: some View {
@@ -140,7 +139,7 @@ struct _PhoneListRow: ViewModifier {
     private var card: Color {
         if row.isSelected { return .listSelection }
         if stripes == .enabled, row.position.index % 2 == 1 { return .tableStripe }
-        if !grouped { return _PhoneNavigationLevel.background }
+        if !grouped { return _PhoneNavigationLevel.systemBackground }
         return isSheet ? PhoneListColors.sheetCard : PhoneListColors.card
     }
 

@@ -44,6 +44,57 @@ struct PhoneSearchTests {
         #expect(!host.graph.hasActiveAnimations)
     }
 
+    @Test(arguments: [false, true], [false, true])
+    func bottomSearchLeavesTheScrollingPageVisible(grouped: Bool, sheet: Bool) throws {
+        for scheme in [ColorScheme.light, .dark] {
+            let content = grouped
+                ? AnyView(List { ForEach(0..<50) { Text("Row \($0)") } }.listStyle(.insetGrouped))
+                : AnyView(ScrollView { Color.red.frame(height: 2400) })
+            let page = NavigationStack { content.searchable(text: .constant("")) }
+            let root = sheet ? AnyView(Text("Root").sheet(isPresented: .constant(true)) { page }) : AnyView(page)
+            let host = TestHost(root.environment(\.colorScheme, scheme), size: CGSize(width: 402, height: 874), interfaceFamily: .phone)
+            let safe = EdgeInsets(top: 62, bottom: 34)
+            host.graph.setSafeAreaInsets(container: safe, keyboard: EdgeInsets())
+            host.finishAnimations()
+            host.scroll(to: CGPoint(x: 0, y: 320))
+            let input = try field(host)
+            for keyboard: CGFloat in [0, 328, 0] {
+                input.node?.actions.focusChanged?(keyboard > 0)
+                host.graph.setSafeAreaInsets(container: safe, keyboard: EdgeInsets(bottom: keyboard))
+                host.flush()
+                host.finishAnimations()
+                let scroll = try #require(host.allViews.first { if case .scrollView = $0.content { return true }; return false })
+                #expect(scroll.absoluteFrame.contains(input.absoluteFrame))
+                #expect(input.absoluteFrame.maxY <= 874 - keyboard)
+                #expect(!hasStrip(host, at: input.absoluteFrame.midY))
+                #expect(!host.graph.needsUpdate)
+            }
+        }
+    }
+
+    @Test func bottomToolbarLeavesTheScrollingPageVisible() throws {
+        let host = TestHost(NavigationStack {
+            ScrollView { Color.red.frame(height: 2400) }
+                .toolbar { ToolbarItem(placement: .bottomBar) { Button("Actions") {} } }
+        }, size: CGSize(width: 402, height: 874), interfaceFamily: .phone)
+        let control = try #require(host.view(withText: "Actions"))
+        #expect(!hasStrip(host, at: control.absoluteFrame.midY))
+    }
+
+    // The page begins above the control. A strip starts near its top and
+    // may extend all the way behind the keyboard.
+    private func hasStrip(_ host: TestHost, at y: CGFloat) -> Bool {
+        host.allViews.contains { view in
+            let box = view.absoluteFrame
+            guard box.width == 402, box.minY >= y - 64, box.minY <= y, box.maxY > y else { return false }
+            switch view.content {
+            case .shape(let shape): return shape.fill != nil
+            case .color(let color): return color.opacity > 0
+            default: return false
+            }
+        }
+    }
+
     @Test func bottomSearchKeepsItsOuterMarginAcrossHomeInsets() throws {
         let host = TestHost(Screen(model: SearchModel()), size: CGSize(width: 393, height: 700), interfaceFamily: .phone)
         for inset: CGFloat in [0, 34, 0] {

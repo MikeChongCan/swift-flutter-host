@@ -104,14 +104,14 @@ struct _PhoneNavigationLevel: View {
     let pop: (@MainActor () -> Void)?
     let inlineByDefault: Bool
 
-    static let background = Color.dynamic(Color.rgb(1, 1, 1), Color.rgb(0, 0, 0))
-    static let groupedBackground = Color.dynamic(Color.rgb(242 / 255, 242 / 255, 247 / 255), Color.rgb(0, 0, 0))
+    static let systemBackground = Color.dynamic(Color.rgb(1, 1, 1), Color.rgb(0, 0, 0))
+    private static let groupedBackground = Color.dynamic(Color.rgb(242 / 255, 242 / 255, 247 / 255), Color.rgb(0, 0, 0))
     static let sheetBackground = Color.dynamic(Color.rgb(242 / 255, 242 / 255, 247 / 255), Color.rgb(28 / 255, 28 / 255, 30 / 255))
 
     static func pageBackground(grouped: Bool, sheet: Bool, custom: Bool) -> Color {
         if custom { return .clear }
         if sheet { return sheetBackground }
-        return grouped ? groupedBackground : background
+        return grouped ? groupedBackground : systemBackground
     }
 
     var body: Never { primitiveBody(Self.self) }
@@ -351,12 +351,10 @@ private struct PhoneBarLayout: Layout {
 
 private struct _PhoneBottomBar: View {
     let source: PhoneBarInputs
-    @Environment(\.isPhoneSheet) private var isSheet
-    @Environment(\.hasCustomSheetBackground) private var customBackground
-
     var body: some View {
         let items = source.items?.value.filter { $0.phonePlacement == .bottom } ?? []
         if !items.isEmpty {
+            // The viewport extends behind the individual button capsules.
             HStack(spacing: 8) {
                 Spacer(minLength: 0)
                 PhoneBarItems(items: items)
@@ -364,8 +362,6 @@ private struct _PhoneBottomBar: View {
             }
             .padding(.horizontal, 16)
             .frame(minHeight: 44)
-            .background(_PhoneNavigationLevel.pageBackground(grouped: source.grouped?.value == true, sheet: isSheet, custom: customBackground),
-                        ignoresSafeAreaEdges: [.bottom, .leading, .trailing])
         }
         forUnsupportedItems()
     }

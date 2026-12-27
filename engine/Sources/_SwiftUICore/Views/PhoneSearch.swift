@@ -51,7 +51,14 @@ struct _PhoneSearchable<Content: View>: View {
                     }
                     if bottom { bar }
                 }
-                .background(_PhoneNavigationLevel.background, ignoresSafeAreaEdges: bottom ? .bottom : [])
+                // Bottom search floats over the scrolling content. Only the
+                // navigation drawer needs a surface behind the whole inset.
+                .background {
+                    if !bottom {
+                        _PhoneNavigationLevel.pageBackground(grouped: false, sheet: environment.isPhoneSheet,
+                                                             custom: environment.hasCustomSheetBackground)
+                    }
+                }
                 .offset(y: bottom ? 0 : -(environment[PhoneTitleOffset.self]?.value ?? 0))
             }
             .onChange(of: presented?.wrappedValue, initial: true) { _, value in
