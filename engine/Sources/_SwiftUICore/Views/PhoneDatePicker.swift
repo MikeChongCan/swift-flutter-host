@@ -260,7 +260,7 @@ private struct PhoneTimeChooser: View {
 }
 
 /// Keep the press target and its semantics on the entire cell, including the space around the text.
-private extension Button {
+private extension View {
     func dateButton(label: String, value: String? = nil, selected: Bool = false) -> some View {
         buttonStyle(PhoneDateButtonStyle())
             .accessibilityElement()
