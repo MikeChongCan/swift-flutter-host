@@ -157,6 +157,67 @@ extension SessionTests {
         #expect(!host.session.graph.canGoBack)
     }
 
+    @Test(arguments: [true, false])
+    func firstBatchHasFinalBarAndContentGeometry(sheet: Bool) throws {
+        struct Screen: View {
+            @State private var shown = false
+            var body: some View {
+                NavigationStack {
+                    VStack {
+                        NavigationLink("Push", value: 1)
+                        Button("Sheet") { shown = true }
+                    }
+                    .navigationDestination(for: Int.self) { _ in page }
+                    .sheet(isPresented: $shown) { NavigationStack { page } }
+                }
+            }
+
+            private var page: some View {
+                GeometryReader { proxy in
+                    Text("Content")
+                        .navigationTitle("H\(Int(proxy.size.height))")
+                        .navigationBarTitleDisplayMode(.inline)
+                }
+            }
+        }
+
+        let host = IdleFrames(session(Screen()))
+        host.settle("root")
+        try host.tapText(sheet ? "Sheet" : "Push")
+        let previous = host.batches.count
+        _ = host.frame()
+        let first = try #require(host.batches.dropFirst(previous).first)
+        #expect(first.batchCount == 1)
+        // 600 points less the 24/16 safe area and the inline bar. Sheets
+        // add 16 points of padding above the same 44-point button row.
+        let bar = sheet ? 60 : 44
+        let title = try #require(first.texts.first { $0.value == "H\(560 - bar)" }?.key)
+        let content = try #require(first.texts.first { $0.value == "Content" }?.key)
+        let titleSize = try #require(first.frames[title])
+
+        // Accumulate platform frames, excluding the slide's presentation
+        // transform. The bar must not grow as the page or sheet slides in.
+        func top(_ id: Int32) throws -> CGFloat {
+            let leaf = try #require(host.session.backend.node(id))
+            var current: RenderNode? = leaf
+            var y: CGFloat = 0
+            while let node = current {
+                if node.kind == .platform { y += node.frame.minY }
+                current = node.parent
+            }
+            return y
+        }
+        for _ in 0..<60 {
+            let rowCenter = try top(title) + titleSize.height / 2
+            let start = try top(content)
+            #expect(rowCenter == CGFloat(24 + bar - 22))
+            #expect(start == CGFloat(24 + bar))
+            if !host.session.requestFrame() { break }
+            _ = host.frame()
+        }
+        host.settle("shown")
+    }
+
     @Test func pushedPageAndPopSettle() throws {
         let host = IdleFrames(session(NavigationStack {
             NavigationLink("Open", value: 1)
@@ -166,7 +227,7 @@ extension SessionTests {
                 }
         }))
         host.settle("root")
-        try host.tap("Open")
+        try host.tapText("Open")
         host.settle("pushed page")
         #expect(host.saw("Details") && host.session.graph.canGoBack)
         host.back()
@@ -193,7 +254,7 @@ extension SessionTests {
     @Test func menuSettlesOnOpenAndClose() throws {
         let host = IdleFrames(session(Menu("Actions") { Button("Archive") {} }.accessibilityLabel("Actions")))
         host.settle("before menu")
-        try host.tap("Actions")
+        try host.tapText("Actions")
         host.settle("open menu")
         #expect(host.saw("Archive") && host.session.graph.canGoBack)
         host.back()
@@ -212,7 +273,7 @@ extension SessionTests {
         }
         let host = IdleFrames(session(AlertScreen()))
         host.settle("before alert")
-        try host.tap("Delete")
+        try host.tapText("Delete")
         host.settle("open alert")
         #expect(host.saw("Delete item?") && host.session.graph.canGoBack)
         host.back()
@@ -332,7 +393,8 @@ extension SessionTests {
         host.settle("editor sheet")
         #expect(host.session.graph.canGoBack)
 
-        try host.tap("List")
+        // The selected value is inside the picker button. The form label is a sibling.
+        try host.tapText("Inbox")
         host.settle("picker in sheet")
         try host.tapText("Home")
         host.settle("after choosing a list")
