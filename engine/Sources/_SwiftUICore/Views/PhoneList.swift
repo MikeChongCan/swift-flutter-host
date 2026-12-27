@@ -74,11 +74,7 @@ private struct _PhoneListMargins: ViewModifier {
             rows.makeUnaryLayout(component: "listMargins", body: body) { child, path in
                 let safe = host.safeAreas.value.combined.physical(host.hostLayoutDirection)
                 let margin: CGFloat = modifier.value.grouped ? 16 : 0
-                // Inline navigation leaves a scrollable gap. A collapsed
-                // large title keeps its original scroll geometry.
-                let inline = inputs.environment.value.phoneBarMode?.value == .inline
-                let top = inline ? PhoneMetrics.inlineBarGap : 0
-                let insets = EdgeInsets(top: top, leading: safe.leading > 0 ? 0 : margin, bottom: margin,
+                let insets = EdgeInsets(leading: safe.leading > 0 ? 0 : margin, bottom: margin,
                                         trailing: safe.trailing > 0 ? 0 : margin)
                 return PaddingComputer(insets: insets, child: child, path: path, tracer: inputs.tracer)
             }

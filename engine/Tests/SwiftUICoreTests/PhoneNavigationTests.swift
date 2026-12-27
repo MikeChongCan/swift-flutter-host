@@ -25,6 +25,38 @@ struct PhoneNavigationTests {
         }
     }
 
+    @Test(arguments: [CGFloat(0), 20, 47, 50, 62])
+    func inlineClearanceBelongsToTheBar(top: CGFloat) {
+        let stack = phone(NavigationStack {
+            VStack { Text("Stack"); Spacer() }.navigationTitle("Page").navigationBarTitleDisplayMode(.inline)
+        }, top: top)
+        #expect(stack.view(withText: "Stack")?.absoluteFrame.minY == top + 54)
+        let scroll = phone(NavigationStack {
+            ScrollView { Text("Scroll") }.navigationTitle("Page").navigationBarTitleDisplayMode(.inline)
+        }, top: top)
+        #expect(scroll.view(withText: "Scroll")?.absoluteFrame.minY == top + 54)
+        let tools = phone(NavigationStack {
+            VStack { Text("Tools"); Spacer() }.toolbar {
+                ToolbarItem(placement: .topBarTrailing) { Button("Add") {} }
+            }
+        }, top: top)
+        #expect(tools.view(withText: "Tools")?.absoluteFrame.minY == top + 54)
+        let empty = phone(NavigationStack {
+            VStack { Text("Empty"); Spacer() }.navigationTitle("").navigationBarTitleDisplayMode(.inline)
+        }, top: top)
+        #expect(empty.view(withText: "Empty")?.absoluteFrame.minY == top)
+    }
+
+    @Test func inlineSheetReservesTopMarginAndClearance() {
+        let host = phone(Text("Root").sheet(isPresented: .constant(true)) {
+            NavigationStack {
+                VStack { Text("Body"); Spacer() }.navigationTitle("Sheet").navigationBarTitleDisplayMode(.inline)
+            }
+        })
+        host.finishAnimations()
+        #expect(host.view(withText: "Body")?.absoluteFrame.minY == 62 + 70)
+    }
+
     @Test func firstLayoutAndScrollCollapse() throws {
         let host = phone(NavigationStack {
             ScrollView { Text("Row").frame(height: 1500, alignment: .top) }
@@ -47,6 +79,10 @@ struct PhoneNavigationTests {
         let scroll = try #require(host.allViews.first { if case .scrollView = $0.content { return true }; return false })
         #expect(scroll.absoluteFrame.minY == 0)
         #expect(host.view(withText: "Row")?.absoluteFrame.minY == 168)
+        host.scroll(to: CGPoint(x: 0, y: 51))
+        #expect(title.accessibility?.isHidden == false)
+        host.scroll(to: CGPoint(x: 0, y: 52))
+        #expect(title.accessibility?.isHidden == true)
         host.scroll(to: CGPoint(x: 0, y: 80))
         #expect(scroll.contentOffset.y == 80)
         #expect(host.view(withText: "Row")?.absoluteFrame.minY == 168)

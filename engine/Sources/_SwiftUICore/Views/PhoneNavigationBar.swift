@@ -126,7 +126,7 @@ struct _PhoneNavigationLevel: View {
         let host = inputs.host
         // A pushed page normally starts with one row for Back.
         let pushed = AnyAttribute.withoutDependencies { view.value.pop != nil }
-        let initial: CGFloat = pushed ? 44 : 0
+        let initial: CGFloat = pushed ? PhoneMetrics.Bar.buttonHeight + PhoneMetrics.inlineBarGap : 0
         let editMode = pushed ? _defaultEditModeBinding() : nil
         let barMode = Attribute<PhoneBarMode>(graph, value: .absent, isEqual: { $0 == $1 })
         let titleOffset = Attribute<CGFloat>(graph, value: 0, isEqual: { $0 == $1 })
@@ -262,7 +262,13 @@ private struct _PhoneNavigationBar: View {
     @Environment(\.phoneSheetGlass) private var glass
 
     var body: some View {
-        let title = source.title?.value
+        let title = source.title?.value.flatMap { text -> Text? in
+            switch text.storage {
+            case .verbatim(let string) where string.isEmpty: return nil
+            case .localized(let key, _, _) where key.key.isEmpty: return nil
+            default: return text
+            }
+        }
         let options = source.options?.value ?? NavigationBarOptionsKey.defaultValue
         let items = source.items?.value ?? []
         let leading = items.filter { $0.phonePlacement == .leading }
@@ -276,7 +282,10 @@ private struct _PhoneNavigationBar: View {
         // A refresh reserves space above the large title, while a normal
         // bounce leaves the navigation bar where it is.
         let offset = source.offset?.value?.y ?? 0
-        let collapsed = !large || offset >= height
+        // Retain inline clearance when the title scrolls away. The
+        // viewport keeps the expanded origin so scrolling does not jump.
+        let travel = height - PhoneMetrics.inlineBarGap
+        let collapsed = !large || offset >= travel
         if title != nil || back != nil || !leading.isEmpty || !trailing.isEmpty || !principal.isEmpty {
             let dimmed = source.dimmed.value
             VStack(spacing: 0) {
@@ -305,6 +314,9 @@ private struct _PhoneNavigationBar: View {
                     HStack(spacing: 8) { PhoneBarItems(items: trailing, dimmed: dimmed) }
                 }
                 .padding(.horizontal, 16)
+                // The 44 pt action row stays centered at 22. Only inline
+                // bars add clearance here. Large titles own their entire band.
+                .padding(.bottom, large ? 0 : PhoneMetrics.inlineBarGap)
                 .padding(.top, isSheet ? 16 : 0)
                 .background(background, ignoresSafeAreaEdges: [.top, .leading, .trailing])
                 .zIndex(1) // Keep the shadow above the moving title background.
@@ -318,8 +330,8 @@ private struct _PhoneNavigationBar: View {
                         .frame(maxWidth: .infinity, minHeight: height, alignment: direction == .rightToLeft ? .trailing : .leading)
                         .padding(.horizontal, 16)
                         .background(background, ignoresSafeAreaEdges: [.leading, .trailing])
-                        .preference(key: TitleOffsetKey.self, value: max(0, min(offset, height)))
-                        .offset(y: -min(offset, height))
+                        .preference(key: TitleOffsetKey.self, value: max(0, min(offset, travel)))
+                        .offset(y: -min(offset, travel))
                         .clipped()
                         .allowsHitTesting(false)
                 }

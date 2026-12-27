@@ -51,10 +51,10 @@ struct PhoneBarSettlementTests {
             }
         }
         let host = TestHost(Screen(), interfaceFamily: .phone)
-        #expect(host.texts.contains("Page 1 / 556"))
+        #expect(host.texts.contains("Page 1 / 546"))
         guard host.texts.contains("Next") else { Issue.record("Initial destination missing"); return }
         host.tap("Next")
-        #expect(host.texts.contains("Page 2 / 556"))
+        #expect(host.texts.contains("Page 2 / 546"))
         host.finishAnimations()
         #expect(!host.graph.needsUpdate)
     }
@@ -145,7 +145,7 @@ struct PhoneBarSettlementTests {
     @Test func alternatingBarHeightStopsAtThePassLimit() {
         let host = TestHost(NavigationStack {
             GeometryReader { proxy in
-                // Large leaves 494 points and inline leaves 556. Neither can settle.
+                // Large leaves 494 points and inline leaves 546. Neither can settle.
                 Text("Body")
                     .navigationTitle("Unstable")
                     .navigationBarTitleDisplayMode(proxy.size.height > 520 ? .large : .inline)
