@@ -155,6 +155,9 @@ final class TextLayoutComputer: LayoutComputer {
     }
 
     override func explicitAlignment(_ key: AlignmentKey, in size: CGSize) -> CGFloat? {
+        if key == HorizontalAlignment.listRowSeparatorLeading.key {
+            return text.layoutDirection == .rightToLeft ? size.width : 0
+        }
         guard key.axis == .vertical else { return nil }
         if hasInlineImages && (key == VerticalAlignment.firstTextBaseline.key || key == VerticalAlignment.lastTextBaseline.key) {
             var visible = text

@@ -328,6 +328,19 @@ public struct _VStackLayout: Layout, Equatable {
         stackSpacing(subviews, axis: .vertical, cache: cache)
     }
 
+    public func explicitAlignment(of guide: HorizontalAlignment, in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout _StackLayoutCache) -> CGFloat? {
+        guard guide == .listRowSeparatorLeading else { return nil }
+        let algorithm = StackAlgorithm(axis: .vertical, spacing: spacing, cache: cache)
+        let sizes = algorithm.childSizes(ProposedViewSize(bounds.size), subviews, spacings: algorithm.spacings(subviews))
+        let line = subviews.indices.map { subviews[$0].alignment(alignment.key, size: sizes[$0]) }.max() ?? 0
+        for index in subviews.indices {
+            if let value = subviews[index].computer.dimensions(size: sizes[index])[explicit: guide] {
+                return line - subviews[index].alignment(alignment.key, size: sizes[index]) + value
+            }
+        }
+        return nil
+    }
+
     public func explicitAlignment(of guide: VerticalAlignment, in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout _StackLayoutCache) -> CGFloat? {
         // The first (last) child's text baseline is the stack's first (last) baseline.
         guard guide == .firstTextBaseline || guide == .lastTextBaseline else { return nil }
@@ -380,6 +393,21 @@ public struct _HStackLayout: Layout, Equatable {
 
     public func spacing(subviews: Subviews, cache: inout _StackLayoutCache) -> ViewSpacing {
         stackSpacing(subviews, axis: .horizontal, cache: cache)
+    }
+
+    public func explicitAlignment(of guide: HorizontalAlignment, in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout _StackLayoutCache) -> CGFloat? {
+        guard guide == .listRowSeparatorLeading else { return nil }
+        let algorithm = StackAlgorithm(axis: .horizontal, spacing: spacing, cache: cache)
+        let gaps = algorithm.spacings(subviews)
+        let sizes = algorithm.childSizes(ProposedViewSize(bounds.size), subviews, spacings: gaps)
+        var offset: CGFloat = 0
+        for index in subviews.indices {
+            if let value = subviews[index].computer.dimensions(size: sizes[index])[explicit: guide] {
+                return offset + value
+            }
+            offset += sizes[index].width + (index < gaps.count ? gaps[index] : 0)
+        }
+        return nil
     }
 
     public func explicitAlignment(of guide: VerticalAlignment, in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout _StackLayoutCache) -> CGFloat? {

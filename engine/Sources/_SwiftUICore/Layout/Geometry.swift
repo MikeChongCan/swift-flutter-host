@@ -174,7 +174,7 @@ public struct HorizontalAlignment: Equatable, Sendable {
     public static let leading = HorizontalAlignment(LeadingAlignment.self)
     public static let center = HorizontalAlignment(HCenterAlignment.self)
     public static let trailing = HorizontalAlignment(TrailingAlignment.self)
-    public static let listRowSeparatorLeading = HorizontalAlignment(LeadingAlignment.self)
+    public static let listRowSeparatorLeading = HorizontalAlignment(ListRowSeparatorLeadingAlignment.self)
 }
 
 public struct VerticalAlignment: Equatable, Sendable {
@@ -229,6 +229,7 @@ extension LayoutComputer {
 }
 
 enum LeadingAlignment: _BuiltinAlignmentID { static func defaultValue(in d: ViewDimensions) -> CGFloat { 0 } }
+enum ListRowSeparatorLeadingAlignment: _BuiltinAlignmentID { static func defaultValue(in d: ViewDimensions) -> CGFloat { 0 } }
 enum HCenterAlignment: _BuiltinAlignmentID { static func defaultValue(in d: ViewDimensions) -> CGFloat { d.width / 2 } }
 enum TrailingAlignment: _BuiltinAlignmentID { static func defaultValue(in d: ViewDimensions) -> CGFloat { d.width } }
 enum TopAlignment: _BuiltinAlignmentID { static func defaultValue(in d: ViewDimensions) -> CGFloat { 0 } }

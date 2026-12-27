@@ -1,0 +1,213 @@
+import Foundation
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
+
+struct _InsetGroupedSupport: ViewModifier {
+    let requested: Bool
+    @Environment(\.interfaceFamily) var family
+
+    func body(content: Content) -> some View {
+        content._unsupported(requested && family == .desktop, "listStyle insetGrouped")
+    }
+}
+
+private enum PhoneListColors {
+    static let card = Color.dynamic(Color.rgb(1, 1, 1), Color.rgb(28 / 255, 28 / 255, 30 / 255))
+    static let sheetCard = Color.dynamic(Color.rgb(1, 1, 1), Color.rgb(44 / 255, 44 / 255, 46 / 255))
+    static let plain = Color.dynamic(Color.rgb(1, 1, 1), Color.rgb(0, 0, 0))
+    static let separator = Color.dynamic(Color.rgb(0, 0, 0, 0.09), Color.rgb(1, 1, 1, 0.13))
+}
+
+/// Lists and forms use the same flattened, lazy rows. Read the available edges
+/// before entering the scroll content, where the scroll view has consumed them.
+struct _PhoneListScroll<Content: View>: View {
+    let content: Content
+    let style: ResolvedListStyle
+    @Environment(\.scrollContentBackground) var background
+    @Environment(\.dynamicTypeSize) var typeSize
+    @Environment(\.layoutDirection) var direction
+    @Environment(\.isPhoneSheet) var isSheet
+
+    private var ground: Color {
+        if background == .hidden { return .clear }
+        if style == .phonePlain { return PhoneListColors.plain }
+        return isSheet ? _PhoneNavigationLevel.sheetBackground : _PhoneNavigationLevel.background
+    }
+
+    var body: some View {
+        GeometryReader { proxy in
+            let safe = proxy.safeAreaInsets
+            let margin: CGFloat = style == .phoneGrouped ? 16 : 0
+            let maxWidth: CGFloat = safe.leading > 0 || safe.trailing > 0 ? .infinity : 700
+            let insets = EdgeInsets(leading: safe.leading > 0 ? 0 : margin, bottom: margin,
+                                    trailing: safe.trailing > 0 ? 0 : margin)
+            ScrollView {
+                _ListRows(content: content)
+                    .transformEnvironment(\.font) { font in
+                        if font == nil { font = .system(size: 17 * typeSize._scale) }
+                    }
+                    .padding(insets.physical(direction))
+                    .frame(maxWidth: maxWidth)
+                    .frame(maxWidth: .infinity)
+            }
+            .background(ground)
+        }
+    }
+}
+
+/// A direct link owns the row padding so the entire cell is its tap target.
+/// Links embedded in a compound row retain the compound row's padding.
+struct PhoneListLinkKey: _ViewTraitKey { static let defaultValue = false }
+
+struct PhoneListLinkMetrics: Equatable {
+    let insets: EdgeInsets
+    let minimumHeight: CGFloat
+}
+
+private enum PhoneListLinkMetricsKey: EnvironmentKey {
+    static let defaultValue: PhoneListLinkMetrics? = nil
+}
+
+extension EnvironmentValues {
+    var phoneListLinkMetrics: PhoneListLinkMetrics? {
+        get { self[PhoneListLinkMetricsKey.self] }
+        set { self[PhoneListLinkMetricsKey.self] = newValue }
+    }
+}
+
+struct _PhoneListRow: ViewModifier {
+    let row: _ListRowModifier
+    @Environment(\.layoutDirection) var direction
+    @Environment(\.dynamicTypeSize) var typeSize
+    @Environment(\.isPhoneSheet) var isSheet
+    @Environment(\._defaultMinListRowHeight) var minimumHeight
+    @Environment(\.defaultMinListHeaderHeight) var headerHeight
+    @Environment(\.tableStripes) var stripes
+
+    private var grouped: Bool { row.style == .phoneGrouped }
+    private var leading: Alignment { direction == .rightToLeft ? .trailing : .leading }
+    private var trailing: Alignment { direction == .rightToLeft ? .leading : .trailing }
+    private var start: Bool { row.position.previous != .row }
+    private var end: Bool { row.position.next != .row }
+
+    private var card: Color {
+        if row.isSelected { return .listSelection }
+        if stripes == .enabled, row.position.index % 2 == 1 { return .tableStripe }
+        if !grouped { return PhoneListColors.plain }
+        return isSheet ? PhoneListColors.sheetCard : PhoneListColors.card
+    }
+
+    private var corners: UnevenRoundedRectangle {
+        let top: CGFloat = grouped && start ? 20 : 0
+        let bottom: CGFloat = grouped && end ? 20 : 0
+        return UnevenRoundedRectangle(topLeadingRadius: top, bottomLeadingRadius: bottom,
+                                      bottomTrailingRadius: bottom, topTrailingRadius: top)
+    }
+
+    @ViewBuilder func body(content: Content) -> some View {
+        switch row.role {
+        case .header:
+            content
+                .accessibilityAddTraits(.isHeader)
+                .padding(.horizontal, row.style.rowInsets.leading)
+                .padding(.vertical, 8)
+                .frame(maxWidth: .infinity, minHeight: headerHeight ?? (grouped ? 40 : 32), alignment: leading)
+                .overlay(alignment: trailing) {
+                    if let actions = row.sectionActions {
+                        actions.buttonStyle(.borderless).labelStyle(.iconOnly).padding(.horizontal, row.style.rowInsets.trailing)
+                    }
+                }
+                .padding(.top, grouped && row.position.index != 0 ? row.sectionSpacing ?? 22 : 0)
+        case .footer:
+            content
+                .font(.system(size: 13 * typeSize._scale))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, row.style.rowInsets.leading)
+                .padding(.top, 4)
+                .frame(maxWidth: .infinity, alignment: leading)
+        case .sectionGap:
+            Color.clear.frame(height: grouped && row.position.index != 0 ? row.sectionSpacing ?? 34 : 0)
+        case .accessory:
+            content.frame(maxWidth: .infinity)
+        case .row:
+            cell(content)
+        }
+    }
+
+    private func cell(_ content: Content) -> some View {
+        let insets = row.contentInsets.physical(direction)
+        let height = minimumHeight ?? row.style.minRowHeight
+        let link = row.isNavigationLink ? PhoneListLinkMetrics(insets: insets, minimumHeight: height) : nil
+        return content
+            .environment(\.phoneListLinkMetrics, link)
+            .tint(row.itemTint)
+            .padding(link == nil ? insets : EdgeInsets())
+            .frame(maxWidth: .infinity, minHeight: height, alignment: leading)
+            .overlay(alignment: leading) {
+                if let disclosure = row.disclosure {
+                    _OutlineDisclosureButton(isExpanded: disclosure).padding(.horizontal, 4)
+                }
+            }
+            .overlay(alignment: trailing) {
+                if let badge = row.badge { _ListRowBadge(badge: badge, isSidebar: false).padding(.horizontal, 16) }
+            }
+            .background {
+                if let background = row.background, !row.isSelected { background } else { card }
+            }
+            .modifier(_PhoneRowSeparators(row: row, insets: insets, rtl: direction == .rightToLeft, striped: stripes == .enabled))
+            .modifier(_OptionalTap(action: row.select))
+            .modifier(_ListRowInteractions(swipeActions: row.swipeActions, delete: row.delete,
+                                           reorder: row.reorder, target: row.moveTarget, rowDisabled: row.rowDisabled))
+            .clipShape(corners)
+            .padding(.bottom, end ? 0 : row.rowSpacing ?? 0)
+            .modifier(_TypeSelectRow(text: row.typeSelect, tag: row.tag))
+    }
+}
+
+/// Separators are independent of measurement. Their horizontal position follows
+/// the first text in the row, including through buttons and other wrappers.
+private struct _PhoneRowSeparators: ViewModifier {
+    let row: _ListRowModifier
+    let insets: EdgeInsets
+    let rtl: Bool
+    let striped: Bool
+    typealias Body = Never
+
+    static func _makeView(modifier: _GraphValue<Self>, inputs: _ViewInputs,
+                          body: @escaping @MainActor (_ViewInputs) -> _ViewOutputs) -> _ViewOutputs {
+        let primary = body(inputs)
+        for top in [true, false] {
+            let geometry = inputs.makeChildGeometry()
+            let line = inputs.child(geometry: geometry)
+            line.makeLeafPlatformNode {
+                let value = modifier.value
+                let isBoundary = top ? value.row.position.previous != .row : value.row.position.next != .row
+                let separator = isBoundary ? value.row.sectionSeparator : value.row.separator
+                let tint = top ? separator.topTint : separator.bottomTint
+                return .color((tint ?? PhoneListColors.separator).resolve(in: inputs.environment.value))
+            }
+            geometry.setRule { [layout = primary.layout] in
+                let value = modifier.value
+                let displayed = inputs.geometry.value
+                let size = displayed.size
+                let visibility = top ? value.row.separator.topVisibility : value.row.separator.bottomVisibility
+                let isBoundary = top ? value.row.position.previous != .row : value.row.position.next != .row
+                let sectionVisibility = top ? value.row.sectionSeparator.topVisibility : value.row.sectionSeparator.bottomVisibility
+                let automatic = isBoundary ? sectionVisibility == .visible : !top && !value.striped
+                guard visibility == .visible || (visibility == .automatic && automatic) else { return .zero }
+                let leadingInset = value.rtl ? value.insets.trailing : value.insets.leading
+                let trailingInset = value.row.style == .phonePlain ? 0 : (value.rtl ? value.insets.leading : value.insets.trailing)
+                let guide = layout.value.explicitAlignment(HorizontalAlignment.listRowSeparatorLeading.key, in: size)
+                let leading = guide.map { value.rtl ? size.width - $0 : $0 } ?? leadingInset
+                let left = value.rtl ? trailingInset : leading
+                let right = value.rtl ? leading : trailingInset
+                let height: CGFloat = 1 / max(1, inputs.environment.value.displayScale)
+                let origin = CGPoint(x: displayed.origin.x + left, y: top ? displayed.origin.y : displayed.frame.maxY - height)
+                let lineSize = CGSize(width: max(0, size.width - left - right), height: height)
+                return ViewGeometry(origin: origin, size: lineSize, proposal: ProposedViewSize(lineSize))
+            }
+        }
+        return primary
+    }
+}

@@ -242,6 +242,8 @@ public struct NavigationLink<Label: View, Destination: View>: View {
     let destination: Destination?
     @Environment(\.navigationContext) private var context
     @Environment(\.listContext) private var listContext
+    @Environment(\.layoutDirection) private var direction
+    @Environment(\.phoneListLinkMetrics) private var rowMetrics
 
     public init(@ViewBuilder destination: () -> Destination, @ViewBuilder label: () -> Label) {
         self.label = label()
@@ -255,12 +257,50 @@ public struct NavigationLink<Label: View, Destination: View>: View {
         self.value = nil
     }
 
+    public static func _makeViewList(view: _GraphValue<Self>, inputs: _ViewListInputs) -> _ViewListOutputs {
+        guard inputs.flattensSections, AnyAttribute.withoutDependencies({ inputs.environment.value.interfaceFamily == .phone }) else {
+            return .unary(view: view, inputs: inputs)
+        }
+        var traits = ViewTraits()
+        traits[PhoneListLinkKey.self] = Attribute(inputs.subgraph, value: true)
+        let element = ViewListElement(traits: traits) { placement in
+            var child = inputs.instantiate(placement)
+            // Keep the link's own modifiers, but take the cell dimensions from the row wrapper.
+            child.environment = Attribute<EnvironmentValues>(placement.subgraph) {
+                var environment = inputs.environment.value
+                environment.phoneListLinkMetrics = placement.environment.value.phoneListLinkMetrics
+                return environment
+            }
+            return Self._makeView(view: view, inputs: child)
+        }
+        return _ViewListOutputs(list: ViewList(element: element))
+    }
+
     private func activate() {
         if let value { context?.push(value) } else if let destination { _ = context?.pushView(AnyView(destination)) }
     }
 
     public var body: some View {
-        if listContext != nil {
+        if listContext?.style.isPhone == true {
+            let rtl = direction == .rightToLeft
+            Button { activate() } label: {
+                label
+                    .frame(maxWidth: .infinity, alignment: rtl ? .trailing : .leading)
+                    .padding(rtl ? .leading : .trailing, 22)
+                    .overlay(alignment: rtl ? .leading : .trailing) {
+                        Image(systemName: rtl ? "chevron.left" : "chevron.right")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(.tertiary)
+                            .frame(width: 12, height: 16)
+                            .accessibilityHidden(true)
+                            .allowsHitTesting(false)
+                    }
+                    .padding(rowMetrics?.insets ?? EdgeInsets())
+                    .frame(maxWidth: .infinity, minHeight: rowMetrics?.minimumHeight)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        } else if listContext != nil {
             // A list row (macOS list rows show no disclosure chevron).
             Button { activate() } label: {
                 HStack {

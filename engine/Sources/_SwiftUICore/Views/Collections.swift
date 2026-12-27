@@ -147,14 +147,20 @@ enum ResolvedListStyle: Equatable {
     /// The default style: inset rows with separators.
     case automatic
     case inset, plain, bordered, sidebar
+    case phoneGrouped, phonePlain
     /// The sidebar style inside a split view's sidebar column (no top inset: the column starts
     /// below the toolbar).
     case sidebarColumn
 
     var hasBackground: Bool { self != .sidebar && self != .sidebarColumn }
     var isSidebar: Bool { self == .sidebar || self == .sidebarColumn }
+    var isPhone: Bool { self == .phoneGrouped || self == .phonePlain }
     /// Rows are at least this tall (content is centered).
-    var minRowHeight: CGFloat { isSidebar ? 28 : 24 }
+    var minRowHeight: CGFloat {
+        if self == .phoneGrouped { return 52 }
+        if self == .phonePlain { return 44 }
+        return isSidebar ? 28 : 24
+    }
     /// Separators below rows and section headers (not in sidebars or striped lists).
     var showsSeparators: Bool { !isSidebar }
     /// Padding around the rows (inside the background / border).
@@ -162,7 +168,7 @@ enum ResolvedListStyle: Equatable {
         switch self {
         case .automatic, .inset, .sidebar: EdgeInsets(top: 10, leading: 10, bottom: 10, trailing: 10)
         case .sidebarColumn: EdgeInsets(top: 0, leading: 10, bottom: 10, trailing: 10)
-        case .plain: EdgeInsets()
+        case .plain, .phoneGrouped, .phonePlain: EdgeInsets()
         case .bordered: EdgeInsets(top: 1, leading: 1, bottom: 1, trailing: 1)
         }
     }
@@ -171,6 +177,8 @@ enum ResolvedListStyle: Equatable {
         switch self {
         case .automatic, .inset, .bordered: EdgeInsets(top: 4, leading: 6, bottom: 4, trailing: 6)
         case .plain: EdgeInsets(top: 4, leading: 8, bottom: 4, trailing: 8)
+        case .phoneGrouped: EdgeInsets(top: 15, leading: 20, bottom: 15, trailing: 20)
+        case .phonePlain: EdgeInsets(top: 11, leading: 16, bottom: 11, trailing: 16)
         case .sidebar, .sidebarColumn: EdgeInsets(top: 4, leading: 6, bottom: 4, trailing: 6)
         }
     }
@@ -221,9 +229,8 @@ extension View {
         default: kind = .automatic
         }
         let stripes = (style as? InsetListStyle)?.alternatesRowBackgrounds == true
-        // The rows are drawn as in the inset style, without a card around each section.
         return environment(\.listStyleKind, kind).transformEnvironment(\.tableStripes) { if stripes { $0 = .enabled } }
-            ._unsupported(kind == .insetGrouped, "listStyle insetGrouped")
+            .modifier(_InsetGroupedSupport(requested: kind == .insetGrouped))
     }
 }
 
@@ -271,14 +278,23 @@ struct _FormScroll<Content: View>: View {
     let content: Content
     let columns: Bool
     @State private var gestures = _ListGestureState()
+    @Environment(\.interfaceFamily) private var family
+
     var body: some View {
-        ScrollView {
-            _FormStack(content: content)
-                .frame(maxWidth: 640, alignment: .leading)
-                .padding(20)
-                .frame(maxWidth: .infinity)
+        let style: ResolvedListStyle = family == .phone ? (columns ? .phonePlain : .phoneGrouped) : .automatic
+        Group {
+            if style.isPhone {
+                _PhoneListScroll(content: content, style: style)
+            } else {
+                ScrollView {
+                    _FormStack(content: content)
+                        .frame(maxWidth: 640, alignment: .leading)
+                        .padding(20)
+                        .frame(maxWidth: .infinity)
+                }
+            }
         }
-        .environment(\.listContext, ListContext(selection: nil, isForm: true, gestures: gestures))
+        .environment(\.listContext, ListContext(selection: nil, isForm: true, style: style, gestures: gestures))
         .environment(\.formUsesColumns, columns)
     }
 }
@@ -327,6 +343,7 @@ struct _ListRowModifier: ViewModifier {
     var sectionSpacing: CGFloat?
     var headerProminence = Prominence.standard
     var hasOutline = false
+    var isNavigationLink = false
     var outlineLevel = 0
     var disclosure: Binding<Bool>?
     @Environment(\.tableStripes) private var stripes
@@ -339,7 +356,9 @@ struct _ListRowModifier: ViewModifier {
     private var showsSeparators: Bool { style.showsSeparators && stripes != .enabled }
 
     func body(content: Content) -> some View {
-        if isForm {
+        if style.isPhone {
+            content.modifier(_PhoneListRow(row: self))
+        } else if isForm {
             content
                 .padding(.vertical, 6)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -413,8 +432,14 @@ struct _ListRowModifier: ViewModifier {
         }
     }
 
-    private var contentInsets: EdgeInsets {
-        var insets = partialInsets.applied(to: rowInsets ?? style.rowInsets)
+    var contentInsets: EdgeInsets {
+        var defaults = style.rowInsets
+        // Phone form controls provide their own 44-point minimum tap area.
+        if isForm, style.isPhone {
+            defaults.top = style == .phoneGrouped ? 4 : 0
+            defaults.bottom = defaults.top
+        }
+        var insets = partialInsets.applied(to: rowInsets ?? defaults)
         // Outline lists: rows start after the 13pt disclosure column (25pt from the list edge,
         // 26 in plain lists), 13pt deeper per level.
         if hasOutline { insets.leading += (style == .plain ? 18 : 9) + CGFloat(outlineLevel) * 13 }
@@ -557,6 +582,7 @@ extension ViewList {
                     row.role = element.traits.value(ListElementRoleKey.self)
                     row.position = position?.value ?? ListItemPosition()
                     row.hasOutline = hasOutline?.value ?? false
+                    row.isNavigationLink = element.traits.value(PhoneListLinkKey.self)
                     row.outlineLevel = element.traits.value(OutlineLevelTraitKey.self) ?? 0
                     row.disclosure = element.traits.value(OutlineDisclosureTraitKey.self)
                     return row
@@ -620,9 +646,17 @@ public struct List<SelectionValue: Hashable, Content: View>: View {
 
     @Environment(\.listStyleKind) private var styleKind
     @Environment(\.isSidebarColumn) private var isSidebarColumn
+    @Environment(\.interfaceFamily) private var family
 
     private var style: ResolvedListStyle {
-        switch styleKind {
+        if family == .phone {
+            switch styleKind {
+            case .plain, .inset: return .phonePlain
+            case .automatic, .insetGrouped, .grouped: return .phoneGrouped
+            case .sidebar, .bordered: break
+            }
+        }
+        return switch styleKind {
         case .plain: .plain
         case .inset, .insetGrouped, .grouped: .inset
         case .bordered: .bordered
@@ -654,18 +688,24 @@ public struct List<SelectionValue: Hashable, Content: View>: View {
         // A sidebar list shows a pending `.sidebar` search field as its first row.
         let search = style.isSidebar ? sidebarSearch : nil
         let background = self.background
-        ScrollView {
-            _ListRows(content: content, accessory: search?.field)
-                .padding(EdgeInsets(top: 0, leading: insets.leading, bottom: insets.bottom, trailing: insets.trailing))
-                .frame(maxWidth: .infinity, alignment: .topLeading)
-                // Sidebar rows use the body text style (stacked texts get its leading).
-                .transformEnvironment(\.font) { font in if style.isSidebar, font == nil { font = .body } }
-                // Sidebar rows dim in inactive windows (measured: secondary label color).
-                .transformEnvironment(\.foregroundStyles) { styles in
-                    if style.isSidebar, !appearsActive, styles.isEmpty { styles = [AnyShapeStyle(HierarchicalShapeStyle.secondary)] }
+        Group {
+            if style.isPhone {
+                _PhoneListScroll(content: content, style: style)
+            } else {
+                ScrollView {
+                    _ListRows(content: content, accessory: search?.field)
+                        .padding(EdgeInsets(top: 0, leading: insets.leading, bottom: insets.bottom, trailing: insets.trailing))
+                        .frame(maxWidth: .infinity, alignment: .topLeading)
+                        // Sidebar rows use the body text style (stacked texts get its leading).
+                        .transformEnvironment(\.font) { font in if style.isSidebar, font == nil { font = .body } }
+                        // Sidebar rows dim in inactive windows (measured: secondary label color).
+                        .transformEnvironment(\.foregroundStyles) { styles in
+                            if style.isSidebar, !appearsActive, styles.isEmpty { styles = [AnyShapeStyle(HierarchicalShapeStyle.secondary)] }
+                        }
                 }
+                .background(background)
+            }
         }
-        .background(background)
         .environment(\.sidebarSearchField, nil)
         .environment(\._onSidebarMaterial, background == .classicSidebar)
         .transformPreference(ToolbarItemsKey.self) { items in
@@ -998,10 +1038,11 @@ struct _ListSectionHeader<Content: View>: View {
     let content: Content
     let isExpanded: Binding<Bool>?
     @Environment(\.listContext) private var context
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        // Only a sidebar has a button to close a section. In the other styles the app has to do it.
-        if let isExpanded, context?.style.isSidebar == true {
+        // A sidebar or a phone list exposes the section's expansion control.
+        if let isExpanded, context?.style.isSidebar == true || context?.style.isPhone == true {
             HStack {
                 styled
                 Spacer()
@@ -1023,7 +1064,7 @@ struct _ListSectionHeader<Content: View>: View {
 
     private var styled: some View {
         content
-            .font(.system(size: 11, weight: .semibold))
+            .font(context?.style.isPhone == true ? .system(size: 17 * typeSize._scale, weight: .semibold) : .system(size: 11, weight: .semibold))
             .foregroundStyle(context?.style.isSidebar == true ? HierarchicalShapeStyle.tertiary : .secondary)
     }
 }
