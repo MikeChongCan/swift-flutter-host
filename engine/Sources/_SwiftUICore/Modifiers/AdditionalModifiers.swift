@@ -111,8 +111,8 @@ extension View {
         preference(key: InspectorWidthKey.self, value: ideal)
     }
 
-    /// An async refresh action for the content (`\.refresh`; lists offer it to the user).
-    public func refreshable(action: @escaping @Sendable () async -> Void) -> some View {
+    /// An async refresh action for the content (`\.refresh`).
+    public func refreshable(action: @escaping @MainActor @Sendable () async -> Void) -> some View {
         environment(\.refresh, RefreshAction(action: action))._needsHostEvent()
     }
 
@@ -269,8 +269,8 @@ struct _InspectorModifier<Inspector: View>: ViewModifier {
 }
 
 /// Refreshes content (`refreshable`); call it as a function: `await refresh?()`.
-public struct RefreshAction: @unchecked Sendable {
-    let action: @Sendable () async -> Void
+public struct RefreshAction: Sendable {
+    let action: @MainActor @Sendable () async -> Void
     public func callAsFunction() async { await action() }
 }
 

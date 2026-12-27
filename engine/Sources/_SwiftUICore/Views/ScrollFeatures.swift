@@ -14,7 +14,96 @@ struct ScrollOffsetKey: PreferenceKey {
 
 // MARK: - Scroll configuration (environment read by ScrollView)
 
-enum ScrollTargetKind: Hashable, Sendable { case none, paging, viewAligned }
+public struct ScrollTarget: Hashable, Sendable {
+    public var rect: CGRect
+    public var anchor: UnitPoint?
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(rect.origin.x)
+        hasher.combine(rect.origin.y)
+        hasher.combine(rect.width)
+        hasher.combine(rect.height)
+        hasher.combine(anchor)
+    }
+}
+
+public struct ScrollTargetBehaviorContext {
+    public let axes: Axis.Set
+    public let containerSize: CGSize
+    public let contentSize: CGSize
+    public let originalTarget: ScrollTarget
+    public let velocity: CGVector
+    var frames: [CGRect] = []
+    var compact = false
+}
+
+public protocol ScrollTargetBehavior {
+    typealias TargetContext = ScrollTargetBehaviorContext
+    func updateTarget(_ target: inout ScrollTarget, context: TargetContext)
+}
+
+public struct PagingScrollTargetBehavior: ScrollTargetBehavior {
+    public init() {}
+    public func updateTarget(_ target: inout ScrollTarget, context: TargetContext) {
+        let size = context.containerSize
+        if context.axes.contains(.horizontal), size.width > 0 {
+            target.rect.origin.x = (target.rect.minX / size.width).rounded() * size.width
+        }
+        if context.axes.contains(.vertical), size.height > 0 {
+            target.rect.origin.y = (target.rect.minY / size.height).rounded() * size.height
+        }
+    }
+}
+
+public struct ViewAlignedScrollTargetBehavior: ScrollTargetBehavior {
+    public enum LimitBehavior: Sendable { case automatic, always, never, alwaysByFew, alwaysByOne }
+    let limit: LimitBehavior
+    let anchor: UnitPoint?
+
+    public init(limitBehavior: LimitBehavior = .automatic, anchor: UnitPoint? = nil) {
+        limit = limitBehavior
+        self.anchor = anchor
+    }
+
+    public func updateTarget(_ target: inout ScrollTarget, context: TargetContext) {
+        let vertical = context.axes.contains(.vertical)
+        let fraction = vertical ? anchor?.y ?? 0 : anchor?.x ?? 0
+        func edge(_ rect: CGRect) -> CGFloat {
+            vertical ? rect.minY + rect.height * fraction : rect.minX + rect.width * fraction
+        }
+        let projected = edge(target.rect)
+        let limited = limit != .never && (limit != .automatic || context.compact)
+        let frames = limited ? context.frames.sorted { edge($0) < edge($1) } : context.frames
+        guard let nearest = frames.indices.min(by: { abs(edge(frames[$0]) - projected) < abs(edge(frames[$1]) - projected) }) else { return }
+        var index = nearest
+        if limited {
+            let start = edge(context.originalTarget.rect)
+            if let original = frames.indices.min(by: { abs(edge(frames[$0]) - start) < abs(edge(frames[$1]) - start) }) {
+                let count = limit == .alwaysByOne ? 1 : 3
+                index = max(original - count, min(original + count, nearest))
+            }
+        }
+        target = ScrollTarget(rect: frames[index], anchor: anchor ?? .topLeading)
+    }
+}
+
+extension ScrollTargetBehavior where Self == PagingScrollTargetBehavior {
+    public static var paging: PagingScrollTargetBehavior { .init() }
+}
+extension ScrollTargetBehavior where Self == ViewAlignedScrollTargetBehavior {
+    public static var viewAligned: ViewAlignedScrollTargetBehavior { .init() }
+    public static func viewAligned(limitBehavior: ViewAlignedScrollTargetBehavior.LimitBehavior = .automatic,
+                                   anchor: UnitPoint? = nil) -> ViewAlignedScrollTargetBehavior {
+        .init(limitBehavior: limitBehavior, anchor: anchor)
+    }
+}
+
+final class ScrollTargetAdjustment: @unchecked Sendable, Equatable {
+    let behavior: any ScrollTargetBehavior
+    init(_ behavior: any ScrollTargetBehavior) { self.behavior = behavior }
+    static func == (lhs: ScrollTargetAdjustment, rhs: ScrollTargetAdjustment) -> Bool { lhs === rhs }
+}
+
 
 /// Scroll view behavior set by `scrollIndicators`, `scrollBounceBehavior`, `contentMargins`, ...
 /// Applies to the scroll views inside the modified view.
@@ -26,7 +115,7 @@ struct ScrollConfiguration: Equatable, Sendable {
     var clipDisabled = false
     var contentMargins = EdgeInsets()
     var defaultAnchor: UnitPoint?
-    var targetBehavior = ScrollTargetKind.none
+    var targetBehavior: ScrollTargetAdjustment?
     var dismissesKeyboard = false
     var flashCount = 0
 }
@@ -113,8 +202,8 @@ extension View {
 
     /// Paging snaps to whole viewport pages; view-aligned snaps to the nearest scroll target.
     public func scrollTargetBehavior<B: ScrollTargetBehavior>(_ behavior: B) -> some View {
-        let kind: ScrollTargetKind = behavior is PagingScrollTargetBehavior ? .paging : behavior is ViewAlignedScrollTargetBehavior ? .viewAligned : .none
-        return transformEnvironment(\.scrollConfiguration) { $0.targetBehavior = kind }
+        let adjustment = ScrollTargetAdjustment(behavior)
+        return transformEnvironment(\.scrollConfiguration) { $0.targetBehavior = adjustment }
     }
 
     public func scrollIndicatorsFlash(onAppear: Bool) -> some View {

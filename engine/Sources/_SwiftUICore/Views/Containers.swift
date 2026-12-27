@@ -48,6 +48,7 @@ public struct ScrollView<Content: View>: View {
         let offset = Attribute<CGPoint>(inputs.subgraph, value: .zero, isEqual: { $0 == $1 })
         let request = Attribute<ScrollRequest>(inputs.subgraph, value: ScrollRequest(id: 0, offset: nil), isEqual: { $0 == $1 })
         let environment = inputs.environment
+        let refreshing = phone ? Attribute<Bool>(inputs.subgraph, value: false, isEqual: { $0 == $1 }) : nil
         let content = Attribute<RenderContent>(inputs.subgraph, isEqual: { $0 == $1 }) {
             let placed = contentGeometry.value
             let currentRequest = request.value
@@ -70,6 +71,11 @@ public struct ScrollView<Content: View>: View {
                 initialAnchor: configuration.defaultAnchor,
                 flashCount: configuration.flashCount,
                 snaps: configuration.targetBehavior != .none,
+                canRefresh: phone && axes.value.contains(.vertical) && env.refresh != nil && env.isEnabled && !env.scrollDisabled,
+                isRefreshing: refreshing?.value == true,
+                refreshTitleHeight: phone && env.refresh != nil && env.phoneInlineBar?.value == false && safeInsets.value.top > 44
+                    ? PhoneMetrics.Bar.largeTitleHeight(env.dynamicTypeSize) : 0,
+                animatesScrollRequest: currentRequest.animated,
                 dismissesKeyboard: configuration.dismissesKeyboard,
                 indicatorInsets: safeInsets.value
             ))
@@ -77,12 +83,28 @@ public struct ScrollView<Content: View>: View {
         var actions = RenderActions()
         let host = inputs.host
         let scrollNode = _RenderNodeRef()
+        let targetsRef = _ScrollTargetsRef()
         actions.scrolled = { point in
             scrollNode.node?.contentOffset = point
             host.hoverTracker.contentScrolled()
+            targetsRef.targets?.userMoved = true
             offset.setValue(point)
         }
         actions.newestScrollRequest = { request.peekValue?.id ?? 0 }
+        if let refreshing {
+            let running = LastValue<Task<Void, Never>>()
+            actions.refresh = { [weak refreshing] in
+                guard let refreshing, !refreshing.isDestroyed, refreshing.peekValue != true,
+                      case .scrollView(let scroll) = scrollNode.node?.content, scroll.canRefresh,
+                      let action = AnyAttribute.withoutDependencies({ environment.value.refresh }) else { return }
+                refreshing.setValue(true)
+                running.value = Task { @MainActor [weak refreshing] in
+                    await action()
+                    if let refreshing, !refreshing.isDestroyed { refreshing.setValue(false) }
+                }
+            }
+            inputs.subgraph.onDestroy { running.value?.cancel() }
+        }
         let scrollGeometry = Attribute<ScrollGeometry>(inputs.subgraph, isEqual: { $0 == $1 }) {
             ScrollGeometry(contentOffset: offset.value, contentSize: contentGeometry.value.size,
                            contentInsets: margins.value, containerSize: viewport.value.size)
@@ -94,7 +116,11 @@ public struct ScrollView<Content: View>: View {
             return CGPoint(x: max(0, size.width + margin.horizontal - viewport.width),
                            y: max(0, size.height + margin.vertical - viewport.height))
         }
+        let original = LastValue<CGPoint>()
         actions.scrollPhase = { phase in
+            if phase == .tracking || (phase == .interacting && original.value == nil) {
+                original.value = offset.peekValue
+            }
             let (observers, scrollGeometry) = AnyAttribute.withoutDependencies {
                 (environment.value.scrollPhaseObservers, scrollGeometry.value)
             }
@@ -104,33 +130,42 @@ public struct ScrollView<Content: View>: View {
                 observer.action?(old, phase, ScrollPhaseChangeContext(geometry: scrollGeometry))
             }
         }
-        let targetsRef = _ScrollTargetsRef()
-        actions.scrollSnapTarget = { point in
+        func snap(_ point: CGPoint, velocity: CGVector) -> CGPoint? {
             AnyAttribute.withoutDependencies {
-                let viewport = geometry.value.size
+                let env = environment.value
+                guard let behavior = env.scrollConfiguration.targetBehavior?.behavior else { return nil }
+                let size = geometry.value.size
                 let scrollAxes = axes.value
-                let maxOffset = maxOffset.value
-                switch environment.value.scrollConfiguration.targetBehavior {
-                case .none:
-                    return nil
-                case .paging:
-                    func page(_ value: CGFloat, _ length: CGFloat, _ limit: CGFloat) -> CGFloat {
-                        length > 0 ? min(limit, (value / length).rounded() * length) : value
-                    }
-                    return CGPoint(x: scrollAxes.contains(.horizontal) ? page(point.x, viewport.width, maxOffset.x) : point.x,
-                                   y: scrollAxes.contains(.vertical) ? page(point.y, viewport.height, maxOffset.y) : point.y)
-                case .viewAligned:
-                    // The target whose leading edge is nearest to the resting offset.
+                let limit = maxOffset.value
+                let start = original.value ?? offset.value
+                let origin = ScrollTarget(rect: CGRect(origin: start, size: size))
+                var context = ScrollTargetBehaviorContext(axes: scrollAxes, containerSize: size,
+                    contentSize: contentGeometry.value.size, originalTarget: origin, velocity: velocity)
+                if behavior is ViewAlignedScrollTargetBehavior {
                     guard let targets = targetsRef.targets else { return nil }
-                    let vertical = scrollAxes.contains(.vertical)
                     let inset = safeInsets.value
-                    let edges = targets.allIDs.compactMap { targets.frame(for: $0) }.map {
-                        vertical ? $0.minY - inset.top : $0.minX - inset.leading
+                    context.frames = targets.layoutFrames.map {
+                        $0.frame.offsetBy(dx: -inset.leading, dy: -inset.top)
                     }
-                    let current = vertical ? point.y : point.x
-                    guard let nearest = edges.min(by: { abs($0 - current) < abs($1 - current) }) else { return nil }
-                    return vertical ? CGPoint(x: point.x, y: min(max(0, nearest), maxOffset.y)) : CGPoint(x: min(max(0, nearest), maxOffset.x), y: point.y)
+                    guard !context.frames.isEmpty else { return nil }
+                    context.compact = (scrollAxes.contains(.vertical) ? env.verticalSizeClass : env.horizontalSizeClass) == .compact
                 }
+                var target = ScrollTarget(rect: CGRect(origin: point, size: size))
+                behavior.updateTarget(&target, context: context)
+                let anchor = target.anchor ?? .topLeading
+                let x = target.rect.minX - (size.width - target.rect.width) * anchor.x
+                let y = target.rect.minY - (size.height - target.rect.height) * anchor.y
+                guard x.isFinite, y.isFinite else { return nil }
+                return CGPoint(x: scrollAxes.contains(.horizontal) ? min(max(0, x), limit.x) : point.x,
+                               y: scrollAxes.contains(.vertical) ? min(max(0, y), limit.y) : point.y)
+            }
+        }
+        actions.scrollSnapTarget = { snap($0, velocity: .zero) }
+        if phone {
+            actions.settleScroll = { point, velocity in
+                defer { original.value = nil }
+                guard let target = snap(point, velocity: velocity) else { return }
+                request.setValue(ScrollRequest(id: (request.peekValue?.id ?? 0) + 1, offset: target, animated: true))
             }
         }
         var viewportInputs = inputs
@@ -157,21 +192,32 @@ public struct ScrollView<Content: View>: View {
         contentInputs.scrollViewport = visibleRect
         let targets = ScrollTargets(axes: AnyAttribute.withoutDependencies { axes.value })
         contentInputs.scrollTargets = targets
+        contentInputs.targetLayout = nil
+        contentInputs.insideTargetLayout = false
+        targets.visibleRect = { visibleRect.value }
         contentInputs.spaceOrigin = nil
-        targets.scroll = { target, anchor in
+        targets.scrollToOffset = { [weak targets] proposed in
+            AnyAttribute.withoutDependencies {
+                let point = CGPoint(
+                    x: axes.value.contains(.horizontal) ? max(0, min(proposed.x, maxOffset.value.x)) : 0,
+                    y: axes.value.contains(.vertical) ? max(0, min(proposed.y, maxOffset.value.y)) : 0
+                )
+                targets?.userMoved = false
+                let current = request.peekValue ?? ScrollRequest(id: 0, offset: nil)
+                request.setValue(ScrollRequest(id: current.id + 1, offset: point))
+                offset.setValue(point)
+            }
+        }
+        targets.scroll = { [weak targets] target, anchor in
             AnyAttribute.withoutDependencies {
                 let viewport = geometry.value.size
                 let inset = safeInsets.value
                 let unit = anchor ?? .top
-                var point = CGPoint(
+                let point = CGPoint(
                     x: target.minX - inset.leading - (viewport.width - target.width) * unit.x,
                     y: target.minY - inset.top - (viewport.height - target.height) * unit.y
                 )
-                point.x = max(0, min(point.x, maxOffset.value.x))
-                point.y = max(0, min(point.y, maxOffset.value.y))
-                let current = request.peekValue ?? ScrollRequest(id: 0, offset: nil)
-                request.setValue(ScrollRequest(id: current.id + 1, offset: point))
-                offset.setValue(point)
+                targets?.scrollToOffset?(point)
             }
         }
         targetsRef.targets = targets
@@ -219,7 +265,7 @@ public struct ScrollView<Content: View>: View {
                 host.enqueueAfterUpdate { [weak visibleRect] in
                     guard let visibleRect, !visibleRect.isDestroyed else { return }
                     let viewport = visibleRect.value
-                    let frames = targets.allIDs.compactMap { id in targets.frame(for: id).map { (id, $0) } }
+                    let frames = targets.layoutFrames.compactMap { target in target.id.map { ($0, target.frame) } }
                         .sorted { ($0.1.minY, $0.1.minX) < ($1.1.minY, $1.1.minX) }
                     for observer in visibilityObservers {
                         let visible = frames.filter { visibleFraction(of: $0.1, in: viewport) >= observer.threshold }.map(\.0)
@@ -238,7 +284,11 @@ public struct ScrollView<Content: View>: View {
             // A horizontal pager leaves title collapse to the vertical scroller inside it.
             let nested = phone ? preferences.attribute(for: ScrollOffsetKey.self, in: inputs.subgraph) : nil
             preferences[ScrollOffsetKey.self] = Attribute<CGPoint?>(inputs.subgraph, isEqual: { $0 == $1 }) {
-                axes.value.contains(.vertical) ? offset.value : nested?.value
+                guard axes.value.contains(.vertical) else { return nested?.value }
+                let point = offset.value
+                guard phone, point.y < 0 else { return point }
+                let pull = refreshing?.value == true ? max(-60, point.y) : 0
+                return CGPoint(x: point.x, y: pull)
             }
         }
         return _ViewOutputs(layout: layout, preferences: preferences)

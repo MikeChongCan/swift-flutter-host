@@ -8,14 +8,74 @@ import CoreGraphics
 struct ScrollRequest: Equatable {
     var id: Int
     var offset: CGPoint?
+    var animated = false
 }
 
 /// Views a scroll view can scroll to (`.id` views, list elements, lazy stack rows).
 @MainActor
 final class ScrollTargets {
     let axes: Axis.Set
+    var userMoved = false
+    var visibleRect: (() -> CGRect)?
+    var scrollToOffset: ((CGPoint) -> Void)?
+    typealias Target = (id: AnyHashable?, frame: CGRect)
+    private var layouts: [ObjectIdentifier: () -> [Target]] = [:]
+
+    func addLayout(_ owner: AnyObject, _ frames: @escaping () -> [Target]) {
+        layouts[ObjectIdentifier(owner)] = frames
+    }
+
+    func removeLayout(_ owner: AnyObject) {
+        layouts[ObjectIdentifier(owner)] = nil
+    }
+
+    /// Layout children may have no explicit identity. Reader lookups also cover
+    /// explicit ids outside a marked layout, including those in nested stacks.
+    var layoutFrames: [Target] {
+        if !layouts.isEmpty { return layouts.values.flatMap { $0() } }
+        return allIDs.compactMap { id in frame(for: id).map { (id, $0) } }
+    }
+
+    func visibleID(anchor: UnitPoint?, accepts: (AnyHashable) -> Bool) -> AnyHashable? {
+        guard let visible = visibleRect?() else { return nil }
+        let vertical = axes.contains(.vertical)
+        let fraction = vertical ? anchor?.y ?? 0 : anchor?.x ?? 0
+        func coordinate(_ rect: CGRect) -> CGFloat {
+            vertical ? rect.minY + rect.height * fraction : rect.minX + rect.width * fraction
+        }
+        let reference = coordinate(visible)
+        var closest: AnyHashable?
+        var distance = CGFloat.infinity
+        for (id, frame) in layoutFrames {
+            guard let id, accepts(id), frame.intersects(visible) else { continue }
+            let candidate = anchor == nil ? coordinate(frame) : abs(coordinate(frame) - reference)
+            if candidate < distance {
+                distance = candidate
+                closest = id
+            }
+        }
+        return closest
+    }
     /// Scrolls so that a content-space rect is visible (anchor: where it ends up in the viewport).
     var scroll: ((CGRect, UnitPoint?) -> Void)?
+    func position(_ id: AnyHashable, anchor: UnitPoint?) {
+        guard let frame = frame(for: id), let visible = visibleRect?() else { return }
+        if let anchor {
+            scroll?(frame, anchor)
+            return
+        }
+        // With no anchor, move just enough to reveal the target.
+        var origin = visible.origin
+        if axes.contains(.horizontal) {
+            if frame.minX < visible.minX { origin.x = frame.minX }
+            else if frame.maxX > visible.maxX { origin.x += frame.maxX - visible.maxX }
+        }
+        if axes.contains(.vertical) {
+            if frame.minY < visible.minY { origin.y = frame.minY }
+            else if frame.maxY > visible.maxY { origin.y += frame.maxY - visible.maxY }
+        }
+        if origin != visible.origin { scroll?(CGRect(origin: origin, size: visible.size), .topLeading) }
+    }
     private var frames: [AnyHashable: () -> CGRect?] = [:]
     private var resolvers: [ObjectIdentifier: (AnyHashable) -> CGRect?] = [:]
 
@@ -422,8 +482,7 @@ extension _ViewInputs {
         }
         if let targets = scrollTargets {
             let spaceOrigin = self.spaceOrigin
-            targets.addResolver(state, enumerate: { state.ids.compactMap(\.lastExplicit) }) { id in
-                guard let index = state.position(ofExplicit: id) else { return nil }
+            func frame(at index: Int) -> CGRect {
                 let space = spaceOrigin?.peekValue ?? .zero
                 let local = geometry.peekValue?.origin ?? .zero
                 let origin = CGPoint(x: local.x + space.x, y: local.y + space.y)
@@ -432,7 +491,19 @@ extension _ViewInputs {
                 if axis == .vertical { frame.size.height = state.size(at: index) } else { frame.size.width = state.size(at: index) }
                 return frame
             }
-            subgraph.onDestroy { [weak targets] in targets?.removeResolver(state) }
+            targets.addResolver(state, enumerate: { state.ids.compactMap(\.lastExplicit) }) { id in
+                state.position(ofExplicit: id).map { frame(at: $0) }
+            }
+            if let enabled = targetLayout {
+                targets.addLayout(state) {
+                    guard enabled.value else { return [] }
+                    return state.ids.indices.map { (state.ids[$0].lastExplicit, frame(at: $0)) }
+                }
+            }
+            subgraph.onDestroy { [weak targets] in
+                targets?.removeResolver(state)
+                targets?.removeLayout(state)
+            }
         }
         let preferences = PreferenceOutputs.combined(keys: preferenceKeys, subgraph: subgraph) {
             var parts: [PreferenceOutputs] = []

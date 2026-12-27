@@ -178,6 +178,10 @@ public struct ResolvedScrollView: Equatable, Sendable {
     public var flashCount = 0
     /// Whether it rests only where `scrollTargetBehavior` says (`RenderActions.scrollSnapTarget`)
     public var snaps = false
+    public var canRefresh = false
+    public var isRefreshing = false
+    public var refreshTitleHeight: CGFloat = 0
+    public var animatesScrollRequest = false
     /// Whether dragging the content puts the on-screen keyboard away (`scrollDismissesKeyboard`)
     public var dismissesKeyboard = false
     public var indicatorInsets = EdgeInsets()
@@ -288,6 +292,10 @@ public struct RenderActions {
     /// Scroll views: where a user scroll that ended at the given offset should settle (paging,
     /// view-aligned targets); nil keeps the offset.
     public var scrollSnapTarget: (@MainActor (CGPoint) -> CGPoint?)?
+    /// A pull or a spoken refresh action starts one task per scroll view.
+    public var refresh: (@MainActor () -> Void)?
+    /// Settle a projected end position with the host's current gesture velocity.
+    public var settleScroll: (@MainActor (CGPoint, CGVector) -> Void)?
     /// Drop destination: accepted type identifiers (UTType identifiers on Apple platforms).
     public var dropTypes: [String] = []
     /// Drag enters (`true`) / leaves (`false`) the node.

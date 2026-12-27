@@ -3,6 +3,9 @@ import Observation
 import Testing
 @testable import _SwiftUICore
 import SwiftUIHeadless
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
 
 @Observable
 final class ScrollLog {
@@ -105,6 +108,91 @@ struct ScrollFeatureTests {
         actions.scrollPhase?(.interacting)
         actions.scrollPhase?(.idle)
         #expect(log.events == ["idle->interacting", "interacting->idle"])
+    }
+
+    @Test func layoutTargetsIncludeAnonymousChildrenAndExcludeNestedRows() {
+        let host = TestHost(ScrollView {
+            VStack(spacing: 10) {
+                Color.red.frame(height: 90)
+                VStack(spacing: 0) {
+                    ForEach(0..<3, id: \.self) { _ in Color.blue.frame(height: 30) }
+                }.scrollTargetLayout()
+                Color.red.frame(height: 90)
+            }.scrollTargetLayout()
+        }.scrollTargetBehavior(.viewAligned), size: CGSize(width: 100, height: 80), interfaceFamily: .phone)
+        let snap = scrollNode(host).node!.actions.scrollSnapTarget
+        #expect(snap?(CGPoint(x: 0, y: 139))?.y == 100)
+        #expect(snap?(CGPoint(x: 0, y: 165))?.y == 200)
+    }
+
+    @Test func scrollPositionFollowsTheUserWithoutReissuingAJump() {
+        let selected = LastValue<Int>()
+        let binding = Binding<Int?>(get: { selected.value }, set: { selected.value = $0 })
+        let host = TestHost(ScrollView {
+            LazyVStack(spacing: 10) {
+                ForEach(0..<20, id: \.self) { _ in Color.red.frame(height: 90) }
+            }.scrollTargetLayout()
+        }.scrollPosition(id: binding), size: CGSize(width: 100, height: 300), interfaceFamily: .phone)
+        #expect(selected.value == nil)
+        host.scroll(to: CGPoint(x: 0, y: 120))
+        #expect(selected.value == 1)
+        #expect(scrollNode(host).contentOffset.y == 120)
+    }
+
+    @Test func aTargetBehaviorCanUseVelocityAndTheOriginalOffset() throws {
+        struct Step: ScrollTargetBehavior {
+            func updateTarget(_ target: inout ScrollTarget, context: TargetContext) {
+                target.rect.origin.y = context.originalTarget.rect.minY + (context.velocity.dy > 0 ? 100 : -100)
+            }
+        }
+        let host = TestHost(ScrollView { Color.red.frame(height: 1000) }
+            .scrollTargetBehavior(Step()), size: CGSize(width: 100, height: 200), interfaceFamily: .phone)
+        let node = try #require(scrollNode(host).node)
+        host.scroll(to: CGPoint(x: 0, y: 200))
+        node.actions.scrollPhase?(.tracking)
+        host.scroll(to: CGPoint(x: 0, y: 230))
+        node.actions.settleScroll?(CGPoint(x: 0, y: 700), CGVector(dx: 0, dy: 2000))
+        host.flush()
+        guard case .scrollView(let model) = node.content else { Issue.record("no scroll view"); return }
+        #expect(model.requestedOffset?.y == 300 && model.animatesScrollRequest)
+    }
+
+    @Test func aPositionKeepsItsRequestedEdgeUntilTheUserScrolls() {
+        let stored = LastValue<ScrollPosition>()
+        stored.value = ScrollPosition(idType: Int.self, edge: .bottom)
+        let binding = Binding<ScrollPosition>(get: { stored.value! }, set: { stored.value = $0 })
+        let host = TestHost(ScrollView {
+            VStack(spacing: 0) {
+                ForEach(0..<10, id: \.self) { _ in Color.red.frame(height: 100) }
+            }.scrollTargetLayout()
+        }.scrollPosition(binding), size: CGSize(width: 100, height: 200), interfaceFamily: .phone)
+        #expect(stored.value?.edge == .bottom)
+        #expect(scrollNode(host).contentOffset.y == 800)
+        host.scroll(to: CGPoint(x: 0, y: 450))
+        #expect(stored.value?.isPositionedByUser == true)
+        #expect(stored.value?.viewID(type: Int.self) == 4)
+        #expect(stored.value?.edge == nil && stored.value?.point == nil)
+    }
+
+    @Test func refreshRunsOnceAndMovesTheLargeTitleWithTheRows() async throws {
+        let count = LastValue<Int>()
+        let host = TestHost(NavigationStack {
+            List { Text("Row") }
+                .navigationTitle("Title")
+                .refreshable { count.value = (count.value ?? 0) + 1 }
+        }, size: CGSize(width: 402, height: 874), interfaceFamily: .phone)
+        let title = try #require(host.view(withText: "Title"))
+        let initial = title.absoluteFrame.minY
+        let refresh = try #require(scrollNode(host).node?.actions.refresh)
+        refresh()
+        refresh()
+        host.scroll(to: CGPoint(x: 0, y: -60))
+        #expect(title.absoluteFrame.minY == initial + 60)
+        for _ in 0..<10 where count.value == nil { await Task.yield() }
+        host.flush()
+        #expect(count.value == 1)
+        guard case .scrollView(let model) = scrollNode(host).content else { return }
+        #expect(!model.isRefreshing)
     }
 
     @Test func visualEffectUsesGeometry() {
