@@ -70,6 +70,8 @@ public struct ResolvedButton: Equatable, Sendable {
     /// A `.button`-style toggle that is on: drawn with the selected (darker) bezel.
     public var isOn = false
     public var colorScheme: ColorScheme = .light
+    /// Changes to the shortcut also invalidate a phone button's keyboard interest.
+    public var hasShortcut = false
 }
 
 public struct ResolvedToggle: Equatable, Sendable {
@@ -82,6 +84,8 @@ public struct ResolvedToggle: Equatable, Sendable {
 }
 
 public struct ResolvedTextField: Equatable, Sendable {
+    public var submitLabel: SubmitLabel?
+    public var keyboardScheme: ColorScheme?
     public var text: String
     public var placeholder: String
     public var isEnabled: Bool
