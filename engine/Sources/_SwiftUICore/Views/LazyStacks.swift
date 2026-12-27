@@ -235,7 +235,9 @@ final class LazyStackState {
     }
 
     var estimate: CGFloat {
-        guard !sizes.isEmpty else { return 28 }
+        // A zero-height first row (such as a headerless section gap) gives no
+        // estimate for unseen rows. Otherwise the entire stack disappears.
+        guard sizeTotal > 0 else { return 28 }
         return sizeTotal / CGFloat(sizes.count)
     }
 

@@ -16,6 +16,17 @@ struct LazyRow: View {
 struct LazyTests {
     init() { Counter.reset() }
 
+    @Test func zeroHeightFirstRowDoesNotHideUnmeasuredRows() {
+        let host = TestHost(ScrollView {
+            LazyVStack(spacing: 0) {
+                Color.clear.frame(height: 0)
+                Text("Visible")
+            }
+        })
+        #expect(host.texts.contains("Visible"))
+        #expect(!host.graph.needsUpdate)
+    }
+
     @Test func lazyVStackBuildsOnlyVisibleRows() {
         let host = TestHost(ScrollView {
             LazyVStack(spacing: 0) {
