@@ -311,15 +311,16 @@ class SceneNode {
   /// Follow only the single chain of effects, never a sibling or another control.
   bool? _wrappedShapeContains(ui.Offset local) {
     var node = this;
+    ui.Offset? point = local;
     while (node.children.length == 1) {
       node = node.children.single;
-      if (node.kind == NodeKind.untouchable) return false;
       if (node.kind != NodeKind.contentShape && node.kind != NodeKind.opacity &&
           node.kind != NodeKind.clip && node.kind != NodeKind.container) break;
-      final next = node.toLocal(local);
-      if (next == null || node._childClip?.contains(next) == false) return false;
-      local = next;
-      if (node.hitPath case final path?) return path.contains(local);
+      // A clip can restrict a wrapped content shape. Without a content shape,
+      // the label's clip and hit-testing settings belong to the label alone.
+      if (point != null) point = node.toLocal(point);
+      if (point != null && node._childClip?.contains(point) == false) point = null;
+      if (node.hitPath case final path?) return point != null && path.contains(point);
     }
     return null;
   }
@@ -464,7 +465,31 @@ class Scene {
   final _gestures = <SceneNode>{};
   final _movingRows = <SceneNode>{};
   bool get hasGestures => _gestures.isNotEmpty;
-  SceneNode? get openRow => _gestures.where((node) => node.gesture!.isOpen && node.isTouchable).firstOrNull;
+
+  /// A tap away from the row closes it, except on a layer in front of its list.
+  SceneNode? openRowAt(ui.Offset position) {
+    final rows = _gestures.where((node) => node.gesture!.isOpen && node.isTouchable);
+    if (rows.isEmpty) return null;
+    final target = _hit(root, position);
+    if (target == null) return rows.first;
+    final branches = <SceneNode, SceneNode>{};
+    for (var child = target; child.parent != null; child = child.parent!) {
+      if (child.accessibility?.adds(Trait.modal) == true) break;
+      branches[child.parent!] = child;
+    }
+    for (final row in rows) {
+      if (row == target || branches.containsKey(row)) return row;
+      for (var child = row; child.parent != null; child = child.parent!) {
+        final parent = child.parent!, hit = branches[parent];
+        if (parent == target) return row;
+        if (hit == null) continue;
+        // Other rows in the same list are ordinary outside taps.
+        if (parent.kind == NodeKind.scroll || parent.children.indexOf(hit) <= parent.children.indexOf(child)) return row;
+        break;
+      }
+    }
+    return null;
+  }
 
   /// What a screen reader finds. Made when one asks, from the scene as it was last shown.
   List<SpokenElement> get spoken => _spoken ??= spokenElements(this);

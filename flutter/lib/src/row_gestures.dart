@@ -75,7 +75,7 @@ class _RowRecognizer extends OneSequenceGestureRecognizer {
   void addAllowedPointer(PointerDownEvent event) {
     final scene = host.scene;
     final hits = scene.gesturesAt(event.localPosition);
-    final open = scene.openRow;
+    final open = scene.openRowAt(event.localPosition);
     if (open != null) {
       // An exposed action is a normal button. Tapping the body or elsewhere closes the row.
       if (hits.contains(open)) {

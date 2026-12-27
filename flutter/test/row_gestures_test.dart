@@ -243,6 +243,34 @@ void main() {
     expect(events().last, 'gesture 2 -6.0 0.0 ${150 + offset}');
   });
 
+  testWidgets('an open row behind a sheet cannot take its taps or holds', (tester) async {
+    await show(tester, 41);
+    final writer = Writer();
+    writer
+      ..node(10, 0, [0, 0, 300, 300], () {})
+      ..op(8, 10)
+      ..u8(0)
+      ..i32(0)
+      ..i32(1 << 14)
+      ..i32(0)
+      ..u8(0)
+      ..u8(0)
+      ..u8(0)
+      ..f32(0)
+      ..i32(0)
+      ..node(11, 13, [0, 100, 300, 80], () => writer.u8(4))
+      ..node(12, 4, [0, 0, 300, 80], () => writer.u8(1))
+      ..children(11, [12])
+      ..children(10, [11])
+      ..children(0, [1, 10]);
+    library.batch(writer.batch());
+    host.frame();
+    await tester.pump();
+    await tester.tapAt(touch);
+    await tester.longPressAt(touch);
+    expect(events(), ['primary 12', 'gesture 11 -8.0 0.0 0.0']);
+  });
+
   testWidgets('an open row only exposes its uncovered actions and closes on a body or outside tap', (tester) async {
     await show(tester, 41);
     await tester.tapAt(const Offset(270, 140));
