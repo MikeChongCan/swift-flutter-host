@@ -1,6 +1,6 @@
 import 'dart:ui' as ui;
 
-import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
+import 'package:flutter/rendering.dart' show BackdropFilterLayer, ClipRRectLayer, PictureLayer, RenderRepaintBoundary;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:swift_host/swift_host.dart';
@@ -82,6 +82,46 @@ void main() {
     addTearDown(host.close);
     await tester.pumpWidget(transparent ? view([], null) : view());
   }
+
+  testWidgets('moving glass uses live pixels and restores blur without a host frame', (tester) async {
+    final writer = Writer();
+    writer
+      ..node(1, 2, [0, 0, 200, 200], () => writer.u32(0xFF000000))
+      ..node(2, 2, [100, 0, 100, 200], () => writer.u32(0xFFFFFFFF))
+      ..node(3, 0x96, [20, 20, 160, 120], () => writer.f32s([200, 30, 40]))
+      ..node(4, 2, [40, 40, 8, 8], () => writer.u32(red))
+      ..children(0, [1, 2, 3])
+      ..children(3, [4]);
+    await show(tester, writer);
+    final filters = tester.layers.whereType<BackdropFilterLayer>();
+    expect(filters, hasLength(1));
+    expect(filters.single.parent, isA<ClipRRectLayer>());
+    final firstPictures = tester.layers.whereType<PictureLayer>().toSet();
+    Future<void> update() async {
+      library.batch(writer.batch(minor: 3));
+      host.frame();
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    writer..op(3, 3)..f32s([20, 30, 160, 120]);
+    await update();
+    expect(tester.layers.whereType<BackdropFilterLayer>(), isEmpty);
+    expect(tester.layers.whereType<PictureLayer>().any((layer) => !firstPictures.contains(layer)), isTrue);
+    final moving = await _pixel(tester);
+    expect(moving(99, 80), 0x000000FF);
+    expect(moving(100, 151) >> 24, lessThan(250));
+    // A timer changes the page while the keyboard resizes the sheet.
+    writer..op(2, 1)..u8(2)..u32(blue)..op(3, 3)..f32s([20, 10, 160, 140]);
+    await update();
+    expect((await _pixel(tester))(99, 80), 0x0000FFFF);
+    await tester.pump(const Duration(milliseconds: 65));
+    expect(tester.layers.whereType<BackdropFilterLayer>(), isEmpty);
+    await tester.pump(const Duration(milliseconds: 16));
+    expect(tester.layers.whereType<BackdropFilterLayer>(), hasLength(1));
+    final settled = await _pixel(tester);
+    expect(settled(99, 80) >> 24, inInclusiveRange(70, 180));
+    expect(settled(99, 80) & 0xFFFF, 0xFFFF);
+    expect(settled(100, 151) >> 24, lessThan(250));
+  });
 
   testWidgets('a glass sheet blurs the scene only inside its rounded card and behind its content', (tester) async {
     const black = 0x000000FF, white = 0xFFFFFFFF;

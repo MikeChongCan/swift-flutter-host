@@ -191,10 +191,33 @@ class _RenderSceneCanvas extends RenderStack {
   // Measured across a black to white edge behind an iOS partial sheet.
   static final _sheetBlur = ui.ImageFilter.blur(sigmaX: 15, sigmaY: 15);
 
+  // Track painted geometry, including interactive drags, settling animations
+  // and keyboard changes. A repaint of the underlying page is not motion.
+  final _glassBounds = <SceneNode, Rect>{};
+  final _settling = <SceneNode, Timer>{};
+
+  bool _moving(SceneNode node, Rect bounds) {
+    final previous = _glassBounds[node];
+    _glassBounds[node] = bounds;
+    if (previous != null && previous != bounds) {
+      _settling[node]?.cancel();
+      _settling[node] = Timer(const Duration(milliseconds: 80), () {
+        _settling.remove(node);
+        markNeedsPaint();
+      });
+    }
+    return _settling.containsKey(node);
+  }
+
   @override
   bool get alwaysNeedsCompositing => _hasGlass;
 
   void updateScene() {
+    _glassBounds.removeWhere((node, _) {
+      if (node.sheetGlassRadius != null && identical(scene.nodes[node.id], node)) return false;
+      _settling.remove(node)?.cancel();
+      return true;
+    });
     final hasGlass = scene.hasGlassSheets;
     if (hasGlass != _hasGlass) {
       _hasGlass = hasGlass;
@@ -211,6 +234,11 @@ class _RenderSceneCanvas extends RenderStack {
 
   @override
   void detach() {
+    for (final timer in _settling.values) {
+      timer.cancel();
+    }
+    _settling.clear();
+    _glassBounds.clear();
     _repaint.removeListener(markNeedsPaint);
     super.detach();
   }
@@ -277,6 +305,10 @@ class _RenderSceneCanvas extends RenderStack {
           ..maskFilter = const ui.MaskFilter.blur(ui.BlurStyle.normal, 15),
       )
       ..restore();
+    // During motion let the translucent material sample the live page
+    // directly, without a GPU backdrop readback. Restore blur even if
+    // there is no further scene update when the finger stops.
+    if (_moving(node, bounds)) return;
     context.pushClipRRect(true, offset, bounds, clip, (context, offset) {
       context.pushLayer(BackdropFilterLayer(filter: _sheetBlur), (_, _) {}, offset);
     });
