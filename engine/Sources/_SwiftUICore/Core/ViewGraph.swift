@@ -136,7 +136,7 @@ public final class ViewGraph: AttributeGraphDelegate {
         let geometry = Attribute<ViewGeometry>(rootSubgraph, isEqual: { $0 == $1 })
         geometry.label = "root geometry"
         rootGeometry = geometry
-        let inputs = _ViewInputs(
+        var inputs = _ViewInputs(
             host: self,
             subgraph: rootSubgraph,
             environment: self.environment,
@@ -149,8 +149,10 @@ public final class ViewGraph: AttributeGraphDelegate {
             modifierContent: nil
         )
         presentations = PresentationRegistry(subgraph: rootSubgraph)
-        rootOutputs = Root._makeView(view: _GraphValue(root), inputs: inputs.requesting(NavigationBackKey.self).requesting(NavigationTitleKey.self).requesting(NavigationSubtitleKey.self).requesting(ToolbarItemsKey.self).requesting(NavigationChromeKey.self).requesting(WindowConfigurationKey.self))
-        installBackPreference(rootOutputs, in: rootSubgraph)
+        let phone = rootEnvironment.interfaceFamily == .phone
+        if phone { inputs = inputs.requesting(NavigationBackKey.self) }
+        rootOutputs = Root._makeView(view: _GraphValue(root), inputs: inputs.requesting(NavigationTitleKey.self).requesting(NavigationSubtitleKey.self).requesting(ToolbarItemsKey.self).requesting(NavigationChromeKey.self).requesting(WindowConfigurationKey.self))
+        if phone { installBackPreference(rootOutputs, in: rootSubgraph) }
         let titleAttribute = rootOutputs.preferences.attribute(for: NavigationTitleKey.self, in: rootSubgraph)
         let titleObserver = Attribute<String?>(rootSubgraph, isEqual: { $0 == $1 }) { titleAttribute?.value?.plainString }
         titleObserver.onChange = { [unowned self] title in

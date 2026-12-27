@@ -220,9 +220,11 @@ struct _PresentationContent: View {
         let entry = AnyAttribute.withoutDependencies { view.attribute.value.entry }
         var contentInputs = inputs.requesting(PresentationAppearanceKey.self)
         let isSheet = entry.kind == .sheet || entry.kind == .fullScreenCover
-        if isSheet { contentInputs = contentInputs.requesting(ToolbarItemsKey.self).requesting(NavigationBackKey.self) }
+        if isSheet { contentInputs = contentInputs.requesting(ToolbarItemsKey.self) }
+        let needsBack = isSheet && inputs.host.renderer.backend.interfaceFamily == .phone
+        if needsBack { contentInputs = contentInputs.requesting(NavigationBackKey.self) }
         var outputs = entry.make(contentInputs)
-        if isSheet {
+        if needsBack {
             entry.back = outputs.preferences.attribute(for: NavigationBackKey.self, in: inputs.subgraph)
             entry.back?.isEager = true
         }
