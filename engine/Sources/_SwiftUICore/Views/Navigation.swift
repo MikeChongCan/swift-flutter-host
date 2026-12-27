@@ -140,6 +140,7 @@ public struct NavigationStack<Root: View>: View {
     @Environment(\.isPresented) private var isPresented
     @Environment(\.isPhoneSheet) private var isSheet
     @Environment(\.hasCustomSheetBackground) private var customBackground
+    @Environment(\.phoneSheetGlass) private var glass
 
     public init(@ViewBuilder root: () -> Root) {
         self.root = root()
@@ -193,7 +194,7 @@ public struct NavigationStack<Root: View>: View {
                 .animation(reduceMotion ? nil : .easeInOut(duration: 0.35), value: depth)
             }
             .modifier(PhoneNavigationClip())
-            .background(_PhoneNavigationLevel.pageBackground(grouped: false, sheet: isSheet, custom: customBackground))
+            .background(_PhoneNavigationLevel.pageBackground(grouped: false, sheet: isSheet, custom: customBackground, glass: glass))
             .transformPreference(NavigationBackKey.self) { nested in
                 if depth > 0 { nested.append(path) }
             }
@@ -243,10 +244,12 @@ public struct NavigationStack<Root: View>: View {
             .frame(maxWidth: maxWidth, maxHeight: .infinity)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .backgroundPreferenceValue(PhoneGroupedListKey.self) { grouped in
-                Rectangle().fill(_PhoneNavigationLevel.pageBackground(grouped: grouped, sheet: isSheet, custom: customBackground))
+                Rectangle().fill(_PhoneNavigationLevel.pageBackground(grouped: grouped, sheet: isSheet, custom: customBackground, glass: glass))
                     .ignoresSafeArea()
             }
             .transformPreference(PhoneGroupedListKey.self) { $0 = false }
+            // A transparent destination leaves the previous page visible through it.
+            .opacity(glass && !active ? 0 : 1)
             .allowsHitTesting(active)
             .accessibilityHidden(!active)
             .transformPreference(NavigationBackKey.self) { if !active { $0 = [] } }

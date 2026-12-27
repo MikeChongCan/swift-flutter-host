@@ -43,7 +43,13 @@ enum PhoneMetrics {
         static let magnifierLift: CGFloat = 1 / 3
         static let searchGap: CGFloat = 8
 
-        static let face = Color.dynamic(Color.rgb(244 / 255, 244 / 255, 248 / 255), Color.rgb(31 / 255, 31 / 255, 31 / 255))
+        // The light face transmits about 45% of the background. The dark face on a black page is #1F1F1F.
+        static let face = Color.dynamic(Color.rgb(246 / 255, 246 / 255, 248 / 255, 0.55), Color.rgb(31 / 255, 31 / 255, 31 / 255))
+        static let disabledLabel = Color.dynamic(Color.rgb(176 / 255, 176 / 255, 176 / 255), Color.rgb(83 / 255, 83 / 255, 83 / 255))
+        // These colors are drawn under the sheet scrim.
+        static let dimmedFace = Color.dynamic(Color.rgb(230 / 255, 230 / 255, 232 / 255, 0.59), Color.rgb(113 / 255, 113 / 255, 113 / 255, 0.17))
+        static let dimmedLabel = Color.dynamic(Color.rgb(58 / 255, 58 / 255, 58 / 255), Color.rgb(200 / 255, 200 / 255, 200 / 255))
+        static let dimmedDisabledLabel = Color.dynamic(Color.rgb(163 / 255, 163 / 255, 163 / 255), Color.rgb(71 / 255, 71 / 255, 71 / 255))
         static let searchFace = Color.dynamic(Color.rgb(248 / 255, 247 / 255, 252 / 255), Color.rgb(32 / 255, 32 / 255, 32 / 255))
         static let hairline: CGFloat = 1 / 3
         static let shadow = Color.black.opacity(1 / 255)

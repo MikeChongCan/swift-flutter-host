@@ -25,7 +25,7 @@ extension SessionTests {
             host.frame(time: 100 + Double(index), size: CGSize(width: 300, height: 600), pixelRatio: 2)
             let batch = Batch(try #require(host.takeBatch()))
             let faces = batch.shapes.filter { $0.size == CGSize(width: 44, height: 44) }
-            #expect(faces.compactMap(\.fill) == [dark ? 0xFF1F_1F1F : 0xFFF4_F4F8])
+            #expect(faces.compactMap(\.fill) == [dark ? 0xFF1F_1F1F : 0x8CF6_F6F8])
             let rims = batch.shapes.filter { $0.gradientStops >= 5 }
             // Subsequent batches carry only the reflections that changed
             // with appearance. The outer contour stays in the scene.
@@ -38,5 +38,19 @@ extension SessionTests {
             #expect(batch.reports.isEmpty)
             #expect(batch.symbols.map(\.color) == [dark ? 0xFFFF_FFFF : 0xFF00_0000])
         }
+    }
+
+    @Test func disabledPhoneToolbarKeepsItsCapsule() throws {
+        let host = session(NavigationStack {
+            Text("Page").toolbar {
+                ToolbarItem(placement: .topBarLeading) { Button("Done") {}.disabled(true) }
+            }
+        })
+        host.frame(time: 100, size: CGSize(width: 300, height: 600), pixelRatio: 2)
+        let batch = Batch(try #require(host.takeBatch()))
+        #expect(batch.textColors["Done"] == 0xFFB0_B0B0)
+        #expect(batch.shapes.contains { $0.fill == 0x8CF6_F6F8 })
+        #expect(batch.shapes.filter { $0.gradientStops >= 5 }.count == 4)
+        #expect(!batch.opacities.contains(0.4))
     }
 }

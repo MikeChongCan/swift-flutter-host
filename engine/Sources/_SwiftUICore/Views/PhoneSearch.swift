@@ -56,7 +56,8 @@ struct _PhoneSearchable<Content: View>: View {
                 .background {
                     if !bottom {
                         _PhoneNavigationLevel.pageBackground(grouped: false, sheet: environment.isPhoneSheet,
-                                                             custom: environment.hasCustomSheetBackground)
+                                                             custom: environment.hasCustomSheetBackground,
+                                                             glass: environment.phoneSheetGlass)
                     }
                 }
                 .offset(y: bottom ? 0 : -(environment[PhoneTitleOffset.self]?.value ?? 0))

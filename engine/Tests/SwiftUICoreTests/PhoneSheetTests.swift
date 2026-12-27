@@ -400,14 +400,15 @@ struct PhoneSheetTests {
         host.tap("Start")
         host.finishAnimations()
         #expect(host.view(withText: "Inline")?.absoluteFrame.midX == 201)
-        #expect(host.view(withText: "Wait")?.absoluteFrame.midY == 100)
-        #expect(host.allViews.contains { $0.content == .effect(.opacity(0.4)) })
+        let waiting = try #require(host.view(withText: "Wait"))
+        #expect(waiting.absoluteFrame.midY == 100)
+        guard case .text(let label) = waiting.content else { Issue.record("Expected the Wait label"); return }
+        #expect(label.color == Color.rgb(176 / 255, 176 / 255, 176 / 255))
         host.tap("Wait")
         #expect(host.graph.canGoBack)
         host.tap("Prepare")
         #expect(host.view(withText: "Wait") == nil)
         #expect(host.views(withText: "Finish").count == 1)
-        #expect(!host.allViews.contains { $0.content == .effect(.opacity(0.4)) })
         let sheet = try #require(host.allViews.first { if case .effect(.clip) = $0.content { return true }; return false })
         let corners = UnevenRoundedRectangle(topLeadingRadius: 12, topTrailingRadius: 12)
         #expect(sheet.content == .effect(.clip(corners.path(in: CGRect(origin: .zero, size: sheet.frame.size)))))
@@ -461,7 +462,7 @@ struct PhoneSheetTests {
                 Issue.record("Expected symbol and capsule")
                 return
             }
-            let expected = scheme == .dark ? Color.rgb(31 / 255, 31 / 255, 31 / 255) : Color.rgb(244 / 255, 244 / 255, 248 / 255)
+            let expected = scheme == .dark ? Color.rgb(31 / 255, 31 / 255, 31 / 255) : Color.rgb(246 / 255, 246 / 255, 248 / 255, 0.55)
             #expect(face.fill == expected)
             #expect(image.pointSize == 22 && image.weight == .regular)
             #expect(image.tint == Color.primary.resolve(in: host.graph._environment))

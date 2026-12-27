@@ -17,10 +17,10 @@ private final class PhoneNavigationModel {
 @MainActor
 @Suite(.serialized)
 struct PhoneNavigationTests {
-    private func phone<V: View>(_ view: V, width: CGFloat = 402) -> TestHost {
+    private func phone<V: View>(_ view: V, width: CGFloat = 402, top: CGFloat = 62) -> TestHost {
         TestHost(size: CGSize(width: width, height: 874), interfaceFamily: .phone) { backend in
             let graph = ViewGraph(rootView: view, backend: backend)
-            graph.setSafeAreaInsets(container: EdgeInsets(top: 62, leading: 0, bottom: 34, trailing: 0), keyboard: EdgeInsets())
+            graph.setSafeAreaInsets(container: EdgeInsets(top: top, bottom: 34), keyboard: EdgeInsets())
             return graph
         }
     }
@@ -56,6 +56,30 @@ struct PhoneNavigationTests {
         #expect(inline.absoluteFrame.maxY <= 106)
         host.scroll(to: .zero)
         #expect(host.views(withText: "Lists").count == 1)
+        #expect(!host.graph.needsUpdate)
+    }
+
+    @Test(arguments: [CGFloat(20), 24, 41, 47, 48, 62], [false, true])
+    func barAndFirstGroupedRowTrackTopInset(top: CGFloat, inline: Bool) throws {
+        let host = phone(NavigationStack {
+            List { Text("First") }
+                .listStyle(.insetGrouped)
+                .navigationTitle("Lists")
+                .navigationBarTitleDisplayMode(inline ? .inline : .large)
+                .toolbar {
+                    ToolbarItem(placement: .topBarTrailing) { Button("Add", systemImage: "plus") {} }
+                }
+        }, top: top)
+        let title = try #require(host.view(withText: "Lists"))
+        let add = try #require(host.allViews.first { $0.accessibility?.label == "Add" })
+        let scroll = try #require(host.allViews.first { if case .scrollView = $0.content { return true }; return false })
+        let row = try #require(scroll.allDescendants.first { view in
+            if case .effect(.clip) = view.content { return view.frame.height == 52 }
+            return false
+        })
+        #expect(add.absoluteFrame.midY == top + 22)
+        #expect(inline ? title.absoluteFrame.midY == top + 22 : title.absoluteFrame.minY == top + 58)
+        #expect(row.absoluteFrame.minY == top + (inline ? 89 : 106))
         #expect(!host.graph.needsUpdate)
     }
 
@@ -114,6 +138,64 @@ struct PhoneNavigationTests {
         #expect(changes == [true, false])
         #expect(!host.graph.handleBack())
         #expect(!host.texts.contains("Bottom"))
+    }
+
+    @Test func glassSheetHidesThePageBehindAPushedDestination() throws {
+        let host = phone(NavigationStack(path: .constant([1])) {
+            Text("Previous")
+                .navigationDestination(for: Int.self) { _ in Text("Current") }
+        }
+        .environment(\.isPhoneSheet, true)
+        .environment(\.phoneSheetGlass, true))
+
+        func isTransparent(_ view: HeadlessView) -> Bool {
+            sequence(first: view, next: { $0.superview }).contains { $0.content == .effect(.opacity(0)) }
+        }
+
+        let previous = try #require(host.view(withText: "Previous"))
+        let current = try #require(host.view(withText: "Current"))
+        #expect(isTransparent(previous))
+        #expect(!isTransparent(current))
+    }
+
+    @Test(arguments: [false, true])
+    func sheetDimsOnlyCoveredToolbarItems(interactive: Bool) throws {
+        struct Screen: View {
+            let interactive: Bool
+            @State var open = false
+
+            var body: some View {
+                NavigationStack {
+                    Button("Open") { open = true }
+                        .toolbar { Button("Add", systemImage: "plus") {} }
+                }
+                .sheet(isPresented: $open) {
+                    Text("Sheet")
+                        .toolbar { Button("Remove", systemImage: "minus") {} }
+                        .presentationDetents([.medium])
+                        .presentationBackgroundInteraction(interactive ? .enabled : .disabled)
+                }
+            }
+        }
+
+        let host = phone(Screen(interactive: interactive))
+        func tint(of name: String) -> Color.Resolved? {
+            host.allViews.lazy.compactMap { view -> Color.Resolved? in
+                guard case .image(let image) = view.content, image.source == .system(name) else { return nil }
+                return image.tint
+            }.first
+        }
+
+        let black = Color.primary.resolve(in: host.graph._environment)
+        #expect(tint(of: "plus") == black)
+        host.tap("Open")
+        host.finishAnimations()
+        #expect(tint(of: "plus") == (interactive ? black : Color.rgb(58 / 255, 58 / 255, 58 / 255)))
+        #expect(tint(of: "minus") == black)
+        #expect(host.graph.handleBack())
+        host.flush()
+        host.finishAnimations()
+        #expect(tint(of: "plus") == black)
     }
 
     @Test func backPopsOnlyTopPresentationThenHonorsDismissal() {

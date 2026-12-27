@@ -97,6 +97,7 @@ private struct PhoneBarInputs {
     let items: Attribute<[ToolbarEntry]>?
     let options: Attribute<PhoneBarOptions>?
     let offset: Attribute<CGPoint?>?
+    let dimmed: Attribute<Bool>
 }
 
 struct _PhoneNavigationLevel: View {
@@ -108,8 +109,8 @@ struct _PhoneNavigationLevel: View {
     private static let groupedBackground = Color.dynamic(Color.rgb(242 / 255, 242 / 255, 247 / 255), Color.rgb(0, 0, 0))
     static let sheetBackground = Color.dynamic(Color.rgb(242 / 255, 242 / 255, 247 / 255), Color.rgb(28 / 255, 28 / 255, 30 / 255))
 
-    static func pageBackground(grouped: Bool, sheet: Bool, custom: Bool) -> Color {
-        if custom { return .clear }
+    static func pageBackground(grouped: Bool, sheet: Bool, custom: Bool, glass: Bool = false) -> Color {
+        if custom || glass { return .clear }
         if sheet { return sheetBackground }
         return grouped ? groupedBackground : systemBackground
     }
@@ -146,12 +147,16 @@ struct _PhoneNavigationLevel: View {
             return computer.placeChild(in: inputs.geometry.value, child: computer.child)
         }
 
+        let dimmed = Attribute<Bool>(graph, isEqual: { $0 == $1 }) { [unowned host] in
+            host.presentations?.isDimmedByPhoneSheet(above: inputs.environment.value.phonePresentationID) == true
+        }
         let source = PhoneBarInputs(
             grouped: content.preferences.attribute(for: PhoneGroupedListKey.self, in: graph),
             title: content.preferences.attribute(for: NavigationTitleKey.self, in: graph),
             items: content.preferences.attribute(for: ToolbarItemsKey.self, in: graph),
             options: content.preferences.attribute(for: NavigationBarOptionsKey.self, in: graph),
-            offset: content.preferences.attribute(for: ScrollOffsetKey.self, in: graph)
+            offset: content.preferences.attribute(for: ScrollOffsetKey.self, in: graph),
+            dimmed: dimmed
         )
         let topGeometry = inputs.makeChildGeometry()
         let bottomGeometry = inputs.makeChildGeometry()
@@ -250,6 +255,7 @@ private struct _PhoneNavigationBar: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.isPhoneSheet) private var isSheet
     @Environment(\.hasCustomSheetBackground) private var customBackground
+    @Environment(\.phoneSheetGlass) private var glass
 
     var body: some View {
         let title = source.title?.value
@@ -260,37 +266,39 @@ private struct _PhoneNavigationBar: View {
         let principal = items.filter { $0.phonePlacement == .principal }
         let back = options.hidden ? nil : pop
         let large = principal.isEmpty && title != nil && (options.mode == .large || (options.mode == .automatic && (isSheet || !inlineByDefault)))
-        let background = _PhoneNavigationLevel.pageBackground(grouped: source.grouped?.value == true, sheet: isSheet, custom: customBackground)
+        let background = _PhoneNavigationLevel.pageBackground(grouped: source.grouped?.value == true, sheet: isSheet,
+                                                               custom: customBackground, glass: glass)
         let height = PhoneMetrics.Bar.largeTitleHeight(typeSize)
         // A refresh reserves space above the large title, while a normal
         // bounce leaves the navigation bar where it is.
         let offset = source.offset?.value?.y ?? 0
         let collapsed = !large || offset >= height
         if title != nil || back != nil || !leading.isEmpty || !trailing.isEmpty || !principal.isEmpty {
+            let dimmed = source.dimmed.value
             VStack(spacing: 0) {
                 PhoneBarLayout(rtl: direction == .rightToLeft) {
                     HStack(spacing: 8) {
-                        if direction == .rightToLeft { PhoneBarItems(items: leading) }
+                        if direction == .rightToLeft { PhoneBarItems(items: leading, dimmed: dimmed) }
                         if let back {
                             Button("Back", systemImage: direction == .rightToLeft ? "chevron.right" : "chevron.left", action: back)
-                                .buttonStyle(PhoneBarButtonStyle(icon: true))
+                                .buttonStyle(PhoneBarButtonStyle(icon: true, dimmed: dimmed))
                                 .labelStyle(.iconOnly)
                                 .accessibilityLabel("Back")
                                 .accessibilityAddTraits(.isButton)
                         }
-                        if direction == .leftToRight { PhoneBarItems(items: leading) }
+                        if direction == .leftToRight { PhoneBarItems(items: leading, dimmed: dimmed) }
                     }
                     .frame(minHeight: 44)
                     HStack(spacing: 8) {
                         if !principal.isEmpty {
-                            PhoneBarItems(items: principal)
+                            PhoneBarItems(items: principal, dimmed: dimmed)
                         } else if collapsed, let title {
                             title.font(.system(size: 17 * typeSize._scale, weight: .semibold))
                                 .lineLimit(1)
                                 .accessibilityAddTraits(.isHeader)
                         }
                     }
-                    HStack(spacing: 8) { PhoneBarItems(items: trailing) }
+                    HStack(spacing: 8) { PhoneBarItems(items: trailing, dimmed: dimmed) }
                 }
                 .padding(.horizontal, 16)
                 .padding(.top, isSheet ? 16 : 0)
@@ -357,7 +365,7 @@ private struct _PhoneBottomBar: View {
             // The viewport extends behind the individual button capsules.
             HStack(spacing: 8) {
                 Spacer(minLength: 0)
-                PhoneBarItems(items: items)
+                PhoneBarItems(items: items, dimmed: source.dimmed.value)
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 16)
@@ -376,13 +384,15 @@ private struct _PhoneBottomBar: View {
 
 private struct PhoneBarItems: View {
     let items: [ToolbarEntry]
+    let dimmed: Bool
     @Environment(\.layoutDirection) private var direction
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         ForEach(direction == .rightToLeft ? Array(items.reversed()) : items, id: \.id) { item in
             item.content
-                .buttonStyle(PhoneBarButtonStyle(icon: item.button?.systemImage != nil, confirmation: item.placement == .confirmationAction))
+                .buttonStyle(PhoneBarButtonStyle(icon: item.button?.systemImage != nil, dimmed: dimmed,
+                                                 confirmation: item.placement == .confirmationAction))
                 .labelStyle(.iconOnly)
                 // An item captures its content environment at the toolbar site. Appearance
                 // follows the live bar even when the item itself has not changed.
@@ -398,19 +408,28 @@ private struct PhoneBarItems: View {
 
 private struct PhoneBarButtonStyle: ButtonStyle {
     let icon: Bool
+    let dimmed: Bool
     var confirmation = false
 
     func makeBody(configuration: Configuration) -> some View {
-        PhoneBarButtonFace(configuration: configuration, icon: icon, confirmation: confirmation)
+        PhoneBarButtonFace(configuration: configuration, icon: icon, dimmed: dimmed, confirmation: confirmation)
     }
 }
 
 private struct PhoneBarButtonFace: View {
+    private typealias Bar = PhoneMetrics.Bar
     let configuration: ButtonStyleConfiguration
     let icon: Bool
+    let dimmed: Bool
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.isEnabled) private var enabled
     let confirmation: Bool
+
+    private var labelColor: Color {
+        if !enabled { return dimmed ? Bar.dimmedDisabledLabel : Bar.disabledLabel }
+        if configuration.role == .destructive { return .red }
+        return dimmed ? Bar.dimmedLabel : .primary
+    }
 
     var body: some View {
         let size = icon ? PhoneMetrics.Bar.symbolSize : 17
@@ -418,11 +437,12 @@ private struct PhoneBarButtonFace: View {
         configuration.label
             .font(.system(size: size * typeSize._scale, weight: weight))
             .lineLimit(1)
-            .foregroundStyle(configuration.role == .destructive ? Color.red : Color.primary)
+            .foregroundStyle(labelColor)
+            .environment(\.dimsDisabledContent, false)
             .padding(.horizontal, icon ? 0 : PhoneMetrics.Bar.textPadding)
             .frame(minWidth: PhoneMetrics.Bar.buttonHeight, minHeight: PhoneMetrics.Bar.buttonHeight)
-            .background { PhoneBarCapsule() }
-            .opacity(!enabled ? 0.4 : configuration.isPressed ? 0.6 : 1)
+            .background { PhoneBarCapsule(fill: dimmed ? Bar.dimmedFace : Bar.face, reflects: !dimmed) }
+            .opacity(enabled && configuration.isPressed ? 0.6 : 1)
     }
 }
 
@@ -431,19 +451,24 @@ private struct PhoneBarButtonFace: View {
 struct PhoneBarCapsule: View {
     private typealias Bar = PhoneMetrics.Bar
     var fill = PhoneMetrics.Bar.face
+    var reflects = true
 
     var body: some View {
         let pixel = Bar.hairline
         ZStack {
-            ForEach(Bar.shadowBands.indices, id: \.self) { index in
-                let band = Bar.shadowBands[index]
-                Capsule().fill(Bar.shadow).padding(-band.spread).offset(y: band.drop)
+            if reflects {
+                ForEach(Bar.shadowBands.indices, id: \.self) { index in
+                    let band = Bar.shadowBands[index]
+                    Capsule().fill(Bar.shadow).padding(-band.spread).offset(y: band.drop)
+                }
             }
             Capsule().strokeBorder(Bar.contour(0.55), lineWidth: pixel).padding(-2 * pixel)
             Capsule().strokeBorder(Bar.contour(1), lineWidth: pixel).padding(-pixel)
             Capsule().fill(fill)
-            Capsule().strokeBorder(Bar.reflection(1), lineWidth: 2 * pixel)
-            Capsule().strokeBorder(Bar.reflection(0.38), lineWidth: 2 * pixel).padding(2 * pixel)
+            if reflects {
+                Capsule().strokeBorder(Bar.reflection(1), lineWidth: 2 * pixel)
+                Capsule().strokeBorder(Bar.reflection(0.38), lineWidth: 2 * pixel).padding(2 * pixel)
+            }
         }
         .allowsHitTesting(false)
     }
