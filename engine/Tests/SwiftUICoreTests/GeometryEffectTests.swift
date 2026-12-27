@@ -45,7 +45,9 @@ struct GeometryEffectTests {
             return nil
         }
         let shadow = try #require(shadows.first)
-        #expect(shadow.color == Color.white.resolve(in: EnvironmentValues()))
+        var environment = EnvironmentValues()
+        environment.colorScheme = .dark
+        #expect(shadow.color == Color.primary.resolve(in: environment))
     }
 
     @Test func blurInterpolatesRadiusAndKeepsTargetEdgeMode() {

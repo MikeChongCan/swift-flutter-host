@@ -39,6 +39,8 @@ struct PhoneButtonTests {
         let rect = CGRect(x: 0, y: 0, width: 79, height: 26)
         #expect(target.frame.size == rect.size)
         let disk = try face(in: target)
+        let faceNode = try #require(target.children.first { if case .shape = $0.content { return true }; return false })
+        #expect(faceNode.frame == rect)
         #expect(disk.path == Circle().path(in: rect))
         #expect(disk.fill == Color.blue.resolve(in: EnvironmentValues()))
     }

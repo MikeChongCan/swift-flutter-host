@@ -45,6 +45,8 @@ struct Batch {
         let color: UInt32
     }
     var gestures: [Int32: UInt8] = [:]
+    var children: [Int32: [Int32]] = [:]
+    var shapeFills: [Int32: UInt32] = [:]
     var drawingTags: [UInt8] = []
     struct Symbol: Equatable { var glyph: String, isFilled = false, weight: UInt16 = 400, size: Float, isResizable = false, color: UInt32 }
     struct Shape: Equatable { var elements: Int, size: CGSize, fill: UInt32?, stroke: UInt32?, gradientStops: Int, lineWidth: Float, dashes: [Float] }
@@ -173,7 +175,7 @@ struct Batch {
                     origins[id] = CGPoint(x: CGFloat(float()), y: CGFloat(float()))
                     frames[id] = CGSize(width: CGFloat(float()), height: CGFloat(float()))
                 case .presentation: at += 32
-                case .children: let n = Int(integer(Int32.self)); at += 4 * n
+                case .children: children[id] = (0..<integer(Int32.self)).map { _ in integer(Int32.self) }
                 case .content, .imageReference:
                     let kind = Wire.NodeKind(rawValue: integer(UInt8.self))!
                     kinds[id] = kind
@@ -218,6 +220,7 @@ struct Batch {
                         let elements = path(), size = CGSize(width: CGFloat(float()), height: CGFloat(float())), fill = paint(), stroke = paint(), width = float()
                         at += 10
                         let dashes = (0..<Int(integer(Int32.self))).map { _ in float() }
+                        shapeFills[id] = fill.color
                         shapes.append(Shape(elements: elements, size: size, fill: fill.color, stroke: stroke.color, gradientStops: fill.stops + stroke.stops, lineWidth: width, dashes: dashes))
                     case .color: colorValues[id] = integer(UInt32.self)
                     case .button: buttonFlags[id] = integer(UInt8.self); buttons.append(id)
@@ -846,10 +849,15 @@ struct Batch {
         ])
         #expect(light.textColors["normal"] == 0xFFFF383C)
         #expect(light.textColors["prominent"] == 0xFFFFFFFF)
-        #expect(light.shapes.map(\.fill) == [0x2E34C759, 0xFFFF383C, 0x29787880])
+        func faces(_ batch: Batch) -> [UInt32] {
+            batch.buttons.flatMap { button in
+                (batch.children[button] ?? []).compactMap { batch.shapeFills[$0] }
+            }
+        }
+        #expect(faces(light) == [0x2E34C759, 0xFFFF383C, 0x29787880])
         let dark = frame(session(buttons.environment(\.colorScheme, .dark)), 100)
         #expect(dark.buttons.map { dark.buttonFlags[$0] } == [27, 27, 26, 11])
-        #expect(dark.shapes.map(\.fill) == [0x4030D158, 0xFFFF4245, 0x52767680])
+        #expect(faces(dark) == [0x4030D158, 0xFFFF4245, 0x52767680])
     }
 
     private struct ShowsPress: ButtonStyle {

@@ -298,8 +298,16 @@ public struct _PlatformButton<Label: View>: View {
         // A sibling behind the label keeps the button's action and accessibility
         // on the original node. Changing styles leaves the label's state intact.
         if phone {
+            // The conditional face lays out its selected shape from the proposal.
+            // Give it the button's resolved bounds, not the space offered by the stack.
+            let faceGeometry = inputs.makeChildGeometry()
+            faceGeometry.setRule {
+                var bounds = geometry.value
+                bounds.proposal = ProposedViewSize(bounds.size)
+                return bounds
+            }
             _ = PhoneButtonFace._makeView(view: view.project(inputs) { PhoneButtonFace(role: $0.role) },
-                                           inputs: inputs.child(geometry: geometry, render: render, path: "Face"))
+                                           inputs: inputs.child(geometry: faceGeometry, render: render, path: "Face"))
         }
         let labelGeometry = inputs.makeChildGeometry()
         var labelInputs = inputs.child(geometry: labelGeometry, render: render)

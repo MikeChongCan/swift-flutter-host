@@ -57,13 +57,17 @@ struct PhoneButtonFace: View {
                         Color.rgb(118 / 255, 118 / 255, 128 / 255, 0.32))
     }
 
-    @ViewBuilder var body: some View {
-        if style.hasBorder {
-            switch shape._kind {
-            case .automatic, .capsule: Capsule().fill(fill)
-            case .circle: Circle().fill(fill)
-            case .roundedRectangle(let radius): RoundedRectangle(cornerRadius: radius ?? 5).fill(fill)
-            }
+    // The background always occupies the full button bounds. Only the path
+    // inscribes a disk, so a square shape cannot shrink or shift the label.
+    private var outline: AnyShape {
+        switch shape._kind {
+        case .automatic, .capsule: AnyShape(Capsule())
+        case .circle: AnyShape(Circle())
+        case .roundedRectangle(let radius): AnyShape(RoundedRectangle(cornerRadius: radius ?? 5))
         }
+    }
+
+    @ViewBuilder var body: some View {
+        if style.hasBorder { outline.fill(fill) }
     }
 }
