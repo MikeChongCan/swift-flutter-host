@@ -723,6 +723,19 @@ class Scene {
       ..hitPath = null
       ..contentOpacity = 1;
     node.symbol?.dispose();
+    node
+      ..symbol = null
+      ..field = null
+      ..shape = null
+      ..color = null
+      ..isEnabled = true
+      ..heldOpacity = 1
+      ..hearsPress = false;
+    if (node.text != null) {
+      node
+        .._forgetParagraph()
+        ..text = null;
+    }
     if (node.kind != NodeKind.drawing) {
       node.drawing?.dispose();
       node.drawing = null;
@@ -765,9 +778,7 @@ class Scene {
       case NodeKind.container || NodeKind.untouchable:
         break;
       case NodeKind.text:
-        node
-          .._forgetParagraph()
-          ..text = WireText.read(reader);
+        node.text = WireText.read(reader);
       case NodeKind.color:
         node.color = ui.Color(reader.u32());
       case NodeKind.textField:
