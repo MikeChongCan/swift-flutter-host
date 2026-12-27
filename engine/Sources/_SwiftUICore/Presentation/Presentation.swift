@@ -3,6 +3,29 @@ import Foundation
 import CoreGraphics
 #endif
 
+/// Copy only the presenter's appearance. Its environment may depend on the
+/// same presentation layer that constructs the chrome (a menu in a sheet).
+private struct PhoneChromeStyle: Equatable {
+    let scheme: ColorScheme
+    let direction: LayoutDirection
+    let typeSize: DynamicTypeSize
+    let tint: Color?
+
+    init(_ environment: EnvironmentValues) {
+        scheme = environment.colorScheme
+        direction = environment.layoutDirection
+        typeSize = environment.dynamicTypeSize
+        tint = environment.tint
+    }
+
+    func apply(to environment: inout EnvironmentValues) {
+        environment.colorScheme = scheme
+        environment.layoutDirection = direction
+        environment.dynamicTypeSize = typeSize
+        environment.tint = tint
+    }
+}
+
 /// A modal or anchored presentation shown in the host's presentation layer (above the root view).
 /// Presentations are rendered with SwiftUI views, so every backend gets them for free.
 @MainActor
@@ -23,6 +46,7 @@ final class PresentationEntry {
     /// Builds the presented content (with the presenter's environment).
     let make: @MainActor (_ViewInputs) -> _ViewOutputs
     let environment: Attribute<EnvironmentValues>
+    fileprivate var chromeStyle: Attribute<PhoneChromeStyle?>?
     /// Presenter frame in host coordinates (anchored presentations).
     let anchor: Attribute<CGRect>?
     /// For a presenter inside another presentation (a picker's menu in a sheet), its frame as of the last update:
@@ -117,12 +141,14 @@ extension _ViewInputs {
         let id = registry.makeID()
         let presenterEnvironment = environment
         let dismiss: @MainActor () -> Void = { setPresented(false) }
+        let phone = host.renderer.backend.interfaceFamily == .phone
         let contentEnvironment = Attribute<EnvironmentValues>(subgraph) {
             var env = presenterEnvironment.value
             env.dismiss = DismissAction(action: dismiss)
             env.isPresented = true
-            if env.interfaceFamily == .phone, kind == .sheet || kind == .fullScreenCover {
+            if phone && (kind == .sheet || kind == .fullScreenCover) {
                 env.isPhoneSheet = kind == .sheet
+                env.isPhoneCover = kind == .fullScreenCover
             }
             if kind == .menu || kind == .alert || kind == .confirmationDialog {
                 env.buttonDismissAction = dismiss
@@ -149,6 +175,20 @@ extension _ViewInputs {
         entry.isPresented = { [weak observer] in
             guard let observer, !observer.isDestroyed else { return false }
             return AnyAttribute.withoutDependencies { isPresented() }
+        }
+        if phone {
+            // The first snapshot precedes registry.present. Later changes settle
+            // before commit without pulling the presenter from the layer's layout.
+            let style = Attribute<PhoneChromeStyle?>(subgraph, value: nil, isEqual: { $0 == $1 })
+            entry.chromeStyle = style
+            let appearance = Attribute<PhoneChromeStyle?>(subgraph, isEqual: { $0 == $1 }) {
+                observer.value ? PhoneChromeStyle(presenterEnvironment.value) : nil
+            }
+            appearance.onChange = { [unowned host] value in
+                guard let value else { return }
+                host.enqueueBeforeCommit { _ in style.setSourceValueDuringUpdate(value) }
+            }
+            appearance.isEager = true
         }
         observer.order = depth
         var wasPresented = false
@@ -193,24 +233,40 @@ struct _PresentationLayer: View {
             let entries = registry.entries.value
             return ViewList(nodes: entries.map { entry in
                 .nested(.explicit(AnyHashable(entry.id)), ViewList(element: ViewListElement { placement in
-                    let chrome = Attribute<_PresentationChrome>(placement.subgraph) {
-                        // Only anchored presentations read the presenter's frame (a presenter
-                        // inside another presentation lives in this layer).
-                        _PresentationChrome(
-                            entry: entry,
-                            family: family,
-                            insets: family == .phone ? placement.safeAreas.value.combined.physical(placement.host.hostLayoutDirection) : EdgeInsets(),
-                            anchor: entry.kind == .popover || entry.kind == .menu
-                                ? entry.deferredAnchor.map { $0.value } ?? entry.anchor?.value : nil,
-                            isCovered: registry.entries.value.last !== entry)
-                    }
                     var chromeInputs = placement
                     if family == .desktop {
                         chromeInputs.environment = entry.environment
                     } else {
-                        // Every phone entry covers the host. Shared ZStack placement would
+                        // Phone entries cover the host. Shared ZStack placement would
                         // read the upper entry's layout while sizing its presenter.
                         chromeInputs.geometry = inputs.geometry
+                        chromeInputs.environment = Attribute(placement.subgraph) {
+                            var environment = placement.environment.value
+                            entry.chromeStyle?.value?.apply(to: &environment)
+                            return environment
+                        }
+                        if entry.kind == .sheet {
+                            chromeInputs.safeAreas = Attribute(placement.subgraph, isEqual: { $0 == $1 }) {
+                                PhoneSheet.safeAreas(placement.safeAreas.value, width: inputs.geometry.value.size.width)
+                            }
+                        }
+                    }
+                    let areas = chromeInputs.safeAreas
+                    let chrome = Attribute<_PresentationChrome>(placement.subgraph) {
+                        // Only anchored presentations read the presenter's frame (a presenter
+                        // inside another presentation lives in this layer).
+                        var insets = EdgeInsets()
+                        if family == .phone {
+                            insets = areas.value.combined.physical(placement.host.hostLayoutDirection)
+                            if entry.kind == .sheet { insets.top = areas.value.origin.top }
+                        }
+                        return _PresentationChrome(
+                            entry: entry,
+                            family: family,
+                            insets: insets,
+                            anchor: entry.kind == .popover || entry.kind == .menu
+                                ? entry.deferredAnchor.map { $0.value } ?? entry.anchor?.value : nil,
+                            isCovered: registry.entries.value.last !== entry)
                     }
                     return _PresentationChrome._makeView(view: _GraphValue(chrome), inputs: chromeInputs)
                 }))
@@ -236,7 +292,17 @@ struct _PresentationContent: View {
         contentInputs.environment = entry.environment
         if desktopToolbar { contentInputs = contentInputs.requesting(ToolbarItemsKey.self) }
         let needsBack = isSheet && inputs.host.renderer.backend.interfaceFamily == .phone
-        if needsBack { contentInputs = contentInputs.requesting(NavigationBackKey.self) }
+        if needsBack {
+            contentInputs = contentInputs.requesting(NavigationBackKey.self)
+            // These belong to the mounted page, not the reusable presenter.
+            let editMode = _defaultEditModeBinding()
+            contentInputs.environment = entry.environment.map(inputs.subgraph) { environment in
+                var page = environment
+                page.editMode = editMode
+                page[PhoneTitleOffset.self] = inputs.environment.value[PhoneTitleOffset.self]
+                return page
+            }
+        }
         var outputs = entry.make(contentInputs)
         if needsBack {
             entry.back = outputs.preferences.attribute(for: NavigationBackKey.self, in: inputs.subgraph)
@@ -340,7 +406,7 @@ struct _PresentationChrome: View {
             let measuring = anchor == nil && entry.deferredAnchor != nil
             // Content with a background of its own (`presentationBackground(.clear)`) draws the whole card.
             let isCard = appearance.background == nil
-            _AnchoredLayout(anchor: anchor ?? .zero, gap: entry.kind == .menu ? 2 : 8) {
+            _AnchoredLayout(anchor: anchor ?? .zero, gap: entry.kind == .menu ? 2 : 8, insets: insets) {
                 Color.clear.contentShape(Rectangle()).onTapGesture { entry.interactiveDismiss() }
                     // The way out for who does not see that there is an outside. After the content.
                     .accessibilityLabel("Dismiss").accessibilityAddTraits(.isButton).accessibilitySortPriority(-1)
@@ -356,6 +422,21 @@ struct _PresentationChrome: View {
 }
 
 private struct PhoneSheet: View {
+    static let maximumWidth: CGFloat = 600
+
+    // The card begins below the top exclusion and may already be clear of
+    // side cutouts. Descendants may expand only as far as its clipped edges.
+    static func safeAreas(_ host: SafeAreas, width: CGFloat) -> SafeAreas {
+        let margin = max(0, (width - maximumWidth) / 2)
+        var card = host.ignoring(.all, edges: .top)
+        card.origin = EdgeInsets(top: host.combined.top, leading: margin, trailing: margin)
+        for edge in [Edge.leading, .trailing] {
+            card.container[edge] = max(0, host.container[edge] - margin)
+            card.keyboard[edge] = max(0, host.keyboard[edge] - margin)
+        }
+        return card
+    }
+
     let entry: PresentationEntry
     let insets: EdgeInsets
 
@@ -372,7 +453,7 @@ private struct PhoneSheet: View {
                 .padding(EdgeInsets(leading: insets.leading, bottom: insets.bottom, trailing: insets.trailing))
                 .background(Rectangle().fill(appearance.background ?? AnyShapeStyle(_PhoneNavigationLevel.sheetBackground)))
                 .clipShape(surface)
-                .frame(maxWidth: 600, maxHeight: .infinity)
+                .frame(maxWidth: Self.maximumWidth, maxHeight: .infinity)
                 .padding(.top, insets.top)
                 .environment(\.isPhoneSheet, true)
                 .transition(.move(edge: .bottom))
@@ -417,6 +498,7 @@ extension _PresentationChrome: _GraphComparable {
 struct _AnchoredLayout: Layout, Equatable {
     let anchor: CGRect
     let gap: CGFloat
+    let insets: EdgeInsets
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Void) -> CGSize {
         proposal.replacingUnspecifiedDimensions(by: CGSize(width: 400, height: 400))
@@ -425,17 +507,21 @@ struct _AnchoredLayout: Layout, Equatable {
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Void) {
         guard subviews.count == 2 else { return }
         subviews[0].place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
-        var size = subviews[1].sizeThatFits(ProposedViewSize(width: min(bounds.width - 16, 420), height: nil))
-        // Taller than the window: it gets the window's height, to scroll in.
-        if size.height > bounds.height - 16 {
-            size = subviews[1].sizeThatFits(ProposedViewSize(width: min(bounds.width - 16, 420), height: bounds.height - 16))
+        // Keep the dismissal target full-size. Only the popup needs a safe rectangle.
+        let safe = CGRect(x: bounds.minX + insets.leading, y: bounds.minY + insets.top,
+                          width: max(0, bounds.width - insets.horizontal), height: max(0, bounds.height - insets.vertical))
+        let width = min(max(0, safe.width - 16), 420)
+        let height = max(0, safe.height - 16)
+        var size = subviews[1].sizeThatFits(ProposedViewSize(width: width, height: nil))
+        if size.height > height {
+            size = subviews[1].sizeThatFits(ProposedViewSize(width: width, height: height))
         }
         var x = anchor.midX - size.width / 2
         if size.width < anchor.width + 40 { x = anchor.minX }
-        x = min(max(bounds.minX + 8, x), bounds.maxX - size.width - 8)
+        x = min(max(safe.minX + 8, x), safe.maxX - size.width - 8)
         var y = anchor.maxY + gap
-        if y + size.height > bounds.maxY - 8, anchor.minY - gap - size.height > bounds.minY { y = anchor.minY - gap - size.height }
-        y = max(bounds.minY + 8, min(y, bounds.maxY - size.height - 8))
+        if y + size.height > safe.maxY - 8, anchor.minY - gap - size.height > safe.minY { y = anchor.minY - gap - size.height }
+        y = max(safe.minY + 8, min(y, safe.maxY - size.height - 8))
         subviews[1].place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
     }
 }
