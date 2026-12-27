@@ -144,7 +144,7 @@ struct PhoneListTests {
             return false
         })
         #expect(symbol.accessibility?.isHidden == true)
-        #expect(symbol.absoluteFrame.minX == 36)
+        #expect(abs(symbol.absoluteFrame.midX - (36 + 35.0 / 6)) < 0.001)
         #expect(host.view(withText: "Next")?.absoluteFrame.maxX == 366)
         #expect(separators(host).first?.minX == 36 && separators(host).first?.maxX == 366)
     }

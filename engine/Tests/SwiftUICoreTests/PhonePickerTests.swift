@@ -56,9 +56,7 @@ struct PhonePickerTests {
         let host = TestHost(Screen(model: model), size: CGSize(width: 320, height: 120), interfaceFamily: .phone)
         let button = try #require(host.allViews.first { $0.accessibility?.label == "Flavor" })
         #expect(button.accessibility?.value == "Vanilla")
-        #expect(hasSymbol("chevron.up.chevron.down", in: host))
-        let secondaryReference = TestHost(Text("Reference").foregroundStyle(.secondary), interfaceFamily: .phone)
-        #expect(textColor("Vanilla", in: host) == textColor("Reference", in: secondaryReference))
+        #expect(textColor("Vanilla", in: host) == Color.accentColor.resolve(in: EnvironmentValues()))
         let rightLabel = try #require(host.view(withText: "Flavor")).absoluteFrame
         let rightValue = try #require(host.view(withText: "Vanilla")).absoluteFrame
         #expect(rightLabel.midX < rightValue.midX)
@@ -83,6 +81,33 @@ struct PhonePickerTests {
         #expect(model.flavor == "Chocolate")
         #expect(host.allViews.first { $0.accessibility?.label == "Flavor" }?.accessibility?.value == "Chocolate")
         #expect(!host.texts.contains("Strawberry"))
+    }
+
+    @Test func explicitMenuUsesFormTintAndAutomaticUsesSecondary() throws {
+        let reference = TestHost(Form { Text("Reference").foregroundStyle(Color.secondary) }, interfaceFamily: .phone)
+        let secondary = try #require(textColor("Reference", in: reference))
+        for style in [PickerStyleKind.automatic, .menu] {
+            let host = TestHost(Form {
+                Picker("Tone", selection: Binding.constant(1)) {
+                    Text("Pine").tag(1)
+                }
+                .environment(\.pickerStyle, style)
+            }.tint(.red), size: CGSize(width: 393, height: 200), interfaceFamily: .phone)
+            let color = style == .menu ? Color.red.resolve(in: EnvironmentValues()) : secondary
+            #expect(textColor("Pine", in: host) == color)
+            let marks = host.allViews.compactMap { view -> CGRect? in
+                guard case .image(let image) = view.content else { return nil }
+                #expect(image.tint == color)
+                return view.absoluteFrame
+            }.sorted { $0.minY < $1.minY }
+            try #require(marks.count == 2)
+            for mark in marks {
+                #expect(abs(mark.width - 26.0 / 3) < 0.001)
+                #expect(mark.height == 5)
+                #expect(abs(mark.midX - 1052.0 / 3) < 0.001)
+            }
+            #expect(abs(marks[1].maxY - marks[0].minY - 38.0 / 3) < 0.001)
+        }
     }
 
     @Test func desktopMenuPickerRetainsItsExistingDisclosure() {

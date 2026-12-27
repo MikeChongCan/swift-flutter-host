@@ -313,9 +313,11 @@ public struct NavigationLink<Label: View, Destination: View>: View {
                     .padding(rtl ? .leading : .trailing, 22)
                     .overlay(alignment: rtl ? .leading : .trailing) {
                         Image(systemName: rtl ? "chevron.left" : "chevron.right")
-                            .font(.system(size: 13, weight: .semibold))
+                            .resizable()
+                            .font(.system(size: PhoneMetrics.linkChevronSize, weight: .semibold))
                             .foregroundStyle(.tertiary)
-                            .frame(width: 16, height: 16)
+                            .frame(width: PhoneMetrics.linkChevron.width, height: PhoneMetrics.linkChevron.height)
+                            .frame(width: PhoneMetrics.linkAccessoryWidth)
                             .accessibilityHidden(true)
                             .allowsHitTesting(false)
                     }

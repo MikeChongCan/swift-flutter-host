@@ -158,7 +158,7 @@ struct _PhoneListRow: ViewModifier {
         let link = row.isNavigationLink ? PhoneListLinkMetrics(insets: insets, minimumHeight: height) : nil
         return content
             .environment(\.phoneListLinkMetrics, link)
-            .tint(row.itemTint)
+            .transformEnvironment(\.tint) { if let tint = row.itemTint { $0 = tint } }
             .padding(link == nil ? insets : EdgeInsets())
             .frame(maxWidth: .infinity, minHeight: height, alignment: leading)
             .overlay(alignment: leading) {

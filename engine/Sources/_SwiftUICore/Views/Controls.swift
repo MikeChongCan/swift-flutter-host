@@ -550,7 +550,7 @@ public struct Toggle<Label: View>: View {
     @Environment(\.tint) private var tint
     @Environment(\.layoutDirection) private var direction
     @Environment(\.labelsHidden) private var labelsHidden
-    @Environment(\.isInForm) private var isInForm
+    @Environment(\.listContext) private var listContext
     @Environment(\.controlSize) private var controlSize
     @Environment(\.font) private var font
 
@@ -577,7 +577,7 @@ public struct Toggle<Label: View>: View {
                 .environment(\._toggleButtonIsOn, isOn.wrappedValue)
         } else if family == .phone && (kind == .switch || kind == .automatic) {
             phoneSwitch
-        } else if isInForm && (kind == .switch || kind == .automatic) {
+        } else if listContext?.isForm == true && (kind == .switch || kind == .automatic) {
             // Grouped form row: a mini switch trailing.
             if labelsHidden {
                 _ToggleControl(isOn: isOn)._named(after: label).environment(\.toggleStyle, .switch).controlSize(.mini)
@@ -613,6 +613,8 @@ public struct Toggle<Label: View>: View {
                 Capsule().fill(Color.white).frame(width: 37, height: 24).offset(x: offset)
             }
             .frame(width: 63, height: 28)
+            .padding(direction == .rightToLeft ? .leading : .trailing,
+                     listContext != nil && !labelsHidden ? -PhoneMetrics.switchOverhang : 0)
             .opacity(isEnabled ? 1 : 0.5)
         }
         .frame(minHeight: 44)

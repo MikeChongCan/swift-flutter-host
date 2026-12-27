@@ -1316,17 +1316,21 @@ public struct Picker<Label: View, SelectionValue: Hashable, Content: View>: View
     @ViewBuilder private var menuPopup: some View {
         let popup = Button { menuPresented = true } label: {
             if interfaceFamily == .phone {
-                HStack(spacing: 6) {
-                    if isInForm {
-                        chosen.foregroundStyle(.secondary)
-                    } else {
-                        chosen.foregroundStyle(.tint)
+                let secondary = isInForm && style == .automatic
+                HStack(spacing: PhoneMetrics.menuValueSpacing) {
+                    chosen
+                    // Separate marks keep their width independent of the gap between them.
+                    VStack(spacing: PhoneMetrics.menuChevronGap) {
+                        Image(systemName: "chevron.up").resizable()
+                            .frame(width: PhoneMetrics.menuChevron.width, height: PhoneMetrics.menuChevron.height)
+                        Image(systemName: "chevron.down").resizable()
+                            .frame(width: PhoneMetrics.menuChevron.width, height: PhoneMetrics.menuChevron.height)
                     }
-                    Image(systemName: "chevron.up.chevron.down")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                        .accessibilityHidden(true)
+                    .font(.system(size: PhoneMetrics.menuChevronSize, weight: .semibold))
+                    .frame(width: PhoneMetrics.menuAccessoryWidth)
+                    .accessibilityHidden(true)
                 }
+                .foregroundStyle(secondary ? AnyShapeStyle(Color.secondary) : AnyShapeStyle(.tint))
             } else {
                 // Modern pop-ups: 15pt between the title and the arrows (7.5 classic / borderless);
                 // classic ones stretch across the available width (arrows trailing).

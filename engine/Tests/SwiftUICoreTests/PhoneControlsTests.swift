@@ -47,6 +47,30 @@ struct PhoneControlsTests {
         #expect(!model.enabled)
     }
 
+    @Test func switchExtendsTwoPointsPastTheTrailingRowInset() throws {
+        for direction in [LayoutDirection.leftToRight, .rightToLeft] {
+            let host = TestHost(Form {
+                Toggle("Beacon", isOn: .constant(true))
+            }.environment(\.layoutDirection, direction),
+            size: CGSize(width: 393, height: 200), interfaceFamily: .phone)
+            let track = try #require(shapes(host).first { $0.frame.width == 63 }).absoluteFrame
+            #expect(track.height == 28)
+            #expect(direction == .leftToRight ? track.maxX == 359 : track.minX == 34)
+        }
+    }
+
+    @Test func linkChevronFitsTheTrailingAccessory() throws {
+        let host = TestHost(List {
+            NavigationLink("Beacon") { Text("Details") }
+        }, size: CGSize(width: 393, height: 200), interfaceFamily: .phone)
+        let chevron = try #require(host.allViews.first { view in
+            if case .image(let image) = view.content { return image.source == .system("chevron.right") }
+            return false
+        }).absoluteFrame
+        #expect(chevron.size == CGSize(width: 7, height: 12))
+        #expect(abs(chevron.midX - 1053.5 / 3) < 0.001)
+    }
+
     @Test func disabledSwitchMirrorsAtLargeTextSize() throws {
         let model = FormModel()
         let host = TestHost(Toggle("Due", isOn: Binding(get: { model.enabled }, set: { model.enabled = $0 }))
