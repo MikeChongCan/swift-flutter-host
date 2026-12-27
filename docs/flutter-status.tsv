@@ -22,7 +22,7 @@ Toggle
 Slider	gesture
 Stepper	
 Picker	
-pickerStyle navigationLink	effect contentShape
+pickerStyle navigationLink	
 DatePicker	
 ProgressView	
 Menu	
@@ -45,7 +45,7 @@ List, insetGrouped style	listStyle insetGrouped
 Section, footer	
 Section, isExpanded	
 Form	
-NavigationStack	navigationTitle
+NavigationStack	
 TabView	
 frame, padding, offset	
 background(Color)	
@@ -53,8 +53,8 @@ overlay
 foregroundStyle(Color)	
 font, bold	
 italic	
-underline	Text: strikethrough, underline
-strikethrough	Text: strikethrough, underline
+underline	
+strikethrough	
 lineLimit	
 multilineTextAlignment	
 opacity	
@@ -72,8 +72,8 @@ onTapGesture
 onLongPressGesture	gesture
 gesture(DragGesture)	gesture
 allowsHitTesting	
-contentShape	effect contentShape
-contextMenu	contextMenu
+contentShape	
+contextMenu	
 onHover	onHover
 onDrag	onDrag
 dropDestination	onDrop
@@ -82,20 +82,20 @@ keyboardShortcut	keyboardShortcut
 help	help
 onOpenURL	onOpenURL
 refreshable	refreshable
-List, onMove	onDrag, onDrop
-List, swipeActions	contextMenu
+List, onMove	
+List, swipeActions	
 preferredColorScheme	preferredColorScheme
 sheet	effect shadow
 alert	effect shadow
-popover	effect contentShape, effect shadow
-toolbar	toolbar
+popover	effect shadow
+toolbar	
 searchable	searchable
-navigationBarTitleDisplayMode	navigationBarTitleDisplayMode
-navigationBarBackButtonHidden	navigationBarBackButtonHidden
+navigationBarTitleDisplayMode	
+navigationBarBackButtonHidden	
 presentationDetents	presentationDetents
 presentationDragIndicator	presentationDragIndicator
 submitLabel	submitLabel
-ignoresSafeArea	ignoresSafeArea
+ignoresSafeArea	
 scrollTargetLayout	scrollTargetLayout
 safeAreaInset	
 accessibilityLabel	
