@@ -120,6 +120,7 @@ class GestureContent {
   bool get hasMenu => _flags & 4 != 0;
   bool get isOpen => _flags & 8 != 0;
   bool get isHandle => _flags & 16 != 0;
+  bool get isMoving => _flags & 128 != 0;
   bool get isSlider => _flags & 64 != 0;
   bool canSwipe(double dx) => _flags & (dx > 0 ? 1 : 32) != 0;
 }
@@ -461,6 +462,7 @@ class Scene {
 
   final _scrolls = <SceneNode>{};
   final _gestures = <SceneNode>{};
+  final _movingRows = <SceneNode>{};
   bool get hasGestures => _gestures.isNotEmpty;
   SceneNode? get openRow => _gestures.where((node) => node.gesture!.isOpen && node.isTouchable).firstOrNull;
 
@@ -533,6 +535,7 @@ class Scene {
         nodes.remove(id);
         _scrolls.remove(node);
         _gestures.remove(node);
+        _movingRows.remove(node);
       case 6:
         node
           ..opacity = reader.f32()
@@ -575,11 +578,15 @@ class Scene {
         ..scroll = null
         ..scrollOffset = ui.Offset.zero;
     }
-    if (_gestures.remove(node)) node.gesture = null;
+    if (_gestures.remove(node)) {
+      node.gesture = null;
+      _movingRows.remove(node);
+    }
     switch (node.kind) {
       case NodeKind.gesture:
         node.gesture = GestureContent.read(reader);
         _gestures.add(node);
+        if (node.gesture!.isMoving) _movingRows.add(node);
       case NodeKind.container || NodeKind.untouchable:
         break;
       case NodeKind.text:
@@ -704,7 +711,21 @@ class Scene {
     return hit;
   }
 
-  void paint(ui.Canvas canvas) => _paint(canvas, root, 1, ui.Offset.zero);
+  void paint(ui.Canvas canvas) {
+    // Paint the lifted branch last up to its scroll viewport. Keep the scene's
+    // child order intact for accessibility, hit testing and the next frame.
+    final lifted = _movingRows.isEmpty ? null : <SceneNode, SceneNode>{};
+    for (final row in _movingRows) {
+      var child = row;
+      while (child.parent != null) {
+        final parent = child.parent!;
+        lifted![parent] = child;
+        if (parent.kind == NodeKind.scroll) break;
+        child = parent;
+      }
+    }
+    _paint(canvas, root, 1, ui.Offset.zero, lifted);
+  }
 
   double _edge(double value) {
     final pixels = value * pixelRatio;
@@ -744,7 +765,7 @@ class Scene {
 
   /// `around` is the opacity of everything around the node. Like SwiftUI, an opacity fades each part of what is in it by itself, so
   /// where two of them overlap the lower one shines through the upper one.
-  void _paint(ui.Canvas canvas, SceneNode node, double around, ui.Offset? parentOrigin) {
+  void _paint(ui.Canvas canvas, SceneNode node, double around, ui.Offset? parentOrigin, Map<SceneNode, SceneNode>? lifted) {
     final isHeld = node.kind == NodeKind.button && node.dimsWhenHeld && node.isEnabled && identical(node, heldButton.value);
     final opacity = around * node.totalOpacity * (isHeld ? node.heldOpacity : 1);
     if (opacity <= 0) return;
@@ -767,6 +788,17 @@ class Scene {
         ..rotate(node.degrees * math.pi / 180)
         ..scale(node.scaleX, node.scaleY)
         ..translate(-x, -y);
+    }
+    final front = lifted?[node];
+    // The stationary row clip encloses the moving gesture node. Cast the
+    // shadow before clipping the contents, still inside the scroll viewport.
+    if (front?.gesture?.isMoving == true) {
+      canvas.drawRect(
+        front!.frame.shift(const ui.Offset(0, 2)),
+        ui.Paint()
+          ..color = ui.Color.fromRGBO(0, 0, 0, 0.18 * opacity)
+          ..maskFilter = const ui.MaskFilter.blur(ui.BlurStyle.normal, 4),
+      );
     }
     if (node._clip case final clip?) canvas.clipPath(clip.inSize(node.frame.size, size).path);
     final isFaded = opacity < 1 && node.drawsItself;
@@ -800,8 +832,9 @@ class Scene {
       if (shift != ui.Offset.zero) canvas.translate(-shift.dx, -shift.dy);
       final childOrigin = origin == null ? null : origin - node.scrollOffset;
       for (final child in node.children) {
-        _paint(canvas, child, opacity, childOrigin);
+        if (child != front) _paint(canvas, child, opacity, childOrigin, lifted);
       }
+      if (front != null) _paint(canvas, front, opacity, childOrigin, lifted);
     }
     canvas.restore();
   }

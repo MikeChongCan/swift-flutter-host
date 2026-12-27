@@ -114,10 +114,18 @@ struct ListGestureTests {
         send(item, 3)
         send(item, 4, y: distance)
         host.flush()
+        #expect(item.node?.actions.listGesture?.flags == 162)
+        #expect(item.allDescendants.contains { view in
+            if case .color(let color) = view.content { return color.opacity == 1 }
+            return false
+        })
+        #expect(!host.needsFlush && !host.graph.needsUpdate)
         send(item, 6)
         send(item, 5, y: distance)
         host.flush()
         #expect(model.items == ["Apple", "Banana", "Cherry"])
+        #expect(item.node?.actions.listGesture?.flags == 34)
+        #expect(!host.needsFlush && !host.graph.needsUpdate)
         send(item, 3)
         send(item, 5, y: distance)
         send(item, 5, y: distance)

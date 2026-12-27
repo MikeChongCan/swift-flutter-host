@@ -112,6 +112,11 @@ final class _ListGestureState {
         }
     }
 
+    func isMoving(_ owner: ObjectIdentifier) -> Bool {
+        if case .moving(let id, _, _) = active { return id == owner }
+        return false
+    }
+
     func isOpen(_ owner: ObjectIdentifier) -> Bool {
         if case .open(let id, _) = active { return id == owner }
         return false
@@ -184,6 +189,7 @@ struct _ListRowGesture {
     let right: _ListSwipeEdge
     let buttonWidth: CGFloat
     let isOpen: Bool
+    let isMoving: Bool
 
     var canSwipe: Bool { !left.buttons.isEmpty || !right.buttons.isEmpty }
     var flags: UInt8 {
@@ -192,6 +198,7 @@ struct _ListRowGesture {
         if !left.buttons.isEmpty { flags |= 1 }
         if move != nil { flags |= 2 }
         if isOpen { flags |= 8 }
+        if isMoving { flags |= 128 }
         if !right.buttons.isEmpty { flags |= 32 }
         return flags
     }
@@ -282,6 +289,9 @@ struct _ListRowInteractions: ViewModifier {
             let shift = state.offset(row.owner)
             content
                 .modifier(_EditControls(row: row, delete: editing && enabled ? delete : nil, editing: editing))
+                // Back transparent rows with the phone surface. An explicit
+                // row background still paints over it as part of the content.
+                .background { if row.isMoving { Color.controlBackground } }
                 .modifier(_ListRowBody())
                 .offset(x: shift.width)
                 .background(alignment: shift.width > 0 ? .leading : .trailing) {
@@ -310,7 +320,7 @@ struct _ListRowInteractions: ViewModifier {
                 }
                 .clipped()
                 .offset(y: shift.height)
-                .onChange(of: row.flags & ~8) { state.close(row.owner) }
+                .onChange(of: row.flags & ~(8 | 128)) { state.close(row.owner) }
         } else {
             content
                 .modifier(_RowContextMenu(swipeActions: swipeActions, delete: delete))
@@ -343,7 +353,8 @@ struct _ListRowInteractions: ViewModifier {
         return _ListRowGesture(owner: ObjectIdentifier(owner), state: state, enabled: enabled, move: move, target: target,
                                left: rtl ? trailing : leading, right: rtl ? leading : trailing,
                                buttonWidth: typeSize.isAccessibilitySize ? 128 : 107.333,
-                               isOpen: state.isOpen(ObjectIdentifier(owner)))
+                               isOpen: state.isOpen(ObjectIdentifier(owner)),
+                               isMoving: state.isMoving(ObjectIdentifier(owner)))
     }
 }
 
