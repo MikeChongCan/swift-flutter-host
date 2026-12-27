@@ -127,14 +127,22 @@ private struct _Compositor: PlatformEffectModifier {
     func effect(size: CGSize) -> DisplayEffect { value }
 }
 
-public struct _ShadowEffect: PlatformEffectModifier {
-    static var hasActions: Bool { false }
+public struct _ShadowEffect: ViewModifier {
+    public typealias Body = Never
     let shadow: Color
     let radius: CGFloat
     let offset: CGSize
-    static var pathComponent: String { "shadow" }
-    func effect(size: CGSize) -> DisplayEffect {
-        .shadow(ResolvedShadow(color: shadow.resolve(in: EnvironmentValues()), radius: radius, offset: offset))
+    public static func _makeView(modifier: _GraphValue<Self>, inputs: _ViewInputs, body: @escaping @MainActor (_ViewInputs) -> _ViewOutputs) -> _ViewOutputs {
+        let inputs = inputs.with(path: "shadow")
+        let environment = inputs.environment
+        let content = Attribute<RenderContent>(inputs.subgraph, isEqual: { $0 == $1 }) {
+            let value = modifier.value
+            let color = value.shadow.resolve(in: environment.value)
+            return .effect(.shadow(ResolvedShadow(color: color, radius: value.radius, offset: value.offset)))
+        }
+        var children = inputs
+        children.render = inputs.makePlatformNode(content: content)
+        return body(children)
     }
 }
 

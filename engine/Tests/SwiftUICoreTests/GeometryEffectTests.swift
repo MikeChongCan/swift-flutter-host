@@ -38,6 +38,16 @@ struct GeometryEffectTests {
         host.allViews.compactMap { if case .effect(.projection(let p)) = $0.content { return p } else { return nil } }
     }
 
+    @Test func shadowUsesTheLocalColorScheme() throws {
+        let host = TestHost(Color.white.shadow(color: .primary, radius: 4).environment(\.colorScheme, .dark))
+        let shadows = host.allViews.compactMap { node -> ResolvedShadow? in
+            if case .effect(.shadow(let shadow)) = node.content { return shadow }
+            return nil
+        }
+        let shadow = try #require(shadows.first)
+        #expect(shadow.color == Color.white.resolve(in: EnvironmentValues()))
+    }
+
     @Test func blurInterpolatesRadiusAndKeepsTargetEdgeMode() {
         let start = RenderContent.effect(.blur(radius: 0, opaque: false))
         let end = RenderContent.effect(.blur(radius: 8, opaque: true))
