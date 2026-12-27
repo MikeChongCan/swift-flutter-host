@@ -1207,12 +1207,38 @@ public struct ContentUnavailableView<Label: View, Description: View, Actions: Vi
         self.actions = actions()
     }
 
+    @Environment(\.interfaceFamily) private var family
+    @Environment(\.dynamicTypeSize) private var typeSize
+
     public var body: some View {
+        if family == .phone {
+            VStack(spacing: 0) {
+                label.labelStyle(_PhoneUnavailableLabelStyle())
+                    .font(.system(size: 20 * typeSize._scale, weight: .bold))
+                    .accessibilityAddTraits(.isHeader)
+                if !_isEmptyContent(description) {
+                    description.foregroundStyle(.secondary).padding(.top, 3)
+                }
+                if !_isEmptyContent(actions) {
+                    actions.buttonStyle(.borderless).padding(.top, 20)
+                }
+            }
+            .font(.system(size: 15 * typeSize._scale))
+            .multilineTextAlignment(.center)
+            .modifier(_UnavailableFrame())
+            .clipped()
+            .padding(.horizontal, 20)
+        } else {
+            desktop
+        }
+    }
+
+    private var desktop: some View {
         // Metrics measured from macOS SwiftUI (content is centered; the bottom inset depends on
         // which parts are present).
         let hasDescription = !_isEmptyContent(description)
         let hasActions = !_isEmptyContent(actions)
-        VStack(spacing: 0) {
+        return VStack(spacing: 0) {
             label.labelStyle(_VerticalLabelStyle()).font(.title3).foregroundStyle(.secondary)
             if hasDescription {
                 description.font(.title3).foregroundStyle(.secondary).multilineTextAlignment(.center).padding(.top, 7)
@@ -1294,6 +1320,15 @@ func _isEmptyContent<V: View>(_ view: V) -> Bool {
 protocol _OptionalView { var _isNil: Bool { get } }
 extension Optional: _OptionalView {
     var _isNil: Bool { self == nil }
+}
+
+private struct _PhoneUnavailableLabelStyle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        VStack(spacing: 20) {
+            configuration.icon.font(.system(size: 48)).foregroundStyle(.secondary)
+            configuration.title
+        }
+    }
 }
 
 struct _VerticalLabelStyle: LabelStyle {
