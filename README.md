@@ -40,9 +40,10 @@ Porting an app? Read [An existing iOS app](docs/existing-ios-app.md), [System se
 
 > **Early experiment, not ready for apps.** The test app proves the runtime foundation: Swift and Flutter in one process, threads, text input,
 > timers, web requests, hot restart. On Android its checks pass on a real phone (Pixel 3 XL); on Windows it runs, but not all release checks
-> pass yet ([ROADMAP.md](ROADMAP.md)). Unchanged SwiftUI view files of real apps compile now (348 of 403 view modifier names and 90 of 120
-> views declared in the engine; 69 of 120 tested items drawn without a report in Flutter — see [docs/API-STATUS.md](docs/API-STATUS.md)),
-> though no complete real app has been shown end to end yet. Interfaces change without notice, and nothing is on pub.dev.
+> pass yet ([ROADMAP.md](ROADMAP.md)). Unchanged SwiftUI view files of real apps compile now (348 of 403 view modifier names and 91 of 120
+> views declared in the engine; 88 of 120 tested items drawn without a report in Flutter — see [docs/API-STATUS.md](docs/API-STATUS.md)),
+> though no complete existing app has been shown end to end yet. A small
+> [to-do app](examples/todo/README.md), written for iOS, runs on a phone with Android from the same Swift packages. Interfaces change without notice, and nothing is on pub.dev.
 
 <img src="https://github.com/MikeChongCan/swift-flutter-host/releases/download/media/demo-android.webp" width="280" alt="The test app on a phone: 100 texts change, then text is typed into fields">
 
@@ -66,6 +67,7 @@ Foundation's run loop fire from the message loop of that same thread. The aims a
 | `flutter/` | Dart package `swift_host` |
 | `addons/` | An example of a module for the SDK of another company: [PostHog](addons/PostHog/README.md). Your app [brings its own](docs/other-sdks.md) |
 | `hostnet/` | `URLSession` for Windows, on Rust ([why](docs/http.md)) |
+| `examples/` | [To-do list](examples/todo/README.md): one Swift package for the views, one for the logic, used by an iOS app and by a Flutter host |
 | `docs/` | Documentation pages, published at <https://mikechongcan.github.io/swift-flutter-host/> by `website/` |
 | `tests/` | Unit tests and the self-checking test apps |
 

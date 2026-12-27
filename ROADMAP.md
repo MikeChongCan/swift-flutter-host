@@ -10,7 +10,7 @@ How much of the SwiftUI API is done: [docs/API-STATUS.md](docs/API-STATUS.md).
 |---|---|---|
 | 0. Runtime | Do Swift and Flutter live in one process: threads, timers, web requests, text input, hot restart? | Android passed, Windows not yet |
 | 1. Compile | Do real SwiftUI apps compile unchanged, at least 90% of the lines? | next |
-| 2. First real screen | List, sheet, navigation, menu, text field: drawn and touched correctly, 60 frames a second? | planned |
+| 2. First real screen | List, sheet, navigation, menu, text field: drawn and touched correctly, 60 frames a second? | the to-do example works on a phone with Android; frame rate and existing apps are open |
 | 3. Long list | 10,000 uneven rows, jumps, `scrollTo`, swipe, reorder: no blank frame, no drift? | planned |
 | 4. Text input | Pinyin while the app changes state: nothing lost, doubled or ended early? | planned |
 | 5. iOS layout | Do 30 screens match Apple's layout within 2 pt? | planned |
@@ -31,8 +31,8 @@ How much of the SwiftUI API is done: [docs/API-STATUS.md](docs/API-STATUS.md).
 - Open: Android on other processors, and a check of an app with the archive on a real phone.
 
 ## After that
-- **Examples.** First a to-do list: a Tuist project for iOS and a Flutter host for Android and Windows that use the same Swift packages, with
-  the measured share of common code.
+- **Examples.** The [to-do list](examples/todo/README.md) is there: a Tuist project for iOS and a Flutter host that use the same Swift packages,
+  with the measured share of common code. It runs on Android. On Windows it has not been built yet.
 - **Command line tool,** in the style of `rails` and `artisan`: `new`, `init`, `doctor`, `run`, `generate`, `check`, `share`. Its template is the
   to-do example, once that runs on all three systems.
 - **Packages** on pub.dev: only when the interfaces are stable.
