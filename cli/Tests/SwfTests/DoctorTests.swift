@@ -45,6 +45,28 @@ struct DoctorTests {
         #expect(check(compiler) == ["Swift Android SDK", "Android NDK"])
     }
 
+    @Test func missingToolsHaveInstallCommands() throws {
+        let pins = try versions()
+        let android = Doctor.checks("android", pins: pins, env: [:]) { _ in nil }
+        let windows = Doctor.checks("windows", pins: pins, env: [:]) { _ in nil }
+        let ios = Doctor.checks("ios", pins: pins, env: [:]) { _ in nil }
+        let commands = ["swiftly install", "winget install", "git clone", "tar xzf", "sdkmanager",
+                        "brew install", "unzip ", "apt-get install", "xcodebuild -downloadPlatform"]
+        for check in android + windows + ios where !check.optional {
+            #expect(commands.contains { check.install.contains($0) }, "Missing install command for \(check.name)")
+        }
+        #if os(Windows)
+        let helpers = ["curl", "tar", "certutil", "python"]
+        #elseif os(macOS)
+        let helpers = ["curl", "tar", "shasum", "python3"]
+        #else
+        let helpers = ["curl", "tar", "sha256sum", "python3"]
+        #endif
+        for tool in helpers {
+            #expect(installCommand(for: tool) != nil)
+        }
+    }
+
     @Test func platformChecksAreIndependent() throws {
         let pins = try versions()
         let ios = Doctor.checks("ios", pins: pins, env: [:]) { _ in nil }

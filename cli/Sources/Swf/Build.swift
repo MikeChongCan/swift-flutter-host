@@ -53,7 +53,17 @@ enum AppTarget: String, ExpressibleByArgument {
                 }
             }
         } catch {
-            throw ValidationError("\(error) Check the toolchain with \(toolName) doctor \(rawValue).")
+            // Archive scripts can fail before they reach a missing dependency.
+            // Reuse doctor's install instructions without probing on successful builds.
+            var message = "\(error)"
+            if self != .ios, let pins = try? versions() {
+                let checks = Doctor.checks(rawValue, pins: pins, env: ProcessInfo.processInfo.environment,
+                                           command: { try? capture($0) })
+                for check in checks where !check.ok {
+                    message += "\n\(check.name) requires \(check.wanted). \(check.install)"
+                }
+            }
+            throw ValidationError("\(message)\nCheck the toolchain with \(toolName) doctor \(rawValue).")
         }
     }
 }

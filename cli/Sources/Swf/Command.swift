@@ -7,6 +7,32 @@ func resource(_ path: String) -> URL {
     (Bundle.module.resourceURL ?? Bundle.module.bundleURL).appendingPathComponent(path)
 }
 
+// Helpers called directly by framework and share, outside the platform build scripts.
+func installCommand(for tool: String) -> String? {
+    #if os(Windows)
+    switch tool {
+    case "python": return "winget install --id Python.Python.3.13"
+    case "curl": return "winget install --id cURL.cURL"
+    case "tar", "certutil", "cmd": return "sfc /scannow to restore Windows system tools"
+    default: return nil
+    }
+    #elseif os(macOS)
+    switch tool {
+    case "python3": return "brew install python"
+    case "curl": return "brew install curl && export PATH=\"$(brew --prefix curl)/bin:$PATH\""
+    case "tar": return "brew install gnu-tar && export PATH=\"$(brew --prefix gnu-tar)/libexec/gnubin:$PATH\""
+    case "shasum": return "brew install perl"
+    default: return nil
+    }
+    #else
+    switch tool {
+    case "python3", "curl", "tar": return "sudo apt-get install \(tool)"
+    case "sha256sum": return "sudo apt-get install coreutils"
+    default: return nil
+    }
+    #endif
+}
+
 let toolName = (try? String(contentsOf: resource("name.txt"), encoding: .utf8))?
     .trimmingCharacters(in: .whitespacesAndNewlines) ?? URL(fileURLWithPath: CommandLine.arguments[0]).lastPathComponent
 
@@ -38,7 +64,8 @@ func execute(_ args: [String], at directory: URL = cwd, pipe: Pipe? = nil) throw
     let candidates = (env["PATH"] ?? env["Path"] ?? "").split(separator: ";")
     guard let binary = candidates.map({ URL(fileURLWithPath: String($0)).appendingPathComponent(executable + ".exe") })
         .first(where: { FileManager.default.fileExists(atPath: $0.path) }) else {
-        throw ValidationError("Missing \(executable). Run \(toolName) doctor windows.")
+        let fix = installCommand(for: executable) ?? "\(toolName) doctor windows"
+        throw ValidationError("Missing \(executable). Run \(fix).")
     }
     process.executableURL = binary
     process.arguments = Array(args.dropFirst())
@@ -54,6 +81,10 @@ func execute(_ args: [String], at directory: URL = cwd, pipe: Pipe? = nil) throw
     try process.run()
     let output = pipe.map { String(decoding: $0.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self) } ?? ""
     process.waitUntilExit()
+    // On Unix env launches successfully even when it cannot find the requested tool.
+    if process.terminationStatus == 127, let fix = installCommand(for: args[0]) {
+        throw ValidationError("Missing \(args[0]). Run \(fix).")
+    }
     guard process.terminationStatus == 0 else {
         throw ValidationError("\(args[0]) exited with \(process.terminationStatus). \(output)")
     }
@@ -76,10 +107,6 @@ struct Share: ParsableCommand {
         let python = "python3"
         #endif
         let script = try repository().appendingPathComponent("tools/share")
-        do {
-            _ = try execute([python, script.path, folder] + (markdown ? ["--markdown"] : []))
-        } catch {
-            throw ValidationError("Check Python 3 and generated.txt, then run \(toolName) share from the project root.")
-        }
+        _ = try execute([python, script.path, folder] + (markdown ? ["--markdown"] : []))
     }
 }

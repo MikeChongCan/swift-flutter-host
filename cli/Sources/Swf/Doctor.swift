@@ -89,16 +89,20 @@ struct Doctor: ParsableCommand {
         let flutterCommand = target == "windows" ? ["cmd", "/c", "flutter", "--version"] : ["flutter", "--version"]
         let flutterLine = firstLine(flutterCommand, startingWith: "Flutter ")
         let flutterVersion = flutterLine?.split(whereSeparator: \.isWhitespace).dropFirst().first.map(String.init)
+        let swiftInstall = target == "windows"
+            ? "winget install --id Swift.Toolchain --version \(swift)"
+            : "swiftly install \(swift) --use"
         var result = [
-            Check("Swift", compiler, "\(swift) from swift.org", "Install from https://www.swift.org/install and put its bin directory first in PATH.",
+            Check("Swift", compiler, "\(swift) from swift.org", "Run \(swiftInstall) and put its bin directory first in PATH.",
                   matches: compiler?.contains("Swift version \(swift) (\(release))") == true),
-            Check("Flutter", flutterVersion, flutter, "Install from https://docs.flutter.dev/install/archive and put flutter/bin in PATH.",
+            Check("Flutter", flutterVersion, flutter,
+                  "Run git clone --depth 1 --branch \(flutter) https://github.com/flutter/flutter.git and put flutter/bin in PATH.",
                   matches: flutterVersion == flutter)
         ]
 
         let files = FileManager.default
         if target == "windows" {
-            let instructions = "Install Visual Studio with Desktop development with C++ and the Windows SDK, then open its Developer Command Prompt."
+            let instructions = "Run winget install --id Microsoft.VisualStudio.2022.Community --override \"--add Microsoft.VisualStudio.Workload.NativeDesktop --includeRecommended\", then open its Developer Command Prompt."
             for tool in ["cl", "link", "cmake", "MSBuild"] {
                 result.append(Check(tool, firstLine(["where", tool]), "Visual Studio \(tool)", instructions))
             }
@@ -107,7 +111,7 @@ struct Doctor: ParsableCommand {
                                 matches: sdk.map { files.fileExists(atPath: $0) } == true))
             let runtime = env["SWIFT_RUNTIME"]
             result.append(Check("Swift runtime", runtime, "SWIFT_RUNTIME containing swiftCore.dll",
-                                "Set SWIFT_RUNTIME to the directory shown by where swiftCore.dll.",
+                                "Run \(swiftInstall), then use where swiftCore.dll to set SWIFT_RUNTIME to the containing directory.",
                                 matches: runtime.map { files.fileExists(atPath: $0 + "/swiftCore.dll") } == true))
             return result
         }
@@ -118,7 +122,7 @@ struct Doctor: ParsableCommand {
             .filter { $0.hasSuffix("_android.artifactbundle") }.sorted() ?? []
         let sdkPath = sdks.map { $0 + "/" + bundle + "/swift-android" }
         result.append(Check("Swift Android SDK", bundles.isEmpty ? nil : bundles.joined(separator: ", "), bundle,
-                            "Unpack \(bundle).tar.gz from https://www.swift.org/install into SWIFT_SDKS.",
+                            "After verifying \(bundle).tar.gz, run export SWIFT_SDKS=\"$HOME/swift-sdks\" && mkdir -p \"$SWIFT_SDKS\" && tar xzf \(bundle).tar.gz -C \"$SWIFT_SDKS\" (docs/get-started-android.mdoc).",
                             matches: bundles == [bundle] && sdkPath.map { files.fileExists(atPath: $0) } == true))
 
         let ndk = pins["NDK_VERSION"]!
@@ -128,11 +132,16 @@ struct Doctor: ParsableCommand {
         let revision = properties?.split(whereSeparator: \.isNewline).first { $0.hasPrefix("Pkg.Revision = ") }?
             .dropFirst("Pkg.Revision = ".count).trimmingCharacters(in: .whitespaces)
         result.append(Check("Android NDK", revision, ndk,
-                            "Run sdkmanager \"ndk;\(ndk)\" and set ANDROID_NDK_HOME to $ANDROID_HOME/ndk/\(ndk).",
+                            "Run \"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager\" \"ndk;\(ndk)\" and set ANDROID_NDK_HOME to $ANDROID_HOME/ndk/\(ndk).",
                             matches: revision == ndk))
         let androidHome = env["ANDROID_HOME"] ?? env["ANDROID_SDK_ROOT"]
+        #if os(macOS)
+        let androidInstall = "brew install --cask android-commandlinetools"
+        #else
+        let androidInstall = "mkdir -p \"$ANDROID_HOME/cmdline-tools\" && unzip cmdline-tools.zip -d \"$ANDROID_HOME/cmdline-tools\" && mv \"$ANDROID_HOME/cmdline-tools/cmdline-tools\" \"$ANDROID_HOME/cmdline-tools/latest\""
+        #endif
         result.append(Check("Android SDK", androidHome, "ANDROID_HOME with Android SDK",
-                            "Install Android command-line tools and set ANDROID_HOME to the SDK directory.",
+                            "Follow docs/get-started-android.mdoc to set ANDROID_HOME and run \(androidInstall).",
                             matches: androidHome.map { files.fileExists(atPath: $0) } == true))
 
         let java = pins["JAVA_VERSION"]!
@@ -140,7 +149,12 @@ struct Doctor: ParsableCommand {
         let javaLine = command([javaBin, "-version"])?.split(whereSeparator: \.isNewline)
             .first { $0.hasPrefix("openjdk version ") || $0.hasPrefix("java version ") }
         let javaVersion = javaLine?.split(separator: "\"").dropFirst().first.map(String.init)
-        result.append(Check("Java", javaVersion, "JDK \(java)", "Install OpenJDK \(java) and set JAVA_HOME.",
+        #if os(macOS)
+        let javaInstall = "brew install openjdk@\(java)"
+        #else
+        let javaInstall = "sudo apt-get update && sudo apt-get install -y openjdk-\(java)-jdk-headless"
+        #endif
+        result.append(Check("Java", javaVersion, "JDK \(java)", "Run `\(javaInstall)` and set JAVA_HOME to JDK \(java).",
                             matches: javaVersion?.split(separator: ".").first == Substring(java)))
         return result
     }
