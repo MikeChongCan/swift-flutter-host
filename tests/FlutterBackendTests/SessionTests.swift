@@ -777,6 +777,28 @@ struct Batch {
         #expect(batch.buttons.count == 1 && batch.buttons.allSatisfy { batch.frames[$0] == CGSize(width: 100, height: 20) })
     }
 
+    @Test func borderedButtonsUsePhoneFacesAndPressOpacity() throws {
+        let buttons = VStack {
+            Button("normal", role: .destructive) {}.buttonStyle(.bordered).tint(.green)
+            Button("prominent", role: .destructive) {}.buttonStyle(.borderedProminent).tint(.green)
+            Button("disabled") {}.buttonStyle(.borderedProminent).tint(.green).disabled(true)
+            Button("borderless") {}.buttonStyle(.borderless)
+        }
+        let light = frame(session(buttons), 100)
+        #expect(light.reports.isEmpty)
+        #expect(light.buttons.map { light.buttonFlags[$0] } == [19, 19, 18, 3])
+        #expect(light.buttons.map { light.frames[$0] } == [
+            CGSize(width: 124, height: 34), CGSize(width: 124, height: 34),
+            CGSize(width: 124, height: 34), CGSize(width: 100, height: 20)
+        ])
+        #expect(light.textColors["normal"] == 0xFFFF383C)
+        #expect(light.textColors["prominent"] == 0xFFFFFFFF)
+        #expect(light.shapes.map(\.fill) == [0x2E34C759, 0xFFFF383C, 0x29787880])
+        let dark = frame(session(buttons.environment(\.colorScheme, .dark)), 100)
+        #expect(dark.buttons.map { dark.buttonFlags[$0] } == [27, 27, 26, 11])
+        #expect(dark.shapes.map(\.fill) == [0x4030D158, 0xFFFF4245, 0x52767680])
+    }
+
     private struct ShowsPress: ButtonStyle {
         func makeBody(configuration: Configuration) -> some View { Text(configuration.isPressed ? "held" : "free") }
     }
@@ -803,11 +825,11 @@ struct Batch {
         nonisolated(unsafe) var lines: [String] = []
         HostLog.write = { lines.append($0) }
         let session = session(VStack { ColorPicker("Color", selection: .constant(.red)); Text("a").baselineOffset(2).redacted(reason: .placeholder)
-            Button("b") {}.buttonStyle(.bordered).tint(.red) })
+            Button("b") {}.buttonStyle(.bordered).buttonRepeatBehavior(.enabled) })
         _ = frame(session, 100)
         #expect(session.stats.unsupported >= 2)
         #expect(lines.contains { $0.contains("colorWell") } && lines.contains { $0.contains("baselineOffset") })
-        #expect(lines.contains { $0.contains("redacted") } && lines.contains { $0.contains("Button: buttonStyle bordered") } && lines.contains { $0.contains("Button: tint") })
+        #expect(lines.contains { $0.contains("redacted") } && lines.contains { $0.contains("Button: buttonRepeatBehavior") })
         session.backend.share(["a"])
         #expect(lines.contains { $0.contains("share") })
     }

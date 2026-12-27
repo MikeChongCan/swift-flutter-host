@@ -43,7 +43,7 @@ enum Wire {
         static let hearsPress: UInt8 = 4
         /// Held opacity for default/borderless in dark mode (0.40).
         static let dimsDark: UInt8 = 8
-        /// Held opacity for `.plain` buttons in light and dark mode (0.75).
+        /// Held opacity for plain and bordered buttons (0.75), or 0.80 with dimsDark.
         static let dimsPlain: UInt8 = 16
     }
 
@@ -587,9 +587,9 @@ extension ResolvedButton {
     var unsupportedParts: [String] {
         var parts: [String] = []
         switch style {
-        // The label has the tint already, and there is no border to shape.
-        case .plain, .borderless, .link: break
-        case .automatic, .bordered, .borderedProminent:
+        // The phone engine draws the bordered styles as shapes behind the label.
+        case .plain, .borderless, .link, .bordered, .borderedProminent: break
+        case .automatic:
             parts.append("buttonStyle \(style)")
             if tint != nil { parts.append("tint") }
             if borderShape != .automatic { parts.append("buttonBorderShape") }

@@ -432,10 +432,12 @@ class Scene {
   final heldButton = ValueNotifier<SceneNode?>(null);
 
   /// How much of a held button is left to see, measured on iOS 27.3:
-  /// default/borderless 0.2 in light and 0.4 in dark; plain 0.75 in both.
+  /// Default/borderless 0.2 in light and 0.4 in dark. Plain 0.75 in both.
+  /// Bordered and prominent 0.75 in light and 0.8 in dark.
   static const heldOpacity = 0.2;
   static const heldOpacityDark = 0.4;
   static const heldOpacityPlain = 0.75;
+  static const heldOpacityBorderedDark = 0.8;
 
   /// Told when a picture of the catalog cannot be loaded.
   void Function(String name, Object error) onImageError = (_, _) {};
@@ -673,6 +675,8 @@ class Scene {
           ..isEnabled = flags & 1 != 0
           ..heldOpacity = flags & 2 == 0
               ? 1
+              : flags & 24 == 24
+              ? heldOpacityBorderedDark
               : flags & 16 != 0
               ? heldOpacityPlain
               : flags & 8 != 0

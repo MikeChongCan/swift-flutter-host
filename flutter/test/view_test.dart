@@ -262,8 +262,8 @@ void main() {
     });
 
     testWidgets('is dimmed while it is held, and Swift gets the tap', (tester) async {
-      // Measured on iOS 27.3: default/borderless light 0.2 (0x33), dark 0.4 (0x66), plain 0.75 (0xBF).
-      for (final (flags, held) in [(3, 0x33FF0000), (11, 0x66FF0000), (19, 0xBFFF0000)]) {
+      // iOS 27.3. Bordered buttons use the plain opacity in light and 0.8 in dark.
+      for (final (flags, held) in [(3, 0x33FF0000), (11, 0x66FF0000), (19, 0xBFFF0000), (27, 0xCCFF0000)]) {
         await showBatch(tester, button(flags));
         Future<int> color() async => (await tester.runAsync(() async => (await pixels(host.scene))(50, 20)))!;
         expect(await color(), red);
