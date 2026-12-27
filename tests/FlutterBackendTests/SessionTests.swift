@@ -918,6 +918,32 @@ struct Batch {
         #expect(reports.contains("blendMode plusDarker"))
     }
 
+    @Test func changingAncestorEffectsReportsExistingEmbeddedViews() throws {
+        struct Changing: View {
+            @State private var active = false
+            var body: some View {
+                VStack {
+                    Button("toggle") { active.toggle() }
+                    ScrollView { TextField("field", text: .constant("")) }
+                        .blur(radius: active ? 5 : 0)
+                        .shadow(color: active ? .black : .clear, radius: 3)
+                        .blendMode(active ? .multiply : .normal)
+                }
+            }
+        }
+        let host = session(Changing())
+        let initial = frame(host, 100)
+        #expect(initial.reports.isEmpty)
+        host.handle(.primary, node: try #require(initial.buttons.first), a: 0)
+        let changed = frame(host, 101)
+        #expect(changed.fields.isEmpty)
+        #expect(changed.reports.sorted() == [
+            "blendMode on TextField", "blendMode on scroll indicators",
+            "blur on TextField", "blur on scroll indicators",
+            "shadow on TextField", "shadow on scroll indicators"
+        ])
+    }
+
     @Test func layersAndAlignedMasks() {
         let host = session(Color.red.frame(width: 80, height: 40)
             .mask(alignment: .trailing) { Color.white.frame(width: 20) }

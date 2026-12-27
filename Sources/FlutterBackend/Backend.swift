@@ -12,6 +12,7 @@ final class SceneNode {
     weak var node: RenderNode?
     var kind: Wire.NodeKind
     var children: [Int32] = []
+    var layerLimitation: String?
     /// The last `scrollTo` that Dart was told of.
     var scrollRequest = 0
     private let released: ReleasedNodes
@@ -130,6 +131,7 @@ public final class FlutterBackend: RenderBackend {
         let view = SceneNode(id: nextID, kind: kind(of: node), released: released)
         nextID += 1
         view.node = node
+        view.layerLimitation = layerLimitation(node.content)
         nodes[view.id] = WeakNode(node: view)
         for name in node.actions.neverSent { report(name, node) }
         begin(.create, view.id)
@@ -147,6 +149,11 @@ public final class FlutterBackend: RenderBackend {
     public func updateContent(of view: AnyObject, node: RenderNode) {
         let view = view as! SceneNode
         view.kind = kind(of: node)
+        let limitation = layerLimitation(node.content)
+        if limitation != view.layerLimitation {
+            view.layerLimitation = limitation
+            if let limitation { reportEmbeddedViews(in: node, limitation: limitation) }
+        }
         if node.actions.keyboardShortcut != nil { changedButtons.append(WeakNode(node: view)) }
         writeContent(of: view, node: node)
     }
@@ -542,23 +549,39 @@ public final class FlutterBackend: RenderBackend {
 
     // Embedded widgets share transforms and clips with the scene but are
     // painted between pictures and cannot contribute to ancestor layers.
+    private func layerLimitation(_ content: RenderContent) -> String? {
+        switch content {
+        case .effect(.shadow(let shadow)) where shadow.color.opacity > 0: "shadow on"
+        case .effect(.blur(let radius, _)) where radius > 0: "blur on"
+        case .effect(.mask): "mask on"
+        case .effect(.blendMode(let mode)) where mode != .normal: "blendMode on"
+        case .effect(.compositingGroup): "compositingGroup with"
+        default: nil
+        }
+    }
+
     private func reportLayerLimitations(_ widget: String, _ node: RenderNode) {
         var parent = node.parent
         while let ancestor = parent {
-            switch ancestor.content {
-            case .effect(.shadow(let shadow)) where shadow.color.opacity > 0:
-                report("shadow on \(widget)", node)
-            case .effect(.blur(let radius, _)) where radius > 0:
-                report("blur on \(widget)", node)
-            case .effect(.mask):
-                report("mask on \(widget)", node)
-            case .effect(.blendMode(let mode)) where mode != .normal:
-                report("blendMode on \(widget)", node)
-            case .effect(.compositingGroup):
-                report("compositingGroup with \(widget)", node)
-            default: break
+            if let limitation = layerLimitation(ancestor.content) {
+                report("\(limitation) \(widget)", node)
             }
             parent = ancestor.parent
+        }
+    }
+
+    // An effect can become active without rewriting its descendants. Walk
+    // them once on activation, including fields nested inside scroll views.
+    private func reportEmbeddedViews(in node: RenderNode, limitation: String) {
+        for child in node.children {
+            switch child.content {
+            case .textField:
+                report("\(limitation) TextField", child)
+            case .scrollView(let scroll) where scroll.showsIndicators:
+                report("\(limitation) scroll indicators", child)
+            default: break
+            }
+            reportEmbeddedViews(in: child, limitation: limitation)
         }
     }
 
