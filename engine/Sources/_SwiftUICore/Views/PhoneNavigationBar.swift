@@ -96,6 +96,7 @@ private struct NavigationBarOptionsKey: PreferenceKey {
 /// Only the numeric reservation flows back from the bars to the level.
 /// The preference attributes can depend on the content's placed geometry.
 private struct PhoneBarInputs {
+    let landscapeMargin: Attribute<CGFloat>
     let grouped: Attribute<Bool>?
     let title: Attribute<Text?>?
     let items: Attribute<[ToolbarEntry]>?
@@ -154,7 +155,15 @@ struct _PhoneNavigationLevel: View {
         let dimmed = Attribute<Bool>(graph, isEqual: { $0 == $1 }) { [unowned host] in
             host.presentations?.isDimmedByPhoneSheet(above: inputs.environment.value.phonePresentationID) == true
         }
+        // Use the window proposal so a keyboard cannot turn a portrait
+        // navigation level into a landscape one.
+        let landscapeMargin = Attribute<CGFloat>(graph, isEqual: { $0 == $1 }) { [unowned host] in
+            let size = host.hostProposal
+            guard let width = size.width, let height = size.height, width > height else { return 0 }
+            return max(0, 24 - host.safeAreas.value.container.top)
+        }
         let source = PhoneBarInputs(
+            landscapeMargin: landscapeMargin,
             grouped: content.preferences.attribute(for: PhoneGroupedListKey.self, in: graph),
             title: content.preferences.attribute(for: NavigationTitleKey.self, in: graph),
             items: content.preferences.attribute(for: ToolbarItemsKey.self, in: graph),
@@ -317,7 +326,7 @@ private struct _PhoneNavigationBar: View {
                 // The 44 pt action row stays centered at 22. Only inline
                 // bars add clearance here. Large titles own their entire band.
                 .padding(.bottom, large ? 0 : PhoneMetrics.inlineBarGap)
-                .padding(.top, isSheet ? 16 : 0)
+                .padding(.top, isSheet ? 16 : source.landscapeMargin.value)
                 .background(background, ignoresSafeAreaEdges: [.top, .leading, .trailing])
                 .zIndex(1) // Keep the shadow above the moving title background.
                 if large, let title {

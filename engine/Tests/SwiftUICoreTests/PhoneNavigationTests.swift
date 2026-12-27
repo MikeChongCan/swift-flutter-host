@@ -47,6 +47,21 @@ struct PhoneNavigationTests {
         #expect(empty.view(withText: "Empty")?.absoluteFrame.minY == top)
     }
 
+    @Test func landscapeUsesAMinimumTopMarginOnlyForVisibleBars() {
+        let host = phone(NavigationStack {
+            VStack { Text("Body"); Spacer() }.navigationTitle("Page").navigationBarTitleDisplayMode(.inline)
+        }, top: 0)
+        host.resize(to: CGSize(width: 874, height: 402))
+        #expect(host.view(withText: "Page")?.absoluteFrame.midY == 46)
+        #expect(host.view(withText: "Body")?.absoluteFrame.minY == 78)
+        host.graph.setSafeAreaInsets(container: EdgeInsets(top: 30), keyboard: EdgeInsets())
+        host.flush()
+        #expect(host.view(withText: "Body")?.absoluteFrame.minY == 84)
+        let empty = phone(NavigationStack { VStack { Text("Root"); Spacer() } }, top: 0)
+        empty.resize(to: CGSize(width: 874, height: 402))
+        #expect(empty.view(withText: "Root")?.absoluteFrame.minY == 0)
+    }
+
     @Test func inlineSheetReservesTopMarginAndClearance() {
         let host = phone(Text("Root").sheet(isPresented: .constant(true)) {
             NavigationStack {
