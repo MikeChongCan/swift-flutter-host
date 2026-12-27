@@ -6,6 +6,25 @@ import SwiftUIHeadless
 @MainActor
 @Suite(.serialized)
 struct TextLocalizationTests {
+    @Test func textLinesFollowTheAppearanceAndDisabledOpacity() {
+        var environment = EnvironmentValues()
+        environment.interfaceFamily = .phone
+        environment.layoutDirection = .rightToLeft
+        environment.colorScheme = .dark
+        environment.dynamicTypeSize = .accessibility2
+        environment.isEnabled = false
+        let ink = Color(light: .black, dark: .white)
+        let text = Text("Item").strikethrough(color: ink).resolve(in: environment)
+        #expect(text.layoutDirection == .rightToLeft)
+        #expect(text.strikethroughStyle?.color == Color.Resolved(red: 1, green: 1, blue: 1, opacity: 0.5))
+        #expect(text.font.size > resolved(Text("Item")).font.size)
+        environment.layoutDirection = .leftToRight
+        #expect(text.layoutKey != Text("Item").resolve(in: environment).layoutKey)
+        environment.layoutDirection = .rightToLeft
+        environment.interfaceFamily = .desktop
+        #expect(Text("Item").resolve(in: environment).layoutDirection == .leftToRight)
+    }
+
     private func resolved(_ text: Text) -> ResolvedText { text.resolve(in: EnvironmentValues()) }
 
     @Test func interpolationBuildsFormatKeys() {

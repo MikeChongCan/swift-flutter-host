@@ -22,7 +22,7 @@ extension PlatformEffectModifier {
     var isSimultaneousGesture: Bool { false }
 
     public static func _makeView(modifier: _GraphValue<Self>, inputs: _ViewInputs, body: @escaping @MainActor (_ViewInputs) -> _ViewOutputs) -> _ViewOutputs {
-        let inputs = inputs.with(path: pathComponent)
+        var inputs = inputs.with(path: pathComponent)
         let geometry = inputs.geometry
         // The modifier is read through its projection (the content's own cut-off is enough): an
         // attribute for it is made only for actions.
@@ -30,6 +30,21 @@ extension PlatformEffectModifier {
             .effect(modifier.value.effect(size: geometry.value.size))
         }
         let actions = Self.hasActions ? AnyAttribute.withoutDependencies { modifier.attribute.value.actions(modifier: modifier.attribute) } : nil
+        // A phone's long press and the screen reader's Show Menu use the same handler.
+        let environment = inputs.environment
+        if let show = actions?.secondaryClick, AnyAttribute.withoutDependencies({ environment.value.interfaceFamily == .phone }) {
+            let inherited = inputs.accessibility.flatMap { $0.isConsumed ? nil : $0.properties }
+            let properties = Attribute<AccessibilityProperties>(inputs.subgraph, isEqual: { $0 == $1 }) {
+                var value = inherited?.value ?? AccessibilityProperties()
+                value.isDisabled = value.isDisabled || !environment.value.isEnabled
+                if value.children == nil { value.children = .combine }
+                if !value.isDisabled && !value.actions.contains(where: { $0.kind == .standard(.showMenu) }) {
+                    value.actions.append(AccessibilityActionHandler(kind: .standard(.showMenu)) { show(nil) })
+                }
+                return value
+            }
+            inputs.accessibility = AccessibilityAttachment(properties: properties)
+        }
         let render = inputs.makePlatformNode(content: content, actions: actions)
         var childInputs = inputs
         childInputs.render = render
@@ -67,8 +82,13 @@ public struct _ClipEffect<S: Shape>: PlatformEffectModifier {
 public struct _ContentShapeEffect<S: Shape>: PlatformEffectModifier {
     static var hasActions: Bool { false }
     let shape: S
+    let eoFill: Bool
     static var pathComponent: String { "contentShape" }
-    func effect(size: CGSize) -> DisplayEffect { .contentShape(shape.path(in: CGRect(origin: .zero, size: size))) }
+    func effect(size: CGSize) -> DisplayEffect {
+        var path = shape.path(in: CGRect(origin: .zero, size: size))
+        path._usesEvenOddFill = eoFill
+        return .contentShape(path)
+    }
 }
 
 public struct _TransformEffect: PlatformEffectModifier, Equatable {
@@ -142,17 +162,16 @@ extension View {
         modifier(_ShadowEffect(shadow: color, radius: radius, offset: CGSize(width: x, height: y)))
     }
 
-    /// Hit testing uses view bounds; shapes are accepted for source compatibility.
     /// Hit testing (taps, hover, ...) uses `shape` instead of the view's bounds.
     public func contentShape<S: Shape>(_ shape: S, eoFill: Bool = false) -> some View {
-        modifier(_ContentShapeEffect(shape: shape))
+        modifier(_ContentShapeEffect(shape: shape, eoFill: eoFill))
     }
 
     /// Only the interaction kind changes hit testing; preview shapes (context menu, drag, hover
     /// and focus effects) are platform decorations.
     @ViewBuilder
     public func contentShape<S: Shape>(_ kind: ContentShapeKinds, _ shape: S, eoFill: Bool = false) -> some View {
-        if kind.contains(.interaction) { modifier(_ContentShapeEffect(shape: shape)) } else { self }
+        if kind.contains(.interaction) { modifier(_ContentShapeEffect(shape: shape, eoFill: eoFill)) } else { self }
     }
 
     public func compositingGroup() -> some View { _unsupported() }

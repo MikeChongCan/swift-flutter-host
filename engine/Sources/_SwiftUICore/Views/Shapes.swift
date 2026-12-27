@@ -15,6 +15,8 @@ public struct Path: Equatable, Sendable {
     }
 
     public private(set) var elements: [Element] = []
+    /// The winding rule of a content shape, independent of how a view is painted.
+    public internal(set) var _usesEvenOddFill = false
 
     public init() {}
 
