@@ -14,7 +14,7 @@ let toolName = (try? String(contentsOf: resource("name.txt"), encoding: .utf8))?
 struct Command: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: toolName, abstract: "Build a shared Swift app for iOS, Android and Windows.",
-        subcommands: [New.self, Doctor.self, Framework.self, Build.self, Run.self, Share.self]
+        subcommands: [New.self, Doctor.self, Framework.self, Build.self, Run.self, Check.self, Share.self]
     )
 }
 
