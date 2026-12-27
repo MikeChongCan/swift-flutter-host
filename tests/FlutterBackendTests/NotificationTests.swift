@@ -57,13 +57,20 @@ import _SwiftUICore
 
     @Test func oneQuestionForAllWhoAsk() async throws {
         let host = host
-        async let first = withCheckedContinuation { waiting in host.askForPermission { waiting.resume(returning: $0) } }
-        async let second = withCheckedContinuation { waiting in host.askForPermission { waiting.resume(returning: $0) } }
-        // Both wait, and the question was sent once.
-        try await Task.sleep(for: .milliseconds(200))
-        #expect(system.calls.map(\.0) == [Int(SF_NOTIFY_ASK)])
+        // Register both callbacks before answering, even if the main queue runs immediately.
+        let answers = AsyncStream<Bool>.makeStream()
+        host.askForPermission { answers.continuation.yield($0) }
+        host.askForPermission { answers.continuation.yield($0) }
+        let deadline = ContinuousClock.now + .seconds(5)
+        while system.calls.isEmpty && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try #require(system.calls.map(\.0) == [Int(SF_NOTIFY_ASK)])
         host.handle(Int32(SF_NOTIFY_EVENT_ALLOWED))
-        #expect(await [first, second] == [true, true])
+        answers.continuation.finish()
+        var received: [Bool] = []
+        for await answer in answers.stream { received.append(answer) }
+        #expect(received == [true, true])
         system.code = Int32(SF_SERVICE_MISSING)
         #expect(await withCheckedContinuation { waiting in host.askForPermission { waiting.resume(returning: $0) } } == false)
         #expect(system.reports == ["UNUserNotificationCenter"])

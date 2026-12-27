@@ -441,6 +441,9 @@ class SwiftTextFieldState extends State<SwiftTextField> {
       height: lines == null ? null : lines.pitch / scaledSize,
     );
     final strut = lines == null ? null : StrutStyle.fromTextStyle(style, forceStrutHeight: false);
+    final placeholderColor = MediaQuery.platformBrightnessOf(context) == Brightness.dark
+        ? const Color(0x4DEBEBF5)
+        : const Color(0x4D3C3C43);
     final editor = EditableText(
       controller: controller,
       focusNode: focus,
@@ -482,7 +485,7 @@ class SwiftTextFieldState extends State<SwiftTextField> {
                       textScaler: scaler,
                       maxLines: 1,
                       strutStyle: strut,
-                      style: style.copyWith(color: const Color(0x4D3C3C43)),
+                      style: style.copyWith(color: placeholderColor),
                     )))
                   : const SizedBox.shrink(),
             ),

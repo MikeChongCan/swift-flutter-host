@@ -565,6 +565,12 @@ public struct Stepper<Label: View>: View {
     let label: Label
     let onIncrement: (@MainActor () -> Void)?
     let onDecrement: (@MainActor () -> Void)?
+    private var canIncrement: (() -> Bool)?
+    private var canDecrement: (() -> Bool)?
+    private var valueDescription: (() -> String)?
+    @Environment(\.interfaceFamily) private var family
+    @Environment(\.layoutDirection) private var direction
+    @Environment(\.isEnabled) private var isEnabled
     /// `format:` steppers show the value in an editable field.
     var valueField: AnyView?
     var onEditingChanged: (Bool) -> Void = { _ in }
@@ -581,30 +587,43 @@ public struct Stepper<Label: View>: View {
 
     public init<V: Strideable>(value: Binding<V>, in bounds: ClosedRange<V>, step: V.Stride = 1, @ViewBuilder label: () -> Label) {
         self.label = label()
+        self.canIncrement = { value.wrappedValue < bounds.upperBound }
+        self.canDecrement = { value.wrappedValue > bounds.lowerBound }
+        self.valueDescription = { String(describing: value.wrappedValue) }
         self.onIncrement = { value.wrappedValue = min(value.wrappedValue.advanced(by: step), bounds.upperBound) }
         self.onDecrement = { value.wrappedValue = max(value.wrappedValue.advanced(by: -step), bounds.lowerBound) }
     }
 
     public init<V: Strideable>(value: Binding<V>, step: V.Stride = 1, @ViewBuilder label: () -> Label) {
         self.label = label()
+        self.valueDescription = { String(describing: value.wrappedValue) }
         self.onIncrement = { value.wrappedValue = value.wrappedValue.advanced(by: step) }
         self.onDecrement = { value.wrappedValue = value.wrappedValue.advanced(by: -step) }
     }
 
     public init<V: Strideable, F: ParseableFormatStyle>(value: Binding<V>, in bounds: ClosedRange<V>, step: V.Stride = 1, format: F, @ViewBuilder label: () -> Label, onEditingChanged: @escaping (Bool) -> Void = { _ in }) where F.FormatInput == V, F.FormatOutput == String {
         self.init(value: value, in: bounds, step: step, label: label)
+        self.valueDescription = { format.format(value.wrappedValue) }
         self.valueField = AnyView(TextField("", value: value, format: format).labelsHidden())
         self.onEditingChanged = onEditingChanged
     }
 
     public init<V: Strideable, F: ParseableFormatStyle>(value: Binding<V>, step: V.Stride = 1, format: F, @ViewBuilder label: () -> Label, onEditingChanged: @escaping (Bool) -> Void = { _ in }) where F.FormatInput == V, F.FormatOutput == String {
         self.init(value: value, step: step, label: label)
+        self.valueDescription = { format.format(value.wrappedValue) }
         self.valueField = AnyView(TextField("", value: value, format: format).labelsHidden())
         self.onEditingChanged = onEditingChanged
     }
 
     public var body: some View {
-        if isInForm, !labelsHidden {
+        if family == .phone {
+            _PhoneControlRow(label: labelsHidden ? nil : label.accessibilityHidden(true)) {
+                HStack(spacing: 8) {
+                    if let valueField { valueField.frame(width: 60)._named(after: label) }
+                    phoneButtons
+                }
+            }
+        } else if isInForm, !labelsHidden {
             // Grouped form row: a mini (classic) or small (modern) stepper trailing.
             _FormLabeledRow { label } control: {
                 HStack(spacing: 6) {
@@ -632,6 +651,54 @@ public struct Stepper<Label: View>: View {
             }
             .modifier(_ControlSpacingLayout())
         }
+    }
+
+    private var phoneButtons: some View {
+        let increase = isEnabled && onIncrement != nil && (canIncrement?() ?? true)
+        let decrease = isEnabled && onDecrement != nil && (canDecrement?() ?? true)
+        let rtl = direction == .rightToLeft
+        return HStack(spacing: 0) {
+            stepButton(increment: rtl, enabled: rtl ? increase : decrease)
+            Rectangle().fill(Color.separator).frame(width: 1, height: 18)
+            stepButton(increment: !rtl, enabled: rtl ? decrease : increase)
+        }
+        .background(Capsule().fill(Color.gray.opacity(0.15)).frame(height: 32))
+        ._accessibility { properties in
+            properties.children = .contain
+            if properties.label == nil { properties.name(after: label) }
+            if properties.value == nil { properties.value = valueDescription?() }
+            properties.isDisabled = !isEnabled
+            if increase {
+                properties.actions.append(AccessibilityActionHandler(kind: .adjust(.increment)) { change(byIncreasing: true) })
+            }
+            if decrease {
+                properties.actions.append(AccessibilityActionHandler(kind: .adjust(.decrement)) { change(byIncreasing: false) })
+            }
+        }
+    }
+
+    private func stepButton(increment: Bool, enabled: Bool) -> some View {
+        let title = MenuItems.title(of: label).0
+        let action = increment ? "Increment" : "Decrement"
+        return Button { change(byIncreasing: increment) } label: {
+            ZStack {
+                Capsule().fill(Color.primary).frame(width: 14, height: 2)
+                if increment { Capsule().fill(Color.primary).frame(width: 2, height: 14) }
+            }
+            .frame(width: 46, height: 44)
+            .opacity(enabled ? 1 : 0.3)
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+        .accessibilityLabel(title.isEmpty ? action : "\(title), \(action)")
+    }
+
+    private func change(byIncreasing increment: Bool) {
+        guard isEnabled, let action = increment ? onIncrement : onDecrement else { return }
+        guard (increment ? canIncrement : canDecrement)?() ?? true else { return }
+        onEditingChanged(true)
+        action()
+        onEditingChanged(false)
     }
 
     private func arrows(width: CGFloat, height: CGFloat, symbolSize: CGFloat) -> some View {
@@ -689,6 +756,7 @@ public struct ProgressView<Label: View, CurrentValueLabel: View>: View {
     let fraction: Double?
     let label: Label?
     let currentValueLabel: CurrentValueLabel?
+    @Environment(\.interfaceFamily) private var family
     /// `ProgressView(timerInterval:)`: the fraction follows the clock.
     var timer: (interval: ClosedRange<Date>, countsDown: Bool)?
 
@@ -708,12 +776,27 @@ public struct ProgressView<Label: View, CurrentValueLabel: View>: View {
         }
     }
 
-    private func styled(fraction: Double?) -> some View {
-        _StyledView(configuration: ProgressViewStyleConfiguration(
+    @ViewBuilder private func styled(fraction: Double?) -> some View {
+        let content = _StyledView(configuration: ProgressViewStyleConfiguration(
             fractionCompleted: fraction,
             label: label.map { _StyleContent($0) },
             currentValueLabel: currentValueLabel.map { _StyleContent($0) }
         )) { AnyView(DefaultProgressViewStyle().makeBody(configuration: $0)) }
+        if family == .phone {
+            content._accessibility { properties in
+                properties.children = .combine
+                if properties.label == nil, let label { properties.name(after: label) }
+                if properties.value == nil {
+                    if let fraction, fraction.isFinite {
+                        properties.value = min(max(fraction, 0), 1).formatted(.percent)
+                    } else {
+                        properties.value = "In progress"
+                    }
+                }
+            }
+        } else {
+            content
+        }
     }
 
     static func timerFraction(_ interval: ClosedRange<Date>, countsDown: Bool, now: Date) -> Double {
@@ -777,29 +860,40 @@ extension ProgressView {
 struct _LinearProgressBar: View {
     let fraction: Double
     var height: CGFloat = 18
+    @Environment(\.interfaceFamily) private var family
+    @Environment(\.layoutDirection) private var direction
+
     var body: some View {
         // macOS: an 18pt tall control with a 6pt bar (small/mini: 12pt, 4pt bar), no ideal width.
-        GeometryReader { proxy in
-            ZStack(alignment: .leading) {
+        let controlHeight = family == .phone ? 24 : height
+        let alignment: Alignment = family == .phone && direction == .rightToLeft ? .trailing : .leading
+        return GeometryReader { proxy in
+            ZStack(alignment: alignment) {
                 Capsule().fill(Color.gray.opacity(0.25))
                 Capsule().fill(Color.accentColor)
                     .frame(width: proxy.size.width * CGFloat(min(max(fraction, 0), 1)))
             }
         }
-        .frame(height: height == 18 ? 6 : 4)
-        .frame(minWidth: 0, idealWidth: 0, maxWidth: .infinity, minHeight: height, maxHeight: height)
+        .frame(height: controlHeight == 18 ? 6 : 4)
+        .frame(minWidth: 0, idealWidth: 0, maxWidth: .infinity, minHeight: controlHeight, maxHeight: controlHeight)
     }
 }
 
 struct _CircularProgress: View {
     let fraction: Double
     let size: CGFloat
+    @Environment(\.interfaceFamily) private var family
     var body: some View {
         ZStack {
             Circle().stroke(Color.gray.opacity(0.25), lineWidth: size / 8)
-            Circle().trim(from: 0, to: CGFloat(min(max(fraction, 0), 1)))
-                .stroke(Color.accentColor, lineWidth: size / 8)
-                .rotationEffect(.degrees(-90))
+            if family == .phone {
+                _PhoneProgressArc(fraction: fraction, turns: 0)
+                    .stroke(Color.accentColor, lineWidth: size / 8)
+            } else {
+                Circle().trim(from: 0, to: CGFloat(min(max(fraction, 0), 1)))
+                    .stroke(Color.accentColor, lineWidth: size / 8)
+                    .rotationEffect(.degrees(-90))
+            }
         }
         .frame(width: size, height: size)
     }
@@ -809,13 +903,42 @@ struct _CircularProgress: View {
 struct _Spinner: View {
     let size: CGFloat
     @State private var spinning = false
+    @Environment(\.interfaceFamily) private var family
     var body: some View {
-        Circle().trim(from: 0, to: 0.7)
-            .stroke(Color.gray, lineWidth: max(2, size / 10))
-            .frame(width: size, height: size)
-            .rotationEffect(.degrees(spinning ? 360 : 0))
-            .animation(.linear(duration: 1).repeatForever(autoreverses: false), value: spinning)
-            .onAppear { spinning = true }
+        if family == .phone {
+            _PhoneProgressArc(fraction: 0.7, turns: spinning ? 1 : 0)
+                .stroke(Color.gray, lineWidth: 2)
+                .frame(width: 20, height: 20)
+                .animation(.linear(duration: 1).repeatForever(autoreverses: false), value: spinning)
+                .onAppear { spinning = true }
+        } else {
+            Circle().trim(from: 0, to: 0.7)
+                .stroke(Color.gray, lineWidth: max(2, size / 10))
+                .frame(width: size, height: size)
+                .rotationEffect(.degrees(spinning ? 360 : 0))
+                .animation(.linear(duration: 1).repeatForever(autoreverses: false), value: spinning)
+                .onAppear { spinning = true }
+        }
+    }
+}
+
+/// Rotate the path itself so the backend only has to draw a stroke.
+private struct _PhoneProgressArc: Shape {
+    let fraction: Double
+    var turns: Double
+    var animatableData: Double {
+        get { turns }
+        set { turns = newValue }
+    }
+
+    func path(in rect: CGRect) -> Path {
+        guard fraction.isFinite, fraction > 0 else { return Path() }
+        let start = turns * 360 - 90
+        return Path { path in
+            path.addArc(center: CGPoint(x: rect.midX, y: rect.midY), radius: rect.width / 2,
+                        startAngle: .degrees(start), endAngle: .degrees(start + min(1, fraction) * 360),
+                        clockwise: false)
+        }
     }
 }
 
@@ -934,6 +1057,7 @@ public struct DatePicker<Label: View>: View {
     let components: DatePickerComponents
     let label: Label
     var range: ClosedRange<Date>?
+    @Environment(\.interfaceFamily) private var interfaceFamily
     @Environment(\.labelsHidden) private var labelsHidden
     @Environment(\.isInForm) private var isInForm
 
@@ -957,10 +1081,14 @@ public struct DatePicker<Label: View>: View {
     }
 
     public var body: some View {
-        HStack {
-            if !labelsHidden { label }
-            if isInForm { Spacer(minLength: 8) }
-            _DatePickerControl(selection: selection, components: components, range: range)
+        if interfaceFamily == .phone {
+            _PhoneDatePicker(selection: selection, components: components, range: range, label: label)
+        } else {
+            HStack {
+                if !labelsHidden { label }
+                if isInForm { Spacer(minLength: 8) }
+                _DatePickerControl(selection: selection, components: components, range: range)
+            }
         }
     }
 }

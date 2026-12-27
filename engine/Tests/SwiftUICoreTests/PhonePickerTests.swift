@@ -1,0 +1,182 @@
+import Foundation
+import Observation
+import SwiftUIHeadless
+import Testing
+@testable import _SwiftUICore
+
+@Observable
+@MainActor
+private final class PhonePickerModel {
+    var mode = 0
+    var flavor = "Vanilla"
+}
+
+@MainActor @Suite(.serialized)
+struct PhonePickerTests {
+    @Test func segmentedPickerHidesItsVisualLabelAndKeepsAccessibleSelection() throws {
+        struct Screen: View {
+            @Bindable var model: PhonePickerModel
+            var body: some View {
+                Picker("Mode", selection: $model.mode) {
+                    Text("One").tag(0)
+                    Text("Two").tag(1)
+                }
+                .pickerStyle(.segmented)
+            }
+        }
+
+        let model = PhonePickerModel()
+        let host = TestHost(Screen(model: model), size: CGSize(width: 320, height: 100), interfaceFamily: .phone)
+        #expect(!host.texts.contains("Mode"))
+        #expect(host.view(withText: "One") != nil && host.view(withText: "Two") != nil)
+        #expect(host.allViews.contains { $0.accessibility?.label == "Mode" })
+        #expect(host.allViews.contains { $0.accessibility?.traits.contains(.isSelected) == true })
+
+        host.tap("Two")
+        #expect(model.mode == 1)
+        #expect(host.allViews.contains { $0.accessibility?.traits.contains(.isSelected) == true })
+    }
+
+    @Test func menuPickerUsesAnAccessibleValueAndPhoneSizedOptions() throws {
+        struct Screen: View {
+            @Bindable var model: PhonePickerModel
+            var body: some View {
+                Form {
+                    Picker("Flavor", selection: $model.flavor) {
+                        Text("Vanilla").tag("Vanilla")
+                        Text("Chocolate").tag("Chocolate")
+                        Text("Strawberry").tag("Strawberry")
+                    }
+                    .pickerStyle(.menu)
+                }
+            }
+        }
+
+        let model = PhonePickerModel()
+        let host = TestHost(Screen(model: model), size: CGSize(width: 320, height: 120), interfaceFamily: .phone)
+        let button = try #require(host.allViews.first { $0.accessibility?.label == "Flavor" })
+        #expect(button.accessibility?.value == "Vanilla")
+        #expect(hasSymbol("chevron.up.chevron.down", in: host))
+        let secondaryReference = TestHost(Text("Reference").foregroundStyle(.secondary), interfaceFamily: .phone)
+        #expect(textColor("Vanilla", in: host) == textColor("Reference", in: secondaryReference))
+        let rightLabel = try #require(host.view(withText: "Flavor")).absoluteFrame
+        let rightValue = try #require(host.view(withText: "Vanilla")).absoluteFrame
+        #expect(rightLabel.midX < rightValue.midX)
+
+        let rtl = TestHost(Screen(model: PhonePickerModel()).environment(\.layoutDirection, .rightToLeft),
+                           size: CGSize(width: 320, height: 120), interfaceFamily: .phone)
+        let leftLabel = try #require(rtl.view(withText: "Flavor")).absoluteFrame
+        let leftValue = try #require(rtl.view(withText: "Vanilla")).absoluteFrame
+        #expect(leftValue.midX < leftLabel.midX)
+
+        host.tap("Vanilla")
+        let option = try #require(host.allViews.first { view in
+            view.accessibility?.traits.contains(.isButton) == true && view.allDescendants.contains { $0.text == "Chocolate" }
+        })
+        #expect(option.frame.height >= 44)
+        #expect(host.allViews.contains { view in
+            view.accessibility?.traits.contains(.isSelected) == true && view.allDescendants.contains { $0.text == "Vanilla" }
+        })
+
+        host.tap("Chocolate")
+        host.finishAnimations()
+        #expect(model.flavor == "Chocolate")
+        #expect(host.allViews.first { $0.accessibility?.label == "Flavor" }?.accessibility?.value == "Chocolate")
+        #expect(!host.texts.contains("Strawberry"))
+    }
+
+    @Test func desktopMenuPickerRetainsItsExistingDisclosure() {
+        struct Screen: View {
+            @State var choice = "A"
+            var body: some View {
+                Picker("Choice", selection: $choice) {
+                    Text("A").tag("A")
+                    Text("B").tag("B")
+                }
+            }
+        }
+
+        let desktop = TestHost(Screen())
+        #expect(hasSymbol("chevron.up.chevron.down", in: desktop))
+        #expect(!hasSymbol("chevron.down", in: desktop))
+    }
+
+    @Test func segmentedPickerScalesAndKeepsSelectionInDarkRightToLeft() throws {
+        struct Screen: View {
+            @Bindable var model: PhonePickerModel
+            let size: DynamicTypeSize
+            var body: some View {
+                Picker("Mode", selection: $model.mode) {
+                    Text("First option").tag(0)
+                    Text("Second option").tag(1)
+                }
+                .pickerStyle(.segmented)
+                .dynamicTypeSize(size)
+            }
+        }
+
+        let normalModel = PhonePickerModel()
+        let normal = TestHost(Screen(model: normalModel, size: .large), interfaceFamily: .phone)
+        let normalHeight = try #require(normal.view(withText: "First option")).frame.height
+
+        let rtlModel = PhonePickerModel()
+        let rtlScreen = Screen(model: rtlModel, size: .accessibility2)
+            .environment(\.layoutDirection, .rightToLeft)
+            .environment(\.colorScheme, .dark)
+        let rtl = TestHost(rtlScreen, interfaceFamily: .phone)
+        let largeHeight = try #require(rtl.view(withText: "First option")).frame.height
+        #expect(largeHeight > normalHeight)
+        #expect(trackFill(in: rtl) != trackFill(in: normal))
+
+        let first = try #require(rtl.view(withText: "First option"))
+        let second = try #require(rtl.view(withText: "Second option"))
+        #expect(first.absoluteFrame.midX > second.absoluteFrame.midX)
+        rtl.tap("Second option")
+        #expect(rtlModel.mode == 1)
+    }
+
+    @Test func disabledMenuPickerCannotPresentItsOptions() throws {
+        struct Screen: View {
+            @Bindable var model: PhonePickerModel
+            var body: some View {
+                Form {
+                    Picker("Flavor", selection: $model.flavor) {
+                        Text("Vanilla").tag("Vanilla")
+                        Text("Chocolate").tag("Chocolate")
+                    }
+                    .pickerStyle(.menu)
+                    .disabled(true)
+                }
+            }
+        }
+
+        let host = TestHost(Screen(model: PhonePickerModel()), interfaceFamily: .phone)
+        let button = try #require(host.allViews.first { $0.accessibility?.label == "Flavor" })
+        #expect(button.accessibility?.label == "Flavor")
+        #expect(host.allViews.contains { view in
+            if case .button(let resolved) = view.content { !resolved.isEnabled } else { false }
+        })
+        host.tap("Vanilla")
+        #expect(!host.texts.contains("Chocolate"))
+    }
+
+    private func hasSymbol(_ name: String, in host: TestHost) -> Bool {
+        host.allViews.contains {
+            if case .image(let image) = $0.content { image.source == .system(name) } else { false }
+        }
+    }
+
+    private func trackFill(in host: TestHost) -> Color.Resolved? {
+        host.allViews.first { view in
+            guard case .shape(let shape) = view.content else { return false }
+            return shape.fill != nil && view.frame.width > 100 && view.frame.height > 30
+        }.flatMap { view in
+            if case .shape(let shape) = view.content { shape.fill } else { nil }
+        }
+    }
+
+    private func textColor(_ name: String, in host: TestHost) -> Color.Resolved? {
+        guard let view = host.view(withText: name), case .text(let text) = view.content else { return nil }
+        return text.color
+    }
+}

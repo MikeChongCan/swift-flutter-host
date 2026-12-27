@@ -35,16 +35,16 @@ Uint8List _fields(List<int> ids, {int caret = -1, int minor = 0}) {
   return writer.batch(minor: minor);
 }
 
-void _field(Writer writer, int id, {int caret = -1}) {
+void _field(Writer writer, int id, {int caret = -1, String? prompt}) {
   writer
     ..op(1, id)
     ..op(2, id)
     ..u8(3)
     ..u8(1)
-    ..string('text $id')
+    ..string(prompt == null ? 'text $id' : '')
     ..i32(caret)
     ..i32(caret)
-    ..string('')
+    ..string(prompt ?? '')
     ..f32(16)
     ..u8(400 & 0xff)
     ..u8(400 >> 8);
@@ -71,6 +71,36 @@ void main() {
     addTearDown(host.close);
     await tester.pumpWidget(Directionality(textDirection: TextDirection.ltr, child: SwiftView(host)));
   }
+
+  testWidgets('empty fields keep their prompt on focus and follow appearance and direction', (tester) async {
+    final writer = Writer();
+    _field(writer, 1, prompt: 'Notes');
+    writer.op(3, 1);
+    for (final value in [0.0, 50.0, 200.0, 60.0]) {
+      writer.f32(value);
+    }
+    _children(writer, [1]);
+    await showBatch(tester, writer.batch());
+    final prompt = find.text('Notes');
+    expect(tester.widget<Text>(prompt).style!.color, const Color(0x4D3C3C43));
+    await tester.pumpWidget(MediaQuery(
+      data: const MediaQueryData(platformBrightness: Brightness.dark, textScaler: TextScaler.linear(1.5)),
+      child: Directionality(textDirection: TextDirection.rtl, child: SwiftView(host)),
+    ));
+    final state = field(tester, 1);
+    state.focus.requestFocus();
+    await tester.pump();
+    expect(state.focus.hasFocus, isTrue);
+    expect(tester.widget<Text>(prompt).style!.color, const Color(0x4DEBEBF5));
+    expect(Directionality.of(tester.element(prompt)), TextDirection.rtl);
+    expect(tester.getTopRight(prompt).dx, tester.getTopRight(find.byType(EditableText)).dx);
+    state.controller.text = 'A';
+    await tester.pump();
+    expect(prompt, findsNothing);
+    state.controller.clear();
+    await tester.pump();
+    expect(prompt, findsOneWidget);
+  });
 
   testWidgets('the field positions the editor and caret together on the system baseline', (tester) async {
     await showBatch(tester, _fields([1]));
