@@ -67,20 +67,20 @@ void main() {
   late FakeLibrary library;
   late SwiftHost host;
 
-  Widget view([List<LayerLink> links = const []]) => Directionality(
+  Widget view([List<LayerLink> links = const [], Color? background = const Color(0xFFFFFFFF)]) => Directionality(
     textDirection: TextDirection.ltr,
     child: Stack(children: [
-      RepaintBoundary(key: const ValueKey('scene'), child: SwiftView(host)),
+      RepaintBoundary(key: const ValueKey('scene'), child: SwiftView(host, background: background)),
       for (final link in links)
         CompositedTransformFollower(link: link, child: SizedBox(key: ObjectKey(link), width: 1, height: 1)),
     ]),
   );
 
-  Future<void> show(WidgetTester tester, Writer writer) async {
+  Future<void> show(WidgetTester tester, Writer writer, {bool transparent = false}) async {
     library = FakeLibrary(writer.batch(minor: 1));
     host = SwiftHost.attach(library);
     addTearDown(host.close);
-    await tester.pumpWidget(view());
+    await tester.pumpWidget(transparent ? view([], null) : view());
   }
 
   testWidgets('a shape between two fields covers only the earlier field for paint and touch', (tester) async {
@@ -99,6 +99,67 @@ void main() {
     await tester.tapAt(const Offset(50, 110));
     await tester.pump();
     expect(library.events, contains('focusGained 3'));
+  });
+
+  testWidgets('the mask clips the picture on both sides of a field', (tester) async {
+    final w = Writer();
+    w.node(1, 0x65, [0, 0, 200, 160], () {});
+    w.node(2, 2, [0, 0, 200, 30], () => w.u32(red));
+    _field(w, 3, [20, 30, 160, 40]);
+    w.node(4, 2, [0, 80, 200, 30], () => w.u32(blue));
+    w.node(5, 0x66, [0, 0, 100, 160], () {});
+    w.node(6, 2, [0, 0, 100, 160], () => w.u32(0xFF000000));
+    w..children(0, [1])..children(1, [2, 3, 4, 5])..children(5, [6]);
+    await show(tester, w, transparent: true);
+    final pixel = await _pixel(tester);
+    expect(pixel(50, 10), 0xFF0000FF);
+    expect(pixel(150, 10), clear);
+    expect(pixel(50, 90), 0x0000FFFF);
+    expect(pixel(150, 90), clear);
+  });
+
+  testWidgets('a field and both pictures fade once inside nested layers', (tester) async {
+    final w = Writer();
+    w.node(1, 6, [0, 0, 200, 160], () => w.f32(.5));
+    w.node(2, 0x64, [0, 0, 200, 160], () => w..f32(1)..u8(0));
+    w.node(3, 0x67, [0, 0, 200, 160], () {});
+    w.node(4, 2, [0, 0, 200, 30], () => w.u32(red));
+    _field(w, 5, [20, 30, 160, 40]);
+    w.node(6, 2, [0, 80, 200, 30], () => w.u32(red));
+    w..children(0, [1])..children(1, [2])..children(2, [3])..children(3, [4, 5, 6]);
+    await show(tester, w, transparent: true);
+    final pixel = await _pixel(tester);
+    expect(pixel(50, 10) & 255, closeTo(128, 2));
+    expect(pixel(50, 90) & 255, closeTo(128, 2));
+    final fieldAlpha = [
+      for (var y = 35; y < 65; y++)
+        for (var x = 20; x < 180; x++) pixel(x, y) & 255,
+    ];
+    expect(fieldAlpha.reduce((a, b) => a > b ? a : b), closeTo(128, 2));
+  });
+
+  testWidgets('nested masks survive two editor boundaries', (tester) async {
+    final w = Writer();
+    w.node(1, 0x65, [0, 0, 200, 160], () {});
+    w.node(2, 0x65, [0, 0, 200, 160], () {});
+    _field(w, 3, [20, 20, 160, 40]);
+    _field(w, 4, [20, 100, 160, 40]);
+    for (final (id, y) in [(5, 0), (6, 70), (7, 140)]) {
+      w.node(id, 2, [0, y.toDouble(), 200, 20], () => w.u32(red));
+    }
+    w.node(8, 0x66, [0, 0, 200, 160], () {});
+    w.node(9, 2, [30, 0, 170, 160], () => w.u32(0xFF000000));
+    w.node(10, 0x66, [0, 0, 200, 160], () {});
+    w.node(11, 2, [0, 0, 100, 160], () => w.u32(0xFF000000));
+    w..children(0, [1])..children(1, [2, 10])..children(2, [5, 3, 6, 4, 7, 8])
+      ..children(8, [9])..children(10, [11]);
+    await show(tester, w, transparent: true);
+    final pixel = await _pixel(tester);
+    for (final y in [10, 80, 150]) {
+      expect(pixel(10, y), clear);
+      expect(pixel(50, y), 0xFF0000FF);
+      expect(pixel(150, y), clear);
+    }
   });
 
   testWidgets('a modal covers the page field and its button receives the tap', (tester) async {

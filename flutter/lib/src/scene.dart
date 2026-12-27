@@ -960,7 +960,7 @@ class Scene {
   /// The caller supplies a fresh scene-local canvas after each such boundary.
   void paintWithChildren(ui.Canvas Function() canvas, Set<int> childIds, void Function(SceneNode, double) paintChild) {
     final initial = canvas();
-    _draw(initial, childIds.isEmpty ? null : _EmbeddedChildren(canvas, childIds, paintChild, initial.getSaveCount()));
+    _draw(initial, childIds.isEmpty ? null : _EmbeddedChildren(canvas, childIds, paintChild));
   }
 
   void _draw(ui.Canvas canvas, _EmbeddedChildren? embedded) {
@@ -1034,13 +1034,16 @@ class Scene {
     if (origin != null && (node.drawsItself || node._clip != null || node.kind == NodeKind.scroll)) {
       (shift, size) = _snap(origin, size);
     }
-    canvas.save();
-    if (node.isTransformed) {
-      canvas.transform(node.toParent.storage);
-    } else {
-      canvas.translate(position.dx + shift.dx, position.dy + shift.dy);
+    void begin(ui.Canvas target) {
+      target.save();
+      if (node.isTransformed) {
+        target.transform(node.toParent.storage);
+      } else {
+        target.translate(position.dx + shift.dx, position.dy + shift.dy);
+      }
+      node.layer?.begin(target, size, inheritedOpacity);
     }
-    node.layer?.begin(canvas, size, inheritedOpacity);
+    begin(canvas);
     if (node.shadow case final shadow? when shadow.color.a > 0) {
       final child = node.children.length == 1 ? node.children.single : null;
       final source = node.kind == NodeKind.shape ? node : child;
@@ -1121,51 +1124,68 @@ class Scene {
     if (node.children.isNotEmpty) {
       if (shift != ui.Offset.zero) canvas.translate(-shift.dx, -shift.dy);
       final childOrigin = origin == null ? null : origin - node.scrollOffset;
-      for (final child in node.children) {
-        if (child != front) canvas = _paint(canvas, child, opacity, childOrigin, lifted, embedded);
+      final last = node.children.last;
+      final mask = node.layer?.kind == LayerKind.mask && last.isMaskSource ? last : null;
+      // Each picture of a masked subtree must end with its own alpha source.
+      // The source is ordinary scene drawing, even when the content includes a widget.
+      void finish(ui.Canvas target) {
+        if (mask != null) _paint(target, mask, opacity, childOrigin, lifted, null);
+        if (isolated) target.restore();
+        target.restore();
       }
-      if (front != null) canvas = _paint(canvas, front, opacity, childOrigin, lifted, embedded);
+      if (embedded != null) {
+        void resume(ui.Canvas target) {
+          begin(target);
+          if (outline != null) target.clipPath(outline);
+          if (node.scroll?.clips == true) target.clipRect(ui.Offset.zero & size);
+          target.translate(-node.scrollOffset.dx - shift.dx, -node.scrollOffset.dy - shift.dy);
+        }
+        embedded.ancestors.add((resume: resume, finish: finish));
+      }
+      for (final child in node.children) {
+        if (child != front && child != mask) canvas = _paint(canvas, child, opacity, childOrigin, lifted, embedded);
+      }
+      if (front != null && front != mask) canvas = _paint(canvas, front, opacity, childOrigin, lifted, embedded);
+      embedded?.ancestors.removeLast();
+      finish(canvas);
+    } else {
+      if (isolated) canvas.restore();
+      canvas.restore();
     }
-    if (isolated) canvas.restore();
-    canvas.restore();
     if (embedded != null && embedded.ids.contains(node.id)) {
-      return embedded.paint(canvas, node, opacity);
+      // The widget already applies visibleOpacity. Only a held button can
+      // further dim it, even when a layer has reset the drawing opacity.
+      var visible = node.visibleOpacity;
+      for (SceneNode? ancestor = node; ancestor != null; ancestor = ancestor.parent) {
+        if (identical(ancestor, heldButton.value) && ancestor.isEnabled) {
+          visible *= ancestor.heldOpacity;
+          break;
+        }
+      }
+      return embedded.paint(canvas, node, visible);
     }
     return canvas;
   }
 }
 
 class _EmbeddedChildren {
-  _EmbeddedChildren(this.canvasForScene, this.ids, this.paintChild, this.depth);
+  _EmbeddedChildren(this.canvasForScene, this.ids, this.paintChild);
   final ui.Canvas Function() canvasForScene;
   final Set<int> ids;
   final void Function(SceneNode, double) paintChild;
-  int depth;
+  final ancestors = <({void Function(ui.Canvas) resume, void Function(ui.Canvas) finish})>[];
 
   ui.Canvas paint(ui.Canvas previous, SceneNode node, double opacity) {
     // End all ancestor saves before handing the picture back to Flutter.
     // The child has its own transform and clip for painting, hits and semantics.
-    previous.restoreToCount(depth);
+    for (final ancestor in ancestors.reversed) {
+      ancestor.finish(previous);
+    }
     paintChild(node, opacity);
     final canvas = canvasForScene();
-    depth = canvas.getSaveCount();
-    _resume(canvas, node.parent);
-    return canvas;
-  }
-
-  /// Rebuild only the ancestor state needed to continue with the next sibling.
-  void _resume(ui.Canvas canvas, SceneNode? node) {
-    if (node == null) return;
-    _resume(canvas, node.parent);
-    canvas
-      ..save()
-      ..transform(node.toParent.storage);
-    node.layer?.begin(canvas, node.frame.size, node.visibleOpacity);
-    if (node._placedClip case final clip?) canvas.clipPath(clip);
-    if (node.scroll?.clips == true) {
-      final (shift, size) = node._placement;
-      canvas.clipRect(shift & size);
+    for (final ancestor in ancestors) {
+      ancestor.resume(canvas);
     }
-    canvas.translate(-node.scrollOffset.dx, -node.scrollOffset.dy);
+    return canvas;
   }
 }
