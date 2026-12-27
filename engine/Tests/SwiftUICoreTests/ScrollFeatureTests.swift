@@ -92,6 +92,19 @@ struct ScrollFeatureTests {
         #expect(log.events.contains("targets [2, 3]"))
     }
 
+    @Test func equivalentBuiltInTargetsKeepTheSameScrollConfiguration() {
+        func configuration(_ behavior: some ScrollTargetBehavior) -> ScrollConfiguration {
+            var result = ScrollConfiguration()
+            result.targetBehavior = ScrollTargetAdjustment(behavior)
+            return result
+        }
+        #expect(configuration(.paging) == configuration(.paging))
+        #expect(configuration(.viewAligned) == configuration(.viewAligned))
+        #expect(configuration(.viewAligned) != configuration(.viewAligned(limitBehavior: .alwaysByOne)))
+        #expect(configuration(.viewAligned) != configuration(.viewAligned(anchor: .center)))
+        #expect(configuration(.paging) != configuration(.viewAligned))
+    }
+
     @Test func pagingSnapsToPagesAndPhasesAreReported() {
         let log = ScrollLog()
         let host = TestHost(
