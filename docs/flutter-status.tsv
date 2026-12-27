@@ -4,7 +4,7 @@ Image(systemName:)
 Image(systemName:), not in our table	image nothing
 Image, in the asset catalog	
 Image, resizable, aspectRatio	
-Image, resizable(capInsets:)	resizable capInsets or tile
+Image, resizable(capInsets:)	
 Image, not in the asset catalog	image nothing
 Label	
 Color	
@@ -12,8 +12,8 @@ Button, automatic style
 Button, destructive role	
 Button, tint	
 Button, a style of the app	
-Button, bordered style	Button: buttonStyle bordered
-Button, bordered prominent style	Button: buttonStyle borderedProminent
+Button, bordered style	
+Button, bordered prominent style	
 Button, plain style	
 TextField	
 SecureField	
@@ -33,7 +33,7 @@ Circle
 RoundedRectangle	
 stroke, strokeBorder	
 LinearGradient	
-Canvas	drawing
+Canvas	
 VStack, HStack, ZStack	
 Grid	
 GeometryReader	
@@ -58,14 +58,21 @@ strikethrough
 lineLimit	
 multilineTextAlignment	
 opacity	
-scaleEffect	effect transform
-rotationEffect	effect transform
+scaleEffect	
+rotationEffect	
+transformEffect	
+rotation3DEffect	
 clipShape	
 cornerRadius	
 border	
-shadow	effect shadow
-blur	blur
-mask	effect mask, effect maskSource
+shadow	
+blur	
+mask	
+compositingGroup	
+drawingGroup	
+blendMode, multiply	
+blendMode, plusDarker	blendMode plusDarker
+TimelineView	
 disabled	
 hidden	
 onTapGesture	
@@ -86,8 +93,8 @@ List, onMove
 List, swipeActions	
 preferredColorScheme	preferredColorScheme
 sheet	
-alert	effect shadow
-popover	effect shadow
+alert	
+popover	
 toolbar	
 searchable	
 navigationBarTitleDisplayMode	
@@ -108,7 +115,7 @@ accessibilityAdjustableAction
 accessibilityCustomContent	accessibilityCustomContent, accessibilityRotor
 accessibilityInputLabels	accessibilityInputLabels
 UIKit: Color(uiColor:)	
-UIKit: Image(uiImage:)	image data
+UIKit: Image(uiImage:)	
 openURL	
 sensoryFeedback	
 UIKit: UIApplication.open, openSettingsURLString	

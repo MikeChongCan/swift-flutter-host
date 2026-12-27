@@ -1237,7 +1237,7 @@ class EffectNodeView: FlippedView, PlatformNodeView {
             isTapTarget = true
         case .mask:
             isMaskContainer = true
-        case .maskSource, .group:
+        case .maskSource, .blur, .compositingGroup, .group:
             break
         case .contentShape(let path):
             hitShape = path.cgPath
@@ -1518,8 +1518,9 @@ final class CanvasNodeView: FlippedView, PlatformNodeView {
 
     override func draw(_ dirtyRect: NSRect) {
         guard let context = NSGraphicsContext.current?.cgContext else { return }
-        for command in commands {
+        for command in commands.legacyDrawing {
             switch command {
+            case .state, .image, .textBox, .layer: continue
             case let .fill(path, paint):
                 context.addPath(path.cgPath)
                 context.setFillColor(NSColor(paint.colorValue).cgColor)

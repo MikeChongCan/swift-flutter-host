@@ -184,7 +184,7 @@ extension on SceneNode {
     for (final (index, (kind, name)) in (accessibility?.actions ?? const <(SpokenAction, String)>[]).indexed)
       (kind, name, (HostEvent.accessibilityAction, id, index.toDouble())),
   ];
-  bool get _isSilent => totalOpacity <= 0 || (accessibility?.isHidden ?? false);
+  bool get _isSilent => isMaskSource || totalOpacity <= 0 || (accessibility?.isHidden ?? false);
 
   /// What it is called without its children. Null: it says nothing by itself.
   String? get ownName {

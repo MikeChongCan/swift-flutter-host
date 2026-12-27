@@ -7,7 +7,7 @@ import _SwiftUICore
 /// An image file (PNG, JPEG, GIF, WebP) or a symbol. Its size comes from the file; its pixels are only there where the backend can decode them.
 open class UIImage: NSObject, @unchecked Sendable {
     private enum Source {
-        case file(Data), symbol(String)
+        case file(_EncodedImage), symbol(String)
         /// Asked for from something that cannot draw here.
         case nothing
     }
@@ -23,11 +23,15 @@ open class UIImage: NSObject, @unchecked Sendable {
 
     /// Nil if it is no image, or of a kind that is not known here (HEIC).
     public convenience init?(data: Data) {
-        guard let size = ImageHeader.size(of: data) else {
+        self.init(data: data, scale: 1)
+    }
+
+    public convenience init?(data: Data, scale: CGFloat) {
+        guard let file = _EncodedImage(data: data, scale: scale) else {
             if data.dropFirst(4).starts(with: Data("ftyp".utf8)) { note("UIImage(data:) with HEIC") }
             return nil
         }
-        self.init(source: .file(data), size: size, scale: 1)
+        self.init(source: .file(file), size: file.size, scale: scale)
     }
 
     /// Its `size` is zero: only the view that shows it knows the font.
@@ -57,10 +61,12 @@ open class UIImage: NSObject, @unchecked Sendable {
         var result = Image(_platformImage: PlatformImage(object: self, size: size))
         switch source {
         case .symbol(let name): result = Image(systemName: name)
-        case .file(let data):
-            // Without a window nobody can decode it yet, so it is asked again.
-            guard let backend = ViewGraph._live.last?._backend else { return result }
-            if let decoded = backend.decodeImage(data, scale: scale) { result = Image(_platformImage: decoded) }
+        case .file(let file):
+            // An image made before the window opens must still carry its bytes to the first draw.
+            guard let backend = ViewGraph._live.last?._backend else {
+                return Image(_platformImage: PlatformImage(object: file, size: size))
+            }
+            if let decoded = backend.decodeImage(file.data, scale: scale) { result = Image(_platformImage: decoded) }
         case .nothing: break
         }
         shown = result

@@ -192,6 +192,8 @@ public enum DisplayEffect: Equatable, Sendable {
     /// A projective transform in the view's coordinates (`GeometryEffect`, 3D rotation).
     case projection(ProjectionTransform)
     case shadow(ResolvedShadow)
+    case blur(radius: CGFloat, opaque: Bool)
+    case compositingGroup
     /// The container is masked by its last child, a `.maskSource` node (`.mask { ... }`).
     case mask
     /// The mask content: drawn only as the alpha mask of its `.mask` parent.
@@ -450,6 +452,7 @@ public struct ControlMetrics: Hashable, Sendable {
 /// A rendering backend: creates/updates platform views for render nodes.
 @MainActor
 public protocol RenderBackend: PlatformServices {
+    var supportsCompositing: Bool { get }
     var interfaceFamily: InterfaceFamily { get }
     /// The view that hosts the root of the tree.
     var rootHandle: AnyObject { get }
@@ -491,6 +494,8 @@ public protocol RenderBackend: PlatformServices {
     func readPasteboardString() -> String?
     /// Decodes image data (PNG, JPEG, ...) into a platform image.
     func decodeImage(_ data: Data, scale: CGFloat) -> PlatformImage?
+    /// Whether the backend draws cap insets and tiles for bitmap images.
+    var supportsImageResizing: Bool { get }
     /// The same cut to `maxPixelSize` on its long side, without holding up the main thread where the backend can.
     func decodeImage(_ data: Data, maxPixelSize: Int?) async -> PlatformImage?
     /// Called before the renderer applies a batch of changes (a commit or an animation frame); every
@@ -507,6 +512,7 @@ public protocol RenderBackend: PlatformServices {
 }
 
 extension RenderBackend {
+    public var supportsCompositing: Bool { false }
     public var interfaceFamily: InterfaceFamily { .desktop }
     public func replaceChildren(of view: AnyObject, node: RenderNode, range: Range<Int>, with children: [AnyObject], all: [AnyObject]) {
         setChildren(of: view, node: node, to: all)
@@ -528,6 +534,7 @@ extension RenderBackend {
     public func writeToPasteboard(_ items: [Any]) {}
     public func performHapticFeedback(_ feedback: SensoryFeedback) {}
     public func decodeImage(_ data: Data, scale: CGFloat) -> PlatformImage? { nil }
+    public var supportsImageResizing: Bool { false }
     public func decodeImage(_ data: Data, maxPixelSize: Int?) async -> PlatformImage? { decodeImage(data, scale: 1) }
     public func readPasteboard() -> [NSItemProvider] { [] }
     public func readPasteboardString() -> String? { nil }

@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'draw_effects.dart';
 import 'text.dart';
 
 /// A path from Swift, in the coordinates of its node.
@@ -125,11 +126,12 @@ class WirePaint {
   final List<double> _numbers, _stops;
   final List<ui.Color> _colors;
 
-  void applyTo(ui.Paint paint, ui.Size size) {
+  void applyTo(ui.Paint paint, ui.Size size, {double opacity = 1}) {
     if (_gradient >= 0) {
       paint.shader = _shader(size);
+      if (opacity < 1) paint.color = ui.Color.fromRGBO(0, 0, 0, opacity);
     } else {
-      paint.color = color;
+      paint.color = opacity < 1 ? color.withValues(alpha: color.a * opacity) : color;
     }
   }
 
@@ -224,6 +226,20 @@ class WirePaint {
 }
 
 class WireShape {
+  WireShape.readCanvas(WireReader reader, {required bool isStroke})
+    : _outline = WirePath.read(reader),
+      pathSize = ui.Size.zero,
+      fill = isStroke ? null : WirePaint.read(reader),
+      stroke = isStroke ? WirePaint.read(reader) : null,
+      lineWidth = isStroke ? reader.f32() : 0,
+      cap = isStroke ? ui.StrokeCap.values[reader.u8()] : ui.StrokeCap.butt,
+      join = isStroke ? ui.StrokeJoin.values[reader.u8()] : ui.StrokeJoin.miter,
+      miterLimit = isStroke ? reader.f32() : 10,
+      dashPhase = isStroke ? reader.f32() : 0,
+      dashes = isStroke ? List.generate(reader.i32(), (_) => reader.f32()) : const [] {
+    if (!isStroke && reader.flag()) path.fillType = ui.PathFillType.evenOdd;
+  }
+
   WireShape.read(WireReader reader)
     : _outline = WirePath.read(reader),
       pathSize = ui.Size(reader.f32(), reader.f32()),
@@ -252,22 +268,25 @@ class WireShape {
   ui.Color? solidFillAt(ui.Offset position, ui.Size size) =>
       fill?.solidColor != null && isFilledAt(position, size) ? fill!.solidColor : null;
 
-  void paint(ui.Canvas canvas, ui.Size size) {
+  void paint(ui.Canvas canvas, ui.Size size, {DropShadow? shadow, double opacity = 1, ui.BlendMode blend = ui.BlendMode.srcOver}) {
     final outline = _outline.inSize(pathSize, size);
     if (fill case final fill?) {
-      final paint = ui.Paint();
-      fill.applyTo(paint, size);
+      final paint = ui.Paint()..blendMode = blend;
+      fill.applyTo(paint, size, opacity: shadow == null ? opacity : 1);
+      shadow?.apply(paint, opacity);
       outline.draw(canvas, paint);
     }
     // Flutter draws a line of the width 0 one pixel wide, SwiftUI not at all.
     if (stroke case final stroke? when lineWidth > 0) {
       final paint = ui.Paint()
+        ..blendMode = blend
         ..style = ui.PaintingStyle.stroke
         ..strokeWidth = lineWidth
         ..strokeCap = cap
         ..strokeJoin = join
         ..strokeMiterLimit = miterLimit;
-      stroke.applyTo(paint, size);
+      stroke.applyTo(paint, size, opacity: shadow == null ? opacity : 1);
+      shadow?.apply(paint, opacity);
       if (dashes.isEmpty) {
         outline.draw(canvas, paint);
       } else {

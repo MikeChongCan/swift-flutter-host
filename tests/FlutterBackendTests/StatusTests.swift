@@ -83,12 +83,19 @@ private struct Sample { let name: String, view: @MainActor () -> AnyView }
     add("opacity") { Text("a").opacity(0.5) }
     add("scaleEffect") { Text("a").scaleEffect(2) }
     add("rotationEffect") { Text("a").rotationEffect(.degrees(20)) }
+    add("transformEffect") { Text("a").transformEffect(CGAffineTransform(translationX: 4, y: 1)) }
+    add("rotation3DEffect") { Text("a").rotation3DEffect(.degrees(45), axis: (0, 1, 0)) }
     add("clipShape") { Color.red.clipShape(Circle()) }
     add("cornerRadius") { Color.red.cornerRadius(8) }
     add("border") { Text("a").border(Color.red) }
     add("shadow") { Color.red.shadow(radius: 4) }
     add("blur") { Text("a").blur(radius: 4) }
     add("mask") { Color.red.mask { Text("a") } }
+    add("compositingGroup") { Color.red.compositingGroup() }
+    add("drawingGroup") { Text("a").drawingGroup() }
+    add("blendMode, multiply") { Color.blue.blendMode(.multiply) }
+    add("blendMode, plusDarker") { Color.blue.blendMode(.plusDarker) }
+    add("TimelineView") { TimelineView(.animation(paused: true)) { _ in Color.green } }
     add("disabled") { Button("a") {}.buttonStyle(.plain).disabled(true) }
     add("hidden") { Text("a").hidden() }
     add("onTapGesture") { Text("a").onTapGesture {} }

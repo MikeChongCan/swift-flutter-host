@@ -310,9 +310,11 @@ extension ByteWriter {
         case .colorWell(let color):
             self.color(color)
         case .drawing(let commands):
+            let commands = commands.legacyDrawing
             i32(commands.count)
             for command in commands {
                 switch command {
+                case .state, .image, .textBox, .layer: continue
                 case let .fill(path, paint):
                     u8(0); self.path(path); self.paint(paint)
                 case let .stroke(path, paint, style):
@@ -367,7 +369,7 @@ extension ByteWriter {
         case .shadow(let shadow): u8(6); self.shadow(shadow)
         case .mask: u8(7)
         case .maskSource: u8(8)
-        case .group: u8(9)
+        case .group, .blur, .compositingGroup: u8(9)
         case let .focusable(wantsFocus, showsFocusRing): u8(10); bool(wantsFocus); bool(showsFocusRing)
         case .pointer: u8(11)
         case .colorFilter(let filter):

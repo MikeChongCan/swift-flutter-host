@@ -92,6 +92,28 @@ extension on Writer {
 
 void main() {
   setUp(SwiftHostBinding.acceptTestBinding);
+
+  test('projected fields and rotated scrolls use local reveal distances', () {
+    final w = Writer();
+    w.node(1, 0x60, [100,10,100,60], () => w.f32s([0,0,2,2,90,0,0]));
+    w.node(2, 10, [0,0,100,60], () => w.scroll([100,200]));
+    w.node(3, 0x61, [0,70,40,20], () => w.f32s([1,0,0, .5,1,0, 5,0,1]));
+    w.field(4, [0,0,40,20], 'text', 'placeholder');
+    w..children(0,[1])..children(1,[2])..children(2,[3])..children(3,[4]);
+    final scene = Scene()..apply(w.batch(minor:2));
+    final field = scene.nodes[4]!, scroll = scene.nodes[2]!;
+    double? moved;
+    scroll.movers[Axis.vertical] = (offset) => moved = offset;
+    field.reveal();
+    expect(moved, 30);
+    scroll.scrollOffset = const Offset(0, 50);
+    expect(scene.fieldAt(field, const Offset(40,70)), isTrue);
+    final rect = scene.spokenFields[4]!.rect;
+    expect(rect.left, closeTo(20, .001));
+    expect(rect.top, closeTo(20, .001));
+    expect(rect.size.width, closeTo(40, .001));
+    expect(rect.size.height, closeTo(100, .001));
+  });
   late FakeLibrary library;
   late SwiftHost host;
 

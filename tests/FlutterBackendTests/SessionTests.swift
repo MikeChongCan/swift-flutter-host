@@ -1,6 +1,7 @@
 import CHost
 import Foundation
 import Testing
+import SwiftUIUIKit
 @testable import FlutterBackend
 @testable import _SwiftUICore
 
@@ -30,6 +31,8 @@ struct Batch {
     }
     struct Scroll: Equatable { var flags: UInt8, bounce: UInt8 = 0, extent: CGSize, request: Int32 = 0, offset = CGPoint.zero, anchor: CGPoint?, indicatorInsets = EdgeInsets() }
     struct Image: Equatable { var name: String, tint: UInt32? }
+    var imageData: [Int32: Data] = [:], imageReferences: [Int32: Int32] = [:], imageScales: [Float] = []
+    var imageResizes: [[Float]] = [], releasedImages: [Int32] = []
     var symbolGeometry: [[Float]] = []
     var mirrored: [Bool] = []
     var origins: [Int32: CGPoint] = [:]
@@ -42,6 +45,9 @@ struct Batch {
         let color: UInt32
     }
     var gestures: [Int32: UInt8] = [:]
+    var children: [Int32: [Int32]] = [:]
+    var shapeFills: [Int32: UInt32] = [:]
+    var drawingTags: [UInt8] = []
     struct Symbol: Equatable { var glyph: String, isFilled = false, weight: UInt16 = 400, size: Float, isResizable = false, color: UInt32 }
     struct Shape: Equatable { var elements: Int, size: CGSize, fill: UInt32?, stroke: UInt32?, gradientStops: Int, lineWidth: Float, dashes: [Float] }
     init(_ bytes: [UInt8]) {
@@ -83,6 +89,59 @@ struct Batch {
                 return (nil, gradients.last!.count)
             }
         }
+        func readText(_ id: Int32) {
+            at += 9
+            let color = integer(UInt32.self)
+            at += 4
+            let flags = integer(UInt8.self)
+            at += 8
+            let string = string()
+            texts[id] = string
+            textColors[string] = color
+            textFlags[string] = flags
+            if flags & 0x80 != 0 {
+                for _ in 0..<integer(Int32.self) { at += 4; readSymbol() }
+            }
+            if flags & 0x20 != 0 {
+                decorations[string] = (0..<integer(Int32.self)).map { _ in
+                    Decoration(start: integer(Int32.self), end: integer(Int32.self),
+                               lines: integer(UInt8.self), pattern: integer(UInt8.self), color: integer(UInt32.self))
+                }
+            }
+        }
+        func drawing(_ id: Int32) {
+            for _ in 0..<integer(Int32.self) {
+                let tag = integer(UInt8.self)
+                drawingTags.append(tag)
+                switch tag {
+                case 0:
+                    at += 29
+                    for _ in 0..<integer(Int32.self) { _ = path(); at += 3 }
+                    for _ in 0..<integer(Int32.self) { at += [5, 16, 36, 0][Int(integer(UInt8.self))] }
+                case 1:
+                    _ = path(); _ = paint(); at += 1
+                case 2:
+                    _ = path(); _ = paint(); at += 14
+                    let count = integer(Int32.self)
+                    at += 4 * Int(count)
+                case 3, 4:
+                    at += 16
+                    readText(id)
+                case 5:
+                    at += 16
+                    let kind = integer(UInt8.self)
+                    if kind == 0 { readSymbol() }
+                    if kind == 1 || kind == 2 {
+                        let name = kind == 1 ? string() : ""
+                        if kind == 2 { imageReferences[id] = integer(Int32.self); imageScales.append(float()) }
+                        images.append(Image(name: name, tint: integer(UInt8.self) == 1 ? integer(UInt32.self) : nil))
+                        at += 17
+                    }
+                case 6: drawing(id)
+                default: Issue.record("unknown drawing command")
+                }
+            }
+        }
         while at < bytes.count {
             batchCount += 1
             #expect(integer(UInt32.self) == Wire.magic)
@@ -96,6 +155,12 @@ struct Batch {
                 case .create, .destroy: break
                 case .report: reports.append(string())
                 case .pictureName: pictureNames.append(string())
+                case .imageData:
+                    let length = Int(integer(Int32.self))
+                    imageData[id] = Data(bytes[at..<(at + length)])
+                    at += length
+                case .releaseImage: releasedImages.append(id)
+                case .resizeImage: imageResizes.append([Float(integer(UInt8.self)), float(), float(), float(), float()])
                 case .service: services.append(integer(UInt8.self) == 0 ? .haptic(DartService.Haptic(rawValue: integer(UInt8.self))!) : .announcement(string()))
                 case .accessibility:
                     func text() -> String? { integer(UInt8.self) == 1 ? string() : nil }
@@ -110,8 +175,8 @@ struct Batch {
                     origins[id] = CGPoint(x: CGFloat(float()), y: CGFloat(float()))
                     frames[id] = CGSize(width: CGFloat(float()), height: CGFloat(float()))
                 case .presentation: at += 32
-                case .children: let n = Int(integer(Int32.self)); at += 4 * n
-                case .content:
+                case .children: children[id] = (0..<integer(Int32.self)).map { _ in integer(Int32.self) }
+                case .content, .imageReference:
                     let kind = Wire.NodeKind(rawValue: integer(UInt8.self))!
                     kinds[id] = kind
                     switch kind {
@@ -120,8 +185,17 @@ struct Batch {
                         let flags = integer(UInt8.self)
                         gestures[id] = flags
                         if flags & 2 != 0 { at += 8 }
+                    case .transform: at += 28
+                    case .projection: at += 36
                     case .opacity: opacities.append(float())
-                    case .image: images.append(Image(name: string(), tint: integer(UInt8.self) == 1 ? integer(UInt32.self) : nil))
+                    case .image:
+                        if op == .imageReference {
+                            imageReferences[id] = integer(Int32.self)
+                            imageScales.append(float())
+                            if integer(UInt8.self) == 1 { at += 4 }
+                        } else {
+                            images.append(Image(name: string(), tint: integer(UInt8.self) == 1 ? integer(UInt32.self) : nil))
+                        }
                     case .symbol: readSymbol()
                     case .clip: _ = path()
                     case .contentShape:
@@ -137,33 +211,22 @@ struct Batch {
                             insets.trailing = CGFloat(float()); insets.bottom = CGFloat(float())
                         }
                         scrolls[id] = Scroll(flags: flags, bounce: bounce, extent: CGSize(width: extent.x, height: extent.y), request: request, offset: offset, anchor: hasAnchor ? anchor : nil, indicatorInsets: insets)
-                    case .shape:
+                    case .mask, .maskSource, .compositingGroup: break
+                    case .blur: at += 5
+                    case .blend: at += 1
+                    case .shadow: at += 16
+                    case .shape, .shadowedShape:
+                        if kind == .shadowedShape { at += 16 }
                         let elements = path(), size = CGSize(width: CGFloat(float()), height: CGFloat(float())), fill = paint(), stroke = paint(), width = float()
                         at += 10
                         let dashes = (0..<Int(integer(Int32.self))).map { _ in float() }
+                        shapeFills[id] = fill.color
                         shapes.append(Shape(elements: elements, size: size, fill: fill.color, stroke: stroke.color, gradientStops: fill.stops + stroke.stops, lineWidth: width, dashes: dashes))
                     case .color: colorValues[id] = integer(UInt32.self)
                     case .button: buttonFlags[id] = integer(UInt8.self); buttons.append(id)
                     case .unsupported: _ = string()
-                    case .text:
-                        at += 9
-                        let color = integer(UInt32.self)
-                        at += 4
-                        let flags = integer(UInt8.self)
-                        at += 8
-                        let string = string()
-                        texts[id] = string
-                        textColors[string] = color
-                        textFlags[string] = flags
-                        if flags & 0x80 != 0 {
-                            for _ in 0..<integer(Int32.self) { at += 4; readSymbol() }
-                        }
-                        if flags & 0x20 != 0 {
-                            decorations[string] = (0..<integer(Int32.self)).map { _ in
-                                Decoration(start: integer(Int32.self), end: integer(Int32.self),
-                                           lines: integer(UInt8.self), pattern: integer(UInt8.self), color: integer(UInt32.self))
-                            }
-                        }
+                    case .text: readText(id)
+                    case .drawing: drawing(id)
                     case .textField:
                         fieldCarriesText[id] = integer(UInt8.self) == 1
                         texts[id] = string(); at += 8; _ = string(); at += 9 + 4 + 4
@@ -770,6 +833,33 @@ struct Batch {
         #expect(batch.buttons.count == 1 && batch.buttons.allSatisfy { batch.frames[$0] == CGSize(width: 100, height: 20) })
     }
 
+    @Test func borderedButtonsUsePhoneFacesAndPressOpacity() throws {
+        let buttons = VStack {
+            Button("normal", role: .destructive) {}.buttonStyle(.bordered).tint(.green)
+            Button("prominent", role: .destructive) {}.buttonStyle(.borderedProminent).tint(.green)
+            Button("disabled") {}.buttonStyle(.borderedProminent).tint(.green).disabled(true)
+            Button("borderless") {}.buttonStyle(.borderless)
+        }
+        let light = frame(session(buttons), 100)
+        #expect(light.reports.isEmpty)
+        #expect(light.buttons.map { light.buttonFlags[$0] } == [19, 19, 18, 3])
+        #expect(light.buttons.map { light.frames[$0] } == [
+            CGSize(width: 124, height: 34), CGSize(width: 124, height: 34),
+            CGSize(width: 124, height: 34), CGSize(width: 100, height: 20)
+        ])
+        #expect(light.textColors["normal"] == 0xFFFF383C)
+        #expect(light.textColors["prominent"] == 0xFFFFFFFF)
+        func faces(_ batch: Batch) -> [UInt32] {
+            batch.buttons.flatMap { button in
+                (batch.children[button] ?? []).compactMap { batch.shapeFills[$0] }
+            }
+        }
+        #expect(faces(light) == [0x2E34C759, 0xFFFF383C, 0x29787880])
+        let dark = frame(session(buttons.environment(\.colorScheme, .dark)), 100)
+        #expect(dark.buttons.map { dark.buttonFlags[$0] } == [27, 27, 26, 11])
+        #expect(faces(dark) == [0x4030D158, 0xFFFF4245, 0x52767680])
+    }
+
     private struct ShowsPress: ButtonStyle {
         func makeBody(configuration: Configuration) -> some View { Text(configuration.isPressed ? "held" : "free") }
     }
@@ -796,13 +886,68 @@ struct Batch {
         nonisolated(unsafe) var lines: [String] = []
         HostLog.write = { lines.append($0) }
         let session = session(VStack { ColorPicker("Color", selection: .constant(.red)); Text("a").baselineOffset(2).redacted(reason: .placeholder)
-            Button("b") {}.buttonStyle(.bordered).tint(.red) })
+            Button("b") {}.buttonStyle(.bordered).buttonRepeatBehavior(.enabled) })
         _ = frame(session, 100)
         #expect(session.stats.unsupported >= 2)
         #expect(lines.contains { $0.contains("colorWell") } && lines.contains { $0.contains("baselineOffset") })
-        #expect(lines.contains { $0.contains("redacted") } && lines.contains { $0.contains("Button: buttonStyle bordered") } && lines.contains { $0.contains("Button: tint") })
+        #expect(lines.contains { $0.contains("redacted") } && lines.contains { $0.contains("Button: buttonRepeatBehavior") })
         session.backend.share(["a"])
         #expect(lines.contains { $0.contains("share") })
+    }
+
+    @Test func partialLayerSupportIsReported() {
+        let host = session(TextField("a", text: .constant("")).blur(radius: 2).blendMode(.plusDarker))
+        let reports = frame(host, 100).reports
+        #expect(reports.contains("blur on TextField"))
+        #expect(reports.contains("blendMode plusDarker"))
+    }
+
+    @Test func layersAndAlignedMasks() {
+        let host = session(Color.red.frame(width: 80, height: 40)
+            .mask(alignment: .trailing) { Color.white.frame(width: 20) }
+            .shadow(radius: 8).blur(radius: 4, opaque: true).drawingGroup().blendMode(.multiply))
+        let batch = frame(host, 100)
+        #expect(batch.reports.isEmpty)
+        for kind: Wire.NodeKind in [.mask, .maskSource, .blur, .shadow, .compositingGroup, .blend] {
+            #expect(batch.kinds.values.contains(kind))
+        }
+        #expect(frame(host, 101).kinds.isEmpty)
+    }
+
+    @Test func canvasCommandsAndNestedLayersSurviveTheBatch() {
+        let view = Canvas { context, size in
+            context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(.blue))
+            var copy = context
+            copy.translateBy(x: 20, y: 30)
+            copy.clip(to: Path(CGRect(x: 0, y: 0, width: 50, height: 30)))
+            copy.addFilter(.blur(radius: 2))
+            copy.stroke(Path(CGRect(origin: .zero, size: size)), with: .color(.red), style: StrokeStyle(lineWidth: 2, dash: [4, 2]))
+            context.drawLayer { layer in
+                layer.draw(Text("Caption"), at: .zero)
+                layer.draw(Image(systemName: "heart.fill"), in: CGRect(x: 2, y: 4, width: 18, height: 20))
+            }
+        }
+        let session = session(view)
+        let first = frame(session, 100)
+        #expect(first.kinds.values.contains(.drawing))
+        #expect(first.drawingTags == [1, 0, 2, 0, 6, 3, 5])
+        #expect(first.texts.values.contains("Caption"))
+        #expect(first.symbols.count == 1)
+        #expect(first.reports.isEmpty)
+        #expect(frame(session, 101).drawingTags.isEmpty)
+    }
+
+    @Test func drawingTransformsSurviveTheBatch() {
+        let host = session(Color.red.frame(width: 80, height: 40)
+            .scaleEffect(x: 1.5, y: 2, anchor: .topLeading)
+            .rotationEffect(.degrees(90), anchor: .topLeading)
+            .transformEffect(CGAffineTransform(a: 1, b: 0, c: 0.5, d: 1, tx: 5, ty: 0))
+            .rotation3DEffect(.degrees(45), axis: (0, 1, 0)))
+        let batch = frame(host, 100)
+        #expect(batch.reports.isEmpty)
+        #expect(batch.kinds.values.filter { $0 == .transform }.count == 2)
+        #expect(batch.kinds.values.filter { $0 == .projection }.count == 2)
+        #expect(frame(host, 101).kinds.isEmpty)
     }
 
     /// The log and Dart's banner get each name once, the counter every use. A report never lands inside another operation.
@@ -813,10 +958,11 @@ struct Batch {
         HostLog.write = { lines.append($0) }
         let session = session(VStack { Text("a").baselineOffset(1).blur(radius: 2); Text("b").baselineOffset(1).blur(radius: 2) })
         let batch = frame(session, 100)
-        #expect(batch.reports.sorted() == ["Text: baselineOffset", "blur"])
+        #expect(batch.kinds.values.filter { $0 == .blur }.count == 2)
+        #expect(batch.reports == ["Text: baselineOffset"])
         #expect(Set(batch.texts.values) == ["a", "b"])
-        #expect(lines.filter { $0.hasPrefix("unsupported blur at ") }.count == 1)
-        #expect(session.stats.unsupported >= 4)
+        #expect(lines.filter { $0.hasPrefix("unsupported Text: baselineOffset at ") }.count == 1)
+        #expect(session.stats.unsupported >= 2)
         #expect(frame(session, 101).reports.isEmpty)
     }
 
@@ -1454,6 +1600,38 @@ struct Batch {
         let sizes = batch.kinds.filter { $0.value == .image }.compactMap { batch.frames[$0.key] }
         #expect(sizes.filter { $0 == CGSize(width: 30, height: 20) }.count == 2 && sizes.contains(CGSize(width: 90, height: 60)), "\(sizes)")
         #expect(batch.reports.isEmpty)
+    }
+
+    @Test func dataIsSharedAndReleasedAfterTheLastPicture() throws {
+        let data = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAIAAAASFvFNAAAAEElEQVR4nGP4z8AARAgKABv1Af+Oy8YUAAAAAElFTkSuQmCC")!
+        let photo = try #require(UIImage(data: data, scale: 2))
+        let image = Image(uiImage: photo)
+        let session = session(VStack {
+            image
+            image.resizable(capInsets: EdgeInsets(top: 0.25, leading: 0.5), resizingMode: .tile)
+            image.redacted(reason: .placeholder)
+        })
+        let first = frame(session, 100)
+        #expect(first.imageData == [1: data])
+        #expect(first.imageReferences.values.sorted() == [1, 1])
+        #expect(first.imageScales == [2, 2])
+        #expect(first.imageResizes == [[1, 0.5, 0.25, 0, 0]])
+        #expect(first.reports == ["Image: redacted"])
+        #expect(frame(session, 101).imageData.isEmpty)
+        let backend = session.backend
+        let ids = first.imageReferences.keys.sorted()
+        let node = try #require(backend.node(ids[0]))
+        let handle = try #require(node.handle)
+        backend.updateContent(of: handle, node: node)
+        let repeated = Batch(backend.takeBatch(session: 7, frame: 3) ?? [])
+        #expect(repeated.imageData.isEmpty && repeated.imageReferences[ids[0]] == 1)
+        for id in ids {
+            let node = try #require(backend.node(id))
+            node.content = .empty
+            backend.updateContent(of: try #require(node.handle), node: node)
+            let batch = Batch(backend.takeBatch(session: 7, frame: 4) ?? [])
+            #expect(batch.releasedImages == (id == ids.last ? [1] : []))
+        }
     }
 
     @Test func aPictureThatCannotBeShownIsReported() {

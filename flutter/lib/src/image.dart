@@ -75,7 +75,7 @@ class ImageCatalog {
 
 /// A picture while a node shows it. Flutter's image cache shares it between nodes.
 class ShownImage {
-  ShownImage(this.key, double scale, AssetBundle? bundle, {required VoidCallback onLoaded, required void Function(Object error) onError}) {
+  ShownImage(this.key, this.scale, AssetBundle? bundle, {required VoidCallback onLoaded, required void Function(Object error) onError}) {
     _listener = ImageStreamListener((info, _) {
       _info?.dispose();
       _info = info;
@@ -85,6 +85,7 @@ class ShownImage {
   }
 
   final String key;
+  final double scale;
   late final ImageStream _stream;
   late final ImageStreamListener _listener;
   ImageInfo? _info;
@@ -99,20 +100,126 @@ class ShownImage {
   }
 }
 
-/// A picture of the catalog as Swift describes it.
-class WireImage {
-  WireImage.read(WireReader reader) : name = reader.string(), tint = reader.flag() ? ui.Color(reader.u32()) : null;
+/// One decode per Swift resource, shared by every node that uses it.
+class EncodedPicture {
+  EncodedPicture(Uint8List bytes, VoidCallback onLoaded, void Function(Object) onError) {
+    decodeImageFromList(bytes).then((decoded) {
+      if (_disposed) {
+        decoded.dispose();
+        return;
+      }
+      image = decoded;
+      onLoaded();
+    }, onError: (Object error) {
+      if (!_disposed) onError(error);
+    });
+  }
 
-  final String name;
+  ui.Image? image;
+  bool _disposed = false;
+
+  void dispose() {
+    _disposed = true;
+    image?.dispose();
+    image = null;
+  }
+}
+
+/// A picture of the catalog or an encoded resource as Swift describes it.
+class WireImage {
+  WireImage.read(WireReader reader, {bool fromData = false})
+    : name = fromData ? null : reader.string(),
+      id = fromData ? reader.i32() : null,
+      scale = fromData ? reader.f32() : 1,
+      tint = reader.flag() ? ui.Color(reader.u32()) : null;
+
+  final String? name;
+  final int? id;
+  final double scale;
+  bool tile = false;
+  EdgeInsets caps = EdgeInsets.zero;
+
+  void readResize(WireReader reader) {
+    tile = reader.flag();
+    caps = EdgeInsets.fromLTRB(reader.f32(), reader.f32(), reader.f32(), reader.f32());
+  }
 
   /// Every pixel gets this colour; the picture gives the opacity.
   final ui.Color? tint;
 
   /// Fills the node: Swift has made it as large as the picture, or as large as a `resizable` one shall be.
-  void paint(ui.Canvas canvas, ui.Size size, ui.Image image) {
+  void paint(ui.Canvas canvas, ui.Size size, ui.Image image, {double scale = 1}) {
+    if (size.isEmpty) return;
     final paint = ui.Paint()..filterQuality = ui.FilterQuality.medium;
     if (tint case final tint?) paint.colorFilter = ui.ColorFilter.mode(tint, ui.BlendMode.srcIn);
-    canvas.drawImageRect(image, ui.Offset.zero & ui.Size(image.width.toDouble(), image.height.toDouble()), ui.Offset.zero & size, paint);
+    final bounds = ui.Offset.zero & size;
+    if (caps == EdgeInsets.zero) {
+      if (tile) {
+        // Even a one-pixel pattern takes one draw, independent of the destination area.
+        final unit = 1 / scale;
+        final matrix = Float64List(16)
+          ..[0] = unit
+          ..[5] = unit
+          ..[10] = 1
+          ..[15] = 1;
+        final shader = ui.ImageShader(image, ui.TileMode.repeated, ui.TileMode.repeated, matrix);
+        canvas.drawRect(bounds, paint..shader = shader);
+        shader.dispose();
+      } else {
+        canvas.drawImageRect(image, ui.Offset.zero & ui.Size(image.width.toDouble(), image.height.toDouble()), bounds, paint);
+      }
+      return;
+    }
+    // Adjacent slices share an edge. Two half-covered pixels would otherwise
+    // leave a translucent seam when their caps shrink to fractional points.
+    paint
+      ..isAntiAlias = false
+      ..filterQuality = ui.FilterQuality.low;
+    final x = _slices(image.width, size.width, caps.left, caps.right, scale);
+    final y = _slices(image.height, size.height, caps.top, caps.bottom, scale);
+    for (final column in x) {
+      for (final row in y) {
+        canvas.drawImageRect(
+          image,
+          ui.Rect.fromLTRB(column.start, row.start, column.end, row.end),
+          ui.Rect.fromLTRB(column.left, row.left, column.right, row.right),
+          paint,
+        );
+      }
+    }
+  }
+
+  /// Split one axis in source pixels and destination points. Keep opposing caps
+  /// in proportion when they cannot both fit. A partial tile starts at the same pixel.
+  List<({double start, double end, double left, double right})> _slices(int pixels, double extent, double before, double after, double scale) {
+    final result = <({double start, double end, double left, double right})>[];
+    final source = pixels / scale;
+    before = before.clamp(0.0, source).toDouble();
+    after = after.clamp(0.0, source).toDouble();
+    final total = before + after;
+    if (total > source - 1 / scale) {
+      // Leave one source pixel for an oversized pair of insets.
+      final fraction = (source - 1 / scale) / total;
+      before *= fraction;
+      after *= fraction;
+    }
+    final fit = before + after > extent ? extent / (before + after) : 1.0;
+    final first = before * fit, last = extent - after * fit;
+    final start = before * scale, end = pixels - after * scale;
+    if (first > 0) result.add((start: 0, end: start, left: 0, right: first));
+    if (first < last) {
+      if (tile) {
+        final step = (end - start) / scale;
+        for (var at = first; at < last; at += step) {
+          final limit = math.min(last, at + step);
+          result.add((start: start, end: math.min(end, start + (limit - at) * scale), left: at, right: limit));
+        }
+      } else {
+        result.add((start: start, end: end, left: first, right: last));
+      }
+    }
+    if (last < extent) result.add((start: end, end: pixels.toDouble(), left: last, right: extent));
+    return result;
   }
 }
 

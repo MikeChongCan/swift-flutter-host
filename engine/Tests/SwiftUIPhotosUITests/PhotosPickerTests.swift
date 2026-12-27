@@ -51,6 +51,21 @@ private enum Media: Transferable, Equatable {
         #expect(try await film.loadTransferable(type: Media.self) == .movie(bytes))
     }
 
+    @Test func aPickedPictureSurvivesDeletionOfItsTemporaryFile() async throws {
+        let png = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAIAAAASFvFNAAAAEElEQVR4nGP4z8AARAgKABv1Af+Oy8YUAAAAAElFTkSuQmCC")!
+        let item = PhotosPickerItem(PickedMedia(contentTypes: [.png]) {
+            let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let file = folder.appendingPathComponent("photo.png")
+            try png.write(to: file)
+            return (file, true)
+        })
+        let image = try #require(await item.loadTransferable(type: Image.self))
+        guard case .platform(let platform) = image.source else { Issue.record("no picture"); return }
+        #expect(platform.size == CGSize(width: 3, height: 2))
+        #expect(try await Copies().item(.mpeg4Movie).loadTransferable(type: Image.self) == nil)
+    }
+
     @Test func aTypeThatDoesNotFitGivesNothingAndReadsNothing() async throws {
         let copies = Copies(), item = copies.item(.gif)
         #expect(try await item.loadTransferable(type: String.self) == nil)

@@ -41,7 +41,7 @@ The tool writes the image files and an `index.json` with each picture's size in 
 ### Runtime behavior for asset images
 
 - `Image("name")`, `.resizable()`, and `.aspectRatio(...)` work without a report.
-- `resizable(capInsets:)` and tiled resizing are not supported and are reported (`resizable capInsets or tile`).
+- Bitmap pictures support `resizable(capInsets:resizingMode:)`. Insets are in points. The corners stay fixed, the edges and center stretch or repeat, and the last tile is cropped. If the frame is too small, opposing caps shrink proportionally. Symbols still report `resizable capInsets or tile`.
 - A picture marked with template rendering intent in the asset catalog without a tint is reported (`Image: template intent of the asset catalog`).
 - An image name not in the loaded catalog is reported (`image <name>`).
 - Redacted images are never drawn and are reported (`Image: redacted`).
@@ -57,7 +57,8 @@ SF Symbols may only be used on Apple platforms. On Android and Windows, `Image(s
 
 ## `UIImage` and `Image(uiImage:)`
 
-- `UIImage(data:)` reads pixel sizes from PNG, JPEG, GIF, and WebP headers. HEIC returns `nil` and reports `UIImage(data:) with HEIC`.
+- `UIImage(data:)` reads PNG, JPEG, GIF, and WebP sizes. `UIImage(data:scale:)` divides the pixel dimensions by the scale. HEIC returns `nil` and reports `UIImage(data:) with HEIC`.
 - `UIImage(systemName:)` turns into `Image(systemName:)`.
-- Showing raw image bytes with `Image(uiImage:)` is **not yet implemented** in `FlutterBackend` (`decodeImage` reports `image data`).
+- `Image(uiImage:)` sends the file to Flutter once while views share the same picture. Flutter decodes the first frame, reports `image data` on failure and releases its pixels when the last view goes away. Inline pictures in `Text` still report `image data`.
+- `PhotosPickerItem.loadTransferable(type: Image.self)` imports PNG and JPEG. For other supported files, load `Data.self` and pass the result to `UIImage(data:)`.
 - `UIImage.jpegData`, `UIImage.cgImage`, `UIImage.draw`, and `UIGraphicsImageRenderer` are not implemented and report themselves when called.

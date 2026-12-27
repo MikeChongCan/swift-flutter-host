@@ -6,6 +6,8 @@ import 'package:flutter/foundation.dart' show ValueNotifier, kDebugMode;
 import 'package:flutter/painting.dart' show EdgeInsets, MatrixUtils;
 import 'package:flutter/widgets.dart' show Axis, Matrix4, VoidCallback;
 
+import 'draw_effects.dart';
+import 'drawing.dart';
 import 'image.dart';
 import 'semantics.dart';
 import 'services.dart';
@@ -33,6 +35,9 @@ enum NodeKind {
   /// Changes hit testing without cutting the painting.
   contentShape(12),
   gesture(13),
+  transform(0x60),
+  projection(0x61),
+  drawing(0x78),
   unsupported(255);
 
   const NodeKind(this.code);
@@ -138,12 +143,35 @@ class SceneNode {
   ui.Rect frame = ui.Rect.zero;
   double opacity = 1, scaleX = 1, scaleY = 1, anchorX = 0.5, anchorY = 0.5, offsetX = 0, offsetY = 0, degrees = 0;
 
-  bool get isTransformed => scaleX != 1 || scaleY != 1 || degrees != 0;
+  // Content and transition transforms can animate independently on the same node.
+  Matrix4? _effect;
+  (double, double, double, double, double, double, double)? _anchored;
+
+  void _updateAnchor() {
+    final (dx, dy, sx, sy, angle, ax, ay) = _anchored!;
+    final x = frame.width * ax, y = frame.height * ay;
+    _effect = Matrix4.translationValues(dx + x, dy + y, 0)
+      ..multiply(Matrix4.rotationZ(angle * math.pi / 180))
+      ..multiply(Matrix4.diagonal3Values(sx, sy, 1))
+      ..multiply(Matrix4.translationValues(-x, -y, 0));
+  }
+
+  bool get isTransformed => _effect != null || scaleX != 1 || scaleY != 1 || degrees != 0;
 
   WireText? text;
   ui.Color? color;
   FieldContent? field;
   WireShape? shape;
+  Drawing? drawing;
+  DropShadow? shadow;
+  SceneLayer? layer;
+  bool get isMaskSource => layer?.kind == LayerKind.maskSource;
+  bool get inMaskSource {
+    for (SceneNode? n = this; n != null; n = n.parent) {
+      if (n.isMaskSource) return true;
+    }
+    return false;
+  }
   WireSymbol? symbol;
   WireImage? image;
 
@@ -211,8 +239,8 @@ class SceneNode {
 
   /// Whether the node has a picture of its own, not only that of its children.
   bool get drawsItself => switch (kind) {
-    NodeKind.text || NodeKind.color || NodeKind.unsupported || NodeKind.shape || NodeKind.image || NodeKind.symbol => true,
-    NodeKind.container || NodeKind.textField || NodeKind.button || NodeKind.opacity || NodeKind.clip || NodeKind.scroll || NodeKind.untouchable || NodeKind.contentShape || NodeKind.gesture => false,
+    NodeKind.text || NodeKind.color || NodeKind.unsupported || NodeKind.shape || NodeKind.image || NodeKind.symbol || NodeKind.drawing => true,
+    NodeKind.transform || NodeKind.projection || NodeKind.container || NodeKind.textField || NodeKind.button || NodeKind.opacity || NodeKind.clip || NodeKind.scroll || NodeKind.untouchable || NodeKind.contentShape || NodeKind.gesture => false,
   };
 
   bool isEnabled = true;
@@ -242,6 +270,8 @@ class SceneNode {
   /// Gives back what was made for painting. A symbol or a text that is painted again is made again.
   void _release() {
     _forgetParagraph();
+    drawing?.dispose();
+    drawing = null;
     symbol?.dispose();
     shownImage?.dispose();
     shownImage = null;
@@ -265,7 +295,7 @@ class SceneNode {
   /// From this node's own coordinates to those of its parent's children.
   Matrix4 get toParent {
     final own = Matrix4.translationValues(frame.left + offsetX, frame.top + offsetY, 0);
-    if (isTransformed) {
+    if (scaleX != 1 || scaleY != 1 || degrees != 0) {
       final x = frame.width * anchorX, y = frame.height * anchorY;
       own
         ..multiply(Matrix4.translationValues(x, y, 0))
@@ -273,22 +303,31 @@ class SceneNode {
         ..multiply(Matrix4.diagonal3Values(scaleX, scaleY, 1))
         ..multiply(Matrix4.translationValues(-x, -y, 0));
     }
+    if (_effect case final effect?) own.multiply(effect);
     return own;
   }
 
   /// Scrolls it into view, in all scroll views around it.
   void reveal() {
-    var target = MatrixUtils.transformRect(toScene, ui.Offset.zero & frame.size);
+    // Scroll offsets are local distances. Project into each viewport before
+    // measuring the displacement so a rotated axis or a scale is applied once.
+    var from = toParent;
+    var bounds = ui.Offset.zero & frame.size;
     for (var node = parent; node != null; node = node.parent) {
       final scroll = node.scroll;
-      if (scroll == null) continue;
-      final view = MatrixUtils.transformRect(node.toScene, ui.Offset.zero & node.frame.size);
+      if (scroll == null) {
+        from = node.toParent..multiply(from);
+        continue;
+      }
+      final target = MatrixUtils.transformRect(from, bounds).shift(-node.scrollOffset);
+      final view = ui.Offset.zero & node.frame.size;
       double move(double start, double end, double from, double to) => start < from || end - start > to - from ? start - from : math.max(0, end - to);
       final dx = move(target.left, target.right, view.left, view.right), dy = move(target.top, target.bottom, view.top, view.bottom);
       if (scroll.isHorizontal && dx != 0) node.movers[Axis.horizontal]?.call(node.scrollOffset.dx + dx);
       if (scroll.isVertical && dy != 0) node.movers[Axis.vertical]?.call(node.scrollOffset.dy + dy);
       // It is somewhere in there then.
-      target = view;
+      from = node.toParent;
+      bounds = view;
     }
   }
 
@@ -296,10 +335,10 @@ class SceneNode {
   ui.Offset? toLocal(ui.Offset position) {
     final local = position - frame.topLeft - ui.Offset(offsetX, offsetY);
     if (!isTransformed) return local;
-    if (scaleX == 0 || scaleY == 0) return null;
-    final anchor = ui.Offset(frame.width * anchorX, frame.height * anchorY), from = local - anchor;
-    final angle = -degrees * math.pi / 180, sine = math.sin(angle), cosine = math.cos(angle);
-    return anchor + ui.Offset((from.dx * cosine - from.dy * sine) / scaleX, (from.dx * sine + from.dy * cosine) / scaleY);
+    final inverse = Matrix4.tryInvert(toParent);
+    if (inverse == null) return null;
+    final point = MatrixUtils.transformPoint(inverse, position);
+    return point.isFinite ? point : null;
   }
 
   /// What cuts the children, in its own coordinates.
@@ -315,7 +354,7 @@ class SceneNode {
     while (node.children.length == 1) {
       node = node.children.single;
       if (node.kind != NodeKind.contentShape && node.kind != NodeKind.opacity &&
-          node.kind != NodeKind.clip && node.kind != NodeKind.container) break;
+          node.kind != NodeKind.clip && node.kind != NodeKind.transform && node.kind != NodeKind.projection && node.kind != NodeKind.container) break;
       // A clip can restrict a wrapped content shape. Without a content shape,
       // the label's clip and hit-testing settings belong to the label alone.
       if (point != null) point = node.toLocal(point);
@@ -355,7 +394,7 @@ class SceneNode {
   /// Whether a touch can reach it.
   bool get isTouchable {
     for (SceneNode? node = this; node != null; node = node.parent) {
-      if (node.kind == NodeKind.untouchable || node.totalOpacity <= 0) return false;
+      if (node.isMaskSource || node.kind == NodeKind.untouchable || node.totalOpacity <= 0) return false;
     }
     return true;
   }
@@ -395,6 +434,9 @@ class Scene {
   static const magic = 0x31424653, major = 2;
 
   final ImageCatalog images;
+  final _dataImages = <int, EncodedPicture>{};
+
+  ui.Image? encodedImage(int id) => _dataImages[id]?.image;
 
   /// Of the whole view, for the screen reader. Texts bring their own.
   ui.TextDirection textDirection = ui.TextDirection.ltr;
@@ -406,10 +448,12 @@ class Scene {
   final heldButton = ValueNotifier<SceneNode?>(null);
 
   /// How much of a held button is left to see, measured on iOS 27.3:
-  /// default/borderless 0.2 in light and 0.4 in dark; plain 0.75 in both.
+  /// Default/borderless 0.2 in light and 0.4 in dark. Plain 0.75 in both.
+  /// Bordered and prominent 0.75 in light and 0.8 in dark.
   static const heldOpacity = 0.2;
   static const heldOpacityDark = 0.4;
   static const heldOpacityPlain = 0.75;
+  static const heldOpacityBorderedDark = 0.8;
 
   /// Told when a picture of the catalog cannot be loaded.
   void Function(String name, Object error) onImageError = (_, _) {};
@@ -424,10 +468,15 @@ class Scene {
   }
 
   void _showImage(SceneNode node) {
-    final name = node.image?.name, file = images.images[name]?.file(pixelRatio);
-    if (file?.$2 == node.shownImage?.key) return;
-    node.shownImage?.dispose();
-    node.shownImage = file == null
+    node.drawing?.refreshImages();
+    if (node.image case final picture?) node.shownImage = _loadAsset(picture.name, node.shownImage);
+  }
+
+  ShownImage? _loadAsset(String? name, ShownImage? previous) {
+    final file = images.images[name]?.file(pixelRatio);
+    if (file?.$2 == previous?.key) return previous;
+    previous?.dispose();
+    return file == null
         ? null
         : ShownImage(
             file.$2,
@@ -443,6 +492,10 @@ class Scene {
     for (final node in nodes.values) {
       node._release();
     }
+    for (final picture in _dataImages.values) {
+      picture.dispose();
+    }
+    _dataImages.clear();
   }
 
   final root = SceneNode(0);
@@ -458,7 +511,7 @@ class Scene {
   List<SceneNode> get scrolls {
     int depth(SceneNode node) => node.parent == null ? 0 : 1 + depth(node.parent!);
     final depths = {for (final node in _scrolls) node: depth(node)};
-    return _scrolls.toList()..sort((a, b) => depths[a]!.compareTo(depths[b]!));
+    return _scrolls.where((node) => !node.inMaskSource).toList()..sort((a, b) => depths[a]!.compareTo(depths[b]!));
   }
 
   final _scrolls = <SceneNode>{};
@@ -510,7 +563,7 @@ class Scene {
     _spokenFields = null;
   }
 
-  Iterable<SceneNode> get fields => nodes.values.where((node) => node.kind == NodeKind.textField);
+  Iterable<SceneNode> get fields => nodes.values.where((node) => node.kind == NodeKind.textField && !node.inMaskSource);
 
   /// Applies one or more batches, in order.
   void apply(Uint8List bytes) {
@@ -534,18 +587,29 @@ class Scene {
 
   void _operation(WireReader reader) {
     final op = reader.u8(), id = reader.i32();
+    if (op == 0x70) {
+      _dataImages[id] = EncodedPicture(reader.bytes(), () => loadedImages.value++, (error) => onImageError('data', error));
+      return;
+    }
+    if (op == 0x71) {
+      _dataImages.remove(id)?.dispose();
+      return;
+    }
     if (op == 1) {
       nodes[id] = SceneNode(id, this);
       return;
     }
     final node = nodes[id] ?? (throw FormatException('operation $op on the unknown node $id'));
     switch (op) {
-      case 2:
-        _content(node, reader);
+      case 2 || 0x72:
+        _content(node, reader, fromData: op == 0x72);
+      case 0x73:
+        node.image!.readResize(reader);
       case 3:
         final frame = ui.Rect.fromLTWH(reader.f32(), reader.f32(), reader.f32(), reader.f32());
         if (frame.size != node.frame.size) node._forgetParagraph();
         node.frame = frame;
+        if (node._anchored != null) node._updateAnchor();
       case 4:
         final children = List.generate(reader.i32(), (_) => nodes[reader.i32()] ?? (throw const FormatException('unknown child')));
         for (final child in node.children) {
@@ -584,17 +648,31 @@ class Scene {
     }
   }
 
-  void _content(SceneNode node, WireReader reader) {
+  void _content(SceneNode node, WireReader reader, {bool fromData = false}) {
+    final code = reader.u8();
+    node.layer = code >= 0x64 && code <= 0x68 ? SceneLayer.read(code, reader) : null;
+    node.shadow = code == 0x62 || code == 0x63 ? DropShadow.read(reader) : null;
     node
-      ..kind = NodeKind.of(reader.u8())
+      ..kind = switch (code) {
+        0x62 || >= 0x64 && <= 0x68 => NodeKind.container,
+        0x63 => NodeKind.shape,
+        _ => NodeKind.of(code),
+      }
+      .._anchored = null
+      .._effect = null
       .._clip = null
       ..hitPath = null
       ..contentOpacity = 1;
     node.symbol?.dispose();
+    if (node.kind != NodeKind.drawing) {
+      node.drawing?.dispose();
+      node.drawing = null;
+    }
     // The file stays while only the colour of a picture changes.
     if (node.kind != NodeKind.image && node.image != null) {
       node.image = null;
-      _showImage(node);
+      node.shownImage?.dispose();
+      node.shownImage = null;
     }
     if (node.kind == NodeKind.scroll) {
       _scrolls.add(node);
@@ -608,6 +686,15 @@ class Scene {
       _movingRows.remove(node);
     }
     switch (node.kind) {
+      case NodeKind.transform:
+        final dx = reader.f32(), dy = reader.f32(), sx = reader.f32(), sy = reader.f32(), angle = reader.f32();
+        final ax = reader.f32(), ay = reader.f32();
+        node._anchored = (dx, dy, sx, sy, angle, ax, ay);
+        node._updateAnchor();
+      case NodeKind.projection:
+        final a = reader.f32(), b = reader.f32(), p = reader.f32();
+        final c = reader.f32(), d = reader.f32(), q = reader.f32();
+        node._effect = Matrix4(a,b,0,p, c,d,0,q, 0,0,1,0, reader.f32(),reader.f32(),0,reader.f32());
       case NodeKind.gesture:
         node.gesture = GestureContent.read(reader);
         _gestures.add(node);
@@ -628,6 +715,8 @@ class Scene {
           ..isEnabled = flags & 1 != 0
           ..heldOpacity = flags & 2 == 0
               ? 1
+              : flags & 24 == 24
+              ? heldOpacityBorderedDark
               : flags & 16 != 0
               ? heldOpacityPlain
               : flags & 8 != 0
@@ -636,6 +725,8 @@ class Scene {
           ..hearsPress = flags & 4 != 0;
       case NodeKind.shape:
         node.shape = WireShape.read(reader);
+      case NodeKind.drawing:
+        node.drawing = Drawing.read(reader, _loadAsset, encodedImage, node.drawing);
       case NodeKind.opacity:
         node.contentOpacity = reader.f32();
       case NodeKind.clip:
@@ -645,7 +736,7 @@ class Scene {
         if (reader.flag()) path.fillType = ui.PathFillType.evenOdd;
         node.hitPath = path;
       case NodeKind.image:
-        node.image = WireImage.read(reader);
+        node.image = WireImage.read(reader, fromData: fromData);
         _showImage(node);
       case NodeKind.symbol:
         node.symbol = WireSymbol.read(reader);
@@ -705,7 +796,7 @@ class Scene {
   }
 
   SceneNode? _buttonOrFieldAt(SceneNode node, ui.Offset position) {
-    if (node.totalOpacity <= 0 || node.kind == NodeKind.untouchable) return null;
+    if (node.isMaskSource || node.totalOpacity <= 0 || node.kind == NodeKind.untouchable) return null;
     final local = node.toLocal(position);
     if (local == null || !node._acceptsTouch(local)) return null;
     if (node.coversActions(local)) return _buttonOrFieldAt(node.children.last, local);
@@ -736,7 +827,7 @@ class Scene {
 
   /// The front-most node at the position, collecting the scroll views and gestures around it.
   SceneNode? _hit(SceneNode node, ui.Offset position, {List<SceneNode>? scrolls, List<SceneNode>? gestures}) {
-    if (node.totalOpacity <= 0 || node.kind == NodeKind.untouchable) return null;
+    if (node.isMaskSource || node.totalOpacity <= 0 || node.kind == NodeKind.untouchable) return null;
     final local = node.toLocal(position);
     if (local == null || !node._acceptsTouch(local)) return null;
     final (shift, size) = node.kind == NodeKind.shape ? node._placement : (ui.Offset.zero, node.frame.size);
@@ -749,7 +840,7 @@ class Scene {
     final covers = node.accessibility?.adds(Trait.modal) == true ||
         (isInside &&
             switch (node.kind) {
-              NodeKind.container || NodeKind.opacity || NodeKind.clip || NodeKind.untouchable => false,
+              NodeKind.transform || NodeKind.projection || NodeKind.container || NodeKind.opacity || NodeKind.clip || NodeKind.untouchable => false,
               NodeKind.contentShape => true,
               NodeKind.color => node.color!.a > 0,
               // Not a border: the fingers go through its inside.
@@ -830,8 +921,11 @@ class Scene {
   ui.Canvas _paint(ui.Canvas canvas, SceneNode node, double around, ui.Offset? parentOrigin,
       Map<SceneNode, SceneNode>? lifted, _EmbeddedChildren? embedded) {
     final isHeld = node.kind == NodeKind.button && node.dimsWhenHeld && node.isEnabled && identical(node, heldButton.value);
-    final opacity = around * node.totalOpacity * (isHeld ? node.heldOpacity : 1);
-    if (opacity <= 0) return canvas;
+    final inheritedOpacity = around * node.totalOpacity * (isHeld ? node.heldOpacity : 1);
+    final isolated = node.layer?.active == true;
+    // A fully transparent mask must still erase its destination.
+    if (inheritedOpacity <= 0 && !node.isMaskSource) return canvas;
+    final opacity = isolated ? 1.0 : inheritedOpacity;
     final position = node.frame.topLeft + ui.Offset(node.offsetX, node.offsetY);
     // Snap the two edges in scene coordinates, once. A fractional parent must
     // not move all its descendants. Rotated or scaled subtrees keep their transform.
@@ -841,16 +935,41 @@ class Scene {
     if (origin != null && (node.drawsItself || node._clip != null || node.kind == NodeKind.scroll)) {
       (shift, size) = _snap(origin, size);
     }
-    canvas
-      ..save()
-      ..translate(position.dx + shift.dx, position.dy + shift.dy);
+    canvas.save();
     if (node.isTransformed) {
-      final x = size.width * node.anchorX, y = size.height * node.anchorY;
-      canvas
-        ..translate(x, y)
-        ..rotate(node.degrees * math.pi / 180)
-        ..scale(node.scaleX, node.scaleY)
-        ..translate(-x, -y);
+      canvas.transform(node.toParent.storage);
+    } else {
+      canvas.translate(position.dx + shift.dx, position.dy + shift.dy);
+    }
+    node.layer?.begin(canvas, size, inheritedOpacity);
+    if (node.shadow case final shadow? when shadow.color.a > 0) {
+      final child = node.children.length == 1 ? node.children.single : null;
+      final source = node.kind == NodeKind.shape ? node : child;
+      canvas..save()..translate(shadow.offset.dx, shadow.offset.dy);
+      // A simple path can cast its own shadow without a texture.
+      if (source != null && source.children.isEmpty && !source.isTransformed &&
+          (source.kind == NodeKind.shape || source.kind == NodeKind.color)) {
+        final own = identical(source, node);
+        final (delta, extent) = own ? (ui.Offset.zero, size) : source._placement;
+        if (!own) {
+          canvas.translate(source.frame.left + source.offsetX + delta.dx, source.frame.top + source.offsetY + delta.dy);
+        }
+        final alpha = own ? opacity : opacity * source.totalOpacity;
+        if (source.kind == NodeKind.shape) {
+          source.shape!.paint(canvas, extent, shadow: shadow, opacity: alpha);
+        } else {
+          final paint = ui.Paint()..color = source.color!;
+          shadow.apply(paint, alpha);
+          canvas.drawRect(ui.Offset.zero & extent, paint);
+        }
+      } else {
+        canvas.saveLayer(null, shadow.layerPaint);
+        for (final child in node.children) {
+          _paint(canvas, child, opacity, origin, lifted, null);
+        }
+        canvas.restore();
+      }
+      canvas.restore();
     }
     final front = lifted?[node];
     // The stationary row clip encloses the moving gesture node. Cast the
@@ -884,10 +1003,15 @@ class Scene {
         if (kDebugMode) _paintUnsupported(canvas, node);
       case NodeKind.shape:
         node.shape!.paint(canvas, size);
+      case NodeKind.drawing:
+        node.drawing!.paint(canvas, size, pixelRatio);
       case NodeKind.image:
-        if (node.shownImage?.image case final image?) node.image!.paint(canvas, size, image);
+        final picture = node.image!;
+        final image = picture.id == null ? node.shownImage?.image : encodedImage(picture.id!);
+        if (image != null) picture.paint(canvas, size, image, scale: node.shownImage?.scale ?? picture.scale);
       case NodeKind.symbol:
         node.symbol!.paint(canvas, size);
+      case NodeKind.transform || NodeKind.projection:
       case NodeKind.container || NodeKind.textField || NodeKind.button || NodeKind.opacity || NodeKind.clip || NodeKind.untouchable || NodeKind.contentShape || NodeKind.gesture:
         break;
       case NodeKind.scroll:
@@ -903,6 +1027,7 @@ class Scene {
       }
       if (front != null) canvas = _paint(canvas, front, opacity, childOrigin, lifted, embedded);
     }
+    if (isolated) canvas.restore();
     canvas.restore();
     if (embedded != null && embedded.ids.contains(node.id)) {
       return embedded.paint(canvas, node, opacity);
@@ -936,6 +1061,7 @@ class _EmbeddedChildren {
     canvas
       ..save()
       ..transform(node.toParent.storage);
+    node.layer?.begin(canvas, node.frame.size, node.visibleOpacity);
     if (node._placedClip case final clip?) canvas.clipPath(clip);
     if (node.scroll?.clips == true) {
       final (shift, size) = node._placement;

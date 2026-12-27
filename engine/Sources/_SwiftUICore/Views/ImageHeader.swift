@@ -1,5 +1,20 @@
 import Foundation
 
+/// A single immutable image file. A backend can keep the encoded bytes until it needs the pixels.
+public final class _EncodedImage: Sendable {
+    public let data: Data
+    public let scale: CGFloat
+    public let size: CGSize
+
+    public init?(data: Data, scale: CGFloat = 1) {
+        guard scale > 0, scale.isFinite, let pixels = ImageHeader.size(of: data) else { return nil }
+        self.data = data
+        self.scale = scale
+        size = CGSize(width: pixels.width / scale, height: pixels.height / scale)
+        guard size.width.isFinite, size.height.isFinite else { return nil }
+    }
+}
+
 /// What the first bytes of an image file say: is it one, and how large. No pixel is decoded.
 enum ImageHeader {
     /// In pixels, upright: a photo that a camera saved lying down has its sides swapped.

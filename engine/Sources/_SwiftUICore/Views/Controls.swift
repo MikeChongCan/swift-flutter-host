@@ -291,15 +291,37 @@ public struct _PlatformButton<Label: View>: View {
         }
         let render = inputs.makePlatformNode(content: content, actions: actions)
         let services = inputs.services
+        let phone = inputs.host.renderer.backend.interfaceFamily == .phone
         let tracer = inputs.tracer
         let geometry = inputs.geometry
 
+        // A sibling behind the label keeps the button's action and accessibility
+        // on the original node. Changing styles leaves the label's state intact.
+        if phone {
+            // The conditional face lays out its selected shape from the proposal.
+            // Give it the button's resolved bounds, not the space offered by the stack.
+            let faceGeometry = inputs.makeChildGeometry()
+            faceGeometry.setRule {
+                var bounds = geometry.value
+                bounds.proposal = ProposedViewSize(bounds.size)
+                return bounds
+            }
+            _ = PhoneButtonFace._makeView(view: view.project(inputs) { PhoneButtonFace(role: $0.role) },
+                                           inputs: inputs.child(geometry: faceGeometry, render: render, path: "Face"))
+        }
         let labelGeometry = inputs.makeChildGeometry()
         var labelInputs = inputs.child(geometry: labelGeometry, render: render)
         labelInputs.stackAxis = nil
         labelInputs.environment = Attribute<EnvironmentValues>(inputs.subgraph) {
             var env = environment.value
             let role = viewAttribute.value.role
+            if phone && (env.drawnButtonStyle.hasBorder || env.drawnButtonStyle == .borderless) {
+                if env.font == nil, env.controlSize == .mini || env.controlSize == .small { env.font = .subheadline }
+                if env.drawnButtonStyle.hasBorder {
+                    PhoneButtonFace.configureLabel(&env, role: role)
+                    return env
+                }
+            }
             // Neither the tint nor a destructive role shows in a disabled borderless button of iOS.
             let isGrey = !env.isEnabled && !env.dimsDisabledContent && env.drawnButtonStyle == .borderless && env.foregroundStyle == nil
             if env.drawnButtonStyle != .borderless { env.dimsDisabledContent = true }
@@ -327,8 +349,13 @@ public struct _PlatformButton<Label: View>: View {
             (environment.value.buttonBorderShape == .circle, environment.value._buttonSizing == .flexible)
         }
         let layout = inputs.makeLayoutAttribute {
-            let computer = ButtonComputer(metrics: services.controlMetrics(.button(style.value)).scaled(for: controlSize.value, inForm: inForm.value), child: labelLayout.value, path: path, tracer: tracer)
-            (computer.isCircle, computer.isFlexible) = shapeAndSizing.value
+            let (circle, flexible) = shapeAndSizing.value
+            let metrics = phone && style.value.hasBorder
+                ? PhoneButtonFace.metrics(controlSize.value, circle: circle)
+                : services.controlMetrics(.button(style.value)).scaled(for: controlSize.value, inForm: inForm.value)
+            let computer = ButtonComputer(metrics: metrics, child: labelLayout.value, path: path, tracer: tracer)
+            computer.isCircle = !phone && circle
+            computer.isFlexible = flexible
             return computer
         }
         labelGeometry.setRule {

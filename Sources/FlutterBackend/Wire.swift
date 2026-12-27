@@ -7,7 +7,7 @@ import _SwiftUICore
 enum Wire {
     static let magic: UInt32 = 0x3142_4653 // "SFB1"
     static let major: UInt16 = 2
-    static let minor: UInt16 = 1
+    static let minor: UInt16 = 2
     static let headerLength = 24
 
     enum Op: UInt8 {
@@ -18,6 +18,12 @@ enum Wire {
         case accessibility, pictureName
         /// Something that Dart does once (`DartService`). For node 0.
         case service
+        /// Image resource ID, then byte count and encoded file. The ID is valid until releaseImage.
+        case imageData = 0x70, releaseImage
+        /// As content, but with an image resource ID and scale in place of the catalog name.
+        case imageReference
+        /// Follows bitmap content for tiled or capped images. Each new content resets it.
+        case resizeImage
     }
 
     /// What Dart can do for a screen reader. It asks for it by the place in the list (Session.Event.accessibilityAction).
@@ -25,6 +31,14 @@ enum Wire {
         /// It keeps its place in the list, but Dart does nothing with it. Reported.
         case unsupported = 0
         case activate, escape, named, showMenu, increment, decrement, scrollTop, scrollBottom, scrollLeading, scrollTrailing
+    }
+
+    static func blendCode(_ mode: BlendMode) -> UInt8? {
+        guard mode != .plusDarker else { return nil }
+        let modes: [BlendMode] = [.normal, .multiply, .screen, .overlay, .darken, .lighten,
+            .colorDodge, .colorBurn, .softLight, .hardLight, .difference, .exclusion,
+            .hue, .saturation, .color, .luminosity, .sourceAtop, .destinationOver, .destinationOut, .plusLighter]
+        return modes.firstIndex(of: mode).map(UInt8.init)
     }
 
     enum ButtonFlags {
@@ -35,7 +49,7 @@ enum Wire {
         static let hearsPress: UInt8 = 4
         /// Held opacity for default/borderless in dark mode (0.40).
         static let dimsDark: UInt8 = 8
-        /// Held opacity for `.plain` buttons in light and dark mode (0.75).
+        /// Held opacity for plain and bordered buttons (0.75), or 0.80 with dimsDark.
         static let dimsPlain: UInt8 = 16
     }
 
@@ -53,6 +67,9 @@ enum Wire {
         case contentShape
         /// List, menu and slider gestures. A moving row also supplies the autoscroll band and speed.
         case gesture
+        case transform = 0x60, projection, shadow, shadowedShape
+        case blur = 0x64, mask, maskSource, compositingGroup, blend
+        case drawing = 0x78
         /// Drawn as an error box with the name of what is missing.
         case unsupported = 255
     }
@@ -73,6 +90,10 @@ struct ByteWriter {
     mutating func u8(_ value: UInt8) { bytes.append(value) }
     mutating func bool(_ value: Bool) { bytes.append(value ? 1 : 0) }
     mutating func i32(_ value: Int) { integer(Int32(truncatingIfNeeded: value)) }
+    mutating func imageData(_ data: Data) {
+        i32(data.count)
+        bytes.append(contentsOf: data)
+    }
     mutating func f32(_ value: CGFloat) { integer(Float(value).bitPattern) }
     mutating func string(_ value: String) {
         var value = value
@@ -174,6 +195,13 @@ struct ByteWriter {
         }
     }
 
+    mutating func dropShadow(_ shadow: ResolvedShadow) {
+        color(shadow.color)
+        f32(max(0, shadow.radius))
+        f32(shadow.offset.width)
+        f32(shadow.offset.height)
+    }
+
     mutating func shape(_ shape: ResolvedShape) {
         path(shape.path)
         f32(shape.pathSize.width)
@@ -182,8 +210,11 @@ struct ByteWriter {
         let gradient = shape.gradient.map(ResolvedPaint.gradient)
         paint(gradient == nil ? shape.fill.map(ResolvedPaint.color) : shape.strokeStyle == nil ? gradient : nil)
         paint(gradient == nil ? shape.stroke.map(ResolvedPaint.color) : shape.strokeStyle == nil ? nil : gradient)
-        let style = shape.strokeStyle ?? StrokeStyle(lineWidth: shape.lineWidth)
-        f32(shape.lineWidth)
+        strokeStyle(shape.strokeStyle ?? StrokeStyle(lineWidth: shape.lineWidth), width: shape.lineWidth)
+    }
+
+    mutating func strokeStyle(_ style: StrokeStyle, width: CGFloat) {
+        f32(width)
         u8(style.lineCap == .butt ? 0 : style.lineCap == .round ? 1 : 2)
         u8(style.lineJoin == .miter ? 0 : style.lineJoin == .round ? 1 : 2)
         f32(style.miterLimit)
@@ -570,9 +601,9 @@ extension ResolvedButton {
     var unsupportedParts: [String] {
         var parts: [String] = []
         switch style {
-        // The label has the tint already, and there is no border to shape.
-        case .plain, .borderless, .link: break
-        case .automatic, .bordered, .borderedProminent:
+        // The phone engine draws the bordered styles as shapes behind the label.
+        case .plain, .borderless, .link, .bordered, .borderedProminent: break
+        case .automatic:
             parts.append("buttonStyle \(style)")
             if tint != nil { parts.append("tint") }
             if borderShape != .automatic { parts.append("buttonBorderShape") }
