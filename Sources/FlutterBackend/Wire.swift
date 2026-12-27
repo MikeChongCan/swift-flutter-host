@@ -148,7 +148,13 @@ struct ByteWriter {
 
     /// Alpha, red, green, blue, 8 bits each.
     mutating func color(_ color: Color.Resolved) {
-        func channel(_ value: Float) -> UInt32 { UInt32((min(max(value, 0), 1) * 255).rounded()) }
+        func channel(_ value: Float) -> UInt32 {
+            guard !value.isNaN else {
+                UnsupportedNotes.shared.add("Color: NaN component")
+                return 0
+            }
+            return UInt32((min(max(value, 0), 1) * 255).rounded())
+        }
         integer(channel(color.opacity) << 24 | channel(color.red) << 16 | channel(color.green) << 8 | channel(color.blue))
     }
 
