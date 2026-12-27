@@ -18,12 +18,12 @@ Button, plain style
 TextField	
 SecureField	
 TextEditor	
-Toggle	toggle
-Slider	slider
+Toggle	
+Slider	gesture
 Stepper	
-Picker	Button: buttonStyle bordered
+Picker	
 pickerStyle navigationLink	effect contentShape
-DatePicker	datePicker
+DatePicker	
 ProgressView	
 Menu	
 Link	
