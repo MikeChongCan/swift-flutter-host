@@ -19,14 +19,12 @@ private enum PhoneListColors {
     static let separator = Color.dynamic(Color.rgb(0, 0, 0, 0.09), Color.rgb(1, 1, 1, 0.13))
 }
 
-/// Lists and forms use the same flattened, lazy rows. Read the available edges
-/// before entering the scroll content, where the scroll view has consumed them.
+/// Lists and forms use the same flattened, lazy rows.
 struct _PhoneListScroll<Content: View>: View {
     let content: Content
     let style: ResolvedListStyle
     @Environment(\.scrollContentBackground) var background
     @Environment(\.dynamicTypeSize) var typeSize
-    @Environment(\.layoutDirection) var direction
     @Environment(\.isPhoneSheet) var isSheet
 
     private var ground: Color {
@@ -36,22 +34,41 @@ struct _PhoneListScroll<Content: View>: View {
     }
 
     var body: some View {
-        GeometryReader { proxy in
-            let safe = proxy.safeAreaInsets
-            let margin: CGFloat = style == .phoneGrouped ? 16 : 0
-            let maxWidth: CGFloat = safe.leading > 0 || safe.trailing > 0 ? .infinity : 700
-            let insets = EdgeInsets(leading: safe.leading > 0 ? 0 : margin, bottom: margin,
-                                    trailing: safe.trailing > 0 ? 0 : margin)
-            ScrollView {
-                _ListRows(content: content)
-                    .transformEnvironment(\.font) { font in
-                        if font == nil { font = .system(size: 17 * typeSize._scale) }
-                    }
-                    .padding(insets.physical(direction))
-                    .frame(maxWidth: maxWidth)
-                    .frame(maxWidth: .infinity)
+        ScrollView {
+            _ListRows(content: content)
+                .transformEnvironment(\.font) { font in
+                    if font == nil { font = .system(size: 17 * typeSize._scale) }
+                }
+                .modifier(_PhoneListMargins(grouped: style == .phoneGrouped))
+                .frame(maxWidth: .infinity)
+        }
+        .background(ground)
+    }
+}
+
+/// A navigation bar needs the row preferences before it can place its list.
+/// Keep the horizontal margins in layout, independent of the list's own frame.
+private struct _PhoneListMargins: ViewModifier {
+    let grouped: Bool
+    typealias Body = Never
+
+    static func _makeView(modifier: _GraphValue<Self>, inputs: _ViewInputs,
+                          body: @escaping @MainActor (_ViewInputs) -> _ViewOutputs) -> _ViewOutputs {
+        let host = inputs.host
+        return inputs.makeUnaryLayout(component: "listWidth", body: { rows in
+            rows.makeUnaryLayout(component: "listMargins", body: body) { child, path in
+                let safe = host.safeAreas.value.combined.physical(host.hostLayoutDirection)
+                let margin: CGFloat = modifier.value.grouped ? 16 : 0
+                let insets = EdgeInsets(leading: safe.leading > 0 ? 0 : margin, bottom: margin,
+                                        trailing: safe.trailing > 0 ? 0 : margin)
+                return PaddingComputer(insets: insets, child: child, path: path, tracer: inputs.tracer)
             }
-            .background(ground)
+        }) { child, path in
+            let safe = host.safeAreas.value.combined
+            let limit: CGFloat = safe.horizontal > 0 ? .infinity : 700
+            let frame = _FlexFrameLayout(minWidth: nil, idealWidth: nil, maxWidth: limit,
+                                         minHeight: nil, idealHeight: nil, maxHeight: nil, alignment: .center)
+            return frame.makeComputer(child: child, path: path, tracer: inputs.tracer)
         }
     }
 }

@@ -961,7 +961,12 @@ public struct Section<Parent: View, Content: View, Footer: View>: View {
             var traits = ViewTraits()
             traits[ListElementRoleKey.self] = Attribute(inputs.subgraph, value: role)
             return .element(ViewListElement(traits: traits) { placement in
-                V._makeView(view: view.project(inputs) { project($0) }, inputs: inputs.instantiate(placement))
+                var child = inputs.instantiate(placement)
+                // Phone section typography is supplied by the row wrapper.
+                if placement.host.renderer.backend.interfaceFamily == .phone {
+                    child.environment = placement.environment
+                }
+                return V._makeView(view: view.project(inputs) { project($0) }, inputs: child)
             })
         }
         // Sections without a header are still separated (an empty spacer element).

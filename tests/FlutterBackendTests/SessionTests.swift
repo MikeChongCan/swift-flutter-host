@@ -176,7 +176,7 @@ struct Batch {
 
 @Suite(.serialized) @MainActor struct SessionTests {
     private let text = FixedText()
-    private func session<V: View>(_ view: V, images: [String: CatalogImage] = [:], time: Double = 100) -> Session {
+    func session<V: View>(_ view: V, images: [String: CatalogImage] = [:], time: Double = 100) -> Session {
         Session(id: 7, measurer: text, images: images, size: CGSize(width: 300, height: 600), pixelRatio: 2, time: time, phase: .active) {
             ViewGraph(rootView: view, backend: $0)
         }

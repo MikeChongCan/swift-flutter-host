@@ -167,6 +167,7 @@ public struct NavigationStack<Root: View>: View {
                 }
                 .animation(reduceMotion ? nil : .easeInOut(duration: 0.35), value: depth)
             }
+            .modifier(_PhoneBarBoundary())
             .clipped()
             .background(isSheet ? _PhoneNavigationLevel.sheetBackground : _PhoneNavigationLevel.background)
             .transformPreference(NavigationBackKey.self) { nested in
@@ -291,7 +292,7 @@ public struct NavigationLink<Label: View, Destination: View>: View {
                         Image(systemName: rtl ? "chevron.left" : "chevron.right")
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundStyle(.tertiary)
-                            .frame(width: 12, height: 16)
+                            .frame(width: 16, height: 16)
                             .accessibilityHidden(true)
                             .allowsHitTesting(false)
                     }

@@ -19,7 +19,7 @@ A form counts when its name and argument labels are the same. Two forms that dif
 
 ## 2. Drawn by Flutter: does it show?
 
-**84 of 120** often used views and modifiers are taken without a report. This is a sample that we chose, not a share of the whole API. `StatusTests` measures it: it shows each one and collects what the Flutter backend reports as missing. No report does not prove that the picture is right.
+**86 of 120** often used views and modifiers are taken without a report. This is a sample that we chose, not a share of the whole API. `StatusTests` measures it: it shows each one and collects what the Flutter backend reports as missing. No report does not prove that the picture is right.
 
 | View or modifier | Flutter backend |
 |---|---|
@@ -65,7 +65,7 @@ A form counts when its name and argument labels are the same. Two forms that dif
 | ScrollView | no report |
 | LazyVStack in ScrollView | no report |
 | List | no report |
-| List, insetGrouped style | missing: listStyle insetGrouped |
+| List, insetGrouped style | no report |
 | Section, footer | no report |
 | Section, isExpanded | no report |
 | Form | no report |
@@ -109,7 +109,7 @@ A form counts when its name and argument labels are the same. Two forms that dif
 | List, onMove | no report |
 | List, swipeActions | no report |
 | preferredColorScheme | missing: preferredColorScheme |
-| sheet | missing: effect shadow |
+| sheet | no report |
 | alert | missing: effect shadow |
 | popover | missing: effect shadow |
 | toolbar | no report |

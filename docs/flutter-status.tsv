@@ -41,7 +41,7 @@ ForEach
 ScrollView	
 LazyVStack in ScrollView	
 List	
-List, insetGrouped style	listStyle insetGrouped
+List, insetGrouped style	
 Section, footer	
 Section, isExpanded	
 Form	
@@ -85,7 +85,7 @@ refreshable	refreshable
 List, onMove	
 List, swipeActions	
 preferredColorScheme	preferredColorScheme
-sheet	effect shadow
+sheet	
 alert	effect shadow
 popover	effect shadow
 toolbar	

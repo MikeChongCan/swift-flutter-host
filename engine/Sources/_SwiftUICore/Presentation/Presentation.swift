@@ -121,6 +121,9 @@ extension _ViewInputs {
             var env = presenterEnvironment.value
             env.dismiss = DismissAction(action: dismiss)
             env.isPresented = true
+            if env.interfaceFamily == .phone, kind == .sheet || kind == .fullScreenCover {
+                env.isPhoneSheet = kind == .sheet
+            }
             if kind == .menu || kind == .alert || kind == .confirmationDialog {
                 env.buttonDismissAction = dismiss
             }
@@ -185,28 +188,28 @@ struct _PresentationLayer: View {
 
     static func _makeView(view: _GraphValue<Self>, inputs: _ViewInputs) -> _ViewOutputs {
         let registry = inputs.host.presentations!
-        let parent = inputs.subgraph
+        let family = inputs.host.renderer.backend.interfaceFamily
         let attribute = Attribute<ViewList>(inputs.subgraph, isEqual: ViewList.isStructurallyEqual) {
             let entries = registry.entries.value
             return ViewList(nodes: entries.map { entry in
                 .nested(.explicit(AnyHashable(entry.id)), ViewList(element: ViewListElement { placement in
-                    var inputs = placement
-                    inputs.environment = entry.environment
                     let chrome = Attribute<_PresentationChrome>(placement.subgraph) {
                         // Only anchored presentations read the presenter's frame (a presenter
                         // inside another presentation lives in this layer).
                         _PresentationChrome(
                             entry: entry,
-                            safeAreas: placement.safeAreas,
+                            family: family,
+                            insets: family == .phone ? placement.safeAreas.value.combined.physical(placement.host.hostLayoutDirection) : EdgeInsets(),
                             anchor: entry.kind == .popover || entry.kind == .menu
                                 ? entry.deferredAnchor.map { $0.value } ?? entry.anchor?.value : nil,
                             isCovered: registry.entries.value.last !== entry)
                     }
-                    return _PresentationChrome._makeView(view: _GraphValue(chrome), inputs: inputs)
+                    var chromeInputs = placement
+                    if family == .desktop { chromeInputs.environment = entry.environment }
+                    return _PresentationChrome._makeView(view: _GraphValue(chrome), inputs: chromeInputs)
                 }))
             })
         }
-        _ = parent
         return inputs.makeLayoutContainer(layout: inputs.constant(_ZStackLayout(alignment: .topLeading)), list: ViewList(nodes: [.dynamic(nil, attribute)]))
     }
 }
@@ -221,6 +224,10 @@ struct _PresentationContent: View {
         var contentInputs = inputs.requesting(PresentationAppearanceKey.self)
         let isSheet = entry.kind == .sheet || entry.kind == .fullScreenCover
         let desktopToolbar = isSheet && inputs.host.renderer.backend.interfaceFamily == .desktop
+        // The presentation layer lays out both the presenter and its children.
+        // Only the content inherits the presenter. Reading that environment to
+        // construct the chrome would depend on the layer currently being built.
+        contentInputs.environment = entry.environment
         if desktopToolbar { contentInputs = contentInputs.requesting(ToolbarItemsKey.self) }
         let needsBack = isSheet && inputs.host.renderer.backend.interfaceFamily == .phone
         if needsBack { contentInputs = contentInputs.requesting(NavigationBackKey.self) }
@@ -258,10 +265,9 @@ extension _PresentationContent: _GraphComparable {
 
 struct _PresentationChrome: View {
     let entry: PresentationEntry
-    let safeAreas: Attribute<SafeAreas>
+    let family: InterfaceFamily
+    let insets: EdgeInsets
     let anchor: CGRect?
-    @Environment(\.interfaceFamily) private var family
-    @Environment(\.layoutDirection) private var direction
     /// Under another presentation: a screen reader doesn't read it.
     var isCovered = false
 
@@ -273,7 +279,6 @@ struct _PresentationChrome: View {
         let entry = self.entry
         let appearance = entry.appearanceBox.appearance
         let radius = appearance.cornerRadius ?? 10
-        let insets = family == .phone ? safeAreas.value.combined.physical(direction) : EdgeInsets()
         switch entry.kind {
         case .sheet where family == .phone:
             PhoneSheet(entry: entry, insets: insets)
@@ -397,7 +402,7 @@ struct _SheetActionBar: View {
 
 extension _PresentationChrome: _GraphComparable {
     nonisolated static func _isIdentical(_ lhs: _PresentationChrome, _ rhs: _PresentationChrome) -> Bool {
-        _onMainActor { lhs.entry === rhs.entry && lhs.safeAreas === rhs.safeAreas && lhs.anchor == rhs.anchor && lhs.isCovered == rhs.isCovered }
+        _onMainActor { lhs.entry === rhs.entry && lhs.family == rhs.family && lhs.insets == rhs.insets && lhs.anchor == rhs.anchor && lhs.isCovered == rhs.isCovered }
     }
 }
 

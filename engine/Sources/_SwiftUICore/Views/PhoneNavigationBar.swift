@@ -63,7 +63,7 @@ private struct _PhoneBarCapture: ViewModifier {
     typealias Body = Never
 
     static func _makeView(modifier: _GraphValue<Self>, inputs: _ViewInputs, body: @escaping @MainActor (_ViewInputs) -> _ViewOutputs) -> _ViewOutputs {
-        var outputs = body(inputs.requesting(NavigationTitleKey.self).requesting(ToolbarItemsKey.self)
+        let outputs = body(inputs.requesting(NavigationTitleKey.self).requesting(ToolbarItemsKey.self)
             .requesting(NavigationBarOptionsKey.self).requesting(ScrollOffsetKey.self))
         let preferences = outputs.preferences
         let graph = inputs.subgraph
@@ -74,6 +74,21 @@ private struct _PhoneBarCapture: ViewModifier {
             options: preferences.attribute(for: NavigationBarOptionsKey.self, in: graph),
             offset: preferences.attribute(for: ScrollOffsetKey.self, in: graph)
         )
+        return _PhoneBarBoundary.consume(outputs, inputs: inputs)
+    }
+}
+
+/// A stack owns its bars. The surrounding sheet must not traverse the
+/// stack's GeometryReader to measure the very insets that size it.
+struct _PhoneBarBoundary: ViewModifier {
+    typealias Body = Never
+
+    static func _makeView(modifier: _GraphValue<Self>, inputs: _ViewInputs, body: @escaping @MainActor (_ViewInputs) -> _ViewOutputs) -> _ViewOutputs {
+        consume(body(inputs), inputs: inputs)
+    }
+
+    static func consume(_ content: _ViewOutputs, inputs: _ViewInputs) -> _ViewOutputs {
+        var outputs = content
         outputs.preferences[NavigationTitleKey.self] = inputs.constant(nil)
         outputs.preferences[ToolbarItemsKey.self] = inputs.constant([])
         if inputs.requests(NavigationBarOptionsKey.self) {

@@ -85,7 +85,9 @@ struct PhoneListTests {
             CGRect(x: 16, y: 240, width: 370, height: 52)
         ])
         let title = try #require(host.view(withText: "Tasks"))
-        #expect(title.accessibility?.addedTraits.contains(.isHeader) == true)
+        #expect(host.allViews.contains { view in
+            view.accessibility?.traits.contains(.isHeader) == true && (view === title || view.allDescendants.contains { $0 === title })
+        })
         #expect(title.absoluteFrame.minX == 36)
         let foot = try #require(host.view(withText: "Details"))
         #expect(foot.absoluteFrame.minX == 36 && foot.absoluteFrame.minY == 296)

@@ -483,6 +483,14 @@ public final class Renderer {
             let match = matchKey.map { (key: $0, frame: node.absoluteFrame) }
             removed.append((node, container, transition, match))
         }
+        // Detaching a view ends its own animations, including repeatForever.
+        // Keep its current presentation for a possible exit transition in commit().
+        if animating.removeValue(forKey: ObjectIdentifier(node)) != nil {
+            node.animation?.group?.finishOne(schedule)
+            node.transitionAnimation?.group?.finishOne(schedule)
+            node.animation = nil
+            node.transitionAnimation = nil
+        }
         node.isRemoved = true
         hoverIndex[ObjectIdentifier(node)] = nil
         if node.kind == .platform { tracer.record(.renderRemove, node.path) }
@@ -584,7 +592,8 @@ public final class Renderer {
             }
             let transition = record.transition ?? .opacity
             let animation = transition.animation ?? self.animation(for: record.node)
-            if let animation, let handle = record.node.handle {
+            // A removal must finish to release the outgoing view.
+            if let animation, animation.repeatCount != nil, let handle = record.node.handle {
                 // The container's views still are the list before this commit.
                 let synced = record.container.syncedChildren
                 let index = synced.firstIndex { $0 === handle } ?? synced.count
