@@ -390,10 +390,19 @@ final class ViewListContainer {
             }
             flatList.setLabel("flat list \(inputs.path)")
             if usesFullListPositions { fullList = flatList }
+            let phone = renderer.backend.interfaceFamily == .phone
+            var currentList: FlatViewList?
+            var committedList: FlatViewList?
             items.setRule { [unowned self] in
                 let flat = flatList.value
                 if !isStatic { self.inputs.tracer.record(.listUpdate, self.inputs.path) }
-                return self.reconcile(filter(flat), childAxis: childAxis)
+                guard phone else { return self.reconcile(filter(flat), childAxis: childAxis) }
+                if currentList !== flat {
+                    currentList = flat
+                    // Keep the identities from before this commit if layout re-filters more than once.
+                    inputs.host.enqueueAfterUpdate { committedList = flat }
+                }
+                return self.reconcile(filter(flat), childAxis: childAxis, fullList: flat, previousList: committedList)
             }
         } else {
             items.setRule { [unowned self] in
@@ -407,7 +416,9 @@ final class ViewListContainer {
         items.isEager = true
     }
 
-    private func reconcile(_ flat: [(ViewListID, ViewListElement)], childAxis: Axis?) -> [Item] {
+    private func reconcile(_ flat: [(ViewListID, ViewListElement)], childAxis: Axis?,
+                           fullList: FlatViewList? = nil, previousList: FlatViewList? = nil) -> [Item] {
+        let renderer = inputs.host.renderer
         var result: [Item] = []
         result.reserveCapacity(flat.count)
         var seen = Set<ViewListID>()
@@ -422,10 +433,19 @@ final class ViewListContainer {
                 result.append(existing)
             } else {
                 let isolated = flat.count >= isolationThreshold && !ownsRenderMembership
-                result.append(makeItem(id: id, element: element, childAxis: childAxis, isolated: isolated))
+                let item = makeItem(id: id, element: element, childAxis: childAxis, isolated: isolated)
+                // Suppress transitions caused by the viewport's choice of rows.
+                if fullList != nil, let node = item.space?.node,
+                   previousList == nil || previousList?.indexByID[id] != nil {
+                    renderer.suppressInsertionTransition(of: node)
+                }
+                result.append(item)
             }
         }
         for (id, item) in live where !seen.contains(id) {
+            if let node = item.space?.node, fullList?.indexByID[id] != nil {
+                renderer.remove(node, allowsTransition: false)
+            }
             item.subgraph.destroy()
         }
         var newLive: [ViewListID: Item] = [:]

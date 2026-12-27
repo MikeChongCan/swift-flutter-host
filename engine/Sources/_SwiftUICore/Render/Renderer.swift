@@ -431,6 +431,7 @@ public final class Renderer {
     unowned let tracer: UpdateTracer
     private var needsChildSync: [ObjectIdentifier: RenderNode] = [:]
     private var pending: [RenderNode] = []
+    private var immediateInsertions: [ObjectIdentifier: RenderNode] = [:]
     private var removed: [(node: RenderNode, container: RenderNode, transition: AnyTransition?, match: (key: AnyHashable, frame: CGRect)?)] = []
     private var matchedFrames: [AnyHashable: CGRect] = [:]
     private var ghosts: [ObjectIdentifier: (container: RenderNode, list: [(node: RenderNode, index: Int)])] = [:]
@@ -475,7 +476,12 @@ public final class Renderer {
         structureChanged(below: parent)
     }
 
-    func remove(_ node: RenderNode) {
+    /// A lazily mounted row enters immediately. Later insertions inside the row can still animate.
+    func suppressInsertionTransition(of node: RenderNode) {
+        immediateInsertions[ObjectIdentifier(node)] = node
+    }
+
+    func remove(_ node: RenderNode, allowsTransition: Bool = true) {
         guard !node.isRemoved else { return }
         if node.kind == .group, node.transition != nil || node.matchKey != nil,
            let container = node.platformAncestor, container.forwardsTransitions {
@@ -483,7 +489,7 @@ public final class Renderer {
             if container.removedInnerMatchKey == nil { container.removedInnerMatchKey = node.matchKey }
             stashedContainers.append(container)
         }
-        if node.kind == .platform, node.handle != nil, let container = node.platformAncestor {
+        if allowsTransition, node.kind == .platform, node.handle != nil, let container = node.platformAncestor {
             // Its index in the container is looked up at commit, only for a removal that animates.
             let (transition, matchKey) = node.effectiveTransitionAndMatchKey
             let match = matchKey.map { (key: $0, frame: node.absoluteFrame) }
@@ -637,9 +643,11 @@ public final class Renderer {
                     child.needsContent = false
                     child.handle = backend.makeView(for: child)
                     if child.accessibility != nil { backend.updateAccessibility(of: child.handle!, node: child) }
-                    created[ObjectIdentifier(child)] = true
+                    let childID = ObjectIdentifier(child)
+                    created[childID] = true
                     tracer.record(.renderInsert, child.path)
                     if !child.children.isEmpty { needsChildSync[ObjectIdentifier(child)] = child }
+                    guard immediateInsertions[childID] == nil else { continue }
                     // Matched geometry: animate from the removed partner's frame (a container
                     // created with this view and forwarding its transitions animates instead).
                     let containerAnimates = container.forwardsTransitions && created[ObjectIdentifier(container)] != nil
@@ -684,6 +692,7 @@ public final class Renderer {
                 syncChildren(of: container, children)
             }
         }
+        immediateInsertions.removeAll(keepingCapacity: true)
 
         // 2. Property changes of existing views (animated when the change's transaction says so).
         let nodes = pending
