@@ -68,6 +68,14 @@ JAVA
     new SwiftHostPlugin().onAttachedToActivity(activity);
     activity.createView();
     if (activity.owner.view.highlighted) throw new AssertionError("Flutter view still highlights focus");
+    var first = new FlutterPluginBinding();
+    var second = new FlutterPluginBinding();
+    new SwiftHostPlugin().onAttachedToEngine(first);
+    new SwiftHostPlugin().onAttachedToEngine(second);
+    if (folders != 1 || registrations != 1)
+      throw new AssertionError("folder setup " + folders + ", native registration " + registrations);
+    if (SystemServices.context != second || refreshes != 2)
+      throw new AssertionError("second engine did not attach");
   }
 }
 JAVA

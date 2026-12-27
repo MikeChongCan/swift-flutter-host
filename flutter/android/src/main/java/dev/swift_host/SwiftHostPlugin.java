@@ -20,6 +20,8 @@ import io.flutter.embedding.engine.plugins.activity.ActivityPluginBinding;
  * {@code <meta-data android:name="dev.swift_host.library" android:value="name" />}.
  */
 public final class SwiftHostPlugin implements FlutterPlugin, ActivityAware {
+  // Engine attachment is restricted to the process main thread below.
+  private static boolean libraryReady;
   @Nullable private ActivityPluginBinding activity;
 
   @Override
@@ -28,10 +30,15 @@ public final class SwiftHostPlugin implements FlutterPlugin, ActivityAware {
       throw new IllegalStateException("The Swift library must be loaded on the process's main thread");
     }
     SystemServices.context = binding.getApplicationContext();
-    setFolders(binding.getApplicationContext());
+    // Both setFolders and native registration write process-wide home variables.
+    // Leave a failed initialization retryable, but never rewrite them on reattach.
+    if (!libraryReady) setFolders(binding.getApplicationContext());
     SystemTimeZone.prepare(binding.getApplicationContext());
-    System.loadLibrary(libraryName(binding.getApplicationContext()));
-    TextChannel.register();
+    if (!libraryReady) {
+      System.loadLibrary(libraryName(binding.getApplicationContext()));
+      TextChannel.register();
+      libraryReady = true;
+    }
     SystemTimeZone.watch(binding.getApplicationContext());
     // Android has forgotten the alarms if the user has stopped the app in the settings.
     Notifications.refresh(binding.getApplicationContext());
