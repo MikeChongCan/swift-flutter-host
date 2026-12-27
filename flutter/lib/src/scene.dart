@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart' show ValueNotifier, kDebugMode;
 import 'package:flutter/painting.dart' show EdgeInsets, MatrixUtils;
 import 'package:flutter/widgets.dart' show Axis, Matrix4, VoidCallback;
 
+import 'draw_effects.dart';
 import 'image.dart';
 import 'semantics.dart';
 import 'services.dart';
@@ -159,6 +160,7 @@ class SceneNode {
   ui.Color? color;
   FieldContent? field;
   WireShape? shape;
+  DropShadow? shadow;
   WireSymbol? symbol;
   WireImage? image;
 
@@ -602,8 +604,14 @@ class Scene {
   }
 
   void _content(SceneNode node, WireReader reader) {
+    final code = reader.u8();
+    node.shadow = code == 0x62 || code == 0x63 ? DropShadow.read(reader) : null;
     node
-      ..kind = NodeKind.of(reader.u8())
+      ..kind = switch (code) {
+        0x62 => NodeKind.container,
+        0x63 => NodeKind.shape,
+        _ => NodeKind.of(code),
+      }
       .._anchored = null
       .._effect = null
       .._clip = null
@@ -874,6 +882,35 @@ class Scene {
       canvas.transform(node.toParent.storage);
     } else {
       canvas.translate(position.dx + shift.dx, position.dy + shift.dy);
+    }
+    if (node.shadow case final shadow? when shadow.color.a > 0) {
+      final child = node.children.length == 1 ? node.children.single : null;
+      final source = node.kind == NodeKind.shape ? node : child;
+      canvas..save()..translate(shadow.offset.dx, shadow.offset.dy);
+      // A simple path can cast its own shadow without a texture.
+      if (source != null && source.children.isEmpty && !source.isTransformed &&
+          (source.kind == NodeKind.shape || source.kind == NodeKind.color)) {
+        final own = identical(source, node);
+        final (delta, extent) = own ? (ui.Offset.zero, size) : source._placement;
+        if (!own) {
+          canvas.translate(source.frame.left + source.offsetX + delta.dx, source.frame.top + source.offsetY + delta.dy);
+        }
+        final alpha = own ? opacity : opacity * source.totalOpacity;
+        if (source.kind == NodeKind.shape) {
+          source.shape!.paint(canvas, extent, shadow: shadow, opacity: alpha);
+        } else {
+          final paint = ui.Paint()..color = source.color!;
+          shadow.apply(paint, alpha);
+          canvas.drawRect(ui.Offset.zero & extent, paint);
+        }
+      } else {
+        canvas.saveLayer(null, shadow.layerPaint);
+        for (final child in node.children) {
+          _paint(canvas, child, opacity, origin, lifted, null);
+        }
+        canvas.restore();
+      }
+      canvas.restore();
     }
     final front = lifted?[node];
     // The stationary row clip encloses the moving gesture node. Cast the

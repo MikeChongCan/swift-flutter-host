@@ -139,7 +139,9 @@ struct Batch {
                             insets.trailing = CGFloat(float()); insets.bottom = CGFloat(float())
                         }
                         scrolls[id] = Scroll(flags: flags, bounce: bounce, extent: CGSize(width: extent.x, height: extent.y), request: request, offset: offset, anchor: hasAnchor ? anchor : nil, indicatorInsets: insets)
-                    case .shape:
+                    case .shadow: at += 16
+                    case .shape, .shadowedShape:
+                        if kind == .shadowedShape { at += 16 }
                         let elements = path(), size = CGSize(width: CGFloat(float()), height: CGFloat(float())), fill = paint(), stroke = paint(), width = float()
                         at += 10
                         let dashes = (0..<Int(integer(Int32.self))).map { _ in float() }

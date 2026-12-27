@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'draw_effects.dart';
 import 'text.dart';
 
 /// A path from Swift, in the coordinates of its node.
@@ -252,11 +253,12 @@ class WireShape {
   ui.Color? solidFillAt(ui.Offset position, ui.Size size) =>
       fill?.solidColor != null && isFilledAt(position, size) ? fill!.solidColor : null;
 
-  void paint(ui.Canvas canvas, ui.Size size) {
+  void paint(ui.Canvas canvas, ui.Size size, {DropShadow? shadow, double opacity = 1}) {
     final outline = _outline.inSize(pathSize, size);
     if (fill case final fill?) {
       final paint = ui.Paint();
       fill.applyTo(paint, size);
+      shadow?.apply(paint, opacity);
       outline.draw(canvas, paint);
     }
     // Flutter draws a line of the width 0 one pixel wide, SwiftUI not at all.
@@ -268,6 +270,7 @@ class WireShape {
         ..strokeJoin = join
         ..strokeMiterLimit = miterLimit;
       stroke.applyTo(paint, size);
+      shadow?.apply(paint, opacity);
       if (dashes.isEmpty) {
         outline.draw(canvas, paint);
       } else {

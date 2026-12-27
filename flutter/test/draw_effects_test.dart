@@ -23,4 +23,18 @@ void main() {
     scene.apply(w.batch(minor:2));
     expect(scene.buttonAt(const Offset(20,55)), isNull);
   });
+  test('direct and grouped shadows follow source alpha and offset', () async {
+    for (final grouped in [false, true]) {
+      final w = Writer();
+      w.node(1, 0x62, [0,0,20,20], () => w..u32(blue)..f32s([0,30,0]));
+      w.node(2, 2, [0,0,20,20], () => w.u32(red));
+      w.node(3, 0, [0,0,20,20], () {});
+      w..children(0,[1])..children(1,[grouped ? 3 : 2]);
+      if (grouped) w.children(3,[2]);
+      final pixel = await pixels(Scene()..apply(w.batch(minor:2)));
+      expect(pixel(10,10), red);
+      expect(pixel(25,10), clear);
+      expect(pixel(40,10), blue);
+    }
+  });
 }

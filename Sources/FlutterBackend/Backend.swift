@@ -145,7 +145,8 @@ public final class FlutterBackend: RenderBackend {
         case .color: .color
         case .textField: .textField
         case .button: .button
-        case .shape: .shape
+        case .shape(let shape): shape.shadow == nil ? .shape : .shadowedShape
+        case .effect(.shadow): .shadow
         case .image(let image): picture(of: image).kind
         case .scrollView: .scroll
         case .effect(.transform): .transform
@@ -233,7 +234,7 @@ public final class FlutterBackend: RenderBackend {
         case .effect(.tapTarget):
             if node.actions.primary == nil { report("gesture", node) } else { operations.u8(Wire.ButtonFlags.enabled | (node.actions.pressed == nil ? 0 : Wire.ButtonFlags.hearsPress)) }
         case .shape(let shape):
-            if shape.shadow != nil { report("Shape: shadow", node) }
+            if let shadow = shape.shadow { operations.dropShadow(shadow) }
             operations.shape(shape)
         case .image(let image):
             for part in image.unsupportedParts { report("Image: \(part)", node) }
@@ -255,6 +256,8 @@ public final class FlutterBackend: RenderBackend {
             if scroll.scrollRequestID != view.scrollRequest, node.contentAnimation != nil { report("scrollTo: its animation", node) }
             view.scrollRequest = scroll.scrollRequestID
             operations.scroll(scroll)
+        case .effect(.shadow(let shadow)):
+            operations.dropShadow(shadow)
         case let .effect(.transform(offset, scale, degrees, anchor)):
             for value in [offset.width, offset.height, scale.width, scale.height, CGFloat(degrees), anchor.x, anchor.y] {
                 operations.f32(value)

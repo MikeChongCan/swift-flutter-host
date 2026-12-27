@@ -53,7 +53,7 @@ enum Wire {
         case contentShape
         /// List, menu and slider gestures. A moving row also supplies the autoscroll band and speed.
         case gesture
-        case transform = 0x60, projection
+        case transform = 0x60, projection, shadow, shadowedShape
         /// Drawn as an error box with the name of what is missing.
         case unsupported = 255
     }
@@ -173,6 +173,13 @@ struct ByteWriter {
                 color(stop.color)
             }
         }
+    }
+
+    mutating func dropShadow(_ shadow: ResolvedShadow) {
+        color(shadow.color)
+        f32(max(0, shadow.radius))
+        f32(shadow.offset.width)
+        f32(shadow.offset.height)
     }
 
     mutating func shape(_ shape: ResolvedShape) {
