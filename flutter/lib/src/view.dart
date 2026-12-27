@@ -4,7 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart' show defaultTargetPlatform, kDebugMode;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart' show BoxParentData, RenderProxyBox, RenderShiftedBox;
-import 'package:flutter/services.dart' show SystemUiOverlayStyle;
+import 'package:flutter/services.dart' show SystemUiOverlayStyle, TextInputAction;
 import 'package:flutter/widgets.dart';
 
 import 'host.dart';
@@ -459,6 +459,7 @@ class SwiftTextFieldState extends State<SwiftTextField> {
       cursorHeight: lines == null ? null : (lines.height * ratio).ceil() / ratio,
       cursorColor: const Color(0xFF007AFF),
       backgroundCursorColor: const Color(0xFF8E8E93),
+      textInputAction: widget.node.accessibility?.adds(Trait.searchField) == true ? TextInputAction.search : null,
       onSubmitted: (_) => widget.host.send(HostEvent.submit, _id),
       onEditingComplete: () {},
       selectionControls: null,

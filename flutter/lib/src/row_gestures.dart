@@ -39,7 +39,10 @@ class RowGestures extends StatelessWidget {
 }
 
 /// Reserved negative accessibility action indices in Session.Event.
-enum _Phase { swipeStart, swipeUpdate, swipeEnd, moveStart, moveUpdate, moveEnd, cancel, menu, close }
+enum _Phase {
+  swipeStart, swipeUpdate, swipeEnd, moveStart, moveUpdate, moveEnd, cancel, menu, close,
+  sliderStart, sliderUpdate, sliderEnd, sliderCancel,
+}
 
 class _RowRecognizer extends OneSequenceGestureRecognizer {
   _RowRecognizer(this.host);
@@ -48,7 +51,7 @@ class _RowRecognizer extends OneSequenceGestureRecognizer {
   int? _pointer;
   bool _won = false;
   Offset _origin = Offset.zero, _position = Offset.zero;
-  SceneNode? _swipe, _hold, _close, _target, _scroll;
+  SceneNode? _slider, _swipe, _hold, _close, _target, _scroll;
   _Phase? _phase;
   Timer? _timer;
   late final _ticker = Ticker(_autoScroll);
@@ -81,10 +84,13 @@ class _RowRecognizer extends OneSequenceGestureRecognizer {
       }
       _close = open;
     }
-    _swipe = hits.where((node) => node.gesture!.canSwipe(1) || node.gesture!.canSwipe(-1)).firstOrNull;
-    _hold = hits.where((node) => node.gesture!.isHandle).firstOrNull ??
-        hits.where((node) => node.gesture!.hasMenu || node.gesture!.canMove).firstOrNull;
-    if (_swipe == null && _hold == null && _close == null) return;
+    _slider = hits.where((node) => node.gesture!.isSlider).firstOrNull;
+    if (_slider == null) {
+      _swipe = hits.where((node) => node.gesture!.canSwipe(1) || node.gesture!.canSwipe(-1)).firstOrNull;
+      _hold = hits.where((node) => node.gesture!.isHandle).firstOrNull ??
+          hits.where((node) => node.gesture!.hasMenu || node.gesture!.canMove).firstOrNull;
+      if (_swipe == null && _hold == null && _close == null) return;
+    }
     _pointer = event.pointer;
     _origin = _position = event.localPosition;
     super.addAllowedPointer(event);
@@ -100,7 +106,8 @@ class _RowRecognizer extends OneSequenceGestureRecognizer {
   }
 
   bool _isCurrent(SceneNode node) =>
-      identical(host.scene.nodes[node.id], node) && node.gesture != null && node.isTouchable && node.accessibility?.isDisabled != true;
+      identical(host.scene.nodes[node.id], node) && node.gesture != null &&
+      (node != _slider || node.gesture!.isSlider) && node.isTouchable && node.accessibility?.isDisabled != true;
 
   void _claim(SceneNode node, _Phase phase) {
     _timer?.cancel();
@@ -131,9 +138,16 @@ class _RowRecognizer extends OneSequenceGestureRecognizer {
       if (_scroll != null) _ticker.start();
     }
     _send(target, _phase!);
+    if (_phase == _Phase.sliderStart) _send(target, _Phase.sliderUpdate);
   }
 
   void _send(SceneNode node, _Phase phase) {
+    if (node.gesture!.isSlider) {
+      final point = phase == _Phase.sliderStart ? _origin : _position;
+      final local = MatrixUtils.transformPoint(Matrix4.inverted(node.toScene), point);
+      host.send(HostEvent.accessibilityAction, node.id, -1.0 - phase.index, local.dx, local.dy);
+      return;
+    }
     final delta = _position - _origin;
     final scroll = (_scroll?.scrollOffset.dy ?? 0) - _startOffset;
     host.send(HostEvent.accessibilityAction, node.id, -1.0 - phase.index, delta.dx, delta.dy + scroll);
@@ -157,13 +171,18 @@ class _RowRecognizer extends OneSequenceGestureRecognizer {
           _send(target, _Phase.swipeUpdate);
         } else if (_phase == _Phase.moveStart) {
           _send(target, _Phase.moveUpdate);
+        } else if (_phase == _Phase.sliderStart && _won) {
+          _send(target, _Phase.sliderUpdate);
         }
         return;
       }
       final delta = _position - _origin;
       if (delta.distance <= computeHitSlop(event.kind, gestureSettings)) return;
+      final slider = _slider;
       final swipe = _swipe;
-      if (swipe != null && _isCurrent(swipe) && delta.dx.abs() > delta.dy.abs() &&
+      if (slider != null && _isCurrent(slider) && delta.dx.abs() > delta.dy.abs()) {
+        _claim(slider, _Phase.sliderStart);
+      } else if (swipe != null && _isCurrent(swipe) && delta.dx.abs() > delta.dy.abs() &&
           (swipe.gesture!.isOpen || swipe.gesture!.canSwipe(delta.dx))) {
         _claim(swipe, _Phase.swipeStart);
         if (_target != null) _send(swipe, _Phase.swipeUpdate);
@@ -196,6 +215,7 @@ class _RowRecognizer extends OneSequenceGestureRecognizer {
     if (pointer == null) return;
     final target = _target;
     final phase = _phase;
+    final won = _won;
     _pointer = null;
     _won = false;
     _phase = null;
@@ -203,10 +223,14 @@ class _RowRecognizer extends OneSequenceGestureRecognizer {
     _ticker.stop();
     if (phase == null) resolve(GestureDisposition.rejected);
     stopTrackingPointer(pointer);
-    if (target != null && _isCurrent(target) && (phase == _Phase.swipeStart || phase == _Phase.moveStart)) {
-      _send(target, cancelled ? _Phase.cancel : phase == _Phase.swipeStart ? _Phase.swipeEnd : _Phase.moveEnd);
+    if (target != null && _isCurrent(target)) {
+      if (phase == _Phase.sliderStart && won) {
+        _send(target, cancelled ? _Phase.sliderCancel : _Phase.sliderEnd);
+      } else if (phase == _Phase.swipeStart || phase == _Phase.moveStart) {
+        _send(target, cancelled ? _Phase.cancel : phase == _Phase.swipeStart ? _Phase.swipeEnd : _Phase.moveEnd);
+      }
     }
-    _swipe = _hold = _close = _target = _scroll = null;
+    _slider = _swipe = _hold = _close = _target = _scroll = null;
     _startOffset = 0;
   }
 

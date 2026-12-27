@@ -1444,7 +1444,7 @@ private struct _PhoneSlider: View {
     @Environment(\.layoutDirection) private var direction
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\._sliderThumbVisibility) private var thumbVisibility
-    @GestureState private var dragging = false
+    @State private var drag = _SliderDragState()
 
     private var span: Double { range.upperBound - range.lowerBound }
     private var fraction: Double {
@@ -1454,9 +1454,11 @@ private struct _PhoneSlider: View {
 
     var body: some View {
         let rtl = direction == .rightToLeft
+        // Observe the binding here so the track and accessibility actions update together.
+        let fraction = self.fraction
         return HStack(spacing: 8) {
             if let first = rtl ? maximumLabel : minimumLabel { first }
-            track
+            track(fraction: fraction)
             if let last = rtl ? minimumLabel : maximumLabel { last }
         }
         ._accessibility { properties in
@@ -1472,7 +1474,7 @@ private struct _PhoneSlider: View {
         }
     }
 
-    private var track: some View {
+    private func track(fraction: Double) -> some View {
         GeometryReader { proxy in
             let width = proxy.size.width
             let thumb: CGFloat = thumbVisibility == .hidden ? 0 : min(37, width)
@@ -1495,15 +1497,19 @@ private struct _PhoneSlider: View {
                     Color.clear.onTapGesture { adjust(increment: !rtl) }
                 }
             }
-            .simultaneousGesture(DragGesture(minimumDistance: 4)
-                .updating($dragging) { _, active, _ in active = true }
-                .onChanged { update(at: $0.location.x, thumb: thumb, travel: travel) }
-                .onEnded { update(at: $0.location.x, thumb: thumb, travel: travel) },
-                isEnabled: isEnabled && travel > 0)
+            .modifier(_SliderDrag(enabled: isEnabled && span > 0 && travel > 0) { event in
+                let center = thumb / 2 + (rtl ? travel - position : position)
+                drag.handle(event, center: center, thumb: thumb, editing: onEditingChanged) { x in
+                    update(at: x, thumb: thumb, travel: travel)
+                }
+            })
+            .onChange(of: isEnabled && span > 0 && travel > 0) { _, enabled in
+                if !enabled { drag.finish() }
+            }
+            .onDisappear { drag.finish() }
         }
         .frame(minWidth: 0, idealWidth: 100, maxWidth: .infinity, minHeight: 44, maxHeight: 44)
         .opacity(isEnabled ? 1 : 0.5)
-        .onChange(of: dragging) { _, active in onEditingChanged(active) }
     }
 
     private func update(at x: CGFloat, thumb: CGFloat, travel: CGFloat) {
@@ -1529,6 +1535,68 @@ private struct _PhoneSlider: View {
             next = min(range.upperBound, range.lowerBound + count * step)
         }
         if next != value.wrappedValue { value.wrappedValue = next }
+    }
+}
+
+/// Keep the grab point and the editing callback across layout updates. Editing
+/// starts and ends at the events, even if the entire drag fits in one frame.
+@MainActor
+private final class _SliderDragState {
+    private var start: CGFloat?
+    private var offset: CGFloat = 0
+    private var editing: ((Bool) -> Void)?
+
+    func handle(_ event: PointerEvent, center: CGFloat, thumb: CGFloat, editing: @escaping (Bool) -> Void,
+                update: (CGFloat) -> Void) {
+        let x = event.location.x
+        switch event.phase {
+        case .began:
+            finish()
+            start = x
+            offset = abs(x - center) <= thumb / 2 ? x - center : 0
+        case .moved:
+            guard let start else { return }
+            if self.editing == nil {
+                guard abs(x - start) >= 4 else { return }
+                self.editing = editing
+                editing(true)
+            }
+            update(x - offset)
+        case .ended:
+            if self.editing != nil { update(x - offset) }
+            finish()
+        case .cancelled:
+            finish()
+        }
+    }
+
+    func finish() {
+        start = nil
+        let callback = editing
+        editing = nil
+        callback?(false)
+    }
+}
+
+private struct _SliderDrag: PlatformEffectModifier {
+    static var hasActions: Bool { true }
+    static var pathComponent: String { "sliderDrag" }
+    var isSimultaneousGesture: Bool { true }
+    let enabled: Bool
+    let handle: @MainActor (PointerEvent) -> Void
+
+    func effect(size: CGSize) -> DisplayEffect { enabled ? .tapTarget : .group }
+
+    func actions(modifier: Attribute<Self>) -> RenderActions {
+        var actions = RenderActions()
+        actions.isSliderDrag = true
+        actions.pointer = { [weak modifier] event in
+            AnyAttribute.withoutDependencies {
+                guard let current = modifier?.value, current.enabled else { return }
+                current.handle(event)
+            }
+        }
+        return actions
     }
 }
 

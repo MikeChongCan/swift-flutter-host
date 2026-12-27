@@ -21,6 +21,7 @@ void main() {
     bool button = true,
     bool disabled = false,
     bool handle = false,
+    bool slider = false,
     EdgeInsets edges = EdgeInsets.zero,
     TextDirection direction = TextDirection.ltr,
     double inset = 0,
@@ -53,6 +54,14 @@ void main() {
         })
         ..children(3, [5]);
     }
+    if (slider) {
+      writer
+        ..node(6, 13, [60, 18, 200, 44], () => writer.u8(64))
+        ..node(7, 4, [0, 0, 100, 44], () => writer.u8(1))
+        ..node(8, 4, [100, 0, 100, 44], () => writer.u8(1))
+        ..children(3, [6])
+        ..children(6, [7, 8]);
+    }
     writer.children(2, [if (flags & 8 != 0) 4, 3]);
     if (disabled) {
       writer
@@ -78,6 +87,57 @@ void main() {
       ),
     ));
   }
+
+  testWidgets('the slider takes a horizontal drag inside a swipeable row and keeps local coordinates', (tester) async {
+    await show(tester, 39, slider: true, direction: TextDirection.rtl, inset: 10);
+    final finger = await tester.startGesture(touch + const Offset(10, 0));
+    await tester.pump(hold);
+    await finger.moveBy(const Offset(-40, 2));
+    await finger.moveBy(const Offset(-60, 40));
+    await finger.up();
+    expect(events(), [
+      'gesture 6 -10.0 60.0 22.0',
+      'gesture 6 -11.0 20.0 24.0',
+      'gesture 6 -11.0 -40.0 64.0',
+      'gesture 6 -12.0 -40.0 64.0',
+    ]);
+    expect(host.scene.nodes[1]!.scrollOffset, Offset.zero);
+    await tester.pumpAndSettle();
+    expect(tester.binding.hasScheduledFrame, isFalse);
+    await tester.tapAt(touch + const Offset(10, 0));
+    expect(events().last, 'primary 7');
+    await tester.pumpAndSettle();
+    expect(tester.binding.hasScheduledFrame, isFalse);
+  });
+
+  testWidgets('a vertical drag on the slider scrolls even if it subsequently turns', (tester) async {
+    await show(tester, 39, slider: true);
+    final finger = await tester.startGesture(touch);
+    await finger.moveBy(const Offset(4, -35));
+    await finger.moveBy(const Offset(70, -35));
+    await tester.pump(hold);
+    expect(host.scene.nodes[1]!.scrollOffset.dy, greaterThan(0));
+    await finger.up();
+    expect(events(), isEmpty);
+    await tester.pumpAndSettle();
+    expect(tester.binding.hasScheduledFrame, isFalse);
+  });
+
+  testWidgets('slider cancellation ends once and leaves the next touch free', (tester) async {
+    await show(tester, 0, slider: true, scroll: false);
+    final finger = await tester.startGesture(touch);
+    await finger.moveBy(const Offset(40, 0));
+    await finger.cancel();
+    await tester.tapAt(touch + const Offset(60, 0));
+    expect(events(), [
+      'gesture 6 -10.0 60.0 22.0',
+      'gesture 6 -11.0 100.0 22.0',
+      'gesture 6 -13.0 100.0 22.0',
+      'primary 8',
+    ]);
+    await tester.pumpAndSettle();
+    expect(tester.binding.hasScheduledFrame, isFalse);
+  });
 
   testWidgets('horizontal drag sends total translation, ends once and cancels the button tap', (tester) async {
     await show(tester, 32);

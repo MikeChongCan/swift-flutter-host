@@ -51,11 +51,14 @@ enum Wire {
         case untouchable
         /// A hit path, followed by the even-odd fill flag.
         case contentShape
-        /// List and menu gestures. A moving row also supplies the autoscroll band and speed.
+        /// List, menu and slider gestures. A moving row also supplies the autoscroll band and speed.
         case gesture
         /// Drawn as an error box with the name of what is missing.
         case unsupported = 255
     }
+
+    /// A slider track receives pointer positions local to this node.
+    static let sliderDrag: UInt8 = 64
 }
 
 struct ByteWriter {

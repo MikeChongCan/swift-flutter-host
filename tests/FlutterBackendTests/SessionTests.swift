@@ -818,6 +818,98 @@ struct Batch {
         #expect(frame(session, 101).reports.isEmpty)
     }
 
+    @Test func phoneSearchKeepsItsFieldAndStopsRequestingFrames() throws {
+        struct Page: View {
+            @State var query = ""
+            @State var submitted = ""
+            var body: some View {
+                NavigationStack {
+                    List {
+                        Text("Query=\(query)")
+                        Text("Sent=\(submitted)")
+                    }
+                    .navigationTitle("Tasks")
+                    .searchable(text: $query, prompt: "Search titles and notes")
+                    .onSubmit(of: .search) { submitted = query }
+                }
+            }
+        }
+        let host = session(Page())
+        let start = frame(host, 100)
+        let id = try #require(start.fields.first)
+        #expect(start.spoken[id]?.label == "Search titles and notes")
+        #expect(start.spoken[id]?.added == AccessibilityTraits.isSearchField.rawValue)
+        #expect(!start.reports.contains("searchable"))
+        #expect(!start.reports.contains("accessibility trait isSearchField"))
+        #expect(!host.requestFrame() && !host.mustWake)
+        host.handle(.focusGained, node: id, a: 0)
+        let focus = frame(host, 101)
+        let cancel = try #require(focus.spoken.first { $0.value.label == "Cancel" }?.key)
+        #expect(!host.requestFrame() && !host.mustWake)
+        host.edit(.init(text: "Bake", selection: 4..<4), node: id, sequence: 1)
+        let typed = frame(host, 102)
+        let clear = try #require(typed.spoken.first { $0.value.label == "Clear" }?.key)
+        #expect(typed.texts.values.contains("Query=Bake"))
+        #expect(host.field?.id == id)
+        #expect(!host.requestFrame() && !host.mustWake)
+        host.handle(.submit, node: id, a: 0)
+        #expect(frame(host, 103).texts.values.contains("Sent=Bake"))
+        #expect(!host.requestFrame() && !host.mustWake)
+        host.handle(.primary, node: clear, a: 0)
+        #expect(frame(host, 104).texts.values.contains("Query="))
+        #expect(!host.requestFrame() && !host.mustWake)
+        host.handle(.primary, node: cancel, a: 0)
+        _ = frame(host, 105)
+        #expect(!host.requestFrame() && !host.mustWake)
+    }
+
+    @Test func sliderDragUsesLocalCoordinatesAndReturnsToIdle() throws {
+        struct Screen: View {
+            @State var level = 0.5
+            let editing: (Bool) -> Void
+            var body: some View {
+                Slider(value: $level, step: 0.25) { Text("Volume") } onEditingChanged: { editing($0) }
+                    .frame(width: 200)
+                    .environment(\.layoutDirection, .rightToLeft)
+            }
+        }
+        var editing: [Bool] = []
+        let host = session(Screen { editing.append($0) })
+        let first = frame(host, 100)
+        let id = try #require(first.gestures.first { $0.value == 64 }?.key)
+        let spoken = try #require(first.spoken.first { $0.value.label == "Volume" }?.key)
+        #expect(first.reports.isEmpty)
+        #expect(first.frames[id] == CGSize(width: 200, height: 44))
+        #expect(first.spoken[spoken]?.actions == ["increment ", "decrement "])
+        #expect(!host.requestFrame())
+
+        host.handle(.accessibilityAction, node: id, a: -10, b: 100, c: 22)
+        host.handle(.accessibilityAction, node: id, a: -11, b: 60, c: 22)
+        #expect(editing == [true])
+        #expect(host.requestFrame())
+        #expect(frame(host, 101).spoken[spoken]?.value == 0.75.formatted(.percent))
+        #expect(!host.requestFrame())
+        host.handle(.accessibilityAction, node: id, a: -12, b: -10, c: 22)
+        let last = frame(host, 102)
+        #expect(last.spoken[spoken]?.value == 1.0.formatted(.percent))
+        #expect(last.spoken[spoken]?.actions == ["decrement "])
+        #expect(editing == [true, false])
+        #expect(!host.requestFrame() && !host.mustWake)
+
+        host.handle(.accessibilityAction, node: spoken, a: 0)
+        #expect(frame(host, 103).spoken[spoken]?.value == 0.75.formatted(.percent))
+        #expect(editing == [true, false, true, false])
+        #expect(!host.requestFrame() && !host.mustWake)
+
+        // A drag shorter than a frame still brackets the binding write once.
+        host.handle(.accessibilityAction, node: id, a: -10, b: 60, c: 22)
+        host.handle(.accessibilityAction, node: id, a: -11, b: 100, c: 22)
+        host.handle(.accessibilityAction, node: id, a: -13, b: 0, c: 22)
+        #expect(editing == [true, false, true, false, true, false])
+        #expect(frame(host, 104).spoken[spoken]?.value == 0.5.formatted(.percent))
+        #expect(!host.requestFrame() && !host.mustWake)
+    }
+
     @Test func listSwipeUsesOneStableNodeAndCommitsOnlyOnce() throws {
         var deletes: [IndexSet] = []
         let host = session(List {

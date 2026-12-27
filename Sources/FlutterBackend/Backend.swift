@@ -138,6 +138,7 @@ public final class FlutterBackend: RenderBackend {
 
     private func kind(of node: RenderNode) -> Wire.NodeKind {
         if node.actions.listGesture != nil || node.actions.secondaryClick != nil { return .gesture }
+        if node.actions.isSliderDrag && node.content == .effect(.tapTarget) { return .gesture }
         return switch node.content {
         case .empty, .effect(.group): .container
         case .text: .text
@@ -190,7 +191,7 @@ public final class FlutterBackend: RenderBackend {
         begin(.content, view.id)
         operations.u8(view.kind.rawValue)
         if view.kind == .gesture {
-            let flags = node.actions.listGesture?.flags ?? 0
+            let flags = node.actions.isSliderDrag ? Wire.sliderDrag : node.actions.listGesture?.flags ?? 0
             operations.u8(flags | (node.actions.secondaryClick == nil ? 0 : 4))
             if flags & 2 != 0 {
                 operations.f32(ListGestureAction.autoScrollBand)
@@ -416,7 +417,10 @@ public final class FlutterBackend: RenderBackend {
     public func decodeImage(_ data: Data, scale: CGFloat) -> PlatformImage? { report("image data", nil); return nil }
     public func updateAccessibility(of view: AnyObject, node: RenderNode) {
         guard let properties = node.accessibility else { return }
-        for part in properties.unsupportedParts { report(part, node) }
+        var diagnostics = properties
+        // Flutter uses this trait on editors for the keyboard's Search action.
+        if case .textField = node.content { diagnostics.addedTraits.remove(.isSearchField) }
+        for part in diagnostics.unsupportedParts { report(part, node) }
         begin(.accessibility, (view as! SceneNode).id)
         operations.accessibility(properties)
     }
