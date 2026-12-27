@@ -399,9 +399,14 @@ class SceneNode {
     return null;
   }
 
-  bool _acceptsTouch(ui.Offset local) =>
-      _childClip?.contains(local) != false && hitPath?.contains(local) != false &&
-      (kind != NodeKind.button && kind != NodeKind.gesture || _wrappedShapeContains(local) != false);
+  /// Null excludes the whole branch. Outside the frame, children can still
+  /// take a touch. An explicit content shape defines the control's own area.
+  bool? _isInside(ui.Offset local, ui.Rect bounds) {
+    if (_childClip?.contains(local) == false) return null;
+    final shape = kind == NodeKind.button || kind == NodeKind.gesture ? _wrappedShapeContains(local) : hitPath?.contains(local);
+    if (shape != null) return shape ? true : null;
+    return bounds.contains(local);
+  }
 
   /// Whether a scroll view has a size and content. Without them its first offset is not known yet.
   bool get hasScrollSizes => scroll?.extent.isEmpty == false && !frame.isEmpty;
@@ -889,7 +894,9 @@ class Scene {
   SceneNode? _buttonOrFieldAt(SceneNode node, ui.Offset position) {
     if (node.isMaskSource || node.totalOpacity <= 0 || node.kind == NodeKind.untouchable) return null;
     final local = node.toLocal(position);
-    if (local == null || !node._acceptsTouch(local)) return null;
+    if (local == null) return null;
+    final isInside = node._isInside(local, ui.Offset.zero & node.frame.size);
+    if (isInside == null) return null;
     if (node.coversActions(local)) return _buttonOrFieldAt(node.children.last, local);
     for (final child in node.children.reversed) {
       final hit = _buttonOrFieldAt(child, local + node.scrollOffset);
@@ -897,8 +904,8 @@ class Scene {
     }
     // The backdrop belongs to the modal. Empty space in a sheet must not
     // fall through to a button or an editable field in the presenting page.
-    if (node.accessibility?.adds(Trait.modal) == true || node.kind == NodeKind.sheet && (ui.Offset.zero & node.frame.size).contains(local)) return node;
-    if (!(ui.Offset.zero & node.frame.size).contains(local)) return null;
+    if (node.accessibility?.adds(Trait.modal) == true || node.kind == NodeKind.sheet && isInside) return node;
+    if (!isInside) return null;
     return node.kind == NodeKind.textField || (node.kind == NodeKind.button && node.isEnabled) ? node : null;
   }
 
@@ -927,9 +934,10 @@ class Scene {
   SceneNode? _hit(SceneNode node, ui.Offset position, {List<SceneNode>? scrolls, List<SceneNode>? gestures}) {
     if (node.isMaskSource || node.totalOpacity <= 0 || node.kind == NodeKind.untouchable) return null;
     final local = node.toLocal(position);
-    if (local == null || !node._acceptsTouch(local)) return null;
+    if (local == null) return null;
     final (shift, size) = node.kind == NodeKind.shape ? node._placement : (ui.Offset.zero, node.frame.size);
-    final isInside = (shift & size).contains(local);
+    final isInside = node._isInside(local, shift & size);
+    if (isInside == null) return null;
     SceneNode? hit;
     for (final child in node.children.reversed) {
       hit = _hit(child, local + node.scrollOffset, scrolls: scrolls, gestures: gestures);

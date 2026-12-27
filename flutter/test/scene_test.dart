@@ -85,6 +85,38 @@ void main() {
     expect(scene.buttonAt(const Offset(22, 22))?.id, 1);
   });
 
+  test('transformed content shapes extend buttons and gestures past their layout frames', () {
+    for (final kind in [4, 0x90]) {
+      final w = Writer();
+      const frame = [0.0, 0.0, 100.0, 100.0];
+      w
+        ..node(1, kind, frame, () {
+          w.u8(kind == 4 ? 1 : 8);
+          if (kind == 0x90) w.f32s([-1, -1, 10]);
+        })
+        ..node(2, 0x60, frame, () => w.f32s([0, 0, 2, 2, 0, .5, .5]))
+        ..node(3, 12, frame, () {
+          w.rectangle(0, 0, 100, 100);
+          w.u8(0);
+        })
+        ..children(0, [1])
+        ..children(1, [2])
+        ..children(2, [3]);
+      final scene = Scene()..apply(w.batch(minor: 2));
+      scene.nodes[3]!.hitPath = Path()..addOval(const Rect.fromLTWH(0, 0, 100, 100));
+      bool hits(Offset point) => kind == 4 ? scene.buttonAt(point)?.id == 1 : scene.gesturesAt(point).any((node) => node.id == 1);
+      expect(hits(const Offset(140, 50)), isTrue);
+      expect(hits(const Offset(140, 0)), isFalse);
+      scene.apply((Writer()..op(2, 2)..u8(0x61)..f32s([1, 0, 0, 0, 1, 0, 90, 0, 1])).batch(minor: 2));
+      expect(hits(const Offset(140, 50)), isTrue);
+      expect(hits(const Offset(10, 50)), isFalse);
+      scene.apply((Writer()..op(2, 2)..u8(0x60)..f32s([0, 0, 1, 1, 45, .5, .5])).batch(minor: 2));
+      scene.nodes[3]!.hitPath = Path()..addRect(const Rect.fromLTWH(0, 0, 100, 100));
+      expect(hits(const Offset(110, 50)), isTrue);
+      expect(hits(const Offset(110, 70)), isFalse);
+    }
+  });
+
   test('empty modal space blocks the page but keeps the sheet interactive', () {
     final writer = Writer();
     writer
