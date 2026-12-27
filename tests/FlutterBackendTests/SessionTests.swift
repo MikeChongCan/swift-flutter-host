@@ -887,6 +887,13 @@ struct Batch {
         #expect(lines.contains { $0.contains("share") })
     }
 
+    @Test func partialLayerSupportIsReported() {
+        let host = session(TextField("a", text: .constant("")).blur(radius: 2).blendMode(.plusDarker))
+        let reports = frame(host, 100).reports
+        #expect(reports.contains("blur on TextField"))
+        #expect(reports.contains("blendMode plusDarker"))
+    }
+
     @Test func layersAndAlignedMasks() {
         let host = session(Color.red.frame(width: 80, height: 40)
             .mask(alignment: .trailing) { Color.white.frame(width: 20) }

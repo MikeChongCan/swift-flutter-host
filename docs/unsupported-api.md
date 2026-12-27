@@ -13,12 +13,12 @@ APIs that the engine does not declare fail to compile. The same is true for `URL
 When an app runs in debug mode (`kDebugMode` is true):
 
 - **Red banner in the bottom-right corner (`UnsupportedBanner`):** shows `<N> not supported`. Tap it to expand the list of reported API names (each name appears once). This includes:
-  - Modifiers that the engine accepts without carrying out (such as `blur`, `onHover`, `searchable`, `toolbar`)
-  - Backend features not yet implemented (such as `file dialog`, `share`, `image data`)
+  - Modifiers that the engine accepts without carrying out (such as `geometryGroup`, `onHover`, `searchable`, `toolbar`)
+  - Backend features not yet implemented (such as `file dialog`, `share`, inline image data in `Text`)
   - Missing asset images or unmapped/fallback system symbols
   - Dart services unavailable on the current platform (such as `sensoryFeedback` on Windows)
   - Custom notes added with `UnsupportedNotes.shared.add(...)`
-- **Red placeholder box in place of the view:** unsupported render nodes (for example `Toggle`, `Slider`, `DatePicker`, `Canvas`, missing images, or a `UIViewRepresentable` that draws content) are drawn as a red-bordered rectangle with the node's name in red text.
+- **Red placeholder box in place of the view:** unsupported render nodes (for example `Toggle`, `Slider`, `DatePicker`, missing images, or a `UIViewRepresentable` that draws content) are drawn as a red-bordered rectangle with the node's name in red text.
 
 ## 3. In release builds (log only)
 
@@ -46,3 +46,9 @@ The Flutter backend collects `UnsupportedNotes.shared` on the next batch, shows 
 ## Current gaps in reporting
 
 As measured in [API status](API-STATUS.md), 44 declared view modifiers compile and do nothing; 42 of them report to the app, and 2 do not yet.
+
+## Drawing limits
+
+Flutter applies scene transforms to text fields and scroll indicators. Flutter paints those widgets separately, so their pixels cannot be included in a scene shadow, blur, mask, blend or compositing group. The backend reports the affected widget and modifier. Shapes used as clip paths also clip embedded widgets.
+
+The default drawing group uses the same isolated layer as a compositing group. The opaque optimization and linear color modes report missing support. Blend modes use Flutter equivalents except for `plusDarker`, which reports and falls back to normal compositing. Canvas reports asynchronous rendering and linear color modes.

@@ -384,6 +384,7 @@ public final class FlutterBackend: RenderBackend {
         case .color(let color):
             operations.color(color)
         case .textField(let field):
+            reportLayerLimitations("TextField", node)
             for part in field.unsupportedParts { report("TextField: \(part)", node) }
             let carriesText = focusedField != view.id
             operations.bool(carriesText)
@@ -442,6 +443,7 @@ public final class FlutterBackend: RenderBackend {
                 operations.string(name)
             }
         case .scrollView(let scroll):
+            if scroll.showsIndicators { reportLayerLimitations("scroll indicators", node) }
             for part in scroll.unsupportedParts { report("ScrollView: \(part)", node) }
             if scroll.scrollRequestID != view.scrollRequest, node.contentAnimation != nil { report("scrollTo: its animation", node) }
             view.scrollRequest = scroll.scrollRequestID
@@ -484,6 +486,28 @@ public final class FlutterBackend: RenderBackend {
         if case .image(let image) = node.content {
             begin(.pictureName, view.id)
             operations.string(image.spokenName)
+        }
+    }
+
+    // Embedded widgets share transforms and clips with the scene but are
+    // painted between pictures and cannot contribute to ancestor layers.
+    private func reportLayerLimitations(_ widget: String, _ node: RenderNode) {
+        var parent = node.parent
+        while let ancestor = parent {
+            switch ancestor.content {
+            case .effect(.shadow(let shadow)) where shadow.color.opacity > 0:
+                report("shadow on \(widget)", node)
+            case .effect(.blur(let radius, _)) where radius > 0:
+                report("blur on \(widget)", node)
+            case .effect(.mask):
+                report("mask on \(widget)", node)
+            case .effect(.blendMode(let mode)) where mode != .normal:
+                report("blendMode on \(widget)", node)
+            case .effect(.compositingGroup):
+                report("compositingGroup with \(widget)", node)
+            default: break
+            }
+            parent = ancestor.parent
         }
     }
 
