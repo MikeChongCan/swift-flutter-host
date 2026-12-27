@@ -101,6 +101,8 @@ struct PhonePickerTests {
                 return view.absoluteFrame
             }.sorted { $0.minY < $1.minY }
             try #require(marks.count == 2)
+            let value = try #require(host.view(withText: "Pine"))
+            #expect(abs(value.absoluteFrame.maxX - (357 - 38.0 / 3 - 4)) < 0.001)
             for mark in marks {
                 #expect(abs(mark.width - 26.0 / 3) < 0.001)
                 #expect(mark.height == 5)

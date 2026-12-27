@@ -261,9 +261,18 @@ struct PhoneListTests {
             Text("Last")
         }.environment(\.layoutDirection, .rightToLeft))
         let symbol = try #require(host.allViews.first { view in
-            if case .image(let image) = view.content { return image.source == .system("chevron.left") }
+            if case .shape(let shape) = view.content { return shape.lineWidth == 1.92 }
             return false
         })
+        if case .shape(let mark) = symbol.content {
+            try #require(mark.path.elements.count == 3)
+            guard case .move(let base) = mark.path.elements.first,
+                  case .line(let point) = mark.path.elements[1] else {
+                Issue.record("Missing disclosure path")
+                return
+            }
+            #expect(point.x < base.x)
+        }
         #expect(symbol.accessibility?.isHidden == true)
         #expect(abs(symbol.absoluteFrame.midX - (36 + 35.0 / 6)) < 0.001)
         #expect(host.view(withText: "Next")?.absoluteFrame.maxX == 366)

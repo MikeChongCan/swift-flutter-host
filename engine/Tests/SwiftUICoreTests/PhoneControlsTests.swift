@@ -64,7 +64,11 @@ struct PhoneControlsTests {
             NavigationLink("Beacon") { Text("Details") }
         }, size: CGSize(width: 393, height: 200), interfaceFamily: .phone)
         let chevron = try #require(host.allViews.first { view in
-            if case .image(let image) = view.content { return image.source == .system("chevron.right") }
+            if case .shape(let mark) = view.content, mark.path.elements.count == 3 {
+                #expect(mark.lineWidth == 1.92)
+                #expect(mark.strokeStyle?.lineCap == .round && mark.strokeStyle?.lineJoin == .round)
+                return true
+            }
             return false
         }).absoluteFrame
         #expect(chevron.size == CGSize(width: 7, height: 12))

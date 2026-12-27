@@ -43,6 +43,9 @@ extension SessionTests {
         for scheme in [ColorScheme.light, .dark] {
             let batch = try listColors(scheme)
             let separator: UInt32 = scheme == .dark ? 0x21FF_FFFF : 0x1700_0000
+            let mark = try #require(batch.shapes.first { $0.size == CGSize(width: 7, height: 12) })
+            #expect(mark.stroke == (scheme == .dark ? 0x4DEB_EBF5 : 0x4D3C_3C43))
+            #expect(abs(mark.lineWidth - 1.92) < 0.001)
             let lines = batch.colorValues.filter { id, _ in
                 guard let size = batch.frames[id] else { return false }
                 return size.width > 0 && size.height > 0 && size.height <= 1
