@@ -134,7 +134,14 @@ class GestureContent {
         touchFlags = reader.u8(),
         drag = reader.f32(),
         hold = reader.f32(),
-        tolerance = reader.f32();
+        tolerance = reader.f32() {
+    if (touchFlags! & 32 != 0) {
+      final count = reader.u8();
+      extraHolds = [for (var i = 0; i < count; i++) (reader.f32(), reader.f32())];
+    }
+  }
+
+  List<(double, double)> extraHolds = const [];
 
   int? touchFlags;
   double drag = -1, hold = -1, tolerance = 0;
