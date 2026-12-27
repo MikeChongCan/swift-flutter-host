@@ -185,6 +185,31 @@ void main() {
     handle.dispose();
   });
 
+  testWidgets('a phone row speaks its label and offers menu, delete and move actions', (tester) async {
+    final handle = tester.ensureSemantics();
+    await show(tester, (writer) => writer
+      ..node(1, 13, [0, 0, 250, 64], () {
+        writer.u8(38);
+        writer.f32s([40, 200]);
+      })
+      ..says(1, children: 3, actions: [(4, ''), (3, 'Delete'), (3, 'Move down')])
+      ..button(2, [0, 0, 250, 64])
+      ..text(3, [0, 0, 250, 64], 'Groceries')
+      ..children(2, [3])
+      ..children(1, [2])
+      ..children(0, [1]));
+    final row = find1(tester, 'Groceries');
+    perform(row, SemanticsAction.longPress);
+    expect(library.events.last, 'accessibilityAction 1 0.0');
+    final actions = row.getSemanticsData().customSemanticsActionIds!;
+    expect(actions.map((id) => CustomSemanticsAction.getAction(id)!.label), ['Delete', 'Move down']);
+    perform(row, SemanticsAction.customAction, actions.last);
+    expect(library.events.last, 'accessibilityAction 1 2.0');
+    perform(row, SemanticsAction.tap);
+    expect(library.events.last, 'primary 2');
+    handle.dispose();
+  });
+
   testWidgets('a combined row has the switch and the actions of what is in it, and leaves out disabled buttons', (tester) async {
     final handle = tester.ensureSemantics();
     await show(tester, (writer) => writer

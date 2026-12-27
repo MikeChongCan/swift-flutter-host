@@ -49,6 +49,10 @@ enum Wire {
         case scroll
         /// `allowsHitTesting(false)`: nothing in it takes a touch.
         case untouchable
+        /// A hit path, followed by the even-odd fill flag.
+        case contentShape
+        /// List and menu gestures. A moving row also supplies the autoscroll band and speed.
+        case gesture
         /// Drawn as an error box with the name of what is missing.
         case unsupported = 255
     }
@@ -261,15 +265,20 @@ struct ByteWriter {
         color(text.color)
         i32(text.lineLimit ?? 0)
         let firstImage = text.runs.first { $0.image != nil }?.image
+        let hasLines = text.strikethrough || text.underline || text.runs.contains(where: \.hasLines)
         var flags: UInt8 = text.alignment == .leading ? 0 : text.alignment == .center ? 1 : 2
         if firstImage != nil { flags |= 0x80 }
-        if firstImage?.layoutDirection == .rightToLeft { flags |= 0x40 }
+        if (firstImage?.layoutDirection ?? text.layoutDirection) == .rightToLeft { flags |= 0x40 }
+        if hasLines { flags |= 0x20 }
         u8(flags)
         f32(text.tracking)
         f32(text.lineSpacing)
         string(text.string)
-        guard firstImage != nil else { return }
+        if firstImage != nil { inlineSymbols(text) }
+        if hasLines { decorations(text) }
+    }
 
+    private mutating func inlineSymbols(_ text: ResolvedText) {
         // Flutter indexes the paragraph in UTF-16, including literal U+FFFC.
         let countOffset = count
         i32(0)
@@ -283,6 +292,24 @@ struct ByteWriter {
             written += 1
         }
         overwrite(written, at: countOffset)
+    }
+
+    /// UTF-16 ranges, followed by the lines, pattern and colour of each run.
+    private mutating func decorations(_ text: ResolvedText) {
+        let runs = text.effectiveRuns
+        i32(runs.filter(\.hasLines).count)
+        var offset = 0
+        for run in runs {
+            let end = offset + run.string.utf16.count
+            defer { offset = end }
+            guard run.hasLines else { continue }
+            i32(offset)
+            i32(end)
+            u8((run.underline ? 1 : 0) | (run.strikethrough ? 2 : 0))
+            let style = run.strikethroughStyle ?? run.underlineStyle
+            u8(style?.pattern == .dot ? 1 : style?.pattern == .dash ? 2 : 0)
+            color(style?.color ?? text.color)
+        }
     }
 }
 
@@ -342,6 +369,10 @@ extension Font.Weight {
     }
 }
 
+private extension ResolvedText.Run {
+    var hasLines: Bool { strikethrough || underline }
+}
+
 extension ResolvedText {
     /// What this version of the wire format cannot say. Reported, never dropped in silence.
     var unsupportedParts: [String] {
@@ -352,10 +383,14 @@ extension ResolvedText {
             var uniform = self
             uniform.runs = []
             let base = uniform.effectiveRuns[0]
-            var styled = !runs.contains { $0.image != nil }
+            var styled = !runs.contains { $0.image != nil || $0.hasLines }
             for run in runs {
                 var expected = base
                 expected.string = run.string
+                expected.strikethrough = run.strikethrough
+                expected.underline = run.underline
+                expected.strikethroughStyle = run.strikethroughStyle
+                expected.underlineStyle = run.underlineStyle
                 if let image = run.image {
                     expected.image = image
                     expected.font = run.font
@@ -374,7 +409,16 @@ extension ResolvedText {
             }
             if styled { parts.append("styled runs") }
         }
-        if strikethrough || underline { parts.append("strikethrough, underline") }
+        for run in effectiveRuns where run.hasLines {
+            if run.image != nil { parts.append("text decoration on inline image") }
+            if let strike = run.strikethroughStyle, let underline = run.underlineStyle, strike != underline {
+                parts.append("different underline and strikethrough styles, using strikethrough for both")
+            }
+            let pattern = (run.strikethroughStyle ?? run.underlineStyle)?.pattern
+            if pattern == .dashDot || pattern == .dashDotDot {
+                parts.append("text decoration pattern, using solid")
+            }
+        }
         if baselineOffset != 0 { parts.append("baselineOffset") }
         if lineSpacing != 0 { parts.append("lineSpacing") }
         if background != nil { parts.append("text background") }
@@ -476,7 +520,6 @@ extension RenderActions {
     /// Actions of events that Dart does not send. (`pointer`: see `.tapTarget`.)
     var neverSent: [String] {
         var parts: [String] = []
-        if secondaryClick != nil { parts.append("contextMenu") }
         if hover != nil || hoverLocation != nil { parts.append("onHover") }
         if drop != nil { parts.append("onDrop") }
         if dragItem != nil { parts.append("onDrag") }

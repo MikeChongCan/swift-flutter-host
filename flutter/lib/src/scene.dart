@@ -30,6 +30,9 @@ enum NodeKind {
   scroll(10),
   /// Nothing in it takes a touch.
   untouchable(11),
+  /// Changes hit testing without cutting the painting.
+  contentShape(12),
+  gesture(13),
   unsupported(255);
 
   const NodeKind(this.code);
@@ -102,6 +105,24 @@ class ScrollContent {
   bool get bouncesOnlyIfLargeVertically => _bounce & 2 != 0;
 }
 
+/// The directions are physical. Swift resolves leading and trailing before sending them.
+class GestureContent {
+  GestureContent.read(WireReader reader) : _flags = reader.u8() {
+    if (canMove) {
+      edge = reader.f32();
+      speed = reader.f32();
+    }
+  }
+
+  final int _flags;
+  double edge = 0, speed = 0;
+  bool get canMove => _flags & 2 != 0;
+  bool get hasMenu => _flags & 4 != 0;
+  bool get isOpen => _flags & 8 != 0;
+  bool get isHandle => _flags & 16 != 0;
+  bool canSwipe(double dx) => _flags & (dx > 0 ? 1 : 32) != 0;
+}
+
 /// One node of Swift's render tree. Positions are relative to the parent.
 class SceneNode {
   SceneNode(this.id, [this._scene]);
@@ -128,6 +149,7 @@ class SceneNode {
   ShownImage? shownImage;
 
   WirePath? _clip;
+  ui.Path? hitPath;
   ui.Path? get clip => _clip?.path;
   set clip(ui.Path? value) => _clip = value == null ? null : WirePath.native(value);
 
@@ -149,6 +171,10 @@ class SceneNode {
   }
 
   ScrollContent? scroll;
+  GestureContent? gesture;
+
+  /// A held row must follow the finger on every frame, without an animation per step.
+  void Function(double offset)? jumpVertically;
 
   /// How far the children are moved to the left and up. Zero for all but scroll views.
   ui.Offset scrollOffset = ui.Offset.zero;
@@ -184,7 +210,7 @@ class SceneNode {
   /// Whether the node has a picture of its own, not only that of its children.
   bool get drawsItself => switch (kind) {
     NodeKind.text || NodeKind.color || NodeKind.unsupported || NodeKind.shape || NodeKind.image || NodeKind.symbol => true,
-    NodeKind.container || NodeKind.textField || NodeKind.button || NodeKind.opacity || NodeKind.clip || NodeKind.scroll || NodeKind.untouchable => false,
+    NodeKind.container || NodeKind.textField || NodeKind.button || NodeKind.opacity || NodeKind.clip || NodeKind.scroll || NodeKind.untouchable || NodeKind.contentShape || NodeKind.gesture => false,
   };
 
   bool isEnabled = true;
@@ -279,6 +305,27 @@ class SceneNode {
 
   ui.Rect? get childClipBounds => _childClip?.getBounds();
 
+  /// For `.contentShape(...).onTapGesture`, the tap target wraps the shape.
+  /// Follow only the single chain of effects, never a sibling or another control.
+  bool? _wrappedShapeContains(ui.Offset local) {
+    var node = this;
+    while (node.children.length == 1) {
+      node = node.children.single;
+      if (node.kind == NodeKind.untouchable) return false;
+      if (node.kind != NodeKind.contentShape && node.kind != NodeKind.opacity &&
+          node.kind != NodeKind.clip && node.kind != NodeKind.container) break;
+      final next = node.toLocal(local);
+      if (next == null || node._childClip?.contains(next) == false) return false;
+      local = next;
+      if (node.hitPath case final path?) return path.contains(local);
+    }
+    return null;
+  }
+
+  bool _acceptsTouch(ui.Offset local) =>
+      _childClip?.contains(local) != false && hitPath?.contains(local) != false &&
+      (kind != NodeKind.button && kind != NodeKind.gesture || _wrappedShapeContains(local) != false);
+
   /// Whether a scroll view has a size and content. Without them its first offset is not known yet.
   bool get hasScrollSizes => scroll?.extent.isEmpty == false && !frame.isEmpty;
 
@@ -308,6 +355,14 @@ class SceneNode {
       if (node.kind == NodeKind.untouchable || node.totalOpacity <= 0) return false;
     }
     return true;
+  }
+
+  /// The actions are behind the translated body. Only the uncovered strip can take their taps.
+  bool coversActions(ui.Offset local) {
+    if (gesture?.isOpen != true || children.isEmpty) return false;
+    final body = children.last;
+    final point = body.toLocal(local);
+    return point != null && (ui.Offset.zero & body.frame.size).contains(point);
   }
 
   /// With that of everything around it.
@@ -412,6 +467,9 @@ class Scene {
   }
 
   final _scrolls = <SceneNode>{};
+  final _gestures = <SceneNode>{};
+  bool get hasGestures => _gestures.isNotEmpty;
+  SceneNode? get openRow => _gestures.where((node) => node.gesture!.isOpen && node.isTouchable).firstOrNull;
 
   /// What a screen reader finds. Made when one asks, from the scene as it was last shown.
   List<SpokenElement> get spoken => _spoken ??= spokenElements(this);
@@ -481,6 +539,7 @@ class Scene {
         node._release();
         nodes.remove(id);
         _scrolls.remove(node);
+        _gestures.remove(node);
       case 6:
         node
           ..opacity = reader.f32()
@@ -508,6 +567,7 @@ class Scene {
     node
       ..kind = NodeKind.of(reader.u8())
       .._clip = null
+      ..hitPath = null
       ..contentOpacity = 1;
     node.symbol?.dispose();
     // The file stays while only the colour of a picture changes.
@@ -522,7 +582,11 @@ class Scene {
         ..scroll = null
         ..scrollOffset = ui.Offset.zero;
     }
+    if (_gestures.remove(node)) node.gesture = null;
     switch (node.kind) {
+      case NodeKind.gesture:
+        node.gesture = GestureContent.read(reader);
+        _gestures.add(node);
       case NodeKind.container || NodeKind.untouchable:
         break;
       case NodeKind.text:
@@ -551,6 +615,10 @@ class Scene {
         node.contentOpacity = reader.f32();
       case NodeKind.clip:
         node._clip = WirePath.read(reader);
+      case NodeKind.contentShape:
+        final path = WirePath.read(reader).path;
+        if (reader.flag()) path.fillType = ui.PathFillType.evenOdd;
+        node.hitPath = path;
       case NodeKind.image:
         node.image = WireImage.read(reader);
         _showImage(node);
@@ -595,7 +663,8 @@ class Scene {
   SceneNode? _buttonOrFieldAt(SceneNode node, ui.Offset position) {
     if (node.totalOpacity <= 0 || node.kind == NodeKind.untouchable) return null;
     final local = node.toLocal(position);
-    if (local == null || node._childClip?.contains(local) == false) return null;
+    if (local == null || !node._acceptsTouch(local)) return null;
+    if (node.coversActions(local)) return _buttonOrFieldAt(node.children.last, local);
     for (final child in node.children.reversed) {
       final hit = _buttonOrFieldAt(child, local + node.scrollOffset);
       if (hit != null) return hit;
@@ -610,18 +679,26 @@ class Scene {
     return result;
   }
 
+  /// Like scrollsAt, but for a row, its handle and any menu around it.
+  List<SceneNode> gesturesAt(ui.Offset position) {
+    final result = <SceneNode>[];
+    _isCovered(root, position, null, result);
+    return result;
+  }
+
   /// Whether something of the node is at the position. Collects the scroll views around the front-most thing there.
-  bool _isCovered(SceneNode node, ui.Offset position, List<SceneNode> scrolls) {
+  bool _isCovered(SceneNode node, ui.Offset position, List<SceneNode>? scrolls, [List<SceneNode>? gestures]) {
     if (node.totalOpacity <= 0 || node.kind == NodeKind.untouchable) return false;
     final local = node.toLocal(position);
-    if (local == null || node._childClip?.contains(local) == false) return false;
+    if (local == null || !node._acceptsTouch(local)) return false;
     final (shift, size) = node.kind == NodeKind.shape ? node._placement : (ui.Offset.zero, node.frame.size);
     final isInside = (shift & size).contains(local);
     final hit =
-        node.children.reversed.any((child) => _isCovered(child, local + node.scrollOffset, scrolls)) ||
+        node.children.reversed.any((child) => _isCovered(child, local + node.scrollOffset, scrolls, gestures)) ||
         (isInside &&
             switch (node.kind) {
               NodeKind.container || NodeKind.opacity || NodeKind.clip || NodeKind.untouchable => false,
+              NodeKind.contentShape => true,
               NodeKind.color => node.color!.a > 0,
               // Not a border: the fingers go through its inside.
               NodeKind.shape => node.shape!.isFilledAt(local - shift, size),
@@ -629,7 +706,8 @@ class Scene {
               NodeKind.unsupported => !node.unsupported.startsWith('effect '),
               _ => true,
             });
-    if (hit && isInside && node.kind == NodeKind.scroll) scrolls.add(node);
+    if (hit && isInside && node.kind == NodeKind.scroll) scrolls?.add(node);
+    if (hit && isInside && node.kind == NodeKind.gesture && node.accessibility?.isDisabled != true) gestures?.add(node);
     return hit;
   }
 
@@ -718,7 +796,7 @@ class Scene {
         if (node.shownImage?.image case final image?) node.image!.paint(canvas, size, image);
       case NodeKind.symbol:
         node.symbol!.paint(canvas, size);
-      case NodeKind.container || NodeKind.textField || NodeKind.button || NodeKind.opacity || NodeKind.clip || NodeKind.untouchable:
+      case NodeKind.container || NodeKind.textField || NodeKind.button || NodeKind.opacity || NodeKind.clip || NodeKind.untouchable || NodeKind.contentShape || NodeKind.gesture:
         break;
       case NodeKind.scroll:
         if (node.scroll!.clips) canvas.clipRect(ui.Offset.zero & size);

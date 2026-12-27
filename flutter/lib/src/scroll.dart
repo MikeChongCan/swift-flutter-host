@@ -53,12 +53,14 @@ class _ScrollerState extends State<_Scroller> {
     _controller.addListener(_moved);
     widget.node.requestListeners[widget.axis] = _adopt;
     widget.node.movers[widget.axis] = _moveTo;
+    if (_isVertical) widget.node.jumpVertically = _jump;
   }
 
   @override
   void dispose() {
     widget.node.requestListeners.remove(widget.axis);
     widget.node.movers.remove(widget.axis);
+    if (_isVertical) widget.node.jumpVertically = null;
     _controller.dispose();
     super.dispose();
   }
@@ -73,6 +75,13 @@ class _ScrollerState extends State<_Scroller> {
     if (!_controller.hasClients) return;
     final position = _controller.position;
     position.animateTo(offset.clamp(position.minScrollExtent, position.maxScrollExtent), duration: const Duration(milliseconds: 300), curve: Curves.ease);
+  }
+
+  void _jump(double offset) {
+    if (!_controller.hasClients || !widget.content.isEnabled) return;
+    final position = _controller.position;
+    final target = offset.clamp(position.minScrollExtent, position.maxScrollExtent);
+    if (target != position.pixels) position.jumpTo(target);
   }
 
   void _moved() {

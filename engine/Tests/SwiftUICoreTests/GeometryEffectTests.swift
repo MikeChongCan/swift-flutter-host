@@ -22,6 +22,18 @@ final class SlideModel { var amount: CGFloat = 0 }
 @MainActor
 @Suite(.serialized)
 struct GeometryEffectTests {
+    @Test func interactionShapeKeepsItsWindingRule() throws {
+        let host = TestHost(Color.clear.frame(width: 80, height: 40)
+            .contentShape(.interaction, Rectangle(), eoFill: true).onTapGesture {})
+        let paths = host.allViews.compactMap { node -> Path? in
+            if case .effect(.contentShape(let path)) = node.content { return path }
+            return nil
+        }
+        let path = try #require(paths.first)
+        #expect(path._usesEvenOddFill)
+        #expect(path.elements == Path(CGRect(x: 0, y: 0, width: 80, height: 40)).elements)
+    }
+
     private func projections(_ host: TestHost) -> [ProjectionTransform] {
         host.allViews.compactMap { if case .effect(.projection(let p)) = $0.content { return p } else { return nil } }
     }

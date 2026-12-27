@@ -182,6 +182,7 @@ extension View {
 
     public func disabled(_ disabled: Bool) -> some View {
         transformEnvironment(\.isEnabled) { enabled in enabled = enabled && !disabled }
+            ._transformTrait(_ListRowDisabledTraitKey.self) { $0 = $0 || disabled }
     }
 
     /// The scheme of the window this view is in, as Apple's: the host applies it to the whole window (title bar,

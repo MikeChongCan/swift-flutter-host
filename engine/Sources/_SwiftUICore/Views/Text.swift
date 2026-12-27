@@ -234,6 +234,7 @@ public struct ResolvedText: Hashable, Sendable {
     public var color: Color.Resolved
     public var lineLimit: Int?
     public var alignment: TextAlignment
+    public var layoutDirection: LayoutDirection = .leftToRight
     public var strikethrough: Bool
     public var underline: Bool
     /// Extra space between characters (`tracking` / `kerning`).
@@ -303,7 +304,8 @@ public struct ResolvedText: Hashable, Sendable {
 
     /// The part of the text that affects measurement.
     var layoutKey: TextLayoutKey {
-        TextLayoutKey(string: string, font: font, lineLimit: lineLimit, tracking: tracking, runFonts: runs.map(\.font), runTracking: runs.map(\.tracking),
+        TextLayoutKey(string: string, font: font, lineLimit: lineLimit, layoutDirection: layoutDirection,
+                      tracking: tracking, runFonts: runs.map(\.font), runTracking: runs.map(\.tracking),
                       runImages: runs.map { $0.image.map(TextLayoutKey.InlineImage.init) },
                       lineSpacing: lineSpacing, minimumScaleFactor: minimumScaleFactor)
     }
@@ -313,6 +315,7 @@ struct TextLayoutKey: Hashable {
     var string: String
     var font: Font.Resolved
     var lineLimit: Int?
+    var layoutDirection: LayoutDirection
     var tracking: CGFloat = 0
     var runFonts: [Font.Resolved] = []
     var runTracking: [CGFloat] = []
@@ -656,14 +659,20 @@ public struct Text: Equatable {
             link: link
         )
         resolved.lineSpacing = environment.lineSpacing
+        if environment.interfaceFamily == .phone { resolved.layoutDirection = environment.layoutDirection }
         resolved.truncationMode = environment.truncationMode
         resolved.minimumScaleFactor = environment.minimumScaleFactor
         resolved.allowsTightening = environment.allowsTightening
         resolved.isRedacted = environment._isRedacted
         resolved.contentTransition = environment.contentTransition
         resolved.gradient = gradient
-        resolved.strikethroughStyle = strikethroughStyle.map { ResolvedText.LineStyle(pattern: $0.pattern, color: $0.color?.resolve(in: environment)) }
-        resolved.underlineStyle = underlineStyle.map { ResolvedText.LineStyle(pattern: $0.pattern, color: $0.color?.resolve(in: environment)) }
+        func resolveLine(_ style: LineStyle) -> ResolvedText.LineStyle {
+            var color = style.color?.resolve(in: environment)
+            if environment.interfaceFamily == .phone { color?.opacity *= environment.disabledContentOpacity }
+            return ResolvedText.LineStyle(pattern: style.pattern, color: color)
+        }
+        resolved.strikethroughStyle = strikethroughStyle.map(resolveLine)
+        resolved.underlineStyle = underlineStyle.map(resolveLine)
         resolved.minimumLines = environment.minimumLineLimit
         return resolved
     }

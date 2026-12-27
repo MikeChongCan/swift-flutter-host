@@ -1,0 +1,200 @@
+import 'package:flutter/widgets.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:swift_host/swift_host.dart';
+
+import 'drawing.dart';
+import 'fake_library.dart';
+import 'writer.dart';
+
+void main() {
+  setUp(SwiftHostBinding.acceptTestBinding);
+  late FakeLibrary library;
+  late SwiftHost host;
+  const touch = Offset(120, 140);
+  const hold = Duration(milliseconds: 500);
+  List<String> events() => library.events.where((event) => event.startsWith('gesture') || event.startsWith('primary')).toList();
+
+  Future<void> show(
+    WidgetTester tester,
+    int flags, {
+    bool scroll = true,
+    bool button = true,
+    bool disabled = false,
+    bool handle = false,
+    EdgeInsets edges = EdgeInsets.zero,
+    TextDirection direction = TextDirection.ltr,
+    double inset = 0,
+  }) async {
+    final writer = Writer();
+    if (scroll) {
+      writer
+        ..node(1, 10, [0, 100, 300, 200], () => writer.scroll([300, 900]))
+        ..children(0, [1]);
+    }
+    writer
+      ..node(2, 13, [0, scroll ? 0 : 100, 300, 80], () {
+        writer.u8(flags);
+        if (flags & 2 != 0) writer.f32s([40, 200]);
+      })
+      ..node(3, button ? 4 : 2, [flags & 8 == 0 ? 0 : -60, 0, 300, 80], () {
+        if (button) {
+          writer.u8(3);
+        } else {
+          writer.u32(red);
+        }
+      })
+      ..children(scroll ? 1 : 0, [2]);
+    if (flags & 8 != 0) writer.node(4, 4, [200, 0, 100, 80], () => writer.u8(3));
+    if (handle) {
+      writer
+        ..node(5, 13, [250, 0, 50, 80], () {
+          writer.u8(18);
+          writer.f32s([40, 200]);
+        })
+        ..children(3, [5]);
+    }
+    writer.children(2, [if (flags & 8 != 0) 4, 3]);
+    if (disabled) {
+      writer
+        ..op(8, 2)
+        ..u8(2)
+        ..i32(0)
+        ..i32(0)
+        ..i32(0)
+        ..u8(0)
+        ..u8(0)
+        ..u8(0)
+        ..f32(0)
+        ..i32(0);
+    }
+    library = FakeLibrary(writer.batch());
+    host = SwiftHost.attach(library);
+    addTearDown(host.close);
+    await tester.pumpWidget(MediaQuery(
+      data: MediaQueryData(size: const Size(800, 600), systemGestureInsets: edges),
+      child: Directionality(
+        textDirection: direction,
+        child: Padding(padding: EdgeInsets.only(left: inset), child: SwiftView(host)),
+      ),
+    ));
+  }
+
+  testWidgets('horizontal drag sends total translation, ends once and cancels the button tap', (tester) async {
+    await show(tester, 32);
+    final finger = await tester.startGesture(touch);
+    await finger.moveBy(const Offset(-30, 3));
+    await finger.moveBy(const Offset(-40, 2));
+    await finger.up();
+    expect(events(), ['gesture 2 -1.0 -30.0 3.0', 'gesture 2 -2.0 -30.0 3.0', 'gesture 2 -2.0 -70.0 5.0', 'gesture 2 -3.0 -70.0 5.0']);
+    expect(host.scene.nodes[1]!.scrollOffset, Offset.zero);
+    await tester.tapAt(touch);
+    expect(events().last, 'primary 3');
+  });
+
+  testWidgets('a vertical drag, even with a later sideways turn, only scrolls', (tester) async {
+    await show(tester, 39);
+    final finger = await tester.startGesture(touch);
+    await finger.moveBy(const Offset(8, -35));
+    await finger.moveBy(const Offset(80, -35));
+    await tester.pump(hold);
+    expect(host.scene.nodes[1]!.scrollOffset.dy, greaterThan(0));
+    await finger.up();
+    expect(events(), isEmpty);
+  });
+
+  testWidgets('RTL uses physical direction and a cancelled swipe cannot commit', (tester) async {
+    await show(tester, 1, direction: TextDirection.rtl);
+    await tester.dragFrom(touch, const Offset(-60, 0));
+    expect(events(), isEmpty);
+    final finger = await tester.startGesture(touch);
+    await finger.moveBy(const Offset(90, 0));
+    await finger.cancel();
+    expect(events(), ['gesture 2 -1.0 90.0 0.0', 'gesture 2 -2.0 90.0 0.0', 'gesture 2 -7.0 90.0 0.0']);
+  });
+
+  testWidgets('the screen edge is reserved even when the view is inset', (tester) async {
+    await show(tester, 1, edges: const EdgeInsets.only(left: 32), inset: 10);
+    await tester.dragFrom(const Offset(30, 140), const Offset(70, 0));
+    expect(events(), isEmpty);
+    await tester.dragFrom(const Offset(35, 140), const Offset(70, 0));
+    expect(events().last, 'gesture 2 -3.0 70.0 0.0');
+  });
+
+  testWidgets('the fallback leading strip leaves a back swipe free', (tester) async {
+    await show(tester, 1);
+    await tester.dragFrom(const Offset(10, 140), const Offset(80, 0));
+    expect(events(), isEmpty);
+  });
+
+  testWidgets('a standalone menu opens once on hold and never on release', (tester) async {
+    await show(tester, 4, scroll: false, button: false);
+    final finger = await tester.startGesture(touch);
+    await tester.pump(hold);
+    await finger.moveBy(const Offset(0, 20));
+    await finger.up();
+    expect(events(), ['gesture 2 -8.0 0.0 0.0']);
+  });
+
+  testWidgets('a disabled menu, swipe and reorder leave the button alone', (tester) async {
+    await show(tester, 39, disabled: true);
+    final finger = await tester.startGesture(touch);
+    await tester.pump(hold);
+    await finger.up();
+    expect(events(), ['primary 3']);
+    await tester.dragFrom(touch, const Offset(-60, 0));
+    expect(events(), ['primary 3']);
+  });
+
+  testWidgets('a removed row cannot receive a pending hold', (tester) async {
+    await show(tester, 4);
+    final finger = await tester.startGesture(touch);
+    library.batch((Writer()..children(1, [])..op(5, 2)).batch());
+    host.frame();
+    await tester.pump(hold);
+    await finger.up();
+    expect(events(), isEmpty);
+  });
+
+  testWidgets('the handle starts immediately and the body opens its menu on hold', (tester) async {
+    await show(tester, 6, handle: true);
+    final finger = await tester.startGesture(const Offset(270, 140));
+    expect(events(), ['gesture 5 -4.0 0.0 0.0']);
+    await finger.cancel();
+    final body = await tester.startGesture(touch);
+    await tester.pump(hold);
+    await body.up();
+    expect(events(), ['gesture 5 -4.0 0.0 0.0', 'gesture 5 -7.0 0.0 0.0', 'gesture 2 -8.0 0.0 0.0']);
+  });
+
+  testWidgets('a held drag scrolls the list under a stationary finger and stops on drop', (tester) async {
+    await show(tester, 2);
+    final finger = await tester.startGesture(touch);
+    await tester.pump(hold);
+    await finger.moveBy(const Offset(0, 150));
+    await tester.pump(const Duration(milliseconds: 16));
+    await tester.pump(const Duration(milliseconds: 100));
+    final offset = host.scene.nodes[1]!.scrollOffset.dy;
+    expect(offset, greaterThan(0));
+    expect(events().first, 'gesture 2 -4.0 0.0 0.0');
+    expect(events().last, 'gesture 2 -5.0 0.0 ${150 + offset}');
+    await finger.up();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(host.scene.nodes[1]!.scrollOffset.dy, offset);
+    expect(events().last, 'gesture 2 -6.0 0.0 ${150 + offset}');
+  });
+
+  testWidgets('an open row only exposes its uncovered actions and closes on a body or outside tap', (tester) async {
+    await show(tester, 41);
+    await tester.tapAt(const Offset(270, 140));
+    await tester.tapAt(const Offset(220, 140));
+    await tester.tapAt(const Offset(350, 140));
+    expect(events(), ['primary 4', 'gesture 2 -9.0 0.0 0.0', 'gesture 2 -9.0 0.0 0.0']);
+  });
+
+  testWidgets('a trailing action can be swiped shut even without a leading action', (tester) async {
+    await show(tester, 40);
+    await tester.dragFrom(touch, const Offset(60, 0));
+    expect(events().first, startsWith('gesture 2 -1.0'));
+    expect(events().last, 'gesture 2 -3.0 60.0 0.0');
+  });
+}

@@ -21,7 +21,12 @@ private enum InterfaceFamilyKey: EnvironmentKey {
 extension EnvironmentValues {
     public internal(set) var interfaceFamily: InterfaceFamily {
         get { self[InterfaceFamilyKey.self] }
-        set { self[InterfaceFamilyKey.self] = newValue }
+        set {
+            self[InterfaceFamilyKey.self] = newValue
+            if newValue == .phone, editMode == nil {
+                editMode = _onMainActor { _defaultEditModeBinding() }
+            }
+        }
     }
 }
 

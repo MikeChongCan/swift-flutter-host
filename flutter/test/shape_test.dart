@@ -265,6 +265,44 @@ void main() {
     expect(scene.buttonAt(const Offset(50, 30))?.id, 3);
   });
 
+  test('a hit path restricts taps without clipping the filling', () async {
+    final scene = inside(12, (writer) => writer
+      ..rectangle(0, 0, 30, 60)
+      ..u8(0));
+    expect(scene.buttonAt(const Offset(30, 30))?.id, 3);
+    expect(scene.buttonAt(const Offset(50, 30)), isNull);
+    expect((await pixels(scene))(50, 30), red);
+    scene.apply((Writer()..op(2, 1)..u8(0)).batch());
+    expect(scene.buttonAt(const Offset(50, 30))?.id, 3);
+  });
+
+  test('an outer tap target honors the transformed hit path, holes and clips', () {
+    final writer = Writer();
+    final outer = (Writer()..rectangle(0, 0, 40, 40)).body();
+    final hole = (Writer()..rectangle(10, 10, 30, 30)).body();
+    writer
+      ..node(1, 4, [5, 5, 80, 80], () => writer.u8(1))
+      ..node(2, 7, [0, 0, 80, 80], () => writer.rectangle(0, 0, 60, 80))
+      ..node(3, 12, [0, 0, 40, 40], () => writer
+        ..i32(10)
+        ..bytes(outer.sublist(4))
+        ..bytes(hole.sublist(4))
+        ..u8(1))
+      ..op(6, 3)
+      ..f32s([1, 2, 2, 0, 0, 0, 0, 0])
+      ..node(4, 2, [0, 0, 40, 40], () => writer.u32(clear))
+      ..children(0, [1])
+      ..children(1, [2])
+      ..children(2, [3])
+      ..children(3, [4]);
+    final scene = Scene()..apply(writer.batch());
+    expect(scene.buttonAt(const Offset(15, 15))?.id, 1);
+    expect(scene.buttonAt(const Offset(35, 35)), isNull, reason: 'inside the even-odd hole');
+    expect(scene.buttonAt(const Offset(75, 15)), isNull, reason: 'outside the clip');
+    scene.apply((Writer()..op(2, 1)..u8(4)..u8(0)).batch());
+    expect(scene.buttonAt(const Offset(15, 15)), isNull, reason: 'disabled');
+  });
+
   test('the visible area of a node is what all clips around it leave', () {
     final writer = Writer();
     writer
