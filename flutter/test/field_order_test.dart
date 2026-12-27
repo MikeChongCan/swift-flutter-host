@@ -83,6 +83,39 @@ void main() {
     await tester.pumpWidget(transparent ? view([], null) : view());
   }
 
+  testWidgets('a glass sheet blurs the scene only inside its rounded card and behind its content', (tester) async {
+    const black = 0x000000FF, white = 0xFFFFFFFF;
+    final writer = Writer();
+    writer
+      ..node(1, 2, [0, 0, 200, 160], () => writer.u32(0xFF000000))
+      ..node(2, 2, [26, 0, 174, 160], () => writer.u32(white))
+      ..node(3, 0x60, [0, 0, 160, 120], () => writer.f32s([20, 20, 1, 1, 0, 0.5, 0.5]))
+      ..node(4, 0x95, [0, 0, 160, 120], () => writer.f32s([200, 30]))
+      ..node(5, 2, [70, 40, 8, 8], () => writer.u32(red))
+      ..children(0, [1, 2, 3])
+      ..children(3, [4])
+      ..children(4, [5]);
+    await show(tester, writer);
+
+    expect(host.scene.sheetAt(const Offset(24, 60))?.id, 4);
+    final pixel = await _pixel(tester);
+    expect(pixel(24, 60) >> 24, inInclusiveRange(20, 235));
+    expect(pixel(24, 24), black);
+    expect(pixel(24, 16), black);
+    // The edge stays sharp outside the clip, with a soft shadow below.
+    expect(pixel(28, 16) >> 24, greaterThan(240));
+    expect(pixel(100, 141) >> 24, inInclusiveRange(230, 245));
+    expect(pixel(100, 158) >> 24, greaterThan(pixel(100, 141) >> 24));
+    expect(pixel(94, 64), 0xFF0000FF);
+
+    writer..op(2, 4)..u8(0x94)..f32(0);
+    library.batch(writer.batch(minor: 1));
+    host.frame();
+    await tester.pump();
+    expect(host.scene.hasGlassSheets, isFalse);
+    expect((await _pixel(tester))(24, 60), black);
+  });
+
   testWidgets('a shape between two fields covers only the earlier field for paint and touch', (tester) async {
     final writer = Writer();
     _field(writer, 1, [20, 30, 160, 40]);

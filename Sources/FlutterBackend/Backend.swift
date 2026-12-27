@@ -160,7 +160,7 @@ public final class FlutterBackend: RenderBackend {
     }
 
     private func kind(of node: RenderNode) -> Wire.NodeKind {
-        if node.actions.sheetDrag != nil { return .sheet }
+        if let drag = node.actions.sheetDrag { return drag.glassRadius == nil ? .sheet : .glassSheet }
         if node.actions.listGesture != nil || node.actions.secondaryClick != nil { return .gesture }
         if node.actions.touch != nil && node.content == .effect(.tapTarget) { return .touch }
         if node.actions.isSliderDrag && node.content == .effect(.tapTarget) { return .gesture }
@@ -403,8 +403,9 @@ public final class FlutterBackend: RenderBackend {
             begin(.content, view.id)
         }
         operations.u8(view.kind.rawValue)
-        if view.kind == .sheet {
-            operations.f32(node.actions.sheetDrag?.expansion ?? 0)
+        if let drag = node.actions.sheetDrag {
+            operations.f32(drag.expansion)
+            if let radius = drag.glassRadius { operations.f32(radius) }
             return
         }
         if view.kind == .touch, let touch = node.actions.touch?() {

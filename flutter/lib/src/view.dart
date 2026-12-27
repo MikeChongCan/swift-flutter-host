@@ -1,9 +1,10 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart' show defaultTargetPlatform, kDebugMode;
 import 'package:flutter/gestures.dart';
-import 'package:flutter/rendering.dart' show BoxParentData, PipelineOwner, RenderProxyBox, RenderShiftedBox, RenderStack;
+import 'package:flutter/rendering.dart' show BackdropFilterLayer, BoxParentData, PipelineOwner, RenderProxyBox, RenderShiftedBox, RenderStack;
 import 'package:flutter/services.dart' show SystemUiOverlayStyle, TextInputAction;
 import 'package:flutter/widgets.dart';
 
@@ -178,13 +179,29 @@ class _SceneCanvas extends MultiChildRenderObjectWidget {
   _RenderSceneCanvas createRenderObject(BuildContext context) => _RenderSceneCanvas(host.scene);
 
   @override
-  void updateRenderObject(BuildContext context, _RenderSceneCanvas renderObject) => renderObject.markNeedsPaint();
+  void updateRenderObject(BuildContext context, _RenderSceneCanvas renderObject) => renderObject.updateScene();
 }
 
 class _RenderSceneCanvas extends RenderStack {
-  _RenderSceneCanvas(this.scene) : super(alignment: Alignment.topLeft, fit: StackFit.expand);
+  _RenderSceneCanvas(this.scene) : _hasGlass = scene.hasGlassSheets, super(alignment: Alignment.topLeft, fit: StackFit.expand);
   final Scene scene;
+  bool _hasGlass;
   late final _repaint = Listenable.merge([scene.loadedImages, scene.heldButton]);
+
+  // Measured across a black to white edge behind an iOS partial sheet.
+  static final _sheetBlur = ui.ImageFilter.blur(sigmaX: 15, sigmaY: 15);
+
+  @override
+  bool get alwaysNeedsCompositing => _hasGlass;
+
+  void updateScene() {
+    final hasGlass = scene.hasGlassSheets;
+    if (hasGlass != _hasGlass) {
+      _hasGlass = hasGlass;
+      markNeedsCompositingBitsUpdate();
+    }
+    markNeedsPaint();
+  }
 
   @override
   void attach(PipelineOwner owner) {
@@ -205,31 +222,62 @@ class _RenderSceneCanvas extends RenderStack {
       if (child is _RenderPlaced) embedded[child.id] = child;
     }
 
-    // Painting a child can finish the current picture and start a new canvas.
+    // A composited child or backdrop can finish the current picture.
     Canvas canvas() => context.canvas
       ..save()
       ..translate(offset.dx, offset.dy);
-    scene.paintWithChildren(canvas, embedded.keys.toSet(), (node, opacity) {
-      context.canvas.restore();
-      final child = embedded[node.id]!;
-      // The widget already has the ancestor opacities. A held button can
-      // dim it further without rebuilding the widget tree.
-      if (opacity < node.visibleOpacity) {
-        context.pushOpacity(
-          offset,
-          (255 * opacity / node.visibleOpacity).round(),
-          (context, offset) => context.paintChild(child, offset),
-        );
-      } else {
-        context.paintChild(child, offset);
-      }
-    });
+    scene.paintWithChildren(
+      canvas,
+      embedded.keys.toSet(),
+      (node, opacity) {
+        context.canvas.restore();
+        final child = embedded[node.id]!;
+        // The widget already has the ancestor opacities. A held button can
+        // dim it further without rebuilding the widget tree.
+        if (opacity < node.visibleOpacity) {
+          context.pushOpacity(
+            offset,
+            (255 * opacity / node.visibleOpacity).round(),
+            (context, offset) => context.paintChild(child, offset),
+          );
+        } else {
+          context.paintChild(child, offset);
+        }
+      },
+      paintBackdrop: _hasGlass ? (node) => _paintSheetBackdrop(context, offset, node) : null,
+    );
     context.canvas.restore();
 
     // The gesture surfaces and debug banner stay outside the scene.
     for (var child = firstChild; child != null; child = childAfter(child)) {
       if (child is! _RenderPlaced) context.paintChild(child, offset);
     }
+  }
+
+  void _paintSheetBackdrop(PaintingContext context, Offset offset, SceneNode node) {
+    context.canvas.restore();
+    final bounds = MatrixUtils.transformRect(node.toScene, Offset.zero & node.frame.size);
+    if (!node.hasFiniteBounds(bounds) || bounds.isEmpty || !bounds.overlaps(Offset.zero & size)) return;
+    final clip = ui.RRect.fromRectAndRadius(bounds, ui.Radius.circular(node.sheetGlassRadius!));
+    // Keep the shadow outside the translucent fill. The measured edge
+    // darkens by about 4% at the top and 8% below the sheet.
+    final card = clip.shift(offset);
+    context.canvas
+      ..save()
+      ..clipPath(ui.Path()
+        ..fillType = ui.PathFillType.evenOdd
+        ..addRect(offset & size)
+        ..addRRect(card))
+      ..drawRRect(
+        card.shift(const Offset(0, 5)),
+        ui.Paint()
+          ..color = const Color(0x1F000000)
+          ..maskFilter = const ui.MaskFilter.blur(ui.BlurStyle.normal, 15),
+      )
+      ..restore();
+    context.pushClipRRect(true, offset, bounds, clip, (context, offset) {
+      context.pushLayer(BackdropFilterLayer(filter: _sheetBlur), (_, _) {}, offset);
+    });
   }
 }
 

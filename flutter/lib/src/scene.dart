@@ -236,6 +236,9 @@ class SceneNode {
   GestureContent? gesture;
   double sheetExpansion = 0;
 
+  /// Corner radius in scene points for the sheet backdrop.
+  double? sheetGlassRadius;
+
   /// A held row must follow the finger on every frame, without an animation per step.
   void Function(double offset)? jumpVertically;
   Drag Function(DragStartDetails, VoidCallback)? startVerticalDrag;
@@ -587,6 +590,7 @@ class Scene {
   final _gestures = <SceneNode>{};
   final _sheets = <SceneNode>{};
   bool get hasSheets => _sheets.isNotEmpty;
+  bool get hasGlassSheets => _sheets.any((node) => node.sheetGlassRadius != null);
   final _movingRows = <SceneNode>{};
   bool get hasTouch => _gestures.any((node) => node.gesture?.touchFlags != null);
   bool get hasGestures => _gestures.isNotEmpty;
@@ -753,12 +757,14 @@ class Scene {
         0x62 || >= 0x64 && <= 0x68 => NodeKind.container,
         0x63 => NodeKind.shape,
         0x90 => NodeKind.gesture,
+        0x95 => NodeKind.sheet,
         _ => NodeKind.of(code),
       }
       .._anchored = null
       .._effect = null
       .._clip = null
       ..hitPath = null
+      ..sheetGlassRadius = null
       ..contentOpacity = 1;
     node.symbol?.dispose();
     node
@@ -808,6 +814,7 @@ class Scene {
         node._effect = Matrix4(a,b,0,p, c,d,0,q, 0,0,1,0, reader.f32(),reader.f32(),0,reader.f32());
       case NodeKind.sheet:
         node.sheetExpansion = reader.f32();
+        if (code == 0x95) node.sheetGlassRadius = reader.f32();
         _sheets.add(node);
       case NodeKind.gesture:
         node.gesture = code == 0x90 ? GestureContent.touch(reader) : GestureContent.read(reader);
@@ -1000,11 +1007,17 @@ class Scene {
 
   void paint(ui.Canvas canvas) => _draw(canvas, null);
 
-  /// Flutter may finish the current picture when it paints a composited child.
+  /// Flutter may finish the current picture to paint a widget or a backdrop.
   /// The caller supplies a fresh scene-local canvas after each such boundary.
-  void paintWithChildren(ui.Canvas Function() canvas, Set<int> childIds, void Function(SceneNode, double) paintChild) {
+  void paintWithChildren(
+    ui.Canvas Function() canvas,
+    Set<int> childIds,
+    void Function(SceneNode, double) paintChild, {
+    void Function(SceneNode)? paintBackdrop,
+  }) {
     final initial = canvas();
-    _draw(initial, childIds.isEmpty ? null : _EmbeddedChildren(canvas, childIds, paintChild));
+    final backdrop = hasGlassSheets ? paintBackdrop : null;
+    _draw(initial, childIds.isEmpty && backdrop == null ? null : _EmbeddedChildren(canvas, childIds, paintChild, backdrop));
   }
 
   void _draw(ui.Canvas canvas, _EmbeddedChildren? embedded) {
@@ -1068,6 +1081,10 @@ class Scene {
     final isolated = node.layer?.active == true;
     // A fully transparent mask must still erase its destination.
     if (inheritedOpacity <= 0 && !node.isMaskSource) return canvas;
+    if (embedded != null && node.sheetGlassRadius != null && !node.frame.isEmpty) {
+      final backdrop = embedded.paintBackdrop;
+      if (backdrop != null) canvas = embedded.paint(canvas, () => backdrop(node));
+    }
     final opacity = isolated ? 1.0 : inheritedOpacity;
     final position = node.frame.topLeft + ui.Offset(node.offsetX, node.offsetY);
     // Snap the two edges in scene coordinates, once. A fractional parent must
@@ -1206,26 +1223,26 @@ class Scene {
           break;
         }
       }
-      return embedded.paint(canvas, node, visible);
+      return embedded.paint(canvas, () => embedded.paintChild(node, visible));
     }
     return canvas;
   }
 }
 
 class _EmbeddedChildren {
-  _EmbeddedChildren(this.canvasForScene, this.ids, this.paintChild);
+  _EmbeddedChildren(this.canvasForScene, this.ids, this.paintChild, this.paintBackdrop);
   final ui.Canvas Function() canvasForScene;
   final Set<int> ids;
   final void Function(SceneNode, double) paintChild;
+  final void Function(SceneNode)? paintBackdrop;
   final ancestors = <({void Function(ui.Canvas) resume, void Function(ui.Canvas) finish})>[];
 
-  ui.Canvas paint(ui.Canvas previous, SceneNode node, double opacity) {
+  ui.Canvas paint(ui.Canvas previous, void Function() draw) {
     // End all ancestor saves before handing the picture back to Flutter.
-    // The child has its own transform and clip for painting, hits and semantics.
     for (final ancestor in ancestors.reversed) {
       ancestor.finish(previous);
     }
-    paintChild(node, opacity);
+    draw();
     final canvas = canvasForScene();
     for (final ancestor in ancestors) {
       ancestor.resume(canvas);

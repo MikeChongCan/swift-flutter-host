@@ -47,24 +47,65 @@ extension SessionTests {
             }
         }
         let host = session(Screen())
-        func frame(_ time: Double) -> Batch {
+        func frame(_ time: Double) -> [UInt8] {
             host.frame(time: time, size: CGSize(width: 402, height: 874), pixelRatio: 3)
-            let bytes = host.takeBatch() ?? []
-            return Batch(bytes)
+            return host.takeBatch() ?? []
         }
-        let first = frame(100)
-        let next = frame(101)
-        let id = try #require(first.sheetExpansion.keys.first)
-        let expansion = try #require(next.sheetExpansion[id] ?? first.sheetExpansion[id])
+        let first = Batch(frame(100) + frame(101))
+        let (id, expansion) = try #require(first.sheetExpansion.first)
         #expect(expansion > 300)
         #expect(first.scrolls.values.contains { $0.offset == .zero })
+        #expect(first.frames[id]?.width == 386)
+        #expect(first.kinds[id] == .glassSheet)
+        #expect((first.sheetGlassRadii[id] ?? 0) > 0)
+
+        // The drag region is already in scene points. Only its contents
+        // retain the full-width layout that the transform then fits to it.
+        func descendants(_ parent: Int32) -> [Int32] {
+            (first.children[parent] ?? []).flatMap { [$0] + descendants($0) }
+        }
+        let identity = CGSize(width: 1, height: 1)
+        let scaled = try #require(descendants(id).first { node in
+            guard let scale = first.scales[node] else { return false }
+            return scale != identity
+        })
+        let scale = try #require(first.scales[scaled])
+        #expect(first.frames[scaled]?.width == 402)
+        #expect(abs(scale.width - 386.0 / 402.0) < 0.001)
+        #expect(abs(scale.height - 386.0 / 402.0) < 0.001)
+
         host.handle(.accessibilityAction, node: id, a: -50)
         host.handle(.accessibilityAction, node: id, a: -51, b: -300)
-        let dragged = frame(102)
+        let dragged = Batch(frame(102))
         #expect((dragged.frames[id]?.height ?? 0) > 650)
         host.handle(.accessibilityAction, node: id, a: -52, b: -300)
-        let released = frame(103)
-        let settled = frame(104)
-        #expect((settled.sheetExpansion[id] ?? released.sheetExpansion[id]) == 0)
+        let settled = Batch(frame(103) + frame(104))
+        #expect(settled.sheetExpansion[id] == 0)
+        #expect(settled.kinds[id] == .sheet)
+        #expect((settled.frames[id] ?? dragged.frames[id])?.width == 402)
+        #expect((settled.scales[scaled] ?? dragged.scales[scaled]) == identity)
+    }
+
+    @Test func customBackgroundKeepsPartialSheetOffTheGlassWire() throws {
+        struct Screen: View {
+            @State var shown = true
+            var body: some View {
+                Text("Page").sheet(isPresented: $shown) {
+                    Text("Card")
+                        .presentationDetents([.medium, .large])
+                        .presentationBackground(Color.yellow)
+                }
+            }
+        }
+        let host = session(Screen())
+        func frame(_ time: Double) -> [UInt8] {
+            host.frame(time: time, size: CGSize(width: 402, height: 874), pixelRatio: 3)
+            return host.takeBatch() ?? []
+        }
+        let batch = Batch(frame(100) + frame(101))
+        let (id, expansion) = try #require(batch.sheetExpansion.first)
+        #expect(expansion > 300)
+        #expect(batch.kinds[id] == .sheet)
+        #expect(batch.sheetGlassRadii[id] == nil)
     }
 }
