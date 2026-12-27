@@ -7,6 +7,10 @@ private enum PhoneSheetKey: EnvironmentKey {
     static let defaultValue = false
 }
 
+private enum CustomSheetBackgroundKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
 private enum PhoneCoverKey: EnvironmentKey {
     static let defaultValue = false
 }
@@ -40,6 +44,11 @@ extension EnvironmentValues {
     var isPhoneSheet: Bool {
         get { self[PhoneSheetKey.self] }
         set { self[PhoneSheetKey.self] = newValue }
+    }
+
+    var hasCustomSheetBackground: Bool {
+        get { self[CustomSheetBackgroundKey.self] }
+        set { self[CustomSheetBackgroundKey.self] = newValue }
     }
 }
 
@@ -231,6 +240,7 @@ private struct _PhoneNavigationBar: View {
     @Environment(\.layoutDirection) private var direction
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.isPhoneSheet) private var isSheet
+    @Environment(\.hasCustomSheetBackground) private var customBackground
 
     var body: some View {
         let title = source.title?.value
@@ -241,9 +251,11 @@ private struct _PhoneNavigationBar: View {
         let principal = items.filter { $0.phonePlacement == .principal }
         let back = options.hidden ? nil : pop
         let large = principal.isEmpty && title != nil && (options.mode == .large || (options.mode == .automatic && (isSheet || !inlineByDefault)))
-        let background = isSheet ? _PhoneNavigationLevel.sheetBackground : _PhoneNavigationLevel.background
-        let height = max(62, 41 * typeSize._scale + 21)
-        let offset = max(0, source.offset?.value?.y ?? 0)
+        let background = customBackground ? Color.clear : isSheet ? _PhoneNavigationLevel.sheetBackground : _PhoneNavigationLevel.background
+        let height = PhoneMetrics.Bar.largeTitleHeight(typeSize)
+        // A refresh reserves space above the large title, while a normal
+        // bounce leaves the navigation bar where it is.
+        let offset = source.offset?.value?.y ?? 0
         let collapsed = !large || offset >= height
         if title != nil || back != nil || !leading.isEmpty || !trailing.isEmpty || !principal.isEmpty {
             VStack(spacing: 0) {
@@ -284,7 +296,7 @@ private struct _PhoneNavigationBar: View {
                         .frame(maxWidth: .infinity, minHeight: height, alignment: direction == .rightToLeft ? .trailing : .leading)
                         .padding(.horizontal, 16)
                         .background(background, ignoresSafeAreaEdges: [.leading, .trailing])
-                        .preference(key: TitleOffsetKey.self, value: min(offset, height))
+                        .preference(key: TitleOffsetKey.self, value: max(0, min(offset, height)))
                         .offset(y: -min(offset, height))
                         .clipped()
                         .allowsHitTesting(false)
@@ -330,6 +342,7 @@ private struct PhoneBarLayout: Layout {
 private struct _PhoneBottomBar: View {
     let source: PhoneBarInputs
     @Environment(\.isPhoneSheet) private var isSheet
+    @Environment(\.hasCustomSheetBackground) private var customBackground
 
     var body: some View {
         let items = source.items?.value.filter { $0.phonePlacement == .bottom } ?? []
@@ -341,7 +354,7 @@ private struct _PhoneBottomBar: View {
             }
             .padding(.horizontal, 16)
             .frame(minHeight: 44)
-            .background(isSheet ? _PhoneNavigationLevel.sheetBackground : _PhoneNavigationLevel.background,
+            .background(customBackground ? Color.clear : isSheet ? _PhoneNavigationLevel.sheetBackground : _PhoneNavigationLevel.background,
                         ignoresSafeAreaEdges: [.bottom, .leading, .trailing])
         }
         forUnsupportedItems()

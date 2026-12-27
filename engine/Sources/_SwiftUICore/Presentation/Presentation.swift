@@ -47,6 +47,8 @@ final class PresentationEntry {
     let make: @MainActor (_ViewInputs) -> _ViewOutputs
     let environment: Attribute<EnvironmentValues>
     fileprivate var chromeStyle: Attribute<PhoneChromeStyle?>?
+    /// A phone presentation has its own appearance preference, shared by its content and chrome.
+    fileprivate var preferredScheme: Attribute<ColorScheme?>?
     /// Presenter frame in host coordinates (anchored presentations).
     let anchor: Attribute<CGRect>?
     /// For a presenter inside another presentation (a picker's menu in a sheet), its frame as of the last update:
@@ -142,8 +144,10 @@ extension _ViewInputs {
         let presenterEnvironment = environment
         let dismiss: @MainActor () -> Void = { setPresented(false) }
         let phone = host.renderer.backend.interfaceFamily == .phone
+        let scheme = phone ? Attribute<ColorScheme?>(subgraph, value: nil, isEqual: { $0 == $1 }) : nil
         let contentEnvironment = Attribute<EnvironmentValues>(subgraph) {
             var env = presenterEnvironment.value
+            if let preferred = scheme?.value { env.colorScheme = preferred }
             env.dismiss = DismissAction(action: dismiss)
             env.isPresented = true
             if phone && (kind == .sheet || kind == .fullScreenCover) {
@@ -162,6 +166,7 @@ extension _ViewInputs {
             return geometry.value.frame.offsetBy(dx: offset.x, dy: offset.y)
         }
         let entry = PresentationEntry(id: id, kind: kind, subgraph: subgraph, environment: contentEnvironment, anchor: frame, dismiss: dismiss, make: make)
+        entry.preferredScheme = scheme
         if kind == .popover || kind == .menu, AnyAttribute.withoutDependencies({ presenterEnvironment.value.isPresented }) {
             let deferred = Attribute<CGRect?>(subgraph, value: nil, isEqual: { $0 == $1 })
             entry.deferredAnchor = deferred
@@ -243,6 +248,7 @@ struct _PresentationLayer: View {
                         chromeInputs.environment = Attribute(placement.subgraph) {
                             var environment = placement.environment.value
                             entry.chromeStyle?.value?.apply(to: &environment)
+                            if let scheme = entry.preferredScheme?.value { environment.colorScheme = scheme }
                             return environment
                         }
                         if entry.kind == .sheet {
@@ -264,6 +270,7 @@ struct _PresentationLayer: View {
                             entry: entry,
                             family: family,
                             insets: insets,
+                            bottomInset: areas.value.container.bottom,
                             anchor: entry.kind == .popover || entry.kind == .menu
                                 ? entry.deferredAnchor.map { $0.value } ?? entry.anchor?.value : nil,
                             isCovered: registry.entries.value.last !== entry)
@@ -284,6 +291,7 @@ struct _PresentationContent: View {
     static func _makeView(view: _GraphValue<Self>, inputs: _ViewInputs) -> _ViewOutputs {
         let entry = AnyAttribute.withoutDependencies { view.attribute.value.entry }
         var contentInputs = inputs.requesting(PresentationAppearanceKey.self)
+        if entry.preferredScheme != nil { contentInputs = contentInputs.requesting(WindowConfigurationKey.self) }
         let isSheet = entry.kind == .sheet || entry.kind == .fullScreenCover
         let desktopToolbar = isSheet && inputs.host.renderer.backend.interfaceFamily == .desktop
         // The presentation layer lays out both the presenter and its children.
@@ -299,12 +307,26 @@ struct _PresentationContent: View {
             contentInputs.environment = entry.environment.map(inputs.subgraph) { environment in
                 var page = environment
                 page.editMode = editMode
+                page.hasCustomSheetBackground = inputs.environment.value.hasCustomSheetBackground
                 page[PhoneInlineTitle.self] = inputs.environment.value[PhoneInlineTitle.self]
                 page[PhoneTitleOffset.self] = inputs.environment.value[PhoneTitleOffset.self]
                 return page
             }
         }
         var outputs = entry.make(contentInputs)
+        if let scheme = entry.preferredScheme {
+            let configuration = outputs.preferences.attribute(for: WindowConfigurationKey.self, in: inputs.subgraph)
+            let preference = Attribute<ColorScheme?>(inputs.subgraph, isEqual: { $0 == $1 }) {
+                configuration?.value.preferredColorScheme
+            }
+            preference.onChange = { [weak host = inputs.host] value in
+                host?.enqueueAfterUpdate { scheme.setValue(value) }
+            }
+            preference.isEager = true
+            inputs.subgraph.onDestroy { [weak host = inputs.host] in
+                host?.enqueueAfterUpdate { scheme.setValue(nil) }
+            }
+        }
         if needsBack {
             entry.back = outputs.preferences.attribute(for: NavigationBackKey.self, in: inputs.subgraph)
             entry.back?.isEager = true
@@ -340,12 +362,15 @@ struct _PresentationChrome: View {
     let entry: PresentationEntry
     let family: InterfaceFamily
     let insets: EdgeInsets
+    let bottomInset: CGFloat
     let anchor: CGRect?
     /// Under another presentation: a screen reader doesn't read it.
     var isCovered = false
 
     var body: some View {
-        chrome.accessibilityHidden(isCovered).accessibilityAddTraits(.isModal).accessibilityAction(.escape) { entry.interactiveDismiss() }
+        chrome.accessibilityHidden(isCovered)
+            .accessibilityAddTraits(family == .phone && entry.kind == .sheet ? [] : .isModal)
+            .accessibilityAction(.escape) { entry.interactiveDismiss() }
     }
 
     @ViewBuilder private var chrome: some View {
@@ -354,7 +379,7 @@ struct _PresentationChrome: View {
         let radius = appearance.cornerRadius ?? 10
         switch entry.kind {
         case .sheet where family == .phone:
-            PhoneSheet(entry: entry, insets: insets)
+            PhoneSheet(entry: entry, insets: insets, bottomInset: bottomInset)
         case .sheet:
             let actions = entry.toolbar.value.filter { !$0.isSidebarItem && $0.search == nil && $0.placement != .principal }
             ZStack {
@@ -422,7 +447,7 @@ struct _PresentationChrome: View {
     }
 }
 
-private struct PhoneSheet: View {
+struct PhoneSheet: View {
     static let maximumWidth: CGFloat = 600
 
     // The card begins below the top exclusion and may already be clear of
@@ -440,28 +465,10 @@ private struct PhoneSheet: View {
 
     let entry: PresentationEntry
     let insets: EdgeInsets
-
-    var body: some View {
-        let appearance = entry.appearance
-        let radius = max(0, appearance.cornerRadius ?? 44)
-        let surface = UnevenRoundedRectangle(topLeadingRadius: radius, topTrailingRadius: radius)
-        ZStack {
-            Color.black.opacity(0.2).accessibilityHidden(true)
-            // A nested NavigationStack consumes its own preferences. Bare sheets
-            // use this same bar, including the captured dismiss environment.
-            _PhoneNavigationLevel(content: AnyView(_PresentationContent(entry: entry)), pop: nil, inlineByDefault: false)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .padding(EdgeInsets(leading: insets.leading, bottom: insets.bottom, trailing: insets.trailing))
-                .background(Rectangle().fill(appearance.background ?? AnyShapeStyle(_PhoneNavigationLevel.sheetBackground)))
-                .clipShape(surface)
-                .frame(maxWidth: Self.maximumWidth, maxHeight: .infinity)
-                .padding(.top, insets.top)
-                .environment(\.isPhoneSheet, true)
-                .transition(.move(edge: .bottom))
-        }
-        // Both the backdrop and the sheet belong to the modal accessibility group.
-        .contentShape(Rectangle())
-    }
+    let bottomInset: CGFloat
+    @Environment(\.self) var environment
+    @State var selected: PresentationDetent?
+    @State var drag: CGFloat?
 }
 
 /// A sheet's toolbar items along its bottom edge, as macOS shows them: other items leading, then destructive,
@@ -622,18 +629,9 @@ extension View {
         alert(Text(title), isPresented: isPresented, actions: actions, message: message)
     }
 
-    public func presentationDetents(_ detents: Set<PresentationDetent>) -> some View { _unsupported(!detents.isEmpty && detents != [.large]) }
-    public func presentationDragIndicator(_ visibility: Visibility) -> some View { _unsupported(visibility == .visible) }
 }
 
 public enum Visibility: Hashable, Sendable { case automatic, visible, hidden }
-public struct PresentationDetent: Hashable, Sendable {
-    let id: String
-    public static let medium = PresentationDetent(id: "medium")
-    public static let large = PresentationDetent(id: "large")
-    public static func height(_ height: CGFloat) -> PresentationDetent { PresentationDetent(id: "h\(height)") }
-    public static func fraction(_ fraction: CGFloat) -> PresentationDetent { PresentationDetent(id: "f\(fraction)") }
-}
 
 public enum PopoverAttachmentAnchor: Sendable {
     case rect(Anchor<CGRect>.Source)

@@ -276,6 +276,8 @@ public struct RenderActions {
     public var isSliderDrag = false
     /// A phone list row's horizontal swipe or held vertical drag.
     public var listGesture: ListGestureAction?
+    /// A phone sheet receives a vertical drag after the host arbitrates its scroll views.
+    public var sheetDrag: SheetDragAction?
     /// The button's `.keyboardShortcut` now; nil without one or while the button is disabled.
     public var keyboardShortcut: (@MainActor () -> KeyboardShortcut?)?
     /// Right click / long press (context menus).
