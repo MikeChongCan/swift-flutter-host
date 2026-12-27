@@ -467,7 +467,7 @@ struct PhoneSheetTests {
         for label in ["Cancel", "Save"] {
             let text = try #require(host.view(withText: label)).absoluteFrame
             let face = try #require(host.allViews.first { view in
-                guard case .shape(let shape) = view.content, shape.fill != nil else { return false }
+                guard case .drawing = view.content else { return false }
                 return view.absoluteFrame.height == 44 && view.absoluteFrame.contains(text)
             })
             #expect(face.absoluteFrame.minX == text.minX - 16)
@@ -531,6 +531,58 @@ struct PhoneSheetTests {
         #expect(!host.graph.canGoBack)
     }
 
+    @Test func barFaceTransmitsTheGroundAndFallsOffInsideTheRim() throws {
+        // iOS 27.3 at 3x. Sample clear of ink and of the four rim pixels.
+        let samples: [(ColorScheme, [Int], [Int], [Int], [Int], [Int])] = [
+            (.light, [255, 255, 255], [253, 253, 253], [249, 249, 249], [253, 253, 253], [192, 192, 192]),
+            (.light, [242, 242, 247], [247, 247, 252], [243, 243, 248], [248, 248, 252], [188, 188, 191]),
+            (.dark, [0, 0, 0], [32, 32, 32], [31, 31, 31], [38, 38, 38], [10, 10, 10]),
+            (.dark, [28, 28, 30], [59, 59, 61], [58, 58, 60], [64, 64, 67], [25, 25, 27])
+        ]
+        for (scheme, ground, middle, quarter, edge, inactive) in samples {
+            for width in [44, 78] {
+                for dimmed in [false, true] {
+                    let host = phone(PhoneBarCapsule(reflects: !dimmed)
+                        .frame(width: CGFloat(width), height: 44).environment(\.colorScheme, scheme))
+                    let commands = try #require(host.allViews.compactMap { view -> [DrawCommand]? in
+                        guard case .drawing(let commands) = view.content else { return nil }
+                        return commands
+                    }.first)
+                    guard case .fill(_, let paint) = commands.last else {
+                        Issue.record("Missing bar fill")
+                        return
+                    }
+                    let additive = commands.contains {
+                        if case .state(let state) = $0 { return state.blendMode == .plusLighter }
+                        return false
+                    }
+                    #expect(additive == (scheme == .dark))
+                    for (depth, expected) in [(66, middle), (33, quarter), (6, edge)] {
+                        let color: Color.Resolved
+                        switch paint {
+                        case .color(let flat): color = flat
+                        case .gradient(let gradient):
+                            let stop = try #require(gradient.stops.first { abs($0.location * 132 - CGFloat(depth)) < 0.01 })
+                            color = stop.color
+                        }
+                        // Each 1/255 shadow rounds down one level on light grounds.
+                        let shadow = !dimmed && !additive && depth > 6 ? 3 : 0
+                        var pixel = zip(ground, [color.red, color.green, color.blue]).map { base, tint in
+                            let background = Float(base - shadow) * (additive ? 1 : 1 - color.opacity)
+                            return Int((background + 255 * tint * color.opacity).rounded())
+                        }
+                        if dimmed {
+                            pixel = pixel.map { Int((Double($0) * (scheme == .dark ? 0.52 : 0.8)).rounded()) }
+                        }
+                        let target = dimmed ? inactive : expected
+                        let error = zip(pixel, target).map { abs($0 - $1) }.max()!
+                        #expect(error <= (depth == 66 || dimmed ? 1 : 2), "ground \(ground), depth \(depth), got \(pixel), wanted \(target)")
+                    }
+                }
+            }
+        }
+    }
+
     @Test func glassBandsStraddleTheFaceAndCastTheirShadowBelowIt() throws {
         for scheme in [ColorScheme.light, .dark] {
             let host = phone(PhoneBarCapsule().frame(width: 44, height: 44).environment(\.colorScheme, scheme))
@@ -538,13 +590,13 @@ struct PhoneSheetTests {
                 guard case .shape(let shape) = view.content else { return nil }
                 return (view.absoluteFrame, shape)
             }
-            let face = try #require(shapes.first { $0.0.width == 44 && $0.1.fill != nil }).0
+            let face = try #require(host.allViews.first { if case .drawing = $0.content { return true }; return false }).absoluteFrame
             let shadows = shapes.filter { $0.1.fill != nil && $0.0.width > 44 }
             try #require(shadows.count == 3)
             for (shadow, depth) in zip(shadows, [15, 24, 32]) {
                 #expect(abs((shadow.0.maxY - face.maxY) * 3 - CGFloat(depth)) < 0.001)
             }
-            let bands = shapes.filter { $0.1.gradient != nil }.sorted { $0.0.width > $1.0.width }
+            let bands = shapes.filter { $0.1.strokeStyle != nil }.sorted { $0.0.width > $1.0.width }
             try #require(bands.count == 4)
             let outer = try #require(bands[1].1.gradient)
             #expect(outer.stops.first?.color.opacity == 0.10)
@@ -569,15 +621,16 @@ struct PhoneSheetTests {
             host.finishAnimations()
             let symbol = try #require(host.allViews.first { if case .image = $0.content { return true }; return false })
             let capsule = try #require(host.allViews.first { view in
-                guard case .shape(let shape) = view.content, shape.fill != nil else { return false }
+                guard case .drawing = view.content else { return false }
                 return view.frame.size == CGSize(width: 44, height: 44)
             })
-            guard case .image(let image) = symbol.content, case .shape(let face) = capsule.content else {
+            guard case .image(let image) = symbol.content, case .drawing(let commands) = capsule.content,
+                  case .fill(_, .gradient(let face)) = commands.last else {
                 Issue.record("Expected symbol and capsule")
                 return
             }
-            let expected = scheme == .dark ? Color.rgb(31 / 255, 31 / 255, 31 / 255) : Color.rgb(246 / 255, 246 / 255, 248 / 255, 0.55)
-            #expect(face.fill == expected)
+            let middle = try #require(face.stops.first { $0.location == 0.5 })
+            #expect(middle.color.opacity == (scheme == .dark ? Float(31) / 255 : 0.67))
             #expect(image.pointSize == 22 && image.weight == .regular)
             #expect(image.tint == Color.primary.resolve(in: host.graph._environment))
         }

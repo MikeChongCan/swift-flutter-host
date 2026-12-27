@@ -24,10 +24,11 @@ extension SessionTests {
             host.setMetrics(metrics)
             host.frame(time: 100 + Double(index), size: CGSize(width: 300, height: 600), pixelRatio: 2)
             let batch = Batch(try #require(host.takeBatch()))
-            let faces = batch.shapes.filter { $0.size == CGSize(width: 44, height: 44) }
-            #expect(faces.compactMap(\.fill) == [dark ? 0xFF1F_1F1F : 0x8CF6_F6F8])
-            let rims = batch.shapes.filter { $0.gradientStops >= 5 }
-            // Subsequent batches carry only the reflections that changed
+            let face = try #require(batch.gradients.first { $0.count == 7 })
+            #expect(face[4].color == (dark ? 0x1FFF_FFFF : 0xABFC_FCFF))
+            #expect(batch.drawingTags == (dark ? [0, 1] : [1]))
+            let rims = batch.shapes.filter { $0.gradientStops == 5 }
+            // Subsequent batches carry the face and reflections that changed
             // with appearance. The outer contour stays in the scene.
             let widths = index == 0 ? [136, 134, 132, 128] : [132, 128]
             #expect(rims.count == widths.count)
@@ -49,8 +50,8 @@ extension SessionTests {
         host.frame(time: 100, size: CGSize(width: 300, height: 600), pixelRatio: 2)
         let batch = Batch(try #require(host.takeBatch()))
         #expect(batch.textColors["Done"] == 0xFFB0_B0B0)
-        #expect(batch.shapes.contains { $0.fill == 0x8CF6_F6F8 })
-        #expect(batch.shapes.filter { $0.gradientStops >= 5 }.count == 4)
+        #expect(batch.gradients.contains { $0.count == 7 && $0[4].color == 0xABFC_FCFF })
+        #expect(batch.shapes.filter { $0.gradientStops == 5 }.count == 4)
         #expect(!batch.opacities.contains(0.4))
     }
 }

@@ -466,7 +466,7 @@ private struct PhoneBarButtonFace: View {
             .environment(\.dimsDisabledContent, false)
             .padding(.horizontal, icon ? 0 : PhoneMetrics.Bar.textPadding)
             .frame(minWidth: PhoneMetrics.Bar.buttonHeight, minHeight: PhoneMetrics.Bar.buttonHeight)
-            .background { PhoneBarCapsule(fill: dimmed ? Bar.dimmedFace : Bar.face, reflects: !dimmed) }
+            .background { PhoneBarCapsule(reflects: !dimmed) }
             .opacity(enabled && configuration.isPressed ? 0.6 : 1)
     }
 }
@@ -475,7 +475,7 @@ private struct PhoneBarButtonFace: View {
 /// reflection. All bands use ordinary shape paint without a blur layer.
 struct PhoneBarCapsule: View {
     private typealias Bar = PhoneMetrics.Bar
-    var fill = PhoneMetrics.Bar.face
+    var fill: Color?
     var reflects = true
 
     var body: some View {
@@ -489,7 +489,17 @@ struct PhoneBarCapsule: View {
             }
             Capsule().strokeBorder(Bar.contour(0.55), lineWidth: pixel).padding(-2 * pixel)
             Capsule().strokeBorder(Bar.contour(1), lineWidth: pixel).padding(-pixel)
-            Capsule().fill(fill)
+            if let fill {
+                Capsule().fill(fill)
+            } else {
+                Canvas { context, size in
+                    // Dark glass adds almost the same light on black and grey.
+                    // Blend the path directly, without a compositing group.
+                    if context.environment.colorScheme == .dark { context.blendMode = .plusLighter }
+                    let path = Capsule().path(in: CGRect(origin: .zero, size: size))
+                    context.fill(path, with: reflects ? .style(Bar.face) : .color(Bar.dimmedFace))
+                }
+            }
             if reflects {
                 Capsule().strokeBorder(Bar.reflection(1), lineWidth: 2 * pixel)
                 Capsule().strokeBorder(Bar.reflection(0.38), lineWidth: 2 * pixel).padding(2 * pixel)

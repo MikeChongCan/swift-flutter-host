@@ -43,11 +43,25 @@ enum PhoneMetrics {
         static let magnifierLift: CGFloat = 1 / 3
         static let searchGap: CGFloat = 8
 
-        // The light face transmits about 45% of the background. The dark face on a black page is #1F1F1F.
-        static let face = Color.dynamic(Color.rgb(246 / 255, 246 / 255, 248 / 255, 0.55), Color.rgb(31 / 255, 31 / 255, 31 / 255))
+        // A thin bright upper edge, a trough at 1/4 height, then a broad
+        // highlight. The three shadow bands also lie under the middle.
+        static let face: LinearGradient = {
+            let edge = Color.dynamic(Color.rgb(252 / 255, 252 / 255, 1, 0.67), Color.rgb(1, 1, 1, 37 / 255))
+            let low = Color.dynamic(Color.rgb(245 / 255, 245 / 255, 249 / 255, 0.67), Color.rgb(1, 1, 1, 30 / 255))
+            let middle = Color.dynamic(Color.rgb(252 / 255, 252 / 255, 1, 0.67), Color.rgb(1, 1, 1, 31 / 255))
+            return LinearGradient(stops: [
+                .init(color: edge, location: 0),
+                .init(color: edge, location: 6 / 132),
+                .init(color: low, location: 0.16),
+                .init(color: low, location: 0.25),
+                .init(color: middle, location: 0.5),
+                .init(color: middle, location: 0.87),
+                .init(color: edge, location: 1)
+            ], startPoint: .top, endPoint: .bottom)
+        }()
         static let disabledLabel = Color.dynamic(Color.rgb(176 / 255, 176 / 255, 176 / 255), Color.rgb(83 / 255, 83 / 255, 83 / 255))
         // These colors are drawn under the sheet scrim.
-        static let dimmedFace = Color.dynamic(Color.rgb(230 / 255, 230 / 255, 232 / 255, 0.59), Color.rgb(113 / 255, 113 / 255, 113 / 255, 0.17))
+        static let dimmedFace = Color.dynamic(Color.rgb(230 / 255, 230 / 255, 232 / 255, 0.59), Color.rgb(1, 1, 1, 20 / 255))
         static let dimmedLabel = Color.dynamic(Color.rgb(58 / 255, 58 / 255, 58 / 255), Color.rgb(200 / 255, 200 / 255, 200 / 255))
         static let dimmedDisabledLabel = Color.dynamic(Color.rgb(163 / 255, 163 / 255, 163 / 255), Color.rgb(71 / 255, 71 / 255, 71 / 255))
         static let searchFace = Color.dynamic(Color.rgb(248 / 255, 247 / 255, 252 / 255), Color.rgb(32 / 255, 32 / 255, 32 / 255))
