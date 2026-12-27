@@ -352,6 +352,9 @@ jobs:
           "$tool" share
           "$tool" build android
           unzip -l flutter/app/build/app/outputs/flutter-apk/app-release.apk | grep -F lib/arm64-v8a/libapp_bridge.so
+      # To try the starter on a phone.
+      - uses: actions/upload-artifact@v6
+        with: { name: starter-apk, path: "${{ runner.temp }}/Trails/flutter/app/build/app/outputs/flutter-apk/app-release.apk", retention-days: 7 }
 
   example-todo:
     name: TodoCore tests and Todo APK
