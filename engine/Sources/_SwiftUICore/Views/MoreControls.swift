@@ -1225,6 +1225,7 @@ public struct ContentUnavailableView<Label: View, Description: View, Actions: Vi
             }
             .font(.system(size: 15 * typeSize._scale))
             .multilineTextAlignment(.center)
+            .frame(maxWidth: .infinity)
             .modifier(_UnavailableFrame())
             .clipped()
             .padding(.horizontal, 20)

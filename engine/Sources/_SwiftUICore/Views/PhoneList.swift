@@ -24,7 +24,6 @@ struct _PhoneListScroll<Content: View>: View {
     let content: Content
     let style: ResolvedListStyle
     @Environment(\.scrollContentBackground) var background
-    @Environment(\.dynamicTypeSize) var typeSize
     @Environment(\.isPhoneSheet) var isSheet
 
     private var ground: Color {
@@ -37,7 +36,8 @@ struct _PhoneListScroll<Content: View>: View {
         ScrollView {
             _ListRows(content: content)
                 .transformEnvironment(\.font) { font in
-                    if font == nil { font = .system(size: 17 * typeSize._scale) }
+                    // Resolve at the leaf so each row can override Dynamic Type.
+                    if font == nil { font = Font(base: .scaledSystem(size: 17)) }
                 }
                 .modifier(_PhoneListMargins(grouped: style == .phoneGrouped))
                 .frame(maxWidth: .infinity)

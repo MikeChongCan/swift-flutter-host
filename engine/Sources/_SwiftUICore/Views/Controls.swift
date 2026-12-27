@@ -428,11 +428,13 @@ final class ButtonComputer: UnaryLayoutComputer {
     override var computedSpacing: ViewSpacing { metrics.minSize.height == 0 && metrics.contentInsets == EdgeInsets() ? child.spacing : .default }
 
     override func explicitAlignment(_ key: AlignmentKey, in size: CGSize) -> CGFloat? {
-        guard key.axis == .vertical else { return nil }
+        guard key.axis == .vertical || key == HorizontalAlignment.listRowSeparatorLeading.key else { return nil }
         let inner = CGSize(width: max(0, size.width - metrics.contentInsets.horizontal), height: max(0, size.height - metrics.contentInsets.vertical))
         let labelSize = child.sizeThatFits(ProposedViewSize(inner))
-        let top = metrics.contentInsets.top + (inner.height - labelSize.height) / 2
-        return child.explicitAlignment(key, in: labelSize).map { $0 + top }
+        let offset = key.axis == .horizontal
+            ? metrics.contentInsets.leading + (inner.width - labelSize.width) / 2
+            : metrics.contentInsets.top + (inner.height - labelSize.height) / 2
+        return child.explicitAlignment(key, in: labelSize).map { $0 + offset }
     }
 
     override func placeChild(in geometry: ViewGeometry, child: LayoutComputer) -> ViewGeometry {

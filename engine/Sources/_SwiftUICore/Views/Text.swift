@@ -93,6 +93,7 @@ public struct Font: Hashable, Sendable {
     enum Base: Hashable, Sendable {
         case style(TextStyle)
         case system(size: CGFloat)
+        case scaledSystem(size: CGFloat)
         /// The environment's default font: body metrics, but without the body style's leading
         /// (stacked default-font texts have no gap in SwiftUI, explicit `.body` ones do).
         case defaultBody
@@ -210,6 +211,7 @@ public struct Font: Hashable, Sendable {
             (size, resolvedWeight) = Font.metrics(textStyle)
             style = textStyle
         case .system(let pointSize): (size, resolvedWeight) = (pointSize, .regular); scales = false
+        case .scaledSystem(let pointSize): (size, resolvedWeight) = (pointSize, .regular)
         case .defaultBody: (size, resolvedWeight) = Font.metrics(.body)
         case .custom(_, let pointSize, let relativeTo): (size, resolvedWeight) = (pointSize, .regular); scales = relativeTo != nil
         }
