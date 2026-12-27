@@ -93,7 +93,7 @@ class FakeLibrary implements NativeLibrary {
     final kind = HostEvent.values[event - 1];
     events.add(switch (kind) {
       HostEvent.accessibilityAction when a < 0 => 'gesture $node $a $b $c',
-      HostEvent.pressed || HostEvent.scrollPhase || HostEvent.accessibilityAction => '${kind.name} $node $a',
+      HostEvent.displayCorner || HostEvent.pressed || HostEvent.scrollPhase || HostEvent.accessibilityAction => '${kind.name} $node $a',
       HostEvent.scrolled => 'scrolled $node $a $b $c',
       _ => '${kind.name} $node',
     });

@@ -238,6 +238,7 @@ class SceneNode {
 
   /// Corner radius in scene points for the sheet backdrop.
   double? sheetGlassRadius;
+  double? sheetGlassBottomRadius;
 
   /// A held row must follow the finger on every frame, without an animation per step.
   void Function(double offset)? jumpVertically;
@@ -757,7 +758,7 @@ class Scene {
         0x62 || >= 0x64 && <= 0x68 => NodeKind.container,
         0x63 => NodeKind.shape,
         0x90 => NodeKind.gesture,
-        0x95 => NodeKind.sheet,
+        0x95 || 0x96 => NodeKind.sheet,
         _ => NodeKind.of(code),
       }
       .._anchored = null
@@ -765,6 +766,7 @@ class Scene {
       .._clip = null
       ..hitPath = null
       ..sheetGlassRadius = null
+      ..sheetGlassBottomRadius = null
       ..contentOpacity = 1;
     node.symbol?.dispose();
     node
@@ -814,7 +816,8 @@ class Scene {
         node._effect = Matrix4(a,b,0,p, c,d,0,q, 0,0,1,0, reader.f32(),reader.f32(),0,reader.f32());
       case NodeKind.sheet:
         node.sheetExpansion = reader.f32();
-        if (code == 0x95) node.sheetGlassRadius = reader.f32();
+        if (code == 0x95 || code == 0x96) node.sheetGlassRadius = reader.f32();
+        if (code == 0x96) node.sheetGlassBottomRadius = reader.f32();
         _sheets.add(node);
       case NodeKind.gesture:
         node.gesture = code == 0x90 ? GestureContent.touch(reader) : GestureContent.read(reader);

@@ -108,6 +108,14 @@ void main() {
     expect(pixel(100, 158) >> 24, greaterThan(pixel(100, 141) >> 24));
     expect(pixel(94, 64), 0xFF0000FF);
 
+    writer..op(2, 4)..u8(0x96)..f32s([200, 10, 60]);
+    library.batch(writer.batch(minor: 3));
+    host.frame();
+    await tester.pump();
+    final uneven = await _pixel(tester);
+    expect(uneven(24, 26) >> 24, greaterThan(20));
+    expect(uneven(24, 128), black);
+
     writer..op(2, 4)..u8(0x94)..f32(0);
     library.batch(writer.batch(minor: 1));
     host.frame();

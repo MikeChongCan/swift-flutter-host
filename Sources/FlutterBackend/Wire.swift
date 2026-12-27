@@ -75,6 +75,8 @@ enum Wire {
         case sheet = 0x94
         /// The same surface, followed by its backdrop clip radius in scene points.
         case glassSheet = 0x95
+        /// Expansion, top radius and bottom radius, in scene points.
+        case unevenGlassSheet = 0x96
         case touch = 0x90
         /// Drawn as an error box with the name of what is missing.
         case unsupported = 255

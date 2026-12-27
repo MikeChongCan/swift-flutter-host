@@ -62,6 +62,26 @@ struct PhoneSheetTests {
         }
     }
 
+    @Test func floatingCornersRespectDisplayAndExplicitOverride() throws {
+        for (display, expected): (CGFloat?, CGFloat) in [(nil, 40), (0, 22), (48, 40), (64, 56)] {
+            let host = phone(Text("Page").sheet(isPresented: .constant(true)) {
+                Text("Content").presentationDetents([.medium, .large])
+            })
+            host.graph.setEnvironment { $0.phoneDisplayCornerRadius = display }
+            host.finishAnimations()
+            let drag = try #require(host.allViews.compactMap { $0.node?.actions.sheetDrag }.first)
+            #expect(drag.glassRadius == 40 * scale)
+            #expect(drag.glassBottomRadius == expected * scale)
+        }
+        let host = phone(Text("Page").sheet(isPresented: .constant(true)) {
+            Text("Content").presentationDetents([.medium, .large]).presentationCornerRadius(16)
+        })
+        host.finishAnimations()
+        let drag = try #require(host.allViews.compactMap { $0.node?.actions.sheetDrag }.first)
+        #expect(drag.glassRadius == 16 * scale)
+        #expect(drag.glassBottomRadius == 16 * scale)
+    }
+
     @Test func glassSwitchesBeforeTheEndOfTheDrag() throws {
         let host = phone(Text("Page").sheet(isPresented: .constant(true)) {
             Text("Content").presentationDetents([.medium, .large])

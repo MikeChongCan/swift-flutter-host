@@ -7,7 +7,17 @@ private enum SheetGlassKey: EnvironmentKey {
     static let defaultValue = false
 }
 
+private enum DisplayCornerKey: EnvironmentKey {
+    static let defaultValue: CGFloat? = nil
+}
+
 extension EnvironmentValues {
+    /// Logical radius of the display edge behind the sheet. A square edge is zero.
+    public var phoneDisplayCornerRadius: CGFloat? {
+        get { self[DisplayCornerKey.self] }
+        set { self[DisplayCornerKey.self] = newValue }
+    }
+
     var phoneSheetGlass: Bool {
         get { self[SheetGlassKey.self] }
         set { self[SheetGlassKey.self] = newValue }
@@ -17,6 +27,7 @@ extension EnvironmentValues {
 public struct SheetDragAction {
     public internal(set) var expansion: CGFloat = 0
     public internal(set) var glassRadius: CGFloat? = nil
+    public internal(set) var glassBottomRadius: CGFloat = 0
     let perform: @MainActor (PointerEvent.Phase, CGFloat, CGFloat) -> Void
 
     @MainActor public func handle(_ phase: PointerEvent.Phase, translation: CGFloat, velocity: CGFloat) {
@@ -29,6 +40,7 @@ public struct SheetDragAction {
 private struct SheetDragModifier: ViewModifier {
     let expansion: CGFloat
     let glassRadius: CGFloat?
+    let glassBottomRadius: CGFloat
     let perform: @MainActor (PointerEvent.Phase, CGFloat, CGFloat) -> Void
     typealias Body = Never
 
@@ -44,12 +56,13 @@ private struct SheetDragModifier: ViewModifier {
         child.render = child.makePlatformNode(content: child.constant(.effect(.group)), actions: actions)
         let node = child.render.parent
         let renderer = inputs.host.renderer
-        let expansion = Attribute<(CGFloat, CGFloat?)>(inputs.subgraph, isEqual: { $0 == $1 }) {
-            (source.value.expansion, source.value.glassRadius)
+        let expansion = Attribute<(CGFloat, CGFloat?, CGFloat)>(inputs.subgraph, isEqual: { $0 == $1 }) {
+            (source.value.expansion, source.value.glassRadius, source.value.glassBottomRadius)
         }
         expansion.onChange = { value in
             node.actions.sheetDrag?.expansion = value.0
             node.actions.sheetDrag?.glassRadius = value.1
+            node.actions.sheetDrag?.glassBottomRadius = value.2
             node.needsContent = true
             renderer.update(node, frame: node.targetFrame, content: node.targetContent)
         }
@@ -140,12 +153,18 @@ extension PhoneSheet {
             let height = max(minimum, min(keyboard ? stops.maximum : stops.largest.height, start - (drag ?? 0)))
             let pull = max(0, minimum - start + (drag ?? 0))
             let full = height >= stops.maximum
-            let radius = max(0, appearance.cornerRadius ?? 44)
-            let surface = UnevenRoundedRectangle(topLeadingRadius: radius, bottomLeadingRadius: full ? 0 : radius,
-                                                 bottomTrailingRadius: full ? 0 : radius, topTrailingRadius: radius)
             let floating = stops.floatingAmount(at: height)
             let margin = stops.inset * floating
             let scale = 1 - 2 * margin / max(1, stops.width)
+            let radius = max(0, appearance.cornerRadius ?? (44 - 4 * floating))
+            // The floating lower edge follows the display with an 8 pt gutter.
+            // Square displays still have a small corner. Keep the ordinary
+            // rounded card when the platform supplies no display geometry.
+            let display = stops.width == proxy.size.width ? environment.phoneDisplayCornerRadius : nil
+            let lower = display.map { max(22, $0 - stops.inset) } ?? 40
+            let bottomRadius = full ? 0 : max(0, appearance.cornerRadius ?? lower * floating)
+            let surface = UnevenRoundedRectangle(topLeadingRadius: radius, bottomLeadingRadius: bottomRadius,
+                                                 bottomTrailingRadius: bottomRadius, topTrailingRadius: radius)
             let custom = appearance.backgroundView != nil || appearance.background != nil
             // Native switches material near the midpoint of the final drag,
             // while the transform continues all the way to large.
@@ -188,7 +207,8 @@ extension PhoneSheet {
                     .scaleEffect(scale, anchor: .bottom)
                     .frame(width: stops.width * scale, height: cardHeight, alignment: .bottom)
                     .modifier(SheetDragModifier(expansion: max(0, stops.largest.height - start),
-                                                glassRadius: glass ? radius * scale : nil) { phase, translation, velocity in
+                                                glassRadius: glass ? radius * scale : nil,
+                                                glassBottomRadius: glass ? bottomRadius * scale : 0) { phase, translation, velocity in
                         move(phase, translation: translation, velocity: velocity, stops: stops, start: start)
                     })
                     .modifier(semantics(stops, onCard: true))

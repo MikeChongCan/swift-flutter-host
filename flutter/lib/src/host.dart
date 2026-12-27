@@ -3,6 +3,7 @@ import 'dart:collection';
 import 'dart:convert';
 import 'dart:ffi' hide Size;
 import 'dart:isolate';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show defaultTargetPlatform, visibleForTesting;
 import 'package:flutter/services.dart' hide Size;
@@ -15,7 +16,7 @@ import 'services.dart';
 import 'text.dart';
 
 /// What Swift may be told about a node (Session.Event).
-enum HostEvent { primary, submit, focusGained, focusLost, pressed, setBool, setDouble, scrolled, scrollPhase, accessibilityAction }
+enum HostEvent { primary, submit, focusGained, focusLost, pressed, setBool, setDouble, scrolled, scrollPhase, accessibilityAction, displayCorner }
 
 /// Flutter's binding, with two changes: Swift's step runs in the frame before widgets are built, and messages for the input method go
 /// there by a direct call.
@@ -125,6 +126,7 @@ typedef _Metrics = ({
   EdgeInsets keyboard,
   bool isDark,
   bool isRtl,
+  double? displayCorner,
 });
 
 void _writeMetrics(NativeViewMetrics target, _Metrics metrics) {
@@ -173,6 +175,7 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
   late final NativeCallable<MeasureNative> _measure;
   late final Pointer<NativeViewMetrics> _frameMetrics;
   late _Metrics _metrics;
+  double? _sentDisplayCorner;
   bool _hasView = false, _canGoBack = false;
   final _standaloneViews = <Object>{};
   bool get _standalone => _standaloneViews.isNotEmpty;
@@ -291,7 +294,11 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
       (bounds.right - query.size.width + edges.right).clamp(0.0, bounds.width),
       (bounds.bottom - query.size.height + edges.bottom).clamp(0.0, bounds.height),
     );
+    final corners = query.displayCornerRadii;
     return (
+      displayCorner: corners == null || bounds != (Offset.zero & query.size)
+          ? null
+          : math.min(corners.bottomLeft.x, corners.bottomRight.x),
       size: bounds.size,
       pixelRatio: query.devicePixelRatio,
       fontScale: query.textScaler.scale(17) / 17,
@@ -533,6 +540,11 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
     if (now - time > 0.1) time = now;
     scene.pixelRatio = _metrics.pixelRatio;
     scene.textDirection = _metrics.isRtl ? TextDirection.rtl : TextDirection.ltr;
+    // Send only changes, before layout. A missing radius is distinct from zero.
+    if (_sentDisplayCorner != _metrics.displayCorner) {
+      _sentDisplayCorner = _metrics.displayCorner;
+      send(HostEvent.displayCorner, 0, _sentDisplayCorner ?? -1);
+    }
     _writeMetrics(_frameMetrics.ref, _metrics);
     void step() => _call(() => native.frame(session, time, _frameMetrics));
     final hasMoved = _sendScrolls();

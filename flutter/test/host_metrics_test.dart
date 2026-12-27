@@ -30,6 +30,22 @@ void main() {
     addTearDown(host.close);
   }
 
+  testWidgets('full screen display corners distinguish square, rounded and unavailable', (tester) async {
+    attach();
+    const size = Size(400, 800);
+    void update(BorderRadius? corners, [Size bounds = size]) {
+      host.updateView(MediaQueryData(size: size, displayCornerRadii: corners), Offset.zero & bounds, TextDirection.ltr);
+      host.frame();
+    }
+    update(BorderRadius.zero);
+    update(BorderRadius.circular(64));
+    update(BorderRadius.circular(64));
+    update(BorderRadius.circular(64), const Size(300, 600));
+    expect(library.events.where((e) => e.startsWith('displayCorner')), [
+      'displayCorner 0 0.0', 'displayCorner 0 64.0', 'displayCorner 0 -1.0',
+    ]);
+  });
+
   testWidgets('the view supplies its own metrics and clips each exclusion separately', (tester) async {
     tester.view.physicalSize = const Size(800, 1200);
     tester.view.devicePixelRatio = 2;

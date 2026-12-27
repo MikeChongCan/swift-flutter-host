@@ -258,7 +258,9 @@ class _RenderSceneCanvas extends RenderStack {
     context.canvas.restore();
     final bounds = MatrixUtils.transformRect(node.toScene, Offset.zero & node.frame.size);
     if (!node.hasFiniteBounds(bounds) || bounds.isEmpty || !bounds.overlaps(Offset.zero & size)) return;
-    final clip = ui.RRect.fromRectAndRadius(bounds, ui.Radius.circular(node.sheetGlassRadius!));
+    final top = ui.Radius.circular(node.sheetGlassRadius!);
+    final bottom = ui.Radius.circular(node.sheetGlassBottomRadius ?? node.sheetGlassRadius!);
+    final clip = ui.RRect.fromRectAndCorners(bounds, topLeft: top, topRight: top, bottomLeft: bottom, bottomRight: bottom);
     // Keep the shadow outside the translucent fill. The measured edge
     // darkens by about 4% at the top and 8% below the sheet.
     final card = clip.shift(offset);

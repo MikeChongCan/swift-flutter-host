@@ -215,12 +215,18 @@ public final class Session {
 
     // MARK: Events
 
-    enum Event: Int32 { case primary = 1, submit, focusGained, focusLost, pressed, setBool, setDouble, scrolled, scrollPhase, accessibilityAction }
+    enum Event: Int32 { case primary = 1, submit, focusGained, focusLost, pressed, setBool, setDouble, scrolled, scrollPhase, accessibilityAction, displayCorner }
 
     func handle(_ event: Event, node id: Int32, a: Double, b: Double = 0, c: Double = 0) {
+        if event == .displayCorner {
+            guard a.isFinite else { return }
+            graph.setEnvironment { $0.phoneDisplayCornerRadius = a < 0 ? nil : a }
+            return
+        }
         guard let node = backend.node(id) else { return }
         let actions = node.actions
         switch event {
+        case .displayCorner: break
         case .primary: actions.primary?()
         case .submit: actions.submit?()
         case .pressed: actions.pressed?(a != 0)

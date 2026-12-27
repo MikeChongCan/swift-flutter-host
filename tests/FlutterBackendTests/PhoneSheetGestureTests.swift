@@ -51,13 +51,15 @@ extension SessionTests {
             host.frame(time: time, size: CGSize(width: 402, height: 874), pixelRatio: 3)
             return host.takeBatch() ?? []
         }
+        host.handle(.displayCorner, node: 0, a: 64)
         let first = Batch(frame(100) + frame(101))
         let (id, expansion) = try #require(first.sheetExpansion.first)
         #expect(expansion > 300)
         #expect(first.scrolls.values.contains { $0.offset == .zero })
         #expect(first.frames[id]?.width == 386)
-        #expect(first.kinds[id] == .glassSheet)
-        #expect((first.sheetGlassRadii[id] ?? 0) > 0)
+        #expect(first.kinds[id] == .unevenGlassSheet)
+        #expect(abs((first.sheetGlassRadii[id] ?? 0) - 40 * 386 / 402) < 0.001)
+        #expect(abs((first.sheetBottomRadii[id] ?? 0) - 56 * 386 / 402) < 0.001)
 
         // The drag region is already in scene points. Only its contents
         // retain the full-width layout that the transform then fits to it.
