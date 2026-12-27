@@ -141,6 +141,30 @@ class SystemLines {
   int linesFitting(double available) => 1 + (math.max(0.0, available + 0.01 - height) / pitch).floor();
 }
 
+/// A decorated range in the UTF-16 coordinates of the original paragraph.
+class _Decoration {
+  _Decoration.read(WireReader reader)
+    : start = reader.i32(),
+      end = reader.i32(),
+      lines = reader.u8(),
+      pattern = reader.u8(),
+      color = ui.Color(reader.u32());
+
+  final int start, end, lines, pattern;
+  final ui.Color color;
+
+  ui.TextDecoration get decoration => switch (lines) {
+      1 => ui.TextDecoration.underline,
+      2 => ui.TextDecoration.lineThrough,
+      _ => ui.TextDecoration.combine([ui.TextDecoration.underline, ui.TextDecoration.lineThrough]),
+    };
+  ui.TextDecorationStyle get style => switch (pattern) {
+      1 => ui.TextDecorationStyle.dotted,
+      2 => ui.TextDecorationStyle.dashed,
+      _ => ui.TextDecorationStyle.solid,
+    };
+}
+
 /// One text as Swift describes it. Measuring and painting build the same paragraph from it.
 class WireText {
   WireText.read(WireReader reader)
@@ -152,6 +176,7 @@ class WireText {
       lineSpacing = reader.f32(),
       string = reader.string() {
     symbols = _flags & 0x80 == 0 ? const [] : List.generate(reader.i32(), (_) => (reader.i32(), WireSymbol.read(reader)));
+    _decorations = _flags & 0x20 == 0 ? const [] : List.generate(reader.i32(), (_) => _Decoration.read(reader));
   }
 
   final WireFont font;
@@ -164,6 +189,7 @@ class WireText {
     return const [ui.TextAlign.left, ui.TextAlign.center, ui.TextAlign.right][_rtl ? 2 - value : value];
   }
   late final List<(int, WireSymbol)> symbols;
+  late final List<_Decoration> _decorations;
   final double tracking, lineSpacing;
   final String string;
 
@@ -300,6 +326,20 @@ class WireText {
       symbols.isEmpty || lines == null ? null : _InlineLayout(paragraph, lines!, symbols);
 
   ui.Paragraph _build(int limit, {String? fragment, ui.TextAlign? alignment, double? overflowWidth, int offset = 0}) {
+    ui.TextStyle style([_Decoration? line]) => ui.TextStyle(
+      color: color,
+      fontSize: font.size,
+      height: lines?.multiplier,
+      fontWeight: font.fontWeight,
+      fontStyle: font.fontStyle,
+      fontFamily: font.family,
+      letterSpacing: tracking == 0 ? null : tracking,
+      fontFeatures: font.features,
+      fontVariations: font.variations(),
+      decoration: line?.decoration,
+      decorationStyle: line?.style,
+      decorationColor: line?.color,
+    );
     final builder =
         ui.ParagraphBuilder(ui.ParagraphStyle(
           textAlign: alignment ?? align,
@@ -307,34 +347,44 @@ class WireText {
           maxLines: limit > 0 ? limit : null,
           ellipsis: limit > 0 ? '…' : null,
         ))
-          ..pushStyle(
-            ui.TextStyle(
-              color: color,
-              fontSize: font.size,
-              height: lines?.multiplier,
-              fontWeight: font.fontWeight,
-              fontStyle: font.fontStyle,
-              fontFamily: font.family,
-              letterSpacing: tracking == 0 ? null : tracking,
-              fontFeatures: font.features,
-              fontVariations: font.variations(),
-            ),
-          );
+          ..pushStyle(style());
     final source = fragment ?? string;
+    // A wrapped line or trimmed paragraph is a slice of the original. Intersect
+    // its range with the decorations, leaving inline symbols as placeholders.
+    void addText(int from, int to) {
+      if (_decorations.isEmpty) {
+        builder.addText(from == 0 && to == source.length ? source : source.substring(from, to));
+        return;
+      }
+      var cursor = from;
+      for (final decoration in _decorations) {
+        final start = math.max(cursor, decoration.start - offset);
+        final end = math.min(to, decoration.end - offset);
+        if (end <= start) continue;
+        if (start > cursor) builder.addText(source.substring(cursor, start));
+        builder
+          ..pushStyle(style(decoration))
+          ..addText(source.substring(start, end))
+          ..pop();
+        cursor = end;
+      }
+      if (cursor < to) builder.addText(source.substring(cursor, to));
+    }
+
     var start = 0;
     for (final (position, symbol) in symbols) {
       final at = position - offset;
       if (at < 0) continue;
       if (at >= source.length) break;
       if (source.codeUnitAt(at) != 0xFFFC) continue;
-      if (at > start) builder.addText(source.substring(start, at));
+      if (at > start) addText(start, at);
       builder.addPlaceholder(
         symbol.box.width, symbol.box.height, ui.PlaceholderAlignment.baseline,
         baseline: ui.TextBaseline.alphabetic, baselineOffset: symbol.baseline,
       );
       start = at + 1;
     }
-    if (start == 0 || start < source.length) builder.addText(start == 0 ? source : source.substring(start));
+    if (start == 0 || start < source.length) addText(start, source.length);
     if (overflowWidth != null) {
       builder.addPlaceholder(overflowWidth, 0, ui.PlaceholderAlignment.baseline, baseline: ui.TextBaseline.alphabetic);
     }

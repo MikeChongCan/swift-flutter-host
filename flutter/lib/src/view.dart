@@ -7,6 +7,7 @@ import 'package:flutter/rendering.dart' show BoxParentData, RenderShiftedBox;
 import 'package:flutter/widgets.dart';
 
 import 'host.dart';
+import 'row_gestures.dart';
 import 'scene.dart';
 import 'scroll.dart';
 import 'semantics.dart';
@@ -36,6 +37,7 @@ class SwiftView extends StatelessWidget {
             ),
             for (final node in host.scene.scrolls)
               _Placed(node, key: ValueKey(node.id), accepts: (position) => host.scene.scrollsAt(position).contains(node), child: SceneScroll(host, node)),
+            if (host.scene.hasGestures) Positioned.fill(child: RowGestures(host)),
             for (final node in host.scene.fields)
               _Placed(
                 node,
