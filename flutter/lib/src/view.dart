@@ -400,6 +400,7 @@ class _Focusable extends StatefulWidget {
 
 class _FocusableState extends State<_Focusable> {
   final focus = FocusNode();
+  bool _hadFocus = false;
 
   @override
   void initState() {
@@ -414,8 +415,20 @@ class _FocusableState extends State<_Focusable> {
   }
 
   @override
+  void deactivate() {
+    _hadFocus = focus.hasFocus;
+    if (!widget.host.scene.focusable.contains(widget.node)) focus.unfocus();
+    super.deactivate();
+  }
+
+  @override
   void dispose() {
-    if (widget.host.focusedNode == widget.node.id) widget.host.focusedNode = null;
+    final host = widget.host, id = widget.node.id;
+    if (host.focusedNode == id) host.focusedNode = null;
+    // The Focus widget has detached before its node can report the loss.
+    if (_hadFocus && identical(host.scene.nodes[id], widget.node)) {
+      scheduleMicrotask(() => host.send(HostEvent.focusLost, id));
+    }
     focus.dispose();
     super.dispose();
   }
@@ -424,9 +437,10 @@ class _FocusableState extends State<_Focusable> {
   Widget build(BuildContext context) => Focus(
     focusNode: focus,
     includeSemantics: false,
-    canRequestFocus: !widget.host.scene.isCoveredByModal(widget.node),
+    canRequestFocus: widget.host.scene.canFocus(widget.node),
     onFocusChange: (focused) {
       final host = widget.host, id = widget.node.id;
+      _hadFocus = focused;
       if (focused) {
         host.focusedNode = id;
       } else if (host.focusedNode == id) {

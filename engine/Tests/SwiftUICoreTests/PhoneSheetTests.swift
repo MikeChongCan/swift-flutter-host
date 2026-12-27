@@ -42,6 +42,8 @@ struct PhoneSheetTests {
         let drag = try #require(sheet.node?.actions.sheetDrag)
         #expect(sheet.absoluteFrame.height == 180 + safe.bottom - 8)
         #expect(!host.allViews.contains { $0.accessibility?.traits.contains(.isModal) == true })
+        let group = try #require(host.allViews.first { $0.accessibility?.label == "Sheet" })
+        #expect(group.absoluteFrame == sheet.absoluteFrame)
         host.tap("Quarter")
         host.finishAnimations()
         #expect(sheet.absoluteFrame.height == (874 - safe.top - safe.bottom) / 4 + safe.bottom - 8)
@@ -72,6 +74,114 @@ struct PhoneSheetTests {
         #expect(host.graph.handleBack())
         host.flush()
         #expect(!host.graph.canGoBack)
+    }
+
+    @Test func groupedListInSheetStartsBelowGrabberAndExpandsFirst() throws {
+        let host = phone(Text("Page").sheet(isPresented: .constant(true)) {
+            List { ForEach(0..<40) { index in Text("Row \(index)") } }
+                .presentationDetents([.medium, .large])
+        })
+        host.finishAnimations()
+        let sheet = try #require(host.allViews.first { $0.node?.actions.sheetDrag != nil })
+        let scroll = try #require(sheet.allDescendants.first {
+            if case .scrollView = $0.content { return true }
+            return false
+        })
+        let first = try #require(scroll.allDescendants.first {
+            if case .effect(.clip) = $0.content { return $0.frame.height >= 44 }
+            return false
+        })
+        let gap = first.absoluteFrame.minY - sheet.absoluteFrame.minY
+        #expect(gap == 35)
+        let drag = try #require(sheet.node?.actions.sheetDrag)
+        #expect(drag.expansion == (874 - safe.bottom) / 2 - safe.top)
+        drag.handle(.began, translation: 0, velocity: 0)
+        drag.handle(.moved, translation: -250, velocity: 0)
+        host.flush()
+        #expect(sheet.absoluteFrame.height > 600)
+        drag.handle(.ended, translation: -250, velocity: 0)
+        host.flush()
+        host.finishAnimations()
+        #expect(sheet.absoluteFrame.minY == safe.top)
+        #expect(sheet.node?.actions.sheetDrag?.expansion == 0)
+    }
+
+    @Test func keyboardExpandedSheetUsesCurrentInsetsAndDragStart() throws {
+        struct Screen: View {
+            @State var open = true
+            var body: some View {
+                Text("Root").sheet(isPresented: $open) {
+                    Text("Body").presentationDetents([.medium])
+                }
+            }
+        }
+        let host = phone(Screen())
+        let keyboard = EdgeInsets(bottom: 328)
+        host.graph.setSafeAreaInsets(container: safe, keyboard: keyboard)
+        host.flush()
+        host.finishAnimations()
+        let entry = try #require(host.graph.presentations.top)
+        func chrome(_ bottom: CGFloat) -> _PresentationChrome {
+            _PresentationChrome(entry: entry, family: .phone, insets: keyboard, bottomInset: bottom, anchor: nil)
+        }
+        #expect(!_PresentationChrome._isIdentical(chrome(safe.bottom), chrome(0)))
+        let sheet = try #require(host.allViews.first { $0.node?.actions.sheetDrag != nil })
+        #expect(sheet.absoluteFrame.height == 874 - safe.top)
+        host.graph.setSafeAreaInsets(container: EdgeInsets(top: safe.top, bottom: 0), keyboard: keyboard)
+        host.flush()
+        host.finishAnimations()
+        #expect(sheet.absoluteFrame.height == 874 - safe.top)
+        let drag = try #require(sheet.node?.actions.sheetDrag)
+        drag.handle(.began, translation: 0, velocity: 0)
+        drag.handle(.moved, translation: 250, velocity: 0)
+        host.flush()
+        drag.handle(.ended, translation: 250, velocity: 0)
+        host.flush()
+        host.finishAnimations()
+        #expect(host.graph.canGoBack)
+    }
+
+    @Test func keysStayInsideModalAndInteractiveChild() throws {
+        let host = phone(Button("Root") {}.keyboardShortcut("r")
+            .sheet(isPresented: .constant(true)) {
+                Button("Parent") {}.keyboardShortcut("p")
+                    .sheet(isPresented: .constant(true)) {
+                        VStack {
+                            Text("Child").focusable().onKeyPress("a") { .handled }
+                            Button("Shortcut") {}.keyboardShortcut("c")
+                        }
+                            .presentationDetents([.medium])
+                            .presentationBackgroundInteraction(.enabled)
+                    }
+            })
+        host.finishAnimations()
+        let focus = try #require(host.allViews.first {
+            if case .effect(.focusable) = $0.content { return true }
+            return false
+        }?.node)
+        let key = KeyPress(key: "a", characters: "a", modifiers: [], phase: .down)
+        #expect(host.graph.handleHardwareKey(key, focused: focus))
+        #expect(!host.graph.handleHardwareKey(KeyPress(key: "r", characters: "r", modifiers: .command, phase: .down), focused: nil))
+        #expect(host.graph.handleHardwareKey(KeyPress(key: "c", characters: "c", modifiers: .command, phase: .down), focused: nil))
+        #expect(!host.graph.handleHardwareKey(KeyPress(key: "p", characters: "p", modifiers: .command, phase: .down), focused: nil))
+    }
+
+    @Test func hiddenModalDoesNotCaptureShortcuts() {
+        let host = phone(VStack {
+            Button("Visible") {}.keyboardShortcut("v")
+            Text("Hidden").accessibilityAddTraits(.isModal).accessibilityHidden(true)
+        })
+        let key = KeyPress(key: "v", characters: "v", modifiers: .command, phase: .down)
+        #expect(host.graph.handleHardwareKey(key, focused: nil))
+    }
+
+    @Test func gestureDoesNotCombineFormControls() throws {
+        let host = phone(VStack {
+            TextField("Name", text: .constant(""))
+            ScrollView { Button("Submit") {} }
+        }.gesture(TapGesture()))
+        let gesture = try #require(host.allViews.first { $0.accessibility?.actions.contains { $0.kind == .standard(.default) } == true })
+        #expect(gesture.accessibility?.children != .combine)
     }
 
     @Test func keyboardExpandsMediumAndKeepsTheCustomBackground() throws {

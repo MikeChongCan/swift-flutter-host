@@ -438,13 +438,16 @@ public final class ViewGraph: AttributeGraphDelegate {
     /// Hardware input follows the focused view's ancestry. Shortcuts are available
     /// throughout the front presentation, including when nothing has focus.
     public func handleHardwareKey(_ press: KeyPress, focused: RenderNode?) -> Bool {
-        func modal(in node: RenderNode) -> RenderNode? {
+        // Background interaction passes touches through a sheet, but
+        // hardware shortcuts still belong to the front presentation.
+        func front(in node: RenderNode) -> RenderNode? {
+            if node.accessibility?.isHidden == true { return nil }
             for child in node.children.reversed() {
-                if let modal = modal(in: child) { return modal }
+                if let presentation = front(in: child) { return presentation }
             }
-            return node.accessibility?.traits.contains(.isModal) == true ? node : nil
+            return node.actions.sheetDrag != nil || node.accessibility?.traits.contains(.isModal) == true ? node : nil
         }
-        let scope = modal(in: renderer.root) ?? renderer.root
+        let scope = front(in: renderer.root) ?? renderer.root
         if let focused {
             if focused.accessibility?.isDisabled == true { return false }
             if case .textField(let field) = focused.content, !field.isEnabled { return false }

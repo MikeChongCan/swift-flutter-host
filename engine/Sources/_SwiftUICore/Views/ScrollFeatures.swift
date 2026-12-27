@@ -101,7 +101,15 @@ extension ScrollTargetBehavior where Self == ViewAlignedScrollTargetBehavior {
 final class ScrollTargetAdjustment: @unchecked Sendable, Equatable {
     let behavior: any ScrollTargetBehavior
     init(_ behavior: any ScrollTargetBehavior) { self.behavior = behavior }
-    static func == (lhs: ScrollTargetAdjustment, rhs: ScrollTargetAdjustment) -> Bool { lhs === rhs }
+    static func == (lhs: ScrollTargetAdjustment, rhs: ScrollTargetAdjustment) -> Bool {
+        if lhs === rhs { return true }
+        switch (lhs.behavior, rhs.behavior) {
+        case (is PagingScrollTargetBehavior, is PagingScrollTargetBehavior): return true
+        case let (a as ViewAlignedScrollTargetBehavior, b as ViewAlignedScrollTargetBehavior):
+            return a.limit == b.limit && a.anchor == b.anchor
+        default: return false
+        }
+    }
 }
 
 

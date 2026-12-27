@@ -550,7 +550,8 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
   void send(HostEvent event, int node, [double a = 0, double b = 0, double c = 0]) =>
       _call(() => native.event(session, node, event.index + 1, a, b, c, nullptr, 0));
 
-  final _moved = <SceneNode>{}, _phases = <SceneNode, int>{};
+  final _moved = <SceneNode>{};
+  final _phases = <({SceneNode node, int phase, Offset? offset, int request})>[];
   final _releases = <SceneNode, (int, double, double, double)>{};
 
   /// A drag can end during layout. Ask Swift where to settle after sending
@@ -570,22 +571,37 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
   /// The same for what the content does (Session.Event.scrollPhase). It can change during Flutter's layout, when Swift must not be called.
   void scrollPhase(SceneNode node, int phase) {
     if (phase == 1 || phase == 2) _releases.remove(node);
-    if (phase == 0 && !node.isMoving && !_phases.containsKey(node)) return;
+    if (phase == 0 && !node.isMoving) return;
     node.isMoving = phase != 0;
-    _phases[node] = phase;
+    // Coalesce movement only within a phase. A flick can begin and end in
+    // one frame, and Swift needs the offset at the start of the drag.
+    final offset = _moved.remove(node) ? node.scrollOffset : null;
+    _phases.add((node: node, phase: phase, offset: offset, request: node.scrollRequest));
     WidgetsBinding.instance.scheduleFrame();
   }
 
-  void _sendOffset(SceneNode node) => send(HostEvent.scrolled, node.id, node.scrollOffset.dx, node.scrollOffset.dy, node.scrollRequest.toDouble());
+  void _sendOffset(SceneNode node, [Offset? offset]) {
+    final position = offset ?? node.scrollOffset;
+    send(HostEvent.scrolled, node.id, position.dx, position.dy, node.scrollRequest.toDouble());
+  }
 
   /// Before Swift's step, so that it lays out the rows that this frame shows. Returns whether something has moved.
   bool _sendScrolls() {
     bool isInScene(SceneNode node) => identical(scene.nodes[node.id], node);
-    final moved = _moved.where(isInScene).toList(), phases = {..._phases}..removeWhere((node, _) => !isInScene(node));
+    final moved = _moved.where(isInScene).toList(), phases = _phases.toList();
     _moved.clear();
     _phases.clear();
+    var hasMoved = moved.isNotEmpty;
+    for (final entry in phases) {
+      final node = entry.node;
+      if (!isInScene(node) || node.scrollRequest != entry.request) continue;
+      if (entry.offset != null) {
+        _sendOffset(node, entry.offset);
+        hasMoved = true;
+      }
+      send(HostEvent.scrollPhase, node.id, entry.phase.toDouble());
+    }
     moved.forEach(_sendOffset);
-    phases.forEach((node, phase) => send(HostEvent.scrollPhase, node.id, phase.toDouble()));
     if (_releases.isNotEmpty) {
       final releases = {..._releases};
       _releases.clear();
@@ -595,7 +611,7 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
         }
       });
     }
-    return moved.isNotEmpty;
+    return hasMoved;
   }
 
   /// Scroll views that do not start at the top. Rows get their sizes when they are laid out, so the end of the content can move once more.

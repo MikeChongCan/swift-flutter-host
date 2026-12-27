@@ -19,14 +19,16 @@ class SheetGestures extends StatelessWidget {
       gestures: {
         _SheetRecognizer: GestureRecognizerFactoryWithHandlers<_SheetRecognizer>(
           () => _SheetRecognizer(host),
-          (_) {},
+          // Match Scrollable on devices with a smaller touch slop. Otherwise
+          // it can win the arena before the sheet sees a drag.
+          (recognizer) => recognizer.gestureSettings = MediaQuery.maybeGestureSettingsOf(context),
         ),
       },
     ),
   );
 }
 
-/// A scroll at the largest detent keeps its physics on the way up. On
+/// A scroll that has left the top keeps its physics on the way up. On
 /// the way down it must reach zero before the sheet can move, even within
 /// a single gesture.
 class _SheetRecognizer extends OneSequenceGestureRecognizer {
@@ -38,6 +40,7 @@ class _SheetRecognizer extends OneSequenceGestureRecognizer {
   double _offset = 0, _expansion = 0, _translation = 0;
   bool _won = false, _claimed = false, _dragging = false;
   VelocityTracker? _velocity;
+  Drag? _scrollDrag;
 
   @override
   String get debugDescription => 'SwiftUI sheet';
@@ -86,7 +89,7 @@ class _SheetRecognizer extends OneSequenceGestureRecognizer {
       _velocity!.addPosition(event.timeStamp, event.localPosition);
       if (!_claimed) {
         if (_delta.distance <= computeHitSlop(event.kind, gestureSettings)) return;
-        if (_delta.dx.abs() >= _delta.dy.abs() || _delta.dy < 0 && _expansion == 0) {
+        if (_delta.dx.abs() >= _delta.dy.abs() || _delta.dy < 0 && (_expansion == 0 || _offset > 0)) {
           _finish();
           return;
         }
@@ -103,9 +106,16 @@ class _SheetRecognizer extends OneSequenceGestureRecognizer {
   void _move() {
     final distance = _delta.dy - _offset;
     final scroll = _scroll;
-    if (scroll != null) {
+    if (scroll != null && scroll.scroll?.isEnabled == true) {
       final target = math.max(0.0, -distance - (_offset > 0 ? 0 : _expansion));
-      if (target != scroll.scrollOffset.dy) scroll.jumpVertically?.call(target);
+      // Use the scroll position's drag so keyboard dismissal, phase changes,
+      // snapping and flings work across the handoff.
+      final delta = scroll.scrollOffset.dy - target;
+      if (delta != 0) {
+        _scrollDrag ??= scroll.startVerticalDrag?.call(DragStartDetails(globalPosition: _start), () => _scrollDrag = null);
+        _scrollDrag?.update(DragUpdateDetails(globalPosition: _start + _delta, delta: Offset(0, delta), primaryDelta: delta));
+      }
+      if (target == 0) _scrollDrag?.cancel();
     }
     if (!_dragging) {
       if (_offset > 0 && distance <= 0) return;
@@ -121,9 +131,7 @@ class _SheetRecognizer extends OneSequenceGestureRecognizer {
     if (pointer == null) return;
     final sheet = _sheet!;
     final drag = _dragging;
-    final scroll = _scroll;
-    final transfer = !cancelled && _won && _claimed && scroll != null &&
-        scroll.scrollOffset.dy > 0 && _current;
+    final transfer = !cancelled && _current && _scroll?.scroll?.isEnabled == true;
     final velocity = _velocity!.getVelocity().pixelsPerSecond.dy;
     _pointer = null;
     _sheet = _scroll = null;
@@ -131,7 +139,11 @@ class _SheetRecognizer extends OneSequenceGestureRecognizer {
     _won = _claimed = _dragging = false;
     if (!drag) resolve(GestureDisposition.rejected);
     stopTrackingPointer(pointer);
-    if (transfer) scroll.flingVertically?.call(-velocity);
+    if (transfer) {
+      _scrollDrag?.end(DragEndDetails(velocity: Velocity(pixelsPerSecond: Offset(0, velocity)), primaryVelocity: velocity));
+    } else {
+      _scrollDrag?.cancel();
+    }
     if (drag && identical(host.scene.nodes[sheet.id], sheet)) {
       host.send(HostEvent.accessibilityAction, sheet.id, cancelled ? -53 : -52, _translation, velocity);
     }

@@ -116,7 +116,9 @@ struct _PhoneListRow: ViewModifier {
     @Environment(\.phoneInlineBar) private var inline
 
     private var firstGap: CGFloat {
-        guard row.position.index == 0 && inline?.value == true else { return 0 }
+        // A grouped sheet starts with the usual scrollable section gap,
+        // even when its navigation bar has no title.
+        guard row.position.index == 0 && (inline?.value == true || (isSheet && grouped)) else { return 0 }
         if row.role == .header { return grouped ? 0 : PhoneMetrics.sectionHeaderGap }
         return grouped ? row.sectionSpacing ?? PhoneMetrics.groupSpacing : 0
     }

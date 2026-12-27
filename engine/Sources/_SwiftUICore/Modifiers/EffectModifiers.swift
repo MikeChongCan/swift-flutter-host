@@ -42,11 +42,10 @@ extension PlatformEffectModifier {
             let inherited = inputs.accessibility.flatMap { $0.isConsumed ? nil : $0.properties }
             let send: @MainActor (PointerEvent) -> Void = { event in
                 AnyAttribute.withoutDependencies {
-                    var translated = event
-                    let origin = GeometryProxy(geometry: geometry.value, spaces: spaces).frame(in: current.value.space).origin
-                    translated.location.x += origin.x
-                    translated.location.y += origin.y
-                    pointer(translated)
+                    var input = event
+                    let proxy = GeometryProxy(geometry: geometry.value, spaces: spaces)
+                    input.originInSpace = { proxy.frame(in: $0).origin }
+                    pointer(input)
                 }
             }
             actions?.pointer = send
@@ -54,19 +53,23 @@ extension PlatformEffectModifier {
                 var value = inherited?.value ?? AccessibilityProperties()
                 value.isDisabled = value.isDisabled || !environment.value.isEnabled
                 guard !value.isDisabled, modifier.value.effect(size: geometry.value.size) == .tapTarget else { return value }
-                let request = current.value
+                let first = current.value
+                let request = first.following.reduce(first) { $0.combining($1) }
                 let size = geometry.value.size
                 let center = CGPoint(x: size.width / 2, y: size.height / 2)
-                func add(_ kind: AccessibilityActionHandler.Kind, delta: CGSize = .zero, scale: Double? = nil) {
+                func add(_ kind: AccessibilityActionHandler.Kind, _ action: TouchRequirements.Action,
+                         delta: CGSize = .zero, scale: Double? = nil) {
                     guard !value.actions.contains(where: { $0.kind == kind }) else { return }
                     value.actions.append(AccessibilityActionHandler(kind: kind) {
                         let start = Date.timeIntervalSinceReferenceDate
-                        for index in 0..<max(request.taps, 1) {
+                        let repeats = action == .tap ? request.taps : 1
+                        for index in 0..<repeats {
                             var event = PointerEvent(phase: .began, location: center, timestamp: start + Double(index) * 0.1)
                             event.hostTimed = true
+                            event.spokenAction = action
                             send(event)
                             event.phase = .moved
-                            if request.hold != nil {
+                            if action == .hold || (!first.supports(action) && first.hold != nil) {
                                 event.holdDeadline = true
                                 send(event)
                                 event.holdDeadline = false
@@ -83,20 +86,19 @@ extension PlatformEffectModifier {
                         }
                     })
                 }
-                if request.taps > 0 { add(.standard(.default)) }
-                if request.hold != nil { add(.named("Long press")) }
+                if request.taps > 0 { add(.standard(.default), .tap) }
+                if request.holds.contains(where: { $0.isRepresentable }) { add(.named("Long press"), .hold) }
                 if let minimum = request.drag {
                     let step = max(44, minimum)
-                    add(.named("Drag right"), delta: CGSize(width: step, height: 0))
-                    add(.named("Drag left"), delta: CGSize(width: -step, height: 0))
-                    add(.named("Drag up"), delta: CGSize(width: 0, height: -step))
-                    add(.named("Drag down"), delta: CGSize(width: 0, height: step))
+                    add(.named("Drag right"), .drag, delta: CGSize(width: step, height: 0))
+                    add(.named("Drag left"), .drag, delta: CGSize(width: -step, height: 0))
+                    add(.named("Drag up"), .drag, delta: CGSize(width: 0, height: -step))
+                    add(.named("Drag down"), .drag, delta: CGSize(width: 0, height: step))
                 }
                 if request.pinch {
-                    add(.adjust(.increment), scale: 1.25)
-                    add(.adjust(.decrement), scale: 0.8)
+                    add(.adjust(.increment), .pinch, scale: 1.25)
+                    add(.adjust(.decrement), .pinch, scale: 0.8)
                 }
-                if value.children == nil { value.children = .combine }
                 return value
             }
             inputs.accessibility = AccessibilityAttachment(properties: properties)

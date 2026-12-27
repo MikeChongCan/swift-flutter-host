@@ -52,3 +52,48 @@ extension SessionTests {
         #expect(draw(102).texts.values.contains("idle"))
     }
 }
+
+extension SessionTests {
+    @Test func disabledTouchStillUnwindsGestureState() throws {
+        struct Screen: View {
+            @GestureState var active = false
+            var body: some View {
+                Text(active ? "tracking" : "idle")
+                    .gesture(DragGesture(minimumDistance: 0).updating($active) { _, state, _ in state = true },
+                             isEnabled: !active)
+            }
+        }
+        let host = session(Screen())
+        func draw(_ time: Double) -> Batch {
+            host.frame(time: time, size: CGSize(width: 300, height: 600), pixelRatio: 2)
+            return Batch(host.takeBatch() ?? [])
+        }
+        let id = try #require(draw(100).kinds.first { $0.value == .touch }?.key)
+        host.handle(.accessibilityAction, node: id, a: -40)
+        let disabled = draw(101)
+        #expect(disabled.kinds[id] == .container)
+        #expect(disabled.texts.values.contains("tracking"))
+        host.handle(.accessibilityAction, node: id, a: -43)
+        #expect(draw(102).texts.values.contains("idle"))
+    }
+
+    @Test func pinchSurvivesHoldUntilFingerLifts() throws {
+        var values: [CGFloat] = []
+        let host = session(Color.red.gesture(LongPressGesture().simultaneously(with:
+            MagnifyGesture().onChanged { values.append($0.magnification) })))
+        host.frame(time: 100, size: CGSize(width: 300, height: 600), pixelRatio: 2)
+        let id = try #require(Batch(host.takeBatch() ?? []).kinds.first { $0.value == .touch }?.key)
+        func send(_ phase: Double, _ x: Double) {
+            host.handle(.accessibilityAction, node: id, a: phase, b: x, c: 0)
+        }
+        send(-40, 20)
+        send(-45, 25)
+        send(-44, 20)
+        send(-46, 1.5)
+        #expect(values == [1.5])
+        send(-48, 20)
+        send(-46, 2)
+        #expect(values == [1.5])
+        send(-42, 20)
+    }
+}

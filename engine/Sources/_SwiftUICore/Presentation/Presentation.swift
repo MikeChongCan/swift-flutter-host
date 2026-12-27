@@ -273,7 +273,9 @@ struct _PresentationLayer: View {
                             bottomInset: areas.value.container.bottom,
                             anchor: entry.kind == .popover || entry.kind == .menu
                                 ? entry.deferredAnchor.map { $0.value } ?? entry.anchor?.value : nil,
-                            isCovered: registry.entries.value.last !== entry)
+                            // Phone sheets determine modality from their live detent.
+                            isCovered: registry.entries.value.last !== entry &&
+                                !(family == .phone && registry.entries.value.last?.kind == .sheet))
                     }
                     return _PresentationChrome._makeView(view: _GraphValue(chrome), inputs: chromeInputs)
                 }))
@@ -497,7 +499,8 @@ struct _SheetActionBar: View {
 
 extension _PresentationChrome: _GraphComparable {
     nonisolated static func _isIdentical(_ lhs: _PresentationChrome, _ rhs: _PresentationChrome) -> Bool {
-        _onMainActor { lhs.entry === rhs.entry && lhs.family == rhs.family && lhs.insets == rhs.insets && lhs.anchor == rhs.anchor && lhs.isCovered == rhs.isCovered }
+        _onMainActor { lhs.entry === rhs.entry && lhs.family == rhs.family && lhs.insets == rhs.insets &&
+            lhs.bottomInset == rhs.bottomInset && lhs.anchor == rhs.anchor && lhs.isCovered == rhs.isCovered }
     }
 }
 

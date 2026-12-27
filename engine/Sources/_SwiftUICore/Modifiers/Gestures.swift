@@ -8,23 +8,51 @@ import CoreGraphics
 
 /// Information Flutter needs before deciding which pointer stream wins.
 public struct TouchRequirements: Equatable, Sendable {
+    public struct Hold: Equatable, Sendable {
+        public let duration: Double
+        public let tolerance: CGFloat
+        public var isRepresentable: Bool { Float(duration).isFinite && duration <= 9e12 }
+    }
+
     public var taps = 0
     public var waitsForMoreTaps = false
     public var drag: CGFloat?
     public var hold: Double?
     public var tolerance: CGFloat = 10
+    private var additionalHolds: [Hold] = []
+    public var holds: [Hold] {
+        guard let hold else { return [] }
+        return [Hold(duration: hold, tolerance: tolerance)] + additionalHolds
+    }
     public var pinch = false
     public var priority: GesturePriority = .normal
-    var space: CoordinateSpace = .local
+    // Subsequent stages can offer spoken actions without entering the arena yet.
+    var following: [TouchRequirements] = []
+
+    enum Action: Sendable { case tap, hold, drag, pinch }
+
+    func supports(_ action: Action) -> Bool {
+        switch action {
+        case .tap: taps > 0
+        case .hold: hold != nil
+        case .drag: drag != nil
+        case .pinch: pinch
+        }
+    }
 
     func combining(_ other: Self) -> Self {
         var result = self
         result.taps = max(taps, other.taps)
         result.drag = [drag, other.drag].compactMap { $0 }.min()
-        result.hold = [hold, other.hold].compactMap { $0 }.min()
-        if hold == nil { result.tolerance = other.tolerance }
-        if drag == nil { result.space = other.space }
+        result.waitsForMoreTaps = waitsForMoreTaps || other.waitsForMoreTaps
+        let deadlines = (holds + other.holds).sorted { $0.duration < $1.duration }
+        if let first = deadlines.first {
+            result.hold = first.duration
+            result.tolerance = first.tolerance
+            result.additionalHolds = Array(deadlines.dropFirst())
+        }
         result.pinch = pinch || other.pinch
+        result.following += other.following
         return result
     }
 }
@@ -34,6 +62,12 @@ public class _GestureRecognizer {
     enum State { case possible, active, ended, failed }
     var state = State.possible
     var requirements = TouchRequirements()
+    var space: CoordinateSpace = .local
+
+    func location(_ event: PointerEvent) -> CGPoint {
+        guard space != .local, let origin = event.originInSpace?(space) else { return event.location }
+        return CGPoint(x: event.location.x + origin.x, y: event.location.y + origin.y)
+    }
     /// Called when the gesture ends or fails (resets `@GestureState`).
     var resetHandlers: [@MainActor () -> Void] = []
 
@@ -91,6 +125,7 @@ class _TapRecognizer<Value>: _TypedRecognizer<Value> {
     private var start: PointerEvent?
     private var lastLocation: CGPoint?
     private var lastTapTime: Double = -1
+    private var deferredTap: PointerEvent?
     init(count: Int) { self.count = count; super.init(); requirements.taps = count }
 
     func value(_ event: PointerEvent) -> Value { fatalError("Overridden") }
@@ -100,12 +135,21 @@ class _TapRecognizer<Value>: _TypedRecognizer<Value> {
         taps = previous.taps
         lastTapTime = previous.lastTapTime
         lastLocation = previous.lastLocation
+        deferredTap = previous.deferredTap
+    }
+
+    override func tapTimeout() {
+        guard state == .possible, let deferredTap else { return }
+        emitEnded(value(deferredTap))
     }
 
     override func handle(_ event: PointerEvent) {
         switch event.phase {
         case .began:
-            if event.timestamp - lastTapTime > 0.4 || lastLocation.map({ distance($0, event.location) > 10 }) == true { taps = 0 }
+            if event.timestamp - lastTapTime > 0.4 || lastLocation.map({ distance($0, event.location) > 10 }) == true {
+                taps = 0
+                deferredTap = nil
+            }
             start = event
         case .moved:
             if event.pinch != nil { return finish(.failed) }
@@ -117,7 +161,11 @@ class _TapRecognizer<Value>: _TypedRecognizer<Value> {
             lastTapTime = event.timestamp
             if taps >= count {
                 taps = 0
-                emitEnded(value(event))
+                if event.deferTap {
+                    deferredTap = event
+                } else {
+                    emitEnded(value(event))
+                }
             }
         case .cancelled:
             finish(.failed)
@@ -136,12 +184,12 @@ public struct SpatialTapGesture: Gesture {
 
     public func _makeRecognizer() -> _TypedRecognizer<Value> {
         let recognizer = SpatialRecognizer(count: count)
-        recognizer.requirements.space = coordinateSpace
+        recognizer.space = coordinateSpace
         return recognizer
     }
 
     final class SpatialRecognizer: _TapRecognizer<Value> {
-        override func value(_ event: PointerEvent) -> Value { Value(location: event.location) }
+        override func value(_ event: PointerEvent) -> Value { Value(location: location(event)) }
     }
 }
 
@@ -182,10 +230,10 @@ public struct LongPressGesture: Gesture {
         }
 
         init(duration: Double, maximumDistance: CGFloat) {
-            self.duration = duration
+            self.duration = duration.isFinite ? max(0, duration) : duration
             self.maximumDistance = maximumDistance
             super.init()
-            requirements.hold = duration
+            requirements.hold = self.duration
             requirements.tolerance = maximumDistance
         }
 
@@ -197,7 +245,7 @@ public struct LongPressGesture: Gesture {
                 isPressing = true
                 pressing?(true)
                 emitChanged(true)
-                if event.hostTimed { return }
+                if event.hostTimed || !duration.isFinite || duration > 9e9 { return }
                 generation += 1
                 let current = generation
                 DispatchQueue.main.asyncAfter(deadline: .now() + duration) { [weak self] in
@@ -207,10 +255,11 @@ public struct LongPressGesture: Gesture {
                     }
                 }
             case .moved:
-                if let start, distance(start.location, event.location) > maximumDistance {
+                guard let start, state == .active, event.pinch == nil else { return }
+                if distance(start.location, event.location) > maximumDistance {
                     generation += 1
                     finish(.failed)
-                } else if event.holdDeadline, state == .active {
+                } else if event.holdDeadline, (event.holdDuration ?? (event.timestamp - start.timestamp)) >= duration {
                     emitEnded(true)
                 }
             case .ended:
@@ -253,8 +302,8 @@ public struct DragGesture: Gesture {
 
     public func _makeRecognizer() -> _TypedRecognizer<Value> {
         let recognizer = DragRecognizer(minimumDistance: minimumDistance)
-        recognizer.requirements.drag = minimumDistance
-        recognizer.requirements.space = coordinateSpace
+        recognizer.requirements.drag = max(0, minimumDistance)
+        recognizer.space = coordinateSpace
         return recognizer
     }
 
@@ -267,7 +316,7 @@ public struct DragGesture: Gesture {
         init(minimumDistance: CGFloat) { self.minimumDistance = minimumDistance }
 
         private func value(_ event: PointerEvent) -> Value {
-            Value(time: Date(), location: event.location, startLocation: start?.location ?? event.location, velocity: velocity)
+            Value(time: Date(), location: location(event), startLocation: start.map(location) ?? location(event), velocity: velocity)
         }
 
         override func handle(_ event: PointerEvent) {
@@ -281,10 +330,11 @@ public struct DragGesture: Gesture {
                     emitChanged(value(event))
                 }
             case .moved:
-                guard let start else { return }
+                guard let start, !event.holdDeadline, !(event.hostTimed && event.pinch != nil) else { return }
                 if let last, event.timestamp > last.timestamp {
                     let dt = event.timestamp - last.timestamp
-                    velocity = CGSize(width: (event.location.x - last.location.x) / dt, height: (event.location.y - last.location.y) / dt)
+                    let point = location(event), previous = location(last)
+                    velocity = CGSize(width: (point.x - previous.x) / dt, height: (point.y - previous.y) / dt)
                 }
                 last = event
                 if state != .active, distance(start.location, event.location) >= minimumDistance { state = .active }
@@ -365,6 +415,7 @@ final class _PinchRecognizer<Value>: _TypedRecognizer<Value> {
         switch event.phase {
         case .began: break
         case .moved:
+            if event.holdDeadline { return }
             if let pinch = event.pinch {
                 if state != .active {
                     guard starts(pinch) else { return }
@@ -515,11 +566,17 @@ final class _MultiRecognizer<Value>: _TypedRecognizer<Value> {
     let children: [_GestureRecognizer]
     let exclusive: Bool
     var completion: Value?
-    private var deferredTap: PointerEvent?
+    private var defersFallback: Bool {
+        exclusive && children[0].requirements.taps > children[1].requirements.taps && children[1].requirements.taps > 0
+    }
+
     override func tapTimeout() {
-        guard let event = deferredTap, state == .possible else { return }
-        deferredTap = nil
-        children[1].handle(event)
+        guard state == .possible else { return }
+        for child in children where child.state == .possible {
+            child.tapTimeout()
+            if exclusive && child.state == .ended { return }
+        }
+        completeIfNeeded()
     }
     override func releasePress() { for child in children { child.releasePress() } }
     init(children: [_GestureRecognizer], exclusive: Bool = false) {
@@ -527,16 +584,17 @@ final class _MultiRecognizer<Value>: _TypedRecognizer<Value> {
         self.exclusive = exclusive
         super.init()
         requirements = children.reduce(TouchRequirements()) { $0.combining($1.requirements) }
-        requirements.waitsForMoreTaps = exclusive && children[0].requirements.taps > children[1].requirements.taps && children[1].requirements.taps > 0
+        requirements.waitsForMoreTaps = requirements.waitsForMoreTaps || defersFallback
     }
     override func handle(_ event: PointerEvent) {
         for child in children where child.state != .failed && child.state != .ended {
-            if event.hostTimed, event.phase == .ended, requirements.waitsForMoreTaps,
+            if let action = event.spokenAction, !child.requirements.supports(action) { continue }
+            var input = event
+            if event.hostTimed, event.phase == .ended, defersFallback,
                child === children[1], children[0].state == .possible {
-                deferredTap = event
-                return
+                input.deferTap = true
             }
-            child.handle(event)
+            child.handle(input)
             if exclusive, child.state == .ended {
                 var cancel = event
                 cancel.phase = .cancelled
@@ -545,10 +603,14 @@ final class _MultiRecognizer<Value>: _TypedRecognizer<Value> {
             }
         }
         if event.phase == .cancelled { return finish(.failed) }
+        completeIfNeeded(atLift: event.phase == .ended && !requirements.waitsForMoreTaps)
+    }
+
+    private func completeIfNeeded(atLift: Bool = false) {
         if children.allSatisfy({ $0.state == .failed }) { return finish(.failed) }
         // One of two gestures ending leaves the other going (a pinch ends when a finger lifts, a drag goes on).
         guard !exclusive, state != .ended, children.contains(where: { $0.state == .ended }) else { return }
-        if event.phase == .ended || event.phase == .cancelled || children.allSatisfy({ $0.state == .ended || $0.state == .failed }) {
+        if atLift || children.allSatisfy({ $0.state == .ended || $0.state == .failed }) {
             if let completion { emitEnded(completion) }
         }
     }
@@ -567,7 +629,12 @@ final class _SequenceRecognizer<Value>: _TypedRecognizer<Value> {
         self.first = first
         self.second = second
         super.init()
-        requirements = first.requirements.combining(second.requirements)
+        requirements = first.requirements
+        requirements.following.append(second.requirements)
+        requirements.waitsForMoreTaps = requirements.waitsForMoreTaps || second.requirements.waitsForMoreTaps
+    }
+    override func tapTimeout() {
+        if first.state == .ended { second.tapTimeout() } else { first.tapTimeout() }
     }
     override func handle(_ event: PointerEvent) {
         if first.state != .ended {
@@ -577,6 +644,7 @@ final class _SequenceRecognizer<Value>: _TypedRecognizer<Value> {
                 var next = event
                 next.phase = .began
                 next.holdDeadline = false
+                next.holdDuration = nil
                 second.handle(next)
             }
         } else {
@@ -652,6 +720,7 @@ public struct GestureMask: OptionSet, Sendable {
 @MainActor
 final class GestureSession {
     var recognizer: _GestureRecognizer?
+    var lastPosition = CGPoint.zero
 }
 
 public struct _GestureModifier<G: Gesture>: PlatformEffectModifier {
@@ -687,7 +756,22 @@ public struct _GestureModifier<G: Gesture>: PlatformEffectModifier {
                     if let previous = session.recognizer { recognizer.resume(from: previous) }
                     session.recognizer = recognizer
                 }
-                session.recognizer?.handle(event)
+                var input = event
+                if event.holdDeadline {
+                    if let duration = event.holdDuration {
+                        // The additional deadline carries its duration instead of a point.
+                        input.location = session.lastPosition
+                        input.holdDuration = session.recognizer?.requirements.holds.first {
+                            Double(Float($0.duration)) == duration
+                        }?.duration
+                        guard input.holdDuration != nil else { return }
+                    } else {
+                        input.holdDuration = session.recognizer?.requirements.holds.first(where: { $0.isRepresentable })?.duration
+                    }
+                } else if event.pinch == nil {
+                    session.lastPosition = event.location
+                }
+                session.recognizer?.handle(input)
             }
         }
         return actions
@@ -697,6 +781,7 @@ public struct _GestureModifier<G: Gesture>: PlatformEffectModifier {
 extension View {
     public func gesture<G: Gesture>(_ gesture: G, including mask: GestureMask = .all) -> some View {
         modifier(_GestureModifier(gesture: gesture, isEnabled: mask.contains(.gesture)))
+            ._unsupported(!mask.contains(.subviews), "GestureMask subview exclusion in gesture")
     }
 
     public func gesture<G: Gesture>(_ gesture: G, isEnabled: Bool) -> some View {
@@ -709,6 +794,7 @@ extension View {
 
     public func simultaneousGesture<G: Gesture>(_ gesture: G, including mask: GestureMask = .all) -> some View {
         modifier(_GestureModifier(gesture: gesture, isEnabled: mask.contains(.gesture), priority: .simultaneous))
+            ._unsupported(!mask.contains(.subviews), "GestureMask subview exclusion in simultaneousGesture")
     }
 
     public func simultaneousGesture<G: Gesture>(_ gesture: G, isEnabled: Bool) -> some View {
@@ -729,6 +815,7 @@ extension View {
 
     public func highPriorityGesture<G: Gesture>(_ gesture: G, including mask: GestureMask = .all) -> some View {
         modifier(_GestureModifier(gesture: gesture, isEnabled: mask.contains(.gesture), priority: .high))
+            ._unsupported(!mask.contains(.subviews), "GestureMask subview exclusion in highPriorityGesture")
     }
 
     public func onLongPressGesture(minimumDuration: Double = 0.5, maximumDistance: CGFloat = 10, perform action: @escaping @MainActor () -> Void, onPressingChanged: ((Bool) -> Void)? = nil) -> some View {

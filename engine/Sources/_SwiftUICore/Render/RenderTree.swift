@@ -335,6 +335,10 @@ public struct PointerEvent: Sendable {
     /// Flutter delivers hold deadlines from its own event loop.
     public var hostTimed = false
     public var holdDeadline = false
+    public var holdDuration: Double?
+    var originInSpace: (@MainActor (CoordinateSpace) -> CGPoint)?
+    var deferTap = false
+    var spokenAction: TouchRequirements.Action?
     public var tapTimeout = false
     public var phase: Phase
     public var location: CGPoint

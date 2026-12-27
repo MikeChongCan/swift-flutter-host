@@ -255,6 +255,29 @@ void main() {
     expect(() => Scene().apply(writer.batch()), throwsFormatException);
   });
 
+  testWidgets('changing content releases old resources and button state', (tester) async {
+    final w = Writer();
+    const frame = [0.0, 0.0, 100.0, 50.0];
+    w
+      ..node(1, 4, frame, () => w.u8(6))
+      ..node(2, 9, frame, () {
+        w..string('star')..u8(0)..u16(400)..f32(16)..u8(0)..u32(red);
+      })
+      ..node(3, 1, frame, () {
+        w..f32(16)..u16(400)..u8(0)..u8(0)..u8(0)..u32(red)..i32(0)..u8(0)..f32s([0, 0])..string('Hi');
+      })
+      ..children(0, [1, 2, 3]);
+    final scene = Scene()..apply(w.batch());
+    expect(scene.nodes[3]!.paragraph, isNotNull);
+    for (final id in [1, 2, 3]) {
+      w..op(2, id)..u8(0);
+    }
+    scene.apply(w.batch());
+    final old = scene.nodes[1]!;
+    expect((old.isEnabled, old.hearsPress, old.heldOpacity, scene.nodes[2]!.symbol, scene.nodes[3]!.paragraph),
+        (true, false, 1.0, null, null));
+  });
+
   testWidgets('a text is painted with the lines that were measured', (tester) async {
     // The font of tests has only whole widths.
     final font = File('${File(Platform.resolvedExecutable).parent.parent.parent.path}/material_fonts/Roboto-Regular.ttf');

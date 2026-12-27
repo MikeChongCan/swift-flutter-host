@@ -142,6 +142,16 @@ void main() {
     expect(tester.binding.hasScheduledFrame, isFalse);
   });
 
+  testWidgets('a singular slider transform sends a finite cancellation once', (tester) async {
+    await show(tester, 0, slider: true, scroll: false);
+    final finger = await tester.startGesture(touch);
+    await finger.moveBy(const Offset(40, 0));
+    host.scene.nodes[6]!.scaleX = 0;
+    await finger.moveBy(const Offset(20, 0));
+    await finger.up();
+    expect(events().where((e) => e.startsWith('gesture 6 -13')), ['gesture 6 -13.0 0.0 0.0']);
+  });
+
   testWidgets('disabling a slider before release cancels its active drag once', (tester) async {
     await show(tester, 0, slider: true, scroll: false);
     final finger = await tester.startGesture(touch);

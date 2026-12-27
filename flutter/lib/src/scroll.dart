@@ -63,7 +63,7 @@ class _ScrollerState extends State<_Scroller> {
     widget.node.movers[widget.axis] = _moveTo;
     if (_isVertical) {
       widget.node.jumpVertically = _jump;
-      widget.node.flingVertically = _fling;
+      widget.node.startVerticalDrag = (details, cancel) => _controller.position.drag(details, cancel);
     }
   }
 
@@ -73,7 +73,7 @@ class _ScrollerState extends State<_Scroller> {
     widget.node.movers.remove(widget.axis);
     if (_isVertical) {
       widget.node.jumpVertically = null;
-      widget.node.flingVertically = null;
+      widget.node.startVerticalDrag = null;
     }
     _controller.dispose();
     super.dispose();
@@ -117,14 +117,6 @@ class _ScrollerState extends State<_Scroller> {
     if (!_controller.hasClients) return;
     final position = _controller.position;
     position.animateTo(offset.clamp(position.minScrollExtent, position.maxScrollExtent), duration: const Duration(milliseconds: 300), curve: Curves.ease);
-  }
-
-  void _fling(double velocity) {
-    if (!_controller.hasClients || !widget.content.isEnabled) return;
-    final position = _controller.position as _Position;
-    if (velocity.abs() < position.physics.minFlingVelocity) return;
-    if (_hasRelease) _release(velocity);
-    position.goBallistic(velocity);
   }
 
   void _jump(double offset) {
@@ -184,27 +176,28 @@ class _ScrollerState extends State<_Scroller> {
         viewportBuilder: (context, offset) => _Extent(offset, widget.axis, _isVertical ? content.extent.height : content.extent.width, _refreshing ? _refreshHeight : 0),
       ),
     );
-    if (!_hasRelease && !_refreshing) return scrollbar;
+    // Keep the same Scrollable through option changes, including during a fling.
     final surface = Listener(
       onPointerDown: (_) => _cancelled = false,
       onPointerCancel: (_) => _cancelled = true,
       child: scrollbar,
     );
-    if (!_refreshable && !_refreshing) return surface;
     final pull = math.max(0.0, -_offset);
-    final top = content.indicatorInsets.top - content.refreshTitleHeight + pull - _refreshHeight;
+    final bottom = content.indicatorInsets.top - content.refreshTitleHeight + pull;
+    final top = math.max(0.0, bottom - _refreshHeight);
     return Stack(
       children: [
         Positioned.fill(child: surface),
-        if (pull > 0 && top >= 0)
+        if ((_refreshable || _refreshing) && pull > 0 && bottom > top)
           Positioned(
             top: top,
             left: 0,
             right: 0,
-            height: _refreshHeight,
+            height: bottom - top,
             child: IgnorePointer(
               child: ExcludeSemantics(
-                child: Center(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
                   child: _refreshing
                       ? const CupertinoActivityIndicator()
                       : CupertinoActivityIndicator.partiallyRevealed(progress: math.min(1.0, pull / _pullThreshold)),
