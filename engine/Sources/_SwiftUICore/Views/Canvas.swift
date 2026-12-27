@@ -42,7 +42,11 @@ public struct GraphicsContext {
         func resolve(in environment: EnvironmentValues) -> ResolvedPaint {
             switch self {
             case .color(let color): return .color(color.resolve(in: environment))
-            case ._style(let style): return style._resolvePaint(in: environment)
+            case ._style(let style):
+                let paint = style._resolvePaint(in: environment)
+                guard case .gradient(var gradient) = paint else { return paint }
+                gradient.usesPathBounds = true
+                return .gradient(gradient)
             case let ._gradient(gradient, kind, options):
                 if !options.isEmpty { UnsupportedNotes.shared.add("GraphicsContext: gradient options") }
                 return .gradient(ResolvedGradient(kind: kind, stops: gradient.resolve(in: environment), colorSpace: gradient.space))

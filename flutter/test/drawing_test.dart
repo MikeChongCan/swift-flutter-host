@@ -36,6 +36,74 @@ Scene drawing(int count, void Function(Writer) body) {
 }
 
 void main() {
+  test('a style gradient follows the translated path, while a point gradient stays in user space', () async {
+    final scene = drawing(4, (writer) {
+      const stops = [(0.0, red), (1.0, blue)];
+      state(writer, matrix: [1, 0, 0, 1, 5, 10]);
+      writer
+        ..u8(1)..rectangle(10, 10, 30, 50)..gradient(4, [.5, 0, .5, 1], stops)..u8(0)
+        ..u8(1)..rectangle(40, 10, 60, 50)..gradient(0, [.5, 0, .5, 1], stops)..u8(0)
+        ..u8(2)..rectangle(10, 10, 30, 50)..gradient(4, [.5, 0, .5, 1], stops)..line(6);
+    });
+    final pixel = await pixels(scene);
+    expect(pixel(25, 30), near(0xffbc0043));
+    expect(pixel(25, 50), near(0xff3d00c2));
+    expect(pixel(55, 30), blue);
+    expect(pixel(15, 30), near(0xffbc0043));
+    scene.dispose();
+  });
+
+  test('style gradients use the path center and scale an ellipse along both axes', () async {
+    final scene = drawing(3, (writer) {
+      const stops = [(0.0, red), (1.0, blue)];
+      writer
+        ..u8(1)..rectangle(10, 10, 30, 30)..gradient(5, [.5, .5, 0, 10], stops)..u8(0)
+        ..u8(1)..rectangle(40, 10, 60, 30)..gradient(6, [.5, .5, 0, 6.283185], stops)..u8(0)
+        ..u8(1)..rectangle(10, 40, 70, 60)..gradient(7, [.5, .5, 0, 1], stops)..u8(0);
+    });
+    final pixel = await pixels(scene);
+    expect(pixel(20, 20), near(red, 20));
+    expect(pixel(29, 20), near(blue, 15));
+    expect(pixel(40, 20), near(0xff800080, 5));
+    expect(pixel(55, 50), near(0xff7b0084));
+    expect(pixel(40, 55), near(0xff73008c));
+    scene.dispose();
+  });
+
+  test('filtered fills blend against the backdrop and fade the shadow with the shape', () async {
+    final scene = drawing(5, (writer) {
+      fill(writer, 0xffffff00, [0, 0, 80, 80]);
+      state(writer, blend: 1, filter: () {
+        writer..u8(0)..f32(2)..u8(0);
+      });
+      fill(writer, 0xff00ffff, [10, 10, 40, 30]);
+      state(writer, opacity: .5, filter: () {
+        writer..u8(1)..u32(0xff000000)..f32s([0, 10, 0]);
+      });
+      fill(writer, red, [10, 40, 40, 60]);
+    });
+    final pixel = await pixels(scene);
+    expect(pixel(25, 20), near(0xff00ff00));
+    expect(pixel(15, 50), near(0xffff8000));
+    expect(pixel(25, 50), near(0xffff8000));
+    expect(pixel(45, 50), near(0xff808000));
+    scene.dispose();
+  });
+
+  test('a filtered stroke erases the backdrop with destinationOut', () async {
+    final scene = drawing(3, (writer) {
+      fill(writer, red, [0, 0, 80, 80]);
+      state(writer, blend: 18, filter: () {
+        writer..u8(0)..f32(1)..u8(0);
+      });
+      writer..u8(2)..rectangle(20, 20, 60, 60)..color(blue)..line(12);
+    });
+    final pixel = await pixels(scene);
+    expect(pixel(20, 40), clear);
+    expect(pixel(40, 40), red);
+    scene.dispose();
+  });
+
   test('a clip stays fixed and restoring an earlier context removes its transform and clip', () async {
     final scene = drawing(4, (writer) {
       state(writer, matrix: [2, 0, 0, 1, 20, 0], clip: () {

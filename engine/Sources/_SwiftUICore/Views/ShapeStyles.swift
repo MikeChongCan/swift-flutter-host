@@ -22,6 +22,8 @@ public struct ResolvedGradient: Hashable, Sendable {
     public var stops: [Stop]
     /// Where the colours between the stops are mixed: a backend has to do it.
     public var colorSpace = Gradient.ColorSpace.perceptual
+    /// Canvas styles use the drawn path's box. Explicit GraphicsContext gradients use points.
+    public var usesPathBounds = false
 
     /// Interpolates matching gradients (same kind and stop count): points, radii, angles and stop
     /// colors/locations; others jump to `b`.

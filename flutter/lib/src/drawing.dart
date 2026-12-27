@@ -63,8 +63,12 @@ class Drawing {
       final shape = tag == 1 || tag == 2 ? WireShape.readCanvas(reader, isStroke: tag == 2) : null;
       final draw = switch (tag) {
         1 || 2 => (ui.Canvas canvas, ui.Size size, double scale) {
-          // A GraphicsContext gradient's coordinates are points, not fractions of the frame.
-          shape!.paint(canvas, const ui.Size(1, 1), opacity: current.opacity, blend: current.blend);
+          // Explicit gradient coordinates are in points. A style uses the path's bounds.
+          if (current.filters.isEmpty) {
+            shape!.paint(canvas, const ui.Size(1, 1), opacity: current.opacity, blend: current.blend);
+          } else {
+            shape!.paint(canvas, const ui.Size(1, 1));
+          }
         },
         3 || 4 => _readText(reader, atPoint: tag == 3),
         5 => _readImage(reader),
@@ -146,7 +150,9 @@ class _State {
 
   void paint(ui.Canvas canvas, ui.Size size, double scale, _Draw draw, {required bool isShape, required bool isLayer}) {
     if (opacity <= 0) return;
-    final group = isLayer || !isShape && (opacity < 1 || blend != ui.BlendMode.srcOver);
+    // A filter produces a single source. Apply opacity and blend when restoring
+    // that source over the destination, not when drawing into its empty layer.
+    final group = isLayer || (!isShape || filters.isNotEmpty) && (opacity < 1 || blend != ui.BlendMode.srcOver);
     final save = group || !isShape || clips.isNotEmpty || filters.isNotEmpty || matrix != null;
     if (save) canvas.save();
     for (final clip in clips) {

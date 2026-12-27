@@ -187,7 +187,8 @@ struct ByteWriter {
             u8(2)
             // Points are parts of the node's size. The last two numbers: radii, angles in radians, or parts of the size.
             func geometry(_ kind: UInt8, _ point: UnitPoint, _ a: CGFloat, _ b: CGFloat) {
-                u8(kind)
+                // Bit 2 distinguishes path-relative Canvas styles from point gradients.
+                u8(gradient.usesPathBounds ? kind | 4 : kind)
                 for value in [point.x, point.y, a, b] { f32(value) }
             }
             switch gradient.kind {

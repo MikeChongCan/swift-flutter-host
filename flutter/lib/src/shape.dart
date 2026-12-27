@@ -92,12 +92,12 @@ class WirePath {
 
 /// A colour or a gradient, laid out in the size of its node.
 class WirePaint {
-  WirePaint._(this.color) : _gradient = -1, _numbers = const [], _colors = const [], _stops = const [];
-  WirePaint._ofGradient(this._gradient, this._numbers, this._colors, this._stops) : color = const ui.Color(0xFF000000);
+  WirePaint._(this.color) : _gradient = -1, _usesPathBounds = false, _numbers = const [], _colors = const [], _stops = const [];
+  WirePaint._ofGradient(this._gradient, this._usesPathBounds, this._numbers, this._colors, this._stops) : color = const ui.Color(0xFF000000);
 
   factory WirePaint._readGradient(WireReader reader) {
     final kind = reader.u8(), numbers = List.generate(4, (_) => reader.f32()), colors = <ui.Color>[], stops = <double>[];
-    if (kind > 3) throw FormatException('unknown gradient $kind');
+    if (kind > 7) throw FormatException('unknown gradient $kind');
     for (var count = reader.i32(); count > 0; count--) {
       stops.add(reader.f32().clamp(stops.lastOrNull ?? 0.0, 1.0));
       colors.add(ui.Color(reader.u32()));
@@ -107,7 +107,7 @@ class WirePaint {
       colors.add(colors.firstOrNull ?? const ui.Color(0xFF000000));
       stops.add(1);
     }
-    return WirePaint._ofGradient(kind, numbers, colors, stops);
+    return WirePaint._ofGradient(kind & 3, kind & 4 != 0, numbers, colors, stops);
   }
 
   static WirePaint? read(WireReader reader) => switch (reader.u8()) {
@@ -123,24 +123,25 @@ class WirePaint {
 
   /// 0 linear, 1 radial, 2 angular, 3 elliptical, -1 for a colour.
   final int _gradient;
+  final bool _usesPathBounds;
   final List<double> _numbers, _stops;
   final List<ui.Color> _colors;
 
-  void applyTo(ui.Paint paint, ui.Size size, {double opacity = 1}) {
+  void applyTo(ui.Paint paint, ui.Size size, {double opacity = 1, ui.Rect? pathBounds}) {
     if (_gradient >= 0) {
-      paint.shader = _shader(size);
+      paint.shader = _shader(pathBounds?.size ?? size, pathBounds?.topLeft ?? ui.Offset.zero);
       if (opacity < 1) paint.color = ui.Color.fromRGBO(0, 0, 0, opacity);
     } else {
       paint.color = opacity < 1 ? color.withValues(alpha: color.a * opacity) : color;
     }
   }
 
-  ui.Shader _shader(ui.Size size) {
+  ui.Shader _shader(ui.Size size, ui.Offset origin) {
     final [x, y, a, b] = _numbers;
-    final center = ui.Offset(x * size.width, y * size.height);
+    final center = origin + ui.Offset(x * size.width, y * size.height);
     switch (_gradient) {
       case 0:
-        return ui.Gradient.linear(center, ui.Offset(a * size.width, b * size.height), _colors, _stops);
+        return ui.Gradient.linear(center, origin + ui.Offset(a * size.width, b * size.height), _colors, _stops);
       case 1:
         return _radial(center, a, b, null);
       case 2:
@@ -254,6 +255,7 @@ class WireShape {
 
   final WirePath _outline;
   ui.Path get path => _outline.path;
+  late final ui.Rect? _gradientBounds = (fill ?? stroke)?._usesPathBounds == true ? path.getBounds() : null;
 
   /// The size that the path was made for. During an animation the node can have another one.
   final ui.Size pathSize;
@@ -272,7 +274,7 @@ class WireShape {
     final outline = _outline.inSize(pathSize, size);
     if (fill case final fill?) {
       final paint = ui.Paint()..blendMode = blend;
-      fill.applyTo(paint, size, opacity: shadow == null ? opacity : 1);
+      fill.applyTo(paint, size, opacity: shadow == null ? opacity : 1, pathBounds: _gradientBounds);
       shadow?.apply(paint, opacity);
       outline.draw(canvas, paint);
     }
@@ -285,7 +287,7 @@ class WireShape {
         ..strokeCap = cap
         ..strokeJoin = join
         ..strokeMiterLimit = miterLimit;
-      stroke.applyTo(paint, size, opacity: shadow == null ? opacity : 1);
+      stroke.applyTo(paint, size, opacity: shadow == null ? opacity : 1, pathBounds: _gradientBounds);
       shadow?.apply(paint, opacity);
       if (dashes.isEmpty) {
         outline.draw(canvas, paint);
