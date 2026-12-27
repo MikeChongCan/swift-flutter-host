@@ -1454,9 +1454,11 @@ private struct _PhoneSlider: View {
 
     var body: some View {
         let rtl = direction == .rightToLeft
+        // Observe the binding here so the track and accessibility actions update together.
+        let fraction = self.fraction
         return HStack(spacing: 8) {
             if let first = rtl ? maximumLabel : minimumLabel { first }
-            track
+            track(fraction: fraction)
             if let last = rtl ? minimumLabel : maximumLabel { last }
         }
         ._accessibility { properties in
@@ -1472,7 +1474,7 @@ private struct _PhoneSlider: View {
         }
     }
 
-    private var track: some View {
+    private func track(fraction: Double) -> some View {
         GeometryReader { proxy in
             let width = proxy.size.width
             let thumb: CGFloat = thumbVisibility == .hidden ? 0 : min(37, width)
