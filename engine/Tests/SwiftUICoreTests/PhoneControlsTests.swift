@@ -10,6 +10,7 @@ struct PhoneControlsTests {
     @Observable final class Volume {
         var value = 0.5
         var editing: [Bool] = []
+        var disabled = false
     }
 
     private func shapes(_ host: TestHost) -> [HeadlessView] {
@@ -133,6 +134,49 @@ struct PhoneControlsTests {
         #expect(element.isDisabled && element.actions.isEmpty)
         for view in disabled.allViews { view.node?.actions.primary?() }
         #expect(abs(model.value - 0.6) < 0.0001)
+    }
+
+    @Test func sliderKeepsTheGrabPointAndStopsOnCancellation() throws {
+        let model = Volume()
+        let host = TestHost(Slider(value: Binding(get: { model.value }, set: { model.value = $0 }),
+                                   in: -2...3, onEditingChanged: { model.editing.append($0) })
+            .frame(width: 237), interfaceFamily: .phone)
+        let target = try #require(host.allViews.first { $0.node?.actions.isSliderDrag == true })
+        let pointer = try #require(target.node?.actions.pointer)
+        // The 37-point thumb has 200 points of travel. Grab it 10 points off center.
+        pointer(PointerEvent(phase: .began, location: CGPoint(x: 128.5, y: 22), timestamp: 0))
+        pointer(PointerEvent(phase: .moved, location: CGPoint(x: 168.5, y: 22), timestamp: 0.1))
+        host.flush()
+        #expect(model.value == 1.5 && model.editing == [true])
+        let thumb = try #require(shapes(host).first { $0.frame.height == 24 })
+        #expect(thumb.absoluteFrame.midX - target.absoluteFrame.minX == 158.5)
+        pointer(PointerEvent(phase: .cancelled, location: .zero, timestamp: 0.2))
+        pointer(PointerEvent(phase: .ended, location: .zero, timestamp: 0.3))
+        host.flush()
+        #expect(model.value == 1.5 && model.editing == [true, false])
+        #expect(!host.graph.needsUpdate && !host.graph.hasActiveAnimations)
+    }
+
+    @Test func disablingSliderEndsEditingAndIgnoresFurtherMovement() throws {
+        struct Screen: View {
+            @Bindable var model: Volume
+            var body: some View {
+                Slider(value: $model.value, onEditingChanged: { model.editing.append($0) })
+                    .disabled(model.disabled)
+                    .frame(width: 200)
+            }
+        }
+        let model = Volume()
+        let host = TestHost(Screen(model: model), interfaceFamily: .phone)
+        let target = try #require(host.allViews.first { $0.node?.actions.isSliderDrag == true })
+        let pointer = try #require(target.node?.actions.pointer)
+        pointer(PointerEvent(phase: .began, location: CGPoint(x: 100, y: 22), timestamp: 0))
+        pointer(PointerEvent(phase: .moved, location: CGPoint(x: 200, y: 22), timestamp: 0.1))
+        model.disabled = true
+        host.flush()
+        pointer(PointerEvent(phase: .ended, location: .zero, timestamp: 0.2))
+        #expect(model.value == 1 && model.editing == [true, false])
+        #expect(!host.graph.needsUpdate)
     }
 
     @Test func sliderKeepsLargeEndLabelsAndAName() throws {

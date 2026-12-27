@@ -196,10 +196,16 @@ public final class Session {
             if phases.indices.contains(Int(a)) { actions.scrollPhase?(phases[Int(a)]) }
         case .accessibilityAction:
             // Nonnegative indices select spoken actions. Negative indices carry
-            // gesture phases on the same node, with the translation in b and c.
+            // gesture phases. Rows use total translation, sliders use local x and y.
             if a < 0 {
-                guard a >= -9, a.rounded() == a, b.isFinite, c.isFinite,
+                guard a >= -13, a.rounded() == a, b.isFinite, c.isFinite,
                       node.accessibility?.isDisabled != true else { return }
+                if a <= -10 {
+                    guard actions.isSliderDrag, node.content == .effect(.tapTarget) else { return }
+                    let phases: [PointerEvent.Phase] = [.began, .moved, .ended, .cancelled]
+                    actions.pointer?(PointerEvent(phase: phases[Int(-a) - 10], location: CGPoint(x: b, y: c), timestamp: clock))
+                    return
+                }
                 let phase = -1 - Int(a)
                 if phase == 7 {
                     actions.secondaryClick?(nil)

@@ -120,6 +120,7 @@ class GestureContent {
   bool get hasMenu => _flags & 4 != 0;
   bool get isOpen => _flags & 8 != 0;
   bool get isHandle => _flags & 16 != 0;
+  bool get isSlider => _flags & 64 != 0;
   bool canSwipe(double dx) => _flags & (dx > 0 ? 1 : 32) != 0;
 }
 
@@ -679,7 +680,7 @@ class Scene {
     return result;
   }
 
-  /// Like scrollsAt, but for a row, its handle and any menu around it.
+  /// Like scrollsAt, but for a slider, a row, its handle and any menu around it.
   List<SceneNode> gesturesAt(ui.Offset position) {
     final result = <SceneNode>[];
     _isCovered(root, position, null, result);
