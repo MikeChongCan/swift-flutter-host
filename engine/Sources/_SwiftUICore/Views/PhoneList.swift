@@ -76,7 +76,7 @@ private struct _PhoneListMargins: ViewModifier {
                 let margin: CGFloat = modifier.value.grouped ? 16 : 0
                 // Inline navigation leaves a scrollable gap. A collapsed
                 // large title keeps its original scroll geometry.
-                let inline = inputs.environment.value[PhoneInlineTitle.self]?.value == true
+                let inline = inputs.environment.value.phoneBarMode?.value == .inline
                 let top = inline ? PhoneMetrics.inlineBarGap : 0
                 let insets = EdgeInsets(top: top, leading: safe.leading > 0 ? 0 : margin, bottom: margin,
                                         trailing: safe.trailing > 0 ? 0 : margin)
@@ -122,12 +122,15 @@ struct _PhoneListRow: ViewModifier {
     @Environment(\.defaultMinListHeaderHeight) var headerHeight
     @Environment(\.tableStripes) var stripes
 
-    @Environment(\.phoneInlineBar) private var inline
+    @Environment(\.phoneBarMode) private var barMode
 
     private var firstGap: CGFloat {
-        // A grouped sheet starts with the usual scrollable section gap,
-        // even when its navigation bar has no title.
-        guard row.position.index == 0 && (inline?.value == true || (isSheet && grouped)) else { return 0 }
+        guard row.position.index == 0 else { return 0 }
+        switch barMode?.value ?? .absent {
+        case .large: return 0
+        case .absent: guard isSheet && grouped else { return 0 }
+        case .inline: break
+        }
         if row.role == .header { return grouped ? 0 : PhoneMetrics.sectionHeaderGap }
         return grouped ? row.sectionSpacing ?? PhoneMetrics.groupSpacing : 0
     }
@@ -137,7 +140,8 @@ struct _PhoneListRow: ViewModifier {
         if let spacing = row.sectionSpacing { return spacing }
         // A footer already carries the bottom inset before a titled section.
         if row.position.previous == .footer { return row.role == .header ? 0 : PhoneMetrics.afterFooter }
-        return row.role == .header ? PhoneMetrics.sectionHeaderGap : PhoneMetrics.groupSpacing
+        // A titled group uses half the usual gap before its header. Keep the half point until layout.
+        return row.role == .header ? PhoneMetrics.groupSpacing / 2 : PhoneMetrics.groupSpacing
     }
 
     private var grouped: Bool { row.style == .phoneGrouped }
@@ -201,6 +205,7 @@ struct _PhoneListRow: ViewModifier {
             .transformEnvironment(\.tint) { if let tint = row.itemTint { $0 = tint } }
             .padding(link == nil ? insets : EdgeInsets())
             .frame(maxWidth: .infinity, minHeight: height, alignment: leading)
+            .modifier(_PhoneListButtonRow())
             .overlay(alignment: leading) {
                 if let disclosure = row.disclosure {
                     _OutlineDisclosureButton(isExpanded: disclosure).padding(.horizontal, 4)

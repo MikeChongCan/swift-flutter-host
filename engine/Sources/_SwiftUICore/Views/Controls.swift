@@ -213,6 +213,7 @@ public struct Button<Label: View>: View {
     public var body: some View {
         if let customStyle {
             customStyle.make(action, AnyView(label), role)
+                .preference(key: PhoneListButtons.self, value: .multiple)
         } else {
             _PlatformButton(action: action, label: label, role: role)
         }
@@ -267,14 +268,17 @@ public struct _PlatformButton<Label: View>: View {
         let inputs = inputs.with(path: "Button")
         let environment = inputs.environment
         let style = Attribute<ButtonStyleKind>(inputs.subgraph, isEqual: { $0 == $1 }) { environment.value.drawnButtonStyle }
-        let content = makeObservedAttribute(inputs.subgraph, of: RenderContent.self, isEqual: { $0 == $1 }) {
+        let appearance = makeObservedAttribute(inputs.subgraph, of: ResolvedButton.self, isEqual: { $0 == $1 }) {
             let env = environment.value
             let isDestructive = view.attribute.value.role == .destructive
             let tint = isDestructive ? Color.red.resolve(in: env) : env.tint?.resolve(in: env)
             // In inactive windows, accent-colored prominent buttons draw as plain bordered ones.
             var drawnStyle = style.value
             if drawnStyle == .borderedProminent, tint == nil, !env.appearsActive { drawnStyle = .bordered }
-            return .button(ResolvedButton(style: drawnStyle, isEnabled: env.isEnabled && env.allowsHitTesting, tint: tint, repeats: env._buttonRepeats, borderShape: env.buttonBorderShape, isOn: env._toggleButtonIsOn, colorScheme: env.colorScheme, hasShortcut: env.interfaceFamily == .phone && env.keyboardShortcut != nil))
+            return ResolvedButton(style: drawnStyle, isEnabled: env.isEnabled && env.allowsHitTesting, tint: tint,
+                                  repeats: env._buttonRepeats, borderShape: env.buttonBorderShape,
+                                  isOn: env._toggleButtonIsOn, colorScheme: env.colorScheme,
+                                  hasShortcut: env.interfaceFamily == .phone && env.keyboardShortcut != nil)
         }
         var actions = RenderActions()
         let viewAttribute = view.attribute
@@ -289,7 +293,39 @@ public struct _PlatformButton<Label: View>: View {
             let env = AnyAttribute.withoutDependencies { environment.value }
             return env.isEnabled && env.allowsHitTesting ? env.keyboardShortcut : nil
         }
-        let render = inputs.makePlatformNode(content: content, actions: actions)
+        let target = inputs.phoneListButtonScope?.target
+        let accessibility = inputs.accessibility.flatMap { $0.isConsumed ? nil : $0.properties }
+        let candidate = target.map { _ in
+            PhoneListButtonTarget(appearance: appearance,
+                                  automatic: Attribute(inputs.subgraph, isEqual: { $0 == $1 }) {
+                                      environment.value.buttonStyle == .automatic
+                                  }, actions: actions, accessibility: accessibility)
+        }
+        let promoted = Attribute(inputs.subgraph, isEqual: { $0 == $1 }) {
+            guard let candidate else { return false }
+            return target?.value === candidate
+        }
+        let content = Attribute<RenderContent>(inputs.subgraph, isEqual: { $0 == $1 }) {
+            promoted.value ? .empty : .button(appearance.value)
+        }
+        var buttonInputs = inputs
+        buttonInputs.phoneListButtonScope = nil
+        let shortcut = actions.keyboardShortcut
+        if candidate != nil {
+            actions.keyboardShortcut = {
+                if AnyAttribute.withoutDependencies({ !promoted.value }) { return shortcut?() }
+                return nil
+            }
+            if let accessibility {
+                // The row owns the whole attachment while promoted. Do not let
+                // the button face consume the original a second time.
+                inputs.accessibility?.isConsumed = true
+                buttonInputs.accessibility = AccessibilityAttachment(properties: Attribute(inputs.subgraph, isEqual: { $0 == $1 }) {
+                    promoted.value ? AccessibilityProperties() : accessibility.value
+                })
+            }
+        }
+        let render = buttonInputs.makePlatformNode(content: content, actions: actions)
         let services = inputs.services
         let phone = inputs.host.renderer.backend.interfaceFamily == .phone
         let tracer = inputs.tracer
@@ -310,7 +346,7 @@ public struct _PlatformButton<Label: View>: View {
                                            inputs: inputs.child(geometry: faceGeometry, render: render, path: "Face"))
         }
         let labelGeometry = inputs.makeChildGeometry()
-        var labelInputs = inputs.child(geometry: labelGeometry, render: render)
+        var labelInputs = buttonInputs.child(geometry: labelGeometry, render: render)
         labelInputs.stackAxis = nil
         labelInputs.environment = Attribute<EnvironmentValues>(inputs.subgraph) {
             var env = environment.value
@@ -361,7 +397,11 @@ public struct _PlatformButton<Label: View>: View {
         labelGeometry.setRule {
             (layout.value as! ButtonComputer).placeChild(in: geometry.value, child: labelLayout.value)
         }
-        return _ViewOutputs(layout: layout, preferences: label.preferences)
+        var preferences = label.preferences
+        if let candidate {
+            preferences[PhoneListButtons.self] = inputs.constant(.single(candidate))
+        }
+        return _ViewOutputs(layout: layout, preferences: preferences)
     }
 }
 

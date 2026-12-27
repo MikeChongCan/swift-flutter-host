@@ -73,7 +73,7 @@ public struct ScrollView<Content: View>: View {
                 snaps: configuration.targetBehavior != .none,
                 canRefresh: phone && axes.value.contains(.vertical) && env.refresh != nil && env.isEnabled && !env.scrollDisabled,
                 isRefreshing: refreshing?.value == true,
-                refreshTitleHeight: phone && env.refresh != nil && env.phoneInlineBar?.value == false && safeInsets.value.top > 44
+                refreshTitleHeight: phone && env.refresh != nil && env.phoneBarMode?.value == .large && safeInsets.value.top > 44
                     ? PhoneMetrics.Bar.largeTitleHeight(env.dynamicTypeSize) : 0,
                 animatesScrollRequest: currentRequest.animated,
                 dismissesKeyboard: configuration.dismissesKeyboard,

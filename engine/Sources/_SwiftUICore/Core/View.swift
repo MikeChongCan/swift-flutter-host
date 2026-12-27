@@ -203,6 +203,8 @@ public struct _ViewInputs {
     var spaceOrigin: Attribute<CGPoint>?
     /// Position of a container child among its siblings (set by list containers).
     var listItem: ListItemReference?
+    /// The enclosing phone row's interactive descendants.
+    var phoneListButtonScope: PhoneListButtonScope?
     /// Accessibility properties waiting for the next platform node (consumed once).
     var accessibility: AccessibilityAttachment?
     /// The nearest `simultaneousGesture` around this view: it hears the touches the views inside it take.

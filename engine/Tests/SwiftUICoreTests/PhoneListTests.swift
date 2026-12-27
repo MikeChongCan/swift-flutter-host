@@ -119,6 +119,29 @@ struct PhoneListTests {
         #expect(abs(titled - 6 - 121.0 / 3) < 0.001)
     }
 
+    @Test(arguments: [false, true])
+    func consecutiveTitledGroupsKeepTheirMeasuredSpacing(footer: Bool) throws {
+        let host = phone(List {
+            ForEach(1...3, id: \.self) { index in
+                if footer {
+                    Section { Text("Row \(index)") } header: {
+                        Text("Header \(index)")
+                    } footer: {
+                        // Match the measured line. Headless rounds 13 pt text up to 16 pt.
+                        Text("Footer \(index)").frame(height: 47.0 / 3)
+                    }
+                } else {
+                    Section("Header \(index)") { Text("Row \(index)") }
+                }
+            }
+        }.listStyle(.insetGrouped).environment(\.displayScale, 3))
+        let rows = cells(host)
+        try #require(rows.count == 3)
+        for (index, pixel) in (footer ? [307, 673, 1039] : [307, 637, 966]).enumerated() {
+            #expect(abs(rows[index].absoluteFrame.minY * 3 - CGFloat(pixel)) <= 1)
+        }
+    }
+
     @Test func groupedHeaderAndSeparatorAlignWithTheThreeTimesGrid() throws {
         let host = phone(NavigationStack {
             List { Section("Trees") { Text("Elm"); Text("Pine") } }
@@ -171,6 +194,39 @@ struct PhoneListTests {
         #expect(abs(titled.absoluteFrame.minY - (156 + 1.0 / 3)) < 0.001)
         #expect(cells(plain).first?.absoluteFrame.minY == 116)
         #expect(!form.graph.needsUpdate && !grouped.graph.needsUpdate)
+    }
+
+    @Test(arguments: [false, true])
+    func groupedSheetFirstCardFollowsItsNavigationBar(header: Bool) throws {
+        @ViewBuilder var rows: some View {
+            if header {
+                List { Section("Details") { Text("First") } }.listStyle(.insetGrouped)
+            } else {
+                Form { Text("First") }
+            }
+        }
+        func check<V: View>(_ content: V, top: CGFloat) throws {
+            let host = phone(Text("Page").sheet(isPresented: .constant(true)) { content })
+            host.finishAnimations()
+            let first = try #require(cells(host).first)
+            #expect(abs(first.absoluteFrame.minY - top) < 0.001)
+        }
+
+        let headerHeight: CGFloat = 40 + 1.0 / 3
+        let bare: CGFloat = 62 + (header ? headerHeight : 35)
+        let inline: CGFloat = 132 + (header ? headerHeight : 35)
+        try check(rows, top: bare)
+        try check(NavigationStack { rows }, top: bare)
+        try check(NavigationStack {
+            rows.toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") {} }
+                ToolbarItem(placement: .confirmationAction) { Button("Done") {} }
+            }
+        }, top: inline)
+        try check(NavigationStack {
+            rows.navigationTitle("Edit Task").navigationBarTitleDisplayMode(.inline)
+        }, top: inline)
+        try check(NavigationStack { rows.navigationTitle("Edit Task") }, top: 184 + (header ? headerHeight : 0))
     }
 
     @Test func inlineSheetStartsTheFirstGroupRelativeToItsOwnBar() throws {

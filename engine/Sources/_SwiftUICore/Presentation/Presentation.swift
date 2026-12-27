@@ -338,7 +338,7 @@ struct _PresentationContent: View {
                 page.editMode = editMode
                 page.phoneSheetGlass = inputs.environment.value.phoneSheetGlass
                 page.hasCustomSheetBackground = inputs.environment.value.hasCustomSheetBackground
-                page[PhoneInlineTitle.self] = inputs.environment.value[PhoneInlineTitle.self]
+                page[PhoneBarModeKey.self] = inputs.environment.value[PhoneBarModeKey.self]
                 page[PhoneTitleOffset.self] = inputs.environment.value[PhoneTitleOffset.self]
                 return page
             }
