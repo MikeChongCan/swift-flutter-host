@@ -7,7 +7,7 @@ import CoreGraphics
 // (`RenderActions.pointer`), so every platform behaves the same.
 
 /// Information Flutter needs before deciding which pointer stream wins.
-public struct TouchRequirements: Equatable {
+public struct TouchRequirements: Equatable, Sendable {
     public var taps = 0
     public var waitsForMoreTaps = false
     public var drag: CGFloat?
@@ -634,7 +634,7 @@ extension GestureState: _GraphComparable {
 
 // MARK: - Attaching gestures
 
-public enum GesturePriority { case normal, simultaneous, high }
+public enum GesturePriority: Sendable { case normal, simultaneous, high }
 
 public struct GestureMask: OptionSet, Sendable {
     public let rawValue: Int
