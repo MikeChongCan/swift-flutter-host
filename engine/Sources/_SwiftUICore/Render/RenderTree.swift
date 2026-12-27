@@ -267,6 +267,7 @@ public struct RenderActions {
     public var hoverLocation: (@MainActor (CGPoint?) -> Void)?
     /// Raw pointer events in the node's local coordinates (gestures).
     public var pointer: (@MainActor (PointerEvent) -> Void)?
+    public var touch: (@MainActor () -> TouchRequirements)?
     /// A phone slider's pointer action needs horizontal drag arbitration.
     public var isSliderDrag = false
     /// A phone list row's horizontal swipe or held vertical drag.
@@ -315,6 +316,10 @@ public struct RenderActions {
 
 public struct PointerEvent: Sendable {
     public enum Phase: Sendable { case began, moved, ended, cancelled }
+    /// Flutter delivers hold deadlines from its own event loop.
+    public var hostTimed = false
+    public var holdDeadline = false
+    public var tapTimeout = false
     public var phase: Phase
     public var location: CGPoint
     public var timestamp: Double
