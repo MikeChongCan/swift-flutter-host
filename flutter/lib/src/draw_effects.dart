@@ -51,7 +51,11 @@ class SceneLayer {
   bool opaque = false;
   ui.BlendMode blend = ui.BlendMode.srcOver;
 
-  bool get active => kind != LayerKind.blur || sigma > 0;
+  bool get active => switch (kind) {
+    LayerKind.blur => sigma > 0,
+    LayerKind.blend => blend != ui.BlendMode.srcOver,
+    _ => true,
+  };
 
   void begin(ui.Canvas canvas, ui.Size size, double opacity) {
     if (!active) return;

@@ -845,7 +845,7 @@ class Scene {
   /// Solid backgrounds at the status bar, blended in paint order.
   ui.Color? barColorAt(ui.Offset position) {
     ui.Color? find(SceneNode node, ui.Offset point) {
-      if (node.totalOpacity <= 0) return null;
+      if (node.isMaskSource || node.totalOpacity <= 0) return null;
       final local = node.toLocal(point);
       if (local == null || node._childClip?.contains(local) == false) return null;
       ui.Color? front;
@@ -1057,7 +1057,7 @@ class Scene {
       final source = node.kind == NodeKind.shape ? node : child;
       canvas..save()..translate(shadow.offset.dx, shadow.offset.dy);
       // A simple path can cast its own shadow without a texture.
-      if (source != null && source.children.isEmpty && !source.isTransformed &&
+      if (source != null && source.children.isEmpty && (identical(source, node) || !source.isTransformed) &&
           (source.kind == NodeKind.shape || source.kind == NodeKind.color)) {
         final own = identical(source, node);
         final (delta, extent) = own ? (ui.Offset.zero, size) : source._placement;

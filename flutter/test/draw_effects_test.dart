@@ -56,6 +56,46 @@ void main() {
     expect(scene.spoken, isEmpty);
   });
 
+  test('a scaled shadowed shape keeps its shadow in local coordinates', () async {
+    final w = Writer();
+    w.node(1, 0x63, [0, 0, 20, 20], () => w
+      ..u32(blue)
+      ..f32s([0, 30, 0])
+      ..rectangle(0, 0, 20, 20)
+      ..f32s([20, 20])
+      ..color(red)
+      ..color(null)
+      ..line(0));
+    w..children(0, [1])..op(6, 1)..f32s([1, 2, 2, 0, 0, 0, 0, 0]);
+    final pixel = await pixels(Scene()..apply(w.batch(minor: 2)));
+    expect(pixel(20, 20), red);
+    expect(pixel(50, 20), clear);
+    expect(pixel(80, 20), blue);
+  });
+
+  test('normal blend lets an inner multiply reach the backdrop', () async {
+    final w = Writer();
+    w.node(1, 2, [0, 0, 100, 100], () => w.u32(0xFFFFFF00));
+    w.node(2, 0x68, [0, 0, 100, 100], () => w.u8(0));
+    w.node(3, 0x68, [0, 0, 100, 100], () => w.u8(1));
+    w.node(4, 2, [0, 0, 100, 100], () => w.u32(0xFF00FFFF));
+    w..children(0, [1, 2])..children(2, [3])..children(3, [4]);
+    final pixel = await pixels(Scene()..apply(w.batch(minor: 2)));
+    expect(pixel(50, 50), 0xFF00FF00);
+  });
+
+  test('the status bar samples the header through a black mask', () async {
+    final w = Writer();
+    w.node(1, 0x65, [0, 0, 80, 40], () {});
+    w.node(2, 2, [0, 0, 80, 40], () => w.u32(0xFFFFFFFF));
+    w.node(3, 0x66, [0, 0, 80, 40], () {});
+    w.node(4, 2, [0, 0, 80, 40], () => w.u32(0xFF000000));
+    w..children(0, [1])..children(1, [2, 3])..children(3, [4]);
+    final scene = Scene()..apply(w.batch(minor: 2));
+    final pixel = await pixels(scene);
+    expect(scene.barColorAt(const Offset(50, 10))!.toARGB32(), pixel(50, 10));
+  });
+
   test('blur expands alpha unless opaque', () async {
     for (final opaque in [false,true]) {
       final w = Writer();
