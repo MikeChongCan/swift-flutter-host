@@ -147,6 +147,7 @@ public final class FlutterBackend: RenderBackend {
         case .textField: .textField
         case .button: .button
         case .shape(let shape): shape.shadow == nil ? .shape : .shadowedShape
+        case .drawing: .drawing
         case .effect(.shadow): .shadow
         case .image(let image): picture(of: image).kind
         case .scrollView: .scroll
@@ -169,13 +170,14 @@ public final class FlutterBackend: RenderBackend {
 
     private enum Picture {
         case symbol(SymbolGlyph, isExact: Bool), asset(String, CatalogImage)
+        case data(_EncodedImage)
         /// With the name for the report.
         case missing(String)
 
         var kind: Wire.NodeKind {
             switch self {
             case .symbol: .symbol
-            case .asset: .image
+            case .asset, .data: .image
             case .missing: .unsupported
             }
         }
@@ -191,13 +193,180 @@ public final class FlutterBackend: RenderBackend {
         case .named(let name):
             guard let found = images[name] else { return .missing("image \(name)") }
             return .asset(name, found)
-        case .platform:
-            return .missing("image data")
+        case .platform(let platform):
+            guard let file = platform.object as? _EncodedImage, file.data.count <= Int32.max else { return .missing("image data") }
+            return .data(file)
         }
     }
 
+    /// Resource IDs belong to the session, not to a UIImage that can outlive it.
+    private final class ImageResource {
+        let id: Int32
+        let file: _EncodedImage
+        var users = 0
+        init(id: Int32, file: _EncodedImage) { self.id = id; self.file = file }
+    }
+
+    private var imageResources: [ObjectIdentifier: ImageResource] = [:]
+    private var nodeImages: [Int32: [ObjectIdentifier: Int32]] = [:]
+    private var nextImageID: Int32 = 1
+
+    /// Reconcile the set of pictures used by a node, including repeated draws in a Canvas.
+    func prepareCanvasImages(_ files: [_EncodedImage], for node: Int32) -> [ObjectIdentifier: Int32] {
+        let previous = nodeImages[node] ?? [:]
+        var ids: [ObjectIdentifier: Int32] = [:]
+        for file in files {
+            let key = ObjectIdentifier(file)
+            guard ids[key] == nil else { continue }
+            if imageResources[key] == nil {
+                imageResources[key] = ImageResource(id: nextImageID, file: file)
+                begin(.imageData, nextImageID)
+                operations.imageData(file.data)
+                nextImageID += 1
+            }
+            let resource = imageResources[key]!
+            if previous[key] == nil { resource.users += 1 }
+            ids[key] = resource.id
+        }
+        for key in previous.keys where ids[key] == nil {
+            let old = imageResources[key]!
+            old.users -= 1
+            if old.users == 0 {
+                imageResources[key] = nil
+                begin(.releaseImage, old.id)
+            }
+        }
+        nodeImages[node] = ids.isEmpty ? nil : ids
+        return ids
+    }
+
+    /// A drawing is a count followed by tagged records. State replaces the previous state.
+    /// A layer has its own count and initially uses an identity state.
+    private func writeDrawing(_ commands: [DrawCommand], node: RenderNode, ids: [ObjectIdentifier: Int32]) {
+        func rect(_ rect: CGRect) {
+            operations.point(rect.origin)
+            operations.f32(rect.width)
+            operations.f32(rect.height)
+        }
+        operations.i32(commands.count)
+        for command in commands {
+            switch command {
+            case .state(let state):
+                operations.u8(0)
+                let m = state.transform
+                for value in [m.a, m.b, m.c, m.d, m.tx, m.ty, CGFloat(state.opacity)] { operations.f32(value) }
+                let blend = Wire.blendCode(state.blendMode)
+                if blend == nil { report("GraphicsContext: blend mode", node) }
+                operations.u8(blend ?? 0)
+                operations.i32(state.clips.count)
+                for clip in state.clips {
+                    operations.path(clip.path)
+                    operations.bool(clip.path._usesEvenOddFill)
+                    operations.bool(clip.inverse)
+                    operations.bool(clip.antialiased)
+                }
+                operations.i32(state.filters.count)
+                for filter in state.filters {
+                    switch filter {
+                    case let .blur(radius, opaque):
+                        operations.u8(0)
+                        operations.f32(radius)
+                        operations.bool(opaque)
+                    case .shadow(let shadow):
+                        operations.u8(1)
+                        operations.dropShadow(shadow)
+                    case .projection(let m):
+                        operations.u8(2)
+                        for value in [m.m11, m.m12, m.m13, m.m21, m.m22, m.m23, m.m31, m.m32, m.m33] { operations.f32(value) }
+                    default:
+                        report("GraphicsContext: filter", node)
+                        operations.u8(3)
+                    }
+                }
+            case let .fill(path, paint):
+                operations.u8(1)
+                operations.path(path)
+                operations.paint(paint)
+                operations.bool(path._usesEvenOddFill)
+            case let .stroke(path, paint, style):
+                operations.u8(2)
+                operations.path(path)
+                operations.paint(paint)
+                operations.strokeStyle(style, width: style.lineWidth)
+            case let .text(text, point, anchor):
+                operations.u8(3)
+                operations.point(point)
+                operations.f32(anchor.x)
+                operations.f32(anchor.y)
+                for part in text.unsupportedParts { report("Text: \(part)", node) }
+                operations.text(text)
+            case let .textBox(text, box):
+                operations.u8(4)
+                rect(box)
+                for part in text.unsupportedParts { report("Text: \(part)", node) }
+                operations.text(text)
+            case let .image(image, box):
+                operations.u8(5)
+                rect(box)
+                for part in image.unsupportedParts { report("Image: \(part)", node) }
+                switch picture(of: image) {
+                case let .symbol(glyph, exact):
+                    if !exact, case .system(let name) = image.source { report("image \(name), a simpler one is shown", node) }
+                    operations.u8(0)
+                    operations.symbol(glyph, of: image)
+                case let .asset(name, asset):
+                    if asset.isTemplate, image.tint == nil { report("Image: template intent of the asset catalog", node) }
+                    operations.u8(1)
+                    operations.string(name)
+                case .data(let file):
+                    operations.u8(2)
+                    operations.integer(ids[ObjectIdentifier(file)]!)
+                    operations.f32(file.scale)
+                case .missing(let name):
+                    report(name, node)
+                    operations.u8(3)
+                    continue
+                }
+                if case .system = image.source { continue }
+                operations.bool(image.tint != nil)
+                if let tint = image.tint { operations.color(tint) }
+                operations.bool(image.resizingMode == .tile)
+                let caps = image.capInsets
+                for inset in [caps.leading, caps.top, caps.trailing, caps.bottom] { operations.f32(inset) }
+            case .layer(let children):
+                operations.u8(6)
+                writeDrawing(children, node: node, ids: ids)
+            }
+        }
+    }
+
+    private func drawingFiles(_ commands: [DrawCommand]) -> [_EncodedImage] {
+        var files: [_EncodedImage] = []
+        for command in commands {
+            switch command {
+            case .image(let image, _):
+                if case .data(let file) = picture(of: image) { files.append(file) }
+            case .layer(let nested):
+                files.append(contentsOf: drawingFiles(nested))
+            default: break
+            }
+        }
+        return files
+    }
+
     private func writeContent(of view: SceneNode, node: RenderNode) {
-        begin(.content, view.id)
+        var drawingIDs: [ObjectIdentifier: Int32] = [:]
+        let picture: Picture? = if case .image(let image) = node.content, view.kind != .gesture { self.picture(of: image) } else { nil }
+        if case .data(let file) = picture {
+            _ = prepareCanvasImages([file], for: view.id)
+            begin(.imageReference, view.id)
+        } else if view.kind == .drawing, case .drawing(let commands) = node.content {
+            drawingIDs = prepareCanvasImages(drawingFiles(commands), for: view.id)
+            begin(.content, view.id)
+        } else {
+            if nodeImages[view.id] != nil { _ = prepareCanvasImages([], for: view.id) }
+            begin(.content, view.id)
+        }
         operations.u8(view.kind.rawValue)
         if view.kind == .gesture {
             let flags = node.actions.isSliderDrag ? Wire.sliderDrag : node.actions.listGesture?.flags ?? 0
@@ -243,17 +412,31 @@ public final class FlutterBackend: RenderBackend {
         case .shape(let shape):
             if let shadow = shape.shadow { operations.dropShadow(shadow) }
             operations.shape(shape)
+        case .drawing(let commands):
+            writeDrawing(commands, node: node, ids: drawingIDs)
         case .image(let image):
             for part in image.unsupportedParts { report("Image: \(part)", node) }
-            switch picture(of: image) {
+            switch picture! {
             case .symbol(let glyph, let isExact):
+                if image.capInsets != EdgeInsets() || image.resizingMode == .tile { report("resizable capInsets or tile", node) }
                 if !isExact, case .system(let name) = image.source { report("image \(name), a simpler one is shown", node) }
                 operations.symbol(glyph, of: image)
-            case .asset(let name, let asset):
-                if asset.isTemplate, image.tint == nil { report("Image: template intent of the asset catalog", node) }
-                operations.string(name)
+            case .asset, .data:
+                if case .asset(let name, let asset) = picture {
+                    if asset.isTemplate, image.tint == nil { report("Image: template intent of the asset catalog", node) }
+                    operations.string(name)
+                } else if case .data(let file) = picture {
+                    operations.integer(nodeImages[view.id]![ObjectIdentifier(file)]!)
+                    operations.f32(file.scale)
+                }
                 operations.bool(image.tint != nil)
                 if let tint = image.tint { operations.color(tint) }
+                if image.capInsets != EdgeInsets() || image.resizingMode == .tile {
+                    begin(.resizeImage, view.id)
+                    operations.bool(image.resizingMode == .tile)
+                    let caps = image.capInsets
+                    for inset in [caps.leading, caps.top, caps.trailing, caps.bottom] { operations.f32(inset) }
+                }
             case .missing(let name):
                 report(name, node)
                 operations.string(name)
@@ -443,7 +626,11 @@ public final class FlutterBackend: RenderBackend {
         completion(nil)
     }
     public func share(_ items: [Any]) { report("share", nil) }
-    public func decodeImage(_ data: Data, scale: CGFloat) -> PlatformImage? { report("image data", nil); return nil }
+    public var supportsImageResizing: Bool { true }
+    public func decodeImage(_ data: Data, scale: CGFloat) -> PlatformImage? {
+        guard let file = _EncodedImage(data: data, scale: scale) else { report("image data", nil); return nil }
+        return PlatformImage(object: file, size: file.size)
+    }
     public func updateAccessibility(of view: AnyObject, node: RenderNode) {
         guard let properties = node.accessibility else { return }
         var diagnostics = properties
@@ -459,6 +646,7 @@ public final class FlutterBackend: RenderBackend {
         for id in released.take() {
             nodes[id] = nil
             begin(.destroy, id)
+            if nodeImages[id] != nil { _ = prepareCanvasImages([], for: id) }
         }
         for name in UnsupportedNotes.shared.take() { report(name, at: nil) }
         for button in newButtons { if let node = button.node?.node, node.actions.keyboardShortcut?() != nil { report("keyboardShortcut", node) } }

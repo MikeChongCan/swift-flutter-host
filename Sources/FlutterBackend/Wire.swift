@@ -18,6 +18,12 @@ enum Wire {
         case accessibility, pictureName
         /// Something that Dart does once (`DartService`). For node 0.
         case service
+        /// Image resource ID, then byte count and encoded file. The ID is valid until releaseImage.
+        case imageData = 0x70, releaseImage
+        /// As content, but with an image resource ID and scale in place of the catalog name.
+        case imageReference
+        /// Follows bitmap content for tiled or capped images. Each new content resets it.
+        case resizeImage
     }
 
     /// What Dart can do for a screen reader. It asks for it by the place in the list (Session.Event.accessibilityAction).
@@ -63,6 +69,7 @@ enum Wire {
         case gesture
         case transform = 0x60, projection, shadow, shadowedShape
         case blur = 0x64, mask, maskSource, compositingGroup, blend
+        case drawing = 0x78
         /// Drawn as an error box with the name of what is missing.
         case unsupported = 255
     }
@@ -83,6 +90,10 @@ struct ByteWriter {
     mutating func u8(_ value: UInt8) { bytes.append(value) }
     mutating func bool(_ value: Bool) { bytes.append(value ? 1 : 0) }
     mutating func i32(_ value: Int) { integer(Int32(truncatingIfNeeded: value)) }
+    mutating func imageData(_ data: Data) {
+        i32(data.count)
+        bytes.append(contentsOf: data)
+    }
     mutating func f32(_ value: CGFloat) { integer(Float(value).bitPattern) }
     mutating func string(_ value: String) {
         var value = value
@@ -199,8 +210,11 @@ struct ByteWriter {
         let gradient = shape.gradient.map(ResolvedPaint.gradient)
         paint(gradient == nil ? shape.fill.map(ResolvedPaint.color) : shape.strokeStyle == nil ? gradient : nil)
         paint(gradient == nil ? shape.stroke.map(ResolvedPaint.color) : shape.strokeStyle == nil ? nil : gradient)
-        let style = shape.strokeStyle ?? StrokeStyle(lineWidth: shape.lineWidth)
-        f32(shape.lineWidth)
+        strokeStyle(shape.strokeStyle ?? StrokeStyle(lineWidth: shape.lineWidth), width: shape.lineWidth)
+    }
+
+    mutating func strokeStyle(_ style: StrokeStyle, width: CGFloat) {
+        f32(width)
         u8(style.lineCap == .butt ? 0 : style.lineCap == .round ? 1 : 2)
         u8(style.lineJoin == .miter ? 0 : style.lineJoin == .round ? 1 : 2)
         f32(style.miterLimit)

@@ -7,6 +7,7 @@ import 'package:flutter/painting.dart' show EdgeInsets, MatrixUtils;
 import 'package:flutter/widgets.dart' show Axis, Matrix4, VoidCallback;
 
 import 'draw_effects.dart';
+import 'drawing.dart';
 import 'image.dart';
 import 'semantics.dart';
 import 'services.dart';
@@ -36,6 +37,7 @@ enum NodeKind {
   gesture(13),
   transform(0x60),
   projection(0x61),
+  drawing(0x78),
   unsupported(255);
 
   const NodeKind(this.code);
@@ -160,6 +162,7 @@ class SceneNode {
   ui.Color? color;
   FieldContent? field;
   WireShape? shape;
+  Drawing? drawing;
   DropShadow? shadow;
   SceneLayer? layer;
   bool get isMaskSource => layer?.kind == LayerKind.maskSource;
@@ -236,7 +239,7 @@ class SceneNode {
 
   /// Whether the node has a picture of its own, not only that of its children.
   bool get drawsItself => switch (kind) {
-    NodeKind.text || NodeKind.color || NodeKind.unsupported || NodeKind.shape || NodeKind.image || NodeKind.symbol => true,
+    NodeKind.text || NodeKind.color || NodeKind.unsupported || NodeKind.shape || NodeKind.image || NodeKind.symbol || NodeKind.drawing => true,
     NodeKind.transform || NodeKind.projection || NodeKind.container || NodeKind.textField || NodeKind.button || NodeKind.opacity || NodeKind.clip || NodeKind.scroll || NodeKind.untouchable || NodeKind.contentShape || NodeKind.gesture => false,
   };
 
@@ -267,6 +270,8 @@ class SceneNode {
   /// Gives back what was made for painting. A symbol or a text that is painted again is made again.
   void _release() {
     _forgetParagraph();
+    drawing?.dispose();
+    drawing = null;
     symbol?.dispose();
     shownImage?.dispose();
     shownImage = null;
@@ -429,6 +434,9 @@ class Scene {
   static const magic = 0x31424653, major = 2;
 
   final ImageCatalog images;
+  final _dataImages = <int, EncodedPicture>{};
+
+  ui.Image? encodedImage(int id) => _dataImages[id]?.image;
 
   /// Of the whole view, for the screen reader. Texts bring their own.
   ui.TextDirection textDirection = ui.TextDirection.ltr;
@@ -460,10 +468,15 @@ class Scene {
   }
 
   void _showImage(SceneNode node) {
-    final name = node.image?.name, file = images.images[name]?.file(pixelRatio);
-    if (file?.$2 == node.shownImage?.key) return;
-    node.shownImage?.dispose();
-    node.shownImage = file == null
+    node.drawing?.refreshImages();
+    if (node.image case final picture?) node.shownImage = _loadAsset(picture.name, node.shownImage);
+  }
+
+  ShownImage? _loadAsset(String? name, ShownImage? previous) {
+    final file = images.images[name]?.file(pixelRatio);
+    if (file?.$2 == previous?.key) return previous;
+    previous?.dispose();
+    return file == null
         ? null
         : ShownImage(
             file.$2,
@@ -479,6 +492,10 @@ class Scene {
     for (final node in nodes.values) {
       node._release();
     }
+    for (final picture in _dataImages.values) {
+      picture.dispose();
+    }
+    _dataImages.clear();
   }
 
   final root = SceneNode(0);
@@ -570,14 +587,24 @@ class Scene {
 
   void _operation(WireReader reader) {
     final op = reader.u8(), id = reader.i32();
+    if (op == 0x70) {
+      _dataImages[id] = EncodedPicture(reader.bytes(), () => loadedImages.value++, (error) => onImageError('data', error));
+      return;
+    }
+    if (op == 0x71) {
+      _dataImages.remove(id)?.dispose();
+      return;
+    }
     if (op == 1) {
       nodes[id] = SceneNode(id, this);
       return;
     }
     final node = nodes[id] ?? (throw FormatException('operation $op on the unknown node $id'));
     switch (op) {
-      case 2:
-        _content(node, reader);
+      case 2 || 0x72:
+        _content(node, reader, fromData: op == 0x72);
+      case 0x73:
+        node.image!.readResize(reader);
       case 3:
         final frame = ui.Rect.fromLTWH(reader.f32(), reader.f32(), reader.f32(), reader.f32());
         if (frame.size != node.frame.size) node._forgetParagraph();
@@ -621,7 +648,7 @@ class Scene {
     }
   }
 
-  void _content(SceneNode node, WireReader reader) {
+  void _content(SceneNode node, WireReader reader, {bool fromData = false}) {
     final code = reader.u8();
     node.layer = code >= 0x64 && code <= 0x68 ? SceneLayer.read(code, reader) : null;
     node.shadow = code == 0x62 || code == 0x63 ? DropShadow.read(reader) : null;
@@ -637,10 +664,15 @@ class Scene {
       ..hitPath = null
       ..contentOpacity = 1;
     node.symbol?.dispose();
+    if (node.kind != NodeKind.drawing) {
+      node.drawing?.dispose();
+      node.drawing = null;
+    }
     // The file stays while only the colour of a picture changes.
     if (node.kind != NodeKind.image && node.image != null) {
       node.image = null;
-      _showImage(node);
+      node.shownImage?.dispose();
+      node.shownImage = null;
     }
     if (node.kind == NodeKind.scroll) {
       _scrolls.add(node);
@@ -693,6 +725,8 @@ class Scene {
           ..hearsPress = flags & 4 != 0;
       case NodeKind.shape:
         node.shape = WireShape.read(reader);
+      case NodeKind.drawing:
+        node.drawing = Drawing.read(reader, _loadAsset, encodedImage, node.drawing);
       case NodeKind.opacity:
         node.contentOpacity = reader.f32();
       case NodeKind.clip:
@@ -702,7 +736,7 @@ class Scene {
         if (reader.flag()) path.fillType = ui.PathFillType.evenOdd;
         node.hitPath = path;
       case NodeKind.image:
-        node.image = WireImage.read(reader);
+        node.image = WireImage.read(reader, fromData: fromData);
         _showImage(node);
       case NodeKind.symbol:
         node.symbol = WireSymbol.read(reader);
@@ -969,8 +1003,12 @@ class Scene {
         if (kDebugMode) _paintUnsupported(canvas, node);
       case NodeKind.shape:
         node.shape!.paint(canvas, size);
+      case NodeKind.drawing:
+        node.drawing!.paint(canvas, size, pixelRatio);
       case NodeKind.image:
-        if (node.shownImage?.image case final image?) node.image!.paint(canvas, size, image);
+        final picture = node.image!;
+        final image = picture.id == null ? node.shownImage?.image : encodedImage(picture.id!);
+        if (image != null) picture.paint(canvas, size, image, scale: node.shownImage?.scale ?? picture.scale);
       case NodeKind.symbol:
         node.symbol!.paint(canvas, size);
       case NodeKind.transform || NodeKind.projection:
