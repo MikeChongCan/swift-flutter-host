@@ -108,7 +108,7 @@ void main() {
     expect(tester.layers.whereType<PictureLayer>().any((layer) => !firstPictures.contains(layer)), isTrue);
     final moving = await _pixel(tester);
     expect(moving(99, 80), 0x000000FF);
-    expect(moving(100, 151) >> 24, lessThan(250));
+    expect(moving(100, 151), 0xFFFFFFFF);
     // A timer changes the page while the keyboard resizes the sheet.
     writer..op(2, 1)..u8(2)..u32(blue)..op(3, 3)..f32s([20, 10, 160, 140]);
     await update();

@@ -286,6 +286,10 @@ class _RenderSceneCanvas extends RenderStack {
     context.canvas.restore();
     final bounds = MatrixUtils.transformRect(node.toScene, Offset.zero & node.frame.size);
     if (!node.hasFiniteBounds(bounds) || bounds.isEmpty || !bounds.overlaps(Offset.zero & size)) return;
+    // During motion let the translucent material sample the live page
+    // directly. Skip both the backdrop readback and the outer shadow. Restore blur even if
+    // there is no further scene update when the finger stops.
+    if (_moving(node, bounds)) return;
     final top = ui.Radius.circular(node.sheetGlassRadius!);
     final bottom = ui.Radius.circular(node.sheetGlassBottomRadius ?? node.sheetGlassRadius!);
     final clip = ui.RRect.fromRectAndCorners(bounds, topLeft: top, topRight: top, bottomLeft: bottom, bottomRight: bottom);
@@ -305,10 +309,6 @@ class _RenderSceneCanvas extends RenderStack {
           ..maskFilter = const ui.MaskFilter.blur(ui.BlurStyle.normal, 15),
       )
       ..restore();
-    // During motion let the translucent material sample the live page
-    // directly, without a GPU backdrop readback. Restore blur even if
-    // there is no further scene update when the finger stops.
-    if (_moving(node, bounds)) return;
     context.pushClipRRect(true, offset, bounds, clip, (context, offset) {
       context.pushLayer(BackdropFilterLayer(filter: _sheetBlur), (_, _) {}, offset);
     });
