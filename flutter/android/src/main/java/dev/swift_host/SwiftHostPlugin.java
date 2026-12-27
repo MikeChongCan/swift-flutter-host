@@ -9,6 +9,8 @@ import android.system.ErrnoException;
 import android.system.Os;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import io.flutter.embedding.android.FlutterActivity;
+import io.flutter.embedding.android.FlutterView;
 import io.flutter.embedding.engine.plugins.FlutterPlugin;
 import io.flutter.embedding.engine.plugins.activity.ActivityAware;
 import io.flutter.embedding.engine.plugins.activity.ActivityPluginBinding;
@@ -44,6 +46,13 @@ public final class SwiftHostPlugin implements FlutterPlugin, ActivityAware {
   @Override
   public void onAttachedToActivity(@NonNull ActivityPluginBinding binding) {
     activity = binding;
+    // FlutterActivity attaches plugins before installing its content view.
+    // Let Flutter draw focus on individual controls, not the Android surface.
+    binding.getActivity().getWindow().getDecorView().post(() -> {
+      if (activity != binding) return;
+      FlutterView view = binding.getActivity().findViewById(FlutterActivity.FLUTTER_VIEW_ID);
+      if (view != null) view.setDefaultFocusHighlightEnabled(false);
+    });
     MediaPicker.attach(binding);
     Notifications.attach(binding);
     SystemTimeZone.attach(binding);
