@@ -1,9 +1,13 @@
 #!/bin/bash
 # Fails if a library for Android arm64 could not be loaded: each symbol it needs must come from a library that it names, and each of
 # those must be packed or be a system library of Android 9 (API 28). usage: tools/android-check <apk | folder with .so files>
-# needs: ANDROID_NDK_HOME, or the NDK of tools/android-ndk-version in ANDROID_HOME
+# needs: ANDROID_NDK_HOME, or the NDK from versions.env in ANDROID_HOME
 set -euo pipefail
-ndk=${ANDROID_NDK_HOME:-$ANDROID_HOME/ndk/$(<"$(dirname "$0")/android-ndk-version")}
+tools=$(cd "$(dirname "$0")" && pwd)
+pins=$tools/versions.env
+if [ ! -f "$pins" ]; then pins=$tools/../cli/versions.env; fi
+. "$pins"
+ndk=${ANDROID_NDK_HOME:-$ANDROID_HOME/ndk/$NDK_VERSION}
 bin=$(ls -d "$ndk"/toolchains/llvm/prebuilt/*/bin) system=$(ls -d "$ndk"/toolchains/llvm/prebuilt/*/sysroot/usr/lib/aarch64-linux-android/28)
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 libs=$1

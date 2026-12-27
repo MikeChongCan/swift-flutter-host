@@ -1,0 +1,7 @@
+name: Load toolchain versions
+description: Use the same pins as the CLI and the archive tools
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: sed 's/\r$//' cli/versions.env >> "$GITHUB_ENV"

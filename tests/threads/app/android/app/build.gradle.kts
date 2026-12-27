@@ -1,13 +1,19 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
 }
 
+val versions = Properties().apply {
+    rootDir.resolve("../../../../cli/versions.env").inputStream().use { load(it) }
+}
+
 android {
     namespace = "dev.gate.threads"
     compileSdk = flutter.compileSdkVersion
-    ndkVersion = rootDir.resolve("../../../../tools/android-ndk-version").readText().trim()
+    ndkVersion = versions.getProperty("NDK_VERSION")
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

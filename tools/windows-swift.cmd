@@ -1,7 +1,7 @@
 @echo off
 rem Builds a Swift package's DLL for Windows x64 and puts it, with Swift's runtime, in a Flutter app's windows\swift-libraries.
 rem usage: tools\windows-swift.cmd <swift package> <flutter app> <product> [swift build arguments]
-rem needs: Swift 6.4.4 in PATH, SWIFT_RUNTIME = folder with swiftCore.dll, and from the source also Rust 1.99.1.
+rem needs: Swift from versions.env in PATH, SWIFT_RUNTIME = folder with swiftCore.dll, and from the source also Rust.
 rem In an unpacked archive (docs/prebuilt.md) the package gets the ready modules of the archive.
 setlocal
 set "PACKAGE=%~f1"

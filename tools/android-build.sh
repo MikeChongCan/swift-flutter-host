@@ -1,11 +1,14 @@
 # For tools/android-swift and tools/prebuilt: builds a Swift package for Android arm64. Source it, then call: android_build <package> [arguments]
 # Leaves the folder of the results in $products. In an unpacked archive (docs/prebuilt.md) the package gets the ready modules of the archive.
-# needs: SWIFT_SDKS (folder with the Android SDK bundle), ANDROID_NDK_HOME (the NDK of tools/android-ndk-version)
+# needs: SWIFT_SDKS (folder with the Android SDK bundle), ANDROID_NDK_HOME (the NDK from versions.env)
 android_build() {
   local tools version sdk clang package=$1 build use=(); shift
   tools=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
   # One NDK for the headers, the linker and the packed C++ library, and the same one that built Swift's own libraries: they use its C++ library.
-  version=$(<"$tools/android-ndk-version")
+  local pins=$tools/versions.env
+  if [ ! -f "$pins" ]; then pins=$tools/../cli/versions.env; fi
+  . "$pins" || return 1
+  version=$NDK_VERSION
   build=$package/.build-android/ndk-$version
   if [ -e "$tools/../manifest.json" ]; then
     local root commit host

@@ -36,6 +36,9 @@ def swift_version():
     if not found: fail("archives are made only with a release from swift.org, not with: " + text)
     return found[1]
 
+def versions():
+    return dict(line.split("=", 1) for line in read(os.path.join(root, "cli", "versions.env")).splitlines())
+
 # MARK: Build
 
 def macro(target):
@@ -231,6 +234,11 @@ def archive(target, version, folder, plug_ins):
     is_windows = target == "windows-x64"
     if is_windows != (HOST == "windows-x64"): fail(f"{target} cannot be made on {HOST}")
     swift, commit = swift_version(), output("git", "-C", root, "rev-parse", "HEAD")
+    pins = versions()
+    wanted = f"swift-{pins['SWIFT_VERSION']}-RELEASE"
+    if swift != wanted: fail(f"archives need {wanted}, found {swift}")
+    flutter = re.search(r"flutter: '>=([\d.]+)'", read(os.path.join(root, "flutter", "pubspec.yaml")))[1]
+    if flutter != pins["FLUTTER_VERSION"]: fail("update flutter/pubspec.yaml to match cli/versions.env")
     if output("git", "-C", root, "status", "--porcelain"): commit += "-changed"
 
     name = f"swift-flutter-host-{version}-{target}-swift{swift.split('-')[1]}"
@@ -288,8 +296,9 @@ def archive(target, version, folder, plug_ins):
     shutil.copytree(os.path.join(root, "flutter"), out + "/flutter",
                     ignore=shutil.ignore_patterns(".dart_tool", ".gradle", "build", "test", "pubspec.lock"))
     tools = ["windows-swift.cmd", "windows-prebuilt.ps1", "image-assets"] if is_windows else \
-            ["android-swift", "android-build.sh", "check-swift", "android-apk", "android-check", "android-ndk-version", "image-assets"]
+            ["android-swift", "android-build.sh", "check-swift", "android-apk", "android-check", "image-assets"]
     for tool in tools: copy(os.path.join(root, "tools", tool), f"{out}/tools/{tool}")
+    copy(os.path.join(root, "cli", "versions.env"), f"{out}/tools/versions.env")
     copy(os.path.join(root, "docs", "prebuilt.md"), out + "/README.md")
     for name in ("LICENSE", "PROVENANCE.md"): copy(os.path.join(root, name), f"{out}/{name}")
     write(out + "/manifest.json", json.dumps({
@@ -298,8 +307,8 @@ def archive(target, version, folder, plug_ins):
         "target": target,
         "hosts": sorted(os.listdir(out + "/macros")),
         "swift": swift,
-        "flutter": re.search(r"flutter: '>=([\d.]+)'", read(os.path.join(root, "flutter", "pubspec.yaml")))[1],
-        "ndk": None if is_windows else read(os.path.join(root, "tools", "android-ndk-version")).strip(),
+        "flutter": pins["FLUTTER_VERSION"],
+        "ndk": None if is_windows else pins["NDK_VERSION"],
         "rust": output("rustc", "--version").split()[1] if is_windows else None,
         "modules": [m for m in modules if m not in c_modules],
     }, indent=2) + "\n")

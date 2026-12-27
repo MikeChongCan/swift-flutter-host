@@ -1,3 +1,4 @@
+import java.util.Properties
 import java.util.Base64
 
 plugins {
@@ -6,10 +7,15 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
 }
 
+val versions = Properties().apply {
+    rootDir.resolve("../../framework/tools/versions.env").takeIf { it.isFile }?.inputStream()?.use { load(it) }
+}
+
 android {
     namespace = "dev.swifthost.examples.todo"
     compileSdk = flutter.compileSdkVersion
-    ndkVersion = rootDir.resolve("../../framework/tools/android-ndk-version").readText().trim()
+    // Older releases shipped the NDK version separately.
+    ndkVersion = versions.getProperty("NDK_VERSION") ?: rootDir.resolve("../../framework/tools/android-ndk-version").readText().trim()
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

@@ -4,7 +4,10 @@
 # the variables below; SWIFT_ANDROID_VERSION alone is enough when everything is in the usual places.
 ANDROID_LOCAL_ENV="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")/.." && pwd)/local.env"
 [ -f "$ANDROID_LOCAL_ENV" ] && . "$ANDROID_LOCAL_ENV"
-export SWIFT_ANDROID_VERSION="${SWIFT_ANDROID_VERSION:-6.4.4}"
+if [ -z "${SWIFT_ANDROID_VERSION:-}" ]; then
+  . "$(dirname "$ANDROID_LOCAL_ENV")/../../cli/versions.env"
+  export SWIFT_ANDROID_VERSION="$SWIFT_VERSION"
+fi
 export SWIFT_ANDROID_TOOLCHAIN="${SWIFT_ANDROID_TOOLCHAIN:-$HOME/Library/Developer/Toolchains/swift-$SWIFT_ANDROID_VERSION-RELEASE.xctoolchain}"
 # The folder holding the Swift SDK's artifact bundle.
 export SWIFT_ANDROID_SDKS="${SWIFT_ANDROID_SDKS:-$HOME/Library/org.swift.swiftpm/swift-sdks}"

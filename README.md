@@ -83,7 +83,7 @@ More docs: [how unsupported API shows itself](docs/unsupported-api.md), [known l
 
 ## Build
 
-Needs Swift 6.4.4 and Flutter 3.50.1; for Android also Swift's Android SDK and the NDK in `tools/android-ndk-version`; for Windows also Rust
+Needs Swift 6.4.4 and Flutter 3.50.1; for Android also Swift's Android SDK and the NDK in `cli/versions.env`; for Windows also Rust
 1.99.1. The [CI workflow](.github/workflows/ci.yml) shows a complete setup for each system.
 
 ```sh

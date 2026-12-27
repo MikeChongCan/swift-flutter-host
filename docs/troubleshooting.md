@@ -38,7 +38,7 @@ The `canary` release is replaced every time `main` passes CI. If it was replaced
 
 **Error:** `error: <path> is not NDK 30.0.16248370`
 
-`tools/android-build.sh` checks `$ANDROID_NDK_HOME/source.properties` against `tools/android-ndk-version` (`30.0.16248370`), because Swift's Android libraries link against that NDK's C++ runtime.
+`tools/android-build.sh` checks `$ANDROID_NDK_HOME/source.properties` against `cli/versions.env` (`30.0.16248370`), because Swift's Android libraries link against that NDK's C++ runtime.
 
 - Install NDK `30.0.16248370` with `sdkmanager "ndk;30.0.16248370"` and set `ANDROID_NDK_HOME` to `$ANDROID_HOME/ndk/30.0.16248370`.
 

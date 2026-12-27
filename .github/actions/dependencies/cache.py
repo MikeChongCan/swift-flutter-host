@@ -57,7 +57,7 @@ def normalized(name, path):
     if name in ("app/pubspec.yaml", "app/pubspec.lock"):
         return data.replace(b"../../framework/flutter", b"<flutter>").replace(b"../../../flutter", b"<flutter>")
     if name == "app/android/app/build.gradle.kts":
-        return data.replace(b"../../../framework/tools/", b"<tools>/").replace(b"../../../../tools/", b"<tools>/")
+        return data.replace(b"../../../framework/tools/", b"<tools>/").replace(b"../../../../cli/", b"<tools>/")
     return data
 
 

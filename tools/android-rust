@@ -2,11 +2,12 @@
 # Builds a UniFFI crate for Android arm64 as a static library for a Swift package, with its C header and Swift file. Runs on Linux.
 # usage: tools/android-rust <crate> <library name> <swift package> <C target> <Swift target>
 # makes: <package>/lib/android-arm64/lib<name>.a, Sources/<C target>/include, Sources/<Swift target>/<name>.swift, and sqlite3.h if there is a target CRustSQLite
-# needs: cargo with the target aarch64-linux-android, ANDROID_NDK_HOME (the NDK of tools/android-ndk-version)
+# needs: cargo with the target aarch64-linux-android, ANDROID_NDK_HOME (the NDK from versions.env)
 set -euo pipefail
 tools=$(cd "$(dirname "$0")" && pwd)
 crate=$1 name=$2 package=$3 header=$4 swift=$5
-version=$(<"$tools/android-ndk-version")
+. "$tools/../cli/versions.env"
+version=$NDK_VERSION
 grep -q "^Pkg.Revision = $version\$" "$ANDROID_NDK_HOME/source.properties" || { echo "error: $ANDROID_NDK_HOME is not NDK $version" >&2; exit 1; }
 bin=$(ls -d "$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/*/bin) target=aarch64-linux-android
 # API 28 like the Swift library.

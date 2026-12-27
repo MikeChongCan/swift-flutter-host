@@ -17,13 +17,6 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  SWIFT_VERSION: 6.4.4
-  SWIFT_LINUX_SHA256: d43c5cd756284117b617ffc7a2bfa262073c2777eb13c26ef5f2fc68b6e28ef6
-  SWIFT_MAC_SHA256: 8ecb914aee986ea04776d845a1c9409293ff125e212945763bb6890756c005e1
-  SWIFT_WINDOWS_SHA256: ead2fd8269437d2fbb993f076f05d04824a93b685f0d290d0cedf4c35a51a525
-  ANDROID_SDK_SHA256: 02cbb6152920de71709c135d21e4b6797ee136825f834ed68396246f4a20f770
-  FLUTTER_VERSION: 3.50.1
-  RUST_VERSION: 1.99.1
   # The version of the prebuilt archives (docs/prebuilt.md).
   RELEASE: ${{ github.ref_type == 'tag' && github.ref_name || 'canary' }}
 
@@ -41,6 +34,7 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
+      - uses: ./.github/actions/versions
       - uses: ./.github/actions/setup-swift
       - run: swift test --package-path ${{ matrix.path }}
 
@@ -57,6 +51,7 @@ jobs:
         working-directory: ${{ matrix.path }}
     steps:
       - uses: actions/checkout@v7
+      - uses: ./.github/actions/versions
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
@@ -84,6 +79,7 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
+      - uses: ./.github/actions/versions
       - run: sudo apt-get -qq update && sudo apt-get -qq install -y libgtk-3-dev libsecret-1-dev libsqlite3-dev libssl-dev
       - uses: ./.github/actions/setup-swift
       # Of the UIKit tests only those that show no view: the others need the Mac (job "swift").
@@ -109,6 +105,7 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v7
+      - uses: ./.github/actions/versions
       - run: rustup toolchain install "$RUST_VERSION" --profile minimal && rustup default "$RUST_VERSION"
       - uses: ./.github/actions/dependencies
         with: { kind: cargo, phase: restore }
@@ -125,6 +122,7 @@ jobs:
       seconds: ${{ steps.build.outputs.seconds }}
     steps:
       - uses: actions/checkout@v7
+      - uses: ./.github/actions/versions
       - uses: ./.github/actions/setup-android
       - uses: subosito/flutter-action@v2
         with:
@@ -166,6 +164,7 @@ jobs:
       seconds: ${{ steps.time.outputs.seconds }}
     steps:
       - uses: actions/checkout@v7
+      - uses: ./.github/actions/versions
       - uses: ./.github/actions/setup-windows
         with: { tools: cargo python }
       - shell: bash
@@ -212,6 +211,7 @@ jobs:
       there: ${{ steps.cached.outcome == 'success' }}
     steps:
       - uses: actions/checkout@v7
+      - uses: ./.github/actions/versions
       - id: key
         run: echo "key=macro-macos-26-arm64-2-swift$SWIFT_VERSION-${{ hashFiles('engine/Sources/SwiftUIMacros/**', 'engine/Package.swift', 'engine/Package.resolved', 'tools/prebuilt') }}" | tee -a "$GITHUB_OUTPUT"
       - id: cache
@@ -246,6 +246,7 @@ jobs:
       BUILD: ${{ needs.macro-key.outputs.there != 'true' }}
     steps:
       - uses: actions/checkout@v7
+      - uses: ./.github/actions/versions
       - if: env.BUILD == 'true'
         uses: ./.github/actions/setup-swift
       - if: env.BUILD == 'true'
@@ -271,6 +272,7 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
+      - uses: ./.github/actions/versions
       - uses: ./.github/actions/setup-android
       - uses: actions/download-artifact@v7
         with: { name: "${{ needs.macro-key.outputs.there == 'true' && 'macro-cached' || 'macro-built' }}", path: "${{ runner.temp }}/macro" }
@@ -294,6 +296,7 @@ jobs:
     timeout-minutes: 75
     steps:
       - uses: actions/checkout@v7
+      - uses: ./.github/actions/versions
       - uses: ./.github/actions/setup-windows
         with: { tools: cargo python }
       - id: products
@@ -326,13 +329,13 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
+      - uses: ./.github/actions/versions
       - uses: actions/download-artifact@v7
         with: { name: archive-android, path: files }
       - run: |
           mkdir examples/todo/flutter/framework
           tar xzf files/swift-flutter-host-*.tar.gz --strip-components 1 -C examples/todo/flutter/framework
       - uses: ./.github/actions/setup-android
-        with: { tools: examples/todo/flutter/framework/tools }
       - run: swift test --package-path examples/todo/Packages/TodoCore
       - uses: subosito/flutter-action@v2
         with:
@@ -359,7 +362,12 @@ jobs:
     steps:
       # Only the set-up steps, no code of the framework.
       - uses: actions/checkout@v7
-        with: { sparse-checkout: .github, sparse-checkout-cone-mode: false }
+        with:
+          sparse-checkout: |
+            .github
+            cli/versions.env
+          sparse-checkout-cone-mode: false
+      - uses: ./.github/actions/versions
       - uses: actions/download-artifact@v7
         with: { pattern: "{archive-android,consumer,exports-android}", merge-multiple: true, path: files }
       - run: |
@@ -369,7 +377,6 @@ jobs:
           cat framework/manifest.json
           du -sh files/*.tar.gz framework
       - uses: ./.github/actions/setup-android
-        with: { tools: framework/tools }
       - name: Another Swift version gives a clear error at once
         run: |
           mkdir other
@@ -390,7 +397,7 @@ jobs:
       - name: It was built with the right NDK
         run: |
           grep -oE 'ndk/[0-9.]+' log.txt | sort | uniq -c
-          [ "$(grep -oE 'ndk/[0-9]+\.[0-9]+\.[0-9]+' log.txt | sort -u)" = "ndk/$(cat framework/tools/android-ndk-version)" ]
+          [ "$(grep -oE 'ndk/[0-9]+\.[0-9]+\.[0-9]+' log.txt | sort -u)" = "ndk/$NDK_VERSION" ]
       - name: It offers the same to Dart and Java as a build from the source
         run: |
           nm=("$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/*/bin/llvm-nm)
@@ -419,7 +426,12 @@ jobs:
     steps:
       # Only the set-up steps, no code of the framework.
       - uses: actions/checkout@v7
-        with: { sparse-checkout: .github, sparse-checkout-cone-mode: false }
+        with:
+          sparse-checkout: |
+            .github
+            cli/versions.env
+          sparse-checkout-cone-mode: false
+      - uses: ./.github/actions/versions
       - uses: actions/download-artifact@v7
         with: { pattern: "{archive-windows,consumer,exports-windows}", merge-multiple: true, path: files }
       - shell: bash
