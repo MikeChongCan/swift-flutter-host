@@ -117,6 +117,7 @@ class WirePaint {
   };
 
   final ui.Color color;
+  ui.Color? get solidColor => _gradient < 0 ? color : null;
   bool get isVisible => _gradient >= 0 || color.a > 0;
 
   /// 0 linear, 1 radial, 2 angular, 3 elliptical, -1 for a colour.
@@ -247,6 +248,9 @@ class WireShape {
   final List<double> dashes;
 
   bool isFilledAt(ui.Offset position, ui.Size size) => fill?.isVisible == true && _outline.inSize(pathSize, size).path.contains(position);
+
+  ui.Color? solidFillAt(ui.Offset position, ui.Size size) =>
+      fill?.solidColor != null && isFilledAt(position, size) ? fill!.solidColor : null;
 
   void paint(ui.Canvas canvas, ui.Size size) {
     final outline = _outline.inSize(pathSize, size);

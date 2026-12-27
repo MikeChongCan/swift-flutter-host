@@ -1,6 +1,6 @@
 import 'dart:io';
 import 'dart:math';
-import 'dart:ui' show Path, Rect;
+import 'dart:ui' show Color, Path, Rect;
 
 import 'package:flutter/painting.dart' show MatrixUtils;
 import 'package:flutter/services.dart';
@@ -139,6 +139,39 @@ void main() {
     expect(scene.openRowAt(const Offset(80, 10))?.id, 2);
     expect(scene.openRowAt(const Offset(80, 60))?.id, 2);
     expect(scene.openRowAt(const Offset(110, 60))?.id, 2);
+  });
+
+  test('a translucent scrim blends over the page color at the status bar', () {
+    final writer = Writer();
+    writer
+      ..node(1, 2, [0, 0, 100, 100], () => writer.u32(0xFF000000))
+      ..node(2, 6, [0, 0, 100, 100], () => writer.f32(0.3))
+      ..node(3, 2, [0, 0, 100, 100], () => writer.u32(0xFF000000))
+      ..children(2, [3])
+      ..children(0, [1, 2]);
+    final scene = Scene()..apply(writer.batch());
+    expect(scene.barColorAt(const Offset(50, 10)), const Color(0xFF000000));
+    scene.apply((Writer()..children(0, [2])).batch());
+    expect(scene.barColorAt(const Offset(50, 10))!.a, closeTo(0.3, 0.001));
+  });
+
+  test('the status bar samples the filled path of a header', () async {
+    final writer = Writer();
+    writer
+      ..node(1, 2, [0, 0, 100, 100], () => writer.u32(blue))
+      ..node(2, 5, [0, 0, 100, 40], () {
+        writer
+          ..rectangle(10, 0, 40, 20)
+          ..f32s([50, 20])
+          ..color(0x80FF0000)
+          ..color(null)
+          ..line(0);
+      })
+      ..children(0, [1, 2]);
+    final scene = Scene()..apply(writer.batch());
+    final painted = await pixels(scene);
+    expect(scene.barColorAt(const Offset(50, 10))!.toARGB32(), near(painted(50, 10)));
+    expect(scene.barColorAt(const Offset(5, 10))!.toARGB32(), blue);
   });
 
   test('a turned and scaled button gets the tap where it is painted', () {

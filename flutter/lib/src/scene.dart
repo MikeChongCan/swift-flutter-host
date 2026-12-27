@@ -662,19 +662,26 @@ class Scene {
     }
   }
 
-  /// The front-most solid background at the status bar, including ancestor clips and opacity.
+  /// Solid backgrounds at the status bar, blended in paint order.
   ui.Color? barColorAt(ui.Offset position) {
     ui.Color? find(SceneNode node, ui.Offset point) {
       if (node.totalOpacity <= 0) return null;
       final local = node.toLocal(point);
       if (local == null || node._childClip?.contains(local) == false) return null;
+      ui.Color? front;
       for (final child in node.children.reversed) {
         final color = find(child, local + node.scrollOffset);
-        if (color != null) return color;
+        if (color == null) continue;
+        front = front == null ? color : ui.Color.alphaBlend(front, color);
+        if (front.a == 1) return front;
       }
-      if (node.kind != NodeKind.color || !(ui.Offset.zero & node.frame.size).contains(local)) return null;
-      final color = node.color!;
-      return color.a == 0 ? null : color.withValues(alpha: color.a * node.visibleOpacity);
+      if (node.kind != NodeKind.color && node.kind != NodeKind.shape) return front;
+      final (shift, size) = node._placement;
+      if (!(shift & size).contains(local)) return front;
+      final color = node.kind == NodeKind.color ? node.color : node.shape!.solidFillAt(local - shift, size);
+      if (color == null || color.a == 0) return front;
+      final back = color.withValues(alpha: color.a * node.visibleOpacity);
+      return front == null ? back : ui.Color.alphaBlend(front, back);
     }
     return find(root, position);
   }
