@@ -938,6 +938,8 @@ class SwiftTextFieldState extends State<SwiftTextField> {
       controller: controller,
       focusNode: focus,
       readOnly: !content.isEnabled,
+      textAlign: content.textAlign,
+      textDirection: content.textDirection,
       obscureText: content.isSecure,
       maxLines: content.isMultiline ? null : 1,
       style: content.isStruckThrough ? style.copyWith(decoration: TextDecoration.lineThrough) : style,
@@ -996,13 +998,20 @@ class SwiftTextFieldState extends State<SwiftTextField> {
             ListenableBuilder(
               listenable: controller,
               builder: (_, _) => controller.text.isEmpty
-                  ? ExcludeSemantics(child: aligned(Text(
-                      content.placeholder,
-                      textScaler: scaler,
-                      maxLines: 1,
-                      strutStyle: strut,
-                      style: style.copyWith(color: placeholderColor),
-                    )))
+                  ? ExcludeSemantics(
+                      child: SizedBox(
+                        width: double.infinity,
+                        child: aligned(Text(
+                          content.placeholder,
+                          textAlign: content.textAlign,
+                          textDirection: content.textDirection,
+                          textScaler: scaler,
+                          maxLines: 1,
+                          strutStyle: strut,
+                          style: style.copyWith(color: placeholderColor),
+                        )),
+                      ),
+                    )
                   : const SizedBox.shrink(),
             ),
             aligned(editor),

@@ -1591,6 +1591,31 @@ struct Batch {
         #expect(!batch.reports.contains("Text: styled runs"))
     }
 
+    @Test func fieldAlignmentSharesTheLineByteWithoutChangingInputTraits() throws {
+        let host = session(VStack {
+            TextField("First", text: .constant("one"))
+            TextField("Second", text: .constant("two")).multilineTextAlignment(.trailing)
+                .frame(minWidth: 80, maxWidth: 140, minHeight: 44)
+            TextField("Third", text: .constant("three"), axis: .vertical)
+                .strikethrough().multilineTextAlignment(.center)
+            TextEditor(text: .constant("four")).multilineTextAlignment(.trailing)
+                .environment(\.layoutDirection, .rightToLeft)
+        })
+        defer { host.tearDown() }
+        let batch = frame(host, 100)
+        func flags(_ value: String) throws -> UInt8 {
+            let id = try #require(batch.fields.first { batch.texts[$0] == value })
+            return try #require(batch.fieldLines[id])
+        }
+        #expect(try flags("one") == 0)
+        #expect(try flags("two") == Wire.FieldFlag.trailing)
+        let wrapped = Wire.FieldFlag.multiline | Wire.FieldFlag.wraps | Wire.FieldFlag.strike
+        #expect(try flags("three") == wrapped | Wire.FieldFlag.center)
+        let rtl = Wire.FieldFlag.rightToLeft | Wire.FieldFlag.multiline | Wire.FieldFlag.trailing
+        #expect(try flags("four") == rtl)
+        #expect(!batch.reports.contains("TextField: multilineTextAlignment"))
+    }
+
     @Test func verticalFieldsCarryStrikeAndActionWithoutChangingEditors() throws {
         let host = session(VStack {
             TextField("Caption", text: .constant("Some words"), axis: .vertical).strikethrough().submitLabel(.done)

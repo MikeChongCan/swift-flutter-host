@@ -9,14 +9,14 @@ import 'drawing.dart';
 import 'fake_library.dart';
 import 'writer.dart';
 
-void _field(Writer writer, int id, List<double> frame) {
+void _field(Writer writer, int id, List<double> frame, {String text = 'text', String hint = '', int flags = 0}) {
   writer.node(id, 3, frame, () {
     writer
       ..u8(1)
-      ..string('text')
-      ..i32(2)
-      ..i32(2)
-      ..string('')
+      ..string(text)
+      ..i32(text.isEmpty ? 0 : 2)
+      ..i32(text.isEmpty ? 0 : 2)
+      ..string(hint)
       ..f32(16)
       ..u16(400)
       ..u8(0)
@@ -25,7 +25,7 @@ void _field(Writer writer, int id, List<double> frame) {
       ..u32(0xFF000000)
       ..u8(1)
       ..u8(0)
-      ..u8(0)
+      ..u8(flags)
       ..u8(0);
   });
 }
@@ -82,6 +82,40 @@ void main() {
     addTearDown(host.close);
     await tester.pumpWidget(transparent ? view([], null) : view());
   }
+
+  testWidgets('field text and prompt align inside the full editable width', (tester) async {
+    const center = 8, trailing = 16, rtl = 32;
+    final writer = Writer();
+    final flags = [0, center, trailing, trailing | rtl, rtl];
+    final ids = <int>[];
+    for (final bits in flags) {
+      for (final empty in [false, true]) {
+        final id = ids.length + 1;
+        ids.add(id);
+        _field(writer, id, [20, id * 45.0, 160, 40], text: empty ? '' : 'ab', hint: 'cd', flags: bits);
+      }
+    }
+    writer.children(0, ids);
+    await show(tester, writer);
+    await tester.pump();
+    final pixel = await _pixel(tester);
+    for (final id in ids) {
+      final xs = <int>[
+        for (var x = 20; x < 180; x++)
+          if (List.generate(40, (y) => pixel(x, id * 45 + y)).any((color) => color != 0xffffffff)) x,
+      ];
+      expect(xs, isNotEmpty, reason: 'field $id');
+      final mid = (xs.first + xs.last) / 2;
+      switch (flags[(id - 1) ~/ 2]) {
+        case center:
+          expect(mid, closeTo(100, 4));
+        case trailing || rtl:
+          expect(mid, greaterThan(145));
+        default:
+          expect(mid, lessThan(55));
+      }
+    }
+  });
 
   for (final half in [false, true]) {
     testWidgets('sheet translation retains the page, card and editor (half=$half)', (tester) async {

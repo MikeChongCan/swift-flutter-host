@@ -21,6 +21,15 @@ enum Wire {
         static let symbols: UInt8 = 0x80
         static let all = [alignment, redacted, exactLineHeight, styledRuns, rightToLeft, symbols]
     }
+    /// Field line byte. Keep in sync with _FieldFlag in scene.dart.
+    enum FieldFlag {
+        static let multiline: UInt8 = 1
+        static let strike: UInt8 = 2
+        static let wraps: UInt8 = 4
+        static let center: UInt8 = 8
+        static let trailing: UInt8 = 16
+        static let rightToLeft: UInt8 = 32
+    }
     /// Font feature byte, shared with WireFont in text.dart.
     enum FontFeature {
         static let tabular: UInt8 = 1
@@ -605,7 +614,6 @@ extension ResolvedTextField {
     var unsupportedParts: [String] {
         var parts = font.unsupportedParts
         if style == .roundedBorder || style == .squareBorder { parts.append("textFieldStyle") }
-        if alignment != .leading { parts.append("multilineTextAlignment") }
         if keyboardType != 0 && inputKeyboard == 0 { parts.append("keyboardType") }
         if contentType != nil && autofillHint.isEmpty { parts.append("textContentType") }
         if lineSpacing != 0 { parts.append("lineSpacing") }
