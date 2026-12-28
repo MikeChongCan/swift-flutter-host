@@ -22,6 +22,7 @@ import SwiftUIUIKit
 
 /// Reads the operations of a batch as Dart does.
 struct Batch {
+    var destroyed: Set<Int32> = []
     var presentationY: [Int32: Float] = [:]
     var sheetExpansion: [Int32: Float] = [:]
     var sheetBottomRadii: [Int32: Float] = [:]
@@ -173,7 +174,8 @@ struct Batch {
                     }
                 case .keyInterest: keyInterest = integer(UInt8.self) == 1
                 case .focusable: focusable[id] = integer(UInt8.self) == 1
-                case .create, .destroy: break
+                case .create: break
+                case .destroy: destroyed.insert(id)
                 case .report: reports.append(string())
                 case .pictureName: pictureNames.append(string())
                 case .imageData:

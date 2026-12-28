@@ -11,7 +11,9 @@ final class SceneNode {
     let id: Int32
     weak var node: RenderNode?
     var kind: Wire.NodeKind
-    var children: [Int32] = []
+    // A removal transition can outlive the Swift graph it displays. Keep
+    // its drawings alive until the parent stops displaying those children.
+    var children: [SceneNode] = []
     var layerLimitation: String?
     /// The last `scrollTo` that Dart was told of.
     var scrollRequest = 0
@@ -626,12 +628,12 @@ public final class FlutterBackend: RenderBackend {
     }
 
     public func setChildren(of view: AnyObject, node: RenderNode, to children: [AnyObject]) {
-        let view = view as! SceneNode, ids = children.map { ($0 as! SceneNode).id }
-        guard ids != view.children else { return }
-        view.children = ids
+        let view = view as! SceneNode
+        guard !view.children.elementsEqual(children, by: { $0 === $1 }) else { return }
+        view.children = children.map { $0 as! SceneNode }
         begin(.children, view.id)
-        operations.i32(ids.count)
-        for id in ids { operations.integer(id) }
+        operations.i32(view.children.count)
+        for child in view.children { operations.integer(child.id) }
     }
 
     public func setPresentation(of view: AnyObject, node: RenderNode) {

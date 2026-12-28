@@ -86,6 +86,7 @@ extension SessionTests {
         var travel: Float = 0
         var firstMove: Float = 0
         var moves = 0
+        var drawings = Set<Int32>()
         for index in 0...108 {
             host.graph.tracer.resetCounters()
             let previous = host.graph.updateSequence
@@ -115,6 +116,13 @@ extension SessionTests {
                 travel = batch.presentationY[sheet] ?? 0
                 #expect(travel > 0)
                 moves = 0
+                drawings = Set(batch.kinds.compactMap { $0.value == .drawing ? $0.key : nil })
+                #expect(!drawings.isEmpty)
+            case 37...72:
+                // A closing sheet still paints its drawings while fading.
+                if index == 37 { #expect(drawings.isDisjoint(with: batch.destroyed)) }
+                drawings.subtract(batch.destroyed)
+                if index == 72 { #expect(drawings.isEmpty) }
             case 2...36, 74...108:
                 #expect(counts[.placement] == 0)
                 #expect(counts[.sizeThatFits] == 0)
