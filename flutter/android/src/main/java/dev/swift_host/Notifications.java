@@ -79,9 +79,7 @@ final class Notifications implements PluginRegistry.RequestPermissionsResultList
   private static final Runnable timer = () -> refresh(SystemServices.context);
 
   // Main thread only.
-  private static final ArrayList<ActivityPluginBinding> activities = new ArrayList<>();
-  /** The activity that shows the question for the permission. */
-  @Nullable private static ActivityPluginBinding asking;
+  private static boolean asking;
 
   private Notifications() {}
 
@@ -372,21 +370,20 @@ final class Notifications implements PluginRegistry.RequestPermissionsResultList
   // The app's activities. Main thread
 
   static void attach(ActivityPluginBinding binding) {
-    // Built again by Android: this one gets the answer.
-    if (asking != null && !activities.contains(asking)) asking = binding;
-    activities.add(binding);
     binding.addRequestPermissionsResultListener(instance);
   }
 
-  /** {@code comesBack}: Android builds the activity again at once, and the new one gets the answer. */
-  static void detach(ActivityPluginBinding binding, boolean comesBack) {
+  static void detach(ActivityPluginBinding binding) {
     binding.removeRequestPermissionsResultListener(instance);
-    activities.remove(binding);
-    if (asking == binding && !comesBack) end(false);
+  }
+
+  static void cancelPermission() {
+    if (asking) end(false);
   }
 
   private static boolean isInFront() {
-    for (ActivityPluginBinding binding : activities) {
+    ActivityPluginBinding binding = SwiftHostPlugin.activeActivity();
+    if (binding != null) {
       Activity activity = binding.getActivity();
       if (activity instanceof LifecycleOwner && ((LifecycleOwner) activity).getLifecycle().getCurrentState().isAtLeast(Lifecycle.State.STARTED)) return true;
     }
@@ -413,17 +410,18 @@ final class Notifications implements PluginRegistry.RequestPermissionsResultList
       end(false);
       return;
     }
-    if (activities.isEmpty()) {
+    ActivityPluginBinding binding = SwiftHostPlugin.activeActivity();
+    if (binding == null) {
       end(false);
       return;
     }
-    if (asking != null) return;
-    asking = activities.get(activities.size() - 1);
-    asking.getActivity().requestPermissions(new String[] {Manifest.permission.POST_NOTIFICATIONS}, PERMISSION_CODE);
+    if (asking) return;
+    asking = true;
+    binding.getActivity().requestPermissions(new String[] {Manifest.permission.POST_NOTIFICATIONS}, PERMISSION_CODE);
   }
 
   private static void end(boolean isAllowed) {
-    asking = null;
+    asking = false;
     event(isAllowed ? ALLOWED : NOT_ALLOWED);
   }
 
@@ -445,7 +443,7 @@ final class Notifications implements PluginRegistry.RequestPermissionsResultList
       }
     }
     // After a restart of the process nobody waits any more.
-    if (asking != null) end(isAllowed);
+    if (asking) end(isAllowed);
     return true;
   }
 

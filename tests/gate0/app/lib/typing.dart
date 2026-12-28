@@ -149,3 +149,62 @@ class _Field {
     return dart == expected && (Platform.isWindows || platform == expected) && swift == expected ? null : 'dart $dart, swift $swift, input method $platform, expected $expected';
   }
 }
+
+/// Use the real IME for insets and the platform input connection for deterministic edits.
+/// Progress lives in Swift, so a process restart cannot pass for an activity restart.
+Future<void> secondSession() async {
+  final progress = gate.progress;
+  final index = progress['session2'] as int? ?? 0;
+  if (index == 0) {
+    progress
+      ..['passed'] = 0
+      ..['total'] = 0;
+  }
+  final host = await gate.show(TestScene.session2);
+  await gate.platform('attached');
+  gate.result.value = '';
+  final name = ['first', 'recreate', 'replace'][index];
+  if (index > 0) {
+    final expected = index == 1 ? RegExp(r'^end \d+, attach \d+$') : RegExp(r'^attach \d+, end \d+$');
+    for (var i = 0; i < 50 && !expected.hasMatch(await gate.engines()); i++) {
+      await wait(100);
+    }
+    final order = await gate.engines();
+    gate.check('$name-order', expected.hasMatch(order) && host.session > (progress['previousSession'] as int), '$order session=${host.session}');
+  }
+  final view = WidgetsBinding.instance.platformDispatcher.views.first;
+  for (var i = 0; i < 30 && view.viewInsets.bottom > 0; i++) {
+    await wait(100);
+  }
+  await gate.frame();
+  final field = _Field(host.scene.fields.single, 'Entry');
+  final before = field.node.position.dy;
+  final disabled = !gate.button('Continue').isEnabled;
+  await field.focus();
+  await gate.script([_commit('ab')]);
+  for (var i = 0; i < 40 && (view.viewInsets.bottom == 0 || !gate.shows('Received')); i++) {
+    await wait(100);
+  }
+  await wait(400);
+  final after = host.scene.fields.single.position.dy;
+  gate.check('$name-focus', gate.shows('Focused'), 'session=${host.session}');
+  gate.check('$name-edit', disabled && gate.shows('Received') && gate.button('Continue').isEnabled, gate.session());
+  gate.check('$name-keyboard', view.viewInsets.bottom > 0 && after < before, 'inset=${view.viewInsets.bottom} y=$before -> $after');
+  await gate.script([_touch(gate.button('Continue'))]);
+  await wait(700);
+  gate.check('$name-service', gate.shows('Status received'), 'notification permission status');
+  final consumed = host.handleBack();
+  await wait(700);
+  gate.check('$name-back', consumed && !host.canGoBack && !gate.shows('Status received'), 'handled=$consumed');
+  if (index == 2) {
+    progress.remove('session2');
+    return;
+  }
+  progress
+    ..['previousSession'] = host.session
+    ..['session2'] = index + 1;
+  gate.save();
+  await gate.platform(index == 0 ? 'recreate' : 'replace');
+  await wait(20000);
+  throw StateError('Activity did not end');
+}

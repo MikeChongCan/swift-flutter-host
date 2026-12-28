@@ -10,7 +10,7 @@
 // The plugin's class dev.swift_host.TextChannel registers itself from the main thread. Everything here runs there.
 static JavaVM *vm;
 static jclass channel_class;
-static jmethodID send_method, flush_method;
+static jmethodID send_method, flush_method, session_method;
 static uint8_t *reply_bytes;
 static jsize reply_capacity;
 
@@ -22,12 +22,24 @@ JNIEXPORT void JNICALL Java_dev_swift_1host_TextChannel_register(JNIEnv *env, jc
     sf_prepare_home();
     jmethodID method = (*env)->GetStaticMethodID(env, class, "send", "(JLjava/nio/ByteBuffer;Z)[B");
     jmethodID flush = method ? (*env)->GetStaticMethodID(env, class, "flush", "()V") : NULL;
+    jmethodID session = flush ? (*env)->GetStaticMethodID(env, class, "session", "(J)V") : NULL;
     // Java has the exception: the plugin's class and this library do not fit.
-    if (!flush || (cns_register && !cns_register(env)) || !sf_android_media_register(env) || !sf_keychain_register(env) || !sf_services_register(env) || !sf_media_register(env) || !sf_activity_register(env) || !sf_notifications_register(env) || !sf_time_zone_register(env)) return;
+    if (!session || (cns_register && !cns_register(env)) || !sf_android_media_register(env) || !sf_keychain_register(env) || !sf_services_register(env) || !sf_media_register(env) || !sf_activity_register(env) || !sf_notifications_register(env) || !sf_time_zone_register(env)) return;
     if (!channel_class) channel_class = (*env)->NewGlobalRef(env, class);
     send_method = method;
     flush_method = flush;
+    session_method = session;
     if (channel_class) (*env)->GetJavaVM(env, &vm);
+}
+
+bool sf_select_engine(int64_t engine) {
+    JNIEnv *env = NULL;
+    if (!vm || (*vm)->GetEnv(vm, (void **)&env, JNI_VERSION_1_6) != JNI_OK) return false;
+    (*env)->CallStaticVoidMethod(env, channel_class, session_method, (jlong)engine);
+    if (!(*env)->ExceptionCheck(env)) return true;
+    (*env)->ExceptionDescribe(env);
+    (*env)->ExceptionClear(env);
+    return false;
 }
 
 JNIEXPORT void JNICALL Java_dev_swift_1host_TextChannel_engineEnded(JNIEnv *env, jclass class, jlong engine) { sf_engine_ended(engine); }
@@ -67,6 +79,7 @@ void sf_text_channel_flush(void) {
     }
 }
 #else
+bool sf_select_engine(int64_t engine) { return true; }
 int32_t sf_text_channel_send(int64_t engine, const uint8_t *message, int32_t length, bool is_in_edit, const uint8_t **reply) { return -1; }
 void sf_text_channel_flush(void) {}
 #endif

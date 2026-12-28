@@ -89,7 +89,7 @@ private enum CaptureError: Error { case unavailable }
             session?.attach()
         }
     }
-    public var _textureID: Int { Int(session?.id ?? -1) }
+    public var _textureID: Int { session?.textureID ?? -1 }
     public var _textureFill: Bool { videoGravity == .resizeAspectFill }
     isolated deinit { session?.detach() }
 }
@@ -168,6 +168,10 @@ public protocol AVCapturePhotoCaptureDelegate: AnyObject {
     public var sessionPreset: Preset = .photo
     public private(set) var inputs: [AVCaptureDeviceInput] = []
     private var output: AVCaptureOutput?
+    // Flutter texture IDs restart in each engine. Camera commands and queued
+    // callbacks need a process-unique stream ID even when textures coincide.
+    private static var nextStream: Int64 = 0
+    fileprivate var textureID = -1
     fileprivate var id: Int64 = -1
     fileprivate var active: Bool { output?.video.isActive == true }
     private var configuring = false
@@ -220,12 +224,15 @@ public protocol AVCapturePhotoCaptureDelegate: AnyObject {
         AndroidMedia.listeners[id] = nil
         _ = number("release", id)
         id = -1
+        textureID = -1
         inactive()
     }
     fileprivate func attach() {
         detach()
-        guard let texture = number("create"), texture >= 0 else { return }
-        id = Int64(texture)
+        Self.nextStream += 1
+        guard let texture = number("create", Self.nextStream), texture >= 0 else { return }
+        id = Self.nextStream
+        textureID = texture
         AndroidMedia.listeners[id] = { [weak self] kind, data in
             guard let self else { return }
             switch kind {

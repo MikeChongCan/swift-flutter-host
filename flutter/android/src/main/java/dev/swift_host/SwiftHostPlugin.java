@@ -22,7 +22,26 @@ import io.flutter.embedding.engine.plugins.activity.ActivityPluginBinding;
 public final class SwiftHostPlugin implements FlutterPlugin, ActivityAware {
   // Engine attachment is restricted to the process main thread below.
   private static boolean libraryReady;
+  // A plugin can attach before its Dart isolate runs, or outlive its graph.
+  // Only Swift's selected engine owns the activity listeners and camera.
+  private static SwiftHostPlugin selected;
   private Capture capture;
+
+  @Nullable static ActivityPluginBinding activeActivity() {
+    return selected == null ? null : selected.activity;
+  }
+
+  static void select(@Nullable SwiftHostPlugin next) {
+    if (selected != null) {
+      selected.disconnect();
+      endRequests();
+      selected.capture.endSession();
+      Shortcuts.listen(0);
+    }
+    selected = next;
+    if (next != null && next.activity != null) next.connect(next.activity);
+  }
+
   @Nullable private ActivityPluginBinding activity;
 
   @Override
@@ -48,6 +67,7 @@ public final class SwiftHostPlugin implements FlutterPlugin, ActivityAware {
   @Override
   public void onDetachedFromEngine(@NonNull FlutterPluginBinding binding) {
     // Another engine may be attached already: the number says which one has gone.
+    if (selected == this) select(null);
     capture.dispose();
     TextChannel.engineEnded(binding.getFlutterEngine().getEngineId());
   }
@@ -62,6 +82,10 @@ public final class SwiftHostPlugin implements FlutterPlugin, ActivityAware {
       FlutterView view = binding.getActivity().findViewById(FlutterActivity.FLUTTER_VIEW_ID);
       if (view != null) view.setDefaultFocusHighlightEnabled(false);
     });
+    if (selected == this) connect(binding);
+  }
+
+  private void connect(ActivityPluginBinding binding) {
     MediaPicker.attach(binding);
     Activities.attach(binding);
     Networks.attach(binding);
@@ -76,15 +100,34 @@ public final class SwiftHostPlugin implements FlutterPlugin, ActivityAware {
   }
 
   private void detachFromActivity(boolean comesBack) {
-    if (activity != null) {
-      MediaPicker.detach(activity, comesBack);
-      Activities.detach(activity, comesBack);
-      Networks.detach(activity, comesBack);
-      Notifications.detach(activity, comesBack);
-      capture.detach(activity, comesBack);
-      SystemTimeZone.detach(activity);
+    if (selected == this) {
+      disconnect();
+      if (!comesBack) {
+        endRequests();
+        capture.cancelPermission();
+      }
     }
     activity = null;
+  }
+
+  // A configuration change moves the requests to the same engine's new
+  // activity. Replacement can also happen while there is no activity.
+  private static void endRequests() {
+    MediaPicker.endWithoutChoice();
+    Activities.cancelPending();
+    Networks.cancelPermission();
+    Notifications.cancelPermission();
+  }
+
+  private void disconnect() {
+    if (activity != null) {
+      MediaPicker.detach(activity);
+      Activities.detach(activity);
+      Networks.detach(activity);
+      Notifications.detach(activity);
+      capture.detach(activity);
+      SystemTimeZone.detach(activity);
+    }
   }
 
   @Override

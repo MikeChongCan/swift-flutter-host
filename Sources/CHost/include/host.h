@@ -127,6 +127,8 @@ typedef struct {
 SF_FOR_DART int32_t sf_text_channel_send(int64_t engine, const uint8_t *message, int32_t length, bool is_in_edit, const uint8_t **reply);
 /// Handles the messages that wait. Call before a key of a real keyboard is handled.
 SF_FOR_DART void sf_text_channel_flush(void);
+/// Main thread. Bind activity services to this graph's engine, or -1 to unbind.
+bool sf_select_engine(int64_t engine);
 
 // MARK: Services of the system
 //
@@ -274,6 +276,7 @@ typedef struct {
 //   const sf_record *sf_event(int32_t session, int32_t node, int32_t type, double a, double b, double c, const uint8_t *text, int32_t length)
 //     -70: hardware key. Focused node or 0, key scalar, modifiers, phase and UTF-8 characters.
 //     -71: incoming URL as UTF-8. Node and numbers are unused.
+//     -72: primary Flutter locale as a UTF-8 language tag.
 //   const sf_record *sf_edit(int32_t session, int32_t node, int64_t sequence, const uint8_t *text, int32_t length, int32_t start, int32_t end, int32_t composing)
 //                                                                 start < 0: no selection
 //   const sf_record *sf_phase(int32_t session, int32_t phase)                      0 active, 1 inactive, 2 background

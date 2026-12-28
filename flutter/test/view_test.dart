@@ -74,6 +74,62 @@ void main() {
     await tester.pumpWidget(Directionality(textDirection: TextDirection.ltr, child: SwiftView(host)));
   }
 
+  testWidgets('a retained engine can lose its activity and receive edits and insets again', (tester) async {
+    await showBatch(tester, _fields([1]));
+    await tester.pumpWidget(const SizedBox());
+    host.didChangeAppLifecycleState(AppLifecycleState.detached);
+    host.didChangeAppLifecycleState(AppLifecycleState.resumed);
+    double? bottom;
+    library.onMetrics = (m) => bottom = m.keyboard.bottom;
+    tester.view.viewInsets = const FakeViewPadding(bottom: 240);
+    addTearDown(tester.view.resetViewInsets);
+    await tester.pumpWidget(Directionality(textDirection: TextDirection.ltr, child: SwiftView(host)));
+    await tester.enterText(find.byType(EditableText), 'again');
+    expect(library.edits, contains((1, 1)));
+    expect(library.events, containsAllInOrder(['phase 1 2', 'phase 1 0', 'focusGained 1']));
+    host.frame();
+    expect(bottom, 240 / tester.view.devicePixelRatio);
+  });
+
+  testWidgets('a late frame retires only the replaced host', (tester) async {
+    await showBatch(tester, _fields([1]));
+    library.sessionID++; // Another isolate attached to the same Swift library.
+    host.onFrameStart = host.drain;
+    host.frame();
+    expect(library.logs, contains('session 1 has ended, 2 is there now'));
+    expect(library.events, contains('detach 1'));
+    expect(library.events, isNot(contains('frame')));
+    expect(SwiftHostBinding.library, isNull);
+  });
+
+  testWidgets('two views reuse the library and field ID, but start separate edit streams', (tester) async {
+    library = FakeLibrary(null);
+    double? bottom;
+    library.onMetrics = (m) => bottom = m.keyboard.bottom;
+    for (final session in [1, 2]) {
+      library.batch(_fields([1]));
+      host = SwiftHost.attach(library);
+      addTearDown(host.close);
+      library.events.clear();
+      expect(library.locales.last.$1, session);
+      host.didChangeLocales(const [Locale('fr', 'CA')]);
+      expect(library.locales.last, (session, 'fr-CA'));
+      await tester.pumpWidget(Directionality(textDirection: TextDirection.ltr, child: SwiftView(host)));
+      await tester.enterText(find.byType(EditableText), 'new$session');
+      await tester.pump();
+      expect(library.events, contains('focusGained 1'));
+      expect(library.edits.firstWhere((edit) => edit.$1 == session), (session, 1));
+      expect(String.fromCharCodes(library.lastEdit), 'new$session');
+      tester.view.viewInsets = const FakeViewPadding(bottom: 240);
+      await tester.pump();
+      host.frame();
+      expect(bottom, 240 / tester.view.devicePixelRatio);
+      tester.view.resetViewInsets();
+      await tester.pumpWidget(const SizedBox());
+      host.close();
+    }
+  });
+
   testWidgets('a search field offers Search and submits once', (tester) async {
     final writer = Writer();
     _field(writer, 1, prompt: 'Find');

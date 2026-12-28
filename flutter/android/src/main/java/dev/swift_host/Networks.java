@@ -29,23 +29,21 @@ final class Networks implements PluginRegistry.RequestPermissionsResultListener 
       ALLOWED = 6, DENIED = 7, FAILED = 8;
   private static final Map<Long, Runnable> stops = new LinkedHashMap<>();
   private static final Map<Long, Runnable> requests = new LinkedHashMap<>();
-  private static ActivityPluginBinding activity;
   private static boolean asking;
 
   static native boolean verify(byte[] chain);
   private static native void event(long id, int kind, String name, int value);
 
   static void attach(ActivityPluginBinding binding) {
-    activity = binding;
     binding.addRequestPermissionsResultListener(listener);
   }
 
-  static void detach(ActivityPluginBinding binding, boolean changing) {
+  static void detach(ActivityPluginBinding binding) {
     binding.removeRequestPermissionsResultListener(listener);
-    if (activity == binding) {
-      activity = null;
-      if (!changing && asking) finishPermission(false);
-    }
+  }
+
+  static void cancelPermission() {
+    if (asking) finishPermission(false);
   }
 
   // Android 16 testing uses the legacy permission only if the app explicitly opts in.
@@ -90,6 +88,7 @@ final class Networks implements PluginRegistry.RequestPermissionsResultListener 
           monitor(id, context.getSystemService(ConnectivityManager.class));
           return;
         }
+        ActivityPluginBinding activity = SwiftHostPlugin.activeActivity();
         String permission = localPermission(context);
         if (permission == null || context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED) {
           start(id, type, name);

@@ -961,7 +961,7 @@ public final class FlutterBackend: RenderBackend {
 
     // MARK: Sizes
 
-    private let measurer: TextMeasuring
+    let measurer: TextMeasuring
     private var sizes: [TextKey: Sizes] = [:]
     /// Everything outside of the text that changes its layout. Setting it forgets the sizes.
     var textEnvironment = TextEnvironment() {

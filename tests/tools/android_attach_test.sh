@@ -33,7 +33,34 @@ class SwiftHostPlugin {
       if (owner.posted != null) owner.posted.run();
     }
   }
-  static class MediaPicker { static void attach(ActivityPluginBinding binding) {} }
+  static ActivityPluginBinding connected;
+  static class MediaPicker {
+    static void endWithoutChoice() {}
+    static void attach(ActivityPluginBinding binding) {
+      if (connected != null) throw new AssertionError("two activity owners");
+      connected = binding;
+    }
+    static void detach(ActivityPluginBinding binding) {
+      if (connected != binding) throw new AssertionError("wrong activity ended");
+      connected = null;
+    }
+  }
+  static class Activities {
+    static void cancelPermission() {}
+    static void cancelPending() {}
+    static void attach(ActivityPluginBinding binding) {}
+    static void detach(ActivityPluginBinding binding) {}
+  }
+  static class Networks extends Activities {}
+  static class Capture {
+    Capture(FlutterPluginBinding binding) {}
+    void attach(ActivityPluginBinding binding) {}
+    void detach(ActivityPluginBinding binding) {}
+    void cancelPermission() {}
+    void endSession() {}
+    void dispose() {}
+  }
+  static class Shortcuts { static void listen(int id) {} }
   static class ApplicationInfo {
     static final int FLAG_DEBUGGABLE = 2;
     int flags = FLAG_DEBUGGABLE;
@@ -44,6 +71,8 @@ class SwiftHostPlugin {
     File getFilesDir() { return new File("."); }
   }
   static class FlutterPluginBinding extends Context {
+    FlutterPluginBinding getFlutterEngine() { return this; }
+    long getEngineId() { return 1; }
     Context getApplicationContext() { return this; }
   }
   static class Looper {
@@ -56,6 +85,7 @@ class SwiftHostPlugin {
   }
   static class SystemServices { static Object context; }
   static class SystemTimeZone {
+    static void detach(ActivityPluginBinding binding) {}
     static void attach(ActivityPluginBinding binding) {}
     static void prepare(Object context) {}
     static void watch(Object context) {}
@@ -85,15 +115,15 @@ class SwiftHostPlugin {
   static String libraryName(Object context) { return "test"; }
   static int folders, registrations, refreshes;
   static void setFolders(Object context) { folders++; }
-  static class TextChannel { static void register() { registrations++; } }
-  static class Notifications { static void attach(ActivityPluginBinding binding) {} static void refresh(Object context) { refreshes++; } }
+  static class TextChannel { static void engineEnded(long id) {} static void register() { registrations++; } }
+  static class Notifications extends Activities { static void attach(ActivityPluginBinding binding) {} static void refresh(Object context) { refreshes++; } }
 JAVA
-  sed -n '/^public final class SwiftHostPlugin /,/^  }$/ {
+  sed -n '/^public final class SwiftHostPlugin /,/^  private static void setFolders(/ {
     /^public final class/d
+    /^  private static void setFolders(/d
     /@Override/d
     p
-  }
-  /public void onAttachedToActivity(/,/^  }$/p' flutter/android/src/main/java/dev/swift_host/SwiftHostPlugin.java
+  }' flutter/android/src/main/java/dev/swift_host/SwiftHostPlugin.java
   sed -n '/^final class SwiftLibraryLoader /,$p' \
     "flutter/android/src/$variant/java/dev/swift_host/SwiftLibraryLoader.java" |
     sed 's/^final class SwiftLibraryLoader /static final class SwiftLibraryLoader /'
@@ -105,8 +135,24 @@ JAVA
     if (activity.owner.view.highlighted) throw new AssertionError("Flutter view still highlights focus");
     var first = new FlutterPluginBinding();
     var second = new FlutterPluginBinding();
-    new SwiftHostPlugin().onAttachedToEngine(first);
-    new SwiftHostPlugin().onAttachedToEngine(second);
+    var a = new SwiftHostPlugin();
+    var b = new SwiftHostPlugin();
+    a.onAttachedToEngine(first);
+    a.onAttachedToActivity(activity);
+    select(a);
+    b.onAttachedToEngine(second);
+    var next = new ActivityPluginBinding();
+    b.onAttachedToActivity(next);
+    if (connected != activity) throw new AssertionError("plugin stole services before Swift attached");
+    select(b);
+    a.onDetachedFromActivity();
+    a.onDetachedFromEngine(first);
+    if (connected != next) throw new AssertionError("late detach lost the new owner");
+    b.onDetachedFromActivityForConfigChanges();
+    b.onReattachedToActivityForConfigChanges(activity);
+    if (connected != activity) throw new AssertionError("missing owner after rotation");
+    select(null);
+    if (connected != null) throw new AssertionError("owner after close");
     if (folders != 1 || registrations != 1)
       throw new AssertionError("folder setup " + folders + ", native registration " + registrations);
     if (SystemServices.context != second || refreshes != 2)

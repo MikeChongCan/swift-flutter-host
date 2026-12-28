@@ -19,7 +19,6 @@ import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
-import java.util.ArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -36,38 +35,24 @@ final class MediaPicker implements PluginRegistry.ActivityResultListener {
 
   private static final int CODES = 0x100;
 
-  /** Of every engine with an activity, the latest last. */
-  private static final ArrayList<ActivityPluginBinding> activities = new ArrayList<>();
-
   /** The request whose picker is open, 0 without one. */
   private static int open;
-
-  /** The one that gets the answer of the open picker. Null while Android builds it again. */
-  @Nullable private static ActivityPluginBinding asking;
 
   private static final ExecutorService worker = Executors.newSingleThreadExecutor();
 
   private MediaPicker() {}
 
   static void attach(ActivityPluginBinding binding) {
-    activities.add(binding);
     binding.addActivityResultListener(instance);
-    if (open != 0 && asking == null) asking = binding;
   }
 
-  /** {@code comesBack}: Android builds the activity again at once, and the new one gets the answer. */
-  static void detach(ActivityPluginBinding binding, boolean comesBack) {
+  static void detach(ActivityPluginBinding binding) {
     binding.removeActivityResultListener(instance);
-    activities.remove(binding);
-    if (open == 0 || asking != binding) return;
-    asking = null;
-    if (!comesBack) endWithoutChoice();
   }
 
-  private static void endWithoutChoice() {
+  static void endWithoutChoice() {
     int id = open;
     open = 0;
-    asking = null;
     if (id != 0) picked(id, null, null, null);
   }
 
@@ -78,14 +63,13 @@ final class MediaPicker implements PluginRegistry.ActivityResultListener {
   /** Returns whether a picker is shown. Its answer comes through {@code picked}. */
   @Keep
   static boolean pick(int id, boolean images, boolean videos) {
-    if (activities.isEmpty()) return false;
+    ActivityPluginBinding activity = SwiftHostPlugin.activeActivity();
+    if (activity == null) return false;
     // Android shows one picker at a time. The one before gets no answer any more, for example when the system has ended it.
     endWithoutChoice();
-    ActivityPluginBinding activity = activities.get(activities.size() - 1);
     int code = FIRST_CODE + id % CODES;
     if ((hasPicker() && show(activity, photoPicker(images, videos), code)) || show(activity, documentPicker(images, videos), code)) {
       open = id;
-      asking = activity;
       return true;
     }
     return false;
@@ -125,7 +109,6 @@ final class MediaPicker implements PluginRegistry.ActivityResultListener {
     if (open == 0 || code != FIRST_CODE + open % CODES) return true;
     int id = open;
     open = 0;
-    asking = null;
     Uri uri = result == Activity.RESULT_OK && data != null ? data.getData() : null;
     if (uri == null) {
       picked(id, null, null, null);

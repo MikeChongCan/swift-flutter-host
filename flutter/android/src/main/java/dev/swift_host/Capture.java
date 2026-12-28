@@ -57,7 +57,9 @@ final class Capture implements LifecycleEventObserver, PluginRegistry.RequestPer
     channel = new MethodChannel(binding.getBinaryMessenger(), "dev.swift_host/capture");
     channel.setMethodCallHandler((call, result) -> {
       if (!call.method.equals("geometry")) { result.notImplemented(); return; }
-      Stream s = streams.get(((Number) call.arguments).longValue());
+      long texture = ((Number) call.arguments).longValue();
+      Stream s = null;
+      for (Stream stream : streams.values()) if (stream.texture.id() == texture) s = stream;
       result.success(s == null ? null : Arrays.asList(s.size.getWidth(), s.size.getHeight(), s.angle() / 90));
     });
   }
@@ -83,21 +85,28 @@ final class Capture implements LifecycleEventObserver, PluginRegistry.RequestPer
     for (Stream s : streams.values()) s.close();
   }
 
-  void detach(ActivityPluginBinding binding, boolean comesBack) {
+  void detach(ActivityPluginBinding binding) {
     ((LifecycleOwner) activity).getLifecycle().removeObserver(this);
     binding.removeRequestPermissionsResultListener(this);
     pause();
     activity = null;
-    if (!comesBack && asking) permission(false);
+  }
+
+  void cancelPermission() {
+    if (asking) permission(false);
+  }
+
+  void endSession() {
+    cancelPermission();
+    for (Stream s : streams.values()) s.release();
+    streams.clear();
+    if (current == this) current = null;
   }
 
   void dispose() {
-    if (asking) permission(false);
-    for (Stream s : streams.values()) s.release();
-    streams.clear();
+    endSession();
     decoder.shutdownNow();
     channel.setMethodCallHandler(null);
-    if (current == this) current = null;
   }
 
   private boolean allowed() { return activity.checkSelfPermission(CAMERA) == PackageManager.PERMISSION_GRANTED; }
@@ -146,9 +155,9 @@ final class Capture implements LifecycleEventObserver, PluginRegistry.RequestPer
         return value(findRear() && supports(CameraCharacteristics.CONTROL_AE_AVAILABLE_MODES, CaptureRequest.CONTROL_AE_MODE_ON_AUTO_FLASH) ? 1 : 0);
       case "camera.create":
         if (!findRear()) throw new IllegalStateException();
-        Stream created = new Stream();
+        Stream created = new Stream(id);
         streams.put(created.id, created);
-        return value(created.id);
+        return value(created.texture.id());
       case "camera.release": streams.remove(id); s.release(); break;
       case "camera.start":
         s.qr = args.getBoolean("qr");
@@ -196,7 +205,7 @@ final class Capture implements LifecycleEventObserver, PluginRegistry.RequestPer
     final Size size = choose(map.getOutputSizes(SurfaceTexture.class), 1280 * 960, 4.0 / 3);
     final int sensor = info.get(CameraCharacteristics.SENSOR_ORIENTATION);
     final TextureRegistry.SurfaceTextureEntry texture = registry.createSurfaceTexture();
-    final long id = texture.id();
+    final long id;
     final Surface preview;
     final OrientationEventListener listener;
     int orientation = -1, generation;
@@ -206,7 +215,8 @@ final class Capture implements LifecycleEventObserver, PluginRegistry.RequestPer
     CameraCaptureSession session;
     ImageReader reader;
 
-    Stream() {
+    Stream(long id) {
+      this.id = id;
       texture.surfaceTexture().setDefaultBufferSize(size.getWidth(), size.getHeight());
       preview = new Surface(texture.surfaceTexture());
       listener = new OrientationEventListener(activity.getApplicationContext()) {
