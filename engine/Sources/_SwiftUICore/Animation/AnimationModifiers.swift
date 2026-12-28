@@ -66,14 +66,14 @@ public struct _ValueAnimationModifier<Value: Equatable>: ViewModifier {
         let observer = Attribute<Value>(inputs.subgraph, isEqual: { $0 == $1 }) { source.value.value }
         observer.order = inputs.depth
         var first = true
-        observer.onChange = { _ in
+        observer.onChange = { [unowned host] _ in
             if first { first = false; return }
             changedInUpdate.value = host.updateSequence
         }
         observer.isEager = true
         var childInputs = inputs
         childInputs.animationScope = AnimationScope(parent: inputs.animationScope, kind: .value(
-            changed: {
+            changed: { [unowned host] in
                 _ = observer.value // make sure the comparison ran in this update
                 return changedInUpdate.value == host.updateSequence
             },
@@ -131,13 +131,13 @@ public struct _ValueTransactionModifier<Value: Equatable>: ViewModifier {
         let observer = Attribute<Value>(inputs.subgraph, isEqual: { $0 == $1 }) { source.value.value }
         observer.order = inputs.depth
         var first = true
-        observer.onChange = { _ in
+        observer.onChange = { [unowned host] _ in
             if first { first = false; return }
             changedInUpdate.value = host.updateSequence
         }
         observer.isEager = true
         var childInputs = inputs
-        childInputs.animationScope = AnimationScope(parent: inputs.animationScope, kind: .transform { transaction in
+        childInputs.animationScope = AnimationScope(parent: inputs.animationScope, kind: .transform { [unowned host] transaction in
             _ = observer.value // make sure the comparison ran in this update
             if changedInUpdate.value == host.updateSequence { source.value.transform(&transaction) }
         })

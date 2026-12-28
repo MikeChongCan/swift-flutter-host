@@ -84,9 +84,9 @@ public struct ScrollView<Content: View>: View {
         let host = inputs.host
         let scrollNode = _RenderNodeRef()
         let targetsRef = _ScrollTargetsRef()
-        actions.scrolled = { point in
+        actions.scrolled = { [weak host] point in
             scrollNode.node?.contentOffset = point
-            host.hoverTracker.contentScrolled()
+            host?.hoverTracker.contentScrolled()
             targetsRef.targets?.userMoved = true
             offset.setValue(point)
         }
@@ -251,7 +251,7 @@ public struct ScrollView<Content: View>: View {
             ScrollViewComputer(axes: axes.value, margins: environment.value.scrollConfiguration.contentMargins, path: path, tracer: tracer, content: contentLayout.value)
         }
         // onScrollGeometryChange: observers get the live geometry after each update.
-        scrollGeometry.onChange = { [weak targets] scrollGeometry in
+        scrollGeometry.onChange = { [weak targets, unowned host] scrollGeometry in
             let (observers, visibilityObservers) = AnyAttribute.withoutDependencies {
                 (environment.value.scrollGeometryObservers, environment.value.scrollTargetVisibilityObservers)
             }

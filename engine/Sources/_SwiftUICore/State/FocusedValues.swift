@@ -132,7 +132,7 @@ public struct _FocusedValueModifier: ViewModifier {
             owner.revision += 1
             return owner.revision
         }
-        registration.onChange = { _ in host.enqueueAfterUpdate { host.publishFocusedValues() } }
+        registration.onChange = { [unowned host] _ in host.enqueueAfterUpdate { [unowned host] in host.publishFocusedValues() } }
         registration.isEager = true
         inputs.subgraph.onDestroy { [weak host] in
             registry.remove(owner)

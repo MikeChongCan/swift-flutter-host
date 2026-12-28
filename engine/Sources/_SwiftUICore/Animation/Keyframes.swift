@@ -388,7 +388,7 @@ public struct KeyframeAnimator<Value, KeyframePath: Keyframes, Content: View>: V
             if state.isRunning { host?.animatorStopped() }
             state.isRunning = false
         }
-        let content = makeObservedAttribute(inputs.subgraph, of: Content.self) {
+        let content = makeObservedAttribute(inputs.subgraph, of: Content.self) { [unowned host] in
             let animator = view.attribute.value
             @MainActor func begin() {
                 state.timeline = KeyframeTimeline(initialValue: animator.initialValue, tracks: animator.keyframes(state.current ?? animator.initialValue)._tracks)

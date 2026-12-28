@@ -198,7 +198,7 @@ public struct TimelineView<Schedule: TimelineSchedule, Content: View>: View {
         }
         schedule.order = inputs.depth
         let planned = LastValue<Bool>()
-        schedule.onChange = { [weak timer] newSchedule in
+        schedule.onChange = { [weak timer, unowned host] newSchedule in
             guard planned.value != nil else { planned.value = true; return }
             host.enqueueAfterUpdate { timer?.plan(newSchedule) }
         }
@@ -432,9 +432,9 @@ public struct _ReceiveModifier<P: Publisher>: ViewModifier where P.Failure == Ne
         let source = modifier.attribute
         let host = inputs.host
         let publisher = AnyAttribute.withoutDependencies { source.value.publisher }
-        let cancellable = publisher.sink { [weak source] output in
+        let cancellable = publisher.sink { [weak source, weak host] output in
             let deliver: @MainActor () -> Void = {
-                guard let source else { return }
+                guard let host, let source, !source.isDestroyed else { return }
                 AnyAttribute.withoutDependencies { source.value.action(output) }
                 host.onNeedsUpdate?()
             }

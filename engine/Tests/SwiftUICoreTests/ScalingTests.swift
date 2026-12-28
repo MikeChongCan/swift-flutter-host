@@ -147,7 +147,9 @@ struct ScalingTests {
     /// for the content or the parameters; the text reads its own value through one attribute, the
     /// root's when unwrapped).
     @Test func modifierChainsProjectContentWithoutAttributes() {
-        @MainActor func attributes(_ view: some View) -> Int { TestHost(view).graph.graph.liveAttributeCount }
+        @MainActor func attributes(_ view: some View) -> Int {
+            withExtendedLifetime(TestHost(view)) { $0.graph.graph.liveAttributeCount }
+        }
         let plain = attributes(Text("a"))
         let padded = attributes(Text("a").padding(1).padding(2).padding(3))
         #expect(padded - plain == 3 * 2 + 1)
@@ -165,7 +167,9 @@ struct ScalingTests {
                 if model.isBuilt { Text("a").padding(1) } else { Text("bb").padding(2) }
             }
         }
-        @MainActor func attributes(_ view: some View) -> Int { TestHost(view).graph.graph.liveAttributeCount }
+        @MainActor func attributes(_ view: some View) -> Int {
+            withExtendedLifetime(TestHost(view)) { $0.graph.graph.liveAttributeCount }
+        }
         let model = ScalingItemState(isBuilt: true)
         // The condition, the keyed list, the current branch and the forwarded layout, and a
         // preference bag the root reads its five keys from (a stack container made 13).
