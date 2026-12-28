@@ -65,6 +65,7 @@ PATH_JOBS = (
     (("flutter/",), ARCHIVES | {"dart"}),  # Both archives ship the Flutter package.
     (("tests/gate0/",), CONSUMER | {"dart", "windows"}),
     (("tests/prebuilt/",), CONSUMER),
+    (("tests/backup/",), {"prebuilt-android"}),
     (("tests/tools/",), {"tools"}),
 )
 

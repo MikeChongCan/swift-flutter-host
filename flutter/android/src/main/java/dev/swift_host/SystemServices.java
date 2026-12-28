@@ -17,7 +17,18 @@ final class SystemServices {
   private SystemServices() {}
 
   /** The application's, set before the library is loaded. */
-  static Context context;
+  static volatile Context context;
+
+  // File operations also run on Swift worker threads. Do not log file names.
+  @Keep
+  static int backup(byte[] path, int operation) {
+    try {
+      return BackupMarks.access(context, new String(path, StandardCharsets.UTF_8), operation);
+    } catch (java.io.IOException | RuntimeException error) {
+      Log.e("SwiftHost", "Backup exclusion unavailable (" + error.getClass().getSimpleName() + ")");
+      return -1;
+    }
+  }
 
   /** Returns whether an app has taken the link. */
   @Keep

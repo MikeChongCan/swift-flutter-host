@@ -11,7 +11,7 @@
 // The plugin's class dev.swift_host.SystemServices. Everything here runs on the main thread.
 static JavaVM *vm;
 static jclass services;
-static jmethodID open_method, file_method, read_method, write_method;
+static jmethodID open_method, file_method, read_method, write_method, backup_method;
 static uint8_t *text_bytes;
 
 bool sf_services_register(void *java) {
@@ -24,6 +24,9 @@ bool sf_services_register(void *java) {
     read_method = file_method ? (*env)->GetStaticMethodID(env, class, "readText", "()[B") : NULL;
     write_method = read_method ? (*env)->GetStaticMethodID(env, class, "writeText", "([B)Z") : NULL;
     if (!write_method) return false;
+    backup_method = (*env)->GetStaticMethodID(env, class, "backup", "([BI)I");
+    // An older plugin has no backup agent. Keep its unrelated services working.
+    if (!backup_method && (*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
     if (!services) services = (*env)->NewGlobalRef(env, class);
     (*env)->DeleteLocalRef(env, class);
     return services && (*env)->GetJavaVM(env, &vm) == JNI_OK;
@@ -32,6 +35,28 @@ bool sf_services_register(void *java) {
 static JNIEnv *environment(void) {
     JNIEnv *env = NULL;
     return vm && (*vm)->GetEnv(vm, (void **)&env, JNI_VERSION_1_6) == JNI_OK ? env : NULL;
+}
+
+// Foundation can be called from threads the VM has never seen.
+int32_t sf_backup_mark(const uint8_t *path, int32_t length, int32_t operation) {
+    if (!vm || !backup_method || !path || length <= 0) return -1;
+    JNIEnv *env = environment();
+    bool attach = !env;
+    if (attach && (*vm)->AttachCurrentThread(vm, &env, NULL) != JNI_OK) return -1;
+    int32_t result = -1;
+    jbyteArray bytes = (*env)->NewByteArray(env, length);
+    if (bytes) {
+        (*env)->SetByteArrayRegion(env, bytes, 0, length, (const jbyte *)path);
+        if (!(*env)->ExceptionCheck(env))
+            result = (*env)->CallStaticIntMethod(env, services, backup_method, bytes, (jint)operation);
+        (*env)->DeleteLocalRef(env, bytes);
+    }
+    if ((*env)->ExceptionCheck(env)) {
+        (*env)->ExceptionClear(env);
+        result = -1;
+    }
+    if (attach) (*vm)->DetachCurrentThread(vm);
+    return result;
 }
 
 static bool failed(JNIEnv *env) {

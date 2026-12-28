@@ -112,6 +112,34 @@ struct FoundationBehavior: View {
             let readback = try fresh.resourceValues(forKeys: [.isExcludedFromBackupKey, .fileSizeKey])
             return readback.isExcludedFromBackup == true && readback.fileSize == bytes.count
         }
+        // Keep the pair on disk. A second launch checks the persisted mark
+        // before touching it, and the restore check reads these files via adb.
+        check("backup-private-folder") {
+            let fixture = files.homeDirectoryForCurrentUser.appendingPathComponent("backup-check", isDirectory: true)
+            let visible = fixture.appendingPathComponent("included")
+            let original = fixture.appendingPathComponent("original", isDirectory: true)
+            let hidden = fixture.appendingPathComponent("excluded", isDirectory: true)
+            func marked(_ item: URL) throws -> Bool? {
+                try URL(fileURLWithPath: item.path).resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup
+            }
+            var values = URLResourceValues()
+            values.isExcludedFromBackup = true
+            if !files.fileExists(atPath: hidden.path) {
+                try files.createDirectory(at: original, withIntermediateDirectories: true)
+                var folder = original
+                try folder.setResourceValues(values)
+                try files.moveItem(at: original, to: hidden)
+            }
+            guard try marked(hidden) == true else { return false }
+            try bytes.write(to: hidden.appendingPathComponent("child"))
+            try bytes.write(to: visible)
+            var sibling = visible
+            try sibling.setResourceValues(values)
+            guard try marked(visible) == true else { return false }
+            values.isExcludedFromBackup = false
+            try sibling.setResourceValues(values)
+            return try marked(visible) == false && marked(hidden) == true
+        }
         check("backup-refusal") {
             var item = URL.documentsDirectory.appendingPathComponent(UUID().uuidString)
             var values = URLResourceValues()
