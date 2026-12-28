@@ -11,7 +11,7 @@
 // The plugin's class dev.swift_host.SystemServices. Everything here runs on the main thread.
 static JavaVM *vm;
 static jclass services;
-static jmethodID open_method, file_method, read_method, write_method, backup_method;
+static jmethodID open_method, file_method, read_method, write_method, backup_method, screen_method;
 static uint8_t *text_bytes;
 
 bool sf_services_register(void *java) {
@@ -27,6 +27,8 @@ bool sf_services_register(void *java) {
     backup_method = (*env)->GetStaticMethodID(env, class, "backup", "([BI)I");
     // An older plugin has no backup agent. Keep its unrelated services working.
     if (!backup_method && (*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
+    screen_method = (*env)->GetStaticMethodID(env, class, "screenChanged", "()Z");
+    if (!screen_method && (*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
     if (!services) services = (*env)->NewGlobalRef(env, class);
     (*env)->DeleteLocalRef(env, class);
     return services && (*env)->GetJavaVM(env, &vm) == JNI_OK;
@@ -64,6 +66,13 @@ static bool failed(JNIEnv *env) {
     (*env)->ExceptionDescribe(env);
     (*env)->ExceptionClear(env);
     return true;
+}
+
+bool sf_screen_changed(void) {
+    JNIEnv *env = environment();
+    if (!env || !screen_method) return false;
+    jboolean queued = (*env)->CallStaticBooleanMethod(env, services, screen_method);
+    return !failed(env) && queued;
 }
 
 /// Calls a method that takes UTF-8 bytes or null. (JNI's own strings are not UTF-8.)

@@ -130,7 +130,11 @@ public final class FlutterBackend: RenderBackend {
                 }
                 if Thread.isMainThread { MainActor.assumeIsolated(announce) } else { DispatchQueue.main.async(execute: announce) }
             case .layoutChanged: UnsupportedNotes.shared.add("AccessibilityNotification.LayoutChanged")
-            case .screenChanged: UnsupportedNotes.shared.add("AccessibilityNotification.ScreenChanged")
+            case .screenChanged:
+                let changed: @MainActor @Sendable () -> Void = {
+                    if self?.system.screenChanged() != true { UnsupportedNotes.shared.add("AccessibilityNotification.ScreenChanged") }
+                }
+                if Thread.isMainThread { MainActor.assumeIsolated(changed) } else { DispatchQueue.main.async(execute: changed) }
             }
         }
         #endif
