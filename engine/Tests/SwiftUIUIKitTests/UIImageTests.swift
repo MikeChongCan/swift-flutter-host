@@ -38,6 +38,26 @@ extension Shared {
             return Data(bytes + [0xFF, 0xC0, 0, 17, 8, 0x01, 0xE0, 0x02, 0x80, 3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1])
         }
 
+        #if !canImport(ObjectiveC)
+        @Test func nativeSizeGrayscaleUsesSourceOverAndPreservesRowPadding() throws {
+            let bytes = Data([255, 0, 0, 255, 0, 255, 0, 255, 99, 99,
+                              255, 255, 255, 128, 255, 0, 0, 0])
+            let image = try #require(CGImage(width: 2, height: 2, bitsPerComponent: 8, bitsPerPixel: 32,
+                bytesPerRow: 10, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: .init(alphaInfo: .last),
+                provider: CGDataProvider(data: bytes)!, decode: nil, shouldInterpolate: true, intent: .defaultIntent))
+            let context = try #require(CGContext(data: nil, width: 2, height: 2, bitsPerComponent: 8, bytesPerRow: 3,
+                space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue))
+            let pixels = context.data!.assumingMemoryBound(to: UInt8.self)
+            for i in 0..<6 { pixels[i] = 100 }
+            let rect = CGRect(x: 0, y: 0, width: 2, height: 2)
+            context.draw(image, in: rect)
+            #expect(Array(UnsafeBufferPointer(start: pixels, count: 6)) == [54, 182, 100, 178, 100, 100])
+            context.clip(to: CGRect(x: 0, y: 1, width: 2, height: 1))
+            context.draw(image, in: rect)
+            #expect(pixels[3] == 178)
+        }
+        #endif
+
         @Test func cameraOrientation() {
             let orientations: [UIImage.Orientation] = [.up, .upMirrored, .down, .downMirrored, .leftMirrored, .right, .rightMirrored, .left]
             for (index, expected) in orientations.enumerated() {
