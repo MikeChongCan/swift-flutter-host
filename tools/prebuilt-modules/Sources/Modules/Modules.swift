@@ -22,3 +22,7 @@ import AVFoundation
 #if os(Android)
 import ImageIO
 #endif
+
+#if os(Android)
+import PDFKit
+#endif

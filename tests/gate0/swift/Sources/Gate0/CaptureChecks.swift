@@ -29,6 +29,7 @@ struct CaptureChecks: View {
             Task.detached {
                 // Independent of camera hardware and permission.
                 await checkPictures()
+                checkPDF()
             }
             if await AVCaptureDevice.requestAccess(for: .video) { open(false) }
             else { message = "Camera permission denied" }

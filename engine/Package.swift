@@ -330,4 +330,6 @@ if Context.environment["SWIFTUI_CROSS_COMPILE"] == "android" {
     package.targets += [.target(name: "ImageIO", dependencies: ["CoreGraphics", "AndroidMedia", "_SwiftUICore"])]
     package.products += [.library(name: "ImageIO", targets: ["ImageIO"])]
     for target in package.targets where ["SwiftUIUIKit", "SwiftUIPhotosUI"].contains(target.name) { target.dependencies += ["ImageIO"] }
+    package.targets += [.target(name: "PDFKit", dependencies: ["CoreGraphics", "_SwiftUICore"])]
+    package.products += [.library(name: "PDFKit", targets: ["PDFKit"])]
 }

@@ -5,7 +5,7 @@ import PackageDescription
 let more = ["SwiftUI", "CryptoKit", "SQLite3", "os", "OSLog", "Network", "SwiftData", "Charts", "UIKit", "Photos", "PhotosUI", "QuickLook", "AuthenticationServices", "UserNotifications", "SwiftUIPortability"]
 
 let androidModules: [Target.Dependency] = Context.environment["SWIFTUI_CROSS_COMPILE"] == "android"
-    ? [.product(name: "AVFoundation", package: "SwiftUI"), .product(name: "ImageIO", package: "SwiftUI"), .product(name: "Security", package: "SwiftUI", condition: .when(platforms: [.android]))] : []
+    ? [.product(name: "AVFoundation", package: "SwiftUI"), .product(name: "ImageIO", package: "SwiftUI"), .product(name: "PDFKit", package: "SwiftUI"), .product(name: "Security", package: "SwiftUI", condition: .when(platforms: [.android]))] : []
 
 let package = Package(
     name: "prebuilt-modules",
