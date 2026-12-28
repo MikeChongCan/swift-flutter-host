@@ -11,13 +11,17 @@ struct Run: ParsableCommand {
     static let configuration = CommandConfiguration(abstract: "Build and launch the app.")
     @Argument var target: AppTarget
     @Option(help: "iOS simulator name or Android device ID.") var device: String?
-    func run() throws { try target.invoke(launch: true, device: device) }
+    @Flag(help: "Build and run Android in release mode instead of debug mode with Dart hot reload.") var release = false
+    func run() throws {
+        guard !release || target == .android else { throw CLIError("--release is supported only for Android.") }
+        try target.invoke(launch: true, device: device, release: release)
+    }
 }
 
 enum AppTarget: String, ExpressibleByArgument {
     case ios, android, windows
 
-    func invoke(launch: Bool, device: String? = nil) throws {
+    func invoke(launch: Bool, device: String? = nil, release: Bool = false) throws {
         guard let name = try projectInfo(cwd)["name"] as? String, name.wholeMatch(of: /[A-Za-z][A-Za-z0-9]*/) != nil else {
             throw CLIError("Invalid name in project.json. Restore the name from \(toolName) new.")
         }
@@ -38,11 +42,14 @@ enum AppTarget: String, ExpressibleByArgument {
                                 at: cwd.appendingPathComponent("apple"))
             case .android:
                 _ = try execute(["framework/tools/android-swift", "swift", "app"], at: flutter)
-                _ = try execute(["framework/tools/android-apk", "app", "release"], at: flutter)
-                if launch {
-                    let apk = "build/app/outputs/flutter-apk/app-release.apk"
-                    _ = try execute(["flutter", "run", "--release", "--use-application-binary=\(apk)"]
-                                    + (device.map { ["-d", $0] } ?? []), at: app)
+                if !launch {
+                    _ = try execute(["framework/tools/android-apk", "app", "release"], at: flutter)
+                } else {
+                    let plan = androidRunPlan(release: release, device: device)
+                    if plan.buildsReleaseApk {
+                        _ = try execute(["framework/tools/android-apk", "app", "release"], at: flutter)
+                    }
+                    _ = try execute(plan.arguments, at: app)
                 }
             case .windows:
                 guard device == nil else { throw CLIError("Use \(toolName) run windows without --device.") }
@@ -66,4 +73,24 @@ enum AppTarget: String, ExpressibleByArgument {
             throw CLIError("\(message)\nCheck the toolchain with \(toolName) doctor \(rawValue).")
         }
     }
+}
+
+struct AndroidRunPlan: Equatable {
+    let buildsReleaseApk: Bool
+    let arguments: [String]
+}
+
+func androidRunPlan(release: Bool, device: String?) -> AndroidRunPlan {
+    if release {
+        let apk = "build/app/outputs/flutter-apk/app-release.apk"
+        return AndroidRunPlan(
+            buildsReleaseApk: true,
+            arguments: ["flutter", "run", "--release", "--use-application-binary=\(apk)"]
+                + (device.map { ["-d", $0] } ?? [])
+        )
+    }
+    return AndroidRunPlan(
+        buildsReleaseApk: false,
+        arguments: ["flutter", "run"] + (device.map { ["-d", $0] } ?? [])
+    )
 }
