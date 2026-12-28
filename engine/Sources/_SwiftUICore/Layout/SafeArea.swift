@@ -189,7 +189,18 @@ struct _IgnoreSafeArea: ViewModifier {
             let value = modifier.value
             let expansion = inputs.safeAreaExpansion(for: placed, ignoring: value.regions, edges: value.edges)
             guard expansion != EdgeInsets() else { return placed }
-            let expanded = placed.expanded(by: expansion)
+            // A fixed child of GeometryReader can already include the safe insets.
+            // Move it to the ignored edge, but don't grow its alignment rectangle
+            // beyond the host and center the child half an inset off screen.
+            var expanded = placed.expanded(by: expansion)
+            let host = inputs.host.hostProposal
+            if let width = host.width {
+                expanded.size.width = min(expanded.size.width, max(placed.size.width, width))
+            }
+            if let height = host.height {
+                expanded.size.height = min(expanded.size.height, max(placed.size.height, height))
+            }
+            expanded.proposal = ProposedViewSize(expanded.size)
             let size = outputs.layout.value.sizeThatFits(expanded.proposal)
             return expanded.aligning(childSize: size, child: outputs.layout.value,
                                      container: ViewDimensions(size: expanded.size), alignment: .center,
