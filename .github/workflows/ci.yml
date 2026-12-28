@@ -25,18 +25,13 @@ on:
   pull_request:
     paths-ignore: ['bridge/**', '.github/workflows/bridge.yml']
   workflow_dispatch:
-    inputs:
-      probe:
-        description: Measure native compilation
-        type: boolean
-        default: false
 
 permissions:
   contents: read
 
 # A run on main or for a tag may be publishing, so nothing stops it. The next run waits, and of several that wait only the newest stays.
 concurrency:
-  group: full-native-ci-${{ github.ref }}
+  group: ci-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -44,40 +39,7 @@ env:
   RELEASE: ${{ github.ref_type == 'tag' && github.ref_name || 'canary' }}
 
 jobs:
-  native-probe:
-    if: inputs.probe && github.ref_type == 'branch'
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-2022]
-    steps:
-      - uses: actions/checkout@v7
-      - uses: ./.github/actions/versions
-      - uses: ./.github/actions/setup-windows
-        if: runner.os == 'Windows'
-        with: { tools: cargo python }
-      - if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          curl.exe -fLsS -o cache.zip https://github.com/ccache/ccache/releases/download/v4.14.4/ccache-4.14.4-windows-x86_64.zip
-          if ((Get-FileHash cache.zip).Hash -ne 'e3084bd3660319dd27d561edb95e33a926b11ca1617985ea50ed8a2ec24fe80e') { throw 'Invalid checksum' }
-          Expand-Archive cache.zip -DestinationPath ccache
-      - uses: ./.github/actions/dependencies
-        with: { kind: cargo, phase: restore }
-      - shell: cmd
-        run: .github\windows-run.cmd python .github\native-probe.py
-      - uses: ./.github/actions/setup-android
-        if: runner.os == 'Linux'
-      - if: runner.os == 'Linux'
-        run: |
-          sudo apt-get -qq update
-          sudo apt-get -qq install -y ccache
-          python3 .github/native-probe.py
-
   affected:
-    if: inputs.probe != true
     name: Select affected jobs
     runs-on: ubuntu-24.04
     timeout-minutes: 5
