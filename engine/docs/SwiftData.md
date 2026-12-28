@@ -1,5 +1,7 @@
 # SwiftData
 
+For new code use [LocalData](../../docs/local-data.md). The SwiftData compatibility module off Apple platforms stays available for existing small stores and will get no more features.
+
 Off Apple platforms the `SwiftData` product stands in for Apple's SwiftData: `@Model` classes, containers, contexts,
 fetches with predicates and sort descriptors, and SwiftUI's side (`@Query`, `.modelContainer`, `\.modelContext`). As on
 Apple platforms, `import SwiftUI` alone does not give these names, so an app can have a type `Query` of its own. Code that writes `import SwiftData` builds unchanged on Linux, Windows and
