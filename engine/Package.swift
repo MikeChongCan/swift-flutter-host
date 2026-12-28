@@ -163,6 +163,7 @@ if standIns {
         .library(name: "CryptoKit", targets: ["CryptoKit"]),
         .library(name: "SQLite3", targets: ["SQLite3"]),
         .library(name: "os", targets: ["os"]),
+        .library(name: "OSLog", targets: ["OSLog"]),
         .library(name: "Network", targets: ["Network"]),
         .library(name: "SwiftData", targets: ["SwiftData"]),
         .library(name: "Charts", targets: ["Charts"]),
@@ -183,7 +184,9 @@ if standIns {
         // SQLite3: the toolchain's SQLite (the system's on Linux).
         .target(name: "SQLite3", dependencies: [.product(name: "SwiftToolchainCSQLite", package: "swift-toolchain-sqlite")]),
         // os: Logger, os_log, signposts (dropped) and OSAllocatedUnfairLock.
-        .target(name: "os"),
+        .target(name: "os", swiftSettings: [.enableExperimentalFeature("Extern", .when(platforms: [.android]))],
+                linkerSettings: [.linkedLibrary("log", .when(platforms: [.android]))]),
+        .target(name: "OSLog", dependencies: ["os"]),
         // SwiftData: @Model, containers and contexts over a JSON file store (SwiftDataModels), and @Query (SwiftUISwiftData).
         .target(name: "SwiftDataModels", dependencies: ["SwiftUIMacros"]),
         .target(name: "SwiftData", dependencies: ["SwiftDataModels", "SwiftUISwiftData"]),

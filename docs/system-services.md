@@ -138,3 +138,13 @@ See [Foundation behavior](foundation-behavior.md) for item loading, bookmarks, n
 Import `Security` for generic passwords, secure random bytes and public-key verification. Android Keystore protects the encryption key. The encrypted store lives in the app's no-backup directory. Access groups are reported and ignored, so account and service pairs must be unique across the app. See [Security](security.md) for lock policies and limits.
 
 Start the Gate 0 services scene twice with `adb shell am start -S -n dev.gate.gate0/.MainActivity --es cold services`. Check for `GATE keychain DONE 19/19` and a reopened marker on the second launch. Device lock and backup restore need separate checks.
+
+## Android imports, directories and logging
+
+SwiftUI re-exports SwiftUIPortability. Targets with only Foundation can add SwiftUIPortability to their implicit imports. It exposes Bionic POSIX calls and the two CoreFoundation functions `CFGetTypeID` and `CFBooleanGetTypeID`. Compare these IDs to distinguish a JSON Boolean from the number 1.
+
+Android's directory handle is an `OpaquePointer`. Use `withDirectoryStream(at:)` for scoped iteration with `readdir`. It closes the stream on return or throw, refuses a symbolic link in the final component and exposes a byte count as `dirent.d_namlen`. Earlier components must already be trusted. Code that explicitly names Darwin's `UnsafeMutablePointer<DIR>` needs an Android handle spelling. `import Darwin` remains Apple-only.
+
+Either `import OSLog` or `import os` exposes the same `Logger`. On Android, output goes to logcat under the tag `Swift`. Release builds omit debug messages and redact private interpolations. Use synthetic inputs for debug runs. For `URLSession.bytes(for:)`, import HostNet or SwiftUI and see [stream behavior](http.md).
+
+Run `adb shell am start -S -n dev.gate.gate0/.MainActivity --es cold services` with Gate 0 installed. Check `GATE portability DONE 3/3` and the separate `Swift` logcat entry for the portability category. The phone checks Bionic's entry layout, symlink refusal, JSON type identity and log routing.

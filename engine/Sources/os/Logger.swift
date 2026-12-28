@@ -1,5 +1,5 @@
 // os stand-in (Linux, Windows, Android): unified logging's Swift API (`Logger`, `OSLog`, `os_log`) writing to
-// standard error (and the debugger on Windows), plus `OSAllocatedUnfairLock`. Private values are redacted as on
+// logcat on Android or standard error elsewhere (and the debugger on Windows), plus `OSAllocatedUnfairLock`. Private values are redacted as on
 // Apple platforms unless the build is DEBUG.
 import Foundation
 
@@ -88,7 +88,12 @@ public struct OSLogMessage: ExpressibleByStringInterpolation, ExpressibleByStrin
     public init(stringInterpolation: StringInterpolation) { text = stringInterpolation.text }
 }
 
-/// Where log messages go: standard error and, on Windows, the debugger.
+#if os(Android)
+@_extern(c, "__android_log_write")
+private func writeAndroidLog(_ priority: Int32, _ tag: UnsafePointer<CChar>, _ message: UnsafePointer<CChar>) -> Int32
+#endif
+
+/// Android uses logcat. Other hosts use standard error and the Windows debugger.
 enum LogSink {
     static func write(subsystem: String, category: String, type: OSLogType, _ message: String) {
         let level: String = switch type {
@@ -99,7 +104,11 @@ enum LogSink {
         default: "notice"
         }
         let line = "[\(subsystem)\(category.isEmpty ? "" : ":\(category)")] \(level): \(message)\n"
-        #if os(Windows)
+        #if os(Android)
+        // Android priorities DEBUG, INFO and ERROR. A fault must not terminate the app.
+        let priority: Int32 = type == .debug ? 3 : type == .error || type == .fault ? 6 : 4
+        _ = writeAndroidLog(priority, "Swift", line)
+        #elseif os(Windows)
         fputs(line, stderr)
         line.withCString(encodedAs: UTF16.self) { OutputDebugStringW($0) }
         #else

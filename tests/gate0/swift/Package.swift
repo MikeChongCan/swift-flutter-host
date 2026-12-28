@@ -1,8 +1,8 @@
 // swift-tools-version: 6.2
 import PackageDescription
 
-let security: [Target.Dependency] = Context.environment["SWIFTUI_CROSS_COMPILE"] == "android"
-    ? [.product(name: "Security", package: "SwiftUI", condition: .when(platforms: [.android]))] : []
+let androidModules: [Target.Dependency] = Context.environment["SWIFTUI_CROSS_COMPILE"] == "android"
+    ? [.product(name: "OSLog", package: "SwiftUI"), .product(name: "Security", package: "SwiftUI", condition: .when(platforms: [.android]))] : []
 
 let package = Package(
     name: "gate0",
@@ -11,7 +11,7 @@ let package = Package(
     dependencies: [.package(name: "FlutterBackend", path: "../../.."), .package(name: "SwiftUI", path: "../../../engine"),
                    .package(path: "../../../hostnet")],
     targets: [
-        .target(name: "Gate0", dependencies: security + [.product(name: "FlutterBackend", package: "FlutterBackend"), .product(name: "_SwiftUICore", package: "SwiftUI"), .product(name: "SwiftUIUIKit", package: "SwiftUI"), .product(name: "SwiftUIPhotosUI", package: "SwiftUI"), .product(name: "SwiftUIQuickLook", package: "SwiftUI"), .product(name: "SwiftUIUserNotifications", package: "SwiftUI"),
+        .target(name: "Gate0", dependencies: androidModules + [.product(name: "FlutterBackend", package: "FlutterBackend"), .product(name: "_SwiftUICore", package: "SwiftUI"), .product(name: "SwiftUIUIKit", package: "SwiftUI"), .product(name: "SwiftUIPhotosUI", package: "SwiftUI"), .product(name: "SwiftUIQuickLook", package: "SwiftUI"), .product(name: "SwiftUIUserNotifications", package: "SwiftUI"),
                                         .product(name: "HostNet", package: "hostnet", condition: .when(platforms: [.windows, .android]))],
                 // Files that import only Foundation see `URLSession`, as on Apple's systems.
                 swiftSettings: [.unsafeFlags(["-Xfrontend", "-import-module", "-Xfrontend", "HostNet"], .when(platforms: [.windows, .android]))])

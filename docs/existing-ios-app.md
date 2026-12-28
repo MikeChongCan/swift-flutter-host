@@ -18,7 +18,7 @@ View files keep `import SwiftUI` as written for iOS. On Android and Windows, the
 - `HostNet` on Android, which exposes FoundationNetworking and adapts async delegate policies. On Windows use HostNet for web requests.
 - `UIKit` (our stand-in module, matching iOS where `import SwiftUI` makes `UIKit` types visible)
 
-In addition to `SwiftUI`, the prebuilt archives include these modules: `FlutterBackend`, `HostNet`, `Combine`, `CryptoKit`, `SQLite3`, `LocalData`, `LocalDataUI`, `os`, `Network`, `SwiftData`, `Charts`, `UIKit`, `Photos`, `PhotosUI`, `QuickLook`, and `SwiftUIPortability`.
+In addition to `SwiftUI`, the prebuilt archives include these modules: `FlutterBackend`, `HostNet`, `Combine`, `CryptoKit`, `SQLite3`, `LocalData`, `LocalDataUI`, `os`, `OSLog`, `Network`, `SwiftData`, `Charts`, `UIKit`, `Photos`, `PhotosUI`, `QuickLook`, and `SwiftUIPortability`.
 
 For new local storage use [LocalData](local-data.md) on every platform. Off Apple platforms, the SwiftData compatibility module stays available for small JSON stores and will get no more features. Existing stores need an explicit export and import to move to SQLite.
 
