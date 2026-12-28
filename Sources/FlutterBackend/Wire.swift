@@ -304,7 +304,8 @@ struct ByteWriter {
 
     mutating func font(_ font: Font.Resolved) {
         f32(font.size)
-        integer(font.weight.cssValue)
+        let variable = font.name == nil && font.design != .monospaced
+        integer(variable ? Font.Weight.variableAxis(font.weight.value) : font.weight.cssValue)
         bool(font.italic)
         bool(font.monospacedDigit)
         // Keep the family in bit 0. Bit 1 selects native font metrics. For a system
@@ -440,6 +441,19 @@ struct CatalogImage: Equatable, Sendable {
 }
 
 extension Font.Weight {
+    // The bundled sans face has a continuous weight axis. Keep intermediate
+    // values between the named weights for both measurement and painting.
+    private static let stops = [ultraLight, thin, light, regular, medium, semibold, bold, heavy, black]
+
+    static func variableAxis(_ value: Double) -> UInt16 {
+        guard value.isFinite else { return 400 }
+        guard let upper = stops.firstIndex(where: { $0.value >= value }) else { return 900 }
+        if upper == 0 { return 100 }
+        let start = stops[upper - 1].value
+        let fraction = (value - start) / (stops[upper].value - start)
+        return UInt16(upper * 100) + UInt16((fraction * 100).rounded())
+    }
+
     /// 100 to 900
     var cssValue: UInt16 {
         switch value {

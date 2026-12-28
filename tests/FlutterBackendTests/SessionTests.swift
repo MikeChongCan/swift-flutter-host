@@ -907,6 +907,16 @@ struct Batch {
         #expect(text.widths == [150], "its start can be wider than all of it")
     }
 
+    @Test func systemFontWeightInterpolatesBetweenNamedStops() {
+        let weights: [Font.Weight] = [.ultraLight, .thin, .light, .regular, .medium, .semibold, .bold, .heavy, .black]
+        for (index, weight) in weights.enumerated() {
+            #expect(Font.Weight.variableAxis(weight.value) == UInt16((index + 1) * 100))
+        }
+        #expect(Font.Weight.variableAxis(0.35) == 650)
+        #expect(Font.Weight.variableAxis(-0.2) == 350)
+        #expect(Font.Weight.variableAxis(.nan) == 400)
+    }
+
     @Test func trackingOnARangeSurvivesMeasurementAndDisplay() throws {
         let label = Text("😀ab").tracking(-2.5).underline() + Text("c")
         let host = session(label)
