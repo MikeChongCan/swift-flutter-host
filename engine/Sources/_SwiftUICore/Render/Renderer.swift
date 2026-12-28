@@ -407,6 +407,8 @@ struct TransitionAnimation {
     var start: Double
     var isRemoval: Bool
     var initialPresentation: (@MainActor () -> RenderPresentation)?
+    /// Replacing a surface animation cancels the previous destination and its callback.
+    var onArrival: (@MainActor () -> Void)?
     var group: CompletionGroup?
 }
 
@@ -799,15 +801,16 @@ public final class Renderer {
         backend.replaceChildren(of: handle, node: container, range: removed, with: inserted, all: handles)
     }
 
-    /// A surface inside a newly mounted container can have its own entrance.
-    func animateInsertion(_ node: RenderNode, animation: Animation, from initial: @escaping @MainActor () -> RenderPresentation) {
+    /// Move a mounted surface without changing the presentation of its container.
+    func animateSurface(_ node: RenderNode, animation: Animation, to target: RenderPresentation = .identity,
+                        onArrival: (@MainActor () -> Void)? = nil, from initial: @escaping @MainActor () -> RenderPresentation) {
         guard !node.isRemoved, let handle = node.handle else { return }
         let start = initial()
         node.presentation = start
         backend.setPresentation(of: handle, node: node)
         node.transitionAnimation = TransitionAnimation(
-            from: start, to: .identity, animation: animation,
-            start: clock(), isRemoval: false, initialPresentation: initial, group: nil)
+            from: start, to: target, animation: animation,
+            start: clock(), isRemoval: false, initialPresentation: initial, onArrival: onArrival, group: nil)
         animating[ObjectIdentifier(node)] = node
     }
 
@@ -839,11 +842,11 @@ public final class Renderer {
             }
             if var transition = node.transitionAnimation {
                 if let initial = transition.initialPresentation {
-                    // The insertion tick has the build's timestamp. Detent
+                    // The first tick has the build's timestamp. Detent
                     // preferences can still change the travel in that build.
                     transition.from = initial()
                     if now > transition.start {
-                        // Never spend the opening on mounting the form.
+                        // Never spend the slide on building its first frame.
                         transition.start = max(transition.start, now - 1.0 / 60)
                         transition.initialPresentation = nil
                     }
@@ -852,7 +855,8 @@ public final class Renderer {
                 let (progress, finished) = transition.animation.sample(at: now - transition.start)
                 if finished {
                     node.transitionAnimation = nil
-                    node.presentation = transition.isRemoval ? transition.to : .identity
+                    node.presentation = transition.to
+                    if let onArrival = transition.onArrival { schedule(onArrival) }
                     transition.group?.finishOne(schedule)
                     if transition.isRemoval, let container = removeGhost(node) {
                         resync[ObjectIdentifier(container)] = container

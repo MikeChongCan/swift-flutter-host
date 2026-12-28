@@ -60,6 +60,8 @@ final class PresentationEntry {
     fileprivate var preferredScheme: Attribute<ColorScheme?>?
     /// A phone sheet publishes whether its current detent dims the page behind it.
     var dimsPhoneBackground: Attribute<Bool>?
+    /// A mounted card can return to rest before its dismissal completes.
+    var slideSheet: (@MainActor (_ showing: Bool, _ completion: @escaping @MainActor () -> Void) -> Bool)?
     /// Presenter frame in host coordinates (anchored presentations).
     let anchor: Attribute<CGRect>?
     /// For a presenter inside another presentation (a picker's menu in a sheet), its frame as of the last update:
@@ -127,7 +129,7 @@ final class PresentationRegistry {
 
     func remove(id: Int) {
         guard let entry = (entries.peekValue ?? []).first(where: { $0.id == id }) else { return }
-        withAnimation(entry.kind == .windowCover ? nil : .easeIn(duration: 0.12)) {
+        withAnimation(entry.kind == .windowCover || entry.dimsPhoneBackground != nil ? nil : .easeIn(duration: 0.12)) {
             entries.setValue((entries.peekValue ?? []).filter { $0.id != id })
         }
     }
@@ -225,10 +227,19 @@ extension _ViewInputs {
         }
         observer.order = depth
         var wasPresented = false
-        observer.onChange = { presented in
-            host.enqueueAfterUpdate {
+        observer.onChange = { [weak observer] presented in
+            host.enqueueAfterUpdate { [registry] in
                 if presented {
-                    registry.present(entry)
+                    if entry.slideSheet?(true, {}) != true { registry.present(entry) }
+                } else if wasPresented, let slide = entry.slideSheet {
+                    // Keep the sheet mounted until its surface leaves the window.
+                    // Reopening the same entry replaces the slide and cancels this removal.
+                    let finish: @MainActor () -> Void = { [weak registry, weak observer] in
+                        guard let observer, !observer.isDestroyed, !observer.value else { return }
+                        registry?.remove(id: id)
+                        onDismiss()
+                    }
+                    if !slide(false, finish) { finish() }
                 } else {
                     registry.remove(id: id)
                     if wasPresented { onDismiss() }
@@ -521,6 +532,7 @@ struct PhoneSheet: View {
     @Environment(\.self) var environment
     @State var selected: PresentationDetent?
     @State var drag: CGFloat?
+    @State var closing = false
 }
 
 /// A sheet's toolbar items along its bottom edge, as macOS shows them: other items leading, then destructive,
@@ -600,6 +612,7 @@ public struct _SheetModifier<SheetContent: View>: ViewModifier {
         let outputs = body(inputs)
         let source = modifier.attribute
         let kind = AnyAttribute.withoutDependencies { source.value.kind }
+        let phoneSheet = kind == .sheet && inputs.host.renderer.backend.interfaceFamily == .phone
         inputs.makePresentation(
             kind: kind,
             isPresented: { source.value.isPresented.wrappedValue },
@@ -608,8 +621,13 @@ public struct _SheetModifier<SheetContent: View>: ViewModifier {
         ) { inputs in
             let content = Attribute<SheetContent>(inputs.subgraph)
             content.setRule { [unowned content] in
-                let builder = source.value.content
-                return observingChanges(invalidating: content) { builder() }
+                let sheet = source.value
+                return observingChanges(invalidating: content) {
+                    // Clearing an item would otherwise replace the content with an
+                    // empty Group before even the first frame of the dismissal.
+                    if phoneSheet, let previous = content.peekValue, !sheet.isPresented.wrappedValue { return previous }
+                    return sheet.content()
+                }
             }
             return SheetContent._makeView(view: _GraphValue(content), inputs: inputs)
         }

@@ -38,7 +38,10 @@ public struct SheetDragAction {
 /// A sheet has one surface even while it changes height. Its content and any
 /// fields in it keep their identity across selection changes and drags.
 private struct SheetDragModifier: ViewModifier {
+    let entry: PresentationEntry
     let openingDistance: CGFloat
+    let pull: CGFloat
+    let setClosing: @MainActor (Bool) -> Void
     let expansion: CGFloat
     let glassRadius: CGFloat?
     let glassBottomRadius: CGFloat
@@ -59,10 +62,42 @@ private struct SheetDragModifier: ViewModifier {
         let renderer = inputs.host.renderer
         // The outer presentation is inserted as a unit, so a nested
         // .transition would be suppressed. Move the actual drag surface.
-        inputs.host.enqueueAfterUpdate {
-            // Fit to iOS 27.3 presentation-layer positions at both detents.
-            let spring = Animation(curve: .spring(response: 2 * .pi / 18.26, dampingFraction: 1), duration: 0.505)
-            renderer.animateInsertion(node, animation: spring) { [weak source] in
+        // Fit to iOS 27.3 presentation-layer positions at both detents.
+        let spring = Animation(curve: .spring(response: 2 * .pi / 18.26, dampingFraction: 1), duration: 0.505)
+        let entry = AnyAttribute.withoutDependencies { source.value.entry }
+        // A dismissal requested during presentation waits for the card to reach
+        // its detent on iOS. Only the most recent binding value matters.
+        var opening = true
+        var pending: (@MainActor () -> Void)?
+        entry.slideSheet = { [weak renderer, weak node, weak source] showing, completion in
+            guard let renderer, let node, !node.isRemoved, node.handle != nil,
+                  let source, !source.isDestroyed else { return false }
+            let card = source.value
+            card.setClosing(!showing)
+            if opening {
+                pending = showing ? nil : completion
+                return true
+            }
+            var start = node.presentation
+            var target = RenderPresentation.identity
+            if showing {
+                // The pull was a layout offset. Transfer it into the presentation
+                // when the drag is cleared, so reversing doesn't jump.
+                start.offset.height += card.pull
+            } else {
+                target.offset.height = max(start.offset.height, card.openingDistance - card.pull)
+            }
+            renderer.animateSurface(node, animation: spring, to: target, onArrival: completion) { start }
+            return true
+        }
+        inputs.host.enqueueAfterUpdate { [weak entry, weak source] in
+            renderer.animateSurface(node, animation: spring, onArrival: { [weak entry] in
+                opening = false
+                if let finish = pending {
+                    pending = nil
+                    if entry?.slideSheet?(false, finish) != true { finish() }
+                }
+            }) { [weak source] in
                 guard let source, !source.isDestroyed else { return .identity }
                 var start = RenderPresentation.identity
                 start.offset.height = source.value.openingDistance
@@ -242,7 +277,11 @@ extension PhoneSheet {
                                 .frame(width: stops.width, height: cardHeight / scale)
                                 .scaleEffect(scale, anchor: .bottom)
                                 .frame(width: stops.width * scale, height: cardHeight, alignment: .bottom)
-                                .modifier(SheetDragModifier(openingDistance: cardHeight / scale,
+                                .modifier(SheetDragModifier(entry: entry, openingDistance: cardHeight / scale, pull: pull,
+                                                            setClosing: { value in
+                                                                closing = value
+                                                                if !value { drag = nil }
+                                                            },
                                                             expansion: max(0, stops.largest.height - start),
                                                             glassRadius: glass ? radius * scale : nil,
                                                             glassBottomRadius: glass ? bottomRadius * scale : 0) { phase, translation, velocity in
@@ -252,6 +291,8 @@ extension PhoneSheet {
                                 .padding(.bottom, margin)
                                 .offset(y: pull)
                         }
+                        .allowsHitTesting(!closing)
+                        .accessibilityHidden(closing)
                         .environment(\.isPhoneSheet, true)
                         .environment(\.hasCustomSheetBackground, custom)
                         .environment(\.phoneSheetGlass, glass)
@@ -309,7 +350,7 @@ extension PhoneSheet {
             if predicted < stops.stops[0].height / 2 {
                 entry.interactiveDismiss()
                 if entry.isPresented?() == true { select(stops.stops[0]) }
-                else { drag = nil }
+                // On dismissal, keep the last dragged position until the card leaves.
             } else if let closest = stops.stops.min(by: { abs($0.height - predicted) < abs($1.height - predicted) }) {
                 select(closest)
             }

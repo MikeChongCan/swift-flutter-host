@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 import Testing
 @testable import _SwiftUICore
 import SwiftUIHeadless
@@ -57,6 +58,106 @@ struct PhoneSheetTests {
         }
         host.advance(by: 1.0 / 60)
         #expect(sheet.presentation.isIdentity)
+    }
+
+    fileprivate struct Record: Identifiable { let id: String }
+
+    @Observable fileprivate final class Selection {
+        var item: Record? = Record(id: "Original")
+        var dismissals = 0
+    }
+
+    private struct CloseButton: View {
+        @Environment(\.dismiss) private var dismiss
+        var body: some View { Button("Close") { dismiss() } }
+    }
+
+    private struct Editor: View {
+        @Bindable var selection: Selection
+        let detent: PresentationDetent
+        var body: some View {
+            Text("Page").sheet(item: $selection.item, onDismiss: { selection.dismissals += 1 }) { record in
+                VStack { Text(record.id); CloseButton() }.presentationDetents([detent])
+            }
+        }
+    }
+
+    @Test(arguments: [PresentationDetent.medium, .large], [false, true])
+    func dismissalKeepsTheItemAndSlidesItsOpaqueCard(detent: PresentationDetent, byButton: Bool) throws {
+        let selection = Selection()
+        let host = phone(Editor(selection: selection, detent: detent))
+        host.finishAnimations()
+        let sheet = try #require(host.allViews.first { $0.node?.actions.sheetDrag != nil })
+        let content = try #require(host.view(withText: "Original"))
+        if byButton { host.tap("Close") } else { selection.item = nil; host.flush() }
+        #expect(selection.item == nil)
+        #expect(!host.graph.canGoBack)
+        let distance = detent == .medium ? sheet.frame.height / scale : sheet.frame.height
+        // As on iOS the card travels its unscaled height. Even a slow first
+        // frame starts with the first sample of the spring.
+        host.advance(by: 0.15)
+        var previous = 1
+        for (frame, fraction) in [(1, 0.038), (4, 0.344), (10, 0.807), (18, 0.973), (30, 0.999)] {
+            if frame > previous { host.advance(by: Double(frame - previous) / 60) }
+            previous = frame
+            #expect(host.view(withText: "Original") === content)
+            #expect(abs(sheet.presentation.offset.height / distance - fraction) < 0.005)
+            #expect(sequence(first: content, next: { $0.superview }).allSatisfy { $0.presentation.opacity == 1 })
+            #expect(selection.dismissals == 0)
+        }
+        host.advance(by: 1.0 / 60)
+        #expect(host.view(withText: "Original") == nil)
+        #expect(selection.dismissals == 1)
+    }
+
+    @Test(arguments: [PresentationDetent.medium, .large])
+    func releasedCardContinuesFromItsDraggedPosition(detent: PresentationDetent) throws {
+        let selection = Selection()
+        let host = phone(Editor(selection: selection, detent: detent))
+        host.finishAnimations()
+        let sheet = try #require(host.allViews.first { $0.node?.actions.sheetDrag != nil })
+        let drag = try #require(sheet.node?.actions.sheetDrag)
+        let pull = sheet.frame.height * 0.65
+        drag.handle(.began, translation: 0, velocity: 0)
+        drag.handle(.moved, translation: pull, velocity: 0)
+        host.flush()
+        let released = sheet.absoluteFrame.minY
+        drag.handle(.ended, translation: pull, velocity: 0)
+        host.flush()
+        #expect(sheet.absoluteFrame.minY + sheet.presentation.offset.height == released)
+        host.advance(by: 1.0 / 60)
+        #expect(sheet.absoluteFrame.minY + sheet.presentation.offset.height > released)
+        #expect(host.view(withText: "Original") != nil)
+        host.finishAnimations()
+        #expect(host.view(withText: "Original") == nil)
+        #expect(selection.dismissals == 1)
+    }
+
+    @Test(arguments: [PresentationDetent.medium, .large])
+    func earlyDismissalWaitsForTheOpeningAndCanBeCancelled(detent: PresentationDetent) throws {
+        let selection = Selection()
+        let host = phone(Editor(selection: selection, detent: detent))
+        let sheet = try #require(host.allViews.first { $0.node?.actions.sheetDrag != nil })
+        for _ in 0..<11 { host.advance(by: 1.0 / 60) }
+        let interrupted = sheet.presentation.offset.height
+        selection.item = nil
+        host.flush()
+        host.advance(by: 1.0 / 60)
+        #expect(sheet.presentation.offset.height < interrupted)
+        for _ in 0..<19 { host.advance(by: 1.0 / 60) }
+        #expect(sheet.presentation.isIdentity)
+        for _ in 0..<5 { host.advance(by: 1.0 / 60) }
+        let closing = sheet.presentation.offset.height
+        #expect(closing > 0)
+        selection.item = Record(id: "Replacement")
+        host.flush()
+        #expect(sheet.presentation.offset.height == closing)
+        host.finishAnimations()
+        #expect(host.views(withText: "Replacement").count == 1)
+        #expect(host.view(withText: "Original") == nil)
+        #expect(sheet.presentation.isIdentity)
+        #expect(selection.dismissals == 0)
+        #expect(host.graph.canGoBack)
     }
 
     @Test func detentsUseLayoutHeightBeforeScaling() throws {
