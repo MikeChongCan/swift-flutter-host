@@ -119,8 +119,14 @@ extension UIViewControllerRepresentable {
         }, update: { provider, value, environment, transaction in
             let provider = provider as! ControllerProvider<Self>
             provider.controller.closeSheet = environment.isPresented ? { environment.dismiss() } : nil
+            provider.attachNavigation(environment)
             value.updateUIViewController(provider.controller, context: Context(coordinator: provider.coordinator, transaction: transaction, environment: environment))
             if provider.controller.view.superview == nil {
+                provider.controller.viewWillAppear(false)
+                if let recognizer = provider.controller.navigationController?.interactivePopGestureRecognizer,
+                   recognizer.delegate != nil {
+                    environment._interactivePop?.recognizer = recognizer
+                }
                 window?.addSubview(provider.controller.view)
                 // After this update: the app's answer may change its state.
                 DispatchQueue.main.async { [weak provider] in if let provider, !provider.isGone { provider.controller.viewDidAppear(false) } }
@@ -137,6 +143,15 @@ private final class ControllerProvider<R: UIViewControllerRepresentable>: _Platf
     let controller: R.UIViewControllerType
     let coordinator: R.Coordinator
     private(set) var isGone = false
+    private var navigation: UINavigationController?
+
+    func attachNavigation(_ environment: EnvironmentValues) {
+        guard let gate = environment._interactivePop, let pages = environment._navigationPages else { return }
+        let stack = navigation ?? UINavigationController()
+        navigation = stack
+        stack.mirror(pages)
+        controller.navigationController = stack
+    }
 
     init(controller: R.UIViewControllerType, coordinator: R.Coordinator) { 
         (self.controller, self.coordinator) = (controller, coordinator)

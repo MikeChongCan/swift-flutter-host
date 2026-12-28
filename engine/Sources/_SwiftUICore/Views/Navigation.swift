@@ -84,6 +84,7 @@ final class NavigationDestinations {
 
 @MainActor
 struct NavigationContext {
+    let pages: @MainActor () -> [AnyView]
     let push: @MainActor (AnyHashable) -> Void
     let pushView: @MainActor (AnyView) -> AnyHashable
     /// Pops the given path element and everything above it (no-op once it is gone).
@@ -167,6 +168,7 @@ public struct NavigationStack<Root: View>: View {
         let depth = path.wrappedValue.count
         let destinations = self.destinations
         let context = NavigationContext(
+            pages: { [root] in [AnyView(root)] + path.wrappedValue.compactMap { destinations.view(for: $0) } },
             push: { path.wrappedValue.append($0) },
             pushView: { view in
                 directCounter += 1
@@ -251,6 +253,7 @@ public struct NavigationStack<Root: View>: View {
             // A transparent destination leaves the previous page visible through it.
             .opacity(glass && !active ? 0 : 1)
             .allowsHitTesting(active)
+            .modifier(EdgePop(index: index, width: width, direction: direction, pop: pop))
             .accessibilityHidden(!active)
             .transformPreference(NavigationBackKey.self) { if !active { $0 = [] } }
             .offset(x: offset)
@@ -649,5 +652,48 @@ private struct PhoneLinkChevron: Shape {
             $0.addLine(to: CGPoint(x: rtl ? box.minX : box.maxX, y: box.midY))
             $0.addLine(to: CGPoint(x: base, y: box.maxY))
         }
+    }
+}
+
+/// One gate per pushed page. Covered pages keep their delegate when another page is pushed.
+@MainActor
+public final class _InteractivePop {
+    public weak var recognizer: (any _PopGesture)?
+}
+
+@MainActor
+public protocol _PopGesture: AnyObject {
+    func _shouldBegin() -> Bool
+}
+
+private struct PopKey: EnvironmentKey {
+    static let defaultValue: _InteractivePop? = nil
+}
+
+extension EnvironmentValues {
+    @MainActor public var _navigationPages: [AnyView]? { navigationContext?.pages() }
+    public var _interactivePop: _InteractivePop? {
+        get { self[PopKey.self] }
+        set { self[PopKey.self] = newValue }
+    }
+}
+
+private struct EdgePop: ViewModifier {
+    let index: Int
+    let width: CGFloat
+    let direction: LayoutDirection
+    let pop: @MainActor () -> Void
+    @State private var gate = _InteractivePop()
+
+    func body(content: Content) -> some View {
+        content.environment(\._interactivePop, gate)
+            .simultaneousGesture(DragGesture().onEnded { drag in
+                let rtl = direction == .rightToLeft
+                let inset = rtl ? width - drag.startLocation.x : drag.startLocation.x
+                let distance = rtl ? -drag.translation.width : drag.translation.width
+                guard inset >= 0, inset <= 24, distance >= 60, distance > abs(drag.translation.height),
+                      gate.recognizer?._shouldBegin() == true else { return }
+                pop()
+            }, isEnabled: index > 0)
     }
 }
