@@ -7,19 +7,14 @@ on:
     paths-ignore: ['bridge/**', '.github/workflows/bridge.yml', '**.md', '**.mdx', '**.mdoc', 'website/**', '.github/workflows/docs.yml']
   pull_request:
     paths-ignore: ['bridge/**', '.github/workflows/bridge.yml']
-  workflow_dispatch:
-    inputs:
-      probe:
-        description: Measure a Windows build without optimisation
-        type: boolean
-        default: false
+  workflow_dispatch: # any branch, by hand
 
 permissions:
   contents: read
 
 # A run on main or for a tag may be publishing, so nothing stops it. The next run waits, and of several that wait only the newest stays.
 concurrency:
-  group: windows-check-ci-${{ github.ref }}-${{ inputs.probe || false }}
+  group: ci-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -27,42 +22,7 @@ env:
   RELEASE: ${{ github.ref_type == 'tag' && github.ref_name || 'canary' }}
 
 jobs:
-  check-speed:
-    if: inputs.probe && github.ref_type == 'branch'
-    runs-on: windows-2022
-    timeout-minutes: 45
-    env:
-      SF_GATE0: '1'
-    steps:
-      - uses: actions/checkout@v7
-      - uses: ./.github/actions/versions
-      - uses: ./.github/actions/setup-windows
-        with: { tools: cargo python }
-      - uses: ./.github/actions/dependencies
-        with: { phase: restore, kind: cargo }
-      - name: Disable Swift optimisation only in this checkout
-        shell: bash
-        run: |
-          sed -i 's/"release", \*link)/"release", "-Xswiftc", "-Onone", *link)/' tools/prebuilt
-          grep -F -- '-Onone' tools/prebuilt
-      - shell: cmd
-        run: .github\windows-run.cmd python tools\prebuilt archive windows-x64 canary "%RUNNER_TEMP%\out"
-      - shell: cmd
-        run: .github\windows-run.cmd dumpbin /nologo /exports .build\gate0.dll > all.txt
-      - shell: bash
-        run: |
-          grep -oE '\b(sf|gate0)_\w+' all.txt | LC_ALL=C sort -u > exports.txt
-          python .github/build-times.py tools/prebuilt-modules timings.json
-      - uses: actions/upload-artifact@v6
-        with:
-          name: check-speed
-          path: |
-            exports.txt
-            timings.json
-          retention-days: 3
-
   dart:
-    if: inputs.probe != true
     name: Dart tests
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -87,7 +47,6 @@ jobs:
         if: ${{ !cancelled() && matrix.path == 'flutter' }}
 
   tools:
-    if: inputs.probe != true
     name: Tool tests
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -101,7 +60,6 @@ jobs:
       - run: python3 tests/tools/build_times_test.py
 
   linux:
-    if: inputs.probe != true
     name: Stand-ins for Apple's modules, and web requests (Linux)
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -132,7 +90,6 @@ jobs:
         with: { name: "timings-${{ github.job }}", path: timings.json, retention-days: 7 }
 
   http:
-    if: inputs.probe != true
     name: Web adapter tests (Rust, Windows)
     runs-on: windows-2022
     timeout-minutes: 30
@@ -154,7 +111,6 @@ jobs:
   # Only the independent consumers below build against the packaged modules.
   # This archive is for Linux checks only. Only the Mac job produces archive-android.
   prebuilt-android:
-    if: inputs.probe != true
     name: Prebuilt archive (Android)
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -307,7 +263,6 @@ jobs:
           ..\..\..\.github\windows-run.cmd flutter build windows --release
 
   consumer:
-    if: inputs.probe != true
     name: Small apps without the repository
     runs-on: ubuntu-24.04
     steps:
