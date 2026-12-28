@@ -60,7 +60,9 @@ final class PresentationEntry {
     fileprivate var preferredScheme: Attribute<ColorScheme?>?
     /// A phone sheet publishes whether its current detent dims the page behind it.
     var dimsPhoneBackground: Attribute<Bool>?
-    /// A mounted card can return to rest before its dismissal completes.
+    /// Keep the outgoing item until the card has moved off screen, even
+    /// when the app requests another item in the middle of the slide.
+    var holdingSheetContent: Attribute<Bool>?
     var slideSheet: (@MainActor (_ showing: Bool, _ completion: @escaping @MainActor () -> Void) -> Bool)?
     /// Presenter frame in host coordinates (anchored presentations).
     let anchor: Attribute<CGRect>?
@@ -156,6 +158,7 @@ extension _ViewInputs {
     /// Registers a presentation driven by `isPresented` (evaluated in an eager observer).
     func makePresentation(
         kind: PresentationEntry.Kind,
+        holdingSheetContent: Attribute<Bool>? = nil,
         isPresented: @escaping @MainActor () -> Bool,
         setPresented: @escaping @MainActor (Bool) -> Void,
         onDismiss: @escaping @MainActor () -> Void = {},
@@ -194,6 +197,7 @@ extension _ViewInputs {
         }
         let entry = PresentationEntry(id: id, kind: kind, subgraph: subgraph, environment: contentEnvironment, anchor: frame, dismiss: dismiss, make: make)
         entry.preferredScheme = scheme
+        entry.holdingSheetContent = holdingSheetContent
         if phone && kind == .sheet {
             entry.dimsPhoneBackground = Attribute(subgraph, value: false, isEqual: { $0 == $1 })
         }
@@ -233,7 +237,7 @@ extension _ViewInputs {
                     if entry.slideSheet?(true, {}) != true { registry.present(entry) }
                 } else if wasPresented, let slide = entry.slideSheet {
                     // Keep the sheet mounted until its surface leaves the window.
-                    // Reopening the same entry replaces the slide and cancels this removal.
+                    // Reopening the same entry queues another entrance after the slide.
                     let finish: @MainActor () -> Void = { [weak registry, weak observer] in
                         guard let observer, !observer.isDestroyed, !observer.value else { return }
                         registry?.remove(id: id)
@@ -612,9 +616,10 @@ public struct _SheetModifier<SheetContent: View>: ViewModifier {
         let outputs = body(inputs)
         let source = modifier.attribute
         let kind = AnyAttribute.withoutDependencies { source.value.kind }
-        let phoneSheet = kind == .sheet && inputs.host.renderer.backend.interfaceFamily == .phone
+        let hold = kind == .sheet && inputs.host.renderer.backend.interfaceFamily == .phone
+            ? Attribute(inputs.subgraph, value: false, isEqual: { $0 == $1 }) : nil
         inputs.makePresentation(
-            kind: kind,
+            kind: kind, holdingSheetContent: hold,
             isPresented: { source.value.isPresented.wrappedValue },
             setPresented: { value in AnyAttribute.withoutDependencies { source.value.isPresented.wrappedValue = value } },
             onDismiss: { AnyAttribute.withoutDependencies { source.peekValue?.onDismiss?() } }
@@ -625,7 +630,7 @@ public struct _SheetModifier<SheetContent: View>: ViewModifier {
                 return observingChanges(invalidating: content) {
                     // Clearing an item would otherwise replace the content with an
                     // empty Group before even the first frame of the dismissal.
-                    if phoneSheet, let previous = content.peekValue, !sheet.isPresented.wrappedValue { return previous }
+                    if let hold, let previous = content.peekValue, hold.value || !sheet.isPresented.wrappedValue { return previous }
                     return sheet.content()
                 }
             }

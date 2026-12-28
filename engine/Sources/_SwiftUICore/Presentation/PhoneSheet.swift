@@ -65,38 +65,16 @@ private struct SheetDragModifier: ViewModifier {
         // Fit to iOS 27.3 presentation-layer positions at both detents.
         let spring = Animation(curve: .spring(response: 2 * .pi / 18.26, dampingFraction: 1), duration: 0.505)
         let entry = AnyAttribute.withoutDependencies { source.value.entry }
-        // A dismissal requested during presentation waits for the card to reach
-        // its detent on iOS. Only the most recent binding value matters.
-        var opening = true
+        // iOS completes the current trip before starting the opposite one.
+        // More binding changes while moving replace the queued destination.
+        var moving = true
         var pending: (@MainActor () -> Void)?
-        entry.slideSheet = { [weak renderer, weak node, weak source] showing, completion in
-            guard let renderer, let node, !node.isRemoved, node.handle != nil,
-                  let source, !source.isDestroyed else { return false }
-            let card = source.value
-            card.setClosing(!showing)
-            if opening {
-                pending = showing ? nil : completion
-                return true
-            }
-            var start = node.presentation
-            var target = RenderPresentation.identity
-            if showing {
-                // The pull was a layout offset. Transfer it into the presentation
-                // when the drag is cleared, so reversing doesn't jump.
-                start.offset.height += card.pull
-            } else {
-                target.offset.height = max(start.offset.height, card.openingDistance - card.pull)
-            }
-            renderer.animateSurface(node, animation: spring, to: target, onArrival: completion) { start }
-            return true
-        }
-        inputs.host.enqueueAfterUpdate { [weak entry, weak source] in
-            renderer.animateSurface(node, animation: spring, onArrival: { [weak entry] in
-                opening = false
-                if let finish = pending {
-                    pending = nil
-                    if entry?.slideSheet?(false, finish) != true { finish() }
-                }
+        let open: @MainActor () -> Void = { [weak renderer, weak node, weak source, weak entry] in
+            guard let node, !node.isRemoved else { return }
+            moving = true
+            renderer?.animateSurface(node, animation: spring, onArrival: { [weak entry] in
+                moving = false
+                if let finish = pending, entry?.slideSheet?(false, finish) != true { finish() }
             }) { [weak source] in
                 guard let source, !source.isDestroyed else { return .identity }
                 var start = RenderPresentation.identity
@@ -104,6 +82,33 @@ private struct SheetDragModifier: ViewModifier {
                 return start
             }
         }
+        entry.slideSheet = { [weak renderer, weak node, weak source] showing, completion in
+            guard let renderer, let node, !node.isRemoved, node.handle != nil,
+                  let source, !source.isDestroyed else { return false }
+            pending = showing ? nil : completion
+            guard !moving, !showing else { return true }
+            moving = true
+            let card = source.value
+            card.entry.holdingSheetContent?.setValue(true)
+            card.setClosing(true)
+            var target = RenderPresentation.identity
+            target.offset.height = max(0, card.openingDistance - card.pull)
+            renderer.animateSurface(node, animation: spring, to: target, onArrival: { [weak source] in
+                guard let source, !source.isDestroyed else { return }
+                moving = false
+                let sheet = source.value
+                sheet.entry.holdingSheetContent?.setValue(false)
+                if let finish = pending {
+                    pending = nil
+                    finish()
+                } else {
+                    sheet.setClosing(false)
+                    open()
+                }
+            }) { .identity }
+            return true
+        }
+        inputs.host.enqueueAfterUpdate(open)
         let expansion = Attribute<(CGFloat, CGFloat?, CGFloat)>(inputs.subgraph, isEqual: { $0 == $1 }) {
             (source.value.expansion, source.value.glassRadius, source.value.glassBottomRadius)
         }

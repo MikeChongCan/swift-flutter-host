@@ -117,6 +117,7 @@ struct PhoneSheetTests {
         host.finishAnimations()
         let sheet = try #require(host.allViews.first { $0.node?.actions.sheetDrag != nil })
         let drag = try #require(sheet.node?.actions.sheetDrag)
+        let distance = detent == .medium ? sheet.frame.height / scale : sheet.frame.height
         let pull = sheet.frame.height * 0.65
         drag.handle(.began, translation: 0, velocity: 0)
         drag.handle(.moved, translation: pull, velocity: 0)
@@ -127,6 +128,9 @@ struct PhoneSheetTests {
         #expect(sheet.absoluteFrame.minY + sheet.presentation.offset.height == released)
         host.advance(by: 1.0 / 60)
         #expect(sheet.absoluteFrame.minY + sheet.presentation.offset.height > released)
+        host.advance(by: 9.0 / 60)
+        // The release spring covers only the remaining distance at either detent.
+        #expect(abs(sheet.presentation.offset.height / (distance - pull) - 0.807) < 0.005)
         #expect(host.view(withText: "Original") != nil)
         host.finishAnimations()
         #expect(host.view(withText: "Original") == nil)
@@ -134,7 +138,7 @@ struct PhoneSheetTests {
     }
 
     @Test(arguments: [PresentationDetent.medium, .large])
-    func earlyDismissalWaitsForTheOpeningAndCanBeCancelled(detent: PresentationDetent) throws {
+    func earlyDismissalAndReopeningEachWaitForTheirTurn(detent: PresentationDetent) throws {
         let selection = Selection()
         let host = phone(Editor(selection: selection, detent: detent))
         let sheet = try #require(host.allViews.first { $0.node?.actions.sheetDrag != nil })
@@ -152,6 +156,17 @@ struct PhoneSheetTests {
         selection.item = Record(id: "Replacement")
         host.flush()
         #expect(sheet.presentation.offset.height == closing)
+        for _ in 0..<25 {
+            host.advance(by: 1.0 / 60)
+            #expect(sheet.presentation.offset.height > closing)
+            #expect(host.view(withText: "Original") != nil)
+            #expect(host.view(withText: "Replacement") == nil)
+        }
+        host.advance(by: 1.0 / 60)
+        let distance = detent == .medium ? sheet.frame.height / scale : sheet.frame.height
+        #expect(abs(sheet.presentation.offset.height - distance) < 0.01)
+        host.advance(by: 1.0 / 60)
+        #expect(sheet.presentation.offset.height < distance)
         host.finishAnimations()
         #expect(host.views(withText: "Replacement").count == 1)
         #expect(host.view(withText: "Original") == nil)
