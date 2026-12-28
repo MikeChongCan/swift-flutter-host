@@ -618,6 +618,12 @@ public struct _SheetModifier<SheetContent: View>: ViewModifier {
 }
 
 extension View {
+    public func _presentMenu<Items: View>(isPresented: Binding<Bool>, onDismiss: @escaping () -> Void,
+                                          @ViewBuilder items: @escaping () -> Items) -> some View {
+        modifier(_SheetModifier(isPresented: isPresented, onDismiss: onDismiss,
+                                content: { _MenuItems(content: items()) }, kind: .menu))
+    }
+
     public func sheet<Content: View>(isPresented: Binding<Bool>, onDismiss: (() -> Void)? = nil, @ViewBuilder content: @escaping () -> Content) -> some View {
         modifier(_SheetModifier(isPresented: isPresented, onDismiss: onDismiss, content: content, kind: .sheet))
     }

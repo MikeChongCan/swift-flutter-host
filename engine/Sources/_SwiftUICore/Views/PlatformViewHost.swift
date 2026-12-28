@@ -64,6 +64,7 @@ final class PlatformViewComputer: LayoutComputer {
 public func _makePlatformViewHost<V>(
     view: _GraphValue<V>,
     inputs: _ViewInputs,
+    render: (@MainActor (AnyObject, Int) -> AnyView)? = nil,
     make: @escaping @MainActor (V, EnvironmentValues, Transaction) -> _PlatformViewProvider,
     update: @escaping @MainActor (_PlatformViewProvider, V, EnvironmentValues, Transaction) -> Void
 ) -> _ViewOutputs {
@@ -87,12 +88,26 @@ public func _makePlatformViewHost<V>(
             }
         }
         state.version += 1
-        if state.provider!.isInvisible { return .empty }
+        if render == nil && state.provider!.isInvisible { return .empty }
         return .platformView(PlatformViewToken(object: state.provider!.platformView, version: state.version))
     }
     inputs.subgraph.onDestroy {
         state.provider?.dismantle()
         state.provider = nil
+    }
+    let geometry = inputs.geometry
+    let size = Attribute<CGSize>(inputs.subgraph, isEqual: { $0 == $1 }) { geometry.value.frame.size }
+    size.order = inputs.depth
+    size.onChange = { state.provider?.setSize($0) }
+    size.isEager = true
+    if let render {
+        // Keep the representable identity and lifecycle, but let the SwiftUI subtree
+        // handle measurement, hit testing, accessibility and presentation.
+        let child = Attribute<AnyView>(inputs.subgraph) {
+            _ = content.value
+            return render(state.provider!.platformView, state.version)
+        }
+        return AnyView._makeView(view: _GraphValue(child), inputs: inputs)
     }
     inputs.makePlatformNode(content: content)
     let tracer = inputs.tracer
@@ -101,11 +116,6 @@ public func _makePlatformViewHost<V>(
         _ = content.value
         return PlatformViewComputer(provider: state.provider!, version: state.version, path: path, tracer: tracer)
     }
-    let geometry = inputs.geometry
-    let size = Attribute<CGSize>(inputs.subgraph, isEqual: { $0 == $1 }) { geometry.value.frame.size }
-    size.order = inputs.depth
-    size.onChange = { state.provider?.setSize($0) }
-    size.isEager = true
     return _ViewOutputs(layout: layout)
 }
 

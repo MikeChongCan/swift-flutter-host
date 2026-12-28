@@ -10,7 +10,7 @@ public struct UIViewRepresentableContext<Representable: UIViewRepresentable> {
     public var environment: EnvironmentValues
 }
 
-/// The view is made, updated, put in its window, given its size and taken away as on iOS. A view that shows something is reported, not drawn.
+/// The view is made, updated, put in its window, given its size and taken away as on iOS. Buttons use SwiftUI content. Other visible views are reported.
 @MainActor @preconcurrency
 public protocol UIViewRepresentable: View where Body == Never {
     associatedtype UIViewType: UIView
@@ -36,7 +36,11 @@ extension UIViewRepresentable {
     public static func _makeView(view: _GraphValue<Self>, inputs: _ViewInputs) -> _ViewOutputs {
         // The graph keeps its window, not this closure.
         weak let window = UIWindow.of(inputs._graph)
-        return _makePlatformViewHost(view: view, inputs: inputs, make: { value, environment, transaction in
+        var render: (@MainActor (AnyObject, Int) -> AnyView)?
+        if UIViewType.self is UIButton.Type {
+            render = { AnyView(ButtonContent(button: $0 as! UIButton, version: $1)) }
+        }
+        return _makePlatformViewHost(view: view, inputs: inputs, render: render, make: { value, environment, transaction in
             let coordinator = value.makeCoordinator()
             let context = Context(coordinator: coordinator, transaction: transaction, environment: environment)
             return ViewProvider<Self>(view: value.makeUIView(context: context), coordinator: coordinator, representable: value, context: context)
@@ -73,6 +77,7 @@ private final class ViewProvider<R: UIViewRepresentable>: _PlatformViewProvider 
     }
 
     func dismantle() {
+        (view as? UIButton)?.endMenu()
         view.removeFromSuperview()
         R.dismantleUIView(view, coordinator: coordinator)
     }
