@@ -52,6 +52,7 @@ public struct Font: Hashable, Sendable {
 
     public struct Weight: Hashable, Sendable {
         public let value: Double
+        package init(value: Double) { self.value = value }
         public static let ultraLight = Weight(value: -0.8)
         public static let thin = Weight(value: -0.6)
         public static let light = Weight(value: -0.4)
@@ -70,6 +71,7 @@ public struct Font: Hashable, Sendable {
         public var design: Design
         public var italic: Bool
         public var monospacedDigit: Bool
+        public var usesStylisticSetOne = false
         /// The text style of an explicit style font (`.body`, `.title`, ...); nil for sized fonts and
         /// the environment's default font. Backends use it for style metrics (leading).
         public var textStyle: TextStyle? = nil
@@ -109,6 +111,7 @@ public struct Font: Hashable, Sendable {
     var design: Design = .default
     var isItalic = false
     var monospacedDigits = false
+    private var usesStylisticSetOne = false
     var widthValue: CGFloat = 0
     var leadingValue: Leading = .standard
     var caps: _Caps = .none
@@ -163,6 +166,12 @@ public struct Font: Hashable, Sendable {
     public func italic() -> Font {
         var copy = self
         copy.isItalic = true
+        return copy
+    }
+
+    package func stylisticSetOne() -> Font {
+        var copy = self
+        copy.usesStylisticSetOne = true
         return copy
     }
 
@@ -222,6 +231,7 @@ public struct Font: Hashable, Sendable {
         resolved.width = widthValue
         resolved.leading = leadingValue
         resolved.caps = caps
+        resolved.usesStylisticSetOne = usesStylisticSetOne
         return resolved
     }
 }

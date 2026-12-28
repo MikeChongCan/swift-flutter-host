@@ -1280,7 +1280,11 @@ class Scene {
         final digits = node._digits;
         if (digits == null || !digits.paint(canvas, pixelRatio, target, size.height)) {
           if (digits != null) {
-            _reportRenderingError('Text: numericText needs one untruncated line of separate left-to-right glyphs', onNumericTextError);
+            _reportRenderingError(
+              'Text: numericText needs one untruncated line of up to ${NumericTransition.maxColumns} measurable clusters '
+              'and ${NumericTransition.maxCodeUnits} UTF-16 units',
+              onNumericTextError,
+            );
           }
           target.paint(canvas, pixelRatio);
         }

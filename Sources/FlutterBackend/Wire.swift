@@ -21,6 +21,11 @@ enum Wire {
         static let symbols: UInt8 = 0x80
         static let all = [alignment, redacted, exactLineHeight, styledRuns, rightToLeft, symbols]
     }
+    /// Font feature byte, shared with WireFont in text.dart.
+    enum FontFeature {
+        static let tabular: UInt8 = 1
+        static let stylisticSetOne: UInt8 = 2
+    }
     static let headerLength = 24
 
     enum Op: UInt8 {
@@ -321,7 +326,9 @@ struct ByteWriter {
         let variable = font.name == nil && font.design != .monospaced
         integer(variable ? Font.Weight.variableAxis(font.weight.value) : font.weight.cssValue)
         bool(font.italic)
-        bool(font.monospacedDigit)
+        var features = font.monospacedDigit ? Wire.FontFeature.tabular : 0
+        if font.usesStylisticSetOne { features |= Wire.FontFeature.stylisticSetOne }
+        u8(features)
         // Keep the family in bit 0. Bit 1 selects native font metrics. For a system
         // style, send the extra points from type size to baseline distance in bits 2...7.
         var flags: UInt8 = font.design == .monospaced ? 1 : 0
@@ -496,8 +503,8 @@ private extension ResolvedText.Run {
 extension ResolvedText {
     var numericDirection: Bool? {
         guard case .numericText(let down) = contentTransition._kind,
-              !isRedacted, layoutDirection == .leftToRight, !runs.contains(where: { $0.image != nil }),
-              !string.contains(where: { $0.isNewline }), string.utf8.contains(where: { (48...57).contains($0) })
+              !isRedacted, !runs.contains(where: { $0.image != nil }),
+              !string.contains(where: { $0.isNewline })
         else { return nil }
         return down
     }
@@ -567,7 +574,10 @@ extension ResolvedText {
 
 extension Font.Resolved {
     var unsupportedParts: [String] {
-        (name != nil ? ["custom font"] : []) + (design == .serif || design == .rounded ? ["font design"] : [])
+        var parts = name != nil ? ["custom font"] : []
+        if design == .serif || design == .rounded { parts.append("font design") }
+        if usesStylisticSetOne && (design == .monospaced || name != nil) { parts.append("stylistic alternatives on native fonts") }
+        return parts
     }
 }
 

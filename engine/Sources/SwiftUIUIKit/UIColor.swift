@@ -7,15 +7,31 @@ public enum UIUserInterfaceStyle: Int, Sendable { case unspecified, light, dark 
 public final class UITraitCollection: NSObject, Sendable {
     public let userInterfaceStyle: UIUserInterfaceStyle
     public let displayScale: CGFloat
+    public let preferredContentSizeCategory: UIContentSizeCategory
 
     public init(userInterfaceStyle: UIUserInterfaceStyle) {
         self.userInterfaceStyle = userInterfaceStyle
         displayScale = 0
+        preferredContentSizeCategory = .unspecified
     }
 
     public init(displayScale: CGFloat) {
         userInterfaceStyle = .unspecified
         self.displayScale = displayScale
+        preferredContentSizeCategory = .unspecified
+    }
+
+    public init(preferredContentSizeCategory: UIContentSizeCategory) {
+        userInterfaceStyle = .unspecified
+        displayScale = 0
+        self.preferredContentSizeCategory = preferredContentSizeCategory
+    }
+
+    /// Later specified values take precedence.
+    public init(traitsFrom traits: [UITraitCollection]) {
+        userInterfaceStyle = traits.last { $0.userInterfaceStyle != .unspecified }?.userInterfaceStyle ?? .unspecified
+        displayScale = traits.last { $0.displayScale != 0 }?.displayScale ?? 0
+        preferredContentSizeCategory = traits.last { $0.preferredContentSizeCategory != .unspecified }?.preferredContentSizeCategory ?? .unspecified
     }
 }
 
@@ -24,6 +40,10 @@ open class UIColor: NSObject, @unchecked Sendable {
     let color: Color
 
     init(color: Color) { self.color = color }
+
+    public convenience init(white: CGFloat, alpha: CGFloat) {
+        self.init(red: white, green: white, blue: white, alpha: alpha)
+    }
 
     /// Clamped to sRGB, unlike Apple's.
     public init(red: CGFloat, green: CGFloat, blue: CGFloat, alpha: CGFloat) {
@@ -65,12 +85,29 @@ extension UIColor {
     }
 
     public static let clear = UIColor(color: .clear)
+    public static let white = UIColor(white: 1, alpha: 1)
+    public static let black = UIColor(white: 0, alpha: 1)
+    public static let gray = UIColor(white: 0.5, alpha: 1)
+    public static let lightGray = UIColor(white: 2 / 3, alpha: 1)
+    public static let darkGray = UIColor(white: 1 / 3, alpha: 1)
+    public static let red = UIColor(red: 1, green: 0, blue: 0, alpha: 1)
+    public static let green = UIColor(red: 0, green: 1, blue: 0, alpha: 1)
+    public static let blue = UIColor(red: 0, green: 0, blue: 1, alpha: 1)
+    public static let cyan = UIColor(red: 0, green: 1, blue: 1, alpha: 1)
+    public static let magenta = UIColor(red: 1, green: 0, blue: 1, alpha: 1)
+    public static let yellow = UIColor(red: 1, green: 1, blue: 0, alpha: 1)
+    public static let orange = UIColor(red: 1, green: 0.5, blue: 0, alpha: 1)
+    public static let purple = UIColor(red: 0.5, green: 0, blue: 0.5, alpha: 1)
+    public static let brown = UIColor(red: 0.6, green: 0.4, blue: 0.2, alpha: 1)
+    public static let darkText = UIColor.black
+    public static let lightText = UIColor(white: 1, alpha: 0.6)
+    public static let tintColor = UIColor.systemBlue
 
     public static let label = UIColor(0x000000, dark: 0xFFFFFF)
     public static let secondaryLabel = UIColor(0x3C3C43, 0.6, dark: 0xEBEBF5, 0.6)
-    public static let tertiaryLabel = UIColor(0x3C3C43, 0.298, dark: 0xEBEBF5, 0.298)
-    public static let quaternaryLabel = UIColor(0x3C3C43, 0.176, dark: 0xEBEBF5, 0.157)
-    public static let placeholderText = UIColor(0x3C3C43, 0.298, dark: 0xEBEBF5, 0.298)
+    public static let tertiaryLabel = UIColor(0x3C3C43, 76 / 255, dark: 0xEBEBF5, 76 / 255)
+    public static let quaternaryLabel = UIColor(0x3C3C43, 45 / 255, dark: 0xEBEBF5, 40 / 255)
+    public static let placeholderText = UIColor(0x3C3C43, 76 / 255, dark: 0xEBEBF5, 76 / 255)
     public static let link = UIColor(0x007AFF, dark: 0x0984FF)
     public static let separator = UIColor(0x3C3C43, 0.12, dark: 0x545458, 0.5)
     public static let opaqueSeparator = UIColor(0xE7E7E8, dark: 0x2A2A2C)

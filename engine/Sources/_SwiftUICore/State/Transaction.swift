@@ -119,6 +119,12 @@ public struct Animation: Hashable, Sendable, CustomStringConvertible {
         self.init(curve: .custom(_AnyCustomAnimation(base)), duration: _AnyCustomAnimation(base).estimatedDuration)
     }
 
+    /// A numeric roll has its own spring even under a long linear animation.
+    /// Keep the requested delay. Dart staggers the columns within this interval.
+    @_spi(FlutterBackend) public var numericTransitionClock: Animation {
+        .linear(duration: 0.65).delay(delay)
+    }
+
     /// Progress (0…1, may overshoot for springs) at `elapsed` seconds after start.
     @_spi(FlutterBackend) public func sampleContentTransition(at elapsed: Double) -> (progress: Double, finished: Bool) {
         sample(at: elapsed)
