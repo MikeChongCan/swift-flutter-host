@@ -61,7 +61,7 @@ if [ "$2" = swift ]; then
 fi
 
 [ "$2" = apk ] || exit 2
-hash() { shasum -a 256 | awk '{print $1}'; }
+hash() { if command -v sha256sum >/dev/null; then sha256sum; else shasum -a 256; fi | awk '{print $1}'; }
 apk=$out/app-debug.apk
 stamp=$apk.sha256
 test -s "$out/libc++_shared.so"
