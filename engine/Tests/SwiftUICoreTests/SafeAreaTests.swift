@@ -58,6 +58,21 @@ struct SafeAreaTests {
         #expect(backend.root.allDescendants.first?.frame.size == CGSize(width: 4, height: 10))
     }
 
+    @Test func fixedFrameIncludingInsetsFillsTheHostOnce() {
+        let (graph, backend) = phone(GeometryReader { proxy in
+            let insets = proxy.safeAreaInsets
+            Color.red
+                .frame(width: proxy.size.width + insets.leading + insets.trailing,
+                       height: proxy.size.height + insets.top + insets.bottom)
+                .ignoresSafeArea()
+        }, container: EdgeInsets(top: 40, leading: 16, bottom: 12, trailing: 8))
+        let bounds = CGRect(x: 0, y: 0, width: 200, height: 300)
+        #expect(backend.root.allDescendants.first?.frame == bounds)
+        graph.setSafeAreaInsets(container: EdgeInsets(bottom: 24), keyboard: EdgeInsets())
+        graph.update()
+        #expect(backend.root.allDescendants.first?.frame == bounds)
+    }
+
     @Test func nestedInsetsReserveMeasuredSpaceAndSpacingOnce() {
         let (graph, backend) = phone(Color.red
             .safeAreaPadding(.top, 5)
