@@ -10,7 +10,7 @@ import Testing
     @ObservationIgnored var heard = 0
 }
 
-private enum Removal: CaseIterable { case transition, immediate, sheet, tab, row }
+private enum Removal: CaseIterable { case transition, immediate, sheet, tab, row, sized }
 
 private struct Pages: View {
     @Bindable var page: Page
@@ -36,7 +36,12 @@ private struct Pages: View {
             Text(focused ? "focused" : "free")
             switch removal {
             case .transition, .immediate:
-                if page.shown { content.transition(.opacity) }
+                if page.shown { content.disabled(!page.shown).transition(.opacity) }
+            case .sized:
+                if page.shown {
+                    GeometryReader { proxy in content.font(proxy.size.height > 100 ? .body : .title).disabled(proxy.size.height < 1) }
+                        .transition(.opacity)
+                }
             case .sheet:
                 Text("Base").sheet(isPresented: $page.shown) { content }
             case .tab:
@@ -47,6 +52,21 @@ private struct Pages: View {
             case .row:
                 List { ForEach(page.shown ? [1] : [], id: \.self) { _ in content.frame(height: 200) } }
             }
+        }
+    }
+}
+
+/// The scroll view's environment comes from the size that its page gets, and that depends on which views there are.
+private struct Sized: View {
+    let page: Page
+    var body: some View {
+        VStack {
+            if page.shown {
+                GeometryReader { proxy in
+                    ScrollView { Text("Long").frame(height: 900) }.font(proxy.size.height > 100 ? .body : .title)
+                }
+            }
+            Text("Below")
         }
     }
 }
@@ -80,6 +100,20 @@ extension SessionTests {
         if removal == .transition || removal == .immediate { #expect(gone.contains { $0.1.isRemoved && $0.1.targetContent != .empty }) }
     }
 
+    /// The tap that closes a page and the end of its scroll come before one frame. What the handler reads brings the
+    /// change up to date, which destroys the scroll view under it, and then it asks for a size that nobody had wanted before.
+    @Test func aHandlerCanOutliveItsViewWhichItsOwnReadDestroys() throws {
+        let page = Page()
+        let session = session(Sized(page: page))
+        defer { session.tearDown() }
+        let batch = frame(session, 100)
+        let scroll = try #require(batch.scrolls.keys.first)
+        page.shown = false
+        session.handle(.scrollPhase, node: scroll, a: 0)
+        _ = frame(session, 100.1)
+        #expect(session.backend.node(scroll)?.isRemoved != false)
+    }
+
     @Test func aFieldThatGoesAwayWithTheFocusFreesIt() throws {
         let page = Page()
         let session = session(Pages(page: page, removal: .transition))
@@ -98,17 +132,30 @@ extension SessionTests {
             var random = SplitMix(state: seed)
             let page = Page()
             let session = session(Pages(page: page, removal: Removal.allCases.randomElement(using: &random)!))
-            var ids = Set<Int32>(), time = 100.0
-            for _ in 0..<60 {
-                switch Int.random(in: 0..<10, using: &random) {
+            var ids = Set<Int32>(), scrolls = Set<Int32>(), time = 100.0
+            func show() {
+                time += [0.016, 0.1, 0.4].randomElement(using: &random)!
+                let batch = frame(session, time)
+                ids.formUnion(batch.kinds.keys)
+                scrolls.formUnion(batch.scrolls.keys)
+            }
+            func send() {
+                // Mostly to a scroll view: what it answers with is computed only then.
+                let isScroll = Bool.random(using: &random)
+                guard let id = (isScroll ? scrolls : ids).sorted().randomElement(using: &random),
+                      let (event, values) = (isScroll ? Self.events.filter { $0.0 == .scrollPhase || $0.0 == .scrolled } : Self.events).randomElement(using: &random)
+                else { return }
+                session.handle(event, node: id, a: values.randomElement(using: &random)!, b: Double.random(in: 0...200, using: &random), c: 0)
+            }
+            show()
+            for _ in 0..<40 {
+                switch Int.random(in: 0..<6, using: &random) {
                 case 0: withAnimation(.linear(duration: 0.3)) { page.shown.toggle() }
+                    send() // before any frame
                 case 1: page.shown.toggle()
-                case 2...4:
-                    time += [0.016, 0.1, 0.4].randomElement(using: &random)!
-                    ids.formUnion(frame(session, time).kinds.keys)
-                default:
-                    guard let id = ids.sorted().randomElement(using: &random), let (event, values) = Self.events.randomElement(using: &random) else { continue }
-                    session.handle(event, node: id, a: values.randomElement(using: &random)!, b: Double.random(in: 0...200, using: &random), c: 0)
+                    send()
+                case 2, 3: show()
+                default: send()
                 }
             }
             session.tearDown()

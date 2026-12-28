@@ -33,7 +33,7 @@ public final class AttributeGraph {
     @exclusivity(unchecked) private var queueSequence: UInt64 = 0
     /// Reads recorded by the rules running now, innermost last (see `AnyAttribute.evaluate`).
     @exclusivity(unchecked) var readStack = ContiguousArray<AnyAttribute.Edge>()
-    /// How many rules are running now, one inside the other.
+    /// How many rules and event handlers are running now, one inside the other.
     @exclusivity(unchecked) var evaluationDepth = 0
     /// Attributes destroyed before they had a value while a rule was running: that rule may still read them, so
     /// they keep their own rule until the outermost one ends (`AnyAttribute.destroy`).
@@ -62,6 +62,17 @@ public final class AttributeGraph {
     func nextStamp() -> UInt64 {
         stamp &+= 1
         return stamp
+    }
+
+    /// Runs what an event from outside calls. Its reads bring pending changes up to date, and that can destroy the
+    /// subgraph the handler belongs to. As for a rule in this place, what is in there stays readable until it ends.
+    public func handlingEvent<R>(_ body: () throws -> R) rethrows -> R {
+        evaluationDepth += 1
+        defer {
+            evaluationDepth -= 1
+            if evaluationDepth == 0, hasRetired { dropRetired() }
+        }
+        return try body()
     }
 
     func dropRetired() {

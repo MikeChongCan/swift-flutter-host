@@ -163,7 +163,7 @@ public final class Session {
     }
 
     func handleBack() {
-        handledBack = graph.handleBack()
+        handledBack = graph.graph.handlingEvent { graph.handleBack() }
     }
 
     func takeBackAnswer() -> Bool {
@@ -196,7 +196,7 @@ public final class Session {
         guard node == 0 || focus != nil else { return }
         let press = KeyPress(key: KeyEquivalent(Character(symbol)), characters: characters,
                              modifiers: EventModifiers(rawValue: bits), phase: KeyPress.Phases(rawValue: action))
-        handledKey = graph.handleHardwareKey(press, focused: focus)
+        handledKey = graph.graph.handlingEvent { graph.handleHardwareKey(press, focused: focus) }
     }
 
     func frame(time: Double, size: CGSize, pixelRatio: CGFloat) {
@@ -256,7 +256,12 @@ public final class Session {
 
     enum Event: Int32 { case primary = 1, submit, focusGained, focusLost, pressed, setBool, setDouble, scrolled, scrollPhase, accessibilityAction, displayCorner, localDrop }
 
+    /// The views' handlers read the graph, also of a view that such a read destroys.
     func handle(_ event: Event, node id: Int32, a: Double, b: Double = 0, c: Double = 0) {
+        graph.graph.handlingEvent { deliver(event, node: id, a: a, b: b, c: c) }
+    }
+
+    private func deliver(_ event: Event, node id: Int32, a: Double, b: Double, c: Double) {
         if event == .displayCorner {
             guard a.isFinite else { return }
             graph.setEnvironment { $0.phoneDisplayCornerRadius = a < 0 ? nil : a }
@@ -380,7 +385,8 @@ public final class Session {
         lastSequence = sequence
         guard isFocused else { return }
         var refused = false, suppressed = false
-        if let result = field?.apply(edit, refused: &refused, suppressed: &suppressed) { answer = (id, result) }
+        let result = graph.graph.handlingEvent { field?.apply(edit, refused: &refused, suppressed: &suppressed) }
+        if let result { answer = (id, result) }
         if refused { stats.refused_edits += 1 }
         if suppressed { stats.suppressed_transforms += 1 }
     }
