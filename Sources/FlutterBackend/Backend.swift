@@ -204,7 +204,7 @@ public final class FlutterBackend: RenderBackend {
                 let countsDown: Bool
                 if let value, let old = previous.value { countsDown = value < old }
                 else { countsDown = down }
-                digitAnimations[view.id] = (animation, frameTime)
+                digitAnimations[view.id] = (animation.numericTransitionClock, frameTime)
                 begin(.numericText, view.id)
                 operations.u8(countsDown ? 2 : 1)
                 return

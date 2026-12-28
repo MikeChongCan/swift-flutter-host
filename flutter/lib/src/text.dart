@@ -602,68 +602,133 @@ class NumericTransition {
   late final _before = _columns(previous);
   Map<(String, int), (String, ui.Rect)>? _after;
 
+  // Each visible column can need two offscreen layers. Bound both the
+  // number of clusters and the size of a pathological combining sequence.
+  static const maxColumns = 64;
+  static const maxCodeUnits = 1024;
+  static final _decimal = RegExp(r'^\p{Nd}', unicode: true);
+
   static Map<(String, int), (String, ui.Rect)>? _columns(TextPainting painting) {
     final paragraph = painting.paragraph;
-    if (paragraph.numberOfLines != 1 || paragraph.didExceedMaxLines) return null;
     final string = painting.text.string;
+    if (string.isEmpty) return {};
+    if (string.length > maxCodeUnits || paragraph.numberOfLines != 1 || paragraph.didExceedMaxLines) return null;
+
+    // Match in logical order but animate at the shaped positions. In a
+    // right-to-left caption a number can still run from left to right.
+    // A surrogate pair or a base with combining marks moves as one unit.
+    final glyphs = <(String, ui.Rect, bool)>[];
+    var count = 0;
+    for (var at = 0; at < string.length;) {
+      if (++count > maxColumns) return null;
+      final glyph = paragraph.getGlyphInfoAt(at);
+      if (glyph == null) return null;
+      final end = glyph.graphemeClusterCodeUnitRange.end;
+      if (end <= at || end > string.length) return null;
+      final box = glyph.graphemeClusterLayoutBounds;
+      if (box.width > 0) {
+        final cluster = string.substring(at, end);
+        glyphs.add((cluster, box, _decimal.hasMatch(cluster)));
+      }
+      at = end;
+    }
+
     final columns = <(String, int), (String, ui.Rect)>{};
-    final digit = RegExp('[0-9]');
-    final first = string.indexOf(digit), last = string.lastIndexOf(digit);
+    final first = glyphs.indexWhere((g) => g.$3), last = glyphs.lastIndexWhere((g) => g.$3);
     var places = 0;
-    for (var i = string.length - 1; i >= 0; i--) {
-      final boxes = paragraph.getBoxesForRange(i, i + 1);
-      if (boxes.length != 1 || boxes.single.direction != ui.TextDirection.ltr) return null;
-      final code = string.codeUnitAt(i);
-      // Match a prefix from its start and a suffix from its end. A changing
-      // number of places must not make letters jump to a different word.
-      final key = code >= 48 && code <= 57 ? ('', places++)
-          : i < first ? ('prefix', i)
-          : i > last ? ('suffix', string.length - i)
-          : (string[i], i - last);
-      columns[key] = (string[i], boxes.single.toRect());
+    for (var i = glyphs.length - 1; i >= 0; i--) {
+      final (cluster, box, digit) = glyphs[i];
+      // A label without a number can itself become the prefix of one.
+      final key = digit ? ('', places++)
+          : first < 0 || i < first ? ('prefix', i)
+          : i > last ? ('suffix', glyphs.length - i)
+          : (cluster, i - last);
+      columns[key] = (cluster, box);
     }
     return columns;
   }
 
+  final _delays = <(String, int), double>{};
+
   bool paint(ui.Canvas canvas, double scale, TextPainting target, double height) {
+    final before = _before;
+    if (before == null) return false;
     if (_target != target) {
       _target = target;
-      _after = _columns(target);
+      final after = _after = _columns(target);
+      if (after == null) return false;
+      // iOS 27.3: only changed columns take a turn. The three letters
+      // of a replacement start about 75 ms apart. Bound the whole stagger.
+      final changed = {...after.keys, ...before.keys}.where((k) => before[k]?.$1 != after[k]?.$1).toList();
+      final gap = math.min(0.075, 0.15 / math.max(1, changed.length - 1));
+      _delays.clear();
+      for (final (i, key) in changed.reversed.indexed) {
+        _delays[key] = gap * i;
+      }
     }
-    final before = _before, after = _after;
-    if (before == null || after == null) return false;
+    final after = _after;
+    if (after == null) return false;
     final t = progress.clamp(0.0, 1.0);
     if (t == 0 || t == 1) {
       (t == 0 ? previous : target).paint(canvas, scale);
       return true;
     }
-    final travel = down ? height : -height;
-    void draw(TextPainting painting, ui.Rect box, double dx, double dy, {double opacity = 1}) {
+
+    // Match Animation.numericTransitionClock. The outgoing glyph shrinks
+    // and blurs. The incoming one travels from the opposite side and settles
+    // with a small overshoot. Keep the two paragraphs' shaping and kerning.
+    final elapsed = t * 0.65;
+    final travel = (down ? 1 : -1) * height * 0.38;
+    final align = 1 - (1 + elapsed * 20) * math.exp(-elapsed * 20);
+    void draw(TextPainting painting, ui.Rect box, double dx, double? delay, {required bool incoming}) {
+      var dy = 0.0, amount = 1.0;
+      if (delay != null) {
+        final time = elapsed - delay;
+        if (time <= 0) {
+          if (incoming) return;
+        } else if (time >= 0.5) {
+          if (!incoming) return;
+        } else {
+          final remaining = math.exp(-10.3 * time) * (math.cos(14.2 * time) + (10.3 / 14.2) * math.sin(14.2 * time));
+          dy = travel * (incoming ? -remaining : 1 - remaining);
+          final fade = (1 + time * 20) * math.exp(-time * 20);
+          amount = incoming ? 1 - fade : fade;
+        }
+      }
+      if (amount < 0.001) return;
       final bounds = ui.Rect.fromLTRB(box.left + dx, 0, box.right + dx, height);
       canvas.save();
       canvas.clipRect(bounds, doAntiAlias: false);
-      if (opacity < 1) canvas.saveLayer(bounds, ui.Paint()..color = ui.Color.fromRGBO(0, 0, 0, opacity));
+      if (amount < 1) {
+        final blur = math.min(12.0, (1 - amount) * painting.text.font.size * 0.14);
+        final layer = ui.Paint()..color = ui.Color.fromRGBO(0, 0, 0, amount * math.sqrt(amount));
+        if (blur > 0.1) layer.imageFilter = ui.ImageFilter.blur(sigmaX: blur, sigmaY: blur);
+        canvas.saveLayer(bounds, layer);
+      }
       canvas.translate(dx, dy);
+      if (amount < 1) {
+        final shrink = 0.75 + 0.25 * amount;
+        canvas.translate(box.center.dx, height / 2);
+        canvas.scale(shrink);
+        canvas.translate(-box.center.dx, -height / 2);
+        canvas.clipRect(ui.Rect.fromLTRB(box.left, 0, box.right, height), doAntiAlias: false);
+      }
       painting.paint(canvas, scale);
-      if (opacity < 1) canvas.restore();
+      if (amount < 1) canvas.restore();
       canvas.restore();
     }
 
     for (final entry in before.entries) {
-      final (character, box) = entry.value;
-      final next = after[entry.key];
-      if (next?.$1 == character) continue;
-      final shift = (next?.$2.left ?? box.left) - box.left;
-      final rolls = entry.key.$1.isEmpty;
-      draw(previous, box, shift * t, rolls ? travel * t : 0, opacity: rolls ? 1 : 1 - t);
+      final delay = _delays[entry.key];
+      if (delay == null) continue;
+      final box = entry.value.$2;
+      final shift = (after[entry.key]?.$2.left ?? box.left) - box.left;
+      draw(previous, box, shift * align, delay, incoming: false);
     }
     for (final entry in after.entries) {
-      final (character, box) = entry.value;
-      final old = before[entry.key];
-      final shift = (old?.$2.left ?? box.left) - box.left;
-      final changed = old?.$1 != character;
-      final rolls = entry.key.$1.isEmpty;
-      draw(target, box, shift * (1 - t), changed && rolls ? travel * (t - 1) : 0, opacity: changed && !rolls ? t : 1);
+      final box = entry.value.$2;
+      final shift = (before[entry.key]?.$2.left ?? box.left) - box.left;
+      draw(target, box, shift * (1 - align), _delays[entry.key], incoming: true);
     }
     return true;
   }

@@ -503,8 +503,8 @@ private extension ResolvedText.Run {
 extension ResolvedText {
     var numericDirection: Bool? {
         guard case .numericText(let down) = contentTransition._kind,
-              !isRedacted, layoutDirection == .leftToRight, !runs.contains(where: { $0.image != nil }),
-              !string.contains(where: { $0.isNewline }), string.utf8.contains(where: { (48...57).contains($0) })
+              !isRedacted, !runs.contains(where: { $0.image != nil }),
+              !string.contains(where: { $0.isNewline })
         else { return nil }
         return down
     }

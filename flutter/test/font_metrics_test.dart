@@ -95,90 +95,128 @@ Future<void> _loadFonts(WidgetTester tester) async {
 }
 
 void main() {
-  testWidgets('numeric changes preserve the first digit and push only the second in either direction', (tester) async {
+  // Compare the vertical centres of the old red and new blue ink. The
+  // translucent blurred shapes overlap in the middle of a column.
+  void expectRoll(int Function(int, int) pixel, int left, int right, {bool down = false}) {
+    var oldInk = 0, nextInk = 0, oldMoment = 0, nextMoment = 0;
+    for (var y = 0; y < 40; y++) {
+      for (var x = left; x < right; x++) {
+        final sample = pixel(x, y);
+        final old = ((sample >> 16) & 255) * (sample >> 24);
+        final next = (sample & 255) * (sample >> 24);
+        oldInk += old;
+        nextInk += next;
+        oldMoment += y * old;
+        nextMoment += y * next;
+      }
+    }
+    expect(oldInk, greaterThan(0));
+    expect(nextInk, greaterThan(0));
+    final separation = nextMoment / nextInk - oldMoment / oldInk;
+    expect(down ? -separation : separation, greaterThan(4));
+  }
+
+  Future<(Scene, int Function(int, int))> rolling(WidgetTester tester, String before, String after, {int direction = 1}) async {
     await _loadFonts(tester);
+    final scene = Scene();
+    addTearDown(scene.dispose);
+    final writer = Writer();
+    Uint8List label(String value, int color) => _wireText(value, size: 32, color: color, tabular: true, lineLimit: 1);
+    writer
+      ..node(1, 1, [0, 0, 100, 40], () => writer.bytes(label(before, red)))
+      ..children(0, [1]);
+    scene.apply(writer.batch());
+    await tester.runAsync(() => pixels(scene));
+    writer
+      ..op(3, 1)..f32s([0, 0, 90, 40])
+      ..op(0xa3, 1)..u8(direction)
+      ..op(2, 1)..u8(1)..bytes(label(after, blue))
+      ..op(0xa3, 1)..u8(0)..f32(0.11);
+    scene.apply(writer.batch());
+    final during = await tester.runAsync(() => pixels(scene));
+    expect(scene.reports, isEmpty);
+    return (scene, during!);
+  }
+
+  testWidgets('numeric changes preserve the first digit and push only the second in either direction', (tester) async {
     for (final direction in [1, 2]) {
-      final scene = Scene();
-      final writer = Writer();
-      Uint8List label(String value, int color) => _wireText(value, size: 32, color: color, tabular: true, lineLimit: 1);
-      writer
-        ..node(1, 1, [0, 0, 100, 40], () => writer.bytes(label('12', red)))
-        ..children(0, [1]);
-      scene.apply(writer.batch());
-      await tester.runAsync(() => pixels(scene));
+      final (scene, during) = await rolling(tester, '12', '18', direction: direction);
       final split = scene.nodes[1]!.paragraph!.getBoxesForRange(1, 2).single.left.round();
-      writer
-        ..op(3, 1)..f32s([0, 0, 90, 40])
-        ..op(0xa3, 1)..u8(direction)
-        ..op(2, 1)..u8(1)..bytes(label('18', blue))
-        ..op(0xa3, 1)..u8(0)..f32(0.5);
-      scene.apply(writer.batch());
-      final during = await tester.runAsync(() => pixels(scene));
-      writer..op(0xa3, 1)..u8(3);
+      final writer = Writer()..op(0xa3, 1)..u8(3);
       scene.apply(writer.batch());
       final finalFrame = await tester.runAsync(() => pixels(scene));
-      var outgoing = 0, incoming = 0, stable = 0;
+      var stable = 0;
       for (var y = 0; y < 40; y++) {
-        for (var x = 0; x < split * 2; x++) {
-          final pixel = during!(x, y);
-          if (x < split - 1) {
-            // Compare the same blue glyph. Anti-aliased coverage can differ
-            // between the outgoing red paint and the incoming blue paint.
-            expect(pixel, finalFrame!(x, y));
-            if (pixel >> 24 != 0) stable++;
-          } else if (x > split && pixel >> 24 != 0) {
-            if (pixel & 0xff0000 != 0) {
-              expect(y < 20, direction == 1);
-              outgoing++;
-            }
-            if (pixel & 0xff != 0) {
-              expect(y >= 20, direction == 1);
-              incoming++;
-            }
-          }
+        for (var x = 0; x < split - 1; x++) {
+          expect(during(x, y), finalFrame!(x, y));
+          if (during(x, y) >> 24 != 0) stable++;
         }
-      }
-      expect(stable, greaterThan(0));
-      expect(outgoing, greaterThan(0));
-      expect(incoming, greaterThan(0));
-      for (var y = 0; y < 40; y++) {
         for (var x = split; x < split * 2; x++) {
           expect(finalFrame!(x, y) & 0xff0000, 0);
         }
       }
-      expect(scene.reports, isEmpty);
-      scene.dispose();
+      expect(stable, greaterThan(0));
+      expectRoll(during, split + 1, split * 2, down: direction == 2);
     }
   });
 
-  testWidgets('a changing currency prefix fades in place while equal digits stay visible', (tester) async {
+  testWidgets('a changing letter rolls while the equal digit stays sharp', (tester) async {
+    final (scene, during) = await rolling(tester, 'A5', 'B5');
+    final split = scene.nodes[1]!.paragraph!.getGlyphInfoAt(1)!.graphemeClusterLayoutBounds.left.round();
+    expectRoll(during, 0, split - 1);
+    var stable = 0;
+    for (var y = 0; y < 40; y++) {
+      for (var x = split + 1; x < 60; x++) {
+        if (during(x, y) == blue) stable++;
+      }
+    }
+    expect(stable, greaterThan(0));
+  });
+
+  testWidgets('changed letters start in sequence and the unchanged combining cluster stays intact', (tester) async {
+    final (scene, during) = await rolling(tester, 'A\u0301BB', 'A\u0301RR');
+    final line = scene.nodes[1]!.paragraph!;
+    final start = line.getGlyphInfoAt(2)!.graphemeClusterLayoutBounds.left.floor();
+    final end = line.getGlyphInfoAt(3)!.graphemeClusterLayoutBounds.left.floor();
+    expectRoll(during, start + 1, end - 1);
+    var unchanged = 0, waiting = 0;
+    for (var y = 0; y < 40; y++) {
+      for (var x = 0; x < 90; x++) {
+        if (x < start - 1 && during(x, y) == blue) unchanged++;
+        if (x > end + 1 && during(x, y) == red) waiting++;
+      }
+    }
+    expect(unchanged, greaterThan(0));
+    expect(waiting, greaterThan(0));
+  });
+
+  testWidgets('decimal digits roll in bidirectional labels and outside the BMP', (tester) async {
+    for (final (before, after) in [('א١', 'א٨'), ('𝟚', '𝟞')]) {
+      final (scene, during) = await rolling(tester, before, after);
+      final digit = scene.nodes[1]!.paragraph!.getGlyphInfoAt(after.length - 1)!.graphemeClusterLayoutBounds;
+      expectRoll(during, digit.left.ceil() + 1, digit.right.floor() - 1);
+    }
+  });
+
+  testWidgets('long numeric labels fall back before creating a layer per character', (tester) async {
     await _loadFonts(tester);
     final scene = Scene();
+    addTearDown(scene.dispose);
+    final messages = <String>[];
+    scene.onNumericTextError = messages.add;
     final writer = Writer();
     writer
-      ..node(1, 1, [0, 0, 100, 40], () => writer.bytes(_wireText('A5', color: red, size: 32)))
+      ..node(1, 1, [0, 0, 2000, 40], () => writer.bytes(_wireText('1')))
       ..children(0, [1]);
     scene.apply(writer.batch());
     await tester.runAsync(() => pixels(scene));
     writer
       ..op(0xa3, 1)..u8(1)
-      ..op(2, 1)..u8(1)..bytes(_wireText('B5', color: blue, size: 32))
+      ..op(2, 1)..u8(1)..bytes(_wireText('A' * (NumericTransition.maxColumns + 1)))
       ..op(0xa3, 1)..u8(0)..f32(0.5);
     scene.apply(writer.batch());
-    final during = await tester.runAsync(() => pixels(scene));
-    final split = scene.nodes[1]!.paragraph!.getBoxesForRange(1, 2).single.left.round();
-    var blended = 0, stable = 0;
-    for (var y = 0; y < 40; y++) {
-      for (var x = 0; x < 60; x++) {
-        final pixel = during!(x, y);
-        if (x < split && pixel & 0xff0000 != 0 && pixel & 0xff != 0) blended++;
-        if (x > split && pixel == blue) stable++;
-      }
-    }
-    expect(blended, greaterThan(0));
-    expect(stable, greaterThan(0));
-    expect(scene.reports, isEmpty);
-    scene.dispose();
+    await tester.runAsync(() => pixels(scene));
+    expect(messages.single, contains('numericText'));
   });
 
   testWidgets('a truncated number reports once and paints its ordinary layout', (tester) async {
