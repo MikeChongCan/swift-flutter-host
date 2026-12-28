@@ -30,7 +30,7 @@ import SwiftUI
 import LocalData
 import LocalDataUI
 
-struct Note: Record {
+struct Note: LocalRecord {
     static let table = "notes"
     let id: UUID
     var title: String
@@ -131,7 +131,7 @@ This version excludes encryption, sync, CloudKit, full-text search helpers, Dart
 
 | Platform | What ran for this change |
 |---|---|
-| macOS arm64 | 31 tests passed, 0 skipped. All 31 passed again with Thread Sanitizer. Earlier SwiftPM checks compiled the notes example by local path and from a copy without the engine. |
+| macOS arm64 | 32 tests passed, 0 skipped. All of them but the check of names passed again with Thread Sanitizer. Earlier SwiftPM checks compiled the notes example by local path and from a copy without the engine. |
 | iOS | No build or simulator run. The Apple package tests ran on macOS. |
 | Linux | Not run locally. The Linux job runs the package tests. The child-process recovery test is macOS only. |
 | Android arm64 | The archive job compiles a consumer of both modules. No local build or runtime test. |

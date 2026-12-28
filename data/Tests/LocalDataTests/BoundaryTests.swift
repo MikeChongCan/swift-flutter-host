@@ -2,7 +2,7 @@ import Foundation
 import LocalData
 import XCTest
 
-private struct PausedRow: Record {
+private struct PausedRow: LocalRecord {
     static let table = "items"
     static let entered = AsyncStream<Void>.makeStream()
     static let resume = DispatchSemaphore(value: 0)
@@ -17,7 +17,7 @@ private struct PausedRow: Record {
     }
 }
 
-private struct Item: Record, Equatable {
+private struct Item: LocalRecord, Equatable {
     static let table = "items"
     let id: Int
     let label: String?

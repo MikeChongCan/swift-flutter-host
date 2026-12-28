@@ -116,7 +116,7 @@ final class Connection {
         guard rc == SQLITE_DONE && finish == SQLITE_OK else { throw reader.failure("backup") }
     }
 
-    func observedFetch<R: Record>(_ type: R.Type, _ query: SQL, cancellation: Progress) throws -> ([R], Set<String>) {
+    func observedFetch<R: LocalRecord>(_ type: R.Type, _ query: SQL, cancellation: Progress) throws -> ([R], Set<String>) {
         guard !cancellation.isCancelled else { throw CancellationError() }
         sqlite3_progress_handler(handle, 1000, { context in
             guard let context else { return 1 }
@@ -143,10 +143,10 @@ final class Connection {
         return try run(sql)
     }
 
-    func transaction<T>(_ body: (Transaction) throws -> T) throws -> T {
+    func transaction<T>(_ body: (WriteTransaction) throws -> T) throws -> T {
         changes = Changes()
         try control("BEGIN IMMEDIATE")
-        let tx = Transaction(self)
+        let tx = WriteTransaction(self)
         defer { tx.invalidate() }
         do {
             let value = try body(tx)

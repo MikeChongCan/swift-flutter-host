@@ -119,15 +119,15 @@ public actor Database {
         return try await reader.perform(body)
     }
 
-    public func fetch<R: Record>(_ type: R.Type, _ query: SQL = "") async throws -> [R] {
+    public func fetch<R: LocalRecord>(_ type: R.Type, _ query: SQL = "") async throws -> [R] {
         try await read { try $0.fetch(type, query) }
     }
 
-    public func count<R: Record>(_ type: R.Type, _ suffix: SQL = "") async throws -> Int {
+    public func count<R: LocalRecord>(_ type: R.Type, _ suffix: SQL = "") async throws -> Int {
         try await read { try $0.count(type, suffix) }
     }
 
-    public func write<T: Sendable>(_ body: @escaping @Sendable (Transaction) throws -> T) async throws -> T {
+    public func write<T: Sendable>(_ body: @escaping @Sendable (WriteTransaction) throws -> T) async throws -> T {
         guard closedError == nil else { throw DatabaseError.closed }
         let copies = inMemory ? readers : []
         let (value, changes, failure) = try await writer.perform { [writer] connection in
@@ -144,10 +144,10 @@ public actor Database {
     }
 
     public func execute(_ sql: SQL) async throws { try await write { try $0.execute(sql) } }
-    public func insert<R: Record>(_ row: R) async throws { try await write { try $0.insert(row) } }
-    public func update<R: Record>(_ row: R) async throws { try await write { try $0.update(row) } }
-    public func save<R: Record>(_ row: R) async throws { try await write { try $0.save(row) } }
-    public func delete<R: Record>(_ row: R) async throws { try await write { try $0.delete(row) } }
+    public func insert<R: LocalRecord>(_ row: R) async throws { try await write { try $0.insert(row) } }
+    public func update<R: LocalRecord>(_ row: R) async throws { try await write { try $0.update(row) } }
+    public func save<R: LocalRecord>(_ row: R) async throws { try await write { try $0.save(row) } }
+    public func delete<R: LocalRecord>(_ row: R) async throws { try await write { try $0.delete(row) } }
 
     private struct Observer {
         let signal: AsyncThrowingStream<Void, Error>.Continuation
@@ -171,14 +171,14 @@ public actor Database {
         }
     }
 
-    public nonisolated func observe<R: Record>(_ type: R.Type, _ query: SQL = "") -> AsyncThrowingStream<[R], Error> {
+    public nonisolated func observe<R: LocalRecord>(_ type: R.Type, _ query: SQL = "") -> AsyncThrowingStream<[R], Error> {
         AsyncThrowingStream(bufferingPolicy: .bufferingNewest(1)) { output in
             let task = Task { await self.observe(type, query, output) }
             output.onTermination = { _ in task.cancel() }
         }
     }
 
-    private func observe<R: Record>(_ type: R.Type, _ query: SQL,
+    private func observe<R: LocalRecord>(_ type: R.Type, _ query: SQL,
                                     _ output: AsyncThrowingStream<[R], Error>.Continuation) async {
         guard closedError == nil else {
             output.finish(throwing: DatabaseError.closed)

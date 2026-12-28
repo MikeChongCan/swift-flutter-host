@@ -2,9 +2,9 @@ import Foundation
 
 public struct Migration: Sendable {
     let name: String
-    let apply: @Sendable (Transaction) throws -> Void
+    let apply: @Sendable (WriteTransaction) throws -> Void
 
-    public init(_ name: String, _ apply: @escaping @Sendable (Transaction) throws -> Void) {
+    public init(_ name: String, _ apply: @escaping @Sendable (WriteTransaction) throws -> Void) {
         self.name = name
         self.apply = apply
     }

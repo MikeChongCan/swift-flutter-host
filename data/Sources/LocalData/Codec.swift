@@ -2,7 +2,7 @@ import Foundation
 
 /// A value whose keyed Codable properties correspond to columns in a SQLite table.
 /// The coding key for the record identifier is `id`.
-public protocol Record: Codable, Identifiable, Sendable {
+public protocol LocalRecord: Codable, Identifiable, Sendable {
     static var table: String { get }
 }
 
@@ -22,7 +22,7 @@ enum Value: Sendable, Equatable {
     }
 }
 
-func encodeRow<R: Record>(_ record: R) throws -> [String: Value] {
+func encodeRow<R: LocalRecord>(_ record: R) throws -> [String: Value] {
     let encoder = RowEncoder()
     try record.encode(to: encoder)
     if encoder.usedUnsupportedContainer {
@@ -31,7 +31,7 @@ func encodeRow<R: Record>(_ record: R) throws -> [String: Value] {
     return encoder.columns
 }
 
-func decodeRow<R: Record>(_ type: R.Type, _ columns: [String: Value]) throws -> R {
+func decodeRow<R: LocalRecord>(_ type: R.Type, _ columns: [String: Value]) throws -> R {
     try R(from: RowDecoder(columns: columns))
 }
 
@@ -105,7 +105,7 @@ private func invalidColumn(_ type: Any.Type, at path: [any CodingKey], _ reason:
 }
 
 private func unsupportedEncoding() -> EncodingError {
-    invalidColumn((any Record).self, at: [], "A record must encode keyed columns. Encode each nested value as Codable at its column key.")
+    invalidColumn((any LocalRecord).self, at: [], "A record must encode keyed columns. Encode each nested value as Codable at its column key.")
 }
 
 private final class RowEncoder: Encoder, SingleValueEncodingContainer, UnkeyedEncodingContainer {

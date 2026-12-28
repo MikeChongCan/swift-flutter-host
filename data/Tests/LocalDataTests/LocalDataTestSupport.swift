@@ -1,7 +1,7 @@
 import Foundation
 import LocalData
 
-struct ValueRecord: Record, Equatable {
+struct ValueRecord: LocalRecord, Equatable {
     static let table = "value_records"
 
     let id: String
@@ -37,7 +37,7 @@ struct NestedChild: Codable, Sendable, Equatable {
     let enabled: Bool
 }
 
-struct TaskRecord: Record, Equatable {
+struct TaskRecord: LocalRecord, Equatable {
     static let table = "tasks"
 
     let id: Int
@@ -45,7 +45,7 @@ struct TaskRecord: Record, Equatable {
     let done: Bool
 }
 
-struct TagRecord: Record, Equatable {
+struct TagRecord: LocalRecord, Equatable {
     static let table = "tags"
 
     let id: Int
@@ -53,7 +53,7 @@ struct TagRecord: Record, Equatable {
     let value: String
 }
 
-struct TaskTagRecord: Record, Equatable {
+struct TaskTagRecord: LocalRecord, Equatable {
     static let table = "tasks"
 
     let id: Int
@@ -61,35 +61,35 @@ struct TaskTagRecord: Record, Equatable {
     let tag: String?
 }
 
-struct DateStorageProbe: Record {
+struct DateStorageProbe: LocalRecord {
     static let table = "value_records"
 
     let id: String
     let dateValue: Double
 }
 
-struct UUIDStorageProbe: Record {
+struct UUIDStorageProbe: LocalRecord {
     static let table = "value_records"
 
     let id: String
     let uuidValue: String
 }
 
-struct MigrationMarker: Record, Equatable {
+struct MigrationMarker: LocalRecord, Equatable {
     static let table = "migration_marker"
 
     let id: Int
     let value: String
 }
 
-struct FutureMarker: Record, Equatable {
+struct FutureMarker: LocalRecord, Equatable {
     static let table = "future_marker"
 
     let id: Int
     let value: String
 }
 
-struct BenchRecord: Record, Equatable {
+struct BenchRecord: LocalRecord, Equatable {
     static let table = "bench_rows"
 
     let id: Int

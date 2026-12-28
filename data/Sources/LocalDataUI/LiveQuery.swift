@@ -25,7 +25,7 @@ extension Scene {
     }
 }
 
-public enum LiveQueryState<R: Record>: Sendable {
+public enum LiveQueryState<R: LocalRecord>: Sendable {
     case loading
     case value([R])
     case failed(any Error)
@@ -41,7 +41,7 @@ public enum LiveQueryError: LocalizedError, Sendable {
 
 /// Observes a query for the lifetime of the view's state. A new database or SQL suffix starts a new query.
 @MainActor @propertyWrapper
-public struct LiveQuery<R: Record>: DynamicProperty {
+public struct LiveQuery<R: LocalRecord>: DynamicProperty {
     @Environment(\.localDatabase) private var database
     @StateObject private var subscription = LiveQuerySubscription<R>()
     private let suffix: SQL
@@ -56,7 +56,7 @@ public struct LiveQuery<R: Record>: DynamicProperty {
 }
 
 @MainActor
-final class LiveQuerySubscription<R: Record>: ObservableObject {
+final class LiveQuerySubscription<R: LocalRecord>: ObservableObject {
     @Published private var result: LiveQueryState<R> = .loading
     private var hasResult = false
     private var database: Database?

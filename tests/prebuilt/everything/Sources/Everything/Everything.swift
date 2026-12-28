@@ -17,7 +17,7 @@ import SwiftUI
     init(title: String) { self.title = title }
 }
 
-struct StoredNote: LocalData.Record {
+struct StoredNote: LocalRecord {
     static let table = "notes"
     let id: Int
 }
