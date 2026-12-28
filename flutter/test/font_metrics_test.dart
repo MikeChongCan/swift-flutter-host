@@ -4,7 +4,7 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
-import 'package:flutter/services.dart' show FontLoader;
+import 'package:flutter/services.dart' show FontLoader, TextInputAction, TextInputType;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:swift_host/src/text.dart';
@@ -372,8 +372,11 @@ void main() {
         ..i32(-16777216)
         ..u8(1) // enabled
         ..u8(0) // secure
-        ..u8(0) // multiline
+        ..u8(7) // wrapping vertical field with strikethrough
         ..u8(1) // wantsFocus
+        ..op(0x9d, 1)
+        ..u8(1) // Done
+        ..u8(0) // light keyboard
         ..op(3, 1);
       for (final v in [0.0, 0.0, 260.0, 40.0]) {
         writer.f32(v);
@@ -395,6 +398,11 @@ void main() {
       ),
     );
     await tester.pump();
+    final field = tester.widget<EditableText>(find.byType(EditableText));
+    expect(field.style.decoration, TextDecoration.lineThrough);
+    expect(field.maxLines, isNull);
+    expect(field.textInputAction, TextInputAction.done);
+    expect(field.keyboardType, TextInputType.text);
     final editable = tester.state<EditableTextState>(find.byType(EditableText)).renderEditable;
     final expectedWidth = _measure(_wireText(sample, size: 17))[0];
     final fullSelection = editable.getBoxesForSelection(const TextSelection(baseOffset: 0, extentOffset: sample.length));

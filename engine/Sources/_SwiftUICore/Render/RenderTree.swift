@@ -100,6 +100,7 @@ public struct ResolvedTextField: Equatable, Sendable {
     public var color: Color.Resolved = Color.Resolved(red: 0, green: 0, blue: 0)
     /// Vertical-axis text field: a bezeled field whose text wraps.
     public var wraps = false
+    public var strikethroughStyle: ResolvedText.LineStyle? = nil
     /// Text editors: the find bar is available (`findDisabled`) / shown (`findNavigator`).
     public var isFindEnabled = true
     public var showsFindNavigator = false

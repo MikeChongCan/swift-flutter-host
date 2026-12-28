@@ -60,7 +60,7 @@ class FieldContent {
       color = ui.Color(reader.u32()),
       isEnabled = reader.flag(),
       isSecure = reader.flag(),
-      isMultiline = reader.flag(),
+      _lineFlags = reader.u8(),
       wantsFocus = reader.flag();
 
   /// False for the focused field: its text does not come with a batch.
@@ -69,7 +69,11 @@ class FieldContent {
   final int selectionStart, selectionEnd;
   final WireFont font;
   final ui.Color color;
-  final bool isEnabled, isSecure, isMultiline, wantsFocus;
+  final bool isEnabled, isSecure, wantsFocus;
+  final int _lineFlags;
+  bool get isMultiline => _lineFlags & 1 != 0;
+  bool get isStruckThrough => _lineFlags & 2 != 0;
+  bool get wrapsWithAction => _lineFlags & 4 != 0 && const {1, 2, 3, 6, 8}.contains(submitLabel);
   int submitLabel = 0;
   int keyboard = 0, capitalization = 0;
   bool disableCorrection = false;

@@ -1004,6 +1004,9 @@ struct _TextInput: View {
                 alignment: env.multilineTextAlignment
             )
             if env.interfaceFamily == .phone {
+                resolved.strikethroughStyle = env.textStrikethrough.map {
+                    ResolvedText.LineStyle(pattern: $0.pattern, color: $0.color?.resolve(in: env))
+                }
                 resolved.submitLabel = env.submitLabel
                 resolved.keyboardScheme = env.colorScheme
             }

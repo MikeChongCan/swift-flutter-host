@@ -47,6 +47,7 @@ struct Batch {
     var imageData: [Int32: Data] = [:], imageReferences: [Int32: Int32] = [:], imageScales: [Float] = []
     var imageResizes: [[Float]] = [], releasedImages: [Int32] = []
     var symbolGeometry: [[Float]] = []
+    var fieldLines: [Int32: UInt8] = [:]
     var presentations: [[Float]] = []
     var mirrored: [Bool] = []
     var origins: [Int32: CGPoint] = [:]
@@ -274,7 +275,9 @@ struct Batch {
                     case .drawing: drawing(id)
                     case .textField:
                         fieldCarriesText[id] = integer(UInt8.self) == 1
-                        texts[id] = string(); at += 8; _ = string(); at += 9 + 4 + 4
+                        texts[id] = string(); at += 8; _ = string(); at += 9 + 4 + 2
+                        fieldLines[id] = integer(UInt8.self)
+                        at += 1
                         fields.append(id)
                     }
                 }
@@ -1380,6 +1383,20 @@ struct Batch {
         let batch = frame(host, 100)
         let id = try #require(batch.fields.first)
         #expect(batch.inputTraits[id]?.disabled == true)
+    }
+
+    @Test func verticalFieldsCarryStrikeAndActionWithoutChangingEditors() throws {
+        let host = session(VStack {
+            TextField("Caption", text: .constant("Some words"), axis: .vertical).strikethrough().submitLabel(.done)
+            TextEditor(text: .constant("Notes"))
+        })
+        let batch = frame(host, 100)
+        let field = try #require(batch.fields.first { batch.texts[$0] == "Some words" })
+        let editor = try #require(batch.fields.first { batch.texts[$0] == "Notes" })
+        #expect(batch.fieldLines[field] == 7)
+        #expect(batch.fieldOptions[field]?.label == 1)
+        #expect(batch.fieldLines[editor] == 1)
+        #expect(!batch.reports.contains("submitLabel: multiline"))
     }
 
     @Test func keyboardAppearanceAndSubmitLabelComeFromTheFieldEnvironment() throws {

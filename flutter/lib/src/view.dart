@@ -926,7 +926,7 @@ class SwiftTextFieldState extends State<SwiftTextField> {
       readOnly: !content.isEnabled,
       obscureText: content.isSecure,
       maxLines: content.isMultiline ? null : 1,
-      style: style,
+      style: content.isStruckThrough ? style.copyWith(decoration: TextDecoration.lineThrough) : style,
       textScaler: scaler,
       strutStyle: strut,
       cursorHeight: lines == null ? null : (lines.height * ratio).ceil() / ratio,
@@ -961,7 +961,8 @@ class SwiftTextFieldState extends State<SwiftTextField> {
         7 => TextInputType.emailAddress,
         8 => const TextInputType.numberWithOptions(decimal: true),
         10 => TextInputType.webSearch,
-        _ => content.isMultiline ? TextInputType.multiline : TextInputType.text,
+        // Android suppresses the action key for TYPE_TEXT_FLAG_MULTI_LINE.
+        _ => content.isMultiline && !content.wrapsWithAction ? TextInputType.multiline : TextInputType.text,
       },
     );
     // Shift the editor itself so taps, selection, composition and the caret follow the glyphs.
