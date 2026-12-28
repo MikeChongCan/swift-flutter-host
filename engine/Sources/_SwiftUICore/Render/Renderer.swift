@@ -116,6 +116,7 @@ public final class RenderNode {
     /// What few nodes have, together most of a node's size: apart, so the thousands of layout-only nodes stay small.
     private final class Rare {
         var actions = RenderActions()
+        var outerPointer: (@MainActor (PointerEvent) -> Void)?
         var accessibility: AccessibilityProperties?
         var transition: AnyTransition?
         var matchKey: AnyHashable?
@@ -126,6 +127,19 @@ public final class RenderNode {
     }
     private static let noActions = RenderActions()
     private var rare: Rare?
+    /// Passes a touch on to a gesture around this view, which can outlive it and must hear how the touch ends.
+    var outerPointer: (@MainActor (PointerEvent) -> Void)? {
+        get { rare?.outerPointer }
+        set { rareValues.outerPointer = newValue }
+    }
+
+    /// The view is gone: nothing may call into it any more.
+    func retireActions() {
+        guard let rare else { return }
+        rare.actions = RenderActions()
+        rare.actions.pointer = rare.outerPointer
+        rare.accessibility?.actions = []
+    }
     private var rareValues: Rare {
         if let rare { return rare }
         let made = Rare()
@@ -510,6 +524,9 @@ public final class Renderer {
             node.transitionAnimation = nil
         }
         node.isRemoved = true
+        // Its picture can stay for an exit transition, and the backend may report an event that began before. The
+        // attributes that its handlers read are gone.
+        node.retireActions()
         hoverIndex[ObjectIdentifier(node)] = nil
         if node.kind == .platform { tracer.record(.renderRemove, node.path) }
         if let parent = node.parent {

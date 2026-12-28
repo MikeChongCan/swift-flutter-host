@@ -92,13 +92,16 @@ extension _ViewInputs {
         else { return actions }
         var actions = actions
         let own = actions.pointer
-        actions.pointer = { [weak node] event in
-            if let node, let outer = gesture.node, let pointer = outer.actions.pointer {
-                var outerEvent = event
-                outerEvent.location = node.convert(event.location, to: outer)
-                if let start = event.pinch?.startLocation { outerEvent.pinch?.startLocation = node.convert(start, to: outer) }
-                pointer(outerEvent)
-            }
+        let forward: @MainActor (PointerEvent) -> Void = { [weak node] event in
+            guard let node, let outer = gesture.node, let pointer = outer.actions.pointer else { return }
+            var outerEvent = event
+            outerEvent.location = node.convert(event.location, to: outer)
+            if let start = event.pinch?.startLocation { outerEvent.pinch?.startLocation = node.convert(start, to: outer) }
+            pointer(outerEvent)
+        }
+        node.outerPointer = forward
+        actions.pointer = { event in
+            forward(event)
             own?(event)
         }
         return actions

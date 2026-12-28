@@ -36,9 +36,7 @@ public struct _FocusableModifier: ViewModifier {
             return .effect(.focusable(wantsFocus: env.focusRequest?.isWanted(focus) ?? false, showsFocusRing: env.isFocusEffectEnabled))
         }
         var actions = RenderActions()
-        actions.focusChanged = { focused in
-            AnyAttribute.withoutDependencies { environment.value.focusRequest?.setFocused(focused, focus) }
-        }
+        actions.focusChanged = inputs.focusHandler(focus)
         var childInputs = inputs
         childInputs.render = inputs.makePlatformNode(content: content, actions: actions)
         return body(childInputs)
@@ -68,6 +66,25 @@ public struct DefaultFocusEvaluationPriority: Hashable, Sendable {
     let value: Int
     public static let automatic = DefaultFocusEvaluationPriority(value: 0)
     public static let userInitiated = DefaultFocusEvaluationPriority(value: 1)
+}
+
+extension _ViewInputs {
+    /// Tells the `FocusState`s around a view that it got or lost the focus. They can outlive the view: when it goes
+    /// away with the focus, they are told so here, as no event of its node is heard after that.
+    func focusHandler(_ focus: FocusRequest.Memory) -> @MainActor (Bool) -> Void {
+        let environment = self.environment
+        let holding = LastValue<FocusRequest>()
+        subgraph.onDestroy { [weak host] in
+            guard let request = holding.value else { return }
+            holding.value = nil
+            host?.enqueueAfterUpdate { request.setFocused(false, focus) }
+        }
+        return { focused in
+            let request = AnyAttribute.withoutDependencies { environment.value.focusRequest }
+            holding.value = focused ? request : nil
+            request?.setFocused(focused, focus)
+        }
+    }
 }
 
 /// `false` / `nil` focus values mean "nothing focused".

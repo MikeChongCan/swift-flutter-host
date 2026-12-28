@@ -304,7 +304,7 @@ struct Batch {
             ViewGraph(rootView: view, backend: $0)
         }
     }
-    private func frame(_ session: Session, _ time: Double) -> Batch {
+    func frame(_ session: Session, _ time: Double) -> Batch {
         session.frame(time: time, size: CGSize(width: 300, height: 600), pixelRatio: 2)
         session.observeField()
         return Batch(session.takeBatch() ?? [])
