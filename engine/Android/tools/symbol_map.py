@@ -9,6 +9,12 @@ resolve through the base name with the FILL axis set.
 import sys
 
 M = {
+    # Actions whose badges change the meaning of the base glyph
+    "calendar.badge.clock": "calendar_clock", "link.badge.plus": "add_link",
+    "person.2.slash": "group_off", "person.2.badge.key": "passkey",
+    "person.crop.circle.badge.minus": "person_remove", "pencil.tip.crop.circle": "draw",
+    "rectangle.stack.badge.plus": "library_add", "rectangle.stack.badge.minus": "stack_off",
+    "star.slash": "star_border", "sun.max.trianglebadge.exclamationmark": "brightness_alert",
     # Arrows
     "arrow.backward": "arrow_back", "arrow.forward": "arrow_forward", "arrow.left": "arrow_back",
     "arrow.right": "arrow_forward", "arrow.up": "arrow_upward", "arrow.down": "arrow_downward",
