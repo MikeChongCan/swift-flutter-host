@@ -76,6 +76,9 @@ final class Recorder: NSObject, URLSessionDataDelegate, URLSessionDownloadDelega
 #if os(Android) || os(Linux)
 final class AsyncPolicy: NSObject, URLSessionDataDelegate, Sendable {
     let calls = Box<[String]>([])
+    let allow: Bool
+
+    init(allow: Bool = false) { self.allow = allow }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest) async -> URLRequest? {
@@ -86,8 +89,14 @@ final class AsyncPolicy: NSObject, URLSessionDataDelegate, Sendable {
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse) async
         -> URLSession.ResponseDisposition {
         if (response as? HTTPURLResponse)?.statusCode == 302 { return .allow }
+        // Allow the server to finish before returning the disposition.
+        try? await Task.sleep(for: .milliseconds(80))
         calls.with { $0.append("response \((response as? HTTPURLResponse)?.statusCode ?? 0)") }
-        return .cancel
+        return allow ? .allow : .cancel
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        calls.with { $0.append("received body") }
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
@@ -292,7 +301,13 @@ check("portable-policy") {
     try await expect(responsePolicy.calls.now == ["response 200", "completed -999"], "\(responsePolicy.calls.now)")
     let responseCode = await failure { _ = try await plain.bytes(from: url("/status?code=200"), delegate: responsePolicy) }
     try await expect(responseCode == .cancelled && responsePolicy.calls.now.last == "response 200", "\(responsePolicy.calls.now)")
-    return "cross-host redirect vetoes, no destination authorization, cancelled response and bytes"
+    let allowing = AsyncPolicy(allow: true)
+    let allowedSession = fresh({ $0.timeoutIntervalForRequest = 3 }, allowing)
+    defer { allowedSession.finishTasksAndInvalidate() }
+    allowedSession.dataTask(with: url("/status?code=200")).resume()
+    for _ in 0..<300 where !allowing.calls.now.contains("completed 0") { try await Task.sleep(for: .milliseconds(10)) }
+    try await expect(allowing.calls.now == ["response 200", "received body", "completed 0"], "\(allowing.calls.now)")
+    return "cross-host redirect vetoes, no destination authorization, delayed allow and cancel, bytes"
 }
 #endif
 

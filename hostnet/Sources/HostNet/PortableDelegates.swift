@@ -89,7 +89,10 @@ extension URLSessionDataDelegate {
 
     public func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
                            completionHandler: @escaping @Sendable (URLSession.ResponseDisposition) -> Void) {
-        Task { completionHandler(portableResponseDisposition(await urlSession(session, dataTask: dataTask, didReceive: response))) }
+        Task {
+            let decision = portableResponseDisposition(await urlSession(session, dataTask: dataTask, didReceive: response))
+            completionHandler(decision)
+        }
     }
 
     public func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, willCacheResponse proposedResponse: CachedURLResponse) async
@@ -111,6 +114,43 @@ func portableResponseDisposition(_ disposition: URLSession.ResponseDisposition) 
     default:
         NSLog("URLSession does not support converting a data task into a download or stream here")
         return .cancel
+    }
+}
+
+// The corelibs async entry points can skip a task-specific redirect delegate.
+// Install it on the transport session, where the same request reliably asks it.
+// Calls without a delegate keep the original session and its connection pool.
+extension URLSession {
+    private func withPolicy<Value>(_ policy: URLSessionTaskDelegate?,
+                                   _ send: (URLSession) async throws -> Value) async rethrows -> Value {
+        guard let policy else { return try await send(self) }
+        let transport = URLSession(configuration: configuration, delegate: policy, delegateQueue: delegateQueue)
+        defer { transport.finishTasksAndInvalidate() }
+        return try await send(transport)
+    }
+
+    public func data(for request: URLRequest, delegate: URLSessionTaskDelegate?) async throws -> (Data, URLResponse) {
+        try await withPolicy(delegate) { try await $0.data(for: request) }
+    }
+
+    public func data(from url: URL, delegate: URLSessionTaskDelegate?) async throws -> (Data, URLResponse) {
+        try await data(for: URLRequest(url: url), delegate: delegate)
+    }
+
+    public func upload(for request: URLRequest, from data: Data, delegate: URLSessionTaskDelegate?) async throws -> (Data, URLResponse) {
+        try await withPolicy(delegate) { try await $0.upload(for: request, from: data) }
+    }
+
+    public func upload(for request: URLRequest, fromFile file: URL, delegate: URLSessionTaskDelegate?) async throws -> (Data, URLResponse) {
+        try await withPolicy(delegate) { try await $0.upload(for: request, fromFile: file) }
+    }
+
+    public func download(for request: URLRequest, delegate: URLSessionTaskDelegate?) async throws -> (URL, URLResponse) {
+        try await withPolicy(delegate) { try await $0.download(for: request) }
+    }
+
+    public func download(from url: URL, delegate: URLSessionTaskDelegate?) async throws -> (URL, URLResponse) {
+        try await download(for: URLRequest(url: url), delegate: delegate)
     }
 }
 #endif

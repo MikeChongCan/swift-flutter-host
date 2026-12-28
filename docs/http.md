@@ -1,6 +1,6 @@
 # Web requests
 
-Foundation's own `URLSession` crashes there inside its runtime (0xC000001D) or loses answers when many requests run. The runtime stays the
+On Windows, Foundation's own `URLSession` crashes inside its runtime (0xC000001D) or loses answers when many requests run. The runtime stays the
 official one. `hostnet/` has a stand-in for `URLSession`: Swift on top, a small Rust library with its own threads below. Rust does not use
 libdispatch. On Android and Linux `HostNet` keeps Foundation's transport and adds the APIs below. On Apple's systems it adds nothing.
 
@@ -11,7 +11,7 @@ module with `import HostNet; typealias URLSession = HostNet.URLSession` (the sam
 A `URLProtocol` was tried first and is not enough: uploads from data, downloads with a delegate, credentials and progress need internal
 parts of Foundation.
 
-## How it works
+## How the Windows transport works
 - One request: Swift gives it to Rust, Rust sends events back on its own thread, Swift hands them to the delegate queue.
 - After the headers and after each piece Rust waits until Swift asks for more. So `suspend()`, a slow reader and a large download need no memory.
 - `ended` comes exactly once and last, also after a cancel or a panic. After it Rust does not touch Swift's memory.
@@ -46,6 +46,8 @@ and `dataTaskPublisher`.
 ## Android and Linux
 `HostNet` adapts async `URLSession` delegate policies to the completion callbacks that FoundationNetworking invokes. Apps can use either version of a method. When a delegate implements both, Foundation calls its completion-handler version. On Android, `import SwiftUI` brings in the HostNet delegate protocols. For a target that imports only Foundation, use the HostNet compiler flags above. A file that directly imports `FoundationNetworking` must use the `HostNet` delegate protocols, either qualified in that file or through aliases in its target.
 
+- For an explicit HostNet task delegate, async data, upload and download calls create a separate session with the same configuration and delegate queue. This ensures FoundationNetworking asks the delegate before following a redirect. The task belongs to that transport session. Cancel the awaiting Swift task to stop the request. Calls without a per-request delegate keep the original session.
+- For a HostNet data delegate, the session's `delegate` can be a forwarding object. With the default serial delegate queue, it holds incoming body chunks and completion in memory while the response decision is pending. Allowing the response drains those chunks in order. Cancelling discards them and delivers a cancellation error. Use a serial delegate queue to preserve event order.
 - Redirect, authentication, response, replacement body-stream and cache policies accept async implementations for events that FoundationNetworking delivers. Delayed requests need a background session and are unavailable on Android and Linux. Stream-resume callbacks with a body offset are unavailable.
 - `bytes(for:)`, `bytes(from:)` and `lines`. Redirect, authentication and response policy go to the delegate of the request, or else to the session's. A response veto throws `URLError.cancelled` before exposing a byte sequence. Turning a byte stream into a download or stream task is reported and cancels the request.
   Different from Apple's: each call has a connection of its own, and a slow reader does not slow the server down. What has come and is not

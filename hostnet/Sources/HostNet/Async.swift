@@ -92,33 +92,103 @@ extension URLSession {
     }
 }
 #else
-/// The delegate of a session for one request: Foundation gives the pieces of an answer only to the delegate of a session.
-/// Questions go on to the delegate that the app has.
-private final class Forwarder: NSObject, FoundationNetworking.URLSessionDataDelegate, @unchecked Sendable {
-    let stream: ByteStream
+/// Corelibs may deliver data and even finish the task before a response
+/// decision returns. Keep these events private until the policy allows them.
+private final class Forwarder: NSObject, FoundationNetworking.URLSessionDataDelegate,
+                               FoundationNetworking.URLSessionDownloadDelegate, @unchecked Sendable {
+    let stream: ByteStream?
     let delegate: FoundationNetworking.URLSessionDelegate?
     private var taskDelegate: FoundationNetworking.URLSessionTaskDelegate? { delegate as? FoundationNetworking.URLSessionTaskDelegate }
     private var dataDelegate: FoundationNetworking.URLSessionDataDelegate? { delegate as? FoundationNetworking.URLSessionDataDelegate }
+    private var downloads: FoundationNetworking.URLSessionDownloadDelegate? { delegate as? FoundationNetworking.URLSessionDownloadDelegate }
+    private struct Pending {
+        var pieces: [Data] = []
+        var finished = false
+        var error: Error?
+    }
     private let lock = NSLock()
+    private var pending: [Int: Pending] = [:]
+    private var rejected: Set<Int> = []
     private var hasAnswer = false
-    init(stream: ByteStream, delegate: FoundationNetworking.URLSessionDelegate?) { (self.stream, self.delegate) = (stream, delegate) }
+    init(stream: ByteStream?, delegate: FoundationNetworking.URLSessionDelegate?) { (self.stream, self.delegate) = (stream, delegate) }
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse, completionHandler: @escaping @Sendable (URLSession.ResponseDisposition) -> Void) {
+        let id = dataTask.taskIdentifier
+        lock.withLock { pending[id] = Pending() }
         let decide: @Sendable (URLSession.ResponseDisposition) -> Void = { [self] disposition in
-            let disposition = portableResponseDisposition(disposition)
-            if disposition == .allow {
-                lock.withLock { hasAnswer = true }
-                stream.begin(response)
+            let decision = portableResponseDisposition(disposition)
+            session.delegateQueue.addOperation { [self] in
+                let held = lock.withLock {
+                    let held = pending.removeValue(forKey: id)
+                    if decision == .cancel && held?.finished == false { rejected.insert(id) }
+                    if decision == .allow { hasAnswer = true }
+                    return held
+                }
+                guard let held else { return }
+                if decision == .allow {
+                    stream?.begin(response)
+                    for data in held.pieces { deliver(session, dataTask, data) }
+                } else {
+                    dataTask.cancel()
+                }
+                completionHandler(decision)
+                if held.finished { finish(session, dataTask, decision == .allow ? held.error : URLError(.cancelled)) }
             }
-            completionHandler(disposition)
         }
         guard let dataDelegate else { return decide(.allow) }
         dataDelegate.urlSession(session, dataTask: dataTask, didReceive: response, completionHandler: decide)
     }
 
-    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) { stream.push(data) }
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        let id = dataTask.taskIdentifier
+        let allowed = lock.withLock {
+            if pending[id] != nil { pending[id]?.pieces.append(data); return false }
+            return !rejected.contains(id)
+        }
+        if allowed { deliver(session, dataTask, data) }
+    }
+
+    private func deliver(_ session: URLSession, _ task: URLSessionDataTask, _ data: Data) {
+        if let stream { stream.push(data) }
+        else { dataDelegate?.urlSession(session, dataTask: task, didReceive: data) }
+    }
+
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-        stream.end(error ?? (lock.withLock { hasAnswer } ? nil : URLError(.badServerResponse)))
+        let id = task.taskIdentifier
+        let result: Error?? = lock.withLock {
+            if pending[id] != nil {
+                pending[id]?.finished = true
+                pending[id]?.error = error
+                return nil
+            }
+            return .some(rejected.remove(id) == nil ? error : URLError(.cancelled))
+        }
+        if let result { finish(session, task, result) }
+    }
+
+    private func finish(_ session: URLSession, _ task: URLSessionTask, _ error: Error?) {
+        if let stream { stream.end(error ?? (lock.withLock { hasAnswer } ? nil : URLError(.badServerResponse))) }
+        else { taskDelegate?.urlSession(session, task: task, didCompleteWithError: error) }
+    }
+
+    func urlSession(_ session: URLSession, didBecomeInvalidWithError error: Error?) {
+        if stream == nil { delegate?.urlSession(session, didBecomeInvalidWithError: error) }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didSendBodyData count: Int64, totalBytesSent sent: Int64, totalBytesExpectedToSend expected: Int64) {
+        taskDelegate?.urlSession(session, task: task, didSendBodyData: count, totalBytesSent: sent, totalBytesExpectedToSend: expected)
+    }
+
+    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
+        downloads?.urlSession(session, downloadTask: downloadTask, didFinishDownloadingTo: location)
+    }
+
+    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData count: Int64, totalBytesWritten written: Int64, totalBytesExpectedToWrite expected: Int64) {
+        downloads?.urlSession(session, downloadTask: downloadTask, didWriteData: count, totalBytesWritten: written, totalBytesExpectedToWrite: expected)
+    }
+
+    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didResumeAtOffset offset: Int64, expectedTotalBytes expected: Int64) {
+        downloads?.urlSession(session, downloadTask: downloadTask, didResumeAtOffset: offset, expectedTotalBytes: expected)
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
@@ -158,11 +228,17 @@ private final class Forwarder: NSObject, FoundationNetworking.URLSessionDataDele
 }
 
 extension URLSession {
+    public convenience init(configuration: URLSessionConfiguration, delegate: URLSessionDelegate?, delegateQueue: OperationQueue?) {
+        let handler: FoundationNetworking.URLSessionDelegate? = delegate is URLSessionDataDelegate
+            ? Forwarder(stream: nil, delegate: delegate) : delegate
+        self.init(configuration: configuration, delegate: handler, delegateQueue: delegateQueue)
+    }
+
     /// Uses a connection of its own. What has come and is not read yet waits in memory: Foundation cannot hold the server back here.
     public func bytes(for request: URLRequest, delegate: FoundationNetworking.URLSessionTaskDelegate? = nil) async throws -> (AsyncBytes, URLResponse) {
         let answer = Later<URLResponse>()
         let stream = ByteStream { answer.set($0) }
-        let session = URLSession(configuration: configuration, delegate: Forwarder(stream: stream, delegate: delegate ?? self.delegate), delegateQueue: nil)
+        let session = URLSession(configuration: configuration, delegate: Forwarder(stream: stream, delegate: delegate ?? (self.delegate as? Forwarder)?.delegate ?? self.delegate), delegateQueue: nil)
         let task = session.dataTask(with: request)
         // The session goes away with its request.
         defer { session.finishTasksAndInvalidate() }
