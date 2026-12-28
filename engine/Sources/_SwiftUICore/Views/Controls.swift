@@ -528,6 +528,10 @@ public struct ToggleStyleConfiguration {
     public var isMixed = false
 }
 
+extension ToggleStyleConfiguration.Label: _NamedLabel {
+    var _name: String? { MenuItems.title(of: content).0 }
+}
+
 @MainActor @preconcurrency
 public protocol ToggleStyle {
     associatedtype Body: View
@@ -626,6 +630,13 @@ public struct Toggle<Label: View>: View {
         self.label = label()
     }
 
+    /// A custom style can delegate to the platform toggle, keeping the original binding and label.
+    public init(_ configuration: ToggleStyleConfiguration) where Label == ToggleStyleConfiguration.Label {
+        self.isOn = configuration.$isOn
+        self.label = configuration.label
+        self.isMixed = { configuration.isMixed }
+    }
+
     /// One toggle for several values: on when all are on, mixed when some are; setting it sets all.
     public init<C: RandomAccessCollection>(sources: C, isOn: KeyPath<C.Element, Binding<Bool>>, @ViewBuilder label: () -> Label) {
         let bindings = sources.map { $0[keyPath: isOn] }
@@ -637,6 +648,8 @@ public struct Toggle<Label: View>: View {
     public var body: some View {
         if let customStyle {
             customStyle.make(ToggleStyleConfiguration(label: .init(content: AnyView(label)), isOn: isOn, isMixed: isMixed?() ?? false))
+                // A forwarded toggle must not re-enter the style that made it.
+                .environment(\.customToggleStyle, nil)
         } else if kind == .button {
             // A bordered button drawn selected while on (measured: a darker bezel, not the accent).
             Button { isOn.wrappedValue.toggle() } label: { label }
