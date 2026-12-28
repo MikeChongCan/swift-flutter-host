@@ -298,7 +298,8 @@ extension ServiceTests {
         #expect(first["action"] == ["share"] && first["subject"] == ["Note"])
         #expect(first["text"] == ["Héllo", "https://example.org/"])
         try await requests.answer(0, [])
-        let root = UIViewController()
+        _ = UIApplication.shared.connectedScenes
+        let root = try #require((host.session.graph._window as? UIWindow)?.rootViewController)
         let image = try #require(UIImage(data: Data("GIF89a".utf8) + [5, 0, 7, 0]))
         let share = UIActivityViewController(activityItems: [URL(fileURLWithPath: "/test.txt"), image], applicationActivities: nil)
         var answers: [Bool] = []
@@ -361,6 +362,8 @@ extension ServiceTests {
         let first = try #require(requests.sent.first?.body)
         #expect(first["action"] == ["save"] && first["name"] == ["Note.txt"])
         let destination = "content://documents/1"
+        let other = Host()
+        defer { withExtendedLifetime(other) {} }
         try await requests.answer(0, [destination])
         #expect(results.isEmpty)
         let write = try #require(requests.sent.last?.body)

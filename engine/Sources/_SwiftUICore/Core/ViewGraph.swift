@@ -119,7 +119,7 @@ public final class ViewGraph: AttributeGraphDelegate {
             if let backend { backend.presentMediaPicker(request, completion: completion) } else { completion(nil) }
         }
         #endif
-        rootEnvironment._fileDialogs = FileDialogPresenter { [weak backend] request, completion in
+        rootEnvironment._fileDialogs = FileDialogPresenter(backend: backend) { [weak backend] request, completion in
             if let backend { backend.presentFileDialog(request, completion: completion) } else { completion(nil) }
         }
         systemScheme = rootEnvironment.colorScheme

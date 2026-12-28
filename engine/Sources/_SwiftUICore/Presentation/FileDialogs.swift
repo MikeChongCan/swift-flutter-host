@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 
 /// Environment hook to the backend's native file panels.
 public struct FileDialogPresenter: @unchecked Sendable {
+    weak var backend: (any RenderBackend)? = nil
     let present: @MainActor (FileDialogRequest, @escaping @MainActor ([URL]?) -> Void) -> Void
 }
 
@@ -23,7 +24,7 @@ extension EnvironmentValues {
 struct _FileDialogModifier: ViewModifier {
     @Binding var isPresented: Bool
     let request: FileDialogRequest
-    let completion: @MainActor ([URL]?) -> Void
+    let completion: @MainActor ([URL]?, (any RenderBackend)?) -> Void
     @Environment(\._fileDialogs) private var dialogs
     @Environment(\.fileDialogOptions) private var options
 
@@ -33,9 +34,10 @@ struct _FileDialogModifier: ViewModifier {
             let binding = $isPresented
             var request = self.request
             request.options = options
-            dialogs.present(request) { urls in
+            let presenter = dialogs
+            presenter.present(request) { urls in
                 binding.wrappedValue = false
-                completion(urls)
+                completion(urls, presenter.backend)
             }
         }
     }
@@ -44,13 +46,13 @@ struct _FileDialogModifier: ViewModifier {
 #if canImport(UniformTypeIdentifiers)
 extension View {
     public func fileImporter(isPresented: Binding<Bool>, allowedContentTypes: [UTType], onCompletion: @escaping @MainActor (Result<URL, any Error>) -> Void) -> some View {
-        modifier(_FileDialogModifier(isPresented: isPresented, request: Self.openRequest(allowedContentTypes, multiple: false)) { urls in
+        modifier(_FileDialogModifier(isPresented: isPresented, request: Self.openRequest(allowedContentTypes, multiple: false)) { urls, _ in
             if let urls { onCompletion(urls.first.map { .success($0) } ?? .failure(CocoaError(.fileReadUnknown))) }
         })
     }
 
     public func fileImporter(isPresented: Binding<Bool>, allowedContentTypes: [UTType], allowsMultipleSelection: Bool, onCompletion: @escaping @MainActor (Result<[URL], any Error>) -> Void) -> some View {
-        modifier(_FileDialogModifier(isPresented: isPresented, request: Self.openRequest(allowedContentTypes, multiple: allowsMultipleSelection)) { urls in
+        modifier(_FileDialogModifier(isPresented: isPresented, request: Self.openRequest(allowedContentTypes, multiple: allowsMultipleSelection)) { urls, _ in
             if let urls { onCompletion(urls.isEmpty ? .failure(CocoaError(.fileReadUnknown)) : .success(urls)) }
         })
     }
@@ -58,10 +60,10 @@ extension View {
     /// Android stages the bytes locally before copying them to the chosen document.
     public func fileExporter(isPresented: Binding<Bool>, contentType: UTType, defaultFilename: String? = nil, write: @escaping @MainActor (URL) throws -> Void, onCompletion: @escaping @MainActor (Result<URL, any Error>) -> Void) -> some View {
         let request = FileDialogRequest(kind: .save, contentTypes: [contentType.identifier], defaultFilename: defaultFilename)
-        return modifier(_FileDialogModifier(isPresented: isPresented, request: request) { urls in
+        return modifier(_FileDialogModifier(isPresented: isPresented, request: request) { urls, backend in
             guard let urls else { return }
             guard let url = urls.first else { return onCompletion(.failure(CocoaError(.fileWriteUnknown))) }
-            exportFiles(to: url, folder: false, write: { file in
+            exportFiles(using: backend, to: url, folder: false, write: { file in
                 try write(file)
                 return [file]
             }) { result in onCompletion(result.map { $0[0] }) }
@@ -136,10 +138,10 @@ extension View {
         let documents = Array(documents)
         var request = FileDialogRequest(kind: .open, contentTypes: [UTType.folder.identifier], canChooseDirectories: true)
         request.exportsFolder = true
-        return modifier(_FileDialogModifier(isPresented: isPresented, request: request) { urls in
+        return modifier(_FileDialogModifier(isPresented: isPresented, request: request) { urls, backend in
             guard let urls else { return }
             guard let folder = urls.first else { return onCompletion(.failure(CocoaError(.fileWriteUnknown))) }
-            exportFiles(to: folder, folder: true, write: { folder in
+            exportFiles(using: backend, to: folder, folder: true, write: { folder in
                 var written: [URL] = []
                 for (index, document) in documents.enumerated() {
                     let url = folder.appendingPathComponent("Untitled \(index + 1)").appendingPathExtension(contentType.preferredFilenameExtension ?? "")
@@ -153,7 +155,7 @@ extension View {
 
     /// Imports with a cancellation callback.
     public func fileImporter(isPresented: Binding<Bool>, allowedContentTypes: [UTType], allowsMultipleSelection: Bool, onCompletion: @escaping @MainActor (Result<[URL], any Error>) -> Void, onCancellation: @escaping @MainActor () -> Void) -> some View {
-        modifier(_FileDialogModifier(isPresented: isPresented, request: Self.openRequest(allowedContentTypes, multiple: allowsMultipleSelection)) { urls in
+        modifier(_FileDialogModifier(isPresented: isPresented, request: Self.openRequest(allowedContentTypes, multiple: allowsMultipleSelection)) { urls, _ in
             if let urls { onCompletion(urls.isEmpty ? .failure(CocoaError(.fileReadUnknown)) : .success(urls)) } else { onCancellation() }
         })
     }
@@ -167,7 +169,7 @@ extension View {
         let files = Array(files)
         var request = FileDialogRequest(kind: .open, contentTypes: [UTType.folder.identifier], canChooseDirectories: true)
         request.options.confirmationLabel = "Move"
-        return modifier(_FileDialogModifier(isPresented: isPresented, request: request) { urls in
+        return modifier(_FileDialogModifier(isPresented: isPresented, request: request) { urls, _ in
             guard let folder = urls?.first else { return }
             #if os(Android)
             UnsupportedNotes.shared.add("fileMover")
@@ -221,7 +223,7 @@ public enum FileDialogs {
     }
 }
 
-@MainActor private func exportFiles(to destination: URL, folder: Bool, write: (URL) throws -> [URL],
+@MainActor private func exportFiles(using backend: (any RenderBackend)?, to destination: URL, folder: Bool, write: (URL) throws -> [URL],
                                     completion: @escaping @MainActor (Result<[URL], any Error>) -> Void) {
     guard destination.scheme == "content" else { return completion(Result { try write(destination) }) }
     let manager = FileManager.default
@@ -230,7 +232,7 @@ public enum FileDialogs {
         try manager.createDirectory(at: scratch, withIntermediateDirectories: true)
         let files = try write(folder ? scratch : scratch.appendingPathComponent("export"))
         let options = ["destination": [destination.absoluteString], "files": files.map(\.path), "folder": [String(folder)]]
-        guard FileDialogs.backend?.systemActivity("write", options: options, completion: { values in
+        guard backend?.systemActivity("write", options: options, completion: { values in
             try? manager.removeItem(at: scratch)
             let urls = values?.compactMap { URL(string: $0) }
             if let urls, urls.count == files.count { completion(.success(urls)) }
