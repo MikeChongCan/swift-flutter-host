@@ -1,0 +1,37 @@
+#!/bin/bash
+# Run outside the source checkout, with only the consumer, exports and archive.
+set -euo pipefail
+mkdir framework
+tar xzf files/swift-flutter-host-*.tar.gz --strip-components 1 -C framework
+tar xzf files/consumer.tar.gz
+cat framework/manifest.json
+du -sh files/*.tar.gz framework
+
+# Another Swift version gives a clear error at once
+mkdir other
+printf '#!/bin/sh\necho "Swift version 6.4.3 (swift-6.4.3-RELEASE)"\n' > other/swift
+chmod +x other/swift
+if PATH=$PWD/other:$PATH framework/tools/android-swift consumer/swift consumer/app > error.txt 2>&1; then cat error.txt; exit 1; fi
+cat error.txt
+grep -q "made with swift-$SWIFT_VERSION-RELEASE" error.txt
+[ "$(wc -l < error.txt)" -le 4 ]
+
+# Build the Swift library
+SECONDS=0
+framework/tools/android-swift consumer/swift consumer/app -v > log.txt 2>&1 || { tail -c 30000 log.txt; exit 1; }
+seconds=$SECONDS
+tail -5 log.txt
+consumer/check-build framework log.txt Gate0
+echo "Swift library for Android on $RUNNER_OS: $seconds s with the archive, $1 s from the source (Linux)" | tee -a "$GITHUB_STEP_SUMMARY"
+
+# It was built with the right NDK
+grep -oE 'ndk/[0-9.]+' log.txt | sort | uniq -c
+[ "$(grep -oE 'ndk/[0-9]+\.[0-9]+\.[0-9]+' log.txt | sort -u)" = "ndk/$NDK_VERSION" ]
+
+# It offers the same to Dart and Java as a build from the source
+nm=("$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/*/bin/llvm-nm)
+"${nm[0]}" -D --defined-only --format=just-symbols \
+  consumer/app/android/app/src/main/jniLibs/arm64-v8a/libgate0.so | grep -E '^(sf|gate0|Java)_|^JNI_' | LC_ALL=C sort | grep -vx gate0_umbrella | diff files/exports.txt -
+
+# Each module can be used
+framework/tools/android-swift consumer/everything consumer/everything-app
