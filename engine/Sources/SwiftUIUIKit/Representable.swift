@@ -146,8 +146,8 @@ private final class ControllerProvider<R: UIViewControllerRepresentable>: _Platf
     private var navigation: UINavigationController?
 
     func attachNavigation(_ environment: EnvironmentValues) {
-        guard let gate = environment._interactivePop, let pages = environment._navigationPages else { return }
-        let stack = navigation ?? UINavigationController()
+        guard navigation == nil, environment._interactivePop != nil, let pages = environment._navigationPages else { return }
+        let stack = UINavigationController()
         navigation = stack
         stack.mirror(pages)
         controller.navigationController = stack
