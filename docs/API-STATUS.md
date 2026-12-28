@@ -8,12 +8,12 @@ Made by `tools/api-status.sh`; do not edit by hand. Compared with the public, no
 
 | | Declared |
 |---|---|
-| View modifiers, by name (`padding`) | **349 of 403 (87%)** |
+| View modifiers, by name (`padding`) | **350 of 403 (87%)** |
 | of these, modifiers that compile but **do nothing** | 32, of which 30 are reported to the app |
-| View modifiers, each form (`padding(_:_:)`) | 449 of 556 (81%) |
+| View modifiers, each form (`padding(_:_:)`) | 450 of 556 (81%) |
 | Views (types that conform to `View`) | **91 of 120 (76%)** |
 | All types and protocols | 492 of 726 (68%) |
-| Their members: functions, properties, initializers | 2245 of 4645 (48%) |
+| Their members: functions, properties, initializers | 2247 of 4645 (48%) |
 
 A form counts when its name and argument labels are the same. Two forms that differ only in types count as one. Members that the engine gives in another way (for example from a protocol) count as missing, so the last row is a lower limit. The engine is read as built for macOS, plus the types and modifiers that it has only on other systems.
 
@@ -106,8 +106,8 @@ A form counts when its name and argument labels are the same. Two forms that dif
 | contentShape | no report |
 | contextMenu | no report |
 | onHover | missing: onHover |
-| onDrag | missing: onDrag |
-| dropDestination | missing: onDrop |
+| onDrag | missing: drag and drop (single item within this view only) |
+| dropDestination | missing: drag and drop (single item within this view only) |
 | onKeyPress | no report |
 | keyboardShortcut | no report |
 | help | missing: help |
@@ -162,7 +162,7 @@ A form counts when its name and argument labels are the same. Two forms that dif
 | Navigation, tabs, toolbar | 28 of 39 (72%) |
 | Sheets, alerts, menus, files | 33 of 34 (97%) |
 | Lists and scrolling | 37 of 42 (88%) |
-| Text, keyboard, input | 44 of 47 (94%) |
+| Text, keyboard, input | 45 of 47 (96%) |
 | Gestures, focus, drag, hover | 32 of 37 (86%) |
 | Animation and transitions | 13 of 13 (100%) |
 | Drawing and effects | 47 of 54 (87%) |
@@ -196,9 +196,9 @@ A form counts when its name and argument labels are the same. Two forms that dif
 
 </details>
 
-<details><summary>Modifiers, Text, keyboard, input: 3</summary>
+<details><summary>Modifiers, Text, keyboard, input: 2</summary>
 
-`lineHeight`, `textInputBorderShape`, `textRenderer`
+`textInputBorderShape`, `textRenderer`
 
 </details>
 
