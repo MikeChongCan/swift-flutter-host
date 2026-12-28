@@ -6,19 +6,25 @@ import 'gate.dart';
 Future<void> httpPolicy() async {
   final check = gate.library.lookupFunction<Int32 Function(Int32), int Function(int)>('gate0_http_policy');
   final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-  var origins = 0, targets = 0, targetAuthorization = 0;
+  // Bit order is shared with HTTPPolicy.swift. No URL or credential values in diagnostics.
+  const names = ['control', 'session', 'task', 'callback', 'bytes', 'response', 'permit', 'plain', 'shared', 'configured', 'same'];
+  const follows = {'control', 'permit', 'plain', 'shared', 'configured', 'same'};
+  final origins = <String, int>{}, targets = <String, int>{}, credentials = <String, int>{};
+  void count(Map<String, int> ledger, String key) => ledger[key] = (ledger[key] ?? 0) + 1;
   final requests = server.listen((request) async {
     final response = request.response;
+    final name = request.uri.queryParameters['case'] ?? '';
     final authorized = request.headers.value(HttpHeaders.authorizationHeader) == 'Bearer test-only';
     switch (request.uri.path) {
       case '/policy-redirect':
         response.statusCode = authorized ? HttpStatus.found : HttpStatus.badRequest;
-        if (authorized) origins++;
-        response.headers.set(HttpHeaders.locationHeader, 'http://localhost:${server.port}/policy-target');
+        if (authorized) count(origins, name);
+        final host = name == 'same' ? '127.0.0.1' : 'localhost';
+        response.headers.set(HttpHeaders.locationHeader, 'http://$host:${server.port}/policy-target?case=$name');
         response.write('moved');
       case '/policy-target':
-        targets++;
-        if (request.headers[HttpHeaders.authorizationHeader] != null) targetAuthorization++;
+        count(targets, name);
+        if (request.headers[HttpHeaders.authorizationHeader] != null) count(credentials, name);
         response.write('reachable');
       case '/policy-response':
         response.write('must not be read');
@@ -31,12 +37,20 @@ Future<void> httpPolicy() async {
     check(server.port);
     final elapsed = Stopwatch()..start();
     var result = check(0);
-    while (result == 0 && elapsed.elapsed < const Duration(seconds: 12)) {
+    while (result == 0 && elapsed.elapsed < const Duration(seconds: 35)) {
       await Future<void>.delayed(const Duration(milliseconds: 20));
       result = check(0);
     }
-    gate.check('http-policy', result == 1 && origins == 4 && targets == 1 && targetAuthorization == 0,
-        'Swift=$result authorized-origins=$origins other-host=$targets other-host-authorization=$targetAuthorization');
+    final failures = <String>[];
+    for (final (i, name) in names.indexed) {
+      if (result < 0 && (-result & (1 << i)) != 0) failures.add('$name:swift');
+      if ((origins[name] ?? 0) != (name == 'control' || name == 'response' ? 0 : 1)) failures.add('$name:origin');
+      if ((targets[name] ?? 0) != (follows.contains(name) ? 1 : 0)) failures.add('$name:target');
+      if ((credentials[name] ?? 0) != (name == 'same' ? 1 : 0)) failures.add('$name:authorization');
+    }
+    if (targets.keys.any((name) => !names.contains(name))) failures.add('unexpected-target');
+    gate.check('http-policy', result == 1 && failures.isEmpty,
+        'Swift=$result failures=${failures.join(",")} authorized-origins=${origins.length} targets=${targets.length}');
   } finally {
     await server.close(force: true);
     await requests.cancel();

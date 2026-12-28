@@ -2,14 +2,18 @@
 import Foundation
 import FoundationNetworking
 
-// FoundationNetworking calls the completion-handler requirements. The refinements pick a
-// different default witness for each, while a delegate's own completion implementation still wins.
+// Declare both styles on the same protocol. A concrete completion witness wins,
+// otherwise the default witness asks the async requirement.
 public protocol URLSessionDelegate: FoundationNetworking.URLSessionDelegate {
+    func urlSession(_ session: URLSession, didBecomeInvalidWithError error: Error?)
+    func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge,
+                           completionHandler: @escaping @Sendable (URLSession.AuthChallengeDisposition, URLCredential?) -> Void)
     func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge) async
         -> (URLSession.AuthChallengeDisposition, URLCredential?)
 }
 
 extension URLSessionDelegate {
+    public func urlSession(_ session: URLSession, didBecomeInvalidWithError error: Error?) {}
     public func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge) async
         -> (URLSession.AuthChallengeDisposition, URLCredential?) { (.performDefaultHandling, nil) }
 
@@ -23,6 +27,15 @@ extension URLSessionDelegate {
 }
 
 public protocol URLSessionTaskDelegate: URLSessionDelegate, FoundationNetworking.URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?)
+    func urlSession(_ session: URLSession, task: URLSessionTask, didSendBodyData bytesSent: Int64, totalBytesSent: Int64, totalBytesExpectedToSend: Int64)
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                           newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void)
+    func urlSession(_ session: URLSession, task: URLSessionTask, didReceive challenge: URLAuthenticationChallenge,
+                           completionHandler: @escaping @Sendable (URLSession.AuthChallengeDisposition, URLCredential?) -> Void)
+    func urlSession(_ session: URLSession, task: URLSessionTask, willBeginDelayedRequest request: URLRequest,
+                           completionHandler: @escaping @Sendable (URLSession.DelayedRequestDisposition, URLRequest?) -> Void)
+    func urlSession(_ session: URLSession, task: URLSessionTask, needNewBodyStream completionHandler: @escaping @Sendable (InputStream?) -> Void)
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest) async -> URLRequest?
     func urlSession(_ session: URLSession, task: URLSessionTask, didReceive challenge: URLAuthenticationChallenge) async
@@ -33,6 +46,8 @@ public protocol URLSessionTaskDelegate: URLSessionDelegate, FoundationNetworking
 }
 
 extension URLSessionTaskDelegate {
+    public func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {}
+    public func urlSession(_ session: URLSession, task: URLSessionTask, didSendBodyData bytesSent: Int64, totalBytesSent: Int64, totalBytesExpectedToSend: Int64) {}
     public func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                            newRequest request: URLRequest) async -> URLRequest? { request }
 
@@ -44,7 +59,7 @@ extension URLSessionTaskDelegate {
     public func urlSession(_ session: URLSession, task: URLSessionTask, didReceive challenge: URLAuthenticationChallenge) async
         -> (URLSession.AuthChallengeDisposition, URLCredential?) {
         await withCheckedContinuation { result in
-            (session.delegate ?? self).urlSession(session, didReceive: challenge) { disposition, credential in
+            (session.policy ?? self).urlSession(session, didReceive: challenge) { disposition, credential in
                 result.resume(returning: (disposition, credential))
             }
         }
@@ -76,7 +91,12 @@ extension URLSessionTaskDelegate {
     }
 }
 
-public protocol URLSessionDataDelegate: URLSessionTaskDelegate, FoundationNetworking.URLSessionDataDelegate {
+public protocol URLSessionDataDelegate: URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data)
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
+                           completionHandler: @escaping @Sendable (URLSession.ResponseDisposition) -> Void)
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, willCacheResponse proposedResponse: CachedURLResponse,
+                           completionHandler: @escaping @Sendable (CachedURLResponse?) -> Void)
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse) async
         -> URLSession.ResponseDisposition
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, willCacheResponse proposedResponse: CachedURLResponse) async
@@ -84,6 +104,7 @@ public protocol URLSessionDataDelegate: URLSessionTaskDelegate, FoundationNetwor
 }
 
 extension URLSessionDataDelegate {
+    public func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {}
     public func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse) async
         -> URLSession.ResponseDisposition { .allow }
 
@@ -104,8 +125,22 @@ extension URLSessionDataDelegate {
     }
 }
 
-public protocol URLSessionDownloadDelegate: URLSessionTaskDelegate, FoundationNetworking.URLSessionDownloadDelegate {}
-public protocol URLSessionWebSocketDelegate: URLSessionTaskDelegate, FoundationNetworking.URLSessionWebSocketDelegate {}
+public protocol URLSessionDownloadDelegate: URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL)
+    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData count: Int64, totalBytesWritten written: Int64, totalBytesExpectedToWrite expected: Int64)
+    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didResumeAtOffset offset: Int64, expectedTotalBytes expected: Int64)
+}
+
+extension URLSessionDownloadDelegate {
+    public func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData count: Int64, totalBytesWritten written: Int64, totalBytesExpectedToWrite expected: Int64) {}
+    public func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didResumeAtOffset offset: Int64, expectedTotalBytes expected: Int64) {}
+}
+
+public protocol URLSessionWebSocketDelegate: URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, webSocketTask: URLSessionWebSocketTask, didOpenWithProtocol protocolName: String?)
+    func urlSession(_ session: URLSession, webSocketTask: URLSessionWebSocketTask, didCloseWith closeCode: URLSessionWebSocketTask.CloseCode, reason: Data?)
+}
+
 
 func portableResponseDisposition(_ disposition: URLSession.ResponseDisposition) -> URLSession.ResponseDisposition {
     switch disposition {
@@ -117,40 +152,4 @@ func portableResponseDisposition(_ disposition: URLSession.ResponseDisposition) 
     }
 }
 
-// The corelibs async entry points can skip a task-specific redirect delegate.
-// Install it on the transport session, where the same request reliably asks it.
-// Calls without a delegate keep the original session and its connection pool.
-extension URLSession {
-    private func withPolicy<Value>(_ policy: URLSessionTaskDelegate?,
-                                   _ send: (URLSession) async throws -> Value) async rethrows -> Value {
-        guard let policy else { return try await send(self) }
-        let transport = URLSession(configuration: configuration, delegate: policy, delegateQueue: delegateQueue)
-        defer { transport.finishTasksAndInvalidate() }
-        return try await send(transport)
-    }
-
-    public func data(for request: URLRequest, delegate: URLSessionTaskDelegate?) async throws -> (Data, URLResponse) {
-        try await withPolicy(delegate) { try await $0.data(for: request) }
-    }
-
-    public func data(from url: URL, delegate: URLSessionTaskDelegate?) async throws -> (Data, URLResponse) {
-        try await data(for: URLRequest(url: url), delegate: delegate)
-    }
-
-    public func upload(for request: URLRequest, from data: Data, delegate: URLSessionTaskDelegate?) async throws -> (Data, URLResponse) {
-        try await withPolicy(delegate) { try await $0.upload(for: request, from: data) }
-    }
-
-    public func upload(for request: URLRequest, fromFile file: URL, delegate: URLSessionTaskDelegate?) async throws -> (Data, URLResponse) {
-        try await withPolicy(delegate) { try await $0.upload(for: request, fromFile: file) }
-    }
-
-    public func download(for request: URLRequest, delegate: URLSessionTaskDelegate?) async throws -> (URL, URLResponse) {
-        try await withPolicy(delegate) { try await $0.download(for: request) }
-    }
-
-    public func download(from url: URL, delegate: URLSessionTaskDelegate?) async throws -> (URL, URLResponse) {
-        try await download(for: URLRequest(url: url), delegate: delegate)
-    }
-}
 #endif
