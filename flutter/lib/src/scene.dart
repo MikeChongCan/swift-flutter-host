@@ -49,6 +49,12 @@ enum NodeKind {
   static NodeKind of(int code) => _byCode[code] ?? (throw FormatException('unknown node kind $code'));
 }
 
+/// Field line byte, shared with Wire.FieldFlag in Swift.
+abstract final class _FieldFlag {
+  static const multiline = 1, strike = 2, wraps = 4;
+  static const center = 8, trailing = 16, rightToLeft = 32;
+}
+
 class FieldContent {
   FieldContent.read(WireReader reader)
     : hasResolvedType = reader.minor >= 1,
@@ -72,9 +78,15 @@ class FieldContent {
   final ui.Color color;
   final bool isEnabled, isSecure, wantsFocus;
   final int _lineFlags;
-  bool get isMultiline => _lineFlags & 1 != 0;
-  bool get isStruckThrough => _lineFlags & 2 != 0;
-  bool get wrapsWithAction => _lineFlags & 4 != 0 && const {1, 2, 3, 6, 8}.contains(submitLabel);
+  bool get isMultiline => _lineFlags & _FieldFlag.multiline != 0;
+  bool get isStruckThrough => _lineFlags & _FieldFlag.strike != 0;
+  bool get wrapsWithAction => _lineFlags & _FieldFlag.wraps != 0 && const {1, 2, 3, 6, 8}.contains(submitLabel);
+  ui.TextAlign get textAlign {
+    if (_lineFlags & _FieldFlag.center != 0) return ui.TextAlign.center;
+    return _lineFlags & _FieldFlag.trailing != 0 ? ui.TextAlign.end : ui.TextAlign.start;
+  }
+  ui.TextDirection get textDirection =>
+      _lineFlags & _FieldFlag.rightToLeft != 0 ? ui.TextDirection.rtl : ui.TextDirection.ltr;
   int submitLabel = 0;
   int keyboard = 0, capitalization = 0;
   bool disableCorrection = false;

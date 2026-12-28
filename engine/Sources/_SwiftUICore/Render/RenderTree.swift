@@ -114,6 +114,7 @@ public struct ResolvedTextField: Equatable, Sendable {
     public var showsFormattingControls = false
     /// Text alignment (`multilineTextAlignment`).
     public var alignment: TextAlignment = .leading
+    public var layoutDirection: LayoutDirection = .leftToRight
     /// Soft keyboard (`keyboardType`; UIKeyboardType raw value, 0 = default).
     public var keyboardType = 0
     /// `textInputAutocapitalization`: nil default, 0 never, 1 words, 2 sentences, 3 characters.

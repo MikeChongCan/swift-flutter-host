@@ -563,12 +563,15 @@ public final class FlutterBackend: RenderBackend {
             operations.bool(field.isSecure)
             // Low bit preserves wrapping for older readers. Only a vertical field can
             // wrap its display while asking Android for a single-line IME action.
-            var lines: UInt8 = field.isMultiline || field.wraps ? 1 : 0
+            var lines: UInt8 = field.isMultiline || field.wraps ? Wire.FieldFlag.multiline : 0
             if let strike = field.strikethroughStyle {
-                lines |= 2
+                lines |= Wire.FieldFlag.strike
                 if strike.pattern != .solid || strike.color != nil { report("TextField: using a solid strike in the text color", node) }
             }
-            if field.wraps { lines |= 4 }
+            if field.wraps { lines |= Wire.FieldFlag.wraps }
+            if field.alignment == .center { lines |= Wire.FieldFlag.center }
+            if field.alignment == .trailing { lines |= Wire.FieldFlag.trailing }
+            if field.layoutDirection == .rightToLeft { lines |= Wire.FieldFlag.rightToLeft }
             operations.u8(lines)
             operations.bool(field.wantsFocus)
             if field.submitLabel != nil || field.keyboardScheme != nil {

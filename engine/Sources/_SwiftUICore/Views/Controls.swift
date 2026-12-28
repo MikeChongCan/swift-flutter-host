@@ -1001,7 +1001,7 @@ struct _TextInput: View {
                 isFindEnabled: !env.findDisabled, showsFindNavigator: env.findNavigatorPresented?.wrappedValue ?? false,
                 isAutocorrectionDisabled: env.autocorrectionDisabled, contentType: env._textContentType,
                 writingTools: env.writingToolsBehavior, showsFormattingControls: env.textInputFormattingControlVisibility == .visible,
-                alignment: env.multilineTextAlignment
+                alignment: env.multilineTextAlignment, layoutDirection: env.layoutDirection
             )
             if env.interfaceFamily == .phone {
                 resolved.strikethroughStyle = env.textStrikethrough.map {
