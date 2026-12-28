@@ -293,6 +293,24 @@ check("portable-policy") {
     let delta = zip(after, before).map { $0 - $1 }
     try await expect(delta == [4, 1, 0], "authorized origin requests, destination requests, destination authorization: \(delta)")
 
+    let permitting = Recorder()
+    permitting.follow = { next in
+        var copy = next
+        copy.setValue("Bearer test-only", forHTTPHeaderField: "Authorization")
+        return copy
+    }
+    let configured = fresh { $0.httpAdditionalHeaders = ["aUtHoRiZaTiOn": "Bearer test-only"] }
+    defer { configured.finishTasksAndInvalidate() }
+    let allowed = try await [
+        plain.data(for: request, delegate: permitting),
+        plain.data(for: request),
+        URLSession.shared.data(for: request),
+        configured.data(from: url("/policy-redirect")),
+    ]
+    let followed = zip(try await ledger(), after).map { $0 - $1 }
+    try await expect(allowed.allSatisfy { text($0.0) == "reachable" } && followed == [4, 4, 0]
+                     && permitting.calls.now.contains("redirect 302"), "followed origin, destination, authorization: \(followed)")
+
     let responsePolicy = AsyncPolicy()
     let responseSession = fresh({ $0.timeoutIntervalForRequest = 3 }, responsePolicy)
     defer { responseSession.finishTasksAndInvalidate() }

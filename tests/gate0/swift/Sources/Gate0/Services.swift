@@ -108,15 +108,58 @@ struct Services: View {
 private func checkPrivateFolders() {
     let files = FileManager.default
     let home = ProcessInfo.processInfo.environment["HOME"] ?? ""
-    let root = URL(fileURLWithPath: home).resolvingSymlinksInPath().path
+    let root = URL(fileURLWithPath: home, isDirectory: true).resolvingSymlinksInPath().path
+
+    func isBelowHome(_ directory: URL) -> Bool {
+        let target = directory.standardizedFileURL
+        var ancestor = target
+        // Resolving a missing leaf can leave symlinks in the whole path unresolved.
+        while !files.fileExists(atPath: ancestor.path) {
+            guard (try? files.destinationOfSymbolicLink(atPath: ancestor.path)) == nil else { return false }
+            let parent = ancestor.deletingLastPathComponent()
+            guard parent.path != ancestor.path else { return false }
+            ancestor = parent
+        }
+        let resolved = ancestor.resolvingSymlinksInPath().path
+        return resolved.hasPrefix(root + "/") || (resolved == root && ancestor.path != target.path)
+    }
+
     var passed = 0
     for (name, directory) in [("documents", URL.documentsDirectory), ("support", URL.applicationSupportDirectory)] {
-        do {
-            guard !home.isEmpty, root != "/", directory.resolvingSymlinksInPath().path.hasPrefix(root + "/") else {
+        guard home.hasPrefix("/"), root != "/", files.fileExists(atPath: root) else {
+            sf_log("GATE folders \(name) FAIL private home unavailable")
+            continue
+        }
+        guard isBelowHome(directory) else {
+            if directory.standardizedFileURL == files.temporaryDirectory.standardizedFileURL {
+                sf_log("GATE folders \(name) FAIL temporary directory fallback")
+            } else if files.homeDirectoryForCurrentUser.resolvingSymlinksInPath().path != root {
+                sf_log("GATE folders \(name) FAIL Foundation home differs from private home")
+            } else {
                 sf_log("GATE folders \(name) FAIL outside private home")
+            }
+            continue
+        }
+        if name == "documents" {
+            let expected = URL(fileURLWithPath: root, isDirectory: true).appendingPathComponent("Documents", isDirectory: true)
+            var isDirectory: ObjCBool = false
+            guard files.fileExists(atPath: directory.path, isDirectory: &isDirectory), isDirectory.boolValue,
+                  directory.resolvingSymlinksInPath().path == expected.resolvingSymlinksInPath().path else {
+                sf_log("GATE folders documents FAIL private Documents directory unavailable at startup")
                 continue
             }
+        }
+        do {
             try files.createDirectory(at: directory, withIntermediateDirectories: true)
+        } catch {
+            sf_log("GATE folders \(name) FAIL create directory")
+            continue
+        }
+        guard directory.resolvingSymlinksInPath().path.hasPrefix(root + "/") else {
+            sf_log("GATE folders \(name) FAIL outside private home after creation")
+            continue
+        }
+        do {
             let marker = directory.appendingPathComponent("gate-folder-\(name)")
             let bytes = Data(name.utf8)
             let existed = files.fileExists(atPath: marker.path)
@@ -128,7 +171,7 @@ private func checkPrivateFolders() {
             sf_log("GATE folders \(name) PASS \(existed ? "reopened" : "created")")
             passed += 1
         } catch {
-            sf_log("GATE folders \(name) FAIL \(error.localizedDescription)")
+            sf_log("GATE folders \(name) FAIL write or read marker")
         }
     }
     sf_log("GATE folders DONE \(passed)/2")
