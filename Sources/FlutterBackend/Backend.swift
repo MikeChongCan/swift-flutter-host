@@ -471,6 +471,13 @@ public final class FlutterBackend: RenderBackend {
                 operations.u8(field.submitLabel?.rawValue ?? 0)
                 operations.bool(field.keyboardScheme == .dark)
             }
+            if field.inputKeyboard != 0 || field.autocapitalization != nil || field.isAutocorrectionDisabled || !field.autofillHint.isEmpty {
+                begin(.inputTraits, view.id)
+                operations.u8(field.inputKeyboard)
+                operations.u8(UInt8(clamping: field.autocapitalization ?? 0))
+                operations.bool(field.isAutocorrectionDisabled)
+                operations.string(field.autofillHint)
+            }
             if let label = field.submitLabel {
                 switch label {
                 case .join, .route, .continue: report("submitLabel: \(label)", node)

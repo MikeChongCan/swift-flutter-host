@@ -71,6 +71,9 @@ class FieldContent {
   final ui.Color color;
   final bool isEnabled, isSecure, isMultiline, wantsFocus;
   int submitLabel = 0;
+  int keyboard = 0, capitalization = 0;
+  bool disableCorrection = false;
+  String autofillHint = '';
   bool? darkKeyboard;
 }
 
@@ -762,6 +765,12 @@ class Scene {
       case 0xa0:
         node.wantsFocus = reader.flag();
         _focusable.add(node);
+      case 0xa1:
+        node.field!
+          ..keyboard = reader.u8()
+          ..capitalization = reader.u8()
+          ..disableCorrection = reader.flag()
+          ..autofillHint = reader.string();
       default:
         throw FormatException('unknown operation $op');
     }

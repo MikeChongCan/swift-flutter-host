@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import 'package:flutter/services.dart' show TextCapitalization;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:swift_host/swift_host.dart';
@@ -220,6 +221,35 @@ void main() {
     expect(library.events, ['focusGained 1', 'edit 1 "text 1" 6..6', 'focusLost 1', 'focusGained 2', 'edit 2 "text 2" 6..6']);
     library.events.clear();
   }
+
+  testWidgets('input traits reach the editor and a replacement resets the old hints', (tester) async {
+    final writer = Writer();
+    _field(writer, 1);
+    writer
+      ..op(0xa1, 1)
+      ..u8(8)
+      ..u8(2)
+      ..u8(1)
+      ..string('oneTimeCode')
+      ..op(3, 1)
+      ..f32s([0, 0, 250, 44])
+      ..children(0, [1]);
+    await showBatch(tester, writer.batch(minor: 4));
+    EditableText editor() => tester.widget<EditableText>(find.byType(EditableText));
+    expect(editor().keyboardType, const TextInputType.numberWithOptions(decimal: true));
+    expect(editor().textCapitalization, TextCapitalization.sentences);
+    expect(editor().autocorrect, isFalse);
+    expect(editor().enableSuggestions, isFalse);
+    expect(editor().autofillHints, ['oneTimeCode']);
+    final reset = Writer();
+    _field(reset, 1, create: false);
+    library.batch(reset.batch(minor: 4));
+    host.drain();
+    await tester.pump();
+    expect(editor().keyboardType, TextInputType.text);
+    expect(editor().autofillHints, isNull);
+    expect(editor().autocorrect, isTrue);
+  });
 
   testWidgets('a preferred scheme and submit label update the existing editor', (tester) async {
     final writer = Writer();

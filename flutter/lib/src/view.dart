@@ -5,7 +5,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart' show defaultTargetPlatform, kDebugMode, listEquals;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart' show BackdropFilterLayer, BoxParentData, LayerHandle, OffsetLayer, PipelineOwner, RenderProxyBox, RenderShiftedBox, RenderStack;
-import 'package:flutter/services.dart' show SystemUiOverlayStyle, TextInputAction;
+import 'package:flutter/services.dart' show SystemUiOverlayStyle, TextCapitalization, TextInputAction;
 import 'package:flutter/widgets.dart';
 
 import 'host.dart';
@@ -945,9 +945,24 @@ class SwiftTextFieldState extends State<SwiftTextField> {
       onSubmitted: (_) => widget.host.send(HostEvent.submit, _id),
       onEditingComplete: () {},
       selectionControls: null,
-      autocorrect: true,
-      enableSuggestions: true,
-      keyboardType: content.isMultiline ? TextInputType.multiline : TextInputType.text,
+      autocorrect: !content.disableCorrection && !content.isSecure,
+      enableSuggestions: !content.disableCorrection && !content.isSecure,
+      autofillHints: content.autofillHint.isEmpty ? null : [content.autofillHint],
+      textCapitalization: switch (content.capitalization) {
+        1 => TextCapitalization.words,
+        2 => TextCapitalization.sentences,
+        3 => TextCapitalization.characters,
+        _ => TextCapitalization.none,
+      },
+      keyboardType: switch (content.keyboard) {
+        3 => TextInputType.url,
+        4 => TextInputType.number,
+        5 => TextInputType.phone,
+        7 => TextInputType.emailAddress,
+        8 => const TextInputType.numberWithOptions(decimal: true),
+        10 => TextInputType.webSearch,
+        _ => content.isMultiline ? TextInputType.multiline : TextInputType.text,
+      },
     );
     // Shift the editor itself so taps, selection, composition and the caret follow the glyphs.
     Widget aligned(Widget child) => lines == null

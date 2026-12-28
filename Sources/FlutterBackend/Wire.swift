@@ -7,7 +7,7 @@ import _SwiftUICore
 enum Wire {
     static let magic: UInt32 = 0x3142_4653 // "SFB1"
     static let major: UInt16 = 2
-    static let minor: UInt16 = 3
+    static let minor: UInt16 = 4
     static let headerLength = 24
 
     enum Op: UInt8 {
@@ -24,7 +24,7 @@ enum Wire {
         case imageReference
         /// Follows bitmap content for tiled or capped images. Each new content resets it.
         case resizeImage
-        case scheme = 0x9c, fieldOptions, spokenDetails, keyInterest, focusable
+        case scheme = 0x9c, fieldOptions, spokenDetails, keyInterest, focusable, inputTraits
     }
 
     /// What Dart can do for a screen reader. It asks for it by the place in the list (Session.Event.accessibilityAction).
@@ -498,14 +498,30 @@ extension Font.Resolved {
 }
 
 extension ResolvedTextField {
+    // Only forward input types with a corresponding Flutter keyboard. Keep reporting
+    // unsupported layouts and content types, even when other traits are applied.
+    var inputKeyboard: UInt8 {
+        switch keyboardType {
+        case 3, 4, 5, 7, 8, 10: UInt8(keyboardType)
+        default: 0
+        }
+    }
+
+    var autofillHint: String {
+        switch contentType {
+        case "URL": "url"
+        case "emailAddress": "email"
+        case "username", "password", "newPassword", "oneTimeCode", "telephoneNumber": contentType ?? ""
+        default: ""
+        }
+    }
+
     var unsupportedParts: [String] {
         var parts = font.unsupportedParts
         if style == .roundedBorder || style == .squareBorder { parts.append("textFieldStyle") }
         if alignment != .leading { parts.append("multilineTextAlignment") }
-        if keyboardType != 0 { parts.append("keyboardType") }
-        if autocapitalization != nil { parts.append("textInputAutocapitalization") }
-        if isAutocorrectionDisabled { parts.append("autocorrectionDisabled") }
-        if contentType != nil { parts.append("textContentType") }
+        if keyboardType != 0 && inputKeyboard == 0 { parts.append("keyboardType") }
+        if contentType != nil && autofillHint.isEmpty { parts.append("textContentType") }
         if lineSpacing != 0 { parts.append("lineSpacing") }
         if !foregroundRuns.isEmpty || !styleRuns.isEmpty { parts.append("styled runs") }
         if showsLineNumbers { parts.append("line numbers") }

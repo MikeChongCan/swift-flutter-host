@@ -29,6 +29,7 @@ struct Batch {
     var sheetGlassRadii: [Int32: Float] = [:]
     var scales: [Int32: CGSize] = [:]
     var scheme: UInt8?
+    var inputTraits: [Int32: (keyboard: UInt8, caps: UInt8, disabled: Bool, hint: String)] = [:]
     var fieldOptions: [Int32: (label: UInt8, dark: Bool)] = [:]
     var inputLabels: [Int32: [String]] = [:]
     var customContent: [Int32: [AccessibilityCustomContentEntry]] = [:]
@@ -166,6 +167,8 @@ struct Batch {
                 operations.append(op)
                 switch op {
                 case .scheme: scheme = integer(UInt8.self)
+                case .inputTraits:
+                    inputTraits[id] = (integer(UInt8.self), integer(UInt8.self), integer(UInt8.self) == 1, string())
                 case .fieldOptions: fieldOptions[id] = (integer(UInt8.self), integer(UInt8.self) == 1)
                 case .spokenDetails:
                     inputLabels[id] = (0..<integer(Int32.self)).map { _ in string() }
@@ -1350,6 +1353,23 @@ struct Batch {
         host.key(node: 0, scalar: 107, modifiers: 8, phase: 4, characters: "")
         #expect(!host.takeKeyAnswer())
         #expect(log == ["a 1", "a 2", "a 4", "open"])
+    }
+
+    @Test func keyboardTraitsPreserveFallbackDiagnostics() throws {
+        var field = ResolvedTextField(text: "", placeholder: "", isEnabled: true, font: Font.body.resolve())
+        field.keyboardType = 8
+        field.autocapitalization = 2
+        field.contentType = "emailAddress"
+        #expect(field.inputKeyboard == 8)
+        #expect(field.autofillHint == "email")
+        #expect(field.unsupportedParts.isEmpty)
+        field.keyboardType = 6
+        field.contentType = "unsupported"
+        #expect(field.unsupportedParts == ["keyboardType", "textContentType"])
+        let host = session(TextField("Field", text: .constant("")).autocorrectionDisabled())
+        let batch = frame(host, 100)
+        let id = try #require(batch.fields.first)
+        #expect(batch.inputTraits[id]?.disabled == true)
     }
 
     @Test func keyboardAppearanceAndSubmitLabelComeFromTheFieldEnvironment() throws {
