@@ -58,6 +58,7 @@ jobs:
       - run: python3 tests/tools/share_test.py
       - run: python3 tests/tools/finish_android_test.py
       - run: python3 tests/tools/build_times_test.py
+      - run: python3 tests/tools/products_test.py
 
   linux:
     name: Stand-ins for Apple's modules, and web requests (Linux)
