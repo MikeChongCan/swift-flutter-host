@@ -190,6 +190,7 @@ class WireText {
   final ui.Color color;
   final int lineLimit;
   final int _flags;
+  bool get isRedacted => _flags & 0x10 != 0;
   /// Swift sends it with each text: a part of a page can have a direction of its own.
   bool get _rtl => _flags & 0x40 != 0;
   ui.TextAlign get align {
@@ -454,6 +455,16 @@ class TextPainting {
   void paint(ui.Canvas canvas, double scale) {
     final metrics = text.lines;
     final count = paragraph.numberOfLines;
+    if (text.isRedacted) {
+      final paint = ui.Paint()..color = text.color.withValues(alpha: text.color.a * 0.2);
+      for (final line in paragraph.computeLineMetrics()) {
+        final baseline = metrics?.baseline(scale, line.lineNumber) ?? line.baseline;
+        final height = text.font.size * 0.72;
+        final box = ui.Rect.fromLTWH(line.left, baseline - height, line.width, height);
+        canvas.drawRRect(ui.RRect.fromRectAndRadius(box, ui.Radius.circular(height * 0.2)), paint);
+      }
+      return;
+    }
     final inline = _inline;
     if (inline != null && count > 0) {
       final rows = count == 1 ? [paragraph] : (_rows ??= _split(count));

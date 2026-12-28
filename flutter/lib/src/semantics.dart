@@ -222,7 +222,7 @@ extension on SceneNode {
     final given = accessibility?.label;
     if (given != null && given.isNotEmpty) return given;
     return switch (kind) {
-      NodeKind.text => text!.string,
+      NodeKind.text => text!.isRedacted ? null : text!.string,
       NodeKind.textField => field!.placeholder,
       _ => isPicture ? pictureName : null,
     };

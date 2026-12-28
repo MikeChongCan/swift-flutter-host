@@ -214,7 +214,7 @@ public final class FlutterBackend: RenderBackend {
         case .shape(let shape): shape.shadow == nil ? .shape : .shadowedShape
         case .drawing: .drawing
         case .effect(.shadow): .shadow
-        case .image(let image): picture(of: image).kind
+        case .image(let image): image.redactedColor == nil ? picture(of: image).kind : .color
         case .scrollView: .scroll
         case .effect(.blur): .blur
         case .effect(.mask): .mask
@@ -559,6 +559,11 @@ public final class FlutterBackend: RenderBackend {
         case .drawing(let commands):
             writeDrawing(commands, node: node, ids: drawingIDs)
         case .image(let image):
+            if var placeholder = image.redactedColor {
+                placeholder.opacity *= 0.2
+                operations.color(placeholder)
+                return
+            }
             for part in image.unsupportedParts(standaloneSymbol: view.kind == .symbol) {
                 report("Image: \(part)", node)
             }

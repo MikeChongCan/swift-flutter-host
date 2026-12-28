@@ -322,6 +322,16 @@ struct ByteWriter {
         font(text.font)
         color(text.color)
         i32(text.lineLimit ?? 0)
+        if text.isRedacted {
+            // The same writer handles measurement, display and canvas text. Keep
+            // approximate word lengths and hard breaks, never send the original runs.
+            let alignment: UInt8 = text.alignment == .leading ? 0 : text.alignment == .center ? 1 : 2
+            u8(0x10 | alignment | (text.layoutDirection == .rightToLeft ? 0x40 : 0))
+            f32(text.tracking)
+            f32(text.lineSpacing)
+            string(String(text.string.map { $0.isNewline ? "\n" : $0.isWhitespace ? " " : "•" }))
+            return
+        }
         let firstImage = text.runs.first { $0.image != nil }?.image
         let hasLines = text.strikethrough || text.underline || text.runs.contains { $0.needsStyle(over: text.font) }
         var flags: UInt8 = text.alignment == .leading ? 0 : text.alignment == .center ? 1 : 2
@@ -492,7 +502,6 @@ extension ResolvedText {
         if background != nil { parts.append("text background") }
         if minimumScaleFactor != 1 { parts.append("minimumScaleFactor") }
         if truncationMode != .tail { parts.append("truncationMode") }
-        if isRedacted { parts.append("redacted") }
         if gradient != nil { parts.append("gradient") }
         if link != nil { parts.append("link") }
         if allowsTightening { parts.append("allowsTightening") }

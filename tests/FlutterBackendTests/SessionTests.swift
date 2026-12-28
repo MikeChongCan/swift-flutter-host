@@ -960,9 +960,25 @@ struct Batch {
         _ = frame(session, 100)
         #expect(session.stats.unsupported >= 2)
         #expect(lines.contains { $0.contains("colorWell") } && lines.contains { $0.contains("baselineOffset") })
-        #expect(lines.contains { $0.contains("redacted") } && lines.contains { $0.contains("Button: buttonRepeatBehavior") })
+        #expect(lines.contains { $0.contains("Button: buttonRepeatBehavior") })
         session.backend.share(["a"])
         #expect(lines.contains { $0.contains("share") })
+    }
+
+    @Test func redactedContentLeavesOnlyPlaceholders() throws {
+        var measured: [[UInt8]] = []
+        text.metrics = { measured.append($0); return TextSize(width: 40, height: 20, firstBaseline: 15, lineHeight: 20) }
+        let host = session(VStack {
+            (Text(verbatim: "Hidden ") + Text(verbatim: "word").bold()).redacted(reason: .placeholder)
+            Image(systemName: "star").redacted(reason: .placeholder)
+        })
+        host.frame(time: 100, size: CGSize(width: 300, height: 600), pixelRatio: 2)
+        let bytes = try #require(host.takeBatch())
+        #expect(!measured.isEmpty)
+        #expect(!(measured + [bytes]).contains { String(decoding: $0, as: UTF8.self).contains("Hidden") })
+        let batch = Batch(bytes)
+        #expect(batch.textFlags["•••••• ••••"] == 0x10)
+        #expect(batch.symbols.isEmpty && !batch.colorValues.isEmpty)
     }
 
     @Test func partialLayerSupportIsReported() {
@@ -1894,7 +1910,7 @@ struct Batch {
         #expect(first.imageReferences.values.sorted() == [1, 1])
         #expect(first.imageScales == [2, 2])
         #expect(first.imageResizes == [[1, 0.5, 0.25, 0, 0]])
-        #expect(first.reports == ["Image: redacted"])
+        #expect(first.reports.isEmpty)
         #expect(frame(session, 101).imageData.isEmpty)
         let backend = session.backend
         let ids = first.imageReferences.keys.sorted()
@@ -1915,7 +1931,7 @@ struct Batch {
     @Test func aPictureThatCannotBeShownIsReported() {
         let images = ["icon": CatalogImage(size: CGSize(width: 30, height: 20), isTemplate: true)]
         let batch = frame(session(VStack { Image("gone"); Image("icon"); Image("icon").redacted(reason: .placeholder) }, images: images), 100)
-        #expect(batch.reports.sorted() == ["Image: redacted", "Image: template intent of the asset catalog", "image gone"])
+        #expect(batch.reports.sorted() == ["Image: template intent of the asset catalog", "image gone"])
         #expect(batch.images == [.init(name: "icon", tint: nil)], "a redacted picture never leaves Swift")
     }
 
