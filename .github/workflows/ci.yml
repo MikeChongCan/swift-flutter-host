@@ -57,6 +57,7 @@ jobs:
       - run: python3 tests/tools/windows_plan_test.py
       - run: python3 tests/tools/share_test.py
       - run: python3 tests/tools/finish_android_test.py
+      - run: python3 tests/tools/build_times_test.py
 
   linux:
     name: Stand-ins for Apple's modules, and web requests (Linux)
@@ -80,6 +81,13 @@ jobs:
           rust/target/release/examples/server 18080 &
           sleep 1
           .build/debug/hostnet-check 18080 only=bytes,stream,cancel
+      - name: Record Swift Build task times
+        if: always() && !cancelled()
+        shell: bash
+        run: python .github/build-times.py engine/.build timings.json | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v6
+        if: always() && !cancelled()
+        with: { name: timings-${{ github.job }}, path: timings.json, retention-days: 7 }
 
   http:
     name: Web adapter tests (Rust, Windows)
@@ -99,34 +107,46 @@ jobs:
       - uses: ./.github/actions/dependencies
         with: { kind: cargo, phase: save }
 
-  # The checks of the gate app need a real phone. Here: it builds, and every symbol of its libraries exists on Android 9.
-  android:
-    name: Android build
+  # Each SwiftPM graph builds the real source app beside the archive libraries.
+  # Only the independent consumers below build against the packaged modules.
+  # This archive is for Linux checks only. Only the Mac job produces archive-android.
+  prebuilt-android:
+    name: Prebuilt archive (Android)
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    env:
+      SF_GATE0: '1'
     outputs:
-      seconds: ${{ steps.build.outputs.seconds }}
+      seconds: ${{ steps.time.outputs.seconds }}
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/versions
       - uses: ./.github/actions/setup-android
+      - id: products
+        uses: ./.github/actions/compiled
+        with: { phase: restore }
+      - run: echo "START=$(date +%s)" >> "$GITHUB_ENV"
+      - run: tools/prebuilt archive android-arm64 "$RELEASE" "$RUNNER_TEMP/out"
+      - uses: actions/upload-artifact@v6
+        with: { name: linux-android, path: "${{ runner.temp }}/out/*", compression-level: 0, retention-days: 7 }
+      - uses: ./.github/actions/compiled
+        with: { phase: save }
+
+      - name: Stage the source library and the NDK runtime
+        run: |
+          libs=tests/gate0/app/android/app/src/main/jniLibs/arm64-v8a
+          mkdir -p "$libs"
+          bin=("$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/*/bin)
+          "${bin[0]}/llvm-strip" --strip-unneeded .build/libgate0.so -o "$libs/libgate0.so"
+          "${bin[0]}/llvm-strip" --strip-unneeded "${bin[0]}/../sysroot/usr/lib/aarch64-linux-android/libc++_shared.so" -o "$libs/libc++_shared.so"
+          tools/android-check "$libs"
+      - id: time
+        run: echo "seconds=$(($(date +%s) - START))" >> "$GITHUB_OUTPUT"
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
       - uses: ./.github/actions/dependencies
         with: { kind: gradle, phase: restore }
-      - id: products
-        uses: ./.github/actions/compiled
-        with: { phase: restore }
-      - id: build
-        run: |
-          SECONDS=0
-          if [[ "${{ steps.products.outputs.hit }}" == true ]]; then
-            tools/android-check tests/gate0/app/android/app/src/main/jniLibs/arm64-v8a
-          else
-            tools/android-swift tests/gate0/swift tests/gate0/app
-          fi
-          echo "seconds=$SECONDS" >> "$GITHUB_OUTPUT"
       - run: tools/android-apk tests/gate0/app release
       - name: The app's Swift library is in the APK
         run: unzip -l tests/gate0/app/build/app/outputs/flutter-apk/app-release.apk | grep lib/arm64-v8a/libgate0.so
@@ -137,17 +157,23 @@ jobs:
             tests/gate0/app/android/app/src/main/jniLibs/arm64-v8a/libgate0.so | grep -E '^(sf|gate0|Java)_|^JNI_' | LC_ALL=C sort | tee exports.txt
       - uses: actions/upload-artifact@v6
         with: { name: exports-android, path: exports.txt, retention-days: 3 }
-      - uses: ./.github/actions/compiled
-        with: { phase: save }
       - uses: ./.github/actions/dependencies
         with: { kind: gradle, phase: save }
+      - name: Record Swift Build task times
+        if: always() && !cancelled()
+        shell: bash
+        run: python .github/build-times.py tools/prebuilt-modules timings.json | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v6
+        if: always() && !cancelled()
+        with: { name: timings-${{ github.job }}, path: timings.json, retention-days: 7 }
 
-  # Windows compiles for a long time. It waits for the quick Linux job, which finds most mistakes in Swift.
-  windows:
+  prebuilt-windows:
     needs: [linux]
-    name: Windows build
+    name: Prebuilt archive (Windows)
     runs-on: windows-2022
     timeout-minutes: 75
+    env:
+      SF_GATE0: '1'
     outputs:
       seconds: ${{ steps.time.outputs.seconds }}
     steps:
@@ -155,24 +181,27 @@ jobs:
       - uses: ./.github/actions/versions
       - uses: ./.github/actions/setup-windows
         with: { tools: cargo python }
-      - shell: bash
-        run: echo "START=$(date +%s)" >> "$GITHUB_ENV"
       - id: products
         uses: ./.github/actions/compiled
         with: { phase: restore }
       - uses: ./.github/actions/dependencies
         if: steps.products.outputs.hit != 'true'
         with: { kind: cargo, phase: restore }
-      - name: Build
-        env:
-          SF_WATCH_PLANNING: '1'
-        if: steps.products.outputs.hit != 'true'
-        shell: cmd
-        run: .github\windows-run.cmd tools\gate0-windows.cmd release
-      - name: Build Flutter with the verified libraries
-        if: steps.products.outputs.hit == 'true'
+      - shell: bash
+        run: echo "START=$(date +%s)" >> "$GITHUB_ENV"
+      - shell: cmd
+        run: .github\windows-run.cmd python tools\prebuilt archive windows-x64 %RELEASE% "%RUNNER_TEMP%\out"
+      - uses: actions/upload-artifact@v6
+        with: { name: archive-windows, path: "${{ runner.temp }}/out/*", compression-level: 0, retention-days: 7 }
+      - uses: ./.github/actions/compiled
+        with: { phase: save }
+
+      - name: Build Flutter with the source DLL
         shell: cmd
         run: |
+          mkdir tests\gate0\app\windows\swift-libraries
+          copy /y .build\gate0.dll tests\gate0\app\windows\swift-libraries\ >nul || exit /b 1
+          copy /y "%SWIFT_RUNTIME%\*.dll" tests\gate0\app\windows\swift-libraries\ >nul || exit /b 1
           cd tests\gate0\app
           ..\..\..\.github\windows-run.cmd flutter build windows --release
       - id: time
@@ -185,50 +214,13 @@ jobs:
         run: grep -oE '\b(sf|gate0)_\w+' exports-all.txt | LC_ALL=C sort -u | tee exports.txt
       - uses: actions/upload-artifact@v6
         with: { name: exports-windows, path: exports.txt, retention-days: 3 }
-      - uses: ./.github/actions/compiled
-        with: { phase: save }
-
-  # Prebuilt archives. First they are made, then small apps are built on computers that have only the archive.
-  # This archive is for Linux checks only. Only the Mac job produces archive-android.
-  prebuilt-android:
-    name: Prebuilt archive (Android)
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v7
-      - uses: ./.github/actions/versions
-      - uses: ./.github/actions/setup-android
-      - id: products
-        uses: ./.github/actions/compiled
-        with: { phase: restore }
-      - run: tools/prebuilt archive android-arm64 "$RELEASE" "$RUNNER_TEMP/out"
+      - name: Record Swift Build task times
+        if: always() && !cancelled()
+        shell: bash
+        run: python .github/build-times.py tools/prebuilt-modules timings.json | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v6
-        with: { name: linux-android, path: "${{ runner.temp }}/out/*", compression-level: 0, retention-days: 7 }
-      - uses: ./.github/actions/compiled
-        with: { phase: save }
-
-  prebuilt-windows:
-    needs: [linux]
-    name: Prebuilt archive (Windows)
-    runs-on: windows-2022
-    timeout-minutes: 75
-    steps:
-      - uses: actions/checkout@v7
-      - uses: ./.github/actions/versions
-      - uses: ./.github/actions/setup-windows
-        with: { tools: cargo python }
-      - id: products
-        uses: ./.github/actions/compiled
-        with: { phase: restore }
-      - uses: ./.github/actions/dependencies
-        if: steps.products.outputs.hit != 'true'
-        with: { kind: cargo, phase: restore }
-      - shell: cmd
-        run: .github\windows-run.cmd python tools\prebuilt archive windows-x64 %RELEASE% "%RUNNER_TEMP%\out"
-      - uses: actions/upload-artifact@v6
-        with: { name: archive-windows, path: "${{ runner.temp }}/out/*", compression-level: 0, retention-days: 7 }
-      - uses: ./.github/actions/compiled
-        with: { phase: save }
+        if: always() && !cancelled()
+        with: { name: timings-${{ github.job }}, path: timings.json, retention-days: 7 }
 
   consumer:
     name: Small apps without the repository
@@ -240,11 +232,11 @@ jobs:
       - uses: actions/upload-artifact@v6
         with: { name: consumer, path: consumer.tar.gz, retention-days: 3 }
 
-  # Publishing runs must install the exact release archive and its release checksums.
+  # Check the final Android archive on pushes. Its checksum does not depend on Windows.
   cli:
     name: CLI starter with this run's Android archive
     if: github.event_name == 'push'
-    needs: [release-files]
+    needs: [mac]
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps: &starter
@@ -252,12 +244,11 @@ jobs:
       - uses: ./.github/actions/versions
       - if: github.event_name == 'push'
         uses: actions/download-artifact@v7
-        with: { pattern: "{archive-android,SHA256SUMS}", merge-multiple: true, path: files }
+        with: { name: archive-android, path: files }
       - if: github.event_name != 'push'
         uses: actions/download-artifact@v7
-        with: { pattern: "{linux-android,archive-windows,todo-apk}", merge-multiple: true, path: files }
-      - if: github.event_name != 'push'
-        run: tools/prebuilt sums "$RELEASE" files
+        with: { name: linux-android, path: files }
+      - run: tools/prebuilt sums "$RELEASE" files
       - uses: ./.github/actions/setup-android
       - uses: subosito/flutter-action@v2
         with:
@@ -284,7 +275,7 @@ jobs:
   cli-branch:
     name: CLI starter with the Linux archive
     if: github.event_name != 'push'
-    needs: [prebuilt-android, prebuilt-windows, example-todo]
+    needs: [prebuilt-android]
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps: *starter
@@ -354,7 +345,7 @@ jobs:
 
   use-android:
     name: App with the archive (Android, Linux)
-    needs: [prebuilt-android, consumer, android]
+    needs: [prebuilt-android, consumer]
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
@@ -371,7 +362,7 @@ jobs:
         with: { pattern: "{linux-android,consumer,exports-android}", merge-multiple: true, path: "${{ runner.temp }}/check/files" }
       - name: Build the isolated consumer and compare its exports
         working-directory: ${{ runner.temp }}/check
-        run: bash "$GITHUB_WORKSPACE/.github/check-android" "${{ needs.android.outputs.seconds }}"
+        run: bash "$GITHUB_WORKSPACE/.github/check-android" "${{ needs.prebuilt-android.outputs.seconds }}"
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
@@ -385,7 +376,7 @@ jobs:
 
   mac:
     name: Swift tests and Android archive (Mac)
-    needs: [prebuilt-android, consumer, android, linux]
+    needs: [prebuilt-android, consumer, linux]
     runs-on: macos-26
     timeout-minutes: 90
     steps:
@@ -430,7 +421,7 @@ jobs:
           cp "$RUNNER_TEMP/final/"*.tar.gz "$RUNNER_TEMP/check/files/"
       - name: Build the isolated consumer and compare its exports
         working-directory: ${{ runner.temp }}/check
-        run: bash "$GITHUB_WORKSPACE/.github/check-android" "${{ needs.android.outputs.seconds }}"
+        run: bash "$GITHUB_WORKSPACE/.github/check-android" "${{ needs.prebuilt-android.outputs.seconds }}"
       - uses: actions/upload-artifact@v6
         with: { name: archive-android, path: "${{ runner.temp }}/final/*", compression-level: 0, retention-days: 7 }
       # Layout requires the OS main thread. CLI and LocalData also have Mac-only checks.
@@ -441,7 +432,7 @@ jobs:
 
   use-windows:
     name: App with the archive (Windows)
-    needs: [prebuilt-windows, consumer, windows]
+    needs: [prebuilt-windows, consumer]
     runs-on: windows-2022
     timeout-minutes: 40
     steps:
@@ -492,7 +483,7 @@ jobs:
           ..\..\.github\windows-run.cmd flutter build windows --release
       - shell: bash
         run: |
-          echo "Whole app for Windows: $(($(date +%s) - START)) s with the archive ($SWIFT_SECONDS s of it Swift), ${{ needs.windows.outputs.seconds }} s from the source" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "Whole app for Windows: $(($(date +%s) - START)) s with the archive ($SWIFT_SECONDS s of it Swift), ${{ needs.prebuilt-windows.outputs.seconds }} s from the source" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Each module can be used
         shell: cmd
         run: .github\windows-run.cmd framework\tools\windows-swift.cmd consumer\everything consumer\everything-app everything
@@ -531,7 +522,7 @@ jobs:
 
   publish:
     name: Publish ${{ github.ref_type == 'tag' && github.ref_name || 'canary' }}
-    needs: [mac, dart, tools, linux, http, android, windows, use-android, use-windows, example-todo, release-files, cli]
+    needs: [mac, dart, tools, linux, http, prebuilt-android, prebuilt-windows, use-android, use-windows, example-todo, release-files, cli]
     if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
     runs-on: ubuntu-24.04
     timeout-minutes: 20
