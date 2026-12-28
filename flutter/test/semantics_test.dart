@@ -1,5 +1,6 @@
 import 'dart:ui' show Tristate;
 
+import 'package:flutter/foundation.dart' show defaultTargetPlatform, TargetPlatform;
 import 'package:flutter/semantics.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -402,6 +403,31 @@ void main() {
     expect(library.events.last, 'primary 6');
     handle.dispose();
   });
+
+  testWidgets('a named menu and its combined face expose one button with the current value', (tester) async {
+    final handle = tester.ensureSemantics();
+    await show(tester, (writer) => writer
+      ..button(1, [0, 0, 200, 44])
+      ..says(1, label: 'Orientation', value: 'Portrait')
+      ..node(2, 0, [0, 0, 200, 44], () {})
+      ..says(2, children: 3)
+      ..text(3, [0, 0, 100, 44], 'Orientation')
+      ..text(4, [100, 0, 100, 44], 'Portrait')
+      ..children(2, [3, 4])
+      ..children(1, [2])
+      ..children(0, [1]));
+    final android = defaultTargetPlatform == TargetPlatform.android;
+    final label = android ? 'Orientation, Portrait' : 'Orientation';
+    expect(labels(tester), [label]);
+    final menu = find1(tester, label);
+    final data = menu.getSemanticsData();
+    expect(data.flagsCollection.isButton, isTrue);
+    expect(data.value, android ? '' : 'Portrait');
+    expect(data.hasAction(SemanticsAction.tap), isTrue);
+    perform(menu, SemanticsAction.tap);
+    expect(library.events.last, 'primary 1');
+    handle.dispose();
+  }, variant: TargetPlatformVariant({TargetPlatform.android, TargetPlatform.iOS}));
 
   testWidgets('a text in an area with a tap takes the tap', (tester) async {
     final handle = tester.ensureSemantics();

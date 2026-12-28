@@ -338,7 +338,7 @@ extension _ViewInputs {
     /// A list in a unary context: a single static element is built in place; otherwise children
     /// are stacked with `layout` (vertical stack by default, like SwiftUI).
     func makeUnary(list: ViewList) -> _ViewOutputs {
-        if let keyed = list.keyedAttribute, accessibility?.isConsumed ?? true {
+        if let keyed = list.keyedAttribute {
             return makeKeyedUnary(keyed)
         }
         return makeUnary(list: list, layout: _UnaryListLayout())
@@ -357,6 +357,11 @@ extension _ViewInputs {
         let parentSubgraph = subgraph
         var childInputs = self
         childInputs.depth += 1
+        // A conditional with a single control is transparent to accessibility.
+        // Give each branch its own attachment so replacing the branch cannot
+        // leave a label on an empty parent or consume the next control's label.
+        let properties = accessibility.flatMap { $0.isConsumed ? nil : $0.properties }
+        accessibility?.isConsumed = true
         childInputs.accessibility = nil
         let current = Attribute<KeyedUnaryContent>(subgraph, isEqual: { $0 === $1 })
         current.setLabel("keyed unary \(path)")
@@ -369,10 +374,16 @@ extension _ViewInputs {
             let subgraph = parentSubgraph.makeChild()
             var inputs = childInputs
             inputs.subgraph = subgraph
+            if let properties { inputs.accessibility = AccessibilityAttachment(properties: properties) }
             // The content's views go in this view's group (removed with the subgraph).
             inputs.render = _RenderInputs(parent: group, origin: childInputs.render.origin)
             let outputs = AnyAttribute.withoutDependencies { () -> _ViewOutputs in
                 if let element = list.staticSingleElement { return element.make(inputs) }
+                // A menu can select a style which in turn selects a button.
+                if properties != nil, list.nodes.count == 1, case .nested(_, let branch) = list.nodes[0],
+                   let nested = branch.keyedAttribute {
+                    return inputs.makeKeyedUnary(nested)
+                }
                 if list.isStaticallyEmpty {
                     let path = inputs.path, tracer = inputs.tracer
                     return _ViewOutputs(layout: inputs.makeLayoutAttribute { EmptyLayoutComputer(path: path, tracer: tracer) })

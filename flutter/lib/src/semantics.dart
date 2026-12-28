@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show defaultTargetPlatform, TargetPlatform;
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 
@@ -149,6 +150,14 @@ class SpokenElement {
     if (own(SpokenAction.decrement) case final decrement?) {
       config.onDecrease = decrement;
       if (config.value.isNotEmpty) config.decreasedValue = config.value;
+    }
+    // Flutter's Android bridge joins value, label and hint in that order.
+    // Keep a named button's current choice after its name. Adjustable controls
+    // need their separate value for increase and decrease actions.
+    if (defaultTargetPlatform == TargetPlatform.android && isButton && isOn == null && !_is(Trait.toggle) &&
+        (said?.label ?? '').isNotEmpty && config.value.isNotEmpty && config.onIncrease == null && config.onDecrease == null) {
+      config.label = '$spoken, ${config.value}';
+      config.value = '';
     }
     // Flutter's names say where the content goes, SwiftUI's which end comes nearer.
     if (own(SpokenAction.scrollBottom) case final scroll?) config.onScrollUp = scroll;
