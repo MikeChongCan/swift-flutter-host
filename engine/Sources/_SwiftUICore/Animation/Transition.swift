@@ -69,8 +69,10 @@ extension ModifiedContent: _TransitionEffectSource {
         case let offset as _OffsetEffect:
             effect.offset.width += offset.offset.width
             effect.offset.height += offset.offset.height
+        case let report as _UnsupportedModifier:
+            if let name = report.name { UnsupportedNotes.shared.add(name) }
         default:
-            break
+            UnsupportedNotes.shared.add("AnyTransition.modifier effect")
         }
     }
 }
@@ -115,9 +117,17 @@ extension _ViewModifier_Content: _TransitionEffectSource {
 extension AnyTransition {
     /// A transition from `active` (inserted/removed) to `identity` (presented); the modifiers'
     /// opacity, scale, rotation and offset effects animate.
-    @MainActor public static func modifier<E: ViewModifier>(active: E, identity: E) -> AnyTransition {
-        var effect = Effect.identity
-        (EmptyView().modifier(active) as? _TransitionEffectSource)?._accumulate(into: &effect)
-        return AnyTransition(insertion: effect, removal: effect)
+    public static func modifier<E: ViewModifier>(active: E, identity: E) -> AnyTransition {
+        // Factories may be nonisolated. A modifier body still needs a main-thread UI call.
+        guard Thread.isMainThread else { return _noteUnsupported(.identity, true, "AnyTransition.modifier off main thread") }
+        // The checked, synchronous call below does not transfer these values to another thread.
+        nonisolated(unsafe) let active = active, identity = identity
+        return _onMainActor {
+            var effect = Effect.identity
+            EmptyView().modifier(active)._accumulate(into: &effect)
+            var presented = Effect.identity
+            EmptyView().modifier(identity)._accumulate(into: &presented)
+            return _noteUnsupported(AnyTransition(effect), presented != .identity, "AnyTransition.modifier nonidentity endpoint")
+        }
     }
 }

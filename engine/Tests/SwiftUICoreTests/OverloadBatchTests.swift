@@ -242,6 +242,10 @@ struct OverloadBatchTests {
         func body(content: Content) -> some View { content.opacity(amount).scaleEffect(amount) }
     }
 
+    nonisolated private static func fadeTransition() -> AnyTransition {
+        .modifier(active: Fade(amount: 0.5), identity: Fade(amount: 1))
+    }
+
     struct Order: LayoutValueKey { static let defaultValue = 0 }
 
     struct OrderedRow: Layout {
@@ -269,7 +273,7 @@ struct OverloadBatchTests {
         #expect(width > 50 && width < 70)
         host.finishAnimations()
 
-        let transition = AnyTransition.modifier(active: Fade(amount: 0.5), identity: Fade(amount: 1))
+        let transition = Self.fadeTransition()
         #expect(transition.insertion.opacity == 0.5 && transition.insertion.scale == CGSize(width: 0.5, height: 0.5))
 
         let layoutHost = TestHost(OrderedRow {
