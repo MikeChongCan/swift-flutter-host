@@ -21,6 +21,7 @@ Uint8List _wireText(
   int color = 0xFF000000,
   bool italic = false,
   bool tabular = false,
+  bool alternate = false,
   int flags = 0,
   int lineLimit = 0,
   int alignment = 0,
@@ -30,7 +31,7 @@ Uint8List _wireText(
   void f32(double value) => bytes.add((ByteData(4)..setFloat32(0, value, Endian.little)).buffer.asUint8List());
   void i32(int value) => bytes.add((ByteData(4)..setInt32(0, value, Endian.little)).buffer.asUint8List());
   f32(size);
-  bytes.add([weight & 0xff, weight >> 8, italic ? 1 : 0, tabular ? 1 : 0, flags]);
+  bytes.add([weight & 0xff, weight >> 8, italic ? 1 : 0, (tabular ? 1 : 0) | (alternate ? 2 : 0), flags]);
   i32(color);
   i32(lineLimit);
   bytes.addByte(alignment);
@@ -201,6 +202,34 @@ void main() {
     expect(messages.single, contains('numericText'));
     expect(scene.reports, messages);
     scene.dispose();
+  });
+
+  testWidgets('system digit alternates change only six and nine and preserve advances', (tester) async {
+    await _loadFonts(tester);
+    for (final italic in [false, true]) {
+      for (final tabular in [false, true]) {
+        for (final digit in ['3', '4', '6', '9']) {
+          Uint8List bytes(bool alternate) => _wireText(digit, size: 48, italic: italic, tabular: tabular, alternate: alternate);
+          Future<List<int>> draw(bool alternate) async {
+            final scene = Scene();
+            final writer = Writer();
+            writer
+              ..node(1, 1, [0, 0, 64, 64], () => writer.bytes(bytes(alternate)))
+              ..children(0, [1]);
+            scene.apply(writer.batch());
+            final pixel = await tester.runAsync(() => pixels(scene));
+            scene.dispose();
+            return [for (var i = 0; i < 64 * 64; i++) pixel!(i % 64, i ~/ 64)];
+          }
+
+          expect(_measure(bytes(false)), _measure(bytes(true)));
+          final original = await draw(false);
+          final changed = await draw(true);
+          expect(changed, digit == '6' || digit == '9' ? isNot(equals(original)) : equals(original),
+              reason: 'digit $digit, italic $italic, tabular $tabular');
+        }
+      }
+    }
   });
 
   testWidgets('tracking between digits fits the same line at measurement and paint', (tester) async {

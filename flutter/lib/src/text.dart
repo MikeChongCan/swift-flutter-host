@@ -51,7 +51,7 @@ class WireFont {
     : size = reader.f32(),
       weight = reader.u16(),
       italic = reader.flag(),
-      tabularDigits = reader.flag(),
+      _features = reader.u8(),
       _flags = reader.u8();
 
   /// Metric-matched UI sans-serif font (Inter v4.1 outlines with iOS advances and kerning).
@@ -59,7 +59,10 @@ class WireFont {
 
   final double size;
   final int weight;
-  final bool italic, tabularDigits;
+  final bool italic;
+  final int _features;
+  static const _tabular = 1, _stylisticSetOne = 2;
+  bool get tabularDigits => _features & _tabular != 0;
   final int _flags;
 
   bool get monospaced => _flags & 1 != 0;
@@ -74,7 +77,15 @@ class WireFont {
   ui.FontWeight get fontWeight => ui.FontWeight.values[(weight ~/ 100 - 1).clamp(0, 8)];
   ui.FontStyle get fontStyle => italic ? ui.FontStyle.italic : ui.FontStyle.normal;
   String? get family => monospaced ? 'monospace' : (usesNativeMetrics ? null : systemSansFamily);
-  List<ui.FontFeature>? get features => tabularDigits ? const [ui.FontFeature.tabularFigures()] : null;
+  List<ui.FontFeature>? get features {
+    // The first stylistic set of the system font changes only six and nine.
+    // Inter's full ss01 also changes other digits, so select these two variants.
+    if (usesSystemSans && _features & _stylisticSetOne != 0) {
+      const alternates = [ui.FontFeature('cv03'), ui.FontFeature('cv04')];
+      return tabularDigits ? const [ui.FontFeature.tabularFigures(), ...alternates] : alternates;
+    }
+    return tabularDigits ? const [ui.FontFeature.tabularFigures()] : null;
+  }
 
   /// Variation coordinates matching iOS system font advances at [pointSize] (defaults to [size]).
   List<ui.FontVariation>? variations([double? pointSize, int? runWeight]) {

@@ -5,7 +5,7 @@ tools/ios-font-metrics.json.
 
 Every glyph's outline comes from Inter v4.1 (renamed to HostUISans per OFL 1.1).
 Advance widths (hmtx + HVAR across wght 100..900, opsz 17..28, and TRAK -30..120),
-tabular digits (tnum), and kerning (GPOS) are set from the measured iOS table,
+tabular digits (tnum), alternate six and nine (cv03, cv04), and kerning (GPOS) are set from the measured iOS table,
 with each glyph centered in its new advance box. Characters outside the Latin,
 punctuation, currency, and combining-mark subset are omitted so Flutter falls
 back to the system font for CJK, Arabic, emoji, and other scripts.
@@ -145,7 +145,7 @@ def trim_tnum_to_digits_only(tt):
     if "GSUB" not in tt:
         return
     gsub = tt["GSUB"].table
-    digit_set = set(DIGIT_NAMES)
+    digit_set = set(DIGIT_NAMES) | {"six.ss01", "nine.ss01"}
     for fr in gsub.FeatureList.FeatureRecord:
         if fr.FeatureTag != "tnum":
             continue
@@ -161,7 +161,7 @@ def subset_font(src_path, target_unicodes):
     tt = TTFont(src_path, recalcTimestamp=False)
     trim_tnum_to_digits_only(tt)
     options = ft_subset.Options()
-    options.layout_features = ["ccmp", "locl", "tnum", "mark", "mkmk"]
+    options.layout_features = ["ccmp", "locl", "tnum", "cv03", "cv04", "mark", "mkmk"]
     options.hinting = False
     options.desubroutinize = True
     options.notdef_glyph = True
@@ -426,7 +426,11 @@ def build_gpos_kerning(tt, kern_17_400, kern_17_700, kern_28_400, kern_28_700):
         for cp1, cp2, val in raw_pairs:
             g1, g2 = cmap.get(cp1), cmap.get(cp2)
             if g1 and g2:
-                out[(g1, g2)] = int(val)
+                left = (g1, g1 + ".ss01") if g1 in ("six", "nine") else (g1,)
+                right = (g2, g2 + ".ss01") if g2 in ("six", "nine") else (g2,)
+                for first in left:
+                    for second in right:
+                        out[(first, second)] = int(val)
         return out
 
     m17_4 = to_glyph_map(kern_17_400)
@@ -746,6 +750,9 @@ def build_one(style_key, metrics):
                 tf_name = f"{d_name}.tf"
                 if tf_name in tt["hmtx"].metrics:
                     dest[tf_name] = tab_digits[d_idx]
+            # The stylistic forms change the outline, never the advance.
+            for base in ("six", "nine", "six.tf", "nine.tf"):
+                dest[base + ".ss01"] = dest[base]
 
     # Mark all combining marks (Unicode category Mn) and non-mapped zero-width glyphs.
     for cp, gname in cmap.items():

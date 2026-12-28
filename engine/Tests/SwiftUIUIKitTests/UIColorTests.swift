@@ -20,6 +20,18 @@ import _SwiftUICore
         #expect(parts(Color(.clear), .dark) == [0, 0, 0, 0])
     }
 
+    @Test func fixedColoursAndTintInNestedProviders() {
+        for scheme in [ColorScheme.light, .dark] {
+            #expect(parts(Color(UIColor.white), scheme) == [255, 255, 255, 100])
+            #expect(parts(Color(UIColor.black), scheme) == [0, 0, 0, 100])
+            #expect(parts(Color(UIColor.lightText), scheme) == [255, 255, 255, 60])
+            #expect(parts(Color(UIColor.red), scheme) == [255, 0, 0, 100])
+        }
+        let dynamic = UIColor { $0.userInterfaceStyle == .dark ? .tintColor : .systemFill }
+        #expect(parts(Color(dynamic), .dark) == [0, 145, 255, 100])
+        #expect(parts(Color(dynamic), .light) == [120, 120, 128, 20])
+    }
+
     @Test func aProviderGivesAColourForEachStyle() {
         let color = Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 1, green: 0, blue: 0, alpha: 1) : .systemGray6 })
         #expect(parts(color, .light) == [242, 242, 247, 100])
