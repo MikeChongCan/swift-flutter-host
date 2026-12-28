@@ -354,7 +354,9 @@ struct ByteWriter {
             u8(Wire.TextFlag.redacted | flags | (text.layoutDirection == .rightToLeft ? Wire.TextFlag.rightToLeft : 0))
             f32(text.tracking)
             f32(text.exactLineHeight ?? text.lineSpacing)
-            string(String(text.string.map { $0.isNewline ? "\n" : $0.isWhitespace ? " " : "•" }))
+            string(String(text.string.map { (character: Character) -> Character in
+                character.isNewline ? "\n" : character.isWhitespace ? " " : "•"
+            }))
             return
         }
         let firstImage = text.runs.first { $0.image != nil }?.image
