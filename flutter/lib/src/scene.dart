@@ -39,6 +39,7 @@ enum NodeKind {
   transform(0x60),
   projection(0x61),
   drawing(0x78),
+  texture(0x79),
   sheet(0x94),
   unsupported(255);
 
@@ -200,6 +201,8 @@ class SceneNode {
   WireText? text;
   ui.Color? color;
   FieldContent? field;
+  int textureId = -1;
+  bool textureFill = false;
   WireShape? shape;
   Drawing? drawing;
   DropShadow? shadow;
@@ -297,7 +300,7 @@ class SceneNode {
   /// Whether the node has a picture of its own, not only that of its children.
   bool get drawsItself => switch (kind) {
     NodeKind.text || NodeKind.color || NodeKind.unsupported || NodeKind.shape || NodeKind.image || NodeKind.symbol || NodeKind.drawing => true,
-    NodeKind.transform || NodeKind.projection || NodeKind.container || NodeKind.textField || NodeKind.button || NodeKind.opacity || NodeKind.clip || NodeKind.scroll || NodeKind.untouchable || NodeKind.contentShape || NodeKind.gesture || NodeKind.sheet => false,
+    NodeKind.transform || NodeKind.projection || NodeKind.container || NodeKind.texture || NodeKind.textField || NodeKind.button || NodeKind.opacity || NodeKind.clip || NodeKind.scroll || NodeKind.untouchable || NodeKind.contentShape || NodeKind.gesture || NodeKind.sheet => false,
   };
 
   bool isEnabled = true;
@@ -868,6 +871,9 @@ class Scene {
         node.text = WireText.read(reader);
       case NodeKind.color:
         node.color = ui.Color(reader.u32());
+      case NodeKind.texture:
+        node.textureId = reader.i32();
+        node.textureFill = reader.flag();
       case NodeKind.textField:
         node.field = FieldContent.read(reader);
       case NodeKind.button:
@@ -1250,7 +1256,7 @@ class Scene {
       case NodeKind.symbol:
         node.symbol!.paint(canvas, size);
       case NodeKind.transform || NodeKind.projection:
-      case NodeKind.container || NodeKind.textField || NodeKind.button || NodeKind.opacity || NodeKind.clip || NodeKind.untouchable || NodeKind.contentShape || NodeKind.gesture || NodeKind.sheet:
+      case NodeKind.container || NodeKind.texture || NodeKind.textField || NodeKind.button || NodeKind.opacity || NodeKind.clip || NodeKind.untouchable || NodeKind.contentShape || NodeKind.gesture || NodeKind.sheet:
         break;
       case NodeKind.scroll:
         if (node.scroll!.clips) canvas.clipRect(ui.Offset.zero & size);

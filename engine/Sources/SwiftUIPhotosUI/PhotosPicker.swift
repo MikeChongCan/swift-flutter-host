@@ -1,5 +1,8 @@
 import CoreTransferable
 import Foundation
+#if os(Android)
+import ImageIO
+#endif
 import UniformTypeIdentifiers
 import _SwiftUICore
 
@@ -15,23 +18,39 @@ public struct PHPickerFilter: Hashable, Sendable {
 
 /// A photo or a video that the user has picked. It is read only when the app asks for it.
 public struct PhotosPickerItem: Hashable, Sendable {
-    /// Nothing here converts a picture or a film: the app always gets the file as it is.
-    public enum EncodingDisambiguationPolicy: Hashable, Sendable { case automatic, current }
+    public enum EncodingDisambiguationPolicy: Hashable, Sendable { case automatic, current, compatible }
 
     private let id = UUID()
     private let media: PickedMedia
+    private let encoding: EncodingDisambiguationPolicy
 
-    init(_ media: PickedMedia) { self.media = media }
+    init(_ media: PickedMedia, encoding: EncodingDisambiguationPolicy = .automatic) {
+        self.media = media
+        self.encoding = encoding
+    }
 
     /// Each choice is a new item, also of the same photo.
     public static func == (lhs: Self, rhs: Self) -> Bool { lhs.id == rhs.id }
     public func hash(into hasher: inout Hasher) { hasher.combine(id) }
 
-    public var supportedContentTypes: [UTType] { media.contentTypes }
+    public var supportedContentTypes: [UTType] { convertsToJPEG ? [.jpeg] : media.contentTypes }
+
+    private var needsTranscoding: Bool {
+        guard encoding == .compatible, let type = media.contentTypes.first else { return false }
+        return ["public.heic", "public.heif", "public.avif"].contains(type.identifier)
+    }
+
+    private var convertsToJPEG: Bool {
+        #if os(Android)
+        needsTranscoding
+        #else
+        false
+        #endif
+    }
 
     /// Nil if `type` takes none of the item's content types. A file that `type` gets is gone when its closure has returned.
     public func loadTransferable<T: Transferable>(type: T.Type) async throws -> sending T? {
-        guard let contentType = media.contentTypes.first else { return nil }
+        guard let contentType = supportedContentTypes.first else { return nil }
         #if canImport(ObjectiveC)
         var takesIt = true
         if #available(macOS 15.2, *) { takesIt = T.importedContentTypes().contains { contentType.conforms(to: $0) } }
@@ -41,9 +60,37 @@ public struct PhotosPickerItem: Hashable, Sendable {
         guard takesIt else { return nil }
         let (file, isTemporary) = try await media.load()
         defer { if isTemporary { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) } }
+        #if os(Android)
+        if convertsToJPEG {
+            let converted = try await Self.compatibleJPEG(file)
+            defer { try? FileManager.default.removeItem(at: converted.deletingLastPathComponent()) }
+            nonisolated(unsafe) let item = try await Self.read(type, from: converted, contentType, isOriginal: false)
+            return item
+        }
+        #else
+        if needsTranscoding { UnsupportedNotes.shared.add("PhotosPicker .compatible image transcoding") }
+        #endif
+        if encoding == .compatible, contentType.conforms(to: .audiovisualContent) {
+            UnsupportedNotes.shared.add("PhotosPicker .compatible video transcoding")
+        }
         nonisolated(unsafe) let item = try await Self.read(type, from: file, contentType, isOriginal: !isTemporary)
         return item
     }
+
+    #if os(Android)
+    private static func compatibleJPEG(_ input: URL) async throws -> URL {
+        try await Task.detached {
+            let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+            let output = folder.appendingPathComponent(input.deletingPathExtension().lastPathComponent).appendingPathExtension("jpg")
+            guard _makeCompatibleJPEG(from: input, to: output) else {
+                try? FileManager.default.removeItem(at: folder)
+                throw CocoaError(.fileReadCorruptFile)
+            }
+            return output
+        }.value
+    }
+    #endif
 
     #if canImport(ObjectiveC)
     /// On a Mac, for tests: with Apple's own CoreTransferable.
@@ -74,6 +121,7 @@ public struct PhotosPicker<Label: View>: View {
     @State private var isPresented = false
     @Binding private var selection: PhotosPickerItem?
     private let filter: PHPickerFilter?
+    private let encoding: PhotosPickerItem.EncodingDisambiguationPolicy
     private let label: Label
 
     /// `filter`: nil shows both. `preferredItemEncoding`: see `PhotosPickerItem.EncodingDisambiguationPolicy`.
@@ -83,11 +131,13 @@ public struct PhotosPicker<Label: View>: View {
     ) {
         _selection = selection
         self.filter = filter
+        encoding = preferredItemEncoding
         self.label = label()
     }
 
     public var body: some View {
-        Button { isPresented = true } label: { label }.photosPicker(isPresented: $isPresented, selection: $selection, matching: filter)
+        Button { isPresented = true } label: { label }
+            .photosPicker(isPresented: $isPresented, selection: $selection, matching: filter, preferredItemEncoding: encoding)
     }
 }
 
@@ -97,6 +147,8 @@ extension View {
         isPresented: Binding<Bool>, selection: Binding<PhotosPickerItem?>, matching filter: PHPickerFilter? = nil,
         preferredItemEncoding: PhotosPickerItem.EncodingDisambiguationPolicy = .automatic
     ) -> some View {
-        modifier(_MediaPickerModifier(isPresented: isPresented, request: filter?.request ?? MediaPickerRequest()) { selection.wrappedValue = PhotosPickerItem($0) })
+        modifier(_MediaPickerModifier(isPresented: isPresented, request: filter?.request ?? MediaPickerRequest()) {
+            selection.wrappedValue = PhotosPickerItem($0, encoding: preferredItemEncoding)
+        })
     }
 }

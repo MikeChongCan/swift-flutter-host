@@ -14,3 +14,19 @@ import SwiftData
 import SwiftUI
 import UIKit
 import UserNotifications
+
+#if os(Android)
+import AVFoundation
+#endif
+
+#if os(Android)
+import ImageIO
+#endif
+
+#if os(Android)
+import PDFKit
+#endif
+
+#if os(Android)
+import Vision
+#endif

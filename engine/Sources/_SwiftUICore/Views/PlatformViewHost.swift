@@ -119,3 +119,9 @@ public func _makePlatformViewHost<V>(
     return _ViewOutputs(layout: layout)
 }
 
+
+/// A Flutter texture already registered by the host. The renderer never copies its video frames.
+@MainActor public protocol _TextureLayer: AnyObject {
+    var _textureID: Int { get }
+    var _textureFill: Bool { get }
+}

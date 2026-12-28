@@ -8,6 +8,7 @@ import 'package:flutter/rendering.dart' show BackdropFilterLayer, BoxParentData,
 import 'package:flutter/services.dart' show SystemUiOverlayStyle, TextCapitalization, TextInputAction;
 import 'package:flutter/widgets.dart';
 
+import 'capture.dart';
 import 'host.dart';
 import 'row_gestures.dart';
 import 'sheet_gestures.dart';
@@ -90,6 +91,10 @@ class _SwiftViewState extends State<SwiftView> {
                 if (host.scene.hasSheets) Positioned.fill(child: SheetGestures(host)),
                 for (final node in host.scene.focusable)
                   Positioned.fill(key: ValueKey(node.id), child: _Focusable(host, node, node.wantsFocus!)),
+                for (final node in host.scene.nodes.values)
+                  if (node.kind == NodeKind.texture && node.textureId >= 0 && !node.inMaskSource)
+                    _Placed(host.scene, node, key: ValueKey(node.id), accepts: (_) => false,
+                      child: CaptureTexture(node.textureId, fill: node.textureFill)),
                 for (final node in host.scene.fields)
                   _Placed(
                     host.scene, node,
@@ -330,7 +335,7 @@ class _RenderSceneCanvas extends RenderStack {
         // EditableText, the refresh spinner and the fading scroll thumb
         // have independently repainted layers. Let Flutter sample them live.
         final scroll = node.scroll;
-        if (node.field != null || (scroll != null && (
+        if (node.kind == NodeKind.texture || node.field != null || (scroll != null && (
             (scroll.showsVerticalIndicator && node.visibleIndicators.contains(Axis.vertical)) ||
             (scroll.showsHorizontalIndicator && node.visibleIndicators.contains(Axis.horizontal)) ||
             ((scroll.canRefresh || scroll.isRefreshing) && node.scrollOffset.dy < 0)))) {

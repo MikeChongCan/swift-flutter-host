@@ -220,6 +220,7 @@ public final class FlutterBackend: RenderBackend {
         case .button: .button
         case .shape(let shape): shape.shadow == nil ? .shape : .shadowedShape
         case .drawing: .drawing
+        case .platformView(let token) where token.object is any _TextureLayer: .texture
         case .effect(.shadow): .shadow
         case .image(let image): image.redactedColor == nil ? picture(of: image).kind : .color
         case .scrollView: .scroll
@@ -627,6 +628,11 @@ public final class FlutterBackend: RenderBackend {
             operations.f32(CGFloat(opacity))
         case .effect(.clip(let path)):
             operations.path(path)
+        case .platformView(let token) where view.kind == .texture:
+            let layer = token.object as! any _TextureLayer
+            operations.i32(layer._textureID)
+            operations.bool(layer._textureFill)
+            reportLayerLimitations("video preview", node)
         case .empty, .effect(.group):
             break
         case .effect(.contentShape(let path)):
@@ -673,6 +679,8 @@ public final class FlutterBackend: RenderBackend {
     private func reportEmbeddedViews(in node: RenderNode, limitation: String) {
         for child in node.children {
             switch child.content {
+            case .platformView(let token) where token.object is any _TextureLayer:
+                report("\(limitation) video preview", child)
             case .textField:
                 report("\(limitation) TextField", child)
             case .scrollView(let scroll) where scroll.showsIndicators:

@@ -2,7 +2,7 @@
 import PackageDescription
 
 let androidModules: [Target.Dependency] = Context.environment["SWIFTUI_CROSS_COMPILE"] == "android"
-    ? [.product(name: "Network", package: "SwiftUI"), .product(name: "OSLog", package: "SwiftUI"), .product(name: "Security", package: "SwiftUI", condition: .when(platforms: [.android]))] : []
+    ? [.product(name: "Network", package: "SwiftUI"), .product(name: "OSLog", package: "SwiftUI"), .product(name: "AVFoundation", package: "SwiftUI"), .product(name: "ImageIO", package: "SwiftUI"), .product(name: "PDFKit", package: "SwiftUI"), .product(name: "Vision", package: "SwiftUI"), .product(name: "Security", package: "SwiftUI", condition: .when(platforms: [.android]))] : []
 
 let package = Package(
     name: "gate0",

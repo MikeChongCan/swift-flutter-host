@@ -79,19 +79,32 @@ extension Shared {
             guard case .system("heart") = Image(uiImage: UIImage(systemName: "heart")!).source else { Issue.record("not a symbol"); return }
         }
 
-        @Test func whatNeedsPixelsIsReported() {
-            let image = UIImage(data: png)!
-            var file: Data?, pixels: CGImage?, drawn: UIImage?, heic: UIImage?
-            #expect(Shared.notes { file = image.jpegData(compressionQuality: 0.8) } == ["UIImage.jpegData"])
-            #expect(Shared.notes { pixels = image.cgImage } == ["UIImage.cgImage"])
-            #expect(Shared.notes {
-                let format = UIGraphicsImageRendererFormat.default()
-                format.scale = 2
-                drawn = UIGraphicsImageRenderer(size: CGSize(width: 10, height: 20), format: format).image { _ in image.draw(in: .zero) }
-            } == ["UIGraphicsImageRenderer", "UIImage.draw"])
-            #expect(Shared.notes { heic = UIImage(data: Data([0, 0, 0, 24]) + Data("ftypheic".utf8)) } == ["UIImage(data:) with HEIC"])
-            #expect(file == nil && pixels == nil && heic == nil)
-            #expect(drawn?.size == CGSize(width: 10, height: 20) && drawn?.scale == 2)
+        @Test func pixelsAndRenderer() throws {
+            let image = try #require(UIImage(data: png))
+            #if canImport(Darwin) || os(Android)
+            let jpeg = try #require(image.jpegData(compressionQuality: 0.8))
+            #expect(jpeg.starts(with: [0xFF, 0xD8]))
+            #expect(UIImage(data: jpeg)?.size == image.size)
+            #expect(image.cgImage?.width == 3)
+            #else
+            #expect(Shared.notes { _ = image.jpegData(compressionQuality: 0.8) } == ["UIImage.jpegData"])
+            #expect(Shared.notes { _ = image.cgImage } == ["UIImage.cgImage"])
+            #endif
+            let format = UIGraphicsImageRendererFormat(for: UITraitCollection(displayScale: 2))
+            let size = CGSize(width: 10, height: 20)
+            let drawn = UIGraphicsImageRenderer(size: size, format: format).image { context in
+                #expect(UIGraphicsGetCurrentContext() === context.cgContext)
+                context.cgContext.setFillColor(red: 1, green: 0, blue: 0, alpha: 1)
+                context.fill(CGRect(origin: .zero, size: size))
+                #if canImport(Darwin) || os(Android)
+                image.draw(in: CGRect(x: 0, y: 0, width: 3, height: 2))
+                #endif
+            }
+            #expect(UIGraphicsGetCurrentContext() == nil)
+            #expect(drawn.size == size && drawn.scale == 2)
+            let bitmap = try #require(drawn.cgImage)
+            #expect(bitmap.width == 20 && bitmap.height == 40)
+            #expect(UIImage(data: Data([0, 0, 0, 24]) + Data("ftypheic".utf8)) == nil)
         }
     }
 }

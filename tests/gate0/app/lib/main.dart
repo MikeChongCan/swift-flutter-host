@@ -57,6 +57,11 @@ Future<void> _run() async {
       gate.result.value = '';
       return;
     }
+    if (Platform.isAndroid && kind == 'media') {
+      await gate.show(TestScene.media);
+      gate.result.value = '';
+      return;
+    }
     if (kind == 'activities') {
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 39177);
       server.listen((request) async {

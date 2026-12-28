@@ -39,6 +39,7 @@ let package = Package(
     name: "SwiftUI",
     platforms: [.macOS(.v14)],
     products: [
+        .library(name: "CAndroidMedia", targets: ["CAndroidMedia"]),
         .library(name: "CSecurityAndroid", targets: ["CSecurityAndroid"]),
         .library(name: "SwiftUI", targets: ["SwiftUI"]),
         .library(name: "_SwiftUICore", targets: ["_SwiftUICore"]),
@@ -59,6 +60,7 @@ let package = Package(
         .package(url: "https://github.com/swiftlang/swift-syntax", "600.0.0"..<"700.0.0"),
     ],
     targets: [
+        .target(name: "CAndroidMedia"),
         .target(name: "CSecurityAndroid"),
         .target(name: "SwiftUIGraph"),
         .macro(
@@ -323,3 +325,17 @@ if !crossCompiling {
     package.products += [.library(name: "GalleryAndroid", type: .dynamic, targets: ["GalleryAndroid"])]
 }
 #endif
+
+if Context.environment["SWIFTUI_CROSS_COMPILE"] == "android" {
+    package.targets += [.target(name: "AndroidMedia", dependencies: ["CAndroidMedia"])]
+    for target in package.targets where target.name == "CoreGraphics" { target.dependencies += ["AndroidMedia"] }
+    package.targets += [.target(name: "AVFoundation", dependencies: ["SwiftUIUIKit", "_SwiftUICore", "AndroidMedia"])]
+    package.products += [.library(name: "AVFoundation", targets: ["AVFoundation"])]
+    package.targets += [.target(name: "ImageIO", dependencies: ["CoreGraphics", "AndroidMedia", "_SwiftUICore"])]
+    package.products += [.library(name: "ImageIO", targets: ["ImageIO"])]
+    for target in package.targets where ["SwiftUIUIKit", "SwiftUIPhotosUI"].contains(target.name) { target.dependencies += ["ImageIO"] }
+    package.targets += [.target(name: "PDFKit", dependencies: ["CoreGraphics", "_SwiftUICore"])]
+    package.products += [.library(name: "PDFKit", targets: ["PDFKit"])]
+    package.targets += [.target(name: "Vision", dependencies: ["CoreGraphics", "AndroidMedia", "_SwiftUICore"])]
+    package.products += [.library(name: "Vision", targets: ["Vision"])]
+}
