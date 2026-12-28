@@ -148,3 +148,7 @@ Android's directory handle is an `OpaquePointer`. Use `withDirectoryStream(at:)`
 Either `import OSLog` or `import os` exposes the same `Logger`. On Android, output goes to logcat under the tag `Swift`. Release builds omit debug messages and redact private interpolations. Use synthetic inputs for debug runs. For `URLSession.bytes(for:)`, import HostNet or SwiftUI and see [stream behavior](http.md).
 
 Run `adb shell am start -S -n dev.gate.gate0/.MainActivity --es cold services` with Gate 0 installed. Check `GATE portability DONE 3/3` and the separate `Swift` logcat entry for the portability category. The phone checks Bionic's entry layout, symlink refusal, JSON type identity and log routing.
+
+## Background transfers
+
+Named background URL sessions remain unavailable. [The Android transfer design](background-transfers.md) describes recovery, cancellation, delegate delivery and WorkManager limits. It adds no runtime API.
