@@ -376,3 +376,30 @@ extension ServiceTests {
         withExtendedLifetime(host) {}
     }
 }
+
+private final class PreviewLayer: CALayer, _TextureLayer {
+    var _textureID: Int { 17 }
+    var _textureFill: Bool { true }
+}
+
+private final class PreviewSurface: UIView {
+    override class var layerClass: AnyClass { PreviewLayer.self }
+}
+
+private struct PreviewView: UIViewRepresentable {
+    func makeUIView(context: Context) -> PreviewSurface { PreviewSurface() }
+    func updateUIView(_ view: PreviewSurface, context: Context) {}
+}
+
+extension ServiceTests {
+    @Test func previewUsesAFlutterTexture() throws {
+        let session = Session(id: 3, measurer: NoText(), size: CGSize(width: 300, height: 600), pixelRatio: 2, time: 100, phase: .active) {
+            ViewGraph(rootView: PreviewView(), backend: $0)
+        }
+        session.frame(time: 100, size: CGSize(width: 300, height: 600), pixelRatio: 2)
+        let batch = Batch(session.takeBatch() ?? [])
+        let preview = try #require(batch.textures.values.first)
+        #expect(preview.0 == 17 && preview.1)
+        #expect(!batch.reports.contains("UIViewRepresentable"))
+    }
+}

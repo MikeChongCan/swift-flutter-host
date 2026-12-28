@@ -10,7 +10,7 @@ let package = Package(
         // C interface, wake-up thread, native timer, Android text channel.
         .target(
             name: "CHost",
-            dependencies: [.product(name: "CSecurityAndroid", package: "SwiftUI", condition: .when(platforms: [.android]))],
+            dependencies: [.product(name: "CAndroidMedia", package: "SwiftUI", condition: .when(platforms: [.android])), .product(name: "CSecurityAndroid", package: "SwiftUI", condition: .when(platforms: [.android]))],
             linkerSettings: [
                 .linkedLibrary("log", .when(platforms: [.android])),
                 // Swift's static URLSession brings curl, but does not name what curl needs. libz is part of Android.

@@ -22,6 +22,7 @@ import io.flutter.embedding.engine.plugins.activity.ActivityPluginBinding;
 public final class SwiftHostPlugin implements FlutterPlugin, ActivityAware {
   // Engine attachment is restricted to the process main thread below.
   private static boolean libraryReady;
+  private Capture capture;
   @Nullable private ActivityPluginBinding activity;
 
   @Override
@@ -40,12 +41,14 @@ public final class SwiftHostPlugin implements FlutterPlugin, ActivityAware {
     }
     SystemTimeZone.watch(binding.getApplicationContext());
     // Android has forgotten the alarms if the user has stopped the app in the settings.
+    capture = new Capture(binding);
     Notifications.refresh(binding.getApplicationContext());
   }
 
   @Override
   public void onDetachedFromEngine(@NonNull FlutterPluginBinding binding) {
     // Another engine may be attached already: the number says which one has gone.
+    capture.dispose();
     TextChannel.engineEnded(binding.getFlutterEngine().getEngineId());
   }
 
@@ -62,6 +65,7 @@ public final class SwiftHostPlugin implements FlutterPlugin, ActivityAware {
     MediaPicker.attach(binding);
     Activities.attach(binding);
     Notifications.attach(binding);
+    capture.attach(binding);
     SystemTimeZone.attach(binding);
   }
 
@@ -75,6 +79,7 @@ public final class SwiftHostPlugin implements FlutterPlugin, ActivityAware {
       MediaPicker.detach(activity, comesBack);
       Activities.detach(activity, comesBack);
       Notifications.detach(activity, comesBack);
+      capture.detach(activity, comesBack);
       SystemTimeZone.detach(activity);
     }
     activity = null;

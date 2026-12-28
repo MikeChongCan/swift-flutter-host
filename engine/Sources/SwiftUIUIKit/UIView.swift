@@ -18,9 +18,25 @@ open class UIResponder: NSObject {
     }
 }
 
+@MainActor open class CALayer: NSObject {
+    public required override init() { super.init() }
+}
+
 /// A view that knows its place, its window and its size, and hears about them. It is never drawn.
 @MainActor
 open class UIView: UIResponder {
+    open class var layerClass: AnyClass { CALayer.self }
+    public private(set) lazy var layer: CALayer = {
+        guard let type = type(of: self).layerClass as? CALayer.Type else {
+            note("UIView.layerClass")
+            return CALayer()
+        }
+        return type.init()
+    }()
+    var texture: (any _TextureLayer)? {
+        type(of: self).layerClass == CALayer.self ? nil : layer as? any _TextureLayer
+    }
+
     public static let noIntrinsicMetric: CGFloat = -1
 
     open var frame: CGRect {

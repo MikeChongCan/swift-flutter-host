@@ -36,6 +36,7 @@ struct Batch {
     var keyInterest: Bool?
     var focusable: [Int32: Bool] = [:]
     private(set) var batchCount = 0
+    var textures: [Int32: (Int32, Bool)] = [:]
     var operations: [Wire.Op] = [], texts: [Int32: String] = [:], fieldCarriesText: [Int32: Bool] = [:], buttons: [Int32] = [], buttonFlags: [Int32: UInt8] = [:], textColors: [String: UInt32] = [:], fields: [Int32] = [], reports: [String] = []
     var kinds: [Int32: Wire.NodeKind] = [:], opacities: [Float] = [], shapes: [Shape] = [], images: [Image] = [], symbols: [Symbol] = [], frames: [Int32: CGSize] = [:], scrolls: [Int32: Scroll] = [:], spoken: [Int32: Spoken] = [:], pictureNames: [String] = [], services: [DartService] = [], gradients: [[(location: Float, color: UInt32)]] = [], gradientGeometry: [(kind: UInt8, x: Float, y: Float, a: Float, b: Float)] = [], colorValues: [Int32: UInt32] = [:], paths: [[UInt8]] = []
     struct Spoken: Equatable {
@@ -275,6 +276,7 @@ struct Batch {
                     case .unsupported: _ = string()
                     case .text: readText(id)
                     case .drawing: drawing(id)
+                    case .texture: textures[id] = (integer(Int32.self), integer(UInt8.self) != 0)
                     case .textField:
                         fieldCarriesText[id] = integer(UInt8.self) == 1
                         texts[id] = string(); at += 8; _ = string(); at += 9 + 4 + 2

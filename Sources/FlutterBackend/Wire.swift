@@ -71,6 +71,7 @@ enum Wire {
         case transform = 0x60, projection, shadow, shadowedShape
         case blur = 0x64, mask, maskSource, compositingGroup, blend
         case drawing = 0x78
+        case texture = 0x79
         /// A phone sheet's drag surface, with the distance to its largest detent.
         case sheet = 0x94
         /// The same surface, followed by its backdrop clip radius in scene points.

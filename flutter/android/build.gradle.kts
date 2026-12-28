@@ -24,3 +24,7 @@ kotlin {
         jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17
     }
 }
+
+dependencies {
+    implementation("com.google.zxing:core:3.5.3")
+}

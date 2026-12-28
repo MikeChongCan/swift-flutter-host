@@ -14,3 +14,7 @@ import SwiftData
 import SwiftUI
 import UIKit
 import UserNotifications
+
+#if os(Android)
+import AVFoundation
+#endif

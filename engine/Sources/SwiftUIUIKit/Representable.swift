@@ -65,8 +65,11 @@ private final class ViewProvider<R: UIViewRepresentable>: _PlatformViewProvider 
         reportLater(view, "UIViewRepresentable")
     }
 
-    var platformView: AnyObject { view }
-    var isInvisible: Bool { reportedInvisible(view.isInvisible, "UIViewRepresentable") }
+    var platformView: AnyObject { view.texture ?? view }
+    var isInvisible: Bool {
+        if view.texture != nil { return view.alpha == 0 }
+        return reportedInvisible(view.isInvisible, "UIViewRepresentable")
+    }
     func setSize(_ size: CGSize) { view.frame.size = size }
     func sizeThatFits(_ proposal: ProposedViewSize) -> CGSize {
         representable.sizeThatFits(proposal, uiView: view, context: context) ?? measure(view, proposal)
