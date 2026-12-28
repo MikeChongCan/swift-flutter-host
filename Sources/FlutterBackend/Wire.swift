@@ -7,7 +7,7 @@ import _SwiftUICore
 enum Wire {
     static let magic: UInt32 = 0x3142_4653 // "SFB1"
     static let major: UInt16 = 2
-    static let minor: UInt16 = 4
+    static let minor: UInt16 = 5
     static let headerLength = 24
 
     enum Op: UInt8 {
@@ -25,6 +25,8 @@ enum Wire {
         /// Follows bitmap content for tiled or capped images. Each new content resets it.
         case resizeImage
         case scheme = 0x9c, fieldOptions, spokenDetails, keyInterest, focusable, inputTraits, localTransfer
+        /// 1/2 capture the last painting before content changes (up/down), 0 samples progress (f32), 3 ends.
+        case numericText
     }
 
     /// What Dart can do for a screen reader. It asks for it by the place in the list (Session.Event.accessibilityAction).
@@ -465,8 +467,18 @@ private extension ResolvedText.Run {
 }
 
 extension ResolvedText {
+    var numericDirection: Bool? {
+        guard case .numericText(let down) = contentTransition._kind,
+              !isRedacted, layoutDirection == .leftToRight, !runs.contains(where: { $0.image != nil }),
+              !string.contains(where: { $0.isNewline }), string.utf8.contains(where: { (48...57).contains($0) })
+        else { return nil }
+        return down
+    }
+
     /// What this version of the wire format cannot say. Reported, never dropped in silence.
-    var unsupportedParts: [String] {
+    var unsupportedParts: [String] { unsupportedParts(standalone: false) }
+
+    func unsupportedParts(standalone: Bool) -> [String] {
         var parts: [String] = []
         if !runs.isEmpty {
             // A symbol carries its own size, weight and colour. Other run-level
@@ -521,7 +533,7 @@ extension ResolvedText {
         if gradient != nil { parts.append("gradient") }
         if link != nil { parts.append("link") }
         if allowsTightening { parts.append("allowsTightening") }
-        if contentTransition != .interpolate { parts.append("contentTransition") }
+        if contentTransition != .interpolate && !(standalone && numericDirection != nil) { parts.append("contentTransition") }
         return parts + font.unsupportedParts
     }
 }

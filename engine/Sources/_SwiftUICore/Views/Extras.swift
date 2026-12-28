@@ -357,12 +357,17 @@ public struct ContentTransition: Hashable, Sendable {
         case symbolEffect(_SymbolEffectValue?)
     }
     public let _kind: _Kind
+    @_spi(FlutterBackend) public private(set) var numericValue: Double? = nil
 
     public static let identity = ContentTransition(_kind: .identity)
     public static let opacity = ContentTransition(_kind: .opacity)
     public static let interpolate = ContentTransition(_kind: .interpolate)
     public static func numericText(countsDown: Bool = false) -> ContentTransition { ContentTransition(_kind: .numericText(countsDown: countsDown)) }
-    public static func numericText(value: Double) -> ContentTransition { ContentTransition(_kind: .numericText(countsDown: false)) }
+    public static func numericText(value: Double) -> ContentTransition {
+        var transition = numericText()
+        transition.numericValue = value
+        return transition
+    }
     public static let symbolEffect = ContentTransition(_kind: .symbolEffect(nil))
     public static func symbolEffect<E: SymbolEffect>(_ effect: E, options: SymbolEffectOptions = .default) -> ContentTransition {
         ContentTransition(_kind: .symbolEffect(effect as? _SymbolEffectValue))

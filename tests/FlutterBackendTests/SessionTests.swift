@@ -54,6 +54,8 @@ struct Batch {
     var hitShapes: [Int32: Bool] = [:]
     var decorations: [String: [Decoration]] = [:]
     var textFlags: [String: UInt8] = [:]
+    var digitActions: [UInt8] = []
+    var digitProgress: [Float] = []
     struct Decoration: Equatable {
         let start, end: Int32
         let lines, pattern: UInt8
@@ -178,6 +180,10 @@ struct Batch {
                     customContent[id] = (0..<integer(Int32.self)).map { _ in
                         AccessibilityCustomContentEntry(label: string(), value: string(), isImportant: integer(UInt8.self) == 1)
                     }
+                case .numericText:
+                    let action = integer(UInt8.self)
+                    if action == 0 { digitProgress.append(float()) }
+                    else { digitActions.append(action) }
                 case .localTransfer: transfers[id] = integer(UInt8.self)
                 case .keyInterest: keyInterest = integer(UInt8.self) == 1
                 case .focusable: focusable[id] = integer(UInt8.self) == 1
@@ -694,6 +700,53 @@ struct Batch {
         let batch = frame(session, 130)
         #expect(batch.texts.values.contains("active"))
         #expect(batch.operations.count > 1)
+    }
+
+    @Test func numericTransitionUsesItsTransactionAndComparesValues() throws {
+        struct Counter: View {
+            @State var small = false
+            var body: some View {
+                VStack {
+                    Text(small ? "9" : "10")
+                        .contentTransition(.numericText(value: small ? 9 : 10))
+                    Button("Change") { withAnimation(.linear(duration: 1).delay(0.25)) { small.toggle() } }
+                }
+            }
+        }
+        let host = session(Counter())
+        let first = frame(host, 100)
+        let button = try #require(first.buttons.first)
+        #expect(first.digitActions.isEmpty)
+        #expect(!first.reports.contains("Text: contentTransition"))
+        host.handle(.primary, node: button, a: 0)
+        let start = frame(host, 102)
+        #expect(start.digitActions == [2])
+        #expect(start.texts.values.contains("9"))
+        #expect(frame(host, 102.125).digitProgress == [0])
+        #expect(frame(host, 102.75).digitProgress == [0.5])
+        host.handle(.primary, node: button, a: 0)
+        #expect(frame(host, 103).digitActions == [1])
+        #expect(frame(host, 104.5).digitActions == [3])
+        #expect(frame(host, 105).digitProgress.isEmpty)
+    }
+
+    @Test func numericTransitionNeedsAnAnimationAndOneLine() throws {
+        struct Counter: View {
+            @State var changed = false
+            var body: some View {
+                Button { changed.toggle() } label: {
+                    Text(changed ? "8" : "7").contentTransition(.numericText())
+                }
+            }
+        }
+        let host = session(Counter())
+        let button = try #require(frame(host, 100).buttons.first)
+        host.handle(.primary, node: button, a: 0)
+        let next = frame(host, 101)
+        #expect(next.texts.values.contains("8"))
+        #expect(next.digitActions.isEmpty)
+        let multiline = session(Text("1\n2").contentTransition(.numericText()))
+        #expect(frame(multiline, 100).reports.contains("Text: contentTransition"))
     }
 
     @Test func anAnimationAfterIdleStartsAtItsBeginning() throws {

@@ -120,6 +120,10 @@ public struct Animation: Hashable, Sendable, CustomStringConvertible {
     }
 
     /// Progress (0…1, may overshoot for springs) at `elapsed` seconds after start.
+    @_spi(FlutterBackend) public func sampleContentTransition(at elapsed: Double) -> (progress: Double, finished: Bool) {
+        sample(at: elapsed)
+    }
+
     func sample(at elapsed: Double) -> (progress: Double, finished: Bool) {
         let time = (elapsed - delay) * speed
         if time <= 0 { return (0, false) }

@@ -567,6 +567,87 @@ class TextPainting {
   }
 }
 
+/// Match digits from the units end so adding a leading digit or a grouping
+/// separator does not roll the rest of the number. Punctuation and currency
+/// symbols match independently. Clip the original shaped paragraphs rather
+/// than reshaping isolated digits, which would lose tracking and kerning.
+class NumericTransition {
+  NumericTransition(this.previous, {required this.down});
+
+  final TextPainting previous;
+  final bool down;
+  double progress = 0;
+  TextPainting? _target;
+  late final _before = _columns(previous);
+  Map<(String, int), (String, ui.Rect)>? _after;
+
+  static Map<(String, int), (String, ui.Rect)>? _columns(TextPainting painting) {
+    final paragraph = painting.paragraph;
+    if (paragraph.numberOfLines != 1 || paragraph.didExceedMaxLines) return null;
+    final string = painting.text.string;
+    final columns = <(String, int), (String, ui.Rect)>{};
+    final digit = RegExp('[0-9]');
+    final first = string.indexOf(digit), last = string.lastIndexOf(digit);
+    var places = 0;
+    for (var i = string.length - 1; i >= 0; i--) {
+      final boxes = paragraph.getBoxesForRange(i, i + 1);
+      if (boxes.length != 1 || boxes.single.direction != ui.TextDirection.ltr) return null;
+      final code = string.codeUnitAt(i);
+      // Match a prefix from its start and a suffix from its end. A changing
+      // number of places must not make letters jump to a different word.
+      final key = code >= 48 && code <= 57 ? ('', places++)
+          : i < first ? ('prefix', i)
+          : i > last ? ('suffix', string.length - i)
+          : (string[i], i - last);
+      columns[key] = (string[i], boxes.single.toRect());
+    }
+    return columns;
+  }
+
+  bool paint(ui.Canvas canvas, double scale, TextPainting target, double height) {
+    if (_target != target) {
+      _target = target;
+      _after = _columns(target);
+    }
+    final before = _before, after = _after;
+    if (before == null || after == null) return false;
+    final t = progress.clamp(0.0, 1.0);
+    if (t == 0 || t == 1) {
+      (t == 0 ? previous : target).paint(canvas, scale);
+      return true;
+    }
+    final travel = down ? height : -height;
+    void draw(TextPainting painting, ui.Rect box, double dx, double dy, {double opacity = 1}) {
+      final bounds = ui.Rect.fromLTRB(box.left + dx, 0, box.right + dx, height);
+      canvas.save();
+      canvas.clipRect(bounds, doAntiAlias: false);
+      if (opacity < 1) canvas.saveLayer(bounds, ui.Paint()..color = ui.Color.fromRGBO(0, 0, 0, opacity));
+      canvas.translate(dx, dy);
+      painting.paint(canvas, scale);
+      if (opacity < 1) canvas.restore();
+      canvas.restore();
+    }
+
+    for (final entry in before.entries) {
+      final (character, box) = entry.value;
+      final next = after[entry.key];
+      if (next?.$1 == character) continue;
+      final shift = (next?.$2.left ?? box.left) - box.left;
+      final rolls = entry.key.$1.isEmpty;
+      draw(previous, box, shift * t, rolls ? travel * t : 0, opacity: rolls ? 1 : 1 - t);
+    }
+    for (final entry in after.entries) {
+      final (character, box) = entry.value;
+      final old = before[entry.key];
+      final shift = (old?.$2.left ?? box.left) - box.left;
+      final changed = old?.$1 != character;
+      final rolls = entry.key.$1.isEmpty;
+      draw(target, box, shift * (1 - t), changed && rolls ? travel * (t - 1) : 0, opacity: changed && !rolls ? t : 1);
+    }
+    return true;
+  }
+}
+
 /// The last text that Swift asked for. A layout asks for one text with several widths in a row, and only the first one shapes it.
 Uint8List _lastBytes = Uint8List(0);
 WireText? _lastText;
