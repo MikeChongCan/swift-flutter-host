@@ -38,6 +38,15 @@ extension Shared {
             return Data(bytes + [0xFF, 0xC0, 0, 17, 8, 0x01, 0xE0, 0x02, 0x80, 3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1])
         }
 
+        @Test func cameraOrientation() {
+            let orientations: [UIImage.Orientation] = [.up, .upMirrored, .down, .downMirrored, .leftMirrored, .right, .rightMirrored, .left]
+            for (index, expected) in orientations.enumerated() {
+                let image = UIImage(data: jpeg(orientation: UInt8(index + 1)))
+                #expect(image?.imageOrientation == expected)
+                #expect(image?.size.width == (index < 4 ? 640 : 480))
+            }
+        }
+
         @Test func theSizeComesFromTheFile() {
             #expect(UIImage(data: png)?.size == CGSize(width: 3, height: 2))
             #expect(UIImage(data: png)?.scale == 1)

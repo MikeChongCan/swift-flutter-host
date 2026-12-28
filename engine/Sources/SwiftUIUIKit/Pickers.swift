@@ -77,8 +77,8 @@ extension UIImagePickerControllerDelegate {
     public func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {}
 }
 
-/// There is no camera and no photo library here: no source is available, and a picker that is shown all the same is reported and cancelled.
-open class UIImagePickerController: UINavigationController {
+/// The system camera writes the original image. Use PhotosPicker for the library.
+open class UIImagePickerController: UINavigationController, SystemController {
     public enum SourceType: Int, Sendable { case photoLibrary, camera, savedPhotosAlbum }
 
     public struct InfoKey: RawRepresentable, Hashable, Sendable {
@@ -88,16 +88,61 @@ open class UIImagePickerController: UINavigationController {
     }
 
     open class func isSourceTypeAvailable(_ sourceType: SourceType) -> Bool {
+        #if os(Android)
+        if sourceType == .camera {
+            return ViewGraph._live.last?._backend?.systemActivity("hasCamera", options: [:], completion: { _ in }) == true
+        }
+        #endif
         note("UIImagePickerController")
         return false
     }
 
     open var sourceType = SourceType.photoLibrary
+    open var allowsEditing = false
+    open var mediaTypes = ["public.image"]
     open weak var delegate: (any UIImagePickerControllerDelegate & UINavigationControllerDelegate)?
+    private var showing = false
+    override var drawsItself: Bool { false }
 
     open override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
-        note("UIImagePickerController")
-        delegate?.imagePickerControllerDidCancel(self)
+        if let backend = view.window?.graph?._backend { show(using: backend) }
+    }
+
+    func show(using backend: any RenderBackend) {
+        guard !showing else { return }
+        showing = true
+        if allowsEditing { note("UIImagePickerController allowsEditing") }
+        if mediaTypes != ["public.image"] { note("UIImagePickerController: only photos") }
+        guard sourceType == .camera, mediaTypes.contains("public.image"),
+              backend.systemActivity("camera", options: [:], completion: { [self] result in
+            guard let path = result?.first else {
+                if result == nil { note("UIImagePickerController capture failed") }
+                return finish(nil)
+            }
+            if path == "denied" {
+                note("UIImagePickerController camera permission denied")
+                return finish(nil)
+            }
+            DispatchQueue.global(qos: .userInitiated).async {
+                let url = URL(fileURLWithPath: path)
+                let image = (try? Data(contentsOf: url)).flatMap { UIImage(data: $0) }
+                try? FileManager.default.removeItem(at: url)
+                DispatchQueue.main.async { [self] in
+                    if image == nil { note("UIImagePickerController invalid picture") }
+                    finish(image)
+                }
+            }
+        }) else {
+            note("UIImagePickerController")
+            return finish(nil)
+        }
+    }
+
+    private func finish(_ image: UIImage?) {
+        showing = false
+        if let image { delegate?.imagePickerController(self, didFinishPickingMediaWithInfo: [.originalImage: image]) }
+        else { delegate?.imagePickerControllerDidCancel(self) }
+        closeSheet?()
     }
 }

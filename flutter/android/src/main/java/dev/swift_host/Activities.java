@@ -29,11 +29,13 @@ final class Activities implements PluginRegistry.ActivityResultListener {
   static void attach(ActivityPluginBinding binding) {
     bindings.add(binding);
     binding.addActivityResultListener(listener);
+    binding.addRequestPermissionsResultListener(CameraOutput.permission);
     if (pending != 0 && owner == null) owner = binding;
   }
 
   static void detach(ActivityPluginBinding binding, boolean changing) {
     binding.removeActivityResultListener(listener);
+    binding.removeRequestPermissionsResultListener(CameraOutput.permission);
     bindings.remove(binding);
     if (binding != owner) return;
     owner = null;
@@ -44,6 +46,7 @@ final class Activities implements PluginRegistry.ActivityResultListener {
 
   static void finish(int id, JSONArray values) {
     if (id == 0 || pending != id) return;
+    if ("camera".equals(action)) CameraOutput.complete(false);
     if ("share".equals(action)) ShareTarget.clear();
     if ("web".equals(action)) WebTab.clear();
     pending = 0;
@@ -58,6 +61,11 @@ final class Activities implements PluginRegistry.ActivityResultListener {
     try {
       JSONObject options = new JSONObject(new String(payload, StandardCharsets.UTF_8));
       String command = options.getJSONArray("action").getString(0);
+      if ("hasCamera".equals(command)) {
+        if (!CameraOutput.available(bindings.get(bindings.size() - 1).getActivity())) return false;
+        result(id, "[]".getBytes(StandardCharsets.UTF_8));
+        return true;
+      }
       if ("cancelWeb".equals(command)) {
         if (pending == 0 || !"web".equals(action)) return false;
         WebTab.close(new JSONArray());
@@ -69,6 +77,9 @@ final class Activities implements PluginRegistry.ActivityResultListener {
       owner = bindings.get(bindings.size() - 1);
       pending = id;
       switch (action) {
+        case "camera":
+          CameraOutput.begin(owner.getActivity(), id);
+          return true;
         case "web":
           WebTab.launch(owner.getActivity(), id, options);
           return true;
@@ -96,6 +107,10 @@ final class Activities implements PluginRegistry.ActivityResultListener {
   @Override public boolean onActivityResult(int request, int status, Intent data) {
     int id = pending;
     if (id == 0 || request != code(id)) return false;
+    if ("camera".equals(action)) {
+      finish(id, CameraOutput.complete(status == Activity.RESULT_OK));
+      return true;
+    }
     // Even successful choices can return RESULT_CANCELED. Let the chosen-component broadcast arrive.
     if ("share".equals(action)) main.postDelayed(() -> finish(id, new JSONArray()), 400);
     else if (status == Activity.RESULT_OK && data != null) {

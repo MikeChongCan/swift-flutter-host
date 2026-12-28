@@ -91,7 +91,7 @@ Flutter receives `accessibilityInputLabels` as spoken hints. It has no separate 
   - `PHPickerFilter` supports `.images`, `.videos`, and `.any(of:)`.
   - `preferredItemEncoding` does not convert files; you always receive the original file as-is.
   - `PHPhotoLibrary.authorizationStatus(for:)` always returns `.notDetermined` (the photo library itself cannot be read directly).
-  - `UIImagePickerController` is not implemented: `isSourceTypeAvailable` returns `false`, and presenting it reports `UIImagePickerController` and cancels.
+  - For camera pictures see below. Library sources of `UIImagePickerController` report and cancel.
 
 ## File preview
 
@@ -181,3 +181,9 @@ Put the following activity inside the app manifest's application element. Replac
 ```
 
 For `.https(host:path:)`, put `android:autoVerify="true"` on the filter and specify `android:scheme="https"`, `android:host` and `android:path` on data. Publish Digital Asset Links. Only the exact path and host on the default HTTPS port match. Always check the returned state in the app. The activities page serves a local test link on loopback port 39177. Try Return and Back separately.
+
+## Android camera
+
+`UIImagePickerController` with `.camera` uses the system camera app. If the app declares CAMERA, the host requests it when necessary. Denial reports the reason and calls the cancel delegate. Without that declaration, Android delegates capture without giving the host camera access. The camera receives a temporary writable URI. The host revokes it on return and deletes the file after reading it. The full image retains JPEG orientation. Editing and other media types are reported.
+
+On the activities page try denial, grant and Back. Take both portrait and landscape pictures. Check the preview, dimensions and orientation, then inspect the share preview.

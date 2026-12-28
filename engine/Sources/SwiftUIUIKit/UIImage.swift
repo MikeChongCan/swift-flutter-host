@@ -21,6 +21,19 @@ open class UIImage: NSObject, _ShareImage, @unchecked Sendable {
     /// In points.
     public let size: CGSize
     public let scale: CGFloat
+    public enum Orientation: Int, Sendable { case up, down, left, right, upMirrored, downMirrored, leftMirrored, rightMirrored }
+    public var imageOrientation: Orientation {
+        switch _shareImage?.exifOrientation {
+        case 2: .upMirrored
+        case 3: .down
+        case 4: .downMirrored
+        case 5: .leftMirrored
+        case 6: .right
+        case 7: .rightMirrored
+        case 8: .left
+        default: .up
+        }
+    }
     /// Main actor only.
     private var shown: Image?
 

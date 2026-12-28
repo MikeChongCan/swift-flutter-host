@@ -8,10 +8,13 @@ import _SwiftUICore
 struct ActivityChecks: View {
     @State private var results: [String: Bool] = [:]
     @State private var sheet = false
+    @State private var camera = false
+    @State private var expectsPhoto = false
+    @State private var picture: UIImage?
     @State private var importing = false
     @State private var exporting = false
     @State private var folder = false
-    private let checks = ["share", "cancel", "files", "folder", "export", "import-cancel", "web", "back", "one-session"]
+    private let checks = ["share", "cancel", "files", "folder", "export", "import-cancel", "web", "back", "one-session", "camera", "camera-cancel"]
 
     var body: some View {
         ScrollView {
@@ -25,6 +28,15 @@ struct ActivityChecks: View {
                 Button("Save a note") { exporting = true }
                 Button("Open local page and tap Return") { signIn(false) }
                 Button("Open local page and press Back") { signIn(true) }
+                Button("Open camera and cancel or deny") { expectsPhoto = false; camera = true }
+                Button("Rotate and take a picture") { expectsPhoto = true; camera = true }
+                if let picture {
+                    Image(uiImage: picture).resizable().scaledToFit().frame(height: 120)
+                    Text("\(Int(picture.size.width)) × \(Int(picture.size.height)), \(String(describing: picture.imageOrientation))")
+                    Button("Share this picture") {
+                        UIViewController().present(UIActivityViewController(activityItems: [picture], applicationActivities: nil), animated: true)
+                    }
+                }
                 ForEach(checks, id: \.self) { key in
                     Text(key + (results[key].map { $0 ? " PASS" : " FAIL" } ?? " …"))
                 }
@@ -40,6 +52,13 @@ struct ActivityChecks: View {
         .fileExporter(isPresented: $exporting, contentType: .plainText, defaultFilename: "Note", write: {
             try Data("Gate note".utf8).write(to: $0)
         }) { result in check("export", (try? result.get().scheme) == "content") }
+        .sheet(isPresented: $camera) {
+            CameraSheet { photo in
+                picture = photo
+                if expectsPhoto { check("camera", (photo?.size.width ?? 0) > 0 && (photo?.size.height ?? 0) > 0) }
+                else { check("camera-cancel", photo == nil) }
+            }
+        }
         .sheet(isPresented: $sheet) { ShareSheet { check("cancel", $0) } }
     }
 
@@ -86,4 +105,25 @@ private struct ShareSheet: UIViewControllerRepresentable {
         return share
     }
     func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
+}
+
+private struct CameraSheet: UIViewControllerRepresentable {
+    let answer: (UIImage?) -> Void
+    func makeCoordinator() -> Coordinator { Coordinator(answer) }
+    func makeUIViewController(context: Context) -> UIImagePickerController {
+        let camera = UIImagePickerController()
+        camera.sourceType = .camera
+        camera.delegate = context.coordinator
+        return camera
+    }
+    func updateUIViewController(_ controller: UIImagePickerController, context: Context) {}
+
+    final class Coordinator: NSObject, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
+        let answer: (UIImage?) -> Void
+        init(_ answer: @escaping (UIImage?) -> Void) { self.answer = answer }
+        func imagePickerControllerDidCancel(_ picker: UIImagePickerController) { answer(nil) }
+        func imagePickerController(_ picker: UIImagePickerController, didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]) {
+            answer(info[.originalImage] as? UIImage)
+        }
+    }
 }
