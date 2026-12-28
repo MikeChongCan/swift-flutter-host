@@ -58,6 +58,7 @@ jobs:
       - run: python3 tests/tools/share_test.py
       - run: python3 tests/tools/finish_android_test.py
       - run: python3 tests/tools/build_times_test.py
+      - run: python3 tests/tools/products_test.py
 
   linux:
     name: Stand-ins for Apple's modules, and web requests (Linux)
@@ -207,10 +208,19 @@ jobs:
       - uses: ./.github/actions/dependencies
         if: steps.products.outputs.hit != 'true'
         with: { kind: cargo, phase: restore }
+      - name: Configure native compiler cache
+        if: github.ref_type != 'tag' && steps.products.outputs.hit != 'true' && env.SF_BASE != ''
+        continue-on-error: true
+        shell: cmd
+        run: .github\windows-run.cmd python .github\actions\setup-windows\ccache.py
       - shell: bash
         run: echo "START=$(date +%s)" >> "$GITHUB_ENV"
       - shell: cmd
         run: .github\windows-run.cmd python tools\prebuilt archive windows-x64 %RELEASE% "%RUNNER_TEMP%\out"
+      - name: Native compiler cache statistics
+        if: env.CCACHE_EXE != ''
+        shell: cmd
+        run: '"%CCACHE_EXE%" -s'
       - uses: actions/upload-artifact@v6
         with: { name: archive-windows, path: "${{ runner.temp }}/out/*", compression-level: 0, retention-days: 7 }
       - uses: ./.github/actions/compiled

@@ -28,12 +28,38 @@ runs:
     - id: verify
       if: steps.plan.outcome == 'success'
       shell: bash
-      run: python .github/actions/compiled/products.py verify "${{ steps.cache.outputs.cache-hit }}"
+      run: python .github/actions/compiled/products.py verify PRODUCT "${{ steps.cache.outputs.cache-hit }}"
+    # Only look for reusable compiler inputs when complete products missed.
+    - id: base
+      if: steps.verify.outcome == 'success' && steps.verify.outputs.hit != 'true'
+      uses: actions/cache/restore@v5
+      continue-on-error: true
+      with:
+        key: ${{ env.BASE_KEY }}
+        path: |
+          .build/base
+          .build/base.sha256
+    - if: steps.verify.outcome == 'success' && steps.verify.outputs.hit != 'true'
+      shell: bash
+      run: python .github/actions/compiled/products.py verify BASE "${{ steps.base.outputs.cache-hit }}"
+    - id: base-seal
+      if: inputs.phase == 'save' && github.ref_type != 'tag' && github.event_name != 'pull_request' && env.BASE_KEY != '' && env.PRODUCT_HIT != 'true' && env.BASE_HIT != 'true'
+      continue-on-error: true
+      shell: bash
+      run: python .github/actions/compiled/products.py seal BASE
+    - if: steps.base-seal.outcome == 'success'
+      continue-on-error: true
+      uses: actions/cache/save@v5
+      with:
+        key: ${{ env.BASE_KEY }}
+        path: |
+          .build/base
+          .build/base.sha256
     - id: seal
       if: inputs.phase == 'save' && github.ref_type != 'tag' && github.event_name != 'pull_request' && env.PRODUCT_KEY != '' && env.PRODUCT_HIT != 'true'
       continue-on-error: true
       shell: bash
-      run: python .github/actions/compiled/products.py seal
+      run: python .github/actions/compiled/products.py seal PRODUCT
     - if: steps.seal.outcome == 'success'
       continue-on-error: true
       uses: actions/cache/save@v5
