@@ -749,6 +749,7 @@ public final class FlutterBackend: RenderBackend {
 
     public func revealFile(_ url: URL) { report("revealFile", nil) }
     public func presentFileDialog(_ request: FileDialogRequest, completion: @escaping @MainActor ([URL]?) -> Void) {
+        if documents(request, completion: completion) { return }
         report("file dialog", nil)
         completion(nil)
     }

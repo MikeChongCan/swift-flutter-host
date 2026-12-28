@@ -15,17 +15,29 @@ extension UIDocumentPickerDelegate {
     public func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {}
 }
 
+public enum UIDocumentPickerMode: Int, Sendable { case `import`, open }
+
 /// Opens the system's file dialog when it appears, as `fileImporter` does, and closes its sheet after the answer, as on iOS. A backend without one reports that, and the picker counts as cancelled.
-open class UIDocumentPickerViewController: UIViewController {
+open class UIDocumentPickerViewController: UIViewController, SystemController {
     private var request: FileDialogRequest
     private var isAsking = false
     open weak var delegate: (any UIDocumentPickerDelegate)?
 
-    /// `asCopy`: true is reported, the files stay where they are.
+    /// Android returns a cache copy in both modes.
     public init(forOpeningContentTypes contentTypes: [UTType], asCopy: Bool = false) {
         request = FileDialogRequest(kind: .open, contentTypes: contentTypes.map(\.identifier), canChooseDirectories: contentTypes.contains { $0.conforms(to: .directory) })
         super.init(nibName: nil, bundle: nil)
+        #if os(Android)
+        if !asCopy { note("UIDocumentPickerViewController: cache copy instead of opening in place") }
+        #else
         if asCopy { note("UIDocumentPickerViewController asCopy") }
+        #endif
+    }
+
+    public convenience init(documentTypes: [String], in mode: UIDocumentPickerMode) {
+        let types = documentTypes.compactMap { UTType($0) }
+        if types.count != documentTypes.count { note("UIDocumentPickerViewController document type") }
+        self.init(forOpeningContentTypes: types, asCopy: mode == .import)
     }
 
     open var directoryURL: URL? {
@@ -40,7 +52,11 @@ open class UIDocumentPickerViewController: UIViewController {
 
     open override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
-        guard !isAsking, let backend = view.window?.graph?._backend else { return }
+        if let backend = view.window?.graph?._backend { show(using: backend) }
+    }
+
+    func show(using backend: any RenderBackend) {
+        guard !isAsking else { return }
         isAsking = true
         backend.presentFileDialog(request) { [self] urls in
             isAsking = false

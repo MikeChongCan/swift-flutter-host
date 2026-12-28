@@ -1,3 +1,4 @@
+import UniformTypeIdentifiers
 import CHost
 import Foundation
 import SwiftUIUIKit
@@ -6,7 +7,10 @@ import _SwiftUICore
 struct ActivityChecks: View {
     @State private var results: [String: Bool] = [:]
     @State private var sheet = false
-    private let checks = ["share", "cancel"]
+    @State private var importing = false
+    @State private var exporting = false
+    @State private var folder = false
+    private let checks = ["share", "cancel", "files", "folder", "export", "import-cancel"]
 
     var body: some View {
         ScrollView {
@@ -15,11 +19,24 @@ struct ActivityChecks: View {
                 ShareLink("Check subject and URL", item: URL(string: "https://example.org")!, subject: Text("Sample"), message: Text("Read this"))
                 Button("Choose a target for two files") { shareFiles() }
                 Button("Cancel the share sheet") { sheet = true }
+                Button("Pick two files, then repeat and cancel") { importing = true }
+                Button("Pick a small folder") { folder = true }
+                Button("Save a note") { exporting = true }
                 ForEach(checks, id: \.self) { key in
                     Text(key + (results[key].map { $0 ? " PASS" : " FAIL" } ?? " …"))
                 }
             }.padding(20)
         }
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.plainText, .image], allowsMultipleSelection: true) { result in
+            let files = (try? result.get()) ?? []
+            check("files", files.count == 2 && files.allSatisfy { FileManager.default.isReadableFile(atPath: $0.path) })
+        } onCancellation: { check("import-cancel", true) }
+        .fileImporter(isPresented: $folder, allowedContentTypes: [.folder]) { result in
+            check("folder", (try? FileManager.default.contentsOfDirectory(at: result.get(), includingPropertiesForKeys: nil)) != nil)
+        }
+        .fileExporter(isPresented: $exporting, contentType: .plainText, defaultFilename: "Note", write: {
+            try Data("Gate note".utf8).write(to: $0)
+        }) { result in check("export", (try? result.get().scheme) == "content") }
         .sheet(isPresented: $sheet) { ShareSheet { check("cancel", $0) } }
     }
 

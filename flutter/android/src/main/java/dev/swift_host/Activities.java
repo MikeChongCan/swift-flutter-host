@@ -60,6 +60,12 @@ final class Activities implements PluginRegistry.ActivityResultListener {
       owner = bindings.get(bindings.size() - 1);
       pending = id;
       switch (action) {
+        case "open": case "save": case "folder": case "exportFolder":
+          Documents.pick(id, action, options);
+          return true;
+        case "write":
+          worker.execute(() -> Documents.write(id, options));
+          return true;
         case "share":
           worker.execute(() -> ShareTarget.prepare(id, options));
           return true;
@@ -78,7 +84,10 @@ final class Activities implements PluginRegistry.ActivityResultListener {
     if (id == 0 || request != code(id)) return false;
     // Even successful choices can return RESULT_CANCELED. Let the chosen-component broadcast arrive.
     if ("share".equals(action)) main.postDelayed(() -> finish(id, new JSONArray()), 400);
-    else finish(id, new JSONArray());
+    else if (status == Activity.RESULT_OK && data != null) {
+      String kind = action;
+      worker.execute(() -> Documents.read(id, kind, data));
+    } else finish(id, new JSONArray());
     return true;
   }
 }

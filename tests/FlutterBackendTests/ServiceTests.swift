@@ -246,3 +246,12 @@ private func hostHasNoServices() -> Bool {
     true
     #endif
 }
+
+extension ServiceTests {
+    @Test func documentFiltersKeepSpecificTypes() {
+        #expect(FlutterBackend.documentMime(UTType.png.identifier) == "image/png")
+        #expect(FlutterBackend.documentMime(UTType.image.identifier) == "image/*")
+        #expect(FlutterBackend.documentMime(UTType.data.identifier) == "*/*")
+        #expect(FlutterBackend.documentMime(UTType.plainText.identifier) == "text/plain")
+    }
+}

@@ -608,6 +608,7 @@ public struct FileDialogRequest: Equatable, Sendable {
     public var contentTypes: [String]
     public var allowsMultipleSelection = false
     public var canChooseDirectories = false
+    public var exportsFolder = false
     public var defaultFilename: String?
     /// Options from `fileDialogMessage`, `fileDialogDefaultDirectory`, ...
     public var options = FileDialogOptions()

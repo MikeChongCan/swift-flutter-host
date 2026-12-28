@@ -45,27 +45,26 @@ struct _FileDialogModifier: ViewModifier {
 extension View {
     public func fileImporter(isPresented: Binding<Bool>, allowedContentTypes: [UTType], onCompletion: @escaping @MainActor (Result<URL, any Error>) -> Void) -> some View {
         modifier(_FileDialogModifier(isPresented: isPresented, request: Self.openRequest(allowedContentTypes, multiple: false)) { urls in
-            if let url = urls?.first { onCompletion(.success(url)) }
+            if let urls { onCompletion(urls.first.map { .success($0) } ?? .failure(CocoaError(.fileReadUnknown))) }
         })
     }
 
     public func fileImporter(isPresented: Binding<Bool>, allowedContentTypes: [UTType], allowsMultipleSelection: Bool, onCompletion: @escaping @MainActor (Result<[URL], any Error>) -> Void) -> some View {
         modifier(_FileDialogModifier(isPresented: isPresented, request: Self.openRequest(allowedContentTypes, multiple: allowsMultipleSelection)) { urls in
-            if let urls { onCompletion(.success(urls)) }
+            if let urls { onCompletion(urls.isEmpty ? .failure(CocoaError(.fileReadUnknown)) : .success(urls)) }
         })
     }
 
-    /// Save panel; `write` gets the chosen destination (the `FileDocument` variants are not supported).
+    /// Android stages the bytes locally before copying them to the chosen document.
     public func fileExporter(isPresented: Binding<Bool>, contentType: UTType, defaultFilename: String? = nil, write: @escaping @MainActor (URL) throws -> Void, onCompletion: @escaping @MainActor (Result<URL, any Error>) -> Void) -> some View {
         let request = FileDialogRequest(kind: .save, contentTypes: [contentType.identifier], defaultFilename: defaultFilename)
         return modifier(_FileDialogModifier(isPresented: isPresented, request: request) { urls in
-            guard let url = urls?.first else { return }
-            do {
-                try write(url)
-                onCompletion(.success(url))
-            } catch {
-                onCompletion(.failure(error))
-            }
+            guard let urls else { return }
+            guard let url = urls.first else { return onCompletion(.failure(CocoaError(.fileWriteUnknown))) }
+            exportFiles(to: url, folder: false, write: { file in
+                try write(file)
+                return [file]
+            }) { result in onCompletion(result.map { $0[0] }) }
         })
     }
 
@@ -127,7 +126,7 @@ extension View {
     /// Exports a document with a save panel.
     public func fileExporter<D: FileDocument>(isPresented: Binding<Bool>, document: D?, contentType: UTType, defaultFilename: String? = nil, onCompletion: @escaping @MainActor (Result<URL, any Error>) -> Void) -> some View {
         fileExporter(isPresented: isPresented, contentType: contentType, defaultFilename: defaultFilename, write: { url in
-            guard let document else { return }
+            guard let document else { throw CocoaError(.fileWriteUnknown) }
             try document.fileWrapper(configuration: FileDocumentWriteConfiguration(contentType: contentType, existingFile: nil)).write(to: url, options: .atomic, originalContentsURL: nil)
         }, onCompletion: onCompletion)
     }
@@ -136,27 +135,26 @@ extension View {
     public func fileExporter<C: Collection>(isPresented: Binding<Bool>, documents: C, contentType: UTType, onCompletion: @escaping @MainActor (Result<[URL], any Error>) -> Void) -> some View where C.Element: FileDocument {
         let documents = Array(documents)
         var request = FileDialogRequest(kind: .open, contentTypes: [UTType.folder.identifier], canChooseDirectories: true)
-        request.options.confirmationLabel = "Export"
+        request.exportsFolder = true
         return modifier(_FileDialogModifier(isPresented: isPresented, request: request) { urls in
-            guard let folder = urls?.first else { return }
-            do {
+            guard let urls else { return }
+            guard let folder = urls.first else { return onCompletion(.failure(CocoaError(.fileWriteUnknown))) }
+            exportFiles(to: folder, folder: true, write: { folder in
                 var written: [URL] = []
                 for (index, document) in documents.enumerated() {
                     let url = folder.appendingPathComponent("Untitled \(index + 1)").appendingPathExtension(contentType.preferredFilenameExtension ?? "")
                     try document.fileWrapper(configuration: FileDocumentWriteConfiguration(contentType: contentType, existingFile: nil)).write(to: url, options: .atomic, originalContentsURL: nil)
                     written.append(url)
                 }
-                onCompletion(.success(written))
-            } catch {
-                onCompletion(.failure(error))
-            }
+                return written
+            }, completion: onCompletion)
         })
     }
 
     /// Imports with a cancellation callback.
     public func fileImporter(isPresented: Binding<Bool>, allowedContentTypes: [UTType], allowsMultipleSelection: Bool, onCompletion: @escaping @MainActor (Result<[URL], any Error>) -> Void, onCancellation: @escaping @MainActor () -> Void) -> some View {
-        modifier(_FileDialogModifier(isPresented: isPresented, request: FileDialogRequest(kind: .open, contentTypes: allowedContentTypes.map(\.identifier), allowsMultipleSelection: allowsMultipleSelection)) { urls in
-            if let urls { onCompletion(.success(urls)) } else { onCancellation() }
+        modifier(_FileDialogModifier(isPresented: isPresented, request: Self.openRequest(allowedContentTypes, multiple: allowsMultipleSelection)) { urls in
+            if let urls { onCompletion(urls.isEmpty ? .failure(CocoaError(.fileReadUnknown)) : .success(urls)) } else { onCancellation() }
         })
     }
 
@@ -171,6 +169,10 @@ extension View {
         request.options.confirmationLabel = "Move"
         return modifier(_FileDialogModifier(isPresented: isPresented, request: request) { urls in
             guard let folder = urls?.first else { return }
+            #if os(Android)
+            UnsupportedNotes.shared.add("fileMover")
+            onCompletion(.failure(CocoaError(.featureUnsupported)))
+            #else
             do {
                 var moved: [URL] = []
                 for file in files {
@@ -182,6 +184,7 @@ extension View {
             } catch {
                 onCompletion(.failure(error))
             }
+            #endif
         })
     }
 }
@@ -215,5 +218,26 @@ public enum FileDialogs {
         return await withCheckedContinuation { continuation in
             backend.presentFileDialog(request) { continuation.resume(returning: $0) }
         }
+    }
+}
+
+@MainActor private func exportFiles(to destination: URL, folder: Bool, write: (URL) throws -> [URL],
+                                    completion: @escaping @MainActor (Result<[URL], any Error>) -> Void) {
+    guard destination.scheme == "content" else { return completion(Result { try write(destination) }) }
+    let manager = FileManager.default
+    let scratch = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    do {
+        try manager.createDirectory(at: scratch, withIntermediateDirectories: true)
+        let files = try write(folder ? scratch : scratch.appendingPathComponent("export"))
+        let options = ["destination": [destination.absoluteString], "files": files.map(\.path), "folder": [String(folder)]]
+        guard FileDialogs.backend?.systemActivity("write", options: options, completion: { values in
+            try? manager.removeItem(at: scratch)
+            let urls = values?.compactMap { URL(string: $0) }
+            if let urls, urls.count == files.count { completion(.success(urls)) }
+            else { completion(.failure(CocoaError(.fileWriteUnknown))) }
+        }) == true else { throw CocoaError(.fileWriteUnknown) }
+    } catch {
+        try? manager.removeItem(at: scratch)
+        completion(.failure(error))
     }
 }

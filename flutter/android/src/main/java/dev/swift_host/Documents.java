@@ -1,0 +1,148 @@
+package dev.swift_host;
+
+import android.content.ContentResolver;
+import android.content.Intent;
+import android.database.Cursor;
+import android.net.Uri;
+import android.provider.DocumentsContract;
+import android.provider.DocumentsContract.Document;
+import android.provider.OpenableColumns;
+import java.io.File;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.nio.file.Files;
+import java.util.LinkedHashSet;
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+/** Android document providers need not have paths. Only private copies are handed to Foundation. */
+final class Documents {
+  static void pick(int id, String kind, JSONObject options) throws Exception {
+    boolean save = kind.equals("save");
+    Intent dialog = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+    if (save || kind.equals("open")) {
+      dialog = new Intent(save ? Intent.ACTION_CREATE_DOCUMENT : Intent.ACTION_OPEN_DOCUMENT);
+      dialog.addCategory(Intent.CATEGORY_OPENABLE);
+      JSONArray types = options.getJSONArray("mime");
+      dialog.setType(types.length() == 1 ? types.getString(0) : save ? "application/octet-stream" : "*/*");
+      if (types.length() > 1) {
+        String[] filters = new String[types.length()];
+        for (int i = 0; i < filters.length; i++) filters[i] = types.getString(i);
+        dialog.putExtra(Intent.EXTRA_MIME_TYPES, filters);
+      }
+      if (save) dialog.putExtra(Intent.EXTRA_TITLE, options.getJSONArray("name").getString(0));
+      else dialog.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, options.getJSONArray("multiple").getBoolean(0));
+    }
+    Activities.owner.getActivity().startActivityForResult(dialog, Activities.code(id));
+  }
+
+  private static ContentResolver resolver() { return SystemServices.context.getContentResolver(); }
+
+  private static String name(String value) throws IOException {
+    if (value == null || value.isEmpty() || value.equals(".") || value.equals("..") ||
+        value.contains("/") || value.indexOf(0) >= 0) throw new IOException();
+    return value;
+  }
+
+  private static void copy(Uri uri, File file) throws IOException {
+    if (!"content".equals(uri.getScheme())) throw new IOException();
+    try (InputStream input = resolver().openInputStream(uri)) {
+      if (input == null) throw new IOException();
+      Files.copy(input, file.toPath());
+    }
+  }
+
+  private static File tree(Uri root, String id, File parent, int depth) throws IOException {
+    if (depth > 64) throw new IOException();
+    Uri item = DocumentsContract.buildDocumentUriUsingTree(root, id);
+    File folder = new File(parent, displayName(item));
+    if (!folder.mkdir()) throw new IOException();
+    Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(root, id);
+    String[] columns = {Document.COLUMN_DOCUMENT_ID, Document.COLUMN_MIME_TYPE, Document.COLUMN_DISPLAY_NAME};
+    try (Cursor c = resolver().query(children, columns, null, null, null)) {
+      if (c == null) throw new IOException();
+      while (c.moveToNext()) {
+        String child = c.getString(0);
+        if (Document.MIME_TYPE_DIR.equals(c.getString(1))) tree(root, child, folder, depth + 1);
+        else copy(DocumentsContract.buildDocumentUriUsingTree(root, child), new File(folder, name(c.getString(2))));
+      }
+    }
+    return folder;
+  }
+
+  private static String displayName(Uri uri) throws IOException {
+    try (Cursor c = resolver().query(uri, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+      if (c == null || !c.moveToFirst()) throw new IOException();
+      return name(c.getString(0));
+    }
+  }
+
+  private static void remove(File file) {
+    File[] children = Files.isSymbolicLink(file.toPath()) ? null : file.listFiles();
+    if (children != null) for (File child : children) remove(child);
+    file.delete();
+  }
+
+  static void read(int id, String kind, Intent data) {
+    File batch = null;
+    try {
+      LinkedHashSet<Uri> selected = new LinkedHashSet<>();
+      if (data.getData() != null) selected.add(data.getData());
+      if (data.getClipData() != null)
+        for (int i = 0; i < data.getClipData().getItemCount(); i++) selected.add(data.getClipData().getItemAt(i).getUri());
+      if (selected.isEmpty()) throw new IOException();
+      JSONArray values = new JSONArray();
+      for (Uri uri : selected) {
+        if (!"content".equals(uri.getScheme())) throw new IOException();
+        if (kind.equals("save") || kind.equals("exportFolder")) {
+          values.put(uri.toString());
+          continue;
+        }
+        if (batch == null) {
+          File cache = new File(SystemServices.context.getCacheDir(), "swift-import");
+          cache.mkdirs();
+          File[] old = cache.listFiles();
+          if (old != null) for (File entry : old)
+            if (entry.lastModified() < System.currentTimeMillis() - 86400000L) remove(entry);
+          batch = Files.createTempDirectory(cache.toPath(), "pick").toFile();
+        }
+        File parent = new File(batch, Integer.toString(values.length()));
+        if (!parent.mkdir()) throw new IOException();
+        if (kind.equals("folder")) values.put(tree(uri, DocumentsContract.getTreeDocumentId(uri), parent, 0).getPath());
+        else {
+          File file = new File(parent, displayName(uri));
+          copy(uri, file);
+          values.put(file.getPath());
+        }
+      }
+      Activities.main.post(() -> Activities.finish(id, values));
+    } catch (Exception error) {
+      if (batch != null) remove(batch);
+      Activities.main.post(() -> Activities.finish(id, null));
+    }
+  }
+
+  static void write(int id, JSONObject options) {
+    try {
+      Uri target = Uri.parse(options.getJSONArray("destination").getString(0));
+      boolean folder = options.getJSONArray("folder").getBoolean(0);
+      JSONArray files = options.getJSONArray("files"), values = new JSONArray();
+      for (int i = 0; i < files.length(); i++) {
+        File file = new File(files.getString(i));
+        Uri uri = target;
+        if (folder) {
+          Uri parent = DocumentsContract.buildDocumentUriUsingTree(target, DocumentsContract.getTreeDocumentId(target));
+          uri = DocumentsContract.createDocument(resolver(), parent, OpenedFiles.type(file.getName()), file.getName());
+        }
+        if (uri == null) throw new IOException();
+        try (OutputStream out = resolver().openOutputStream(uri, "wt")) {
+          if (out == null) throw new IOException();
+          Files.copy(file.toPath(), out);
+        }
+        values.put(uri.toString());
+      }
+      Activities.main.post(() -> Activities.finish(id, values));
+    } catch (Exception error) { Activities.main.post(() -> Activities.finish(id, null)); }
+  }
+}
