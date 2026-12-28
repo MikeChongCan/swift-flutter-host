@@ -1,4 +1,4 @@
-"""Only the four source and archive jobs use these paths. All are empty after checkout."""
+"""The source and archive products share one sealed entry per platform. All are empty after checkout."""
 import hashlib
 import os
 from pathlib import Path
@@ -17,18 +17,20 @@ def append(name, line):
 
 def plan():
     job = env["GITHUB_JOB"]
-    if job.startswith("prebuilt-"):
-        folder = ".build/components"
-        append("GITHUB_ENV", f"SF_COMPILED={Path(folder).resolve()}")
-    elif job == "windows":
-        folder = "tests/gate0/app/windows/swift-libraries"
+    if job not in ("prebuilt-android", "prebuilt-windows"):
+        raise ValueError("not a framework producer")
+    folder = ".build/components"
+    append("GITHUB_ENV", f"SF_COMPILED={Path(folder).resolve()}")
+    # Archive-only files are added afresh. Include all compiler and packaging
+    # inputs used before component sealing, including the independent Gate 0 link.
+    inputs = ["Package.swift", "Package.resolved", "Sources", "tools/prebuilt", "tools/prebuilt-modules",
+              "licenses", "engine/LICENSE", "tests/gate0/swift", "cli/versions.env", ".github/actions/compiled"]
+    for package in ("engine", "hostnet", "data"):
+        inputs.extend(f"{package}/{item}" for item in ("Package.swift", "Package.resolved", "Sources"))
+    if job == "prebuilt-windows":
+        inputs.extend(["hostnet/rust", ".github/actions/setup-windows", ".github/windows-run.cmd", "tools/windows_plan.py"])
     else:
-        folder = "tests/gate0/app/android/app/src/main/jniLibs"
-    # Git tree IDs cover deletions, renames and file modes as well as contents.
-    inputs = ["Package.swift", "Package.resolved", "Sources", "engine", "hostnet", "tools", "licenses", "tests/gate0/swift",
-              ".github/actions", ".github/windows-run.cmd", ".github/workflows/ci.yml", "cli/versions.env"]
-    if job.startswith("prebuilt-"):
-        inputs.append("data")
+        inputs.extend([".github/actions/setup-android", ".github/actions/setup-swift", "tools/android-build.sh"])
     tree = subprocess.check_output(["git", "ls-tree", "-r", "HEAD", "--", *inputs])
     versions = "-".join(env[k] for k in ("ImageOS", "ImageVersion", "RUNNER_ARCH", "SWIFT_VERSION",
                                           "RUST_VERSION", "FLUTTER_VERSION", "ANDROID_SDK_SHA256"))
