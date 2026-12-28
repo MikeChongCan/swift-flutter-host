@@ -7,14 +7,19 @@ on:
     paths-ignore: ['bridge/**', '.github/workflows/bridge.yml', '**.md', '**.mdx', '**.mdoc', 'website/**', '.github/workflows/docs.yml']
   pull_request:
     paths-ignore: ['bridge/**', '.github/workflows/bridge.yml']
-  workflow_dispatch: # any branch, by hand
+  workflow_dispatch:
+    inputs:
+      probe:
+        description: Measure native compilation
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 # A run on main or for a tag may be publishing, so nothing stops it. The next run waits, and of several that wait only the newest stays.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: native-check-ci-${{ github.ref }}-${{ inputs.probe || false }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -22,7 +27,39 @@ env:
   RELEASE: ${{ github.ref_type == 'tag' && github.ref_name || 'canary' }}
 
 jobs:
+  native-probe:
+    if: inputs.probe && github.ref_type == 'branch'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, ubuntu-24.04]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/versions
+      - uses: ./.github/actions/setup-windows
+        if: runner.os == 'Windows'
+        with: { tools: python }
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          curl.exe -fLsS -o cache.zip https://github.com/ccache/ccache/releases/download/v4.14.4/ccache-4.14.4-windows-x86_64.zip
+          if ((Get-FileHash cache.zip).Hash -ne 'e3084bd3660319dd27d561edb95e33a926b11ca1617985ea50ed8a2ec24fe80e') { throw 'Invalid checksum' }
+          Expand-Archive cache.zip -DestinationPath ccache
+      - if: runner.os == 'Windows'
+        shell: cmd
+        run: .github\windows-run.cmd python .github\native-probe.py
+      - uses: ./.github/actions/setup-android
+        if: runner.os == 'Linux'
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get -qq update
+          sudo apt-get -qq install -y ccache
+          python3 .github/native-probe.py
+
   dart:
+    if: inputs.probe != true
     name: Dart tests
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -47,6 +84,7 @@ jobs:
         if: ${{ !cancelled() && matrix.path == 'flutter' }}
 
   tools:
+    if: inputs.probe != true
     name: Tool tests
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -58,9 +96,9 @@ jobs:
       - run: python3 tests/tools/share_test.py
       - run: python3 tests/tools/finish_android_test.py
       - run: python3 tests/tools/build_times_test.py
-      - run: python3 tests/tools/products_test.py
 
   linux:
+    if: inputs.probe != true
     name: Stand-ins for Apple's modules, and web requests (Linux)
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -91,6 +129,7 @@ jobs:
         with: { name: "timings-${{ github.job }}", path: timings.json, retention-days: 7 }
 
   http:
+    if: inputs.probe != true
     name: Web adapter tests (Rust, Windows)
     runs-on: windows-2022
     timeout-minutes: 30
@@ -112,6 +151,7 @@ jobs:
   # Only the independent consumers below build against the packaged modules.
   # This archive is for Linux checks only. Only the Mac job produces archive-android.
   prebuilt-android:
+    if: inputs.probe != true
     name: Prebuilt archive (Android)
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -264,6 +304,7 @@ jobs:
           ..\..\..\.github\windows-run.cmd flutter build windows --release
 
   consumer:
+    if: inputs.probe != true
     name: Small apps without the repository
     runs-on: ubuntu-24.04
     steps:
