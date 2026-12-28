@@ -39,7 +39,9 @@ jobs:
       - uses: ./.github/actions/setup-swift
       - run: swift test --package-path ${{ matrix.path }}
       - if: matrix.path == '.'
-        run: swift test --package-path cli
+        run: |
+          swift test --package-path cli
+          swift test --package-path data
 
   dart:
     name: Dart tests
@@ -88,6 +90,7 @@ jobs:
       # Of the UIKit tests only those that show no view: the others need the Mac (job "swift").
       - run: swift test --package-path engine --filter 'CompatTests|SwiftUIUIKitTests|SwiftUIPhotosUITests|SwiftUIUserNotificationsTests'
       - run: swift test --package-path addons/PostHog
+      - run: swift test --package-path data
       # Android has the same Foundation. The other checks of hostnet-check are for the stand-in on Windows (docs/http.md).
       - name: Web requests
         working-directory: hostnet
