@@ -409,10 +409,12 @@ jobs:
           if [[ $GITHUB_EVENT_NAME == push ]]; then
             signer=$(printf '%s\n' "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
             expected=579a57714b0c8f02c0dee1ca2372ef829243269034fef5702c37790117b9bf88
-            "$signer" verify --print-certs "$apk" | grep -Fx "Signer #1 certificate SHA-256 digest: $expected" || {
-              echo "Todo APK signature does not match the examples key" >&2
+            # Versions of apksigner word these lines differently. Only the digest counts.
+            certificates=$("$signer" verify --print-certs "$apk")
+            if [[ $(sed -n 's/.*certificate SHA-256 digest: *//p' <<< "$certificates" | sort -u) != "$expected" ]]; then
+              printf '%s\n' "$certificates" "The Todo APK is not signed with the examples key" >&2
               exit 1
-            }
+            fi
           fi
           mv "$apk" "$RUNNER_TEMP/todo-example-$version-android-arm64.apk"
       - uses: actions/upload-artifact@v6
