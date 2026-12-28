@@ -57,10 +57,15 @@ Porting an app? Read [An existing iOS app](docs/existing-ios-app.md), [System se
 > though no complete existing app has been shown end to end yet. A small
 > [to-do app](examples/todo/README.md), written for iOS, runs on a phone with Android from the same Swift packages. Interfaces change without notice, and nothing is on pub.dev.
 
-<img src="https://github.com/MikeChongCan/swift-flutter-host/releases/download/media/demo-android.webp" width="280" alt="The test app on a phone: 100 texts change, then text is typed into fields">
+<img src="https://github.com/MikeChongCan/swift-flutter-host/releases/download/media/compare-todo.webp" width="720" alt="The to-do example on an iPhone and on an Android phone, side by side: open a list, complete a task, edit another, swipe a row">
 
-The test app on a Pixel 3 XL, release build. First 100 SwiftUI texts, one changes in each frame. Then the checks of the text fields, with
-Chinese input and a limit of 5 characters; this part plays at half speed. [Video (H.265)](https://github.com/MikeChongCan/swift-flutter-host/releases/download/media/demo-android.mp4)
+The [to-do example](examples/todo/README.md), the same steps at the same time. Left: iPhone 18 Pro simulator, Apple's SwiftUI. Right: Pixel 3 XL,
+release build, the same Swift view files drawn by Flutter. Menus still look different. [Video](https://github.com/MikeChongCan/swift-flutter-host/releases/download/media/compare-todo.mp4).
+Try it: [install the APK](examples/todo/README.md#install-on-android).
+
+| Light | Dark |
+|---|---|
+| <img src="https://github.com/MikeChongCan/swift-flutter-host/releases/download/media/compare-light.webp" alt="List and editor in light mode, iOS next to Android"> | <img src="https://github.com/MikeChongCan/swift-flutter-host/releases/download/media/compare-dark.webp" alt="List and editor in dark mode, iOS next to Android"> |
 
 ## How it works
 
