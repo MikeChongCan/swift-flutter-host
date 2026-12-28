@@ -1,4 +1,5 @@
 import UniformTypeIdentifiers
+import SwiftUIAuthenticationServices
 import CHost
 import Foundation
 import SwiftUIUIKit
@@ -10,7 +11,7 @@ struct ActivityChecks: View {
     @State private var importing = false
     @State private var exporting = false
     @State private var folder = false
-    private let checks = ["share", "cancel", "files", "folder", "export", "import-cancel"]
+    private let checks = ["share", "cancel", "files", "folder", "export", "import-cancel", "web", "back", "one-session"]
 
     var body: some View {
         ScrollView {
@@ -22,6 +23,8 @@ struct ActivityChecks: View {
                 Button("Pick two files, then repeat and cancel") { importing = true }
                 Button("Pick a small folder") { folder = true }
                 Button("Save a note") { exporting = true }
+                Button("Open local page and tap Return") { signIn(false) }
+                Button("Open local page and press Back") { signIn(true) }
                 ForEach(checks, id: \.self) { key in
                     Text(key + (results[key].map { $0 ? " PASS" : " FAIL" } ?? " …"))
                 }
@@ -38,6 +41,17 @@ struct ActivityChecks: View {
             try Data("Gate note".utf8).write(to: $0)
         }) { result in check("export", (try? result.get().scheme) == "content") }
         .sheet(isPresented: $sheet) { ShareSheet { check("cancel", $0) } }
+    }
+
+    private func signIn(_ cancel: Bool) {
+        let url = URL(string: "http://127.0.0.1:39177/")!
+        let session = ASWebAuthenticationSession(url: url, callbackURLScheme: "gate17") { link, error in
+            if cancel { check("back", link == nil && (error as? ASWebAuthenticationSessionError)?.code == .canceledLogin) }
+            else { check("web", link?.absoluteString == "gate17://done?value=17#ok" && error == nil) }
+        }
+        guard session.start() else { return check(cancel ? "back" : "web", false) }
+        let other = ASWebAuthenticationSession(url: url, callbackURLScheme: "gate17") { _, _ in }
+        check("one-session", !other.canStart)
     }
 
     private func shareFiles() {

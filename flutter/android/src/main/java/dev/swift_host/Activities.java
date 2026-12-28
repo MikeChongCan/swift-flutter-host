@@ -45,6 +45,7 @@ final class Activities implements PluginRegistry.ActivityResultListener {
   static void finish(int id, JSONArray values) {
     if (id == 0 || pending != id) return;
     if ("share".equals(action)) ShareTarget.clear();
+    if ("web".equals(action)) WebTab.clear();
     pending = 0;
     owner = null;
     result(id, values == null ? null : values.toString().getBytes(StandardCharsets.UTF_8));
@@ -53,13 +54,24 @@ final class Activities implements PluginRegistry.ActivityResultListener {
   static int code(int id) { return 0x6D00 + (id & 255); }
 
   static boolean start(int id, byte[] payload) {
-    if (bindings.isEmpty() || pending != 0) return false;
+    if (bindings.isEmpty()) return false;
     try {
       JSONObject options = new JSONObject(new String(payload, StandardCharsets.UTF_8));
-      action = options.getJSONArray("action").getString(0);
+      String command = options.getJSONArray("action").getString(0);
+      if ("cancelWeb".equals(command)) {
+        if (pending == 0 || !"web".equals(action)) return false;
+        WebTab.close(new JSONArray());
+        result(id, "[]".getBytes(StandardCharsets.UTF_8));
+        return true;
+      }
+      if (pending != 0) return false;
+      action = command;
       owner = bindings.get(bindings.size() - 1);
       pending = id;
       switch (action) {
+        case "web":
+          WebTab.launch(owner.getActivity(), id, options);
+          return true;
         case "open": case "save": case "folder": case "exportFolder":
           Documents.pick(id, action, options);
           return true;
@@ -73,6 +85,8 @@ final class Activities implements PluginRegistry.ActivityResultListener {
       }
     } catch (Exception error) {
       Log.w("SwiftHost", "Cannot start system activity: " + error.getClass().getSimpleName());
+      if (pending != id) return false;
+      if ("web".equals(action)) WebTab.clear();
       pending = 0;
       owner = null;
       return false;

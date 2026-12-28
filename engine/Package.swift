@@ -48,6 +48,7 @@ let package = Package(
         .library(name: "SwiftUIUIKit", targets: ["SwiftUIUIKit"]),
         .library(name: "SwiftUIPhotosUI", targets: ["SwiftUIPhotosUI"]),
         .library(name: "SwiftUIQuickLook", targets: ["SwiftUIQuickLook"]),
+        .library(name: "SwiftUIAuthenticationServices", targets: ["SwiftUIAuthenticationServices"]),
         .library(name: "SwiftUIUserNotifications", targets: ["SwiftUIUserNotifications"]),
         .executable(name: "Demo", targets: ["Demo"]),
         .executable(name: "ReferenceApp2", targets: ["ReferenceApp2"]),
@@ -106,6 +107,7 @@ let package = Package(
         .target(name: "SwiftUIPhotosUI", dependencies: ["_SwiftUICore"] + standIns("UniformTypeIdentifiers", "CoreTransferable")),
         // quickLookPreview (`import QuickLook` off Apple platforms, see the target of that name).
         .target(name: "SwiftUIQuickLook", dependencies: ["_SwiftUICore"]),
+        .target(name: "SwiftUIAuthenticationServices", dependencies: ["SwiftUIUIKit"]),
         // Local notifications (`import UserNotifications` off Apple platforms, see the target of that name).
         .target(name: "SwiftUIUserNotifications", dependencies: ["_SwiftUICore"]),
         // A Swift Charts subset (import SwiftUICharts instead of Charts).
@@ -171,6 +173,7 @@ if standIns {
         .library(name: "Photos", targets: ["Photos"]),
         .library(name: "PhotosUI", targets: ["PhotosUI"]),
         .library(name: "QuickLook", targets: ["QuickLook"]),
+        .library(name: "AuthenticationServices", targets: ["AuthenticationServices"]),
         .library(name: "UserNotifications", targets: ["UserNotifications"]),
         // Foundation APIs swift-corelibs-foundation lacks (trash, bookmarks, file coordination, Markdown
         // attributed strings, …), for libraries that don't import SwiftUI.
@@ -219,6 +222,7 @@ if standIns {
         .target(name: "PhotosUI", dependencies: ["SwiftUIPhotosUI"]),
         // QuickLook: SwiftUIQuickLook under Apple's module name.
         .target(name: "QuickLook", dependencies: ["SwiftUIQuickLook"]),
+        .target(name: "AuthenticationServices", dependencies: ["SwiftUIAuthenticationServices"]),
         // UserNotifications: SwiftUIUserNotifications under Apple's module name.
         .target(name: "UserNotifications", dependencies: ["SwiftUIUserNotifications"]),
         .target(name: "COpenCombineHelpers"),

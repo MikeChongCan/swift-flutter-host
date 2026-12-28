@@ -1,5 +1,15 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <category android:name="android.intent.category.BROWSABLE" />
+            <data android:scheme="https" />
+        </intent>
+        <intent><action android:name="android.support.customtabs.action.CustomTabsService" /></intent>
+    </queries>
     <application>
+        <activity android:name="dev.swift_host.WebTab" android:exported="false" android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+        <activity android:name="dev.swift_host.WebCallback" android:exported="true" android:theme="@android:style/Theme.NoDisplay" />
         <receiver android:name="dev.swift_host.ShareTarget" android:exported="false" />
         <!-- Files that the app opens in other apps (quickLookPreview). -->
         <provider

@@ -2,7 +2,7 @@
 import PackageDescription
 
 // Everything that goes into a prebuilt archive. Built by tools/prebuilt.
-let more = ["SwiftUI", "CryptoKit", "SQLite3", "os", "OSLog", "Network", "SwiftData", "Charts", "UIKit", "Photos", "PhotosUI", "QuickLook", "UserNotifications", "SwiftUIPortability"]
+let more = ["SwiftUI", "CryptoKit", "SQLite3", "os", "OSLog", "Network", "SwiftData", "Charts", "UIKit", "Photos", "PhotosUI", "QuickLook", "AuthenticationServices", "UserNotifications", "SwiftUIPortability"]
 
 let androidModules: [Target.Dependency] = Context.environment["SWIFTUI_CROSS_COMPILE"] == "android"
     ? [.product(name: "Security", package: "SwiftUI", condition: .when(platforms: [.android]))] : []

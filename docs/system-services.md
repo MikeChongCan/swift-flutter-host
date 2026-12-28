@@ -162,3 +162,22 @@ On an installed gate0 build run `adb shell am start -S -n dev.gate.gate0/.MainAc
 `fileImporter` and `UIDocumentPickerViewController(forOpeningContentTypes:asCopy:)` open the system document picker. Choose several files or one folder. The host copies the selection into private cache on a worker thread, including the contents of a selected folder. Choose small folders. Copies can be evicted and the next import removes batches older than a day. Move data you need to keep. Android reports open-in-place requests because edits do not sync back. There is no persistent grant. Unknown MIME filters and panel options are reported. Cancel clears the binding and invokes the cancellation handler or delegate.
 
 `fileExporter` writes a local file first, then streams it to the provider. The completion URL is a content URI. Several documents use a selected directory. A provider failure can leave an empty or partial destination. The host removes staging files on return. The activities page checks the picker responses. Open the exported note separately and verify “Gate note”.
+
+## Browser sign-in on Android
+
+Add the engine product `AuthenticationServices` for non-Apple builds. `ASWebAuthenticationSession` starts one HTTP or HTTPS address in a browser that supports Custom Tabs. Back and `cancel()` give `canceledLogin`. A second session, invalid start address or missing browser returns false. The system picks the window. The host reports requests for an ephemeral session because the browser may keep its cookies. Sign in with Apple itself stays with the app.
+
+Put the following activity inside the app manifest's application element. Replace the scheme with the app's own scheme. Do not duplicate the filter on the Flutter activity.
+
+```xml
+<activity android:name="dev.swift_host.WebCallback" android:exported="true">
+    <intent-filter>
+        <action android:name="android.intent.action.VIEW" />
+        <category android:name="android.intent.category.DEFAULT" />
+        <category android:name="android.intent.category.BROWSABLE" />
+        <data android:scheme="demo" />
+    </intent-filter>
+</activity>
+```
+
+For `.https(host:path:)`, put `android:autoVerify="true"` on the filter and specify `android:scheme="https"`, `android:host` and `android:path` on data. Publish Digital Asset Links. Only the exact path and host on the default HTTPS port match. Always check the returned state in the app. The activities page serves a local test link on loopback port 39177. Try Return and Back separately.

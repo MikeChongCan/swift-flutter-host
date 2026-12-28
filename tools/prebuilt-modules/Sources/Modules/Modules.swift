@@ -8,6 +8,7 @@ import os
 import Photos
 import PhotosUI
 import QuickLook
+import AuthenticationServices
 import SQLite3
 import SwiftData
 import SwiftUI

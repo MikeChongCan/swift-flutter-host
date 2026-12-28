@@ -52,6 +52,12 @@ Future<void> _run() async {
       return;
     }
     if (kind == 'activities') {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 39177);
+      server.listen((request) async {
+        request.response.headers.contentType = ContentType.html;
+        request.response.write('<meta name="viewport" content="width=device-width"><a href="gate17://done?value=17#ok">Return to Gate</a>');
+        await request.response.close();
+      });
       await gate.show(TestScene.activities);
       gate.result.value = '';
       return;

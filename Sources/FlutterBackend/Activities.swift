@@ -23,7 +23,7 @@ extension FlutterBackend {
         Activities.last = Activities.last == .max ? 1 : Activities.last + 1
         let id = Activities.last
         Activities.waiting[id] = { [weak self] values in
-            guard self != nil else { return }
+            guard self != nil || name == "web" || name == "write" else { return }
             if values == nil { HostLog.write("error: \(name) failed") }
             completion(values)
         }
