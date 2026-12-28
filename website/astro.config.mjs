@@ -64,6 +64,7 @@ export default defineConfig({
           label: 'Guides',
           items: [
             { label: 'Logic in Swift', slug: 'logic-in-swift' },
+            { label: 'Local data', slug: 'local-data' },
             { label: 'An existing iOS app', slug: 'existing-ios-app' },
             { label: 'Pictures and symbols', slug: 'images-and-symbols' },
             { label: 'System services', slug: 'system-services' },

@@ -30,7 +30,7 @@ How much of the SwiftUI API is done: [docs/API-STATUS.md](docs/API-STATUS.md).
 - **Libraries below it:** a mature C library first, because Swift calls C directly. Then C++, which Swift calls directly too; a small test of it
   passed on the phone, Windows is not tested. Rust only where its library is clearly better, as for [web requests on Windows](docs/http.md).
 - **LocalData,** our own data layer on SQLite: plain Swift values, SQL with bound values, migrations, and views that follow the data. The same code
-  and file format on all systems. It is being built. Encryption and sync come later. The stand-in for SwiftData gets no more features.
+  and file format on all systems. The [first version](docs/local-data.md) is there. Next: run it on a phone, and use it in the to-do example. Encryption and sync come later. The stand-in for SwiftData gets no more features.
 - **Interfaces in Dart or TypeScript** call Swift through [`bridge/`](bridge/README.md). Dart views that read LocalData come after its first version.
 
 ## Fast builds

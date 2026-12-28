@@ -85,6 +85,7 @@ Foundation's run loop fire from the message loop of that same thread. The aims a
 | `flutter/` | Dart package `swift_host` |
 | `addons/` | An example of a module for the SDK of another company: [PostHog](addons/PostHog/README.md). Your app [brings its own](docs/other-sdks.md) |
 | `hostnet/` | `URLSession` for Windows, on Rust ([why](docs/http.md)) |
+| [`data/`](docs/local-data.md) | LocalData: a local database on SQLite, the same Swift code on iOS, Android and Windows |
 | `cli/` | The [command line tool](docs/cli.md): new project, check of the tools, build, run |
 | `examples/` | [To-do list](examples/todo/README.md): one Swift package for the views, one for the logic, used by an iOS app and by a Flutter host |
 | `docs/` | Documentation pages, published at <https://mikechongcan.github.io/swift-flutter-host/> by `website/` |
