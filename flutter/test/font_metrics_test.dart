@@ -94,6 +94,21 @@ Future<void> _loadFonts(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets('a weighted range uses its own font axis during measurement', (tester) async {
+    await _loadFonts(tester);
+    final run = Writer()
+      ..bytes(_wireText('111', alignment: 0x20, tabular: true))
+      ..i32(1)
+      ..i32(1)
+      ..i32(2)
+      ..u8(7 << 2)
+      ..u8(0)
+      ..i32(-16777216);
+    final regular = _measure(_wireText('1', tabular: true))[0];
+    final bold = _measure(_wireText('1', weight: 700, tabular: true))[0];
+    expect(_measure(run.body())[0], closeTo(regular * 2 + bold, 0.05));
+  });
+
   testWidgets('a bold H casts a radius three shadow three points below its stem', (tester) async {
     await _loadFonts(tester);
     await tester.runAsync(() async {

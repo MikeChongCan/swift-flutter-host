@@ -77,11 +77,11 @@ class WireFont {
   List<ui.FontFeature>? get features => tabularDigits ? const [ui.FontFeature.tabularFigures()] : null;
 
   /// Variation coordinates matching iOS system font advances at [pointSize] (defaults to [size]).
-  List<ui.FontVariation>? variations([double? pointSize]) {
+  List<ui.FontVariation>? variations([double? pointSize, int? runWeight]) {
     if (!usesSystemSans) return null;
     final s = pointSize ?? size;
     return [
-      ui.FontVariation('wght', weight.clamp(100, 900).toDouble()),
+      ui.FontVariation('wght', (runWeight ?? weight).clamp(100, 900).toDouble()),
       ui.FontVariation('opsz', s.clamp(17.0, 28.0)),
       ui.FontVariation('TRAK', systemTrackingUnits(s)),
     ];
@@ -158,7 +158,9 @@ class _Decoration {
   final int start, end, lines, pattern;
   final ui.Color color;
 
-  ui.TextDecoration get decoration => switch (lines) {
+  int? get weight => lines >> 2 == 0 ? null : math.min(lines >> 2, 9) * 100;
+  ui.TextDecoration? get decoration => switch (lines & 3) {
+      0 => null,
       1 => ui.TextDecoration.underline,
       2 => ui.TextDecoration.lineThrough,
       _ => ui.TextDecoration.combine([ui.TextDecoration.underline, ui.TextDecoration.lineThrough]),
@@ -336,12 +338,12 @@ class WireText {
       color: color,
       fontSize: font.size,
       height: lines?.multiplier,
-      fontWeight: font.fontWeight,
+      fontWeight: line?.weight == null ? font.fontWeight : ui.FontWeight.values[line!.weight! ~/ 100 - 1],
       fontStyle: font.fontStyle,
       fontFamily: font.family,
       letterSpacing: tracking == 0 ? null : tracking,
       fontFeatures: font.features,
-      fontVariations: font.variations(),
+      fontVariations: font.variations(null, line?.weight),
       decoration: line?.decoration,
       decorationStyle: line?.style,
       decorationColor: line?.color,

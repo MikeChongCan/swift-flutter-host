@@ -323,7 +323,7 @@ struct ByteWriter {
         color(text.color)
         i32(text.lineLimit ?? 0)
         let firstImage = text.runs.first { $0.image != nil }?.image
-        let hasLines = text.strikethrough || text.underline || text.runs.contains(where: \.hasLines)
+        let hasLines = text.strikethrough || text.underline || text.runs.contains { $0.needsStyle(over: text.font) }
         var flags: UInt8 = text.alignment == .leading ? 0 : text.alignment == .center ? 1 : 2
         if firstImage != nil { flags |= 0x80 }
         if (firstImage?.layoutDirection ?? text.layoutDirection) == .rightToLeft { flags |= 0x40 }
@@ -357,15 +357,17 @@ struct ByteWriter {
     /// UTF-16 ranges, followed by the lines, pattern and colour of each run.
     private mutating func decorations(_ text: ResolvedText) {
         let runs = text.effectiveRuns
-        i32(runs.filter(\.hasLines).count)
+        i32(runs.filter { $0.needsStyle(over: text.font) }.count)
         var offset = 0
         for run in runs {
             let end = offset + run.string.utf16.count
             defer { offset = end }
-            guard run.hasLines else { continue }
+            guard run.needsStyle(over: text.font) else { continue }
             i32(offset)
             i32(end)
-            u8((run.underline ? 1 : 0) | (run.strikethrough ? 2 : 0))
+            // Bits 2...5 hold the weight in hundreds, zero inherits the paragraph.
+            let weight = run.font.weight == text.font.weight ? 0 : UInt8(run.font.weight.cssValue / 100)
+            u8((run.underline ? 1 : 0) | (run.strikethrough ? 2 : 0) | (weight << 2))
             let style = run.strikethroughStyle ?? run.underlineStyle
             u8(style?.pattern == .dot ? 1 : style?.pattern == .dash ? 2 : 0)
             color(style?.color ?? text.color)
@@ -431,6 +433,10 @@ extension Font.Weight {
 
 private extension ResolvedText.Run {
     var hasLines: Bool { strikethrough || underline }
+
+    func needsStyle(over font: Font.Resolved) -> Bool {
+        hasLines || (image == nil && self.font.weight != font.weight)
+    }
 }
 
 extension ResolvedText {
@@ -443,10 +449,11 @@ extension ResolvedText {
             var uniform = self
             uniform.runs = []
             let base = uniform.effectiveRuns[0]
-            var styled = !runs.contains { $0.image != nil || $0.hasLines }
+            var styled = false
             for run in runs {
                 var expected = base
                 expected.string = run.string
+                expected.font.weight = run.font.weight
                 expected.strikethrough = run.strikethrough
                 expected.underline = run.underline
                 expected.strikethroughStyle = run.strikethroughStyle

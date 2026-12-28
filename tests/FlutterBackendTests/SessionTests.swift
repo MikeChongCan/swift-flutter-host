@@ -1385,6 +1385,17 @@ struct Batch {
         #expect(batch.inputTraits[id]?.disabled == true)
     }
 
+    @Test func emphasizedSubstringHasUTF16WeightRange() throws {
+        var value = AttributedString("😀abc字")
+        let range = try #require(value.range(of: "abc"))
+        value[range].inlinePresentationIntent = .stronglyEmphasized
+        let batch = frame(session(Text(value)), 100)
+        let run = try #require(batch.decorations["😀abc字"]?.first)
+        #expect(run.start == 2 && run.end == 5)
+        #expect(run.lines == 7 << 2)
+        #expect(!batch.reports.contains("Text: styled runs"))
+    }
+
     @Test func verticalFieldsCarryStrikeAndActionWithoutChangingEditors() throws {
         let host = session(VStack {
             TextField("Caption", text: .constant("Some words"), axis: .vertical).strikethrough().submitLabel(.done)

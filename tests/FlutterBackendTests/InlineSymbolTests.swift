@@ -57,7 +57,8 @@ struct InlineSymbolTests {
         func parts(_ text: Text) -> [String] { text.resolve(in: EnvironmentValues()).unsupportedParts }
         #expect(parts(Text(Image(systemName: "nothing.like.it"))).contains("image nothing.like.it"))
         #expect(parts(Text(Image(systemName: "star.nothing"))).contains("image star.nothing, a simpler one is shown"))
-        #expect(parts(Text(Image(systemName: "star")) + Text("bold").bold()).contains("styled runs"))
+        #expect(parts(Text(Image(systemName: "star")) + Text("bold").bold()).isEmpty)
+        #expect(parts(Text("prefix") + Text("italic").italic()).contains("styled runs"))
         #expect(parts(Text(Image(systemName: "star", variableValue: 0.5))).contains("variableValue"))
     }
 }
