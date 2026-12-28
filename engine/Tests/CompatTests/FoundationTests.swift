@@ -1,11 +1,18 @@
 #if !canImport(ObjectiveC)
 import Foundation
+import UniformTypeIdentifiers
 @testable import SwiftUIPortability
 import Testing
 
 /// What apps use of Apple's Foundation and Dispatch and the ones here lack.
 @Suite(.serialized)
 struct FoundationTests {
+    @Test func awaitingAnItemSelectsTheValueOverload() async throws {
+        let provider = NSItemProvider(object: "plain text")
+        let item = try await provider.loadItem(forTypeIdentifier: UTType.text.identifier)
+        #expect(item as? String == "plain text")
+    }
+
     private enum Problem: Error, CustomLocalizedStringResourceConvertible {
         case offline, full(Int)
         var localizedStringResource: LocalizedStringResource {

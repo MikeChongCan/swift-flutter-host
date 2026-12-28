@@ -183,7 +183,7 @@ open class NSItemProvider: NSObject, @unchecked Sendable {
     }
 
     /// `loadItem(forTypeIdentifier:options:)`: the item as data, string or URL.
-    public func loadItem(forTypeIdentifier typeIdentifier: String, options: [AnyHashable: Any]? = nil, completionHandler: (@Sendable ((any NSSecureCoding)?, (any Error)?) -> Void)? = nil) {
+    public func loadItem(forTypeIdentifier typeIdentifier: String, options: [AnyHashable: Any]? = nil, completionHandler: (@Sendable ((any NSSecureCoding)?, (any Error)?) -> Void)?) {
         guard let completionHandler else { return }
         do {
             let representation = try itemRepresentation(for: typeIdentifier, options: options)
