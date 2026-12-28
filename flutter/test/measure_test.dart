@@ -10,7 +10,7 @@ import 'package:swift_host/src/text.dart';
 import 'package:swift_host/swift_host.dart';
 
 /// A text as Swift writes it (ByteWriter.text).
-Uint8List _text(String string, {int lineLimit = 0, double size = 16, int flags = 0, int weight = 400, int alignment = 0}) {
+Uint8List _text(String string, {int lineLimit = 0, double size = 16, int flags = 0, int weight = 400, int alignment = 0, double? exactHeight}) {
   final bytes = BytesBuilder(), utf = utf8.encode(string);
   void f32(double value) => bytes.add((ByteData(4)..setFloat32(0, value, Endian.little)).buffer.asUint8List());
   void i32(int value) => bytes.add((ByteData(4)..setInt32(0, value, Endian.little)).buffer.asUint8List());
@@ -18,9 +18,9 @@ Uint8List _text(String string, {int lineLimit = 0, double size = 16, int flags =
   bytes.add([weight & 0xff, weight >> 8, 0, 0, flags]);
   i32(-16777216);
   i32(lineLimit);
-  bytes.addByte(alignment);
+  bytes.addByte(alignment | (exactHeight == null ? 0 : 0x10));
   f32(0);
-  f32(0);
+  f32(exactHeight ?? 0);
   i32(utf.length);
   bytes.add(utf);
   return bytes.takeBytes();
@@ -50,6 +50,13 @@ class _Baselines extends Fake implements ui.Canvas {
 }
 
 void main() {
+  testWidgets('exact height applies to the first line and every following line', (tester) async {
+    for (final height in [15.5, 28.0]) {
+      expect(_measure(_text('A', exactHeight: height), 300)[1], height);
+      expect(_measure(_text('A\nB', exactHeight: height), 300)[1], 2 * height);
+    }
+  });
+
   testWidgets('unbounded alignment preserves hard breaks and the two heights used by the stack', (_) async {
     for (final (string, size, limit) in [('North\nSouth', 17.0, 0), ('West\nEast!', 13.0, 3)]) {
       for (final align in [0, 1, 2]) {

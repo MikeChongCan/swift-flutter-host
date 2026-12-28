@@ -66,9 +66,9 @@ class WireFont {
   bool get usesNativeMetrics => _flags & 2 != 0;
   bool get usesSystemSans => !monospaced && !usesNativeMetrics && size > 0;
 
-  SystemLines? lines({double spacing = 0}) {
+  SystemLines? lines({double spacing = 0, double? exactHeight}) {
     if (usesNativeMetrics || size <= 0) return null;
-    return SystemLines(size, _flags >> 2, spacing);
+    return SystemLines(size, _flags >> 2, spacing, exactHeight);
   }
 
   ui.FontWeight get fontWeight => ui.FontWeight.values[(weight ~/ 100 - 1).clamp(0, 8)];
@@ -125,15 +125,17 @@ class WireFont {
 /// iOS measures the first line without the leading between baselines.
 /// Only vertical metrics change. Flutter still shapes, wraps and truncates the original string.
 class SystemLines {
-  SystemLines(this.size, this.extra, this.spacing);
+  SystemLines(this.size, this.extra, this.spacing, [this.exactHeight]);
+
+  final double? exactHeight;
 
   final double size, spacing;
   final int extra;
   double get ascent => size * 1950 / 2048;
-  double get height => size * 2444 / 2048;
+  double get height => exactHeight ?? size * 2444 / 2048;
 
   // A fixed font uses its own height. A text style includes leading.
-  double get pitch => (extra == 0 ? height : size + extra) + math.max(0.0, spacing);
+  double get pitch => exactHeight ?? (extra == 0 ? height : size + extra) + math.max(0.0, spacing);
   double get multiplier => pitch / size;
 
   double baseline(double scale, [int index = 0]) => ((ascent * scale).round() + (index * pitch * scale).ceil()) / scale;
@@ -197,7 +199,7 @@ class WireText {
   final double tracking, lineSpacing;
   final String string;
 
-  late final SystemLines? lines = font.lines(spacing: lineSpacing);
+  late final SystemLines? lines = _flags & 0x10 != 0 ? font.lines(exactHeight: lineSpacing) : font.lines(spacing: lineSpacing);
 
   ui.Paragraph layout(double width, {double? height}) {
     // SkParagraph discards the lines of centred and right-aligned text at infinite width.

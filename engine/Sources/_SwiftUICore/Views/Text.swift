@@ -247,6 +247,7 @@ public struct ResolvedText: Hashable, Sendable {
     public var runs: [Run] = []
     /// Markdown link of uniformly styled text.
     public var link: URL? = nil
+    public var exactLineHeight: CGFloat? = nil
     /// Extra space between lines.
     public var lineSpacing: CGFloat = 0
     public var truncationMode: TruncationMode = .tail
@@ -660,6 +661,7 @@ public struct Text: Equatable {
             background: background,
             link: link
         )
+        resolved.exactLineHeight = environment[LineHeightKey.self]
         resolved.lineSpacing = environment.lineSpacing
         if environment.interfaceFamily == .phone { resolved.layoutDirection = environment.layoutDirection }
         resolved.truncationMode = environment.truncationMode

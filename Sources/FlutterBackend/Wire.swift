@@ -328,9 +328,11 @@ struct ByteWriter {
         if firstImage != nil { flags |= 0x80 }
         if (firstImage?.layoutDirection ?? text.layoutDirection) == .rightToLeft { flags |= 0x40 }
         if hasLines { flags |= 0x20 }
+        // Bit 4 changes the spacing slot to a per-line height, including the first line.
+        if text.exactLineHeight != nil { flags |= 0x10 }
         u8(flags)
         f32(text.tracking)
-        f32(text.lineSpacing)
+        f32(text.exactLineHeight ?? text.lineSpacing)
         string(text.string)
         if firstImage != nil { inlineSymbols(text) }
         if hasLines { decorations(text) }
@@ -478,6 +480,7 @@ extension ResolvedText {
             }
         }
         if baselineOffset != 0 { parts.append("baselineOffset") }
+        if exactLineHeight != nil && font.name != nil { parts.append("lineHeight with a custom font") }
         if lineSpacing != 0 { parts.append("lineSpacing") }
         if background != nil { parts.append("text background") }
         if minimumScaleFactor != 1 { parts.append("minimumScaleFactor") }

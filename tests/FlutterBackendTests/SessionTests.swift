@@ -1355,6 +1355,15 @@ struct Batch {
         #expect(log == ["a 1", "a 2", "a 4", "open"])
     }
 
+    @Test func exactLineHeightSelectsTheHeightSlotOnlyInItsSubtree() {
+        let batch = frame(session(VStack {
+            Text("Fixed").lineHeight(.exact(points: 32))
+            Text("Natural")
+        }), 200)
+        #expect(batch.textFlags["Fixed"].map { $0 & 0x10 } == 0x10)
+        #expect(batch.textFlags["Natural"].map { $0 & 0x10 } == 0)
+    }
+
     @Test func keyboardTraitsPreserveFallbackDiagnostics() throws {
         var field = ResolvedTextField(text: "", placeholder: "", isEnabled: true, font: Font.body.resolve())
         field.keyboardType = 8

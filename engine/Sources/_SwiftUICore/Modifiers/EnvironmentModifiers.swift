@@ -199,10 +199,14 @@ public enum TruncationMode: Hashable, Sendable { case head, tail, middle }
 
 extension Text {
     public typealias TruncationMode = _SwiftUICore.TruncationMode
+
+    /// An explicit height for each line of text, in points.
+    public enum LineHeight: Hashable, Sendable { case exact(points: CGFloat) }
 }
 
 struct TruncationModeKey: EnvironmentKey { static let defaultValue = TruncationMode.tail }
 struct MinimumScaleFactorKey: EnvironmentKey { static let defaultValue: CGFloat = 1 }
+struct LineHeightKey: EnvironmentKey { static let defaultValue: CGFloat? = nil }
 struct LineSpacingKey: EnvironmentKey { static let defaultValue: CGFloat = 0 }
 struct AllowsTighteningKey: EnvironmentKey { static let defaultValue = false }
 struct TextCaseKey: EnvironmentKey { static let defaultValue: Text.Case? = nil }
@@ -243,6 +247,15 @@ extension EnvironmentValues {
 extension View {
     public func truncationMode(_ mode: TruncationMode) -> some View { environment(\.truncationMode, mode) }
     public func minimumScaleFactor(_ factor: CGFloat) -> some View { environment(\.minimumScaleFactor, factor) }
+    public func lineHeight(_ height: Text.LineHeight?) -> some View {
+        transformEnvironment(\.self) { values in
+            switch height {
+            case .exact(let points)? where points > 0 && points.isFinite: values[LineHeightKey.self] = points
+            case .exact?: UnsupportedNotes.shared.add("lineHeight: expected positive finite points")
+            case nil: values[LineHeightKey.self] = nil
+            }
+        }
+    }
     public func lineSpacing(_ spacing: CGFloat) -> some View { environment(\.lineSpacing, spacing) }
     public func kerning(_ kerning: CGFloat) -> some View { environment(\._textTracking, kerning) }
     public func tracking(_ tracking: CGFloat) -> some View { environment(\._textTracking, tracking) }
