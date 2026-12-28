@@ -1,10 +1,15 @@
 import CHost
 import Foundation
 import SwiftUISymbols
-import _SwiftUICore
+@_spi(FlutterBackend) import _SwiftUICore
 #if canImport(CoreGraphics)
 import CoreGraphics
 #endif
+
+private enum LayerLimitation: String {
+    case shadow = "shadow on", blur = "blur on", mask = "mask on"
+    case blend = "blendMode on", group = "compositingGroup with"
+}
 
 /// A node of Dart's scene. Dart is told to destroy it with the next batch after the last reference is gone.
 final class SceneNode {
@@ -14,10 +19,11 @@ final class SceneNode {
     // A removal transition can outlive the Swift graph it displays. Keep
     // its drawings alive until the parent stops displaying those children.
     var children: [SceneNode] = []
-    var layerLimitation: String?
+    fileprivate var layerLimitation: LayerLimitation?
     /// The last `scrollTo` that Dart was told of.
     var scrollRequest = 0
     var displayedSymbol: String?
+    var displayedNumber: (text: String, value: Double?)?
     var pinchStart: CGPoint?
     private let released: ReleasedNodes
 
@@ -50,8 +56,9 @@ public final class FlutterBackend: RenderBackend {
         var scale: CGFloat = 1
     }
     private var replacements: [Int32: Replacement] = [:]
+    private var digitAnimations: [Int32: (animation: Animation, start: Double)] = [:]
     var frameTime: Double = 0
-    var hasReplacements: Bool { !replacements.isEmpty }
+    var hasReplacements: Bool { !replacements.isEmpty || !digitAnimations.isEmpty }
 
     private var nextID: Int32 = 1
     private var operations = ByteWriter()
@@ -186,7 +193,45 @@ public final class FlutterBackend: RenderBackend {
         writeContent(of: view, node: node)
     }
 
+    private func updateDigits(_ view: SceneNode, _ node: RenderNode) {
+        let previous = view.displayedNumber
+        view.displayedNumber = nil
+        if view.kind == .text, case .text(let text) = node.content, let down = text.numericDirection {
+            let value = text.contentTransition.numericValue
+            view.displayedNumber = (text.string, value)
+            guard let previous, previous.text != text.string else { return }
+            if let animation = node.contentAnimation {
+                let countsDown: Bool
+                if let value, let old = previous.value { countsDown = value < old }
+                else { countsDown = down }
+                digitAnimations[view.id] = (animation, frameTime)
+                begin(.numericText, view.id)
+                operations.u8(countsDown ? 2 : 1)
+                return
+            }
+        }
+        if digitAnimations.removeValue(forKey: view.id) != nil {
+            begin(.numericText, view.id)
+            operations.u8(3)
+        }
+    }
+
     func stepReplacements() {
+        for (id, digits) in digitAnimations {
+            guard nodes[id]?.node != nil else {
+                digitAnimations[id] = nil
+                continue
+            }
+            let sample = digits.animation.sampleContentTransition(at: frameTime - digits.start)
+            begin(.numericText, id)
+            if sample.finished || node(id) == nil {
+                digitAnimations[id] = nil
+                operations.u8(3)
+            } else {
+                operations.u8(0)
+                operations.f32(CGFloat(sample.progress))
+            }
+        }
         for (id, transition) in replacements {
             guard let view = nodes[id]?.node, let node = view.node else {
                 replacements[id] = nil
@@ -439,6 +484,7 @@ public final class FlutterBackend: RenderBackend {
     }
 
     private func writeContent(of view: SceneNode, node: RenderNode) {
+        if view.kind == .text || view.displayedNumber != nil { updateDigits(view, node) }
         var drawingIDs: [ObjectIdentifier: Int32] = [:]
         let picture: Picture? = if case .image(let image) = node.content, view.kind != .gesture { self.picture(of: image) } else { nil }
         if case .data(let file) = picture {
@@ -494,12 +540,12 @@ public final class FlutterBackend: RenderBackend {
         }
         switch node.content {
         case .text(let text):
-            for part in text.unsupportedParts { report("Text: \(part)", node) }
+            for part in text.unsupportedParts(standalone: true) { report("Text: \(part)", node) }
             operations.text(text)
         case .color(let color):
             operations.color(color)
         case .textField(let field):
-            reportLayerLimitations("TextField", node)
+            reportLayerLimitations(node)
             for part in field.unsupportedParts { report("TextField: \(part)", node) }
             let carriesText = focusedField != view.id
             operations.bool(carriesText)
@@ -600,7 +646,7 @@ public final class FlutterBackend: RenderBackend {
                 operations.string(name)
             }
         case .scrollView(let scroll):
-            if scroll.showsIndicators { reportLayerLimitations("scroll indicators", node) }
+            if scroll.showsIndicators || scroll.canRefresh { reportLayerLimitations(node) }
             for part in scroll.unsupportedParts { report("ScrollView: \(part)", node) }
             if scroll.scrollRequestID != view.scrollRequest, node.contentAnimation != nil { report("scrollTo: its animation", node) }
             view.scrollRequest = scroll.scrollRequestID
@@ -651,47 +697,48 @@ public final class FlutterBackend: RenderBackend {
         }
     }
 
-    // Embedded widgets share transforms and clips with the scene but are
-    // painted between pictures and cannot contribute to ancestor layers.
-    private func layerLimitation(_ content: RenderContent) -> String? {
+    // The scene paints masked scroll thumbs in the same layer as the rows.
+    // Editors and refresh spinners remain independently composited widgets.
+    private func layerLimitation(_ content: RenderContent) -> LayerLimitation? {
         switch content {
-        case .effect(.shadow(let shadow)) where shadow.color.opacity > 0: "shadow on"
-        case .effect(.blur(let radius, _)) where radius > 0: "blur on"
-        case .effect(.mask): "mask on"
-        case .effect(.blendMode(let mode)) where mode != .normal: "blendMode on"
-        case .effect(.compositingGroup): "compositingGroup with"
+        case .effect(.shadow(let shadow)) where shadow.color.opacity > 0: .shadow
+        case .effect(.blur(let radius, _)) where radius > 0: .blur
+        case .effect(.mask): .mask
+        case .effect(.blendMode(let mode)) where mode != .normal: .blend
+        case .effect(.compositingGroup): .group
         default: nil
         }
     }
 
-    private func reportLayerLimitations(_ widget: String, _ node: RenderNode) {
+    private func reportEmbeddedView(_ node: RenderNode, limitation: LayerLimitation) {
+        switch node.content {
+        case .platformView(let token) where token.object is any _TextureLayer:
+            report("\(limitation.rawValue) video preview", node)
+        case .textField:
+            report("\(limitation.rawValue) TextField", node)
+        case .scrollView(let scroll):
+            if scroll.showsIndicators && limitation != .mask { report("\(limitation.rawValue) scroll indicators", node) }
+            if scroll.canRefresh { report("\(limitation.rawValue) refresh indicator", node) }
+        default: break
+        }
+    }
+
+    private func reportLayerLimitations(_ node: RenderNode) {
         var parent = node.parent
         while let ancestor = parent {
-            if let limitation = layerLimitation(ancestor.content) {
-                report("\(limitation) \(widget)", node)
-            }
+            if let limitation = layerLimitation(ancestor.content) { reportEmbeddedView(node, limitation: limitation) }
             parent = ancestor.parent
         }
     }
 
-    // An effect can become active without rewriting its descendants. Walk
-    // them once on activation, including fields nested inside scroll views.
-    private func reportEmbeddedViews(in node: RenderNode, limitation: String) {
+    // An effect can become active without rewriting its descendants.
+    private func reportEmbeddedViews(in node: RenderNode, limitation: LayerLimitation) {
         for child in node.children {
-            switch child.content {
-            case .platformView(let token) where token.object is any _TextureLayer:
-                report("\(limitation) video preview", child)
-            case .textField:
-                report("\(limitation) TextField", child)
-            case .scrollView(let scroll) where scroll.showsIndicators:
-                report("\(limitation) scroll indicators", child)
-            default: break
-            }
+            reportEmbeddedView(child, limitation: limitation)
             reportEmbeddedViews(in: child, limitation: limitation)
         }
     }
 
-    /// The case's name, without its values.
     private static func name(of content: RenderContent) -> String {
         let mirror = Mirror(reflecting: content)
         guard let child = mirror.children.first, let label = child.label else { return "\(content)" }
@@ -972,7 +1019,7 @@ public final class FlutterBackend: RenderBackend {
         guard let width, width.isFinite else { return ideal(text) ?? TextSize() }
         let known = sizes(of: text)
         // With negative tracking the start of a line can be wider than the whole line, so it can still break.
-        if text.tracking >= 0 {
+        if text.tracking >= 0 && !text.runs.contains(where: { $0.tracking < 0 }) {
             guard let ideal = ideal(text, known) else { return TextSize() }
             // SwiftUI too gives a text its line from its own width on. Dart paints it with half a point more, so it does not break there.
             if width >= ideal.width - 0.01 { return ideal }

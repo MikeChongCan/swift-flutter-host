@@ -7,7 +7,7 @@ import _SwiftUICore
 enum Wire {
     static let magic: UInt32 = 0x3142_4653 // "SFB1"
     static let major: UInt16 = 2
-    static let minor: UInt16 = 4
+    static let minor: UInt16 = 5
 
     /// The byte before a text's spacing. Each feature has its own bit; `_TextFlag` in text.dart has the same list.
     enum TextFlag {
@@ -38,6 +38,8 @@ enum Wire {
         /// Follows bitmap content for tiled or capped images. Each new content resets it.
         case resizeImage
         case scheme = 0x9c, fieldOptions, spokenDetails, keyInterest, focusable, inputTraits, localTransfer
+        /// 1/2 capture the last painting before content changes (up/down), 0 samples progress (f32), 3 ends.
+        case numericText
     }
 
     /// What Dart can do for a screen reader. It asks for it by the place in the list (Session.Event.accessibilityAction).
@@ -316,7 +318,8 @@ struct ByteWriter {
 
     mutating func font(_ font: Font.Resolved) {
         f32(font.size)
-        integer(font.weight.cssValue)
+        let variable = font.name == nil && font.design != .monospaced
+        integer(variable ? Font.Weight.variableAxis(font.weight.value) : font.weight.cssValue)
         bool(font.italic)
         bool(font.monospacedDigit)
         // Keep the family in bit 0. Bit 1 selects native font metrics. For a system
@@ -336,29 +339,30 @@ struct ByteWriter {
         font(text.font)
         color(text.color)
         i32(text.lineLimit ?? 0)
+        var flags: UInt8 = text.alignment == .leading ? 0 : text.alignment == .center ? 1 : 2
+        if text.exactLineHeight != nil { flags |= Wire.TextFlag.exactLineHeight }
         if text.isRedacted {
             // The same writer handles measurement, display and canvas text. Keep
             // approximate word lengths and hard breaks, never send the original runs.
-            let alignment: UInt8 = text.alignment == .leading ? 0 : text.alignment == .center ? 1 : 2
-            u8(Wire.TextFlag.redacted | alignment | (text.layoutDirection == .rightToLeft ? Wire.TextFlag.rightToLeft : 0))
+            u8(Wire.TextFlag.redacted | flags | (text.layoutDirection == .rightToLeft ? Wire.TextFlag.rightToLeft : 0))
             f32(text.tracking)
-            f32(text.lineSpacing)
+            f32(text.exactLineHeight ?? text.lineSpacing)
             string(String(text.string.map { $0.isNewline ? "\n" : $0.isWhitespace ? " " : "•" }))
             return
         }
         let firstImage = text.runs.first { $0.image != nil }?.image
-        let hasLines = text.strikethrough || text.underline || text.runs.contains { $0.needsStyle(over: text.font) }
-        var flags: UInt8 = text.alignment == .leading ? 0 : text.alignment == .center ? 1 : 2
+        let hasStyles = text.strikethrough || text.underline || text.runs.contains {
+            $0.needsStyle(over: text.font) || $0.needsTracking(over: text.tracking)
+        }
         if firstImage != nil { flags |= Wire.TextFlag.symbols }
         if (firstImage?.layoutDirection ?? text.layoutDirection) == .rightToLeft { flags |= Wire.TextFlag.rightToLeft }
-        if hasLines { flags |= Wire.TextFlag.styledRuns }
-        if text.exactLineHeight != nil { flags |= Wire.TextFlag.exactLineHeight }
+        if hasStyles { flags |= Wire.TextFlag.styledRuns }
         u8(flags)
         f32(text.tracking)
         f32(text.exactLineHeight ?? text.lineSpacing)
         string(text.string)
         if firstImage != nil { inlineSymbols(text) }
-        if hasLines { decorations(text) }
+        if hasStyles { decorations(text) }
     }
 
     private mutating func inlineSymbols(_ text: ResolvedText) {
@@ -377,24 +381,36 @@ struct ByteWriter {
         overwrite(written, at: countOffset)
     }
 
-    /// UTF-16 ranges, followed by the lines, pattern and colour of each run.
+    /// Fixed-size UTF-16 ranges. A tracking record has no lines, pattern 0x80
+    /// and a float in the colour slot. It follows any other style of that range.
     private mutating func decorations(_ text: ResolvedText) {
-        let runs = text.effectiveRuns
-        i32(runs.filter { $0.needsStyle(over: text.font) }.count)
-        var offset = 0
-        for run in runs {
+        let countOffset = count
+        i32(0)
+        var offset = 0, written: UInt32 = 0
+        for run in text.effectiveRuns {
             let end = offset + run.string.utf16.count
             defer { offset = end }
-            guard run.needsStyle(over: text.font) else { continue }
-            i32(offset)
-            i32(end)
-            // Bits 2...5 hold the weight in hundreds, zero inherits the paragraph.
-            let weight = run.font.weight == text.font.weight ? 0 : UInt8(run.font.weight.cssValue / 100)
-            u8((run.underline ? 1 : 0) | (run.strikethrough ? 2 : 0) | (weight << 2))
-            let style = run.strikethroughStyle ?? run.underlineStyle
-            u8(style?.pattern == .dot ? 1 : style?.pattern == .dash ? 2 : 0)
-            color(style?.color ?? text.color)
+            if run.needsStyle(over: text.font) {
+                i32(offset)
+                i32(end)
+                // Bits 2...5 hold the weight in hundreds, zero inherits the paragraph.
+                let weight = run.font.weight == text.font.weight ? 0 : UInt8(run.font.weight.cssValue / 100)
+                u8((run.underline ? 1 : 0) | (run.strikethrough ? 2 : 0) | (weight << 2))
+                let style = run.strikethroughStyle ?? run.underlineStyle
+                u8(style?.pattern == .dot ? 1 : style?.pattern == .dash ? 2 : 0)
+                color(style?.color ?? text.color)
+                written += 1
+            }
+            if run.needsTracking(over: text.tracking) {
+                i32(offset)
+                i32(end)
+                u8(0)
+                u8(0x80)
+                f32(run.tracking)
+                written += 1
+            }
         }
+        overwrite(written, at: countOffset)
     }
 }
 
@@ -438,6 +454,19 @@ struct CatalogImage: Equatable, Sendable {
 }
 
 extension Font.Weight {
+    // The bundled sans face has a continuous weight axis. Keep intermediate
+    // values between the named weights for both measurement and painting.
+    private static let stops = [ultraLight, thin, light, regular, medium, semibold, bold, heavy, black]
+
+    static func variableAxis(_ value: Double) -> UInt16 {
+        guard value.isFinite else { return 400 }
+        guard let upper = stops.firstIndex(where: { $0.value >= value }) else { return 900 }
+        if upper == 0 { return 100 }
+        let start = stops[upper - 1].value
+        let fraction = (value - start) / (stops[upper].value - start)
+        return UInt16(upper * 100) + UInt16((fraction * 100).rounded())
+    }
+
     /// 100 to 900
     var cssValue: UInt16 {
         switch value {
@@ -457,14 +486,26 @@ extension Font.Weight {
 private extension ResolvedText.Run {
     var hasLines: Bool { strikethrough || underline }
 
+    func needsTracking(over tracking: CGFloat) -> Bool { image == nil && self.tracking != tracking }
+
     func needsStyle(over font: Font.Resolved) -> Bool {
         hasLines || (image == nil && self.font.weight != font.weight)
     }
 }
 
 extension ResolvedText {
+    var numericDirection: Bool? {
+        guard case .numericText(let down) = contentTransition._kind,
+              !isRedacted, layoutDirection == .leftToRight, !runs.contains(where: { $0.image != nil }),
+              !string.contains(where: { $0.isNewline }), string.utf8.contains(where: { (48...57).contains($0) })
+        else { return nil }
+        return down
+    }
+
     /// What this version of the wire format cannot say. Reported, never dropped in silence.
-    var unsupportedParts: [String] {
+    var unsupportedParts: [String] { unsupportedParts(standalone: false) }
+
+    func unsupportedParts(standalone: Bool) -> [String] {
         var parts: [String] = []
         if !runs.isEmpty {
             // A symbol carries its own size, weight and colour. Other run-level
@@ -477,6 +518,7 @@ extension ResolvedText {
                 var expected = base
                 expected.string = run.string
                 expected.font.weight = run.font.weight
+                if run.image == nil { expected.tracking = run.tracking }
                 expected.strikethrough = run.strikethrough
                 expected.underline = run.underline
                 expected.strikethroughStyle = run.strikethroughStyle
@@ -518,7 +560,7 @@ extension ResolvedText {
         if gradient != nil { parts.append("gradient") }
         if link != nil { parts.append("link") }
         if allowsTightening { parts.append("allowsTightening") }
-        if contentTransition != .interpolate { parts.append("contentTransition") }
+        if contentTransition != .interpolate && !(standalone && numericDirection != nil) { parts.append("contentTransition") }
         return parts + font.unsupportedParts
     }
 }

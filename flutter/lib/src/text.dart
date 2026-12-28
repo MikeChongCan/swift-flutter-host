@@ -148,15 +148,29 @@ class SystemLines {
 
 /// A decorated range in the UTF-16 coordinates of the original paragraph.
 class _Decoration {
-  _Decoration.read(WireReader reader)
-    : start = reader.i32(),
-      end = reader.i32(),
-      lines = reader.u8(),
-      pattern = reader.u8(),
-      color = ui.Color(reader.u32());
+  _Decoration(this.start, this.end, this.lines, this.pattern, this.color);
 
   final int start, end, lines, pattern;
-  final ui.Color color;
+  final ui.Color? color;
+  double? tracking;
+
+  static List<_Decoration> readAll(WireReader reader) {
+    final count = reader.i32();
+    final ranges = <_Decoration>[];
+    for (var i = 0; i < count; i++) {
+      final start = reader.i32(), end = reader.i32(), lines = reader.u8(), pattern = reader.u8();
+      if (pattern == 0x80) {
+        // A tracking record follows any weight or lines for the same range.
+        if (ranges.isEmpty || ranges.last.start != start || ranges.last.end != end) {
+          ranges.add(_Decoration(start, end, 0, 0, null));
+        }
+        ranges.last.tracking = reader.f32();
+      } else {
+        ranges.add(_Decoration(start, end, lines, pattern, ui.Color(reader.u32())));
+      }
+    }
+    return ranges;
+  }
 
   int? get weight => lines >> 2 == 0 ? null : math.min(lines >> 2, 9) * 100;
   ui.TextDecoration? get decoration => switch (lines & 3) {
@@ -193,7 +207,7 @@ class WireText {
       lineSpacing = reader.f32(),
       string = reader.string() {
     symbols = _flags & _TextFlag.symbols == 0 ? const [] : List.generate(reader.i32(), (_) => (reader.i32(), WireSymbol.read(reader)));
-    _decorations = _flags & _TextFlag.styledRuns == 0 ? const [] : List.generate(reader.i32(), (_) => _Decoration.read(reader));
+    _decorations = _flags & _TextFlag.styledRuns == 0 ? const [] : _Decoration.readAll(reader);
   }
 
   final WireFont font;
@@ -352,7 +366,7 @@ class WireText {
       fontWeight: line?.weight == null ? font.fontWeight : ui.FontWeight.values[line!.weight! ~/ 100 - 1],
       fontStyle: font.fontStyle,
       fontFamily: font.family,
-      letterSpacing: tracking == 0 ? null : tracking,
+      letterSpacing: line?.tracking ?? (tracking == 0 ? null : tracking),
       fontFeatures: font.features,
       fontVariations: font.variations(null, line?.weight),
       decoration: line?.decoration,
@@ -560,6 +574,87 @@ class TextPainting {
     for (final row in _rows ?? const <ui.Paragraph>[]) {
       row.dispose();
     }
+  }
+}
+
+/// Match digits from the units end so adding a leading digit or a grouping
+/// separator does not roll the rest of the number. Punctuation and currency
+/// symbols match independently. Clip the original shaped paragraphs rather
+/// than reshaping isolated digits, which would lose tracking and kerning.
+class NumericTransition {
+  NumericTransition(this.previous, {required this.down});
+
+  final TextPainting previous;
+  final bool down;
+  double progress = 0;
+  TextPainting? _target;
+  late final _before = _columns(previous);
+  Map<(String, int), (String, ui.Rect)>? _after;
+
+  static Map<(String, int), (String, ui.Rect)>? _columns(TextPainting painting) {
+    final paragraph = painting.paragraph;
+    if (paragraph.numberOfLines != 1 || paragraph.didExceedMaxLines) return null;
+    final string = painting.text.string;
+    final columns = <(String, int), (String, ui.Rect)>{};
+    final digit = RegExp('[0-9]');
+    final first = string.indexOf(digit), last = string.lastIndexOf(digit);
+    var places = 0;
+    for (var i = string.length - 1; i >= 0; i--) {
+      final boxes = paragraph.getBoxesForRange(i, i + 1);
+      if (boxes.length != 1 || boxes.single.direction != ui.TextDirection.ltr) return null;
+      final code = string.codeUnitAt(i);
+      // Match a prefix from its start and a suffix from its end. A changing
+      // number of places must not make letters jump to a different word.
+      final key = code >= 48 && code <= 57 ? ('', places++)
+          : i < first ? ('prefix', i)
+          : i > last ? ('suffix', string.length - i)
+          : (string[i], i - last);
+      columns[key] = (string[i], boxes.single.toRect());
+    }
+    return columns;
+  }
+
+  bool paint(ui.Canvas canvas, double scale, TextPainting target, double height) {
+    if (_target != target) {
+      _target = target;
+      _after = _columns(target);
+    }
+    final before = _before, after = _after;
+    if (before == null || after == null) return false;
+    final t = progress.clamp(0.0, 1.0);
+    if (t == 0 || t == 1) {
+      (t == 0 ? previous : target).paint(canvas, scale);
+      return true;
+    }
+    final travel = down ? height : -height;
+    void draw(TextPainting painting, ui.Rect box, double dx, double dy, {double opacity = 1}) {
+      final bounds = ui.Rect.fromLTRB(box.left + dx, 0, box.right + dx, height);
+      canvas.save();
+      canvas.clipRect(bounds, doAntiAlias: false);
+      if (opacity < 1) canvas.saveLayer(bounds, ui.Paint()..color = ui.Color.fromRGBO(0, 0, 0, opacity));
+      canvas.translate(dx, dy);
+      painting.paint(canvas, scale);
+      if (opacity < 1) canvas.restore();
+      canvas.restore();
+    }
+
+    for (final entry in before.entries) {
+      final (character, box) = entry.value;
+      final next = after[entry.key];
+      if (next?.$1 == character) continue;
+      final shift = (next?.$2.left ?? box.left) - box.left;
+      final rolls = entry.key.$1.isEmpty;
+      draw(previous, box, shift * t, rolls ? travel * t : 0, opacity: rolls ? 1 : 1 - t);
+    }
+    for (final entry in after.entries) {
+      final (character, box) = entry.value;
+      final old = before[entry.key];
+      final shift = (old?.$2.left ?? box.left) - box.left;
+      final changed = old?.$1 != character;
+      final rolls = entry.key.$1.isEmpty;
+      draw(target, box, shift * (1 - t), changed && rolls ? travel * (t - 1) : 0, opacity: changed && !rolls ? t : 1);
+    }
+    return true;
   }
 }
 

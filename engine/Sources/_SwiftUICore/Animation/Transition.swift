@@ -23,8 +23,7 @@ public struct TransitionProperties: Sendable {
 }
 
 /// A transition described as a view modifier over its phases. The renderer animates platform
-/// effects, so the body's opacity, scale, rotation and offset modifiers are extracted per phase;
-/// other modifiers (e.g. blur) are ignored.
+/// effects, including an animatable clip shape shared by both endpoints.
 @MainActor @preconcurrency public protocol Transition {
     associatedtype Body: View
     typealias Content = PlaceholderContentView<Self>
@@ -44,31 +43,75 @@ extension Transition {
     }
 }
 
+/// Sample the shape itself, so changes of path topology and nonlinear geometry
+/// follow its animatable data. Coordinates are local to the whole transitioning view.
+@MainActor final class TransitionClip: Equatable {
+    let path: (CGRect, Double) -> Path
+
+    init?<S: Shape>(active: S, identity: any Shape) {
+        guard let identity = identity as? S, S.AnimatableData.self != EmptyAnimatableData.self else { return nil }
+        path = { rect, progress in
+            var shape = active
+            shape.animatableData = .interpolate(active.animatableData, identity.animatableData, progress)
+            return shape.path(in: rect)
+        }
+    }
+
+    nonisolated static func == (lhs: TransitionClip, rhs: TransitionClip) -> Bool { lhs === rhs }
+}
+
+@MainActor private protocol _TransitionClipSource {
+    var transitionShape: any Shape { get }
+}
+
+extension _ClipEffect: _TransitionClipSource {
+    fileprivate var transitionShape: any Shape { shape }
+}
+
+@MainActor struct _TransitionParts {
+    var effect = AnyTransition.Effect.identity
+    var shape: (any Shape)?
+
+    func paired(with identity: Self) -> AnyTransition.Effect {
+        var result = effect
+        if let shape, let target = identity.shape {
+            result.clip = TransitionClip(active: shape, identity: target)
+        }
+        if result.clip == nil && (shape != nil || identity.shape != nil) {
+            UnsupportedNotes.shared.add("transition with incompatible or nonanimatable clips")
+        }
+        return result
+    }
+}
+
 @MainActor protocol _TransitionEffectSource {
-    func _accumulate(into effect: inout AnyTransition.Effect)
+    func _accumulate(into parts: inout _TransitionParts)
 }
 
 extension ModifiedContent: _TransitionEffectSource {
-    func _accumulate(into effect: inout AnyTransition.Effect) {
-        (content as? _TransitionEffectSource)?._accumulate(into: &effect)
+    func _accumulate(into parts: inout _TransitionParts) {
+        (content as? _TransitionEffectSource)?._accumulate(into: &parts)
         // Custom view modifiers contribute the effects in their bodies.
         if let viewModifier = modifier as? any ViewModifier, let body = _modifierBody(viewModifier) as? _TransitionEffectSource {
-            body._accumulate(into: &effect)
+            body._accumulate(into: &parts)
             return
         }
         switch modifier {
         case let opacity as _OpacityEffect:
-            effect.opacity *= opacity.opacity
+            parts.effect.opacity *= opacity.opacity
         case let transform as _TransformEffect:
-            if transform.scale != CGSize(width: 1, height: 1) || transform.rotation != 0 { effect.scaleAnchor = transform.anchor }
-            effect.scale.width *= transform.scale.width
-            effect.scale.height *= transform.scale.height
-            effect.rotationDegrees += transform.rotation
-            effect.offset.width += transform.offset.width
-            effect.offset.height += transform.offset.height
+            if transform.scale != CGSize(width: 1, height: 1) || transform.rotation != 0 { parts.effect.scaleAnchor = transform.anchor }
+            parts.effect.scale.width *= transform.scale.width
+            parts.effect.scale.height *= transform.scale.height
+            parts.effect.rotationDegrees += transform.rotation
+            parts.effect.offset.width += transform.offset.width
+            parts.effect.offset.height += transform.offset.height
         case let offset as _OffsetEffect:
-            effect.offset.width += offset.offset.width
-            effect.offset.height += offset.offset.height
+            parts.effect.offset.width += offset.offset.width
+            parts.effect.offset.height += offset.offset.height
+        case let clip as _TransitionClipSource:
+            if parts.shape != nil { UnsupportedNotes.shared.add("transition with multiple clips") }
+            parts.shape = clip.transitionShape
         case let report as _UnsupportedModifier:
             if let name = report.name { UnsupportedNotes.shared.add(name) }
         default:
@@ -78,22 +121,23 @@ extension ModifiedContent: _TransitionEffectSource {
 }
 
 extension _ConditionalContent: _TransitionEffectSource {
-    func _accumulate(into effect: inout AnyTransition.Effect) {
+    func _accumulate(into parts: inout _TransitionParts) {
         switch storage {
-        case .trueContent(let content): (content as? _TransitionEffectSource)?._accumulate(into: &effect)
-        case .falseContent(let content): (content as? _TransitionEffectSource)?._accumulate(into: &effect)
+        case .trueContent(let content): (content as? _TransitionEffectSource)?._accumulate(into: &parts)
+        case .falseContent(let content): (content as? _TransitionEffectSource)?._accumulate(into: &parts)
         }
     }
 }
 
 extension AnyTransition {
     @MainActor public init<T: Transition>(_ transition: T) {
-        func effect(_ phase: TransitionPhase) -> Effect {
-            var effect = Effect.identity
-            (transition.body(content: PlaceholderContentView(content: EmptyView()), phase: phase) as? _TransitionEffectSource)?._accumulate(into: &effect)
-            return effect
+        func parts(_ phase: TransitionPhase) -> _TransitionParts {
+            var parts = _TransitionParts()
+            (transition.body(content: PlaceholderContentView(content: EmptyView()), phase: phase) as? _TransitionEffectSource)?._accumulate(into: &parts)
+            return parts
         }
-        self.init(insertion: effect(.willAppear), removal: effect(.didDisappear))
+        let identity = parts(.identity)
+        self.init(insertion: parts(.willAppear).paired(with: identity), removal: parts(.didDisappear).paired(with: identity))
     }
 }
 
@@ -111,7 +155,7 @@ func _modifierBody<M: ViewModifier>(_ modifier: M) -> Any? {
 }
 
 extension _ViewModifier_Content: _TransitionEffectSource {
-    func _accumulate(into effect: inout AnyTransition.Effect) {}
+    func _accumulate(into parts: inout _TransitionParts) {}
 }
 
 extension AnyTransition {
@@ -123,11 +167,10 @@ extension AnyTransition {
         // The checked, synchronous call below does not transfer these values to another thread.
         nonisolated(unsafe) let active = active, identity = identity
         return _onMainActor {
-            var effect = Effect.identity
-            EmptyView().modifier(active)._accumulate(into: &effect)
-            var presented = Effect.identity
-            EmptyView().modifier(identity)._accumulate(into: &presented)
-            return _noteUnsupported(AnyTransition(effect), presented != .identity, "AnyTransition.modifier nonidentity endpoint")
+            var start = _TransitionParts(), end = _TransitionParts()
+            EmptyView().modifier(active)._accumulate(into: &start)
+            EmptyView().modifier(identity)._accumulate(into: &end)
+            return _noteUnsupported(AnyTransition(start.paired(with: end)), end.effect != .identity, "AnyTransition.modifier nonidentity endpoint")
         }
     }
 }

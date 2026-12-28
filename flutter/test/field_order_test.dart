@@ -275,6 +275,34 @@ void main() {
     expect(library.events, contains('focusGained 3'));
   });
 
+  testWidgets('the live scroll thumb obeys the mask and fades without another Swift update', (tester) async {
+    final w = Writer();
+    w.node(1, 0x65, [0, 0, 200, 160], () {});
+    w.node(2, 10, [0, 0, 200, 160], () => w.scroll([200, 1000]));
+    // The 3-point thumb spans x=194...197. Slice it through the middle.
+    w.node(3, 0x66, [0, 0, 196, 160], () {});
+    w.node(4, 2, [0, 0, 196, 160], () => w.u32(0xFF000000));
+    w..children(0, [1])..children(1, [2, 3])..children(3, [4]);
+    await show(tester, w, transparent: true);
+    final finger = await tester.startGesture(const Offset(100, 140));
+    await finger.moveBy(const Offset(0, -40));
+    await finger.moveBy(const Offset(0, -40));
+    await tester.pump();
+    host.frame();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(host.scene.nodes[2]!.scrollOffset.dy, greaterThan(0));
+    final pixel = await _pixel(tester);
+    final rows = List.generate(160, (y) => y);
+    expect(rows.any((y) => pixel(195, y) != clear), isTrue);
+    expect(rows.every((y) => pixel(196, y) == clear), isTrue);
+    await finger.up();
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pumpAndSettle();
+    final faded = await _pixel(tester);
+    expect(rows.every((y) => faded(195, y) == clear), isTrue);
+  });
+
   testWidgets('the mask clips the picture on both sides of a field', (tester) async {
     final w = Writer();
     w.node(1, 0x65, [0, 0, 200, 160], () {});

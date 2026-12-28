@@ -46,6 +46,8 @@ void main() {
         debugOnProfilePaint = previousPaint;
       });
       final violations = <String>[];
+      final editing = <int>[];
+      var lastY = 0.0;
       final rows = StringBuffer('frame,rebuilds,created,repaints,layers,y\n');
       for (var i = 1; i < stream.length; i++) {
         old = tester.allElements.toSet();
@@ -56,7 +58,19 @@ void main() {
         final created = tester.allElements.where((e) => !old.contains(e)).length;
         final fields = host.scene.fields;
         final y = fields.isEmpty ? '' : fields.first.toScene.storage[13].toStringAsFixed(2);
-        if ((i >= 2 && i <= 32) || (i >= 74 && i <= 104)) {
+        if (i == 36) {
+          editing.addAll(fields.map((field) => field.id));
+          expect(editing.length, 2);
+          lastY = fields.first.toScene.storage[13];
+        }
+        if (i >= 37 && i <= 67) {
+          expect(fields.map((field) => field.id), orderedEquals(editing));
+          final currentY = fields.first.toScene.storage[13];
+          if (i > 37) expect(currentY, greaterThan(lastY));
+          lastY = currentY;
+        }
+        if (i == 72) expect(fields, isEmpty);
+        if ((i >= 2 && i <= 32) || (i >= 39 && i <= 67) || (i >= 74 && i <= 104)) {
           // Framework callbacks can still settle after the initial mount.
           // Rebuilding the editor or recording the page again is a regression.
           if (created != 0 || fieldBuilds != 0 || builds >= 20 || paints >= 20) {

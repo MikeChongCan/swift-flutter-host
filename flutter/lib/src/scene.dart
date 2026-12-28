@@ -242,8 +242,18 @@ class SceneNode {
     return _scene?._snap(position, frame.size) ?? (ui.Offset.zero, frame.size);
   }
 
-  // Flutter paints these independently of the scene.
   late final visibleIndicators = <Axis>{};
+
+  // A separate Flutter layer cannot inherit a scene mask. Reuse the live
+  // scrollbar painter inside that mask, in viewport coordinates above the rows.
+  late final indicatorPainters = <Axis, void Function(ui.Canvas, ui.Size)>{};
+  bool get hasMaskAncestor {
+    for (var node = parent; node != null; node = node.parent) {
+      if (node.layer?.kind == LayerKind.mask) return true;
+    }
+    return false;
+  }
+
   ScrollContent? scroll;
   GestureContent? gesture;
   double sheetExpansion = 0;
@@ -311,12 +321,20 @@ class SceneNode {
   bool hearsPress = false;
   String unsupported = '';
   TextPainting? _painting;
+  ui.Size? _paintedSize;
+  NumericTransition? _digits;
 
   /// Laid out for the node's own width, as it was measured.
   ui.Paragraph? get paragraph => painting?.paragraph;
 
   TextPainting? get painting {
     final text = this.text;
+    // A frame can precede the transition in the same batch. Keep the last
+    // shaped paragraph until we need the new size or transfer it to the roll.
+    if (_paintedSize != frame.size) {
+      _forgetParagraph();
+      _paintedSize = frame.size;
+    }
     // Swift rounds sizes up to a pixel. The rest is for the rounding of numbers only: with more, a word that was measured on the next line
     // fits on this one.
     return text == null ? null : _painting ??= TextPainting(text, text.layout(frame.width + 0.01, height: frame.height));
@@ -329,6 +347,8 @@ class SceneNode {
 
   /// Gives back what was made for painting. A symbol or a text that is painted again is made again.
   void _release() {
+    _digits?.previous.dispose();
+    _digits = null;
     _forgetParagraph();
     drawing?.dispose();
     drawing = null;
@@ -585,12 +605,16 @@ class Scene {
   final reports = <String>[];
 
   void Function(String message) onProjectionError = (_) {};
+  void Function(String message) onNumericTextError = (_) {};
 
   void _reportProjectionError() {
-    const message = 'projectionEffect / rotation3DEffect: non-finite bounds for accessibility or scrolling';
+    _reportRenderingError('projectionEffect / rotation3DEffect: non-finite bounds for accessibility or scrolling', onProjectionError);
+  }
+
+  void _reportRenderingError(String message, void Function(String) notify) {
     if (reports.contains(message)) return;
     reports.add(message);
-    onProjectionError(message);
+    notify(message);
   }
 
   /// What Swift asks for and nobody has done yet.
@@ -715,7 +739,6 @@ class Scene {
         node.image!.readResize(reader);
       case 3:
         final frame = ui.Rect.fromLTWH(reader.f32(), reader.f32(), reader.f32(), reader.f32());
-        if (frame.size != node.frame.size) node._forgetParagraph();
         node.frame = frame;
         if (node._anchored != null) node._updateAnchor();
       case 4:
@@ -772,6 +795,19 @@ class Scene {
           keyHandlers.add(id);
         } else {
           keyHandlers.remove(id);
+        }
+      case 0xa3:
+        final action = reader.u8();
+        if (action == 0) {
+          final progress = reader.f32();
+          node._digits?.progress = progress;
+        } else {
+          node._digits?.previous.dispose();
+          node._digits = null;
+          if (action != 3 && node._painting != null) {
+            node._digits = NumericTransition(node._painting!, down: action == 2);
+            node._painting = null;
+          }
         }
       case 0xa2:
         node.transferRoles = reader.u8();
@@ -1180,6 +1216,7 @@ class Scene {
           node.scroll?.clips, front?.frame, origin == null ? node.toScene : origin + shift));
       if (node.drawsItself) {
         trace.add((node.color, node.text, node.shape, node.drawing, node.symbol, node.unsupported));
+        if (node._digits != null) trace.add(node._digits!.progress);
         if (node.image case final picture?) {
           trace.add((picture, picture.tile, picture.caps, node.shownImage?.scale,
               picture.id == null ? node.shownImage?.image : encodedImage(picture.id!)));
@@ -1239,7 +1276,14 @@ class Scene {
     }
     switch (node.kind) {
       case NodeKind.text:
-        node.painting!.paint(canvas, pixelRatio);
+        final target = node.painting!;
+        final digits = node._digits;
+        if (digits == null || !digits.paint(canvas, pixelRatio, target, size.height)) {
+          if (digits != null) {
+            _reportRenderingError('Text: numericText needs one untruncated line of separate left-to-right glyphs', onNumericTextError);
+          }
+          target.paint(canvas, pixelRatio);
+        }
       case NodeKind.color:
         canvas.drawRect(ui.Offset.zero & size, ui.Paint()..color = node.color!);
       case NodeKind.unsupported:
@@ -1292,6 +1336,15 @@ class Scene {
       finish(canvas);
     } else {
       if (isolated) canvas.restore();
+      canvas.restore();
+    }
+    if (node.kind == NodeKind.scroll && node.visibleIndicators.isNotEmpty && node.hasMaskAncestor) {
+      begin(canvas);
+      if (opacity < 1) canvas.saveLayer(null, ui.Paint()..color = ui.Color.fromRGBO(0, 0, 0, opacity));
+      for (final axis in node.visibleIndicators) {
+        node.indicatorPainters[axis]?.call(canvas, size);
+      }
+      if (opacity < 1) canvas.restore();
       canvas.restore();
     }
     // Distinguish a child from a sibling with the same local geometry.

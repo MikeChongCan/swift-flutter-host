@@ -94,6 +94,158 @@ Future<void> _loadFonts(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets('numeric changes preserve the first digit and push only the second in either direction', (tester) async {
+    await _loadFonts(tester);
+    for (final direction in [1, 2]) {
+      final scene = Scene();
+      final writer = Writer();
+      Uint8List label(String value, int color) => _wireText(value, size: 32, color: color, tabular: true, lineLimit: 1);
+      writer
+        ..node(1, 1, [0, 0, 100, 40], () => writer.bytes(label('12', red)))
+        ..children(0, [1]);
+      scene.apply(writer.batch());
+      await tester.runAsync(() => pixels(scene));
+      final split = scene.nodes[1]!.paragraph!.getBoxesForRange(1, 2).single.left.round();
+      writer
+        ..op(3, 1)..f32s([0, 0, 90, 40])
+        ..op(0xa3, 1)..u8(direction)
+        ..op(2, 1)..u8(1)..bytes(label('18', blue))
+        ..op(0xa3, 1)..u8(0)..f32(0.5);
+      scene.apply(writer.batch());
+      final during = await tester.runAsync(() => pixels(scene));
+      writer..op(0xa3, 1)..u8(3);
+      scene.apply(writer.batch());
+      final finalFrame = await tester.runAsync(() => pixels(scene));
+      var outgoing = 0, incoming = 0, stable = 0;
+      for (var y = 0; y < 40; y++) {
+        for (var x = 0; x < split * 2; x++) {
+          final pixel = during!(x, y);
+          if (x < split - 1) {
+            // Compare the same blue glyph. Anti-aliased coverage can differ
+            // between the outgoing red paint and the incoming blue paint.
+            expect(pixel, finalFrame!(x, y));
+            if (pixel >> 24 != 0) stable++;
+          } else if (x > split && pixel >> 24 != 0) {
+            if (pixel & 0xff0000 != 0) {
+              expect(y < 20, direction == 1);
+              outgoing++;
+            }
+            if (pixel & 0xff != 0) {
+              expect(y >= 20, direction == 1);
+              incoming++;
+            }
+          }
+        }
+      }
+      expect(stable, greaterThan(0));
+      expect(outgoing, greaterThan(0));
+      expect(incoming, greaterThan(0));
+      for (var y = 0; y < 40; y++) {
+        for (var x = split; x < split * 2; x++) {
+          expect(finalFrame!(x, y) & 0xff0000, 0);
+        }
+      }
+      expect(scene.reports, isEmpty);
+      scene.dispose();
+    }
+  });
+
+  testWidgets('a changing currency prefix fades in place while equal digits stay visible', (tester) async {
+    await _loadFonts(tester);
+    final scene = Scene();
+    final writer = Writer();
+    writer
+      ..node(1, 1, [0, 0, 100, 40], () => writer.bytes(_wireText('A5', color: red, size: 32)))
+      ..children(0, [1]);
+    scene.apply(writer.batch());
+    await tester.runAsync(() => pixels(scene));
+    writer
+      ..op(0xa3, 1)..u8(1)
+      ..op(2, 1)..u8(1)..bytes(_wireText('B5', color: blue, size: 32))
+      ..op(0xa3, 1)..u8(0)..f32(0.5);
+    scene.apply(writer.batch());
+    final during = await tester.runAsync(() => pixels(scene));
+    final split = scene.nodes[1]!.paragraph!.getBoxesForRange(1, 2).single.left.round();
+    var blended = 0, stable = 0;
+    for (var y = 0; y < 40; y++) {
+      for (var x = 0; x < 60; x++) {
+        final pixel = during!(x, y);
+        if (x < split && pixel & 0xff0000 != 0 && pixel & 0xff != 0) blended++;
+        if (x > split && pixel == blue) stable++;
+      }
+    }
+    expect(blended, greaterThan(0));
+    expect(stable, greaterThan(0));
+    expect(scene.reports, isEmpty);
+    scene.dispose();
+  });
+
+  testWidgets('a truncated number reports once and paints its ordinary layout', (tester) async {
+    await _loadFonts(tester);
+    final scene = Scene();
+    final messages = <String>[];
+    scene.onNumericTextError = messages.add;
+    final writer = Writer();
+    writer
+      ..node(1, 1, [0, 0, 50, 40], () => writer.bytes(_wireText('1', lineLimit: 1)))
+      ..children(0, [1]);
+    scene.apply(writer.batch());
+    await tester.runAsync(() => pixels(scene));
+    writer
+      ..op(0xa3, 1)..u8(1)
+      ..op(2, 1)..u8(1)..bytes(_wireText('123456789', lineLimit: 1))
+      ..op(0xa3, 1)..u8(0)..f32(0.5);
+    scene.apply(writer.batch());
+    await tester.runAsync(() => pixels(scene));
+    await tester.runAsync(() => pixels(scene));
+    expect(messages.single, contains('numericText'));
+    expect(scene.reports, messages);
+    scene.dispose();
+  });
+
+  testWidgets('tracking between digits fits the same line at measurement and paint', (tester) async {
+    await _loadFonts(tester);
+    const digits = '12345678';
+    const gap = -2.5;
+    final bytes = (Writer()
+          ..bytes(_wireText(digits, size: 48, tabular: true, lineLimit: 1, alignment: 0x20))
+          ..i32(1)
+          ..i32(0)
+          ..i32(digits.length - 1)
+          ..u8(0)
+          ..u8(0x80)
+          ..f32(gap))
+        .body();
+    final uniform = _measure(_wireText(digits, size: 48, tabular: true, tracking: gap))[0];
+    // The untracked last digit contributes one more advance without the gap.
+    final width = uniform - gap;
+    expect(_measure(bytes)[0], closeTo(width, 0.05));
+    final paragraph = WireText.read(WireReader(bytes)).layout(width + 0.5);
+    expect(paragraph.didExceedMaxLines, isFalse);
+    expect(paragraph.longestLine, closeTo(width, 0.05));
+    paragraph.dispose();
+  });
+
+  testWidgets('a tracked range keeps its weight and can reset inherited spacing', (tester) async {
+    await _loadFonts(tester);
+    final run = Writer()
+      ..bytes(_wireText('111', alignment: 0x20, tabular: true, tracking: 2))
+      ..i32(2)
+      ..i32(1)
+      ..i32(2)
+      ..u8(7 << 2)
+      ..u8(0)
+      ..i32(-16777216)
+      ..i32(1)
+      ..i32(2)
+      ..u8(0)
+      ..u8(0x80)
+      ..f32(0);
+    final outer = _measure(_wireText('1', tabular: true, tracking: 2))[0];
+    final inner = _measure(_wireText('1', weight: 700, tabular: true))[0];
+    expect(_measure(run.body())[0], closeTo(outer * 2 + inner, 0.05));
+  });
+
   testWidgets('a weighted range uses its own font axis during measurement', (tester) async {
     await _loadFonts(tester);
     final run = Writer()

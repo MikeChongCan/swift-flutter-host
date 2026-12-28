@@ -55,6 +55,8 @@ struct Batch {
     var hitShapes: [Int32: Bool] = [:]
     var decorations: [String: [Decoration]] = [:]
     var textFlags: [String: UInt8] = [:]
+    var digitActions: [UInt8] = []
+    var digitProgress: [Float] = []
     struct Decoration: Equatable {
         let start, end: Int32
         let lines, pattern: UInt8
@@ -179,6 +181,10 @@ struct Batch {
                     customContent[id] = (0..<integer(Int32.self)).map { _ in
                         AccessibilityCustomContentEntry(label: string(), value: string(), isImportant: integer(UInt8.self) == 1)
                     }
+                case .numericText:
+                    let action = integer(UInt8.self)
+                    if action == 0 { digitProgress.append(float()) }
+                    else { digitActions.append(action) }
                 case .localTransfer: transfers[id] = integer(UInt8.self)
                 case .keyInterest: keyInterest = integer(UInt8.self) == 1
                 case .focusable: focusable[id] = integer(UInt8.self) == 1
@@ -698,6 +704,53 @@ struct Batch {
         #expect(batch.operations.count > 1)
     }
 
+    @Test func numericTransitionUsesItsTransactionAndComparesValues() throws {
+        struct Counter: View {
+            @State var small = false
+            var body: some View {
+                VStack {
+                    Text(small ? "9" : "10")
+                        .contentTransition(.numericText(value: small ? 9 : 10))
+                    Button("Change") { withAnimation(.linear(duration: 1).delay(0.25)) { small.toggle() } }
+                }
+            }
+        }
+        let host = session(Counter())
+        let first = frame(host, 100)
+        let button = try #require(first.buttons.first)
+        #expect(first.digitActions.isEmpty)
+        #expect(!first.reports.contains("Text: contentTransition"))
+        host.handle(.primary, node: button, a: 0)
+        let start = frame(host, 102)
+        #expect(start.digitActions == [2])
+        #expect(start.texts.values.contains("9"))
+        #expect(frame(host, 102.125).digitProgress == [0])
+        #expect(frame(host, 102.75).digitProgress == [0.5])
+        host.handle(.primary, node: button, a: 0)
+        #expect(frame(host, 103).digitActions == [1])
+        #expect(frame(host, 104.5).digitActions == [3])
+        #expect(frame(host, 105).digitProgress.isEmpty)
+    }
+
+    @Test func numericTransitionNeedsAnAnimationAndOneLine() throws {
+        struct Counter: View {
+            @State var changed = false
+            var body: some View {
+                Button { changed.toggle() } label: {
+                    Text(changed ? "8" : "7").contentTransition(.numericText())
+                }
+            }
+        }
+        let host = session(Counter())
+        let button = try #require(frame(host, 100).buttons.first)
+        host.handle(.primary, node: button, a: 0)
+        let next = frame(host, 101)
+        #expect(next.texts.values.contains("8"))
+        #expect(next.digitActions.isEmpty)
+        let multiline = session(Text("1\n2").contentTransition(.numericText()))
+        #expect(frame(multiline, 100).reports.contains("Text: contentTransition"))
+    }
+
     @Test func anAnimationAfterIdleStartsAtItsBeginning() throws {
         let session = session(Phases { _ in }), button = try #require(frame(session, 100).buttons.first)
         #expect(!session.requestFrame())
@@ -856,6 +909,31 @@ struct Batch {
         #expect(text.widths == [150], "its start can be wider than all of it")
     }
 
+    @Test func systemFontWeightInterpolatesBetweenNamedStops() {
+        let weights: [Font.Weight] = [.ultraLight, .thin, .light, .regular, .medium, .semibold, .bold, .heavy, .black]
+        for (index, weight) in weights.enumerated() {
+            #expect(Font.Weight.variableAxis(weight.value) == UInt16((index + 1) * 100))
+        }
+        #expect(Font.Weight.variableAxis(0.35) == 650)
+        #expect(Font.Weight.variableAxis(-0.2) == 350)
+        #expect(Font.Weight.variableAxis(.nan) == 400)
+    }
+
+    @Test func trackingOnARangeSurvivesMeasurementAndDisplay() throws {
+        let label = Text("😀ab").tracking(-2.5).underline() + Text("c")
+        let host = session(label)
+        let batch = frame(host, 100)
+        let id = try #require(batch.texts.keys.first)
+        let styles = try #require(batch.decorations["😀abc"])
+        #expect(styles.first?.lines == 1)
+        #expect(styles.last == .init(start: 0, end: 4, lines: 0, pattern: 0x80, color: Float(-2.5).bitPattern))
+        #expect(!batch.reports.contains("Text: styled runs"))
+        guard case .text(let resolved)? = host.backend.node(id)?.content else { Issue.record("no text"); return }
+        text.widths = []
+        _ = host.backend.measureText(resolved, proposal: .init(width: 150, height: nil))
+        #expect(text.widths == [150])
+    }
+
     @Test func aFailedMeasureIsNotTriedTwice() throws {
         let session = session(Text("text")), id = try #require(frame(session, 100).texts.keys.first)
         guard case .text(var other)? = session.backend.node(id)?.content else { Issue.record("no text"); return }
@@ -990,6 +1068,16 @@ struct Batch {
         let reports = frame(host, 100).reports
         #expect(reports.contains("blur on TextField"))
         #expect(reports.contains("blendMode plusDarker"))
+    }
+
+    @Test func maskedScrollThumbUsesTheSceneButAnEditorStillReports() {
+        let host = session(ScrollView {
+            TextField("field", text: .constant(""))
+            Color.blue.frame(height: 1000)
+        }.mask(Color.white))
+        let reports = frame(host, 100).reports
+        #expect(!reports.contains("mask on scroll indicators"))
+        #expect(reports.contains("mask on TextField"))
     }
 
     @Test func changingAncestorEffectsReportsExistingEmbeddedViews() throws {
@@ -1408,10 +1496,11 @@ struct Batch {
         let batch = frame(session(VStack {
             Text("Fixed").lineHeight(.exact(points: 32))
             Text("Natural")
+            Text("Hidden").redacted(reason: .placeholder).lineHeight(.exact(points: 32))
         }), 200)
-        #expect(batch.textFlags["Fixed"].map { $0 & 0x10 } == 0x10)
-        #expect(batch.textFlags["Fixed"].map { $0 & Wire.TextFlag.redacted } == 0)
-        #expect(batch.textFlags["Natural"].map { $0 & 0x10 } == 0)
+        #expect(batch.textFlags["Fixed"] == Wire.TextFlag.exactLineHeight)
+        #expect(batch.textFlags["Natural"] == 0)
+        #expect(batch.textFlags["••••••"] == Wire.TextFlag.redacted | Wire.TextFlag.exactLineHeight)
     }
 
     @Test func keyboardTraitsPreserveFallbackDiagnostics() throws {
