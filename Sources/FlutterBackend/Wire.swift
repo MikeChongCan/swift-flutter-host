@@ -8,6 +8,19 @@ enum Wire {
     static let magic: UInt32 = 0x3142_4653 // "SFB1"
     static let major: UInt16 = 2
     static let minor: UInt16 = 4
+
+    /// The byte before a text's spacing. Each feature has its own bit; `_TextFlag` in text.dart has the same list.
+    enum TextFlag {
+        static let alignment: UInt8 = 0x03
+        /// Only placeholders follow, never the text itself.
+        static let redacted: UInt8 = 0x08
+        /// The spacing slot holds the height of each line, including the first.
+        static let exactLineHeight: UInt8 = 0x10
+        static let styledRuns: UInt8 = 0x20
+        static let rightToLeft: UInt8 = 0x40
+        static let symbols: UInt8 = 0x80
+        static let all = [alignment, redacted, exactLineHeight, styledRuns, rightToLeft, symbols]
+    }
     static let headerLength = 24
 
     enum Op: UInt8 {
@@ -326,7 +339,7 @@ struct ByteWriter {
             // The same writer handles measurement, display and canvas text. Keep
             // approximate word lengths and hard breaks, never send the original runs.
             let alignment: UInt8 = text.alignment == .leading ? 0 : text.alignment == .center ? 1 : 2
-            u8(0x10 | alignment | (text.layoutDirection == .rightToLeft ? 0x40 : 0))
+            u8(Wire.TextFlag.redacted | alignment | (text.layoutDirection == .rightToLeft ? Wire.TextFlag.rightToLeft : 0))
             f32(text.tracking)
             f32(text.lineSpacing)
             string(String(text.string.map { $0.isNewline ? "\n" : $0.isWhitespace ? " " : "•" }))
@@ -335,11 +348,10 @@ struct ByteWriter {
         let firstImage = text.runs.first { $0.image != nil }?.image
         let hasLines = text.strikethrough || text.underline || text.runs.contains { $0.needsStyle(over: text.font) }
         var flags: UInt8 = text.alignment == .leading ? 0 : text.alignment == .center ? 1 : 2
-        if firstImage != nil { flags |= 0x80 }
-        if (firstImage?.layoutDirection ?? text.layoutDirection) == .rightToLeft { flags |= 0x40 }
-        if hasLines { flags |= 0x20 }
-        // Bit 4 changes the spacing slot to a per-line height, including the first line.
-        if text.exactLineHeight != nil { flags |= 0x10 }
+        if firstImage != nil { flags |= Wire.TextFlag.symbols }
+        if (firstImage?.layoutDirection ?? text.layoutDirection) == .rightToLeft { flags |= Wire.TextFlag.rightToLeft }
+        if hasLines { flags |= Wire.TextFlag.styledRuns }
+        if text.exactLineHeight != nil { flags |= Wire.TextFlag.exactLineHeight }
         u8(flags)
         f32(text.tracking)
         f32(text.exactLineHeight ?? text.lineSpacing)

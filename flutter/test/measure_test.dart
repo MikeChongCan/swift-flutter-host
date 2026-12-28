@@ -50,6 +50,11 @@ class _Baselines extends Fake implements ui.Canvas {
 }
 
 void main() {
+  test('a line height does not hide the text', () {
+    expect(WireText.read(WireReader(_text('Total', exactHeight: 30))).isRedacted, isFalse);
+    expect(WireText.read(WireReader(_text('•••••', alignment: 0x08))).isRedacted, isTrue);
+  });
+
   testWidgets('exact height applies to the first line and every following line', (tester) async {
     for (final height in [15.5, 28.0]) {
       expect(_measure(_text('A', exactHeight: height), 300)[1], height);

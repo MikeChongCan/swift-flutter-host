@@ -979,7 +979,7 @@ struct Batch {
         #expect(!measured.isEmpty)
         #expect(!(measured + [bytes]).contains { String(decoding: $0, as: UTF8.self).contains("Hidden") })
         let batch = Batch(bytes)
-        #expect(batch.textFlags["•••••• ••••"] == 0x10)
+        #expect(batch.textFlags["•••••• ••••"] == Wire.TextFlag.redacted)
         #expect(batch.symbols.isEmpty && !batch.colorValues.isEmpty)
     }
 
@@ -1397,12 +1397,18 @@ struct Batch {
         #expect(log == ["a 1", "a 2", "a 4", "open"])
     }
 
+    @Test func everyFeatureHasNumbersOfItsOwn() {
+        // Two features with the same bit or operation pass their own tests and break each other on the phone.
+        #expect(Wire.TextFlag.all.reduce(0) { $0 + Int($1) } == Int(Wire.TextFlag.all.reduce(0, |)))
+    }
+
     @Test func exactLineHeightSelectsTheHeightSlotOnlyInItsSubtree() {
         let batch = frame(session(VStack {
             Text("Fixed").lineHeight(.exact(points: 32))
             Text("Natural")
         }), 200)
         #expect(batch.textFlags["Fixed"].map { $0 & 0x10 } == 0x10)
+        #expect(batch.textFlags["Fixed"].map { $0 & Wire.TextFlag.redacted } == 0)
         #expect(batch.textFlags["Natural"].map { $0 & 0x10 } == 0)
     }
 

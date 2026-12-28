@@ -172,6 +172,16 @@ class _Decoration {
     };
 }
 
+/// The byte before a text's spacing. Each feature has its own bit; `Wire.TextFlag` in Swift has the same list.
+abstract final class _TextFlag {
+  static const alignment = 0x03;
+  static const redacted = 0x08;
+  static const exactLineHeight = 0x10;
+  static const styledRuns = 0x20;
+  static const rightToLeft = 0x40;
+  static const symbols = 0x80;
+}
+
 /// One text as Swift describes it. Measuring and painting build the same paragraph from it.
 class WireText {
   WireText.read(WireReader reader)
@@ -182,19 +192,19 @@ class WireText {
       tracking = reader.f32(),
       lineSpacing = reader.f32(),
       string = reader.string() {
-    symbols = _flags & 0x80 == 0 ? const [] : List.generate(reader.i32(), (_) => (reader.i32(), WireSymbol.read(reader)));
-    _decorations = _flags & 0x20 == 0 ? const [] : List.generate(reader.i32(), (_) => _Decoration.read(reader));
+    symbols = _flags & _TextFlag.symbols == 0 ? const [] : List.generate(reader.i32(), (_) => (reader.i32(), WireSymbol.read(reader)));
+    _decorations = _flags & _TextFlag.styledRuns == 0 ? const [] : List.generate(reader.i32(), (_) => _Decoration.read(reader));
   }
 
   final WireFont font;
   final ui.Color color;
   final int lineLimit;
   final int _flags;
-  bool get isRedacted => _flags & 0x10 != 0;
+  bool get isRedacted => _flags & _TextFlag.redacted != 0;
   /// Swift sends it with each text: a part of a page can have a direction of its own.
-  bool get _rtl => _flags & 0x40 != 0;
+  bool get _rtl => _flags & _TextFlag.rightToLeft != 0;
   ui.TextAlign get align {
-    final value = _flags & 3;
+    final value = _flags & _TextFlag.alignment;
     return const [ui.TextAlign.left, ui.TextAlign.center, ui.TextAlign.right][_rtl ? 2 - value : value];
   }
   late final List<(int, WireSymbol)> symbols;
@@ -202,7 +212,7 @@ class WireText {
   final double tracking, lineSpacing;
   final String string;
 
-  late final SystemLines? lines = _flags & 0x10 != 0 ? font.lines(exactHeight: lineSpacing) : font.lines(spacing: lineSpacing);
+  late final SystemLines? lines = _flags & _TextFlag.exactLineHeight != 0 ? font.lines(exactHeight: lineSpacing) : font.lines(spacing: lineSpacing);
 
   ui.Paragraph layout(double width, {double? height}) {
     // SkParagraph discards the lines of centred and right-aligned text at infinite width.
