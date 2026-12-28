@@ -2,7 +2,8 @@
 # Fails if a build has compiled a part of the framework. usage: check-build <unpacked archive> <log of `swift build -v`> <the app's own module>
 set -euo pipefail
 framework=$1 log=$2 own=$3
-sources=$(find "$framework" -name '*.swift' -o -name '*.c' -o -name '*.cpp' -o -name '*.rs' -o -name '*.S')
+# tools/android-icu.c is no part of the framework: android-swift compiles it for an app that chooses its languages.
+sources=$(find "$framework" \( -name '*.swift' -o -name '*.c' -o -name '*.cpp' -o -name '*.rs' -o -name '*.S' \) ! -path "$framework/tools/android-icu.c")
 [ -z "$sources" ] || { echo "error: the archive has source files: $sources"; exit 1; }
 
 # With -v SwiftPM writes lines for each step of each module, also a line such as `[473 / 1006] CHost`.
