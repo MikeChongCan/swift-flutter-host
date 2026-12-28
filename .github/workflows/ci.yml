@@ -82,7 +82,6 @@ jobs:
           .build/debug/hostnet-check 18080 only=bytes,stream,cancel
 
   http:
-    needs: [android, linux, prebuilt-android]
     name: Web adapter tests (Rust, Windows)
     runs-on: windows-2022
     timeout-minutes: 30
@@ -143,8 +142,9 @@ jobs:
       - uses: ./.github/actions/dependencies
         with: { kind: gradle, phase: save }
 
+  # Windows compiles for a long time. It waits for the quick Linux job, which finds most mistakes in Swift.
   windows:
-    needs: [android, linux, prebuilt-android]
+    needs: [linux]
     name: Windows build
     runs-on: windows-2022
     timeout-minutes: 75
@@ -208,7 +208,7 @@ jobs:
         with: { phase: save }
 
   prebuilt-windows:
-    needs: [android, linux, prebuilt-android]
+    needs: [linux]
     name: Prebuilt archive (Windows)
     runs-on: windows-2022
     timeout-minutes: 75
