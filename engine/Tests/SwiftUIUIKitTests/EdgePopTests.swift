@@ -55,3 +55,19 @@ extension Shared {
         }
     }
 }
+
+extension Shared.EdgePopTests {
+    @Test func systemBackPopsBeforeCallingAnOuterHandler() {
+        var calls = 0
+        let host = TestHost(NavigationStack {
+            NavigationLink("Next", value: 1)
+                .navigationDestination(for: Int.self) { _ in Text("Inside") }
+        }._onSystemBack { calls += 1 }, interfaceFamily: .phone)
+        host.tap("Next")
+        #expect(host.graph.handleBack())
+        host.flush()
+        #expect(calls == 0)
+        #expect(host.graph.handleBack())
+        #expect(calls == 1)
+    }
+}

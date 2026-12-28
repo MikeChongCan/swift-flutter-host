@@ -198,7 +198,7 @@ public struct NavigationStack<Root: View>: View {
             .modifier(PhoneNavigationClip())
             .background(_PhoneNavigationLevel.pageBackground(grouped: false, sheet: isSheet, custom: customBackground, glass: glass))
             .transformPreference(NavigationBackKey.self) { nested in
-                if depth > 0 { nested.append(path) }
+                if depth > 0 { nested.append(.path(path)) }
             }
             .environment(\.navigationContext, context)
         } else {
