@@ -8,6 +8,14 @@
 #ifdef __ANDROID__
 #include <android/log.h>
 void sf_log(const char *line) { __android_log_write(ANDROID_LOG_INFO, "GATE", line); }
+
+void sf_startup_mark(const char *event) {
+    const char *enabled = getenv("SWIFT_HOST_STARTUP_TRACE");
+    if (enabled && enabled[0] == '1' && enabled[1] == '\0') {
+        long long milliseconds = (long long)(sf_monotonic_time() * 1000);
+        __android_log_print(ANDROID_LOG_DEBUG, "SwiftHostStartup", "%s uptime_ms=%lld", event, milliseconds);
+    }
+}
 #else
 void sf_log(const char *line) {
 #ifdef _WIN32

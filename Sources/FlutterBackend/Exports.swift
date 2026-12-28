@@ -41,6 +41,9 @@ private func call(session: Int32?, _ body: @MainActor () -> Void) -> UnsafePoint
 @_cdecl("sf_attach")
 public func sf_attach(_ info: UnsafePointer<sf_attach_info>) -> UnsafePointer<sf_record>? {
     guard sf_check_threads() == 3, info.pointee.abi_version == SF_ABI_VERSION else { return nil }
+    #if os(Android)
+    sf_startup_mark("swift_attach_begin")
+    #endif
     // It has pointers of Dart, so the compiler cannot know that only this thread reads it.
     nonisolated(unsafe) let info = info.pointee
     guard let post = info.post, let measure = info.measure else { return nil }
@@ -55,7 +58,7 @@ public func sf_attach(_ info: UnsafePointer<sf_attach_info>) -> UnsafePointer<sf
     if NotificationSystems.current == nil { NotificationSystems.current = HostNotifications.shared }
     MainActor.assumeIsolated { HostTimeZone.start() }
     let images = CatalogImage.read(UnsafeBufferPointer(start: info.images, count: Int(info.images_length)))
-    return call(session: nil) {
+    let record = call(session: nil) {
         // Work of the last session, before the app builds its new state.
         Calls.drain(isAnswer: false)
         let dart = DartTextMeasurer(measure)
@@ -70,6 +73,10 @@ public func sf_attach(_ info: UnsafePointer<sf_attach_info>) -> UnsafePointer<sf
         Calls.drain(isAnswer: false)
         sf_pump_attach(post, info.port, info.engine)
     }
+    #if os(Android)
+    sf_startup_mark("swift_attach_end")
+    #endif
+    return record
 }
 
 @_cdecl("sf_detach")

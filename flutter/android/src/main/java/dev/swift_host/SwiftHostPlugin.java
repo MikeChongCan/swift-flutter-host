@@ -14,6 +14,8 @@ import io.flutter.embedding.android.FlutterView;
 import io.flutter.embedding.engine.plugins.FlutterPlugin;
 import io.flutter.embedding.engine.plugins.activity.ActivityAware;
 import io.flutter.embedding.engine.plugins.activity.ActivityPluginBinding;
+import io.flutter.embedding.engine.renderer.FlutterRenderer;
+import io.flutter.embedding.engine.renderer.FlutterUiDisplayListener;
 
 /**
  * Loads the app's Swift library on the main thread and tells it when the engine has gone. The app names its library in the manifest:
@@ -24,18 +26,21 @@ public final class SwiftHostPlugin implements FlutterPlugin, ActivityAware {
   private static boolean libraryReady;
   private Capture capture;
   @Nullable private ActivityPluginBinding activity;
+  @Nullable private FlutterUiDisplayListener startupDisplay;
 
   @Override
   public void onAttachedToEngine(@NonNull FlutterPluginBinding binding) {
     if (Looper.myLooper() != Looper.getMainLooper() || Process.myTid() != Process.myPid()) {
       throw new IllegalStateException("The Swift library must be loaded on the process's main thread");
     }
+    StartupTrace.mark("engine_attach_begin");
     SystemServices.context = binding.getApplicationContext();
     // Both setFolders and native registration write process-wide home variables.
     // Leave a failed initialization retryable, but never rewrite them on reattach.
     if (!libraryReady) setFolders(binding.getApplicationContext());
     SystemTimeZone.prepare(binding.getApplicationContext());
     if (!libraryReady) {
+      StartupTrace.enableNative();
       SwiftLibraryLoader.load(binding.getApplicationContext(), libraryName(binding.getApplicationContext()));
       libraryReady = true;
     }
@@ -43,10 +48,16 @@ public final class SwiftHostPlugin implements FlutterPlugin, ActivityAware {
     // Android has forgotten the alarms if the user has stopped the app in the settings.
     capture = new Capture(binding);
     Notifications.refresh(binding.getApplicationContext());
+    if (StartupTrace.enabled) traceFirstPicture(binding.getFlutterEngine().getRenderer());
+    StartupTrace.mark("engine_attach_end");
   }
 
   @Override
   public void onDetachedFromEngine(@NonNull FlutterPluginBinding binding) {
+    if (startupDisplay != null) {
+      binding.getFlutterEngine().getRenderer().removeIsDisplayingFlutterUiListener(startupDisplay);
+      startupDisplay = null;
+    }
     // Another engine may be attached already: the number says which one has gone.
     capture.dispose();
     TextChannel.engineEnded(binding.getFlutterEngine().getEngineId());
@@ -54,6 +65,7 @@ public final class SwiftHostPlugin implements FlutterPlugin, ActivityAware {
 
   @Override
   public void onAttachedToActivity(@NonNull ActivityPluginBinding binding) {
+    StartupTrace.mark("activity_attach");
     activity = binding;
     // FlutterActivity attaches plugins before installing its content view.
     // Let Flutter draw focus on individual controls, not the Android surface.
@@ -95,6 +107,21 @@ public final class SwiftHostPlugin implements FlutterPlugin, ActivityAware {
   @Override
   public void onDetachedFromActivityForConfigChanges() {
     detachFromActivity(true);
+  }
+
+  private void traceFirstPicture(FlutterRenderer renderer) {
+    startupDisplay = new FlutterUiDisplayListener() {
+      @Override
+      public void onFlutterUiDisplayed() {
+        StartupTrace.mark("flutter_first_picture");
+        renderer.removeIsDisplayingFlutterUiListener(this);
+        startupDisplay = null;
+      }
+
+      @Override
+      public void onFlutterUiNoLongerDisplayed() {}
+    };
+    renderer.addIsDisplayingFlutterUiListener(startupDisplay);
   }
 
   /** Set private directories before the Swift library can cache Foundation search paths. */

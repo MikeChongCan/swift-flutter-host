@@ -33,6 +33,11 @@ SF_FOR_DART double sf_monotonic_time(void);
 /// Android: the system log, tag GATE. Elsewhere: standard error.
 SF_FOR_DART void sf_log(const char *line);
 
+#ifdef __ANDROID__
+/// Startup marks on the same uptime clock as the Android plugin.
+void sf_startup_mark(const char *event) __attribute__((visibility("hidden")));
+#endif
+
 // MARK: Pump (plan, rule 5)
 //
 // One thread per process waits on the main queue's handle and asks Dart to drain. Its state changes only under a lock:

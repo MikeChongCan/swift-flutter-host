@@ -13,6 +13,7 @@ import android.view.WindowManager
 import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
+import dev.swift_host.StartupTrace
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.android.FlutterView
 import io.flutter.embedding.engine.FlutterEngine
@@ -26,6 +27,7 @@ class MainActivity : FlutterActivity() {
     private var previous: MainActivity? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        StartupTrace.activityCreated()
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         // The phone's keyboard stays away: the test types through Flutter's own InputConnection and must be the only one.

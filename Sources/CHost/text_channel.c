@@ -19,7 +19,9 @@ extern void sf_prepare_home(void);
 extern bool cns_register(void *env) __attribute__((weak));
 
 JNIEXPORT void JNICALL Java_dev_swift_1host_TextChannel_register(JNIEnv *env, jclass class) {
+    sf_startup_mark("swift_initialize_begin");
     sf_prepare_home();
+    sf_startup_mark("swift_initialize_end");
     jmethodID method = (*env)->GetStaticMethodID(env, class, "send", "(JLjava/nio/ByteBuffer;Z)[B");
     jmethodID flush = method ? (*env)->GetStaticMethodID(env, class, "flush", "()V") : NULL;
     // Java has the exception: the plugin's class and this library do not fit.

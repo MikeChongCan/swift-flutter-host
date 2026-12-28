@@ -16,8 +16,11 @@ final class SwiftLibraryLoader {
       if (override.exists()) {
         String path = override.getAbsolutePath();
         try {
+          StartupTrace.mark("library_load_begin");
           System.load(path);
+          StartupTrace.mark("library_load_end");
           TextChannel.register();
+          StartupTrace.mark("native_register_end");
           Os.setenv("SWIFT_HOST_DEBUG_LIBRARY_" + name, path, true);
         } catch (ErrnoException | RuntimeException | LinkageError error) {
           Log.e("SwiftHostDev", "Java could not load " + path, error);
@@ -27,7 +30,10 @@ final class SwiftLibraryLoader {
         return;
       }
     }
+    StartupTrace.mark("library_load_begin");
     System.loadLibrary(name);
+    StartupTrace.mark("library_load_end");
     TextChannel.register();
+    StartupTrace.mark("native_register_end");
   }
 }
