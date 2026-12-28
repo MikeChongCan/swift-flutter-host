@@ -168,6 +168,12 @@ public final class NWConnection: @unchecked Sendable {
             } else {
                 #if os(Android)
                 let (name, addresses) = try lookup.resolve(endpoint, udp: parameters.isUDP)
+                // Keep diagnostics separate from the public .preparing transition.
+                // Only the connection identity and phase cross this boundary.
+                if case .service = endpoint, !parameters.isUDP {
+                    NotificationCenter.default.post(name: .init("SwiftHost.Network.preparing"),
+                        object: ObjectIdentifier(self), userInfo: ["phase": "TCP connect"])
+                }
                 #else
                 guard case let .hostPort(host, port) = endpoint else { throw NWError.posix(.EAFNOSUPPORT) }
                 let name: String = switch host {
@@ -182,6 +188,12 @@ public final class NWConnection: @unchecked Sendable {
                     cancelled: { lock.withLock { isCancelled } },
                     current: { socket in lock.withLock { self.socket = socket } })
                 if let options = parameters.tls?.securityProtocolOptions {
+                    #if os(Android)
+                    if case .service = endpoint, !parameters.isUDP {
+                        NotificationCenter.default.post(name: .init("SwiftHost.Network.preparing"),
+                            object: ObjectIdentifier(self), userInfo: ["phase": "handshake"])
+                    }
+                    #endif
                     let session = try TLSSession.connect(socket: socket, serverName: options.serverName ?? name, options: options)
                     lock.withLock { tls = session }
                 }

@@ -1,4 +1,5 @@
 #if os(Android)
+import CHost
 import Foundation
 import Network
 import Security
@@ -14,12 +15,22 @@ private final class NetworkCheck: @unchecked Sendable {
     private var leaf: Data?
     private var attempted = false
     private var finished = false
+    private var step = "route"
+    private var observer: NSObjectProtocol?
+
+    private func waiting(_ next: String) {
+        step = next
+        sf_log("GATE network waiting for \(step)")
+    }
 
     var outcome: Int32 { lock.withLock { result } }
 
     func start() {
+        sf_log("GATE network waiting for route")
         monitor.pathUpdateHandler = { [weak self] path in
-            guard let self, path.status == .satisfied, !finished else { return }
+            guard let self, !finished else { return }
+            sf_log("GATE network route \(path.status)")
+            guard path.status == .satisfied else { return }
             monitor.cancel()
             discover()
         }
@@ -28,7 +39,9 @@ private final class NetworkCheck: @unchecked Sendable {
     }
 
     private func discover() {
+        waiting("first Bonjour result")
         browser.stateUpdateHandler = { [weak self] state in
+            sf_log("GATE network browser \(state)")
             switch state {
             case .waiting(.dns(DNSServiceErrorType(kDNSServiceErr_PolicyDenied))): self?.end(-2)
             case .failed: self?.end(-3)
@@ -37,6 +50,7 @@ private final class NetworkCheck: @unchecked Sendable {
         }
         browser.browseResultsChangedHandler = { [weak self] results, _ in
             guard let self, !attempted, !finished else { return }
+            sf_log("GATE network Bonjour results=\(results.count)")
             for result in results {
                 guard case .service("Network Gate", _, _, _) = result.endpoint else { continue }
                 attempted = true
@@ -44,11 +58,14 @@ private final class NetworkCheck: @unchecked Sendable {
                 connect(result.endpoint, rejecting: true)
                 return
             }
+            if !results.isEmpty { waiting("matching Bonjour result") }
         }
         browser.start(queue: queue)
     }
 
     private func connect(_ endpoint: NWEndpoint, rejecting: Bool) {
+        let attempt = rejecting ? 1 : 2
+        waiting("resolve \(attempt)")
         let options = NWProtocolTLS.Options()
         sec_protocol_options_set_min_tls_protocol_version(options.securityProtocolOptions, .TLSv12)
         sec_protocol_options_set_verify_block(options.securityProtocolOptions, { [weak self] _, reference, reply in
@@ -61,8 +78,19 @@ private final class NetworkCheck: @unchecked Sendable {
         }, queue)
         let candidate = NWConnection(to: endpoint, using: NWParameters(tls: options))
         connection = candidate
+        if let observer { NotificationCenter.default.removeObserver(observer) }
+        observer = NotificationCenter.default.addObserver(forName: .init("SwiftHost.Network.preparing"),
+            object: nil, queue: nil) { [weak self, weak candidate] note in
+            guard let self, let candidate, note.object as? ObjectIdentifier == ObjectIdentifier(candidate),
+                  let phase = note.userInfo?["phase"] as? String else { return }
+            queue.async { [weak self, weak candidate] in
+                guard let self, let candidate, candidate === connection, !finished else { return }
+                waiting("\(phase) \(attempt)")
+            }
+        }
         candidate.stateUpdateHandler = { [weak self, weak candidate] state in
             guard let self, let candidate, candidate === connection, !finished else { return }
+            sf_log("GATE network connection \(attempt) \(state)")
             switch state {
             case .failed(.tls) where rejecting && leaf?.isEmpty == false:
                 candidate.cancel()
@@ -81,6 +109,11 @@ private final class NetworkCheck: @unchecked Sendable {
     private func end(_ value: Int32) {
         guard !finished else { return }
         finished = true
+        if let observer { NotificationCenter.default.removeObserver(observer) }
+        observer = nil
+        if value < 0 {
+            sf_log("GATE network \(value == -1 ? "timeout" : "failure") step=\(step) Swift=\(value)")
+        }
         monitor.cancel()
         browser.cancel()
         connection?.cancel()
