@@ -2219,8 +2219,14 @@ struct _ViewThatFitsLayout: Layout, Equatable {
 
     private func choice(_ proposal: ProposedViewSize, _ subviews: Subviews) -> Int? {
         guard !subviews.isEmpty else { return nil }
+        // Ask for the ideal size only on the axes being tested. A paragraph
+        // still needs its proposed width to report its wrapped height.
+        let measure = ProposedViewSize(
+            width: axes.contains(.horizontal) ? nil : proposal.width,
+            height: axes.contains(.vertical) ? nil : proposal.height
+        )
         for index in subviews.indices {
-            let ideal = subviews[index].sizeThatFits(.unspecified)
+            let ideal = subviews[index].sizeThatFits(measure)
             let fitsWidth = !axes.contains(.horizontal) || ideal.width <= (proposal.width ?? .infinity)
             let fitsHeight = !axes.contains(.vertical) || ideal.height <= (proposal.height ?? .infinity)
             if fitsWidth && fitsHeight { return index }
