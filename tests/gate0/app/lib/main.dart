@@ -51,6 +51,11 @@ Future<void> _run() async {
       gate.result.value = '';
       return;
     }
+    if (kind == 'activities') {
+      await gate.show(TestScene.activities);
+      gate.result.value = '';
+      return;
+    }
     if (kind == 'services') {
       // It checks the pasteboard and has buttons for links, haptics and announcements (Services.swift).
       await gate.show(TestScene.services);

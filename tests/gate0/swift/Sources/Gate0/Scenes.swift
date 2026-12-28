@@ -4,7 +4,7 @@ import Foundation
 import Observation
 import _SwiftUICore
 
-enum SceneNumber: Int32 { case texts = 0, life, deep, fields, look, services, notify, foundation }
+enum SceneNumber: Int32 { case texts = 0, life, deep, fields, look, services, notify, foundation, activities }
 
 @MainActor func makeScene(_ number: Int32, _ backend: any RenderBackend) -> ViewGraph {
     switch SceneNumber(rawValue: number) {
@@ -20,6 +20,7 @@ enum SceneNumber: Int32 { case texts = 0, life, deep, fields, look, services, no
         #else
         preconditionFailure("Foundation behavior gate needs Android")
         #endif
+    case .activities: return ViewGraph(rootView: ActivityChecks(), backend: backend)
     case .notify:
         NotifyModel.shared.start()
         return ViewGraph(rootView: Notify(), backend: backend)

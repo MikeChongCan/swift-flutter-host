@@ -509,6 +509,7 @@ public protocol RenderBackend: PlatformServices {
     #endif
     /// Shows the platform share sheet (`ShareLink`) for URLs, strings or other platform items.
     func share(_ items: [Any])
+    func systemActivity(_ name: String, options: [String: [String]], completion: @escaping @MainActor ([String]?) -> Void) -> Bool
     /// Writes items (strings, URLs, attributed strings, item providers, images) to the pasteboard.
     func writeToPasteboard(_ items: [Any])
     /// Plays haptic feedback.
@@ -556,6 +557,7 @@ extension RenderBackend {
     }
     public func revealFile(_ url: URL) { openURL(url.deletingLastPathComponent()) }
     public func share(_ items: [Any]) {}
+    public func systemActivity(_ name: String, options: [String: [String]], completion: @escaping @MainActor ([String]?) -> Void) -> Bool { false }
     public func writeToPasteboard(_ items: [Any]) {}
     public func performHapticFeedback(_ feedback: SensoryFeedback) {}
     public func decodeImage(_ data: Data, scale: CGFloat) -> PlatformImage? { nil }

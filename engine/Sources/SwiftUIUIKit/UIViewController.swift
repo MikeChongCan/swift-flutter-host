@@ -4,7 +4,7 @@ import CoreGraphics
 #endif
 import _SwiftUICore
 
-/// Hears about its view (`viewDidLoad`, `viewDidLayoutSubviews`, `viewDidAppear`). It cannot present another one.
+/// Can present system controllers directly.
 @MainActor
 open class UIViewController: UIResponder {
     private var loaded: UIView?
@@ -26,8 +26,21 @@ open class UIViewController: UIResponder {
     open func viewDidLayoutSubviews() {}
     open func viewDidAppear(_ animated: Bool) {}
 
-    /// Shows nothing here, and is reported. `completion` is not called.
-    open func present(_ viewControllerToPresent: UIViewController, animated flag: Bool, completion: (() -> Void)? = nil) { note("UIViewController.present") }
+    weak var hostWindow: UIWindow?
+    private var presented: UIViewController?
+    open func present(_ viewControllerToPresent: UIViewController, animated flag: Bool, completion: (() -> Void)? = nil) {
+        guard presented == nil, let controller = viewControllerToPresent as? any SystemController,
+              let backend = (hostWindow ?? view.window)?.graph?._backend ?? ViewGraph._live.last?._backend else {
+            note("UIViewController.present")
+            return
+        }
+        presented = viewControllerToPresent
+        viewControllerToPresent.closeSheet = { [weak self, weak viewControllerToPresent] in
+            if self?.presented === viewControllerToPresent { self?.presented = nil }
+        }
+        controller.show(using: backend)
+        completion?()
+    }
 
     /// Closes the SwiftUI sheet that shows this controller. Anywhere else there is nothing to close: reported.
     open func dismiss(animated flag: Bool, completion: (() -> Void)? = nil) {
@@ -38,7 +51,7 @@ open class UIViewController: UIResponder {
 
     var closeSheet: (() -> Void)?
 
-    open var presentedViewController: UIViewController? { nil }
+    open var presentedViewController: UIViewController? { presented }
     open var isBeingDismissed: Bool { false }
     /// Its delegate is never asked, because nothing is presented: reported when it is set.
     open private(set) lazy var presentationController: UIPresentationController? = UIPresentationController()

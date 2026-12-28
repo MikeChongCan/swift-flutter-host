@@ -1,24 +1,6 @@
 {
-  "originHash" : "e92036ad44051c6c8b6c863aaf19c142a30c39c58d2566c2d5bb438fe1d94850",
+  "originHash" : "88084ca7afec7422cf3458aa787c25e794005012bd5adee469c87a237f56c413",
   "pins" : [
-    {
-      "identity" : "swift-asn1",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/apple/swift-asn1.git",
-      "state" : {
-        "revision" : "298eca20ac3bff311aea140d21ee221f1cc04460",
-        "version" : "1.8.1"
-      }
-    },
-    {
-      "identity" : "swift-crypto",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/apple/swift-crypto.git",
-      "state" : {
-        "revision" : "da9d28d69ebe3894b18376c8f2395c2f37b8448f",
-        "version" : "4.5.2"
-      }
-    },
     {
       "identity" : "swift-syntax",
       "kind" : "remoteSourceControl",
@@ -26,15 +8,6 @@
       "state" : {
         "revision" : "050f1a346fbbac0ca2cfb15a95274f7bd1cf0ccf",
         "version" : "604.0.0"
-      }
-    },
-    {
-      "identity" : "swift-toolchain-sqlite",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/swiftlang/swift-toolchain-sqlite",
-      "state" : {
-        "revision" : "d9b11cb79071d5ab992ff47dfd2e8d6e19418d97",
-        "version" : "1.0.13"
       }
     }
   ],

@@ -116,7 +116,6 @@ Flutter receives `accessibilityInputLabels` as spoken hints. It has no separate 
 These compile and report themselves when used:
 
 - `fileImporter` and `UIDocumentPickerViewController` (`file dialog`; on `UIDocumentPickerViewController`, `asCopy: true` also reports)
-- `ShareLink` / share (`share`)
 - `revealFile`
 - `UIApplication.beginBackgroundTask` (returns an identifier, grants no background time, never calls the expiration handler)
 - `UIApplication.registerForRemoteNotifications` (reports and calls `didFailToRegisterForRemoteNotificationsWithError`)
@@ -152,3 +151,9 @@ Run `adb shell am start -S -n dev.gate.gate0/.MainActivity --es cold services` w
 ## Background transfers
 
 Named background URL sessions remain unavailable. [The Android transfer design](background-transfers.md) describes recovery, cancellation, delegate delivery and WorkManager limits. It adds no runtime API.
+
+## Android sharing
+
+`ShareLink` and `UIActivityViewController` open the system chooser. Present the controller directly or in a representable. Strings, links and the message form newline-separated text. The subject goes to EXTRA_SUBJECT. Receiving apps decide which fields to show. File URLs and encoded images go through the same read-only provider as preview. Keep files available after selection. The callback identifies the selected Android component. It cannot prove delivery. Back returns false without an error. Chooser actions without a component (such as Copy on some versions) are indistinguishable from cancellation. Custom activities, preview customization and exclusions are reported.
+
+On an installed gate0 build run `adb shell am start -S -n dev.gate.gate0/.MainActivity --es cold activities`. Follow the button labels and check `GATE activities` in logcat. Inspect subject, text and both attachments in the receiver without sending anything.

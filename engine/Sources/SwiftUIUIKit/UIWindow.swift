@@ -39,11 +39,9 @@ open class UIWindow: UIView {
     /// The newest window has the keyboard.
     open var isKeyWindow: Bool { graph != nil && graph === ViewGraph._live.last }
 
-    /// Always nil here, and reported: SwiftUI's hierarchy is not in a view controller, so UIKit cannot present anything over it.
-    open var rootViewController: UIViewController? {
-        note("UIWindow.rootViewController")
-        return nil
-    }
+    private lazy var root = UIViewController()
+    open var rootViewController: UIViewController? { root.hostWindow = self; return root }
+
 }
 
 @MainActor

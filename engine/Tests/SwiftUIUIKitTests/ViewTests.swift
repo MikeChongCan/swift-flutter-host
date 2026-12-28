@@ -191,7 +191,13 @@ extension Shared {
 
         @Test func nothingIsPresentedAndThatIsReported() {
             let host = host(Text("a")), window = UIWindow.of(host.graph)
-            #expect(Shared.notes { _ = window.rootViewController } == ["UIWindow.rootViewController"])
+            let share = UIActivityViewController(activityItems: ["hello"], applicationActivities: nil)
+            share.excludedActivityTypes = [.mail]
+            var failed = false
+            share.completionWithItemsHandler = { _, done, _, error in failed = !done && error != nil }
+            let notes = Shared.notes { window.rootViewController?.present(share, animated: true) }
+            #expect(failed && notes.contains("UIActivityViewController excludedActivityTypes") && notes.contains("share"))
+            #expect(window.rootViewController?.presentedViewController == nil)
             let controller = UIHostingController(rootView: Text("b"))
             #expect(Shared.notes { UIViewController().present(controller, animated: true) } == ["UIViewController.present"])
             #expect(Shared.notes { _ = UITextField.textDidBeginEditingNotification } == ["UITextFieldTextDidBeginEditingNotification"])

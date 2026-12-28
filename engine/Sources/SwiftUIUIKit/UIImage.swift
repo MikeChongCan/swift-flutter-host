@@ -5,11 +5,16 @@ import CoreGraphics
 import _SwiftUICore
 
 /// An image file (PNG, JPEG, GIF, WebP) or a symbol. Its size comes from the file; its pixels are only there where the backend can decode them.
-open class UIImage: NSObject, @unchecked Sendable {
+open class UIImage: NSObject, _ShareImage, @unchecked Sendable {
     private enum Source {
         case file(_EncodedImage), symbol(String)
         /// Asked for from something that cannot draw here.
         case nothing
+    }
+
+    public var _shareImage: _EncodedImage? {
+        if case .file(let file) = source { return file }
+        return nil
     }
 
     private let source: Source

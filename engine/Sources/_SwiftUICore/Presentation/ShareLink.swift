@@ -39,6 +39,7 @@ extension SharePreview where Image == Never {
 
 /// URLs and strings are shared as-is; other `Transferable` values through an item provider.
 func _shareItem(_ item: Any) -> Any {
+    if let image = item as? Image, case .platform(let platform) = image.source { return platform.object }
     switch item {
     case is URL, is String, is NSAttributedString: return item
     default:
@@ -59,33 +60,49 @@ func _shareItem(_ item: Any) -> Any {
 public struct ShareLink<Label: View>: View {
     let items: [Any]
     let label: Label
+    let subject: String?, message: String?
     @Environment(\._share) private var share
 
     public var body: some View {
         let items = self.items
         let share = self.share
-        Button { share.share(items.map(_shareItem)) } label: { label }
+        Button {
+            var values = items.map(_shareItem)
+            if let message { values.insert(message, at: 0) }
+            if let subject { values.append(_ShareSubject(text: subject)) }
+            share.share(values)
+        } label: { label }
     }
 }
 
 extension ShareLink {
     public init<Data: RandomAccessCollection>(items: Data, subject: Text? = nil, message: Text? = nil, @ViewBuilder label: () -> Label) {
         self.items = items.map { $0 as Any }
+        self.subject = subject?.plainString
+        self.message = message?.plainString
         self.label = label()
     }
 
     public init<Item>(item: Item, subject: Text? = nil, message: Text? = nil, @ViewBuilder label: () -> Label) {
         self.items = [item]
+        self.subject = subject?.plainString
+        self.message = message?.plainString
         self.label = label()
     }
 
     public init<Item, I, C>(item: Item, subject: Text? = nil, message: Text? = nil, preview: SharePreview<I, C>, @ViewBuilder label: () -> Label) {
+        UnsupportedNotes.shared.add("ShareLink preview")
         self.items = [item]
+        self.subject = subject?.plainString
+        self.message = message?.plainString
         self.label = label()
     }
 
     public init<Data: RandomAccessCollection, I, C>(items: Data, subject: Text? = nil, message: Text? = nil, preview: (Data.Element) -> SharePreview<I, C>, @ViewBuilder label: () -> Label) {
+        UnsupportedNotes.shared.add("ShareLink preview")
         self.items = items.map { $0 as Any }
+        self.subject = subject?.plainString
+        self.message = message?.plainString
         self.label = label()
     }
 }
@@ -105,5 +122,35 @@ extension ShareLink where Label == _SwiftUICore.Label<Text, Image> {
 
     public init<Item>(_ titleKey: LocalizedStringKey, item: Item, subject: Text? = nil, message: Text? = nil) {
         self.init(item: item, subject: subject, message: message) { _SwiftUICore.Label(titleKey, systemImage: "square.and.arrow.up") }
+    }
+}
+
+struct _ShareSubject { let text: String }
+public protocol _ShareImage { var _shareImage: _EncodedImage? { get } }
+
+extension RenderBackend {
+    @MainActor public func _presentShare(_ items: [Any], subject: String? = nil, completion: @escaping @MainActor ([String]?) -> Void) {
+        var options: [String: [String]] = [:]
+        if let subject { options["subject"] = [subject] }
+        for item in items {
+            switch item {
+            case let subject as _ShareSubject: options["subject"] = [subject.text]
+            case let url as URL where url.isFileURL: options["files", default: []].append(url.path)
+            case let url as URL: options["text", default: []].append(url.absoluteString)
+            case let text as String: options["text", default: []].append(text)
+            case let text as NSAttributedString: options["text", default: []].append(text.string)
+            case let text as AttributedString: options["text", default: []].append(String(text.characters))
+            default:
+                guard let image = (item as? _EncodedImage) ?? (item as? any _ShareImage)?._shareImage else {
+                    UnsupportedNotes.shared.add("share item")
+                    return completion(nil)
+                }
+                options["images", default: []].append(image.data.base64EncodedString())
+            }
+        }
+        if !systemActivity("share", options: options, completion: completion) {
+            UnsupportedNotes.shared.add("share")
+            completion(nil)
+        }
     }
 }

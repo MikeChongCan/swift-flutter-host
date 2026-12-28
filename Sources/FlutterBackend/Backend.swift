@@ -752,7 +752,7 @@ public final class FlutterBackend: RenderBackend {
         report("file dialog", nil)
         completion(nil)
     }
-    public func share(_ items: [Any]) { report("share", nil) }
+    public func share(_ items: [Any]) { _presentShare(items) { [weak self] in if $0 == nil { self?.report("share", nil) } } }
     public var supportsImageResizing: Bool { true }
     public func decodeImage(_ data: Data, scale: CGFloat) -> PlatformImage? {
         guard let file = _EncodedImage(data: data, scale: scale) else { report("image data", nil); return nil }
