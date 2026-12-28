@@ -236,6 +236,15 @@ if standIns {
     ]
 }
 
+#if (os(Linux) && !V57_ANDROID) || os(Windows)
+// A native build puts the logging stand-ins on SwiftSyntaxBuilder's import
+// path. When they were built first, its optional diagnostics call our Logger.
+// Supply that implementation at the macro executable's link in either order.
+for target in package.targets where target.name == "SwiftUIMacros" {
+    target.dependencies.append("os")
+}
+#endif
+
 #if os(Linux) && !V57_ANDROID
 // Native Linux build (GTK backend): the other platforms' backends are left out. A cross build for Android on Linux
 // (`-Xbuild-tools-swiftc -DV57_ANDROID`) needs them.

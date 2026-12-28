@@ -12,7 +12,10 @@ struct FoundationTests {
         let item = try await provider.loadItem(forTypeIdentifier: UTType.text.identifier)
         #expect(item as? String == "plain text")
     }
+}
 
+// All tests that replace _StringLocalization.lookup must share one serialized suite.
+extension LocalizedStringTests {
     private enum Problem: Error, CustomLocalizedStringResourceConvertible {
         case offline, full(Int)
         var localizedStringResource: LocalizedStringResource {
@@ -54,7 +57,9 @@ struct FoundationTests {
     @Test func resourcesWithTheirOwnLocale() {
         #expect(String(localized: LocalizedStringResource("\(0.5, specifier: "%.1f")", locale: Locale(identifier: "de_DE"))) == "0,5")
     }
+}
 
+extension FoundationTests {
     @Test func noOtherAppSharesFiles() {
         #expect(FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: "group.example") == nil)
     }
