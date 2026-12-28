@@ -142,6 +142,40 @@ jobs:
           tools/android-check "$libs"
       - id: time
         run: echo "seconds=$(($(date +%s) - START))" >> "$GITHUB_OUTPUT"
+      - name: What the library offers to Dart and Java
+        run: |
+          nm=("$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/*/bin/llvm-nm)
+          "${nm[0]}" -D --defined-only --format=just-symbols \
+            tests/gate0/app/android/app/src/main/jniLibs/arm64-v8a/libgate0.so | grep -E '^(sf|gate0|Java)_|^JNI_' | LC_ALL=C sort | tee exports.txt
+      - uses: actions/upload-artifact@v6
+        with: { name: exports-android, path: exports.txt, retention-days: 3 }
+      - name: Record Swift Build task times
+        if: always() && !cancelled()
+        shell: bash
+        run: python .github/build-times.py tools/prebuilt-modules timings.json | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v6
+        if: always() && !cancelled()
+        with: { name: "timings-${{ github.job }}", path: timings.json, retention-days: 7 }
+      - uses: actions/upload-artifact@v6
+        with: { name: gate-libs-android, path: tests/gate0/app/android/app/src/main/jniLibs/arm64-v8a, if-no-files-found: error, retention-days: 1 }
+
+  android:
+    name: Gate 0 APK from source
+    needs: [prebuilt-android]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/versions
+      - uses: actions/download-artifact@v7
+        with: { name: gate-libs-android, path: tests/gate0/app/android/app/src/main/jniLibs/arm64-v8a }
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+      - run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK_VERSION" <<< "$(printf 'y\n%.0s' {1..20})" > /dev/null
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
@@ -150,22 +184,8 @@ jobs:
       - run: tools/android-apk tests/gate0/app release
       - name: The app's Swift library is in the APK
         run: unzip -l tests/gate0/app/build/app/outputs/flutter-apk/app-release.apk | grep lib/arm64-v8a/libgate0.so
-      - name: What the library offers to Dart and Java
-        run: |
-          nm=("$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/*/bin/llvm-nm)
-          "${nm[0]}" -D --defined-only --format=just-symbols \
-            tests/gate0/app/android/app/src/main/jniLibs/arm64-v8a/libgate0.so | grep -E '^(sf|gate0|Java)_|^JNI_' | LC_ALL=C sort | tee exports.txt
-      - uses: actions/upload-artifact@v6
-        with: { name: exports-android, path: exports.txt, retention-days: 3 }
       - uses: ./.github/actions/dependencies
         with: { kind: gradle, phase: save }
-      - name: Record Swift Build task times
-        if: always() && !cancelled()
-        shell: bash
-        run: python .github/build-times.py tools/prebuilt-modules timings.json | tee -a "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v6
-        if: always() && !cancelled()
-        with: { name: "timings-${{ github.job }}", path: timings.json, retention-days: 7 }
 
   prebuilt-windows:
     needs: [linux]
@@ -196,14 +216,12 @@ jobs:
       - uses: ./.github/actions/compiled
         with: { phase: save }
 
-      - name: Build Flutter with the source DLL
+      - name: Stage the source DLL and its runtime
         shell: cmd
         run: |
           mkdir tests\gate0\app\windows\swift-libraries
           copy /y .build\gate0.dll tests\gate0\app\windows\swift-libraries\ >nul || exit /b 1
           copy /y "%SWIFT_RUNTIME%\*.dll" tests\gate0\app\windows\swift-libraries\ >nul || exit /b 1
-          cd tests\gate0\app
-          ..\..\..\.github\windows-run.cmd flutter build windows --release
       - id: time
         shell: bash
         run: echo "seconds=$(($(date +%s) - START))" >> "$GITHUB_OUTPUT"
@@ -221,6 +239,28 @@ jobs:
       - uses: actions/upload-artifact@v6
         if: always() && !cancelled()
         with: { name: "timings-${{ github.job }}", path: timings.json, retention-days: 7 }
+      - uses: actions/upload-artifact@v6
+        with: { name: gate-libs-windows, path: tests/gate0/app/windows/swift-libraries, if-no-files-found: error, retention-days: 1 }
+
+  windows:
+    name: Gate 0 Windows app from source
+    needs: [prebuilt-windows]
+    runs-on: windows-2022
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/versions
+      - uses: actions/download-artifact@v7
+        with: { name: gate-libs-windows, path: tests/gate0/app/windows/swift-libraries }
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+      - shell: bash
+        run: echo "TOOLS=$(cygpath -w "$(dirname "$(which flutter)")");" >> "$GITHUB_ENV"
+      - shell: cmd
+        run: |
+          cd tests\gate0\app
+          ..\..\..\.github\windows-run.cmd flutter build windows --release
 
   consumer:
     name: Small apps without the repository
@@ -376,7 +416,7 @@ jobs:
 
   mac:
     name: Swift tests and Android archive (Mac)
-    needs: [prebuilt-android, consumer, linux]
+    needs: [android, prebuilt-android, consumer, linux]
     runs-on: macos-26
     timeout-minutes: 90
     steps:
@@ -483,7 +523,7 @@ jobs:
           ..\..\.github\windows-run.cmd flutter build windows --release
       - shell: bash
         run: |
-          echo "Whole app for Windows: $(($(date +%s) - START)) s with the archive ($SWIFT_SECONDS s of it Swift), ${{ needs.prebuilt-windows.outputs.seconds }} s from the source" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "Windows consumer: $(($(date +%s) - START)) s ($SWIFT_SECONDS s of it Swift), ${{ needs.prebuilt-windows.outputs.seconds }} s for the combined framework and source DLL" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Each module can be used
         shell: cmd
         run: .github\windows-run.cmd framework\tools\windows-swift.cmd consumer\everything consumer\everything-app everything
@@ -522,7 +562,7 @@ jobs:
 
   publish:
     name: Publish ${{ github.ref_type == 'tag' && github.ref_name || 'canary' }}
-    needs: [mac, dart, tools, linux, http, prebuilt-android, prebuilt-windows, use-android, use-windows, example-todo, release-files, cli]
+    needs: [mac, dart, tools, linux, http, android, windows, prebuilt-android, prebuilt-windows, use-android, use-windows, example-todo, release-files, cli]
     if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
     runs-on: ubuntu-24.04
     timeout-minutes: 20
