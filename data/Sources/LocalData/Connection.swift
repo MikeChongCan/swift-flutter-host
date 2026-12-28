@@ -63,10 +63,18 @@ final class Connection {
     var reads: Set<String> { access.reads }
     var inTransaction: Bool { sqlite3_get_autocommit(handle) == 0 }
 
-    init(_ file: String, reader: Bool = false) throws {
+    init(_ url: URL?, reader: Bool = false) throws {
         var db: OpaquePointer?
         let flags = reader ? SQLITE_OPEN_READONLY : SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE
-        let result = sqlite3_open_v2(file, &db, flags, nil)
+        let result: Int32
+        if let url {
+            result = try url.withUnsafeFileSystemRepresentation { file in
+                guard let file else { throw DatabaseError("Invalid database file path") }
+                return sqlite3_open_v2(file, &db, flags, nil)
+            }
+        } else {
+            result = sqlite3_open_v2(":memory:", &db, flags, nil)
+        }
         guard result == SQLITE_OK, let db else {
             let message = String(cString: sqlite3_errmsg(db))
             sqlite3_close(db)
@@ -83,6 +91,19 @@ final class Connection {
     }
 
     deinit { sqlite3_close(handle) }
+
+    func enableWAL() throws {
+        guard try control("PRAGMA journal_mode = WAL").first?["journal_mode"] == .text("wal") else {
+            throw DatabaseError("Could not enable WAL")
+        }
+        // Apple's SQLite keeps the sidecars even after a successful checkpoint
+        // by default. Ask SQLite itself to remove them on the last close.
+        var persist: Int32 = 0
+        let code = sqlite3_file_control(handle, "main", SQLITE_FCNTL_PERSIST_WAL, &persist)
+        guard code == SQLITE_OK else {
+            throw DatabaseError(String(cString: sqlite3_errstr(code)), sql: "SQLITE_FCNTL_PERSIST_WAL", code: code)
+        }
+    }
 
     // A private :memory: connection has no WAL. Copy the last commit to
     // each reader while the writer is between transactions.
@@ -144,7 +165,13 @@ final class Connection {
         access.writes = []
         access.schema = false
         var statement: OpaquePointer?
-        defer { sqlite3_finalize(statement) }
+        let before = sqlite3_total_changes(handle)
+        defer {
+            // OR FAIL can preserve earlier rows. A RETURNING statement may
+            // also finish writing during finalize after a row decoding error.
+            sqlite3_finalize(statement)
+            if sqlite3_total_changes(handle) != before { changes.tables.formUnion(access.writes) }
+        }
         try text.withCString { source in
             var tail: UnsafePointer<CChar>?
             guard sqlite3_prepare_v2(handle, source, -1, &statement, &tail) == SQLITE_OK else {
@@ -181,7 +208,6 @@ final class Connection {
             }
             guard rc == SQLITE_OK else { throw failure(text, runtime: true) }
         }
-        let before = sqlite3_total_changes(handle)
         var result: [[String: Value]] = []
         while true {
             switch sqlite3_step(statement) {
@@ -206,7 +232,6 @@ final class Connection {
                 }
                 result.append(row)
             case SQLITE_DONE:
-                if sqlite3_total_changes(handle) != before { changes.tables.formUnion(access.writes) }
                 if access.schema { changes.schema = true }
                 return result
             default:

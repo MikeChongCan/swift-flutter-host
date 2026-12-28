@@ -115,15 +115,15 @@ for try await rows in db.observe(Note.self, "ORDER BY title") {
 }
 ```
 
-The stream delivers an initial snapshot and refreshes after relevant commits. SQLite’s authorizer records reads, including joins, and potential writes, including trigger bodies. A changed statement can refresh a table even if a conditional trigger skipped its write. Schema changes invalidate all queries. Commits during the first read are tracked before dependencies are known. A slow consumer may skip intermediate snapshots but receives the latest state. Cancel the consuming task to stop. Closing the database terminates streams with an error. A missing environment database produces a failed LiveQuery with instructions.
+The stream delivers an initial snapshot and refreshes after relevant commits. SQLite’s authorizer records reads, including joins, and potential writes, including trigger bodies. A changed statement can refresh a table even if a conditional trigger skipped its write. Schema changes invalidate all queries. Commits during the first read are tracked before dependencies are known. If you catch an `INSERT OR FAIL` error inside a write, SQLite can keep rows inserted before the conflict. Observers see those changes when the transaction commits. Let the error escape to roll back the entire write without notifying observers. A slow consumer may skip intermediate snapshots but receives the latest state. Cancel the consuming task to stop. Closing the database terminates streams with an error. A missing environment database produces a failed LiveQuery with instructions.
 
 ## Concurrency, files and backup
 
-Use one Database per file. One serial writer and two reader queues keep SQLite, migrations, encoding and decoding off the main thread. A file uses WAL so a reader can see committed data during a write. Extra readers queue. A long transaction delays later writes and close. A long read can delay WAL checkpoints. In-memory SQLite has no WAL. LocalData copies each committed database into two in-memory readers with SQLite backup, so large in-memory writes cost extra time and memory. Readers can wait during snapshot publication.
+Use one Database per file. One serial writer and two reader queues keep SQLite, migrations, encoding and decoding off the main thread. A file uses WAL so a reader can see committed data during a write. Extra readers queue. A long transaction delays later writes and close. A long read can delay WAL checkpoints. In-memory SQLite has no WAL. LocalData copies each committed database into two in-memory readers with SQLite backup, so large in-memory writes cost extra time and memory. Readers can wait during snapshot publication. If a snapshot fails after commit, LocalData closes the in-memory database and reports the backup failure to the writer and all observers. The in-memory contents cannot be recovered by reopening it.
 
 Keep transactions short. Constructing SQL and arguments, processing results and updating views run on the caller’s executor and can block the main thread. Never synchronously wait on the database from a transaction. Call `await db.close()` to drain accepted work and release handles.
 
-LocalData creates parent directories, enables foreign keys, sets a five-second busy timeout and leaves iOS file protection at the system default. Committed pages may still be in the `-wal` file. For a manual backup close every connection cleanly and copy the checkpointed file. For an online backup use SQLite’s backup API. Copying an open database alone or copying the database, `-wal` and `-shm` separately during a write can lose data. The `-shm` file is a rebuildable index.
+LocalData creates parent directories, enables foreign keys, sets a five-second busy timeout and leaves iOS file protection at the system default. Committed pages may still be in the `-wal` file. For a manual backup, call `await db.close()`. LocalData closes file readers before the writer so SQLite can checkpoint the final commits and remove the sidecars. Check that the `-wal` file is gone before copying the main file alone. Never delete a remaining WAL by hand. For an online backup use SQLite’s backup API. Copying an open database alone or copying the database, `-wal` and `-shm` separately during a write can lose data. The `-shm` file is a rebuildable index.
 
 This version excludes encryption, sync, CloudKit, full-text search helpers, Dart view access and sharing a file between processes.
 
@@ -131,11 +131,14 @@ This version excludes encryption, sync, CloudKit, full-text search helpers, Dart
 
 | Platform | What ran for this change |
 |---|---|
-| macOS arm64 | 25 tests passed, 0 skipped. 24 of them passed again with Thread Sanitizer; the test of foreign keys came later. Separate SwiftPM consumers compiled the notes example by local path and from a copy without the engine. |
+| macOS arm64 | 31 tests passed, 0 skipped. All 31 passed again with Thread Sanitizer. Earlier SwiftPM checks compiled the notes example by local path and from a copy without the engine. |
 | iOS | No build or simulator run. The Apple package tests ran on macOS. |
 | Linux | Not run locally. The Linux job runs the package tests. The child-process recovery test is macOS only. |
-| Android arm64 and Windows x64 | Not run locally. CI builds both archives and compiles an app importing both modules. |
+| Android arm64 | The archive job compiles a consumer of both modules. No local build or runtime test. |
+| Windows x64 | Compile-only coverage in archive CI. The job compiles the modules and consumer without running LocalData on Windows. No local build. |
 
-One macOS debug run against in-memory SQLite, without the sanitizer, measured 118.40 ms to insert 10,000 rows in one transaction, 28.12 ms to fetch all 10,000 and 0.36 ms to fetch 50 of 100,000 using an index. These are individual measurements, not thresholds. The fetch includes decoding.
+One macOS debug run against in-memory SQLite, without the sanitizer, measured 116.49 ms to insert 10,000 rows in one transaction, 27.27 ms to fetch all 10,000 and 0.33 ms to fetch 50 of 100,000 using an index. These are individual measurements, not thresholds. The fetch includes decoding.
+
+The backup test restores all five rows from the main file alone after a clean close. The macOS filename test reopens files containing spaces, `%`, `#`, `?` and Chinese characters. SQLite receives the URL’s file system representation. Windows disallows `?` in ordinary filenames.
 
 The tests cover a writer killed with SIGKILL during an uncommitted transaction, two concurrent reads during a write, a commit while the first observed result is decoding, and 1,000 consecutive writes. The view subscription tests exercise state transitions without rendering a screen.

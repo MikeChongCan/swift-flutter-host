@@ -27,19 +27,22 @@ private final class Worker: @unchecked Sendable {
 
     // Do not expose a new generation on one reader while the other still
     // serves the previous generation. No reader ever acquires the writer.
-    static func publish(_ writer: Connection, to readers: [Worker]) throws {
-        guard !readers.isEmpty else { return }
-        try readers[0].queue.sync {
-            try readers[1].queue.sync {
+    func publish(_ writer: Connection, to readers: [Worker]) -> DatabaseError? {
+        guard !readers.isEmpty else { return nil }
+        return readers[0].queue.sync {
+            readers[1].queue.sync {
                 do {
                     for reader in readers {
                         guard let connection = reader.connection else { throw DatabaseError.closed }
                         try writer.copyCommittedState(to: connection)
                     }
+                    return nil
                 } catch {
+                    // Stop writes already queued behind this one before they commit.
+                    connection = nil
                     for reader in readers { reader.connection = nil }
-                    throw DatabaseError("Write committed but snapshots failed. Reopen the database.",
-                                        sql: "backup", code: (error as? DatabaseError)?.code ?? 1)
+                    return DatabaseError("Commit succeeded but in-memory snapshots failed. Database closed.",
+                                         sql: "backup", code: (error as? DatabaseError)?.code ?? 1)
                 }
             }
         }
@@ -60,7 +63,7 @@ public actor Database {
     private let readers = [Worker(), Worker()]
     private let inMemory: Bool
     private var nextReader = 0
-    private var closing = false
+    private var closedError: DatabaseError?
     private var closeTask: Task<Void, Never>?
     private var observers: [UUID: Observer] = [:]
 
@@ -69,40 +72,48 @@ public actor Database {
         inMemory = url == nil
         try await writer.open {
             if let url {
-                guard url.isFileURL else { throw DatabaseError("Expected a file URL") }
+                guard url.isFileURL, !url.hasDirectoryPath else { throw DatabaseError("Expected a database file URL") }
                 try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             }
-            let db = try Connection(url?.path ?? ":memory:")
+            let db = try Connection(url)
             try db.prepare(migrations, fileBacked: url != nil)
             return db
         }
         for reader in readers {
-            try await reader.open { try Connection(url?.path ?? ":memory:", reader: url != nil) }
+            try await reader.open { try Connection(url, reader: url != nil) }
         }
         if inMemory {
-            try await writer.perform { [readers] in try Worker.publish($0, to: readers) }
+            try await writer.perform { [writer, readers] in
+                if let error = writer.publish($0, to: readers) { throw error }
+            }
         }
+    }
+
+    private func stop(_ error: DatabaseError) {
+        closedError = error
+        for observer in observers.values {
+            observer.signal.finish(throwing: error)
+            observer.cancellation.cancel()
+        }
+        observers.removeAll()
     }
 
     /// Drain accepted operations before releasing the SQLite handles.
     public func close() async {
         if let closeTask { return await closeTask.value }
-        closing = true
-        for observer in observers.values {
-            observer.signal.finish(throwing: DatabaseError.closed)
-            observer.cancellation.cancel()
-        }
-        observers.removeAll()
-        let task = Task { [writer, readers] in
-            await writer.close()
-            for reader in readers { await reader.close() }
+        if closedError == nil { stop(.closed) }
+        // The final file handle must be writable to checkpoint the WAL.
+        // In memory, queued writes still need both readers for publication.
+        let order = inMemory ? [writer] + readers : readers + [writer]
+        let task = Task {
+            for worker in order { await worker.close() }
         }
         closeTask = task
         await task.value
     }
 
-    private func read<T: Sendable>(_ body: @escaping @Sendable (Connection) throws -> T) async throws -> T {
-        guard !closing else { throw DatabaseError.closed }
+    func read<T: Sendable>(_ body: @escaping @Sendable (Connection) throws -> T) async throws -> T {
+        guard closedError == nil else { throw DatabaseError.closed }
         let reader = readers[nextReader]
         nextReader = (nextReader + 1) % readers.count
         return try await reader.perform(body)
@@ -117,12 +128,16 @@ public actor Database {
     }
 
     public func write<T: Sendable>(_ body: @escaping @Sendable (Transaction) throws -> T) async throws -> T {
-        guard !closing else { throw DatabaseError.closed }
+        guard closedError == nil else { throw DatabaseError.closed }
         let copies = inMemory ? readers : []
-        let (value, changes) = try await writer.perform { connection in
+        let (value, changes, failure) = try await writer.perform { [writer] connection in
             let value = try connection.transaction(body)
-            try Worker.publish(connection, to: copies)
-            return (value, connection.changes)
+            let failure = writer.publish(connection, to: copies)
+            return (value, connection.changes, failure)
+        }
+        if let failure {
+            stop(failure)
+            throw failure
         }
         for id in observers.keys { observers[id]?.committed(changes) }
         return value
@@ -165,6 +180,10 @@ public actor Database {
 
     private func observe<R: Record>(_ type: R.Type, _ query: SQL,
                                     _ output: AsyncThrowingStream<[R], Error>.Continuation) async {
+        guard closedError == nil else {
+            output.finish(throwing: DatabaseError.closed)
+            return
+        }
         let id = UUID()
         let (events, signal) = AsyncThrowingStream<Void, Error>.makeStream(bufferingPolicy: .bufferingNewest(1))
         let cancellation = Progress(totalUnitCount: 1)
@@ -182,13 +201,13 @@ public actor Database {
                 } onCancel: {
                     cancellation.cancel()
                 }
-                guard !closing else { throw DatabaseError.closed }
+                if let closedError { throw closedError }
                 observers[id]?.watching(tables)
                 if case .terminated = output.yield(rows) { return }
             }
             output.finish()
         } catch {
-            output.finish(throwing: closing ? DatabaseError.closed : error)
+            output.finish(throwing: closedError ?? error)
         }
     }
 }

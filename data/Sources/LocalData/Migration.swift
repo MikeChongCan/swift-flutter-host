@@ -25,11 +25,7 @@ extension Connection {
                 throw DatabaseError("Unknown or reordered migration at step \(offset + 1). This database may require a newer app.")
             }
         }
-        if fileBacked {
-            guard try control("PRAGMA journal_mode = WAL").first?["journal_mode"] == .text("wal") else {
-                throw DatabaseError("Could not enable WAL")
-            }
-        }
+        if fileBacked { try enableWAL() }
         for step in steps.dropFirst(history.count) {
             try transaction { tx in
                 try control("CREATE TABLE IF NOT EXISTS _localdata_migrations (position INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE)")
