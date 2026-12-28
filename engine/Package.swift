@@ -39,6 +39,7 @@ let package = Package(
     name: "SwiftUI",
     platforms: [.macOS(.v14)],
     products: [
+        .library(name: "CSecurityAndroid", targets: ["CSecurityAndroid"]),
         .library(name: "SwiftUI", targets: ["SwiftUI"]),
         .library(name: "_SwiftUICore", targets: ["_SwiftUICore"]),
         .library(name: "SwiftUICharts", targets: ["SwiftUICharts"]),
@@ -57,6 +58,7 @@ let package = Package(
         .package(url: "https://github.com/swiftlang/swift-syntax", "600.0.0"..<"700.0.0"),
     ],
     targets: [
+        .target(name: "CSecurityAndroid"),
         .target(name: "SwiftUIGraph"),
         .macro(
             name: "SwiftUIMacros",
@@ -288,6 +290,8 @@ if !crossCompiling {
         .testTarget(name: "SwiftUIAppKitTests", dependencies: ["SwiftUI"]),
     ]
 } else {
+    package.products += [.library(name: "Security", targets: ["Security"])]
+    package.targets += [.target(name: "Security", dependencies: ["CSecurityAndroid", "_SwiftUICore"])]
     // SecretService on Android: the same API over the bridge's store (CSwiftUIAndroid's secrets.c), which the Android
     // Keystore encrypts.
     package.targets += [

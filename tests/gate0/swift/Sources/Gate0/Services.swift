@@ -52,6 +52,7 @@ struct Services: View {
         .task {
             #if os(Android)
             checkPrivateFolders()
+            checkKeychain()
             #endif
             // Android shows the text to the app only when its window has the focus.
             try? await Task.sleep(for: .seconds(1))

@@ -4,6 +4,9 @@ import PackageDescription
 // Everything that goes into a prebuilt archive. Built by tools/prebuilt.
 let more = ["SwiftUI", "CryptoKit", "SQLite3", "os", "Network", "SwiftData", "Charts", "UIKit", "Photos", "PhotosUI", "QuickLook", "UserNotifications", "SwiftUIPortability"]
 
+let security: [Target.Dependency] = Context.environment["SWIFTUI_CROSS_COMPILE"] == "android"
+    ? [.product(name: "Security", package: "SwiftUI", condition: .when(platforms: [.android]))] : []
+
 let package = Package(
     name: "prebuilt-modules",
     platforms: [.macOS(.v14)],
@@ -21,7 +24,7 @@ let package = Package(
         // What each app needs.
         .target(name: "Host", dependencies: [.product(name: "FlutterBackend", package: "FlutterBackend"), .product(name: "HostNet", package: "hostnet")]),
         // What an app can import besides.
-        .target(name: "Modules", dependencies: [
+        .target(name: "Modules", dependencies: security + [
             "Host", .product(name: "LocalData", package: "data"), .product(name: "LocalDataUI", package: "data"),
         ] + more.map { .product(name: $0, package: "SwiftUI") }),
     ]

@@ -132,3 +132,9 @@ On Android use the delegate protocols from HostNet, also exported by SwiftUI. Bo
 Use the Android build tools in this checkout or in the matching prebuilt archive. They link the backup and defaults hooks against the pinned Swift runtime. A file under `URL.androidNoBackupDirectory` is excluded by Android. Setting exclusion on an arbitrary file throws. Folder uploads produce temporary ZIP archives. Consume or copy them inside the coordinator callback.
 
 See [Foundation behavior](foundation-behavior.md) for item loading, bookmarks, notification delivery and limits. With Gate 0 installed, run `adb shell am start -S -n dev.gate.gate0/.MainActivity --es cold foundation`. Check the gate log, then change the device time and cross local midnight to exercise the live broadcasts. Backup restore needs a separate device test.
+
+## Security on Android
+
+Import `Security` for generic passwords, secure random bytes and public-key verification. Android Keystore protects the encryption key. The encrypted store lives in the app's no-backup directory. Access groups are reported and ignored, so account and service pairs must be unique across the app. See [Security](security.md) for lock policies and limits.
+
+Start the Gate 0 services scene twice with `adb shell am start -S -n dev.gate.gate0/.MainActivity --es cold services`. Check for `GATE keychain DONE 19/19` and a reopened marker on the second launch. Device lock and backup restore need separate checks.

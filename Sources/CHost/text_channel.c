@@ -2,6 +2,7 @@
 
 #ifdef __ANDROID__
 #include <jni.h>
+#include <CSecurityAndroid.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -19,7 +20,7 @@ JNIEXPORT void JNICALL Java_dev_swift_1host_TextChannel_register(JNIEnv *env, jc
     jmethodID method = (*env)->GetStaticMethodID(env, class, "send", "(JLjava/nio/ByteBuffer;Z)[B");
     jmethodID flush = method ? (*env)->GetStaticMethodID(env, class, "flush", "()V") : NULL;
     // Java has the exception: the plugin's class and this library do not fit.
-    if (!flush || !sf_services_register(env) || !sf_media_register(env) || !sf_notifications_register(env) || !sf_time_zone_register(env)) return;
+    if (!flush || !sf_keychain_register(env) || !sf_services_register(env) || !sf_media_register(env) || !sf_notifications_register(env) || !sf_time_zone_register(env)) return;
     if (!channel_class) channel_class = (*env)->NewGlobalRef(env, class);
     send_method = method;
     flush_method = flush;
