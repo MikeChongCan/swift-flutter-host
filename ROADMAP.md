@@ -23,8 +23,18 @@ How much of the SwiftUI API is done: [docs/API-STATUS.md](docs/API-STATUS.md).
 
 ## Gate 1
 - Close the gaps in the API that real apps use. What is missing is reported: compiler message, banner in debug builds, log in release builds.
-- **Logic in Rust:** a Rust core (rules, SQLite, sync) through UniFFI to Swift, on Android and Windows as on iOS.
 - **Flutter widgets inside SwiftUI views,** typed on both sides and checked by the compilers ([docs/flutter-views.md](docs/flutter-views.md)).
+
+## Logic and data
+- **Logic is Swift.** Views and logic are one Swift program on iOS, Android and Windows, with nothing in between.
+- **Libraries below it:** a mature C library first, because Swift calls C directly. Then C++, which Swift calls directly too; a small test of it
+  passed on the phone, Windows is not tested. Rust only where its library is clearly better, as for [web requests on Windows](docs/http.md).
+- **LocalData,** our own data layer on SQLite: plain Swift values, SQL with bound values, migrations, and views that follow the data. The same code
+  and file format on all systems. It is being built. Encryption and sync come later. The stand-in for SwiftData gets no more features.
+- **Interfaces in Dart or TypeScript** call Swift through [`bridge/`](bridge/README.md). Dart views that read LocalData come after its first version.
+
+## Fast builds
+A change must be on the screen quickly, on a developer's computer and in CI. We measure each step, then cache or remove the slowest one.
 
 ## Prebuilt framework
 - Archives in GitHub Releases, so that an app compiles only its own files ([docs/prebuilt.md](docs/prebuilt.md)): Android arm64 and Windows x64.
