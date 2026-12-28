@@ -45,6 +45,7 @@
     </application>
     <!-- The test asks a server that runs in the app itself, on 127.0.0.1. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
     <!-- Local notifications: to ask the user from Android 13 on, and to keep them when the phone restarts. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />

@@ -14,13 +14,15 @@ static uint8_t *reply_bytes;
 static jsize reply_capacity;
 
 extern void sf_prepare_home(void);
+// Apps without the Network product do not link its Android callbacks.
+extern bool cns_register(void *env) __attribute__((weak));
 
 JNIEXPORT void JNICALL Java_dev_swift_1host_TextChannel_register(JNIEnv *env, jclass class) {
     sf_prepare_home();
     jmethodID method = (*env)->GetStaticMethodID(env, class, "send", "(JLjava/nio/ByteBuffer;Z)[B");
     jmethodID flush = method ? (*env)->GetStaticMethodID(env, class, "flush", "()V") : NULL;
     // Java has the exception: the plugin's class and this library do not fit.
-    if (!flush || !sf_keychain_register(env) || !sf_services_register(env) || !sf_media_register(env) || !sf_activity_register(env) || !sf_notifications_register(env) || !sf_time_zone_register(env)) return;
+    if (!flush || (cns_register && !cns_register(env)) || !sf_keychain_register(env) || !sf_services_register(env) || !sf_media_register(env) || !sf_activity_register(env) || !sf_notifications_register(env) || !sf_time_zone_register(env)) return;
     if (!channel_class) channel_class = (*env)->NewGlobalRef(env, class);
     send_method = method;
     flush_method = flush;

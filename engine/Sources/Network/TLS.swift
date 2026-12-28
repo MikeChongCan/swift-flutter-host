@@ -331,8 +331,15 @@ public final class TLSSession: @unchecked Sendable {
             throw NWError.tls(-1)
         }
         self.tls = tls
+        #if os(Android)
+        let verifier = verify.map(PeerVerifier.init)
+        #endif
         while true {
+            #if os(Android)
+            let status = verifier?.advance(tls) ?? cns_tls_handshake(tls)
+            #else
             let status = cns_tls_handshake(tls)
+            #endif
             try write(takeOutput())
             switch status {
             case CNS_TLS_DONE:
@@ -340,7 +347,11 @@ public final class TLSSession: @unchecked Sendable {
                 if let name = cns_tls_alpn(tls, &length) {
                     negotiatedProtocol = String(decoding: UnsafeBufferPointer(start: name, count: Int(length)), as: UTF8.self)
                 }
+                #if os(Android)
+                if let verifier, !verifier.accepted { throw NWError.tls(-9808) }
+                #else
                 if let verify { try Self.decide(verify) }
+                #endif
                 return
             case CNS_TLS_WANT_INPUT:
                 let chunk = try read()
@@ -363,6 +374,49 @@ public final class TLSSession: @unchecked Sendable {
         return code == 0 ? -1 : -Int32(truncatingIfNeeded: code & 0x7fff_ffff)
     }
 
+    #if os(Android)
+    /// The engine invokes this from checkServerTrusted, in the connection's worker.
+    private final class PeerVerifier {
+        let block: sec_protocol_verify_t
+        private(set) var accepted = false
+        init(_ block: @escaping sec_protocol_verify_t) { self.block = block }
+
+        func advance(_ tls: OpaquePointer) -> Int32 {
+            withExtendedLifetime(self) {
+                cns_handshake_with_verify(tls, Unmanaged.passUnretained(self).toOpaque()) { context, data, length in
+                    guard let context, let data else { return false }
+                    let verifier = Unmanaged<PeerVerifier>.fromOpaque(context).takeUnretainedValue()
+                    return verifier.decide(UnsafeRawBufferPointer(start: data, count: length))
+                }
+            }
+        }
+
+        private func decide(_ bytes: UnsafeRawBufferPointer) -> Bool {
+            var chain: [Data] = []
+            var offset = 0
+            while bytes.count - offset >= 4 {
+                let length = Int(UInt32(bigEndian: bytes.loadUnaligned(fromByteOffset: offset, as: UInt32.self)))
+                offset += 4
+                guard length > 0, length <= bytes.count - offset else { return false }
+                chain.append(Data(bytes[offset..<(offset + length)]))
+                offset += length
+            }
+            guard offset == bytes.count, !chain.isEmpty else { return false }
+            let signal = DispatchSemaphore(value: 0)
+            let lock = NSLock()
+            var result: Bool?
+            block(sec_protocol_metadata_t(), sec_trust_t(chain)) { trust in
+                lock.withLock {
+                    guard result == nil else { return }
+                    result = trust
+                    signal.signal()
+                }
+            }
+            accepted = signal.wait(timeout: .now() + 30) == .success && lock.withLock { result == true }
+            return accepted
+        }
+    }
+    #else
     /// Asks the verify block, waiting for its answer.
     private static func decide(_ verify: sec_protocol_verify_t) throws {
         let answer = DispatchSemaphore(value: 0)
@@ -374,6 +428,8 @@ public final class TLSSession: @unchecked Sendable {
         answer.wait()
         guard trusted else { throw NWError.tls(-9808) }
     }
+
+    #endif
 
     private func feed(_ data: Data) {
         _ = data.withUnsafeBytes { cns_tls_feed(tls, $0.baseAddress, $0.count) }

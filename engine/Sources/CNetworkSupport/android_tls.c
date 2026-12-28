@@ -1,7 +1,7 @@
 #ifdef __ANDROID__
 // CNetworkSupport's TLS client (CNetworkSupport.h) on Android: dev.v57.swiftui.TlsClient runs the system's SSLEngine,
 // so servers are checked against the device's certificates. The caller serializes the calls on one session.
-#include "jni_support.h"
+#include "../CSwiftUIAndroid/jni_support.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -15,11 +15,18 @@ typedef struct cns_tls {
 enum { failedStatus = -1 };
 
 static jclass clientClass, stringClass;
+static bool supportsVerifier;
 static jmethodID createMethod, handshakeMethod, feedMethod, takeOutputMethod, writeMethod, readMethod, protocolMethod;
 
 void sui_tls_load(JNIEnv *e) {
+    if (clientClass) return;
     jclass found = (*e)->FindClass(e, "dev/v57/swiftui/TlsClient");
-    if (!found) { (*e)->ExceptionClear(e); return; }
+    if (!found) {
+        (*e)->ExceptionClear(e);
+        found = (*e)->FindClass(e, "dev/swift_host/TlsClient");
+        if (!found) { (*e)->ExceptionClear(e); return; }
+        supportsVerifier = true;
+    }
     clientClass = (*e)->NewGlobalRef(e, found);
     stringClass = (*e)->NewGlobalRef(e, (*e)->FindClass(e, "java/lang/String"));
     createMethod = (*e)->GetMethodID(e, clientClass, "<init>", "(Ljava/lang/String;[Ljava/lang/String;Z)V");
@@ -54,6 +61,9 @@ static jbyteArray array(JNIEnv *e, const void *bytes, size_t count) {
 }
 
 cns_tls *cns_tls_new(const char *server_name, const unsigned char *alpn, unsigned alpn_length, int verify) {
+    // Only the Flutter client can call a Swift verifier during the handshake.
+    // Never start a custom-verify connection on the legacy trust manager.
+    if (!verify && !supportsVerifier) return NULL;
     JNIEnv *e = begin();
     if (!e) return NULL;
     // The wire format: a length byte before each name.

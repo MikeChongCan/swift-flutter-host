@@ -2,6 +2,9 @@
 // NWConnection (TCP with optional TLS, connected UDP), NWListener (TCP), endpoints and parameters. Sockets are
 // Winsock or BSD sockets driven by a thread per connection; TLS is SChannel on Windows and OpenSSL on Linux, SSLEngine on Android.
 import Foundation
+#if os(Android)
+import Security
+#endif
 
 /// A POSIX error code with Apple's names (the platform's `POSIXErrorCode` lacks the socket errors on Windows).
 public enum NWPOSIXErrorCode: Int32, Sendable, CustomStringConvertible {
@@ -171,11 +174,32 @@ public final class sec_protocol_options_t: @unchecked Sendable {
     var serverName: String?
     var applicationProtocols: [String] = []
     var verify: sec_protocol_verify_t?
+    #if os(Android)
+    var minimum: tls_protocol_version_t = .TLSv12
+    #endif
 }
 
 /// What a verify block gets: the connection's TLS metadata and the peer's trust (opaque here).
 public final class sec_protocol_metadata_t: @unchecked Sendable {}
+#if os(Android)
+public final class sec_trust_t: Sendable {
+    let trust: SecTrust
+    init(_ chain: [Data]) { trust = SecTrust(derChain: chain) }
+}
+
+public func sec_trust_copy_ref(_ trust: sec_trust_t) -> Unmanaged<SecTrust> {
+    .passRetained(trust.trust)
+}
+
+public enum tls_protocol_version_t: Sendable { case TLSv12 }
+
+/// The Android transport always excludes protocols older than TLS 1.2.
+public func sec_protocol_options_set_min_tls_protocol_version(_ options: sec_protocol_options_t, _ version: tls_protocol_version_t) {
+    options.minimum = version
+}
+#else
 public final class sec_trust_t: @unchecked Sendable {}
+#endif
 public typealias sec_protocol_verify_complete_t = (Bool) -> Void
 public typealias sec_protocol_verify_t = (sec_protocol_metadata_t, sec_trust_t, @escaping sec_protocol_verify_complete_t) -> Void
 
@@ -189,7 +213,15 @@ public func sec_protocol_options_add_tls_application_protocol(_ options: sec_pro
 
 /// Decides whether to trust the server; without one the system checks the certificate and the server name.
 public func sec_protocol_options_set_verify_block(_ options: sec_protocol_options_t, _ verifyBlock: @escaping sec_protocol_verify_t, _ queue: DispatchQueue) {
+    #if os(Android)
+    nonisolated(unsafe) let block = verifyBlock
+    options.verify = { metadata, trust, complete in
+        nonisolated(unsafe) let send = complete
+        queue.async { block(metadata, trust, send) }
+    }
+    #else
     options.verify = verifyBlock
+    #endif
 }
 
 /// How a connection is made: TCP (optionally under TLS) or UDP.

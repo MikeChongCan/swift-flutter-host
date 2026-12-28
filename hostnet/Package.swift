@@ -11,10 +11,21 @@ let windowsLibraries = ["host_http", "ws2_32", "userenv", "ntdll", "bcrypt", "nc
 let package = Package(
     name: "HostNet",
     platforms: [.macOS(.v14)],
-    products: [.library(name: "HostNet", targets: ["HostNet"])],
+    products: [
+        .library(name: "HostNet", targets: ["HostNet"]),
+        .library(name: "ServerTrust", targets: ["ServerTrust"]),
+        .library(name: "PinnedHTTPS", targets: ["PinnedHTTPS"]),
+    ],
     targets: [
+        .target(name: "ServerTrust"),
+        .target(name: "CPinnedHTTPS", linkerSettings: ["curl", "ssl", "crypto"].map { .linkedLibrary($0, .when(platforms: [.android, .linux])) }),
+        .target(name: "PinnedHTTPS", dependencies: ["CPinnedHTTPS", "ServerTrust"]),
         .target(name: "CHostNet", linkerSettings: windowsLibraries.map { .linkedLibrary($0, .when(platforms: [.windows])) }),
         .target(name: "HostNet", dependencies: ["CHostNet"]),
         .executableTarget(name: "hostnet-check", dependencies: ["HostNet"], swiftSettings: seesHostNet),
     ]
 )
+
+#if os(Linux)
+package.targets.append(.executableTarget(name: "pin-check", dependencies: ["PinnedHTTPS"], path: "tests/pin-check"))
+#endif

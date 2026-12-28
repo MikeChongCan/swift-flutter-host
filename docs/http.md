@@ -57,14 +57,20 @@ and `dataTaskPublisher`.
 
 ### Server trust
 
-HTTPS uses the certificate validation provided by FoundationNetworking's transport. Custom server trust and `SecTrust` certificate pinning are unavailable. Swift refuses `URLProtectionSpace.serverTrust`, `NSURLAuthenticationMethodServerTrust`, and trust-based credentials at compile time. Keep a connection that requires a certificate fingerprint disabled until its trust policy is supported.
+Ordinary HostNet sessions use the certificate validation provided by FoundationNetworking. Raw FoundationNetworking cannot provide a server trust challenge. For connections that **require a certificate pin**, use the separate `PinnedHTTPS` product in this package on Android or Linux. Import it alongside Foundation in the file that implements the delegate. Keep this file in a target without the automatic HostNet import, or qualify overlapping names with `PinnedHTTPS.`. This separation prevents unsupported methods from falling back to a transport that cannot call the verifier.
+
+`URLSession(configuration: .ephemeral, delegate: policy, delegateQueue: nil)` supports `data(for:)` and an async `urlSession(_:didReceive:)` policy. Check `NSURLAuthenticationMethodServerTrust`, obtain `challenge.protectionSpace.serverTrust`, and compare the first certificate from `SecTrustCopyCertificateChain` using `SecCertificateCopyData` with a pre-established DER pin or its SHA-256 digest. Only return `(.useCredential, URLCredential(trust: trust))` for a match. The credential must belong to this handshake. The verifier owns all identity checks, including any name, expiry or issuer restrictions. Returning default handling refuses the connection. Obtain pins through a trusted channel.
+
+Requests run on a worker with a fresh curl easy handle and an OpenSSL-compatible TLS verification callback. The Android SDK supplies curl and BoringSSL. Linux requires curl 7.85 or later built with OpenSSL, plus development headers. The client requires TLS 1.2 or newer and approval on that connection before sending HTTP. It refuses cleartext, proxies, streamed bodies and following redirects. A task delegate can veto a redirect to receive the original response. Allowing a redirect results in an error. There is no cookie jar or session cache. Responses are limited to 16 MiB and methods to GET, POST, PUT, PATCH and DELETE. Cancellation is cooperative during blocking network I/O.
+
+For discovery, permission and TLS on a byte stream see [Network on Android](network-android.md).
 
 ## Checks
 On Android and Linux use `hostnet-check 18080 only=portable-policy,bytes,stream,cancel`. The other checks exercise the Windows transport. `portable-policy` uses a local HTTP 302 from `127.0.0.1` to `localhost`, verifies that the destination is reachable, then checks that neither the vetoed request nor its Authorization header reaches there. It also checks cancellation through a response policy.
 
 With Gate 0's Android artifacts built, run `tools/dev-android-phone gate0 <artifact directory>`. The `http-policy` check runs the same redirect cases and byte-stream cancellation from inside the app on the phone, using its bundled FoundationNetworking runtime.
 
-`swiftc -typecheck hostnet/tests/unavailable-server-trust.swift` must fail with unavailable diagnostics on Linux. The same source can be type-checked with the Android Swift SDK to verify the build refuses pinning there.
+`swiftc -typecheck hostnet/tests/unavailable-server-trust.swift` must fail with unavailable diagnostics on Linux. This guards the raw FoundationNetworking boundary. Separately, run `python3 hostnet/tests/pinning.py` on Linux for the pinned client. It creates temporary certificates, checks the accepted request body, rejects two different peers during the handshake, vetoes a cross-host redirect and refuses cleartext.
 
 On Windows:
 ```

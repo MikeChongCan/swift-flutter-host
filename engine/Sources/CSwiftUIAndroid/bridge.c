@@ -14,7 +14,7 @@
 #include <time.h>
 #include <unistd.h>
 
-JavaVM *sui_java_vm;
+extern JavaVM *sui_java_vm;
 static jclass hostViewClass, textMeasureClass, pathsClass, imagesClass;
 static jmethodID applyMethod, requestFrameMethod, platformMethod, measureMethod, pathOpMethod, decodeMethod, pixelsMethod, releaseImageMethod;
 static jintArray imageSizeOut;
