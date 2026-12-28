@@ -16,6 +16,7 @@ Read `VISION.md` first. Its three rules are fixed.
 
 | Path | Content |
 |---|---|
+| `bridge/` | swift-bridgegen for Dart or TypeScript interfaces. SwiftUI apps need no extra bridge. |
 | `engine/` | SwiftUI engine: state, graph, layout (fork) |
 | `Sources/` | Flutter backend and C interface |
 | `addons/` | PostHog, an optional package. Nothing else depends on it |

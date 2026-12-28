@@ -1,5 +1,9 @@
 # swift-bridgegen
 
+swift-bridgegen now lives in `bridge/` in [swift-flutter-host](../README.md).
+If you write your interface in SwiftUI, your views and logic run in the same Swift program.
+You can [skip this package](../docs/logic-in-swift.md).
+
 Write shared logic in Swift. Call it from Dart (Flutter) and TypeScript (Bun, Electrobun, Node.js) through generated,
 type-safe bindings. The idea is that of [flutter_rust_bridge](https://github.com/fzyzcjy/flutter_rust_bridge), for Swift.
 
@@ -61,7 +65,7 @@ shutdown and misuse tests. Nothing here was tested on an Intel Mac, a real iPhon
 
 Versions: Swift 6.4.4, Flutter 3.50, Bun 1.5.0 (Electrobun has its own Bun 1.4.4), Node.js 26.
 
-| ![Flutter on macOS](docs/images/flutter-macos.png) | ![Flutter on the iOS simulator](docs/images/flutter-ios-simulator.png) | ![Electrobun](docs/images/electrobun-macos.png) |
+| ![Flutter on macOS](https://github.com/MikeChongCan/swift-flutter-host/releases/download/media/bridge-flutter-macos.png) | ![Flutter on the iOS simulator](https://github.com/MikeChongCan/swift-flutter-host/releases/download/media/bridge-flutter-ios-simulator.png) | ![Electrobun](https://github.com/MikeChongCan/swift-flutter-host/releases/download/media/bridge-electrobun-macos.png) |
 | --- | --- | --- |
 
 > **`bun:ffi` is experimental.** Bun says so in its documentation, and swift-bridgegen uses its thread-safe callbacks. The tests put
@@ -70,7 +74,14 @@ Versions: Swift 6.4.4, Flutter 3.50, Bun 1.5.0 (Electrobun has its own Bun 1.4.4
 
 ## Quick start
 
-You need Swift 6.4 or newer.
+Use Swift 6.4 or newer. SwiftPM cannot select a package in a subfolder by repository URL.
+Clone the repository next to your Swift package (`my_core/`) and host app (`app/`).
+Use a local path to the runtime and run the generator from the same checkout.
+
+```sh
+git clone https://github.com/MikeChongCan/swift-flutter-host.git
+cd my_core
+```
 
 **1. The Swift package.** The library must be dynamic.
 
@@ -82,7 +93,7 @@ let package = Package(
     name: "MyCore",
     platforms: [.macOS(.v13), .iOS(.v15)],
     products: [.library(name: "MyCore", type: .dynamic, targets: ["MyCore"])],
-    dependencies: [.package(name: "swift-bridgegen", path: "../swift-bridgegen")],
+    dependencies: [.package(name: "swift-bridgegen", path: "../swift-flutter-host/bridge")],
     targets: [.target(name: "MyCore", dependencies: [.product(name: "SwiftBridge", package: "swift-bridgegen")])]
 )
 ```
@@ -92,7 +103,7 @@ let package = Package(
 **3. Generate.** Run this after each change of the API. `--check` only compares, for CI.
 
 ```sh
-swift run --package-path ../swift-bridgegen/generator swift-bridgegen \
+swift run --package-path ../swift-flutter-host/bridge/generator swift-bridgegen \
   --module MyCore --sources Sources/MyCore --swift-out Sources/MyCore/Generated/MyCore.g.swift \
   --dart-out ../app/lib/src/my_core.g.dart --dart-asset package:my_app/src/my_core.g.dart \
   --ts-out ../app/src/my-core.g.ts
@@ -143,6 +154,8 @@ Read [docs/limits.md](docs/limits.md) before you use this. The most important on
 - `@MainActor` code cannot be exported.
 
 ## Develop
+
+Run these commands from `bridge/`.
 
 ```sh
 swift test                             # runtime

@@ -2,6 +2,7 @@
 
 | Part | Source | Licence | Version |
 |---|---|---|---|
+| `bridge/` | Our swift-bridgegen repository | MIT (`bridge/LICENSE`) | Imported at `2ec21bc` with its history, excluding screenshots |
 | `engine/` | https://github.com/v57/SwiftUI | MIT (`engine/LICENSE`) | commit `05fce18e98ca0f19598b1381f35d78bd4a389a48`, then our changes (see the git log of `engine/`) |
 | `engine/Sources/Combine` | OpenCombine, as vendored by the engine | MIT | see its licence file |
 | Material Symbols (font of the engine's Android and Windows hosts, and `flutter/fonts`) | Google, cut to the glyphs we use by `engine/Android/tools/symbol-fonts` | Apache-2.0 | see its licence file; for Flutter in `flutter/LICENSE` |

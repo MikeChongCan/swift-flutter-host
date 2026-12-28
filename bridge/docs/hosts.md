@@ -8,7 +8,7 @@ The example is [examples/flutter](../examples/flutter). Add the packages, and a 
 dependencies:
   hooks: ^2.0.0
   swift_bridgegen:
-    path: ../swift-bridgegen/hosts/dart
+    path: ../swift-flutter-host/bridge/hosts/dart
 ```
 
 ```dart
@@ -63,17 +63,17 @@ If you link Swift statically in your own build, SwiftPM does not add all system 
 ## Bun and Node.js
 
 The example is [examples/typescript](../examples/typescript). The same code runs in both. The package is not on npm: build
-it once in `hosts/typescript` with `bun install && bun run build`. This also compiles the addon for Node.js. Then, in your
+it once in `bridge/hosts/typescript` with `bun install && bun run build`. This also compiles the addon for Node.js. Then, in your
 project:
 
 ```sh
-bun add ../swift-bridgegen/hosts/typescript   # or: npm install ../swift-bridgegen/hosts/typescript
+bun add ../swift-flutter-host/bridge/hosts/typescript   # or: npm install ../swift-flutter-host/bridge/hosts/typescript
 ```
 
 ```ts
 import { buildSwiftLibrary } from "swift-bridgegen/build";
 
-const path = await buildSwiftLibrary({ packagePath: "../my-core", product: "MyCore", outputFolder: "lib" });
+const path = await buildSwiftLibrary({ packagePath: "../my_core", product: "MyCore", outputFolder: "lib" });
 ```
 
 ```ts

@@ -74,6 +74,7 @@ Foundation's run loop fire from the message loop of that same thread. The aims a
 
 | Path | Content |
 |---|---|
+| [`bridge/`](bridge/README.md) | Call Swift from a Dart or TypeScript interface. A SwiftUI app [already runs its logic in Swift](docs/logic-in-swift.md). |
 | `engine/` | SwiftUI engine, a fork of [v57/SwiftUI](https://github.com/v57/SwiftUI) |
 | `Sources/` | Flutter backend and C interface |
 | `flutter/` | Dart package `swift_host` |
