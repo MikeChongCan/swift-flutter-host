@@ -47,6 +47,7 @@ struct Batch {
     var imageData: [Int32: Data] = [:], imageReferences: [Int32: Int32] = [:], imageScales: [Float] = []
     var imageResizes: [[Float]] = [], releasedImages: [Int32] = []
     var symbolGeometry: [[Float]] = []
+    var presentations: [[Float]] = []
     var mirrored: [Bool] = []
     var origins: [Int32: CGPoint] = [:]
     var hitShapes: [Int32: Bool] = [:]
@@ -201,9 +202,9 @@ struct Batch {
                     origins[id] = CGPoint(x: CGFloat(float()), y: CGFloat(float()))
                     frames[id] = CGSize(width: CGFloat(float()), height: CGFloat(float()))
                 case .presentation:
-                    at += 24
-                    presentationY[id] = float()
-                    at += 4
+                    let values = (0..<8).map { _ in float() }
+                    presentationY[id] = values[6]
+                    presentations.append(values)
                 case .children: children[id] = (0..<integer(Int32.self)).map { _ in integer(Int32.self) }
                 case .content, .imageReference:
                     let kind = Wire.NodeKind(rawValue: integer(UInt8.self))!

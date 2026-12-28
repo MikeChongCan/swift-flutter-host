@@ -75,7 +75,7 @@ public final class Session {
 
     /// Set, but no update of the graph has shown it to the app.
     private var isPhaseUnseen = false
-    private var wantsFrame: Bool { isVisible && (graph.needsUpdate || graph.hasActiveAnimations) }
+    private var wantsFrame: Bool { isVisible && (graph.needsUpdate || graph.hasActiveAnimations || backend.hasReplacements) }
 
     /// For the record that goes to Dart.
     func requestFrame() -> Bool {
@@ -92,6 +92,7 @@ public final class Session {
         clock = max(clock, time)
         isPhaseUnseen = false
         frameNumber &+= 1
+        backend.frameTime = clock
         if graph.needsUpdate { graph.update() }
         if !opening.isEmpty {
             let urls = opening
@@ -99,6 +100,7 @@ public final class Session {
             if !AppRuntime.handleOpenURLs(urls) { HostLog.write("No view handles the incoming link") }
         }
         if graph.hasActiveAnimations { graph.renderAnimationFrame() }
+        backend.stepReplacements()
         backend.reportWindow(of: graph)
         if let removed = field?.id, backend.node(removed) == nil {
             field = nil

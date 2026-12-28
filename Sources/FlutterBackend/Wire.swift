@@ -535,7 +535,9 @@ extension ResolvedTextField {
 }
 
 extension ResolvedImage {
-    var unsupportedParts: [String] {
+    var unsupportedParts: [String] { unsupportedParts(standaloneSymbol: false) }
+
+    func unsupportedParts(standaloneSymbol: Bool) -> [String] {
         var parts: [String] = []
         if case .system(let name) = source, !SymbolMetrics.contains(name), SymbolGlyph.find(name)?.isExact == true {
             parts.append("image \(name), using a square because it has no measured bounds")
@@ -544,7 +546,9 @@ extension ResolvedImage {
         if let renderingMode, renderingMode != .monochrome { parts.append("symbolRenderingMode \(renderingMode)") }
         if variableValue != nil { parts.append("variableValue") }
         if !symbolEffects.isEmpty { parts.append("symbolEffect") }
-        if contentTransition != .interpolate { parts.append("contentTransition") }
+        if contentTransition != .interpolate && !(standaloneSymbol && contentTransition == .symbolEffect(.replace)) {
+            parts.append("contentTransition")
+        }
         return parts
     }
 }

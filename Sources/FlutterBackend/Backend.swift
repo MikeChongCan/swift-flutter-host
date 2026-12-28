@@ -17,6 +17,7 @@ final class SceneNode {
     var layerLimitation: String?
     /// The last `scrollTo` that Dart was told of.
     var scrollRequest = 0
+    var displayedSymbol: String?
     var pinchStart: CGPoint?
     private let released: ReleasedNodes
 
@@ -44,6 +45,14 @@ public final class FlutterBackend: RenderBackend {
     private let root: SceneNode
     private let released = ReleasedNodes()
     private var nodes: [Int32: WeakNode] = [:]
+    private struct Replacement {
+        let start: Double
+        var scale: CGFloat = 1
+    }
+    private var replacements: [Int32: Replacement] = [:]
+    var frameTime: Double = 0
+    var hasReplacements: Bool { !replacements.isEmpty }
+
     private var nextID: Int32 = 1
     private var operations = ByteWriter()
     private var operationCount: UInt32 = 0
@@ -152,6 +161,15 @@ public final class FlutterBackend: RenderBackend {
     public func updateContent(of view: AnyObject, node: RenderNode) {
         let view = view as! SceneNode
         view.kind = kind(of: node)
+        if view.kind == .symbol, case .image(let image) = node.content,
+           case .system(let name) = image.source, image.contentTransition == .symbolEffect(.replace),
+           let shown = view.displayedSymbol, shown != name {
+            // Keep the old glyph until it has shrunk. Further updates can change the destination.
+            if replacements[view.id] == nil { replacements[view.id] = Replacement(start: frameTime) }
+            return
+        }
+        if replacements.removeValue(forKey: view.id) != nil { setPresentation(of: view, node: node) }
+        view.displayedSymbol = nil
         let limitation = layerLimitation(node.content)
         if limitation != view.layerLimitation {
             view.layerLimitation = limitation
@@ -159,6 +177,27 @@ public final class FlutterBackend: RenderBackend {
         }
         if node.actions.keyboardShortcut != nil { changedButtons.append(WeakNode(node: view)) }
         writeContent(of: view, node: node)
+    }
+
+    func stepReplacements() {
+        for (id, transition) in replacements {
+            guard let view = nodes[id]?.node, let node = view.node else {
+                replacements[id] = nil
+                continue
+            }
+            let progress = min(1, max(0, (frameTime - transition.start) / 0.2))
+            if progress >= 0.5, case .image(let image) = node.content,
+               case .system(let name) = image.source, view.displayedSymbol != name {
+                writeContent(of: view, node: node)
+            }
+            if progress >= 1 {
+                replacements[id] = nil
+            } else {
+                let t = abs(2 * progress - 1)
+                replacements[id]?.scale = CGFloat(t * t * (3 - 2 * t))
+            }
+            setPresentation(of: view, node: node)
+        }
     }
 
     private func kind(of node: RenderNode) -> Wire.NodeKind {
@@ -512,9 +551,12 @@ public final class FlutterBackend: RenderBackend {
         case .drawing(let commands):
             writeDrawing(commands, node: node, ids: drawingIDs)
         case .image(let image):
-            for part in image.unsupportedParts { report("Image: \(part)", node) }
+            for part in image.unsupportedParts(standaloneSymbol: view.kind == .symbol) {
+                report("Image: \(part)", node)
+            }
             switch picture! {
             case .symbol(let glyph, let isExact):
+                if case .system(let name) = image.source { view.displayedSymbol = name }
                 writeSymbol(glyph, exact: isExact, image: image, node: node)
             case .asset, .data:
                 if case .asset(let name, let asset) = picture {
@@ -645,8 +687,10 @@ public final class FlutterBackend: RenderBackend {
 
     public func setPresentation(of view: AnyObject, node: RenderNode) {
         let p = node.presentation
-        begin(.presentation, (view as! SceneNode).id)
-        for value in [CGFloat(p.opacity), p.scale.width, p.scale.height, p.anchor.x, p.anchor.y, p.offset.width, p.offset.height, CGFloat(p.rotationDegrees)] {
+        let id = (view as! SceneNode).id
+        let factor = replacements[id]?.scale ?? 1
+        begin(.presentation, id)
+        for value in [CGFloat(p.opacity) * factor, p.scale.width * factor, p.scale.height * factor, p.anchor.x, p.anchor.y, p.offset.width, p.offset.height, CGFloat(p.rotationDegrees)] {
             operations.f32(value)
         }
     }
