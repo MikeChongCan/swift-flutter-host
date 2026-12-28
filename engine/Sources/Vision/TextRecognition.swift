@@ -31,10 +31,14 @@ public class VNObservation {
 
 public final class VNRecognizedTextObservation: VNObservation {
     public let boundingBox: CGRect
-    public var topLeft: CGPoint { CGPoint(x: boundingBox.minX, y: boundingBox.maxY) }
-    public var topRight: CGPoint { CGPoint(x: boundingBox.maxX, y: boundingBox.maxY) }
-    public var bottomLeft: CGPoint { CGPoint(x: boundingBox.minX, y: boundingBox.minY) }
-    public var bottomRight: CGPoint { CGPoint(x: boundingBox.maxX, y: boundingBox.minY) }
+    private func corner(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+        UnsupportedNotes.shared.add("VNRecognizedTextObservation: Android returns axis-aligned text line boxes")
+        return CGPoint(x: x, y: y)
+    }
+    public var topLeft: CGPoint { corner(boundingBox.minX, boundingBox.maxY) }
+    public var topRight: CGPoint { corner(boundingBox.maxX, boundingBox.maxY) }
+    public var bottomLeft: CGPoint { corner(boundingBox.minX, boundingBox.minY) }
+    public var bottomRight: CGPoint { corner(boundingBox.maxX, boundingBox.minY) }
     private let candidate: VNRecognizedText
 
     fileprivate init(_ candidate: VNRecognizedText, box: CGRect) {
@@ -95,7 +99,6 @@ public final class VNRecognizeTextRequest: VNRequest {
         if recognitionLevel == .fast {
             UnsupportedNotes.shared.add("VNRecognizeTextRequest.fast: Android uses one recognition model per language")
         }
-        UnsupportedNotes.shared.add("VNRecognizeTextRequest: Android returns axis-aligned text line boxes")
         let (width, height, data) = image._textRaster()
         if width != image.width || height != image.height {
             UnsupportedNotes.shared.add("VNRecognizeTextRequest: large image sampled to 4 MiPixels or 8192 pixels per side")

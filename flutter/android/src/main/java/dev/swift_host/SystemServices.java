@@ -7,6 +7,8 @@ import android.content.Intent;
 import android.net.Uri;
 import android.provider.Settings;
 import android.util.Log;
+import android.view.View;
+import android.view.accessibility.AccessibilityEvent;
 import androidx.annotation.Keep;
 import java.io.File;
 import java.nio.charset.StandardCharsets;
@@ -18,6 +20,21 @@ final class SystemServices {
 
   /** The application's, set before the library is loaded. */
   static volatile Context context;
+
+  // The next frame carries the new accessibility tree. Never send an old
+  // window's event to a replacement activity.
+  @Keep
+  static boolean screenChanged() {
+    var binding = SwiftHostPlugin.activeActivity();
+    if (binding == null) return false;
+    View root = binding.getActivity().getWindow().getDecorView();
+    root.postOnAnimation(() -> {
+      if (SwiftHostPlugin.activeActivity() == binding && root.isAttachedToWindow()) {
+        root.sendAccessibilityEvent(AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED);
+      }
+    });
+    return true;
+  }
 
   // File operations also run on Swift worker threads. Do not log file names.
   @Keep

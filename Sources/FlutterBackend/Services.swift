@@ -22,6 +22,13 @@ struct SystemServices {
     var hasAppSettings: Bool
     /// Else an impact plays for success, warning and error.
     var hasNotificationHaptics: Bool
+    var screenChanged: () -> Bool = {
+        #if os(Android)
+        sf_screen_changed()
+        #else
+        false
+        #endif
+    }
     var startActivity: (Int32, Data, Int32) -> Bool = { id, data, size in
         data.withUnsafeBytes { sf_activity(id, $0.bindMemory(to: UInt8.self).baseAddress, size, activityResult) }
     }

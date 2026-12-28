@@ -130,6 +130,19 @@ import _SwiftUICore
         #expect(host.services().isEmpty && host.unsupported.isEmpty)
     }
 
+    #if !canImport(Accessibility)
+    @Test func screenChangeUsesTheActiveWindow() async {
+        let backend = FlutterBackend(measurer: NoText())
+        var changes = 0
+        backend.system.screenChanged = { changes += 1; return true }
+        AccessibilityNotification.ScreenChanged().post()
+        // On Linux the main actor can run off the main thread.
+        await withCheckedContinuation { done in DispatchQueue.main.async { done.resume() } }
+        #expect(changes == 1)
+        withExtendedLifetime(backend) {}
+    }
+    #endif
+
     @Test func hapticsAreThoseOfIOS() {
         let host = Host()
         for silent in [SensoryFeedback.increase, .decrease, .start, .stop, .levelChange] { host.backend.performHapticFeedback(silent) }
