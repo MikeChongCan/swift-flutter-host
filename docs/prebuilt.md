@@ -49,7 +49,12 @@ On Windows the app's `CMakeLists.txt` must install the folder `windows/swift-lib
 [http.md](https://github.com/MikeChongCan/swift-flutter-host/blob/main/docs/http.md) for the flag that gives your files `URLSession`. If a file
 imports `SwiftUI` and uses `URLSession`, the app also needs the `typealias` from that page.
 
-On Apple's systems your views use Apple's SwiftUI. There you need nothing of this.
+The Android and Windows archives include `LocalData` and `LocalDataUI`. Import them directly in your Swift files without adding a package dependency.
+
+On Apple platforms, views use Apple's SwiftUI. To use [LocalData](https://github.com/MikeChongCan/swift-flutter-host/blob/main/docs/local-data.md),
+add the checkout's `data` directory as a local Swift package in Xcode, or use `.package(path: "../swift-flutter-host/data")` in your package manifest.
+Add the `LocalData` and `LocalDataUI` products from package `data` to the targets that import them. You can also vendor a copy of `data` and the
+repository's `LICENSE`. SwiftPM's Git URL dependency reads the manifest at the repository root, so it cannot select the `data` subdirectory by URL.
 
 ## Good to know
 - On Windows, a module that not every app needs (`Network`, `CryptoKit`, `SwiftData`, `Charts`, …) is linked in parts: only what your code names. If
@@ -63,6 +68,10 @@ On Apple's systems your views use Apple's SwiftUI. There you need nothing of thi
 
 `tools/prebuilt` makes an archive, in CI and by hand. CI then builds small apps on clean computers that have only the archive, and checks that no
 part of the framework is compiled there. It also builds Todo with the Android archive.
+
+Each archive job reports the total download in bytes and the compressed and unpacked bytes added by `LocalData` and `LocalDataUI`. It measures the
+difference by packing the same staging tree with the two compiled libraries and modules removed, leaving the release metadata as it was.
+
 On pushes, CI signs the APK with the examples key and checks its certificate. The CI run number is the Android version code.
 Pull requests use a debug key and never publish.
 

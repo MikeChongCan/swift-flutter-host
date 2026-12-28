@@ -11,11 +11,18 @@ let package = Package(
         .library(name: "Host", type: .static, targets: ["Host"]),
         .library(name: "Modules", type: .static, targets: ["Modules"]),
     ],
-    dependencies: [.package(name: "FlutterBackend", path: "../.."), .package(name: "SwiftUI", path: "../../engine"), .package(path: "../../hostnet")],
+    dependencies: [
+        .package(name: "FlutterBackend", path: "../.."),
+        .package(name: "SwiftUI", path: "../../engine"),
+        .package(path: "../../hostnet"),
+        .package(path: "../../data"),
+    ],
     targets: [
         // What each app needs.
         .target(name: "Host", dependencies: [.product(name: "FlutterBackend", package: "FlutterBackend"), .product(name: "HostNet", package: "hostnet")]),
         // What an app can import besides.
-        .target(name: "Modules", dependencies: ["Host"] + more.map { .product(name: $0, package: "SwiftUI") }),
+        .target(name: "Modules", dependencies: [
+            "Host", .product(name: "LocalData", package: "data"), .product(name: "LocalDataUI", package: "data"),
+        ] + more.map { .product(name: $0, package: "SwiftUI") }),
     ]
 )

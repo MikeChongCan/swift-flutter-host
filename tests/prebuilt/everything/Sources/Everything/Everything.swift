@@ -2,6 +2,8 @@ import Charts
 import Combine
 import CryptoKit
 import FlutterBackend
+import LocalData
+import LocalDataUI
 import Network
 import os
 import SQLite3
@@ -15,11 +17,22 @@ import SwiftUI
     init(title: String) { self.title = title }
 }
 
+struct StoredNote: LocalData.Record {
+    static let table = "notes"
+    let id: Int
+}
+
 struct Everything: View {
     @Query private var notes: [Note]
+    @LiveQuery(StoredNote.self, "ORDER BY id") private var storedNotes: LiveQueryState<StoredNote>
 
     var body: some View {
-        Chart { BarMark(x: .value("x", 1), y: .value("y", notes.count)) }
+        Chart {
+            BarMark(x: .value("x", 1), y: .value("y", notes.count))
+            if case let .value(rows) = storedNotes {
+                BarMark(x: .value("x", 2), y: .value("y", rows.count))
+            }
+        }
     }
 }
 
@@ -32,6 +45,8 @@ public func everything() -> Int32 {
     Logger(subsystem: "everything", category: "test").info("linked")
     let connection = NWConnection(to: .hostPort(host: "localhost", port: 80), using: .tcp)
     connection.cancel()
-    result += MainActor.assumeIsolated { Int32(MemoryLayout.size(ofValue: Everything().body)) + Int32(String(describing: FlutterBackend.self).count) }
+    result += MainActor.assumeIsolated {
+        Int32(MemoryLayout.size(ofValue: Everything().body.localDatabase(nil))) + Int32(String(describing: FlutterBackend.self).count)
+    }
     return result
 }
