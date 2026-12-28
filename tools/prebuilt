@@ -42,16 +42,6 @@ def versions():
 
 # MARK: Build
 
-def macro(target):
-    """The plug-in runs on the developer's computer. A build for Android makes only that of the computer it runs on."""
-    scratch = os.path.join(root, "engine", ".build-macro")
-    # SwiftPM does not build a macro by its name ("multiple targets named SwiftUIMacros"). This is a target that needs it on each system.
-    run("swift", "build", "--package-path", os.path.join(root, "engine"), "--scratch-path", scratch, "-c", "release", "--target", "_SwiftUICore")
-    found = {os.path.realpath(p) for p in glob.glob(scratch + "/**/SwiftUIMacros*", recursive=True)
-             if os.path.isfile(p) and os.path.basename(p) in ("SwiftUIMacros", "SwiftUIMacros-tool") and ".dSYM" not in p}
-    copy(one(sorted(found), "macro plug-in"), target)
-    strip_plug_in(target)
-
 def strip_plug_in(file):
     if HOST == "linux-x64": run("strip", "-s", file)
     if HOST == "macos-arm64": run("strip", "-x", file)
@@ -360,7 +350,8 @@ def main():
     match sys.argv[1:]:
         case ["archive", ("android-arm64" | "windows-x64") as target, version, folder, *others]:
             archive(target, number(version), folder, dict(o.split("=", 1) for o in others))
-        case ["macro", file]: macro(os.path.abspath(file))
+        case ["macro", file]:
+            run(sys.executable, os.path.join(root, "tools", "build-macro"), os.path.abspath(file))
         case ["sums", version, folder]: sums(number(version), os.path.abspath(folder))
         case _: sys.exit(__doc__)
 

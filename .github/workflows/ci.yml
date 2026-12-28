@@ -219,7 +219,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/versions
       - id: key
-        run: echo "key=macro-macos-26-arm64-2-swift$SWIFT_VERSION-${{ hashFiles('engine/Sources/SwiftUIMacros/**', 'engine/Package.swift', 'engine/Package.resolved', 'tools/prebuilt') }}" | tee -a "$GITHUB_OUTPUT"
+        run: echo "key=macro-macos-26-arm64-3-swift$SWIFT_VERSION-$SWIFT_MAC_SHA256-${{ hashFiles('engine/Sources/SwiftUIMacros/**', 'engine/Package.swift', 'engine/Package.resolved', 'tools/build-macro') }}" | tee -a "$GITHUB_OUTPUT"
       - id: cache
         if: github.ref_type != 'tag'
         uses: actions/cache/restore@v5
@@ -257,7 +257,7 @@ jobs:
         uses: ./.github/actions/setup-swift
       - if: env.BUILD == 'true'
         run: |
-          tools/prebuilt macro .build/macro/SwiftUIMacros
+          tools/build-macro .build/macro/SwiftUIMacros
           file .build/macro/SwiftUIMacros
           otool -L .build/macro/SwiftUIMacros
           cd .build/macro
