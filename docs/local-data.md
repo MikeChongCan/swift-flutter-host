@@ -131,7 +131,7 @@ This version excludes encryption, sync, CloudKit, full-text search helpers, Dart
 
 | Platform | What ran for this change |
 |---|---|
-| macOS arm64 | 24 tests passed, 0 skipped. All 24 passed again with Thread Sanitizer. Separate SwiftPM consumers compiled the notes example by local path and from a copy without the engine. |
+| macOS arm64 | 25 tests passed, 0 skipped. 24 of them passed again with Thread Sanitizer; the test of foreign keys came later. Separate SwiftPM consumers compiled the notes example by local path and from a copy without the engine. |
 | iOS | No build or simulator run. The Apple package tests ran on macOS. |
 | Linux | Not run locally. The Linux job runs the package tests. The child-process recovery test is macOS only. |
 | Android arm64 and Windows x64 | Not run locally. CI builds both archives and compiles an app importing both modules. |
@@ -139,5 +139,3 @@ This version excludes encryption, sync, CloudKit, full-text search helpers, Dart
 One macOS debug run against in-memory SQLite, without the sanitizer, measured 118.40 ms to insert 10,000 rows in one transaction, 28.12 ms to fetch all 10,000 and 0.36 ms to fetch 50 of 100,000 using an index. These are individual measurements, not thresholds. The fetch includes decoding.
 
 The tests cover a writer killed with SIGKILL during an uncommitted transaction, two concurrent reads during a write, a commit while the first observed result is decoding, and 1,000 consecutive writes. The view subscription tests exercise state transitions without rendering a screen.
-
-The [archive jobs](prebuilt.md) report the measured change in compressed and unpacked bytes. Local checks exercised both packaging formats with fixtures. Real download sizes await CI.

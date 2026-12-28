@@ -69,9 +69,6 @@ repository's `LICENSE`. SwiftPM's Git URL dependency reads the manifest at the r
 `tools/prebuilt` makes an archive, in CI and by hand. CI then builds small apps on clean computers that have only the archive, and checks that no
 part of the framework is compiled there. It also builds Todo with the Android archive.
 
-Each archive job reports the total download in bytes and the compressed and unpacked bytes added by `LocalData` and `LocalDataUI`. It measures the
-difference by packing the same staging tree with the two compiled libraries and modules removed, leaving the release metadata as it was.
-
 On pushes, CI signs the APK with the examples key and checks its certificate. The CI run number is the Android version code.
 Pull requests use a debug key and never publish.
 

@@ -4,7 +4,7 @@ usage: tools/prebuilt archive <android-arm64 | windows-x64> <version> <output fo
        tools/prebuilt macro <output file>                       the macro plug-in for this computer
        tools/prebuilt sums <version> <folder with archives and optional APKs>     checks archive commits, writes SHA256SUMS
 needs: what tools/android-swift (Linux or Mac) or tools/windows-swift.cmd (Windows, with Rust) needs"""
-import glob, hashlib, json, os, platform, re, shutil, subprocess, sys, tarfile, tempfile, zipfile
+import glob, hashlib, json, os, platform, re, shutil, subprocess, sys, tarfile, zipfile
 
 root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 modules_package = os.path.join(root, "tools", "prebuilt-modules")
@@ -82,13 +82,10 @@ def scratch_of(products):
 # need the bridge's file, but apps of this framework do not have its Java part. So the functions stay Foundation's own, and `__real_<name>` is them.
 REAL_FUNCTIONS = ("CFURLCreateWithFileSystemPathRelativeToBase", "CFURLSession_multi_setopt_sf")
 
-def ndk_tools():
-    return one(glob.glob(os.environ["ANDROID_NDK_HOME"] + "/toolchains/llvm/prebuilt/*/bin"), "NDK tools")
-
 def android_libraries(products, out):
     """One object for each module: a module is linked as a whole or not at all. Swift's Android SDK links with `--exclude-libs ALL`: what comes
     from a library is not visible from outside. But Dart and Java call functions of the modules in Sources/. So these stay objects."""
-    ndk = ndk_tools()
+    ndk = one(glob.glob(os.environ["ANDROID_NDK_HOME"] + "/toolchains/llvm/prebuilt/*/bin"), "NDK tools")
     objects = {os.path.basename(p)[:-2]: p for p in glob.glob(products + "/*.o")}
     modules = sorted(set(objects) - EMPTY)
     work = os.path.join(out, "objects")
@@ -322,8 +319,6 @@ def archive(target, version, folder, plug_ins):
     file = out + (".zip" if is_windows else ".tar.gz")
     size = pack_archive(out, file, is_windows)
     print(f"{file}: {os.path.getsize(file) / 1e6:.0f} MB, unpacked {size / 1e6:.0f} MB")
-    if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
-        report_local_data_size(out, file, is_windows, target, size, summary)
     shutil.rmtree(out)
 
 def pack_archive(out, file, is_windows):
@@ -335,24 +330,6 @@ def pack_archive(out, file, is_windows):
         with tarfile.open(file, "w:gz") as pack:
             pack.add(out, os.path.basename(out), filter=lambda item: item.replace(uid=0, gid=0, uname="", gname="", deep=False))
     return sum(os.path.getsize(f) for f in files)
-
-def report_local_data_size(out, file, is_windows, target, unpacked, summary):
-    """Repack the staging tree without LocalData's compiled payload, after the real archive is complete."""
-    for module in LOCAL_DATA:
-        shutil.rmtree(f"{out}/modules/{module}.swiftmodule")
-        if is_windows: os.unlink(f"{out}/lib/{module}.lib")
-    if not is_windows:
-        run(ndk_tools() + "/llvm-ar", "d", f"{out}/lib/libswift-flutter-host.a", *(f"{m}.o" for m in LOCAL_DATA))
-    with tempfile.TemporaryDirectory() as folder:
-        baseline = os.path.join(folder, os.path.basename(file))
-        baseline_unpacked = pack_archive(out, baseline, is_windows)
-        baseline_packed = os.path.getsize(baseline)
-    packed = os.path.getsize(file)
-    report = (f"{target} archive download is {packed:,} bytes. LocalData and LocalDataUI add "
-              f"{packed - baseline_packed:+,} bytes compressed and {unpacked - baseline_unpacked:+,} bytes unpacked.")
-    print(report)
-    with open(summary, "a", encoding="utf-8") as stream:
-        print(report, file=stream)
 
 def manifest_in(file):
     inside = re.sub(r"\.(zip|tar\.gz)$", "", os.path.basename(file)) + "/manifest.json"

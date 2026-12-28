@@ -24,6 +24,28 @@ final class ObservationTests: XCTestCase {
         }
     }
 
+    func testRowsDeletedOrClearedByAForeignKeyAreSeen() async throws {
+        let schema = Migration("schema") { tx in
+            try tx.execute("CREATE TABLE lists(id INTEGER PRIMARY KEY)")
+            try tx.execute("""
+            CREATE TABLE tasks(id INTEGER PRIMARY KEY, title TEXT NOT NULL, done INTEGER NOT NULL,
+                               listID INTEGER DEFAULT 1 REFERENCES lists ON DELETE CASCADE)
+            """)
+            try tx.execute("INSERT INTO lists VALUES (1)")
+        }
+        try await withMemoryDatabase(migrations: [schema]) { db in
+            try await db.insert(TaskRecord(id: 1, title: "one", done: false))
+            let values = RecordedValues<[TaskRecord]>()
+            let finished = RecordedValues<Bool>()
+            let consumer = recordRows(db.observe(TaskRecord.self), into: values, finished: finished)
+            try await waitUntil { await values.snapshot().last?.count == 1 }
+            // Names only the parent table. SQLite itself deletes the task.
+            try await db.execute("DELETE FROM lists WHERE id = 1")
+            try await waitUntil(.seconds(3)) { await values.snapshot().last?.isEmpty == true }
+            try await stopRecording(consumer, finished: finished)
+        }
+    }
+
     func testJoinObservationTracksBothTables() async throws {
         try await withMemoryDatabase(migrations: taskAndTagMigrations()) { db in
             try await db.insert(TaskRecord(id: 1, title: "joined", done: false))
