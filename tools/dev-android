@@ -1,0 +1,87 @@
+#!/usr/bin/env python3
+"""Build and launch a source checkout. See docs/dev-android.md."""
+import argparse
+import fcntl
+import hashlib
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import time
+
+ROOT = Path(__file__).resolve().parents[1]
+WORK = ROOT / ".build-dev"
+APPS = {"todo": "examples/todo/flutter", "gate0": "tests/gate0"}
+
+
+def snapshot(name, destination):
+    """Keep identical inputs untouched, including after a checkout with new mtimes."""
+    base = APPS[name]
+    paths = ["Package.swift", "Sources", "engine", "hostnet", "flutter", "cli/versions.env",
+             "tools/android-build.sh", "tools/android-check", "tools/android-apk", "tools/dev-android-build",
+             base + "/app", base + "/swift"]
+    if name == "todo":
+        paths += ["examples/todo/Packages", "tools/prebuilt-modules/Package.resolved"]
+    listing = subprocess.check_output(
+        ["git", "ls-files", "-z", "-co", "--exclude-standard", "--", *paths], cwd=ROOT)
+    inputs = {}
+    for key in sorted(set(os.fsdecode(listing).split("\0")) - {""}):
+        source = ROOT / key
+        if source.is_file() or source.is_symlink():
+            inputs[key] = source
+    if name == "todo":
+        inputs[base + "/swift/Package.resolved"] = inputs.pop("tools/prebuilt-modules/Package.resolved")
+    for folder, dirs, files in os.walk(destination, topdown=False):
+        for item in files + dirs:
+            path = Path(folder) / item
+            if path.is_symlink() or path.is_file():
+                if str(path.relative_to(destination)) not in inputs:
+                    path.unlink()
+            elif not any(path.iterdir()):
+                path.rmdir()
+    digest = hashlib.sha256()
+    for key, source in sorted(inputs.items()):
+        target = destination / key
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if source.is_symlink():
+            data = os.fsencode(os.readlink(source))
+            if not target.is_symlink() or os.readlink(target) != os.readlink(source):
+                target.unlink(missing_ok=True)
+                target.symlink_to(os.readlink(source))
+        else:
+            data = source.read_bytes()
+            if target.is_symlink():
+                target.unlink()
+            if not target.exists() or target.read_bytes() != data:
+                target.write_bytes(data)
+            shutil.copymode(source, target)
+        if key.startswith(("flutter/", base + "/app/", "tools/", "cli/")):
+            digest.update(os.fsencode(key) + b"\0" + hashlib.sha256(data).digest())
+    return digest.hexdigest()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("app", choices=APPS, nargs="?", default="todo")
+    parser.add_argument("--prepare", action="store_true", help="only sync inputs for a separate builder")
+    parser.add_argument("--build-only", action="store_true", help="stop before adb")
+    args = parser.parse_args()
+    work = WORK / args.app
+    work.mkdir(parents=True, exist_ok=True)
+    with (work / "lock").open("w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        start = time.monotonic()
+        src = work / "src"
+        key = snapshot(args.app, src)
+        (src / "apk-inputs").write_text(key + "\n")
+        print(f"Synced {src} in {time.monotonic() - start:.2f}s", flush=True)
+        if args.prepare:
+            return
+        for step in ("swift", "apk"):
+            subprocess.run(["tools/dev-android-build", args.app, step], cwd=src, check=True)
+        if not args.build_only:
+            subprocess.run([ROOT / "tools/dev-android-phone", args.app, work / "out"], check=True)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,102 @@
+#!/bin/bash
+# Run from the synchronized source tree, with the Swift SDK or Flutter SDK respectively.
+set -euo pipefail
+export LC_ALL=C
+if [ ! -s apk-inputs ] || [ ! -f "tools/dev-android-build" ] || [ -e .git ]; then
+  echo "Run tools/dev-android from the checkout, or run this helper inside its prepared mirror." >&2
+  exit 2
+fi
+name=$1
+case $name in
+  todo) base=examples/todo/flutter; id=dev.swifthost.examples.todo.speed ;;
+  gate0) base=tests/gate0; id=dev.gate.gate0.speed ;;
+  *) exit 2 ;;
+esac
+work=$(cd .. && pwd)
+out=$work/out
+mkdir -p "$out"
+. cli/versions.env
+lib=lib$name.so
+
+compile() {
+  local scratch=$1 dest=$2
+  android_build_config debug "$scratch" "$base/swift" -Xcc -DSWIFTUI_STATIC_RUNTIME -j 6
+  mkdir -p "$dest"
+  "$bin/llvm-strip" --strip-unneeded "$products/$lib" -o "$dest/$lib"
+  if [ "$dest" != "$out" ]; then cp "$out/libc++_shared.so" "$dest/"; fi
+  tools/android-check "$dest"
+}
+
+if [ "$2" = swift ]; then
+  . tools/android-build.sh
+  export SWF_DEV_ANDROID=1
+  bin=$(ls -d "$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/*/bin)
+  "$bin/llvm-strip" --strip-unneeded "$bin/../sysroot/usr/lib/aarch64-linux-android/libc++_shared.so" -o "$out/libc++_shared.so"
+  scratch=$work/debug-$NDK_VERSION
+  if [ "$name" = gate0 ]; then
+    # Force a real edit, even on the first run. The incremental link must drop the probe.
+    probe=$base/swift/Sources/Gate0/DevIncrementalProbe.swift
+    test ! -e "$probe"
+    trap 'rm -f "$probe"' EXIT
+    echo '@_cdecl("gate0_stale_probe") public func staleProbe() -> Int32 { 1 }' > "$probe"
+    compile "$scratch" "$out"
+    "$bin/llvm-nm" -D --defined-only "$out/$lib" | grep ' gate0_stale_probe$'
+    rm "$probe"
+    trap - EXIT
+  fi
+  compile "$scratch" "$out"
+  if [ "$name" = gate0 ]; then
+    clean=$(mktemp -d "$work/clean.XXXXXXXX")
+    trap 'rm -rf "$clean"' EXIT
+    compile "$clean" "$out/clean"
+    for dir in "$out" "$out/clean"; do
+      "$bin/llvm-nm" -D --defined-only --format=just-symbols "$dir/$lib" | sort > "$dir/exports"
+      grep -qx gate0_setup "$dir/exports"
+      if grep -qx gate0_stale_probe "$dir/exports"; then echo "Stale probe" >&2; exit 1; fi
+    done
+    diff -u "$out/clean/exports" "$out/exports"
+    echo "Identical exports: $(wc -l < "$out/exports")"
+  fi
+  exit 0
+fi
+
+[ "$2" = apk ] || exit 2
+hash() { shasum -a 256 | awk '{print $1}'; }
+apk=$out/app-debug.apk
+stamp=$apk.sha256
+test -s "$out/libc++_shared.so"
+key=$({ cat apk-inputs "$out/libc++_shared.so" && flutter --version --machine; } | hash)
+if [ -f "$apk" ] && [ -f "$stamp" ] && [ "$(cat "$out/key" 2>/dev/null)" = "$key" ] && [ "$(hash < "$apk")" = "$(cat "$stamp")" ]; then
+  echo "Unchanged Android host, skipping Gradle"
+  exit 0
+fi
+# Keep all generated Gradle and Dart files outside the input mirror.
+pack=$work/pack
+rm -rf "$pack"
+mkdir -p "$pack/$base" "$pack/cli"
+cp -R flutter "$pack/"
+cp cli/versions.env "$pack/cli/"
+cp -R "$base/app" "$pack/$base/"
+app=$pack/$base/app
+if [ "$name" = todo ]; then
+  mkdir -p "$pack/$base/framework/tools"
+  ln -s ../../../../flutter "$pack/$base/framework/flutter"
+  cp cli/versions.env "$pack/$base/framework/tools/"
+fi
+gradle=$app/android/app/build.gradle.kts
+sed '/^    buildTypes {$/a\
+        debug { applicationIdSuffix = ".speed" }
+' "$gradle" > "$gradle.tmp"
+mv "$gradle.tmp" "$gradle"
+libs=$app/android/app/src/main/jniLibs/arm64-v8a
+mkdir -p "$libs"
+cp "$out/$lib" "$out/libc++_shared.so" "$libs/"
+tools/android-apk "$app" debug
+built=$app/build/app/outputs/flutter-apk/app-debug.apk
+aapt=$(find "$ANDROID_HOME/build-tools" -name aapt | sort -V | tail -1)
+"$aapt" dump badging "$built" > "$out/badging"
+grep -F "package: name='$id'" "$out/badging"
+grep '^application-debuggable' "$out/badging"
+cp "$built" "$apk"
+hash < "$apk" > "$stamp"
+echo "$key" > "$out/key"

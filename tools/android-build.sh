@@ -2,6 +2,11 @@
 # Leaves the folder of the results in $products. In an unpacked archive (docs/prebuilt.md) the package gets the ready modules of the archive.
 # needs: SWIFT_SDKS (folder with the Android SDK bundle), ANDROID_NDK_HOME (the NDK from versions.env)
 android_build() {
+  android_build_config release "" "$@"
+}
+
+android_build_config() {
+  local config=$1 scratch=$2; shift 2
   local tools version sdk clang package=$1 build use=(); shift
   tools=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
   # One NDK for the headers, the linker and the packed C++ library, and the same one that built Swift's own libraries: they use its C++ library.
@@ -9,7 +14,7 @@ android_build() {
   if [ ! -f "$pins" ]; then pins=$tools/../cli/versions.env; fi
   . "$pins" || return 1
   version=$NDK_VERSION
-  build=$package/.build-android/ndk-$version
+  build=${scratch:-$package/.build-android/ndk-$version}
   if [ -e "$tools/../manifest.json" ]; then
     local root commit host
     root=$(cd "$tools/.." && pwd)
@@ -37,7 +42,10 @@ android_build() {
     "$sdk/scripts/setup-android-sdk.sh" >&2 || return 1
     echo "$version" > "$sdk/ndk-sysroot/.version"
   fi
-  SWIFTUI_CROSS_COMPILE=android swift build --package-path "$package" --scratch-path "$build" -c release --static-swift-stdlib \
+  SWIFTUI_CROSS_COMPILE=android swift build --package-path "$package" --scratch-path "$build" -c "$config" --static-swift-stdlib \
     --swift-sdks-path "$SWIFT_SDKS" --swift-sdk aarch64-unknown-linux-android28 -Xbuild-tools-swiftc -DV57_ANDROID ${use[@]+"${use[@]}"} "$@" || return 1
-  products=$build/out/Products/Release-android-aarch64
+  case "$config" in
+    debug) products=$build/out/Products/Debug-android-aarch64 ;;
+    release) products=$build/out/Products/Release-android-aarch64 ;;
+  esac
 }
