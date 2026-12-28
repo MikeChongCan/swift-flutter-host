@@ -277,6 +277,18 @@ extension ServiceTests {
         }
     }
 
+    @Test func shareAnImageWithTheDefaultLabel() async throws {
+        let data = Data("GIF89a".utf8) + [5, 0, 7, 0]
+        let image = Image(uiImage: try #require(UIImage(data: data)))
+        let host = Host(ShareLink(item: image, preview: SharePreview("Sample", image: image)))
+        let requests = Requests(host)
+        let button = try #require((1..<20).first { host.backend.node($0)?.actions.primary != nil })
+        host.session.handle(.primary, node: button, a: 0)
+        #expect(requests.sent.first?.body["images"] == [data.base64EncodedString()])
+        try await requests.answer(0, [])
+        withExtendedLifetime(host) {}
+    }
+
     @Test func shareLinkAndControllerUseTheSameChooser() async throws {
         let host = Host(ShareLink("Go", item: URL(string: "https://example.org/")!, subject: Text("Note"), message: Text("Héllo")))
         let requests = Requests(host)

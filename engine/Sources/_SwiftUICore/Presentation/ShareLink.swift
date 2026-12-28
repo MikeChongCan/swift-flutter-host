@@ -108,6 +108,22 @@ extension ShareLink {
 }
 
 extension ShareLink where Label == _SwiftUICore.Label<Text, Image> {
+    public init<Item, I, C>(item: Item, subject: Text? = nil, message: Text? = nil, preview: SharePreview<I, C>) {
+        self.init(item: item, subject: subject, message: message, preview: preview) { _SwiftUICore.Label("Share", systemImage: "square.and.arrow.up") }
+    }
+
+    @_disfavoredOverload public init<S: StringProtocol, Item, I, C>(_ title: S, item: Item, subject: Text? = nil, message: Text? = nil, preview: SharePreview<I, C>) {
+        self.init(item: item, subject: subject, message: message, preview: preview) { _SwiftUICore.Label(title, systemImage: "square.and.arrow.up") }
+    }
+
+    public init<Item, I, C>(_ title: LocalizedStringKey, item: Item, subject: Text? = nil, message: Text? = nil, preview: SharePreview<I, C>) {
+        self.init(item: item, subject: subject, message: message, preview: preview) { _SwiftUICore.Label(title, systemImage: "square.and.arrow.up") }
+    }
+
+    public init<Data: RandomAccessCollection, I, C>(items: Data, subject: Text? = nil, message: Text? = nil, preview: (Data.Element) -> SharePreview<I, C>) {
+        self.init(items: items, subject: subject, message: message, preview: preview) { _SwiftUICore.Label("Share", systemImage: "square.and.arrow.up") }
+    }
+
     public init<Data: RandomAccessCollection>(items: Data, subject: Text? = nil, message: Text? = nil) {
         self.init(items: items, subject: subject, message: message) { _SwiftUICore.Label("Share", systemImage: "square.and.arrow.up") }
     }
