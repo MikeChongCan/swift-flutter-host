@@ -35,6 +35,10 @@ extension Shared {
             }, interfaceFamily: .phone)
             host.tap("Push")
             host.advance(by: 1)
+            let root = controller.navigationController?.viewControllers.first
+            host.graph.setEnvironment { $0.colorScheme = .dark }
+            host.flush()
+            #expect(root != nil && controller.navigationController?.viewControllers.first === root)
             var node = host.view(withText: "Detail")
             while let current = node, current.node?.actions.pointer == nil { node = current.superview }
             let pointer = node!.node!.actions.pointer!
