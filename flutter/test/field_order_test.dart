@@ -1,6 +1,6 @@
 import 'dart:ui' as ui;
 
-import 'package:flutter/rendering.dart' show BackdropFilterLayer, ClipRRectLayer, RenderRepaintBoundary;
+import 'package:flutter/rendering.dart' show BackdropFilterLayer, ClipRRectLayer, PictureLayer, RenderRepaintBoundary;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:swift_host/swift_host.dart';
@@ -81,6 +81,60 @@ void main() {
     host = SwiftHost.attach(library);
     addTearDown(host.close);
     await tester.pumpWidget(transparent ? view([], null) : view());
+  }
+
+  for (final half in [false, true]) {
+    testWidgets('sheet translation retains the page, card and editor (half=$half)', (tester) async {
+      tester.view
+        ..devicePixelRatio = 1
+        ..physicalSize = const Size(240, 400);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final writer = Writer();
+      void move(double y) {
+        writer..op(6, 2)..f32s([1, 1, 1, 0.5, 0.5, 0, y, 0]);
+      }
+      writer
+        ..node(1, 2, [0, 0, 240, 400], () => writer.u32(blue))
+        ..node(2, half ? 0x96 : 0x94, [0, 20, 240, half ? 180 : 380],
+            () => writer.f32s(half ? [200, 20, 20] : [0]))
+        ..node(3, 2, [20, 10, 200, 20], () => writer.u32(red));
+      _field(writer, 4, [20, 40, 200, 44]);
+      writer..children(0, [1, 2])..children(2, [3, 4]);
+      move(200);
+      await show(tester, writer);
+      await tester.pump();
+      final editor = find.byType(EditableText);
+      final initial = tester.getTopLeft(editor);
+      final elements = tester.allElements.toSet();
+      final pictures = tester.layers.whereType<PictureLayer>().toSet();
+      final previous = debugOnRebuildDirtyWidget;
+      var builds = 0;
+      debugOnRebuildDirtyWidget = (element, _) {
+        if (element.widget is SwiftTextField) builds++;
+      };
+      addTearDown(() => debugOnRebuildDirtyWidget = previous);
+      for (final y in [150.0, 100.0, 50.0, 0.0]) {
+        move(y);
+        library.batch(writer.batch(minor: 1));
+        host.frame();
+        await tester.pump(const Duration(milliseconds: 16));
+        expect(builds, 0);
+        expect(tester.allElements.toSet(), elements);
+        expect(tester.layers.whereType<PictureLayer>().where(pictures.contains).length, greaterThanOrEqualTo(2));
+        expect(tester.getTopLeft(editor), initial + Offset(0, y - 200));
+        final pixel = await _pixel(tester);
+        expect(pixel(80, y.toInt() + 40), 0xFF0000FF);
+        // The glass shadow can darken blue just above a resting card.
+        expect(pixel(80, 5), inInclusiveRange(0x0000E0FF, 0x0000FFFF));
+      }
+      // A real change must discard both the recorded picture and its offset.
+      writer..op(2, 3)..u8(2)..u32(blue);
+      library.batch(writer.batch(minor: 1));
+      host.frame();
+      await tester.pump();
+      expect((await _pixel(tester))(80, 40), 0x0000FFFF);
+    });
   }
 
   testWidgets('glass and shadow are identical during motion and at rest, and only page changes replace the image', (tester) async {

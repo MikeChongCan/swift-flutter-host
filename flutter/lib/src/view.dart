@@ -4,7 +4,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart' show defaultTargetPlatform, kDebugMode, listEquals;
 import 'package:flutter/gestures.dart';
-import 'package:flutter/rendering.dart' show BackdropFilterLayer, BoxParentData, PipelineOwner, RenderProxyBox, RenderShiftedBox, RenderStack;
+import 'package:flutter/rendering.dart' show BackdropFilterLayer, BoxParentData, LayerHandle, OffsetLayer, PipelineOwner, RenderProxyBox, RenderShiftedBox, RenderStack;
 import 'package:flutter/services.dart' show SystemUiOverlayStyle, TextInputAction;
 import 'package:flutter/widgets.dart';
 
@@ -85,14 +85,14 @@ class _SwiftViewState extends State<SwiftView> {
               children: [
                 _SceneButtons(host, child: const SizedBox.expand()),
                 for (final node in host.scene.scrolls)
-                  _Placed(node, key: ValueKey(node.id), accepts: (position) => host.scene.scrollsAt(position).contains(node), child: SceneScroll(host, node)),
+                  _Placed(host.scene, node, key: ValueKey(node.id), accepts: (position) => host.scene.scrollsAt(position).contains(node), child: SceneScroll(host, node)),
                 if (host.scene.hasGestures) Positioned.fill(child: RowGestures(host)),
                 if (host.scene.hasSheets) Positioned.fill(child: SheetGestures(host)),
                 for (final node in host.scene.focusable)
                   Positioned.fill(key: ValueKey(node.id), child: _Focusable(host, node, node.wantsFocus!)),
                 for (final node in host.scene.fields)
                   _Placed(
-                    node,
+                    host.scene, node,
                     key: ValueKey(node.id),
                     accepts: (position) => host.scene.fieldAt(node, position),
                     child: IgnorePointer(
@@ -186,7 +186,7 @@ class _SceneCanvas extends MultiChildRenderObjectWidget {
 }
 
 class _RenderSceneCanvas extends RenderStack {
-  _RenderSceneCanvas(this.scene, this.background) : _hasGlass = scene.hasGlassSheets, super(alignment: Alignment.topLeft, fit: StackFit.expand);
+  _RenderSceneCanvas(this.scene, this.background) : _hasGlass = scene.hasGlassSheets, _slide = scene.movingSheet, super(alignment: Alignment.topLeft, fit: StackFit.expand);
   final Scene scene;
   bool _hasGlass;
   late final _repaint = Listenable.merge([scene.loadedImages, scene.heldButton, scene.indicatorChanges]);
@@ -198,12 +198,57 @@ class _RenderSceneCanvas extends RenderStack {
   final _glass = <SceneNode, _GlassImage>{};
 
   @override
-  bool get alwaysNeedsCompositing => _hasGlass;
+  bool get alwaysNeedsCompositing => _hasGlass || _slide != null;
+
+  SceneNode? _slide;
+  final _slices = <LayerHandle<OffsetLayer>>[];
+  ui.Image? _backdrop;
+  bool _recorded = false;
+
+  void _clearSlices() {
+    for (final handle in _slices) {
+      handle.layer = null;
+    }
+    _slices.clear();
+    _backdrop = null;
+    _recorded = false;
+  }
+
+  @override
+  void markNeedsPaint() {
+    _recorded = false;
+    super.markNeedsPaint();
+  }
+
+  void _move() {
+    _positionChildren();
+    markNeedsSemanticsUpdate();
+    // Bypass invalidation only for the translation of the same card.
+    super.markNeedsPaint();
+  }
+
+  @override
+  void performLayout() {
+    super.performLayout();
+    _positionChildren();
+    _recorded = false;
+  }
+
+  void _positionChildren() {
+    for (var child = firstChild; child != null; child = childAfter(child)) {
+      if (child is _RenderPlaced) {
+        (child.parentData! as BoxParentData).offset = _sheetShift(scene.nodes[child.id], _slide);
+      }
+    }
+  }
 
   void updateScene(Color? color) {
     background = color;
     final hasGlass = scene.hasGlassSheets;
-    if (hasGlass != _hasGlass) {
+    final slide = scene.movingSheet;
+    if (hasGlass != _hasGlass || slide != _slide) {
+      _slide = slide;
+      markNeedsLayout();
       _hasGlass = hasGlass;
       markNeedsCompositingBitsUpdate();
     }
@@ -214,10 +259,13 @@ class _RenderSceneCanvas extends RenderStack {
   void attach(PipelineOwner owner) {
     super.attach(owner);
     _repaint.addListener(markNeedsPaint);
+    scene.sheetMotion.addListener(_move);
   }
 
   @override
   void detach() {
+    scene.sheetMotion.removeListener(_move);
+    _clearSlices();
     _discardUnused({});
     _repaint.removeListener(markNeedsPaint);
     super.detach();
@@ -225,6 +273,35 @@ class _RenderSceneCanvas extends RenderStack {
 
   @override
   void paintStack(PaintingContext context, Offset offset) {
+    final slide = _slide;
+    if (!_recorded) {
+      _clearSlices();
+      _record(context, offset, slide);
+    }
+    for (var i = 0; i < _slices.length; i++) {
+      final layer = _slices[i].layer!;
+      if (i == 1 && slide != null) {
+        if (slide.sheetGlassRadius != null) _paintMovingGlass(context, offset, slide);
+        layer.offset = offset + Offset(0, slide.offsetY);
+      } else {
+        layer.offset = offset;
+      }
+      context.addLayer(layer);
+    }
+    // The gesture surfaces and debug banner stay outside the scene.
+    for (var child = firstChild; child != null; child = childAfter(child)) {
+      if (child is! _RenderPlaced) context.paintChild(child, offset);
+    }
+  }
+
+  void _record(PaintingContext context, Offset offset, SceneNode? slide) {
+    void nextSlice() {
+      final layer = OffsetLayer();
+      _slices.add(LayerHandle(layer));
+      context = _SliceContext(layer, Offset.zero & size);
+      offset = Offset.zero;
+    }
+    if (slide != null) nextSlice();
     final embedded = <int, RenderBox>{};
     for (var child = firstChild; child != null; child = childAfter(child)) {
       if (child is _RenderPlaced) embedded[child.id] = child;
@@ -272,15 +349,25 @@ class _RenderSceneCanvas extends RenderStack {
           context.paintChild(child, offset);
         }
       },
+      splitSheet: slide == null ? null : () {
+        finish();
+        (context as _SliceContext).end();
+        nextSlice();
+      },
       backdropInputs: page == null ? null : () => page.recording ? page.inputs : null,
       paintBackdrop: !_hasGlass ? null : (node) {
         finish();
         remaining--;
-        final bounds = MatrixUtils.transformRect(node.toScene, Offset.zero & node.frame.size);
-        if (!node.hasFiniteBounds(bounds) || bounds.isEmpty || !bounds.overlaps(Offset.zero & size)) return;
-        final top = ui.Radius.circular(node.sheetGlassRadius!);
-        final bottom = ui.Radius.circular(node.sheetGlassBottomRadius ?? node.sheetGlassRadius!);
-        final clip = ui.RRect.fromRectAndCorners(bounds, topLeft: top, topRight: top, bottomLeft: bottom, bottomRight: bottom);
+        if (node == slide) {
+          if (page != null && page.recording) {
+            used.add(node);
+            _backdrop = (_glass[node] ??= _GlassImage()).resolve(page);
+            page.recording = false;
+          }
+          return;
+        }
+        final clip = _glassClip(node);
+        if (clip == null) return;
         if (page != null && page.recording) {
           used.add(node);
           final glass = _glass[node] ??= _GlassImage();
@@ -288,18 +375,10 @@ class _RenderSceneCanvas extends RenderStack {
           // Include the lower sheet's glass and shadow in the next sheet's input.
           if (remaining == 0) page.recording = false;
           page.inputs.add(clip);
-          final target = canvas();
-          _shadow(target, clip, Offset.zero);
-          target
-            ..clipRRect(clip)
-            ..drawImageRect(image, Offset.zero & Size(image.width.toDouble(), image.height.toDouble()),
-                Offset.zero & size, ui.Paint()..filterQuality = ui.FilterQuality.low);
+          _drawGlass(canvas(), clip, image, Offset.zero);
           finish();
         } else {
-          _shadow(context.canvas, clip.shift(offset), offset);
-          context.pushClipRRect(true, offset, bounds, clip, (context, offset) {
-            context.pushLayer(BackdropFilterLayer(filter: _sheetBlur), (_, _) {}, offset);
-          });
+          _liveGlass(context, offset, clip);
         }
       },
     );
@@ -307,10 +386,45 @@ class _RenderSceneCanvas extends RenderStack {
     page?.dispose();
     _discardUnused(used);
 
-    // The gesture surfaces and debug banner stay outside the scene.
-    for (var child = firstChild; child != null; child = childAfter(child)) {
-      if (child is! _RenderPlaced) context.paintChild(child, offset);
+    if (slide != null) {
+      (context as _SliceContext).end();
+      _recorded = true;
     }
+  }
+
+  ui.RRect? _glassClip(SceneNode node) {
+    final bounds = MatrixUtils.transformRect(node.toScene, Offset.zero & node.frame.size);
+    if (!node.hasFiniteBounds(bounds) || bounds.isEmpty || !bounds.overlaps(Offset.zero & size)) return null;
+    final top = ui.Radius.circular(node.sheetGlassRadius!);
+    final bottom = ui.Radius.circular(node.sheetGlassBottomRadius ?? node.sheetGlassRadius!);
+    return ui.RRect.fromRectAndCorners(bounds, topLeft: top, topRight: top, bottomLeft: bottom, bottomRight: bottom);
+  }
+
+  void _paintMovingGlass(PaintingContext context, Offset offset, SceneNode node) {
+    final clip = _glassClip(node);
+    if (clip == null) return;
+    if (_backdrop case final image?) {
+      _drawGlass(context.canvas, clip.shift(offset), image, offset);
+    } else {
+      _liveGlass(context, offset, clip);
+    }
+  }
+
+  void _drawGlass(Canvas canvas, ui.RRect clip, ui.Image image, Offset offset) {
+    _shadow(canvas, clip, offset);
+    canvas
+      ..save()
+      ..clipRRect(clip)
+      ..drawImageRect(image, Offset.zero & Size(image.width.toDouble(), image.height.toDouble()),
+          offset & size, ui.Paint()..filterQuality = ui.FilterQuality.low)
+      ..restore();
+  }
+
+  void _liveGlass(PaintingContext context, Offset offset, ui.RRect clip) {
+    _shadow(context.canvas, clip.shift(offset), offset);
+    context.pushClipRRect(true, offset, clip.outerRect, clip, (context, offset) {
+      context.pushLayer(BackdropFilterLayer(filter: _sheetBlur), (_, _) {}, offset);
+    });
   }
 
   void _discardUnused(Set<SceneNode> used) {
@@ -337,6 +451,21 @@ class _RenderSceneCanvas extends RenderStack {
       )
       ..restore();
   }
+}
+
+// Split before and after the card, retaining embedded widget layers in
+// paint order. The glass samples the stationary page between the first two.
+class _SliceContext extends PaintingContext {
+  _SliceContext(super.containerLayer, super.estimatedBounds);
+  void end() => stopRecordingIfNeeded();
+}
+
+Offset _sheetShift(SceneNode? node, SceneNode? sheet) {
+  if (sheet == null) return Offset.zero;
+  for (; node != null; node = node.parent) {
+    if (node == sheet) return Offset(0, sheet.offsetY);
+  }
+  return Offset.zero;
 }
 
 /// Record each slice once. The screen and any later sheet replay exactly the
@@ -406,13 +535,19 @@ class _GlassImage {
 
 /// The same widgets stay mounted as their node moves, clips or fades.
 class _Placed extends SingleChildRenderObjectWidget {
-  _Placed(SceneNode node, {super.key, required bool Function(Offset) accepts, required Widget child})
+  factory _Placed(Scene scene, SceneNode node, {Key? key, required bool Function(Offset) accepts, required Widget child}) {
+    final sheet = scene.movingSheet;
+    final shift = _sheetShift(node, sheet);
+    return _Placed._(node, shift, key: key, accepts: (point) => accepts(point + _sheetShift(node, sheet)), child: child);
+  }
+
+  _Placed._(SceneNode node, Offset shift, {super.key, required bool Function(Offset) accepts, required Widget child})
     : id = node.id,
       super(
         child: PassOn(
           accepts: accepts,
           child: _Clipped(
-            node.visibleArea,
+            shift == Offset.zero ? node.visibleArea : node.visibleArea?.shift(-shift),
             child: Stack(
               clipBehavior: Clip.none,
               children: [
@@ -421,7 +556,10 @@ class _Placed extends SingleChildRenderObjectWidget {
                   top: 0,
                   width: node.frame.width,
                   height: node.frame.height,
-                  child: Transform(transform: node.toScene, child: Opacity(opacity: node.visibleOpacity, child: child)),
+                  child: Transform(
+                    transform: shift == Offset.zero ? node.toScene : (Matrix4.translationValues(0, -shift.dy, 0)..multiply(node.toScene)),
+                    child: Opacity(opacity: node.visibleOpacity, child: child),
+                  ),
                 ),
               ],
             ),

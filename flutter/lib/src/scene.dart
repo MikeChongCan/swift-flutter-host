@@ -593,6 +593,18 @@ class Scene {
   final _scrolls = <SceneNode>{};
   final _gestures = <SceneNode>{};
   final _sheets = <SceneNode>{};
+  // Only a single, vertically translated card can reuse the page below.
+  // Stacked sheets may themselves be part of another glass backdrop.
+  SceneNode? get singleSheet => _sheets.length == 1 ? _sheets.single : null;
+  SceneNode? get movingSheet {
+    final sheet = singleSheet;
+    if (sheet == null || sheet.offsetY == 0 || sheet.isTransformed || sheet.opacity != 1 || sheet.offsetX != 0) return null;
+    return sheet;
+  }
+
+  final sheetMotion = ValueNotifier(0);
+  bool onlySheetMotion = false;
+
   bool get hasSheets => _sheets.isNotEmpty;
   int get glassSheetCount => _sheets.where((node) => node.sheetGlassRadius != null).length;
   bool get hasGlassSheets => _sheets.any((node) => node.sheetGlassRadius != null);
@@ -648,6 +660,7 @@ class Scene {
 
   /// Applies one or more batches, in order.
   void apply(Uint8List bytes) {
+    onlySheetMotion = movingSheet != null;
     final reader = WireReader(bytes);
     while (reader.offset < bytes.length) {
       final start = reader.offset;
@@ -668,6 +681,7 @@ class Scene {
 
   void _operation(WireReader reader) {
     final op = reader.u8(), id = reader.i32();
+    if (onlySheetMotion && (op != 6 || id != singleSheet?.id)) onlySheetMotion = false;
     if (op == 0x70) {
       _dataImages[id] = EncodedPicture(reader.bytes(), () => loadedImages.value++, (error) => onImageError('data', error));
       return;
@@ -719,6 +733,7 @@ class Scene {
           ..offsetX = reader.f32()
           ..offsetY = reader.f32()
           ..degrees = reader.f32();
+        if (onlySheetMotion && (node.opacity != 1 || node.isTransformed || node.offsetX != 0)) onlySheetMotion = false;
       case 7:
         reports.add(reader.string());
       case 8:
@@ -1021,11 +1036,13 @@ class Scene {
     Set<int> childIds,
     void Function(SceneNode, double) paintChild, {
     void Function(SceneNode)? paintBackdrop,
+    VoidCallback? splitSheet,
     List<Object?>? Function()? backdropInputs,
   }) {
     final initial = canvas();
     final backdrop = hasGlassSheets ? paintBackdrop : null;
-    _draw(initial, childIds.isEmpty && backdrop == null ? null : _EmbeddedChildren(canvas, childIds, paintChild, backdrop), backdropInputs);
+    _draw(initial, childIds.isEmpty && backdrop == null && splitSheet == null
+        ? null : _EmbeddedChildren(canvas, childIds, paintChild, backdrop, splitSheet), backdropInputs);
   }
 
   void _draw(ui.Canvas canvas, _EmbeddedChildren? embedded, [List<Object?>? Function()? inputs]) {
@@ -1093,8 +1110,11 @@ class Scene {
       final backdrop = embedded.paintBackdrop;
       if (backdrop != null) canvas = embedded.paint(canvas, () => backdrop(node));
     }
+    final split = node.kind == NodeKind.sheet ? embedded?.splitSheet : null;
+    if (split != null) canvas = embedded!.paint(canvas, split);
     final opacity = isolated ? 1.0 : inheritedOpacity;
-    final position = node.frame.topLeft + ui.Offset(node.offsetX, node.offsetY);
+    // Record the card at rest. Its layer supplies the presentation offset.
+    final position = node.frame.topLeft + ui.Offset(node.offsetX, split == null ? node.offsetY : 0);
     // Snap the two edges in scene coordinates, once. A fractional parent must
     // not move all its descendants. Rotated or scaled subtrees keep their transform.
     final origin = parentOrigin == null || node.isTransformed ? null : parentOrigin + position;
@@ -1242,6 +1262,7 @@ class Scene {
     }
     // Distinguish a child from a sibling with the same local geometry.
     if (contributes) trace.add(null);
+    if (split != null) canvas = embedded!.paint(canvas, split);
     if (embedded != null && embedded.ids.contains(node.id)) {
       // The widget already applies visibleOpacity. Only a held button can
       // further dim it, even when a layer has reset the drawing opacity.
@@ -1259,7 +1280,8 @@ class Scene {
 }
 
 class _EmbeddedChildren {
-  _EmbeddedChildren(this.canvasForScene, this.ids, this.paintChild, this.paintBackdrop);
+  _EmbeddedChildren(this.canvasForScene, this.ids, this.paintChild, this.paintBackdrop, this.splitSheet);
+  final VoidCallback? splitSheet;
   final ui.Canvas Function() canvasForScene;
   final Set<int> ids;
   final void Function(SceneNode, double) paintChild;

@@ -495,7 +495,12 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
           FocusManager.instance.removeEarlyKeyEventHandler(_key);
         }
       }
-      _show();
+      if (scene.onlySheetMotion && !backChanged) {
+        scene.changed();
+        scene.sheetMotion.value++;
+      } else {
+        _show();
+      }
       final requests = [...scene.services];
       scene.services.clear();
       requests.forEach(_perform);
