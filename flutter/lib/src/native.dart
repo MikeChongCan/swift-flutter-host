@@ -4,7 +4,7 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' show PlatformDispatcher;
 
-import 'package:flutter/foundation.dart' show visibleForTesting;
+import 'package:flutter/foundation.dart' show kDebugMode, visibleForTesting;
 
 // The C interface of the Swift library: Sources/CHost/include/host.h, version 5.
 
@@ -155,8 +155,17 @@ class NativeLibrary {
   }
 
   /// `name` without prefix and ending. On Android the plugin has loaded it already, on the main thread.
-  factory NativeLibrary.open(String name) =>
-      NativeLibrary(DynamicLibrary.open(Platform.isWindows ? '$name.dll' : 'lib$name.so'));
+  factory NativeLibrary.open(String name) {
+    if (kDebugMode && Platform.isAndroid) {
+      final path = _androidDebugLibraryPath(name);
+      if (path != null) {
+        final native = NativeLibrary(DynamicLibrary.open(path));
+        native.log('SwiftHostDev Dart loaded $path');
+        return native;
+      }
+    }
+    return NativeLibrary(DynamicLibrary.open(Platform.isWindows ? '$name.dll' : 'lib$name.so'));
+  }
 
   final DynamicLibrary library;
 
@@ -240,6 +249,27 @@ extension NativeStats on NativeLibrary {
 }
 
 Uint8List _copy(Pointer<NativeType> memory, int length) => Uint8List.fromList(memory.cast<Uint8>().asTypedList(length));
+
+String? _androidDebugLibraryPath(String name) {
+  // Java publishes the path after JNI registration. Platform.environment can cache an older snapshot.
+  final getenv = _process.lookupFunction<Pointer<Uint8> Function(Pointer<Uint8>), Pointer<Uint8> Function(Pointer<Uint8>)>('getenv');
+  final bytes = utf8.encode('SWIFT_HOST_DEBUG_LIBRARY_$name');
+  final key = allocate<Uint8>(bytes.length + 1);
+  try {
+    key.asTypedList(bytes.length + 1)
+      ..setAll(0, bytes)
+      ..[bytes.length] = 0;
+    final value = getenv(key);
+    if (value == nullptr) return null;
+    var length = 0;
+    while (value[length] != 0) {
+      length++;
+    }
+    return utf8.decode(value.asTypedList(length));
+  } finally {
+    free(key);
+  }
+}
 
 final _process = Platform.isWindows ? DynamicLibrary.open('ucrtbase.dll') : DynamicLibrary.process();
 final _malloc = _process.lookupFunction<Pointer<Void> Function(IntPtr), Pointer<Void> Function(int)>('malloc');

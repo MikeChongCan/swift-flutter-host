@@ -1,0 +1,210 @@
+#!/usr/bin/env python3
+"""Deploy a Swift-only update to a dedicated Android debug app over adb."""
+
+import argparse
+import hashlib
+from pathlib import Path
+import re
+import shlex
+import subprocess
+import sys
+import time
+
+
+APP_IDS = {"todo": "dev.swifthost.examples.todo", "gate0": "dev.gate.gate0"}
+DEV_FOLDER = "files/swift-host-dev"
+STARTUP_TIMEOUT = 30
+GATE_TIMEOUT = 240
+LOG_LINE = re.compile(r"^[VDIWEF]/(\S+)\s*\(\s*\d+\): (.*)$")
+RESTART_CHECKS = {
+    "4b-hot-restarts", "4c-restart-between-wake-and-drain", "4d-engine-ends-then-starts",
+    "4e-engine-starts-then-ends", "4f-nothing-lost",
+}
+
+
+class DeployError(RuntimeError):
+    pass
+
+
+def sha256(path):
+    digest = hashlib.sha256()
+    with path.open("rb") as source:
+        for block in iter(lambda: source.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def verified_apk(path):
+    expected = path.with_suffix(".apk.sha256").read_text(encoding="ascii").strip().lower()
+    actual = sha256(path)
+    if actual != expected:
+        raise DeployError(f"{path} does not match its verified APK digest")
+    return actual
+
+
+def adb(*args, check=True, stdin=None, timeout=STARTUP_TIMEOUT):
+    result = subprocess.run(["adb", *args], stdin=subprocess.DEVNULL if stdin is None else stdin, capture_output=True, text=True,
+                            errors="replace", timeout=timeout)
+    if check and result.returncode:
+        raise DeployError(f"adb {' '.join(args)} failed: {(result.stderr or result.stdout).strip()}")
+    return result
+
+
+def shell(*args, **options):
+    # adb passes the whole command to the device's shell. -T preserves binary stdin.
+    return adb("shell", "-T", shlex.join(args), **options)
+
+
+class Phone:
+    def __init__(self, app):
+        self.base_id = APP_IDS[app]
+        self.package = self.base_id + ".speed"
+        self.lib = f"lib{app}.so"
+
+    def run_as(self, *args, **options):
+        return shell("run-as", self.package, *args, **options)
+
+    def installed_digest(self):
+        result = shell("pm", "path", self.package, check=False)
+        if result.returncode in (0, 1) and not (result.stdout.strip() or result.stderr.strip()):
+            return None
+        paths = result.stdout.strip().splitlines()
+        if result.returncode or len(paths) != 1 or not paths[0].startswith("package:"):
+            raise DeployError(f"Cannot locate the single installed APK for {self.package}: {result.stdout or result.stderr}")
+        return self.remote_digest(paths[0].removeprefix("package:"))
+
+    def remote_digest(self, path):
+        digest = self.run_as("sha256sum", path).stdout.split()
+        if not digest or not re.fullmatch(r"[a-f0-9]{64}", digest[0]):
+            raise DeployError(f"No SHA-256 digest from the phone for {path}")
+        return digest[0]
+
+    def install(self, apk, digest):
+        if self.installed_digest() == digest:
+            print("Debug APK already installed", flush=True)
+            return
+        adb("install", "-r", str(apk), timeout=120)
+        if self.installed_digest() != digest:
+            raise DeployError(f"Installed APK for {self.package} differs from {apk}")
+        print("Installed debug APK", flush=True)
+
+    def stage_library(self, source, digest):
+        shell("am", "force-stop", self.package)
+        target = f"{DEV_FOLDER}/{self.lib}"
+        self.run_as("mkdir", "-p", DEV_FOLDER)
+        staged = self.run_as("mktemp", f"{DEV_FOLDER}/transfer.XXXXXXXX").stdout.strip()
+        try:
+            with source.open("rb") as contents:
+                self.run_as("sh", "-c", f"cat > {shlex.quote(staged)}", stdin=contents, timeout=120)
+            if self.remote_digest(staged) != digest:
+                raise DeployError(f"Transferred {self.lib} does not match {source}")
+            self.run_as("chmod", "400", staged)
+            self.run_as("mv", "-f", staged, target)
+        finally:
+            self.run_as("rm", "-f", staged, check=False)
+
+    def deploy(self, source, digest, *, gate):
+        started = time.monotonic()
+        self.stage_library(source, digest)
+        print(f"Transferred and verified {self.lib} in {time.monotonic() - started:.2f}s", flush=True)
+        # Restrict the log to this launch and PID without clearing anyone else's logcat.
+        start = shell("date", "+%m-%d %H:%M:%S.000").stdout.strip()
+        launched = shell("am", "start", "-W", "-n", f"{self.package}/{self.base_id}.MainActivity")
+        if "Status: ok" not in launched.stdout:
+            raise DeployError(f"{self.package} did not start: {launched.stdout or launched.stderr}\n{self.load_diagnostics(start)}")
+        pid = self.pid()
+        deadline = time.monotonic() + (GATE_TIMEOUT if gate else STARTUP_TIMEOUT)
+        while pid:
+            lines = self.log(start, pid)
+            if any(line.startswith("Java could not load ") for tag, line in lines if tag == "SwiftHostDev"):
+                raise DeployError("The Java override loader failed:\n" + "\n".join(line for _, line in lines))
+            verified = same_library(lines, f"/{self.package}/{DEV_FOLDER}/{self.lib}")
+            gate_lines = [line for tag, line in lines if tag == "GATE" and line.startswith("GATE G0 ")]
+            if verified and (not gate or any(line.startswith("GATE G0 DONE ") for line in gate_lines)):
+                return gate_lines
+            if time.monotonic() >= deadline:
+                raise DeployError("Timed out waiting for the Java and Dart overrides and the requested checks:\n"
+                                  + "\n".join(line for _, line in lines[-20:]))
+            time.sleep(1)
+            if self.pid() != pid:
+                break
+        raise DeployError(f"{self.package} process exited before verification\n{self.load_diagnostics(start)}")
+
+    def load_diagnostics(self, start):
+        return "\n".join(line for tag, line in self.log(start) if tag == "SwiftHostDev" and f"/{self.package}/" in line)
+
+    def pid(self):
+        value = shell("pidof", "-s", self.package, check=False).stdout.strip()
+        return value if value.isdecimal() else None
+
+    @staticmethod
+    def log(start, pid=None):
+        scope = [f"--pid={pid}"] if pid else []
+        output = adb("logcat", "-t", start, "-v", "brief", *scope,
+                     "SwiftHostDev:I", "GATE:I", "AndroidRuntime:E", "flutter:E", "*:S").stdout
+        return [match.groups() for line in output.splitlines() if (match := LOG_LINE.fullmatch(line))]
+
+
+def same_library(lines, target_suffix):
+    java_paths = {line.removeprefix("Java loaded ") for tag, line in lines
+                  if tag == "SwiftHostDev" and line.startswith("Java loaded ")}
+    dart_paths = {line.removeprefix("SwiftHostDev Dart loaded ") for tag, line in lines
+                  if tag == "GATE" and line.startswith("SwiftHostDev Dart loaded ")}
+    return len(java_paths) == 1 and java_paths == dart_paths and next(iter(java_paths)).endswith(target_suffix)
+
+
+def verdict(lines):
+    done = [line.removeprefix("GATE G0 DONE ") for line in lines if line.startswith("GATE G0 DONE ")]
+    checks = [match.groups() for line in lines if (match := re.match(r"^GATE G0 (\S+) (PASS|FAIL)(?: |$)", line))]
+    if (done != [f"{len(checks)}/{len(checks)}"] or any(status != "PASS" for _, status in checks)
+            or not RESTART_CHECKS.issubset(name for name, _ in checks)
+            or not any(line.startswith("GATE G0 info build=debug ") for line in lines)):
+        raise DeployError("Gate 0 did not pass the complete debug run:\n" + "\n".join(lines))
+    # Check outcomes and order must match. The diagnostic text contains measured times.
+    return checks
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("app", choices=APP_IDS)
+    parser.add_argument("artifact_dir", type=Path, help="directory produced by tools/dev-android")
+    args = parser.parse_args()
+    phone = Phone(args.app)
+    apk = args.artifact_dir / "app-debug.apk"
+    apk_digest = verified_apk(apk)
+    incremental = args.artifact_dir / phone.lib
+    libraries = [("incremental", incremental, sha256(incremental))]
+    if args.app == "gate0":
+        clean = args.artifact_dir / "clean" / phone.lib
+        libraries.insert(0, ("clean", clean, sha256(clean)))
+
+    # Both apps take the phone's screen. Keep their deployments from overlapping.
+    lock = "/data/local/tmp/.swift-host-dev.lock"
+    shell("mkdir", lock)
+    try:
+        phone.install(apk, apk_digest)
+        runs = []
+        for name, path, digest in libraries:
+            started = time.monotonic()
+            lines = phone.deploy(path, digest, gate=args.app == "gate0")
+            print(f"{name}: Java and Dart loaded {phone.lib} (SHA-256 {digest}) in a {time.monotonic() - started:.2f}s run",
+                  flush=True)
+            if args.app == "gate0":
+                runs.append(lines)
+                for line in lines:
+                    if line.startswith("GATE G0 DONE "):
+                        print(f"{name}: {line}", flush=True)
+        if args.app == "gate0":
+            clean, changed = map(verdict, runs)
+            if clean != changed:
+                raise DeployError(f"Gate 0 check outcomes differ between clean and incremental: {clean} vs {changed}")
+            print("Gate 0 clean and incremental check outcomes match")
+    finally:
+        shell("rmdir", lock, check=False)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (DeployError, OSError, subprocess.TimeoutExpired, UnicodeError) as error:
+        sys.exit(f"dev-android-phone: {error}")

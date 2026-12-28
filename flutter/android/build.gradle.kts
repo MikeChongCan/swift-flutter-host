@@ -10,6 +10,15 @@ android {
     }
 }
 
+androidComponents {
+    onVariants { variant ->
+        // Flutter can create a debuggable profile variant. Only debug compiles the override loader.
+        if (variant.buildType != "debug") {
+            variant.sources.java?.addStaticSourceDirectory("src/packaged/java")
+        }
+    }
+}
+
 kotlin {
     compilerOptions {
         jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17

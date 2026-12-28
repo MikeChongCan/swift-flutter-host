@@ -1,12 +1,14 @@
 #!/bin/sh
-# Exercise the plugin's actual attach sequence on a JVM, counting calls at
-# the Android and JNI boundaries. A recreated engine gets a new plugin.
+# Exercise attach and both library loaders on a JVM, counting calls at the Android and JNI boundaries.
 set -eu
 cd "$(dirname "$0")/../.."
 dir=$(mktemp -d)
 trap 'rm -rf "$dir"' EXIT
+for variant in debug packaged; do
 {
   cat <<'JAVA'
+import java.io.File;
+
 class SwiftHostPlugin {
   @interface NonNull {}
   @interface Nullable {}
@@ -32,8 +34,17 @@ class SwiftHostPlugin {
     }
   }
   static class MediaPicker { static void attach(ActivityPluginBinding binding) {} }
-  static class FlutterPluginBinding {
-    Object getApplicationContext() { return this; }
+  static class ApplicationInfo {
+    static final int FLAG_DEBUGGABLE = 2;
+    int flags = FLAG_DEBUGGABLE;
+  }
+  static class Context {
+    final ApplicationInfo info = new ApplicationInfo();
+    ApplicationInfo getApplicationInfo() { return info; }
+    File getFilesDir() { return new File("."); }
+  }
+  static class FlutterPluginBinding extends Context {
+    Context getApplicationContext() { return this; }
   }
   static class Looper {
     static int myLooper() { return 1; }
@@ -49,7 +60,28 @@ class SwiftHostPlugin {
     static void prepare(Object context) {}
     static void watch(Object context) {}
   }
-  static class System { static void loadLibrary(String name) {} }
+  static String overridePath, environment, loadedLog;
+  static int packagedLoads, overrideLoads;
+  static boolean rejectOverride;
+  static class ErrnoException extends Exception {}
+  static class Os {
+    static void setenv(String name, String value, boolean replace) throws ErrnoException {
+      environment = name + "=" + value;
+    }
+  }
+  static class Log {
+    static void i(String tag, String message) { loadedLog = tag + " " + message; }
+    static void e(String tag, String message, Throwable error) {}
+  }
+  static class System {
+    static void loadLibrary(String name) { packagedLoads++; }
+    static void load(String path) {
+      overrideLoads++;
+      if (rejectOverride) throw new UnsatisfiedLinkError(path);
+      overridePath = path;
+    }
+    static String mapLibraryName(String name) { return "lib" + name + ".so"; }
+  }
   static String libraryName(Object context) { return "test"; }
   static int folders, registrations, refreshes;
   static void setFolders(Object context) { folders++; }
@@ -62,8 +94,11 @@ JAVA
     p
   }
   /public void onAttachedToActivity(/,/^  }$/p' flutter/android/src/main/java/dev/swift_host/SwiftHostPlugin.java
+  sed -n '/^final class SwiftLibraryLoader /,$p' \
+    "flutter/android/src/$variant/java/dev/swift_host/SwiftLibraryLoader.java" |
+    sed 's/^final class SwiftLibraryLoader /static final class SwiftLibraryLoader /'
   cat <<'JAVA'
-  public static void main(String[] args) {
+  public static void main(String[] args) throws Exception {
     var activity = new ActivityPluginBinding();
     new SwiftHostPlugin().onAttachedToActivity(activity);
     activity.createView();
@@ -76,8 +111,36 @@ JAVA
       throw new AssertionError("folder setup " + folders + ", native registration " + registrations);
     if (SystemServices.context != second || refreshes != 2)
       throw new AssertionError("second engine did not attach");
+    if (packagedLoads != 1 || overrideLoads != 0) throw new AssertionError("missing override did not use the packaged library");
+    Context context = new Context() {
+      @Override public File getFilesDir() { return new File(args[1]); }
+    };
+    File override = new File(context.getFilesDir(), "swift-host-dev/libtest.so");
+    if (!override.getParentFile().mkdir() || !override.createNewFile()) throw new AssertionError("test fixture exists");
+    SwiftLibraryLoader.load(context, "test");
+    if (args[0].equals("debug")) {
+      if (!override.getAbsolutePath().equals(overridePath)
+          || !("SWIFT_HOST_DEBUG_LIBRARY_test=" + overridePath).equals(environment)
+          || !("SwiftHostDev Java loaded " + overridePath).equals(loadedLog)
+          || registrations != 2 || packagedLoads != 1)
+        throw new AssertionError("the registered override and its path must be visible to Dart");
+      rejectOverride = true;
+      try {
+        SwiftLibraryLoader.load(context, "test");
+        throw new AssertionError("failed override must stop startup");
+      } catch (LinkageError expected) {
+        if (packagedLoads != 1) throw new AssertionError("failed override loaded the packaged library");
+      }
+      context.info.flags = 0;
+      SwiftLibraryLoader.load(context, "test");
+      if (packagedLoads != 2 || overrideLoads != 2) throw new AssertionError("non-debuggable app tried the override");
+    } else if (packagedLoads != 2 || overrideLoads != 0 || environment != null || loadedLog != null) {
+      throw new AssertionError("packaged variant used the override");
+    }
+    if (!override.delete() || !override.getParentFile().delete()) throw new AssertionError("test fixture cleanup failed");
   }
 }
 JAVA
 } > "$dir/SwiftHostPlugin.java"
-java "$dir/SwiftHostPlugin.java"
+java "$dir/SwiftHostPlugin.java" "$variant" "$dir"
+done

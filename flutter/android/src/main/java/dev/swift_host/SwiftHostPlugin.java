@@ -35,8 +35,7 @@ public final class SwiftHostPlugin implements FlutterPlugin, ActivityAware {
     if (!libraryReady) setFolders(binding.getApplicationContext());
     SystemTimeZone.prepare(binding.getApplicationContext());
     if (!libraryReady) {
-      System.loadLibrary(libraryName(binding.getApplicationContext()));
-      TextChannel.register();
+      SwiftLibraryLoader.load(binding.getApplicationContext(), libraryName(binding.getApplicationContext()));
       libraryReady = true;
     }
     SystemTimeZone.watch(binding.getApplicationContext());
