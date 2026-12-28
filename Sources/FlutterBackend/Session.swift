@@ -65,6 +65,8 @@ public final class Session {
     }
 
     func tearDown() {
+        // An escaped backend must never measure with a retired isolate's callback.
+        (backend.measurer as? DartTextMeasurer)?.close()
         field = nil
         graph.tearDown()
         // Dart does not listen any more.
@@ -187,11 +189,22 @@ public final class Session {
         step(at: time)
     }
 
+    func setLocale(_ tag: String) {
+        // Respect an explicit application language. A Flutter root does not
+        // necessarily run App.main, and Android Foundation defaults to en_001.
+        let locale = _AppLocale.locale ?? Locale(identifier: tag)
+        graph.setEnvironment {
+            $0.locale = locale
+            $0.calendar.locale = locale
+        }
+    }
+
     func followTimeZone() {
         let defaults = EnvironmentValues()
         graph.setEnvironment {
             $0.timeZone = defaults.timeZone
             $0.calendar = defaults.calendar
+            $0.calendar.locale = $0.locale
         }
     }
 

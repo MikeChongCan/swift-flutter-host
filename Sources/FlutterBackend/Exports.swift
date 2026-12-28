@@ -19,23 +19,16 @@ private func call(session: Int32?, _ body: @MainActor () -> Void) -> UnsafePoint
     return record
 }
 
-@MainActor private var measurer: DartTextMeasurer?
 @MainActor private var nextSession: Int32 = 0
-
-/// Nothing of the session calls Dart afterwards.
-@MainActor private func disconnect() {
-    sf_pump_detach()
-    sf_native_timer_cancel()
-    measurer?.close()
-    measurer = nil
-}
 
 /// Ends the session, inside a call from Dart.
 @MainActor private func detach() {
-    disconnect()
+    sf_pump_detach()
+    sf_native_timer_cancel()
     let session = Session.current
     Session.current = nil
     session?.tearDown()
+    if session != nil && !sf_select_engine(-1) { HostLog.write("error: cannot disconnect activity services") }
 }
 
 @_cdecl("sf_attach")
@@ -48,7 +41,7 @@ public func sf_attach(_ info: UnsafePointer<sf_attach_info>) -> UnsafePointer<sf
         guard Session.makeScene != nil else { return false }
         // A hot restart ends the isolate without a word: its session is still here.
         detach()
-        return Calls.startPump()
+        return Calls.startPump() && sf_select_engine(info.engine)
     }
     guard isReady else { return nil }
     // Before the app: it asks for notifications when it is launched.
@@ -59,7 +52,6 @@ public func sf_attach(_ info: UnsafePointer<sf_attach_info>) -> UnsafePointer<sf
         // Work of the last session, before the app builds its new state.
         Calls.drain(isAnswer: false)
         let dart = DartTextMeasurer(measure)
-        measurer = dart
         nextSession += 1
         Session.current = Session(
             id: nextSession, measurer: dart, images: images,
@@ -99,7 +91,7 @@ public func sf_timers(_ session: Int32) -> UnsafePointer<sf_record> { callFromDa
 
 @_cdecl("sf_event")
 public func sf_event(_ session: Int32, _ node: Int32, _ type: Int32, _ a: Double, _ b: Double, _ c: Double, _ text: UnsafePointer<UInt8>?, _ length: Int32) -> UnsafePointer<sf_record> {
-    if type == -70 || type == -71 {
+    if type == -70 || type == -71 || type == -72 {
         guard length >= 0, text != nil || length == 0 else {
             return callFromDart(session: session) { HostLog.write("error: invalid event text") }
         }
@@ -107,6 +99,8 @@ public func sf_event(_ session: Int32, _ node: Int32, _ type: Int32, _ a: Double
         return callFromDart(session: session) {
             if type == -70 {
                 Session.current?.key(node: node, scalar: a, modifiers: b, phase: c, characters: string)
+            } else if type == -72 {
+                Session.current?.setLocale(string)
             } else {
                 Session.current?.openLink(string)
             }

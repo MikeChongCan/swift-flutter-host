@@ -247,6 +247,7 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
     SwiftHostBinding.library = native;
     SwiftHostBinding.host = this;
     binding.addObserver(this);
+    didChangeLocales(binding.platformDispatcher.locales);
     final initial = binding.platformDispatcher.defaultRouteName;
     if (Uri.tryParse(initial)?.hasScheme == true) openURL(initial);
     binding.scheduleFrame();
@@ -261,7 +262,10 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
       _advertiseBack();
     }
     native.detach(session);
-    if (SwiftHostBinding.host == this) SwiftHostBinding.host = null;
+    if (SwiftHostBinding.host == this) {
+      SwiftHostBinding.host = null;
+      SwiftHostBinding.library = null;
+    }
     WidgetsBinding.instance.removeObserver(this);
     if (_listeningForKeys) FocusManager.instance.removeEarlyKeyEventHandler(_key);
     _timer?.cancel();
@@ -538,6 +542,7 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
 
   void _frame() {
     onFrameStart?.call();
+    if (_isClosed) return;
     if (!_hasView) _useWindow();
     var time = WidgetsBinding.instance.currentSystemFrameTimeStamp.inMicroseconds / 1e6;
     // Flutter's first frame has no vsync and so no timestamp.
@@ -550,8 +555,11 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
       _sentDisplayCorner = _metrics.displayCorner;
       send(HostEvent.displayCorner, 0, _sentDisplayCorner ?? -1);
     }
-    _writeMetrics(_frameMetrics.ref, _metrics);
-    void step() => _call(() => native.frame(session, time, _frameMetrics));
+    // A reply above or during scrolling can close the host and free its metrics.
+    void step() => _call(() {
+      _writeMetrics(_frameMetrics.ref, _metrics);
+      return native.frame(session, time, _frameMetrics);
+    });
     final hasMoved = _sendScrolls();
     step();
     _anchorScrolls(step);
@@ -659,6 +667,12 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
 
   // MARK: Lifecycle
 
+  @override
+  void didChangeLocales(List<Locale>? locales) {
+    if (locales == null || locales.isEmpty) return;
+    _textEvent(-72, 0, 0, 0, 0, locales.first.toLanguageTag());
+  }
+
   static int _phaseOf(AppLifecycleState? state) => switch (state) {
     AppLifecycleState.inactive => 1,
     AppLifecycleState.hidden || AppLifecycleState.paused || AppLifecycleState.detached => 2,
@@ -667,10 +681,8 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.detached) {
-      close();
-      return;
-    }
+    // A retained engine can have no activity between two views. Engine death
+    // disconnects the pump. Only close or replacement ends this graph.
     final phase = _phaseOf(state);
     if (phase == _phase) return;
     _phase = phase;

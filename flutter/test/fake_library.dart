@@ -11,6 +11,9 @@ class FakeLibrary implements NativeLibrary {
   Uint8List? _next;
   final events = <String>[];
   bool canGoBack = false;
+  int sessionID = 0;
+  final locales = <(int, String)>[];
+  final edits = <(int, int)>[];
   void Function(NativeViewMetrics)? onMetrics;
   final _record = allocate<NativeRecord>(sizeOf<NativeRecord>());
 
@@ -25,7 +28,7 @@ class FakeLibrary implements NativeLibrary {
     _next = null;
     _record.ref
       ..flags = canGoBack ? 4 : 0
-      ..session = 1
+      ..session = sessionID
       ..deadline = -1
       ..batchLength = bytes?.length ?? 0;
     if (bytes != null) {
@@ -57,6 +60,7 @@ class FakeLibrary implements NativeLibrary {
   Uint8List images = Uint8List(0);
   @override
   Pointer<NativeRecord> Function(Pointer<AttachInfo>) get attach => (info) {
+    sessionID++;
     onMetrics?.call(info.ref.metrics);
     images = Uint8List.fromList(info.ref.images.asTypedList(info.ref.imagesLength));
     return _answer();
@@ -76,6 +80,11 @@ class FakeLibrary implements NativeLibrary {
     return _answer();
   };
   @override
+  Pointer<NativeRecord> Function(int, int) get phase => (session, phase) {
+    events.add('phase $session $phase');
+    return _answer();
+  };
+  @override
   SessionCall get drain => (_) => _answer();
   @override
   SessionCall get back => (session) {
@@ -84,7 +93,11 @@ class FakeLibrary implements NativeLibrary {
     return _answer()..ref.flags |= 8;
   };
   @override
-  Pointer<NativeRecord> Function(int, int, int, double, double, double, Pointer<Uint8>, int) get event => (_, node, event, a, b, c, data, length) {
+  Pointer<NativeRecord> Function(int, int, int, double, double, double, Pointer<Uint8>, int) get event => (session, node, event, a, b, c, data, length) {
+    if (event == -72) {
+      locales.add((session, utf8.decode(data.asTypedList(length))));
+      return _answer();
+    }
     if (event == -70 || event == -71) {
       final text = utf8.decode(data.asTypedList(length));
       events.add(event == -70 ? 'key $node $a $b $c $text' : 'link $text');
@@ -101,7 +114,8 @@ class FakeLibrary implements NativeLibrary {
     return _answer();
   };
   @override
-  Pointer<NativeRecord> Function(int, int, int, Pointer<Uint8>, int, int, int, int) get edit => (_, node, _, text, length, start, end, _) {
+  Pointer<NativeRecord> Function(int, int, int, Pointer<Uint8>, int, int, int, int) get edit => (session, node, sequence, text, length, start, end, _) {
+    edits.add((session, sequence));
     lastEdit = Uint8List.fromList(text.asTypedList(length));
     events.add('edit $node "${utf8.decode(text.asTypedList(length))}" $start..$end');
     return _answer();

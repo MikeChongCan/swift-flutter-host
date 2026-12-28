@@ -35,6 +35,15 @@ final class TextChannel {
 
   static native void register();
 
+  @Keep
+  static void session(long number) {
+    FlutterEngine engine = number < 0 ? null : FlutterEngine.engineForId(number);
+    SwiftHostPlugin plugin = engine == null ? null : (SwiftHostPlugin) engine.getPlugins().get(SwiftHostPlugin.class);
+    if (number >= 0 && plugin == null) throw new IllegalStateException("No Swift host for engine " + number);
+    waiting.clear();
+    SwiftHostPlugin.select(plugin);
+  }
+
   static native void engineEnded(long engine);
 
   /**

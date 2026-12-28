@@ -10,7 +10,6 @@ import androidx.annotation.Keep;
 import io.flutter.embedding.engine.plugins.activity.ActivityPluginBinding;
 import io.flutter.plugin.common.PluginRegistry;
 import java.nio.charset.StandardCharsets;
-import java.util.ArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import org.json.JSONArray;
@@ -20,7 +19,6 @@ import org.json.JSONObject;
 @Keep
 final class Activities implements PluginRegistry.ActivityResultListener {
   private static final Activities listener = new Activities();
-  private static final ArrayList<ActivityPluginBinding> bindings = new ArrayList<>();
   static final Handler main = new Handler(Looper.getMainLooper());
   static final ExecutorService worker = Executors.newSingleThreadExecutor();
   static ActivityPluginBinding owner;
@@ -28,8 +26,9 @@ final class Activities implements PluginRegistry.ActivityResultListener {
   static String action;
 
   static void showApp(Activity from) {
-    if (!bindings.isEmpty()) {
-      int id = bindings.get(bindings.size() - 1).getActivity().getTaskId();
+    ActivityPluginBinding binding = SwiftHostPlugin.activeActivity();
+    if (binding != null) {
+      int id = binding.getActivity().getTaskId();
       for (ActivityManager.AppTask task : from.getSystemService(ActivityManager.class).getAppTasks()) {
         if (task.getTaskInfo().id != id) continue;
         task.moveToFront();
@@ -46,19 +45,19 @@ final class Activities implements PluginRegistry.ActivityResultListener {
   }
 
   static void attach(ActivityPluginBinding binding) {
-    bindings.add(binding);
     binding.addActivityResultListener(listener);
     binding.addRequestPermissionsResultListener(CameraOutput.permission);
     if (pending != 0 && owner == null) owner = binding;
   }
 
-  static void detach(ActivityPluginBinding binding, boolean changing) {
+  static void detach(ActivityPluginBinding binding) {
     binding.removeActivityResultListener(listener);
     binding.removeRequestPermissionsResultListener(CameraOutput.permission);
-    bindings.remove(binding);
-    if (binding != owner) return;
     owner = null;
-    if (!changing) finish(pending, new JSONArray());
+  }
+
+  static void cancelPending() {
+    finish(pending, new JSONArray());
   }
 
   static native void result(int id, byte[] values);
@@ -92,7 +91,8 @@ final class Activities implements PluginRegistry.ActivityResultListener {
   }
 
   static boolean start(int id, byte[] payload) {
-    if (bindings.isEmpty()) return false;
+    ActivityPluginBinding binding = SwiftHostPlugin.activeActivity();
+    if (binding == null) return false;
     try {
       JSONObject options = new JSONObject(new String(payload, StandardCharsets.UTF_8));
       String command = options.getJSONArray("action").getString(0);
@@ -101,7 +101,7 @@ final class Activities implements PluginRegistry.ActivityResultListener {
         return true;
       }
       if ("shortcuts".equals(command)) {
-        if (!Shortcuts.set(bindings.get(bindings.size() - 1).getActivity(), options)) return false;
+        if (!Shortcuts.set(binding.getActivity(), options)) return false;
         result(id, "[]".getBytes(StandardCharsets.UTF_8));
         return true;
       }
@@ -111,7 +111,7 @@ final class Activities implements PluginRegistry.ActivityResultListener {
         return true;
       }
       if ("hasCamera".equals(command)) {
-        if (!CameraOutput.available(bindings.get(bindings.size() - 1).getActivity())) return false;
+        if (!CameraOutput.available(binding.getActivity())) return false;
         result(id, "[]".getBytes(StandardCharsets.UTF_8));
         return true;
       }
@@ -123,7 +123,7 @@ final class Activities implements PluginRegistry.ActivityResultListener {
       }
       if (pending != 0) return false;
       action = command;
-      owner = bindings.get(bindings.size() - 1);
+      owner = binding;
       pending = id;
       switch (action) {
         case "camera":

@@ -310,6 +310,51 @@ struct Batch {
         return Batch(session.takeBatch() ?? [])
     }
 
+    @Test func aSecondSessionAcceptsItsFirstEditAndKeyboardInset() throws {
+        struct Entry: View {
+            @State private var value = ""
+            var body: some View {
+                VStack {
+                    SecureField("Entry", text: $value)
+                    Button("Next") {}.disabled(value.isEmpty)
+                }
+            }
+        }
+        defer { Session.current = nil }
+        for id: Int32 in [1, 2] {
+            let host = Session(id: id, measurer: text, size: CGSize(width: 300, height: 600), pixelRatio: 2, time: 100, phase: .active) {
+                ViewGraph(rootView: Entry(), backend: $0)
+            }
+            Session.current = host
+            let tag = id == 1 ? "fr-CA" : "de-AT"
+            host.setLocale(tag)
+            host.followTimeZone()
+            let first = frame(host, 100)
+            #expect(host.graph._environment.locale == Locale(identifier: tag))
+            #expect(host.graph._environment.calendar.locale == Locale(identifier: tag))
+            let field = try #require(first.fields.first), button = try #require(first.buttons.first)
+            let y = try #require(host.backend.node(field)?.frame.minY)
+            #expect(first.buttonFlags[button].map { $0 & 1 } == 0)
+            if id == 2 {
+                let stale = Calls.run(session: 1) { Issue.record("Retired session reached the new graph") }
+                #expect(stale.pointee.session == 2)
+                sf_detach(1)
+            }
+            _ = Calls.run(session: id) { host.handle(.focusGained, node: field, a: 0) }
+            _ = Calls.run(session: id) { host.edit(.init(text: "x", selection: 1..<1), node: field, sequence: 1) }
+            #expect(host.field?.observed.text == "x")
+            #expect(host.stats.order_errors == 0)
+            var metrics = sf_view_metrics()
+            metrics.font_scale = 1
+            metrics.keyboard.bottom = 180
+            host.setMetrics(metrics)
+            let changed = frame(host, 101)
+            #expect(changed.buttonFlags[button].map { $0 & 1 } == 1)
+            #expect(try #require(host.backend.node(field)?.frame.minY) < y)
+            sf_detach(id)
+        }
+    }
+
     @Test func closingSessionReleasesWindow() {
         weak var graph: ViewGraph?
         do {
