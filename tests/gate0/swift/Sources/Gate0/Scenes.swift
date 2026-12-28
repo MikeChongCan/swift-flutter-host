@@ -5,10 +5,12 @@ import Foundation
 import Observation
 import _SwiftUICore
 
-enum SceneNumber: Int32 { case texts = 0, life, deep, fields, look, services, notify, foundation, activities, media, session2 }
+enum SceneNumber: Int32 { case texts = 0, life, deep, fields, look, services, notify, foundation, activities, media, session2, sheet, sheetNoDate, sheetPlain }
 
 @MainActor func makeScene(_ number: Int32, _ backend: any RenderBackend) -> ViewGraph {
     switch SceneNumber(rawValue: number) {
+    case .sheet, .sheetNoDate, .sheetPlain:
+        return ViewGraph(rootView: SheetProfile(scene: SceneNumber(rawValue: number)!), backend: backend)
     case .session2: return ViewGraph(rootView: SecondSession(), backend: backend)
     case .texts: return ViewGraph(rootView: Texts(), backend: backend)
     case .life, nil: return ViewGraph(rootView: Life(), backend: backend)
@@ -175,5 +177,68 @@ private struct Fields: View {
             Button("select all") { model.selection = TextSelection(range: model.note.startIndex..<model.note.endIndex) }
         }
         .buttonStyle(.plain)
+    }
+}
+
+// The same state and controls on each opening. The two smaller scenes isolate
+// date formatting and the cost of the presentation without form controls.
+private struct SheetProfile: View {
+    let scene: SceneNumber
+    @State private var editing = false
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Button("Bake bread") { editing = true }
+                Text("Wash the sheets")
+                Text("Sort the books")
+            }
+            .navigationTitle("Home")
+            .sheet(isPresented: $editing) {
+                if scene == .sheetPlain { Text("Edit Task") }
+                else { ProfileEditor(includeDate: scene == .sheet) }
+            }
+        }
+    }
+}
+
+private struct ProfileEditor: View {
+    let includeDate: Bool
+    @Environment(\.dismiss) private var dismiss
+    @State private var title = "Bake bread"
+    @State private var notes = "Start the dough tonight"
+    @State private var list = "Home"
+    @State private var priority = "High"
+    @State private var hasDueDate = true
+    @State private var dueDate = Date(timeIntervalSince1970: 1_767_355_200)
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("Title", text: $title)
+                    TextField("Notes", text: $notes, axis: .vertical).lineLimit(2...5)
+                }
+                Section {
+                    Picker("List", selection: $list) {
+                        ForEach(["Home", "Garden", "Errands"], id: \.self) { Text($0).tag($0) }
+                    }
+                    Picker("Priority", selection: $priority) {
+                        ForEach(["Low", "Normal", "High"], id: \.self) { Text($0).tag($0) }
+                    }
+                }
+                Section {
+                    Toggle("Due date", isOn: $hasDueDate)
+                    if includeDate && hasDueDate { DatePicker("Due", selection: $dueDate) }
+                } footer: {
+                    Text("Allow notifications in Settings to receive a reminder when a task is due.")
+                }
+            }
+            .navigationTitle("Edit Task")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) { Button("Save") { dismiss() } }
+            }
+        }
     }
 }
