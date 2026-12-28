@@ -142,6 +142,11 @@ enum {
     SF_SERVICE_DONE = 1,
 };
 
+#ifdef __ANDROID__
+/// Android backup exclusion. Pass -1 to read or 0/1 to update. Negative results are errors.
+int32_t sf_backup_mark(const uint8_t *path, int32_t length, int32_t operation);
+#endif
+
 /// Opens a link in the app that the user has for it. UTF-8. On Windows not on the thread of the window: it can take long, and it handles
 /// window messages meanwhile. On Android on the main thread only; "app-settings:" is the app's page in the system's settings.
 int32_t sf_open_link(const uint8_t *url, int32_t length);

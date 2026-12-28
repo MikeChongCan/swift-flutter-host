@@ -183,6 +183,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/versions
       - uses: ./.github/actions/setup-android
+      - run: bash tests/backup/check.sh
       - id: products
         uses: ./.github/actions/compiled
         with: { phase: restore }

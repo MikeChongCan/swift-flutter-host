@@ -29,6 +29,7 @@ class JobSelectionTests(unittest.TestCase):
             "bridge/Sources/Editor.swift": set(),
             "flutter/test/drawing_test.dart": {"dart"},
             "tests/tools/affected_test.py": {"tools"},
+            "tests/backup/BackupPolicyTest.java": {"prebuilt-android"},
             "data/Tests/LocalDataTests/NamesTests.swift": {"android", "consumer", "linux", "mac", "prebuilt-android"},
         }
         for path, jobs in cases.items():

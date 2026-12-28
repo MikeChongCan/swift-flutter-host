@@ -8,7 +8,15 @@
 
 ## Backup exclusion
 
-Place files that must stay out of Android system backup in `URL.androidNoBackupDirectory` (available through `import FlutterBackend`). Setting `URLResourceValues.isExcludedFromBackup` to `true` for an item there succeeds and a fresh resource read returns `true`. The platform's directory policy protects the contents and applies to files written after setting the value. Requests for any other path or for clearing the exclusion throw `CocoaError.featureUnsupported`. Apps that choose other directories can define their own Android backup rules.
+Use `URLResourceValues.isExcludedFromBackup` on an existing regular file or directory in the app's storage. Set it with `URL.setResourceValues` and read it back with `resourceValues(forKeys: [.isExcludedFromBackupKey])`. A marked directory protects future children. Setting false removes a direct mark. The contents can still be excluded by a parent, by system policy or by the app's XML. Replacing a file atomically creates a different file. Mark the directory to cover replacements.
+
+`URL.androidNoBackupDirectory` remains permanently excluded, including paths that have yet to be created. Clearing that exclusion throws. For other paths the host checks the installed manifest and rules once. Android 12 and newer can transfer data despite `allowBackup=false`, so that flag alone is insufficient there. If the installed rules already keep this path and its entire subtree out of both cloud backup and device transfer, no agent or extra mark is needed. Readback stays true even after clearing a direct mark. Reapply the exclusion after moving such an item into an allowed directory.
+
+The plugin merges `dev.swift_host.SwiftBackupAgent` and `android:fullBackupOnly="true"` into the application. The agent starts independently of Flutter. It applies the app's legacy or data extraction rules before writing files, skips marked subtrees and avoids links, cache, code cache and no-backup directories. Unsupported rules abort backup. Build a new APK to install the agent. Replacing just the Swift library cannot add it.
+
+On internal storage a user extended attribute follows the file across a rename. If the OS or filesystem refuses it, a private index under the no-backup directory records the inode. Inode reuse can leave a replacement excluded until explicitly cleared. Emulated external files use a path-based fallback, so reapply the exclusion after moving them. Other apps' paths and missing items outside the no-backup directory are unsupported.
+
+An app with a custom agent must resolve any manifest conflict in its own application element using `tools:replace="android:backupAgent,android:fullBackupOnly"` and explicit values for both attributes. To honor existing marks during full backup, call `dev.swift_host.SwiftBackupAgent.backupFiles(this, output)` from its `onFullBackup` instead of invoking the default traversal. For paths eligible under the rules, Swift refuses new marks with a custom agent because it cannot verify what that agent writes.
 
 ## Defaults and clocks
 
@@ -30,4 +38,40 @@ With the Gate 0 APK installed on a phone, launch the Foundation scene.
 adb shell am start -S -n dev.gate.gate0/.MainActivity --es cold foundation
 ```
 
-Look for `GATE foundation DONE 15/15` and the `textSelection` report. While the scene is open, change the system clock and move across midnight, then return to the app. Look for `GATE foundation-clock DONE 2/2`. The device gate exercises Foundation calls from the app module. Verify a real system backup and restore separately to confirm the platform excludes the no-backup directory.
+Look for `GATE foundation DONE 16/16` and the `textSelection` report. While the scene is open, change the system clock and move across midnight, then return to the app. Look for `GATE foundation-clock DONE 2/2`. The device gate exercises Foundation calls from the app module. Verify a real system backup and restore separately to confirm the platform excludes the no-backup directory.
+
+### Backup and restore check
+
+Run `bash tests/backup/check.sh` with JDK 17 for the XML policy tests. The following check needs a disposable debug Gate 0 install on a test phone. A restore can replace all data for that package. Use the local test transport only. Record the original transport (marked with an asterisk) and enabled state, and restore both afterward. If no local transport is listed, report the test as unavailable.
+
+```sh
+pkg=dev.gate.gate0.speed
+adb shell bmgr enabled
+adb shell bmgr list transports
+# Use the exact local component printed by list transports.
+adb shell bmgr transport com.android.localtransport/.LocalTransport
+adb shell bmgr enable true
+adb shell am start -S -W -n "$pkg/dev.gate.gate0.MainActivity" --es cold foundation
+```
+
+Wait for `GATE foundation backup-private-folder PASS` and `GATE foundation DONE 16/16`. Repeat the launch and verify both lines again. The second run reads the renamed directory's mark before writing. The sibling receives and then clears its mark.
+
+```sh
+adb shell run-as "$pkg" ls -l files/backup-check/included files/backup-check/excluded/child
+adb shell input keyevent KEYCODE_HOME
+adb shell bmgr backupnow --non-incremental "$pkg"
+adb shell bmgr list sets
+```
+
+Require success for the package and a restore set from the local transport. Set `token` to the hexadecimal restore-set ID printed above. Remove just the test pair so a preexisting file cannot pass as restored.
+
+```sh
+adb shell run-as "$pkg" rm files/backup-check/included files/backup-check/excluded/child
+adb shell run-as "$pkg" rmdir files/backup-check/excluded
+adb shell bmgr restore "$token" "$pkg"
+# After a successful restore, before launching the app again
+adb shell run-as "$pkg" cat files/backup-check/included
+adb shell run-as "$pkg" ls -la files/backup-check
+```
+
+The sibling must contain `upload snapshot bytes` and the listing must omit the entire `excluded` directory. A missing sibling fails the check. Restore the original transport with `adb shell bmgr transport "$original"` and, if backup was previously off, `adb shell bmgr enable false`. A local transport round trip does not exercise a manufacturer's device-to-device transfer.

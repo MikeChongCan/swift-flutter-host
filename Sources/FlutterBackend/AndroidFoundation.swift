@@ -1,5 +1,6 @@
 #if os(Android)
 import Android
+import CHost
 import Foundation
 
 extension URL {
@@ -27,6 +28,20 @@ extension URL {
         return path == root || path.hasPrefix(root + "/")
     }
 
+    private func backupMark(_ operation: Int32) throws -> Bool {
+        let bytes = Array(path.utf8)
+        let result = isFileURL && !bytes.contains(0)
+            ? bytes.withUnsafeBufferPointer { sf_backup_mark($0.baseAddress, Int32($0.count), operation) }
+            : -1
+        guard result >= 0 else {
+            let reason = result == -2
+                ? "Call SwiftBackupAgent.backupFiles(this, output) in onFullBackup for existing marks. To set new exclusions, install dev.swift_host.SwiftBackupAgent with android:fullBackupOnly=true."
+                : "Android could not verify the backup exclusion. Use an existing app file or URL.androidNoBackupDirectory."
+            throw CocoaError(.featureUnsupported, userInfo: [NSURLErrorKey: self, NSLocalizedDescriptionKey: reason])
+        }
+        return result == 1
+    }
+
     // The Android linker rewrites the pinned Foundation calls, before the
     // Swift code is loaded. Calling the original preserves other resource keys.
     @_silgen_name("__real_$s20FoundationEssentials3URLV0A0E17setResourceValuesyyAD011URLResourceF0VKF")
@@ -38,11 +53,14 @@ extension URL {
             try foundationSetResourceValues(values)
             return
         }
-        guard excluded && isInAndroidNoBackupDirectory else {
-            throw CocoaError(.featureUnsupported, userInfo: [
-                NSURLErrorKey: self,
-                NSLocalizedDescriptionKey: "Android isExcludedFromBackup is available only for items in URL.androidNoBackupDirectory"
-            ])
+        if isInAndroidNoBackupDirectory {
+            guard excluded else {
+                throw CocoaError(.featureUnsupported, userInfo: [
+                    NSURLErrorKey: self, NSLocalizedDescriptionKey: "Android always excludes its no-backup directory."
+                ])
+            }
+        } else {
+            _ = try backupMark(excluded ? 1 : 0)
         }
         var remaining = values
         remaining.isExcludedFromBackup = nil
@@ -55,8 +73,8 @@ extension URL {
     @_silgen_name("__wrap_$s20FoundationEssentials3URLV0A0E14resourceValues7forKeysAD011URLResourceE0VShyAD0H3KeyVG_tKF")
     func androidResourceValues(forKeys keys: Set<URLResourceKey>) throws -> URLResourceValues {
         var values = try foundationResourceValues(forKeys: keys)
-        if keys.contains(.isExcludedFromBackupKey), isInAndroidNoBackupDirectory {
-            values.isExcludedFromBackup = true
+        if keys.contains(.isExcludedFromBackupKey) {
+            values.isExcludedFromBackup = try isInAndroidNoBackupDirectory || backupMark(-1)
         }
         return values
     }

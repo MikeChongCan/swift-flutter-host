@@ -1,0 +1,4 @@
+<resources>
+    <!-- No locale, density or SDK variants. Its asset cookie identifies the base APK. -->
+    <bool name="swift_host_backup_base_apk">true</bool>
+</resources>

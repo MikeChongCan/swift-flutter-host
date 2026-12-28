@@ -10,7 +10,7 @@
         </intent>
         <intent><action android:name="android.support.customtabs.action.CustomTabsService" /></intent>
     </queries>
-    <application>
+    <application android:backupAgent="dev.swift_host.SwiftBackupAgent" android:fullBackupOnly="true">
         <activity android:name="dev.swift_host.Shortcuts" android:exported="false"
             android:taskAffinity="" android:excludeFromRecents="true" android:theme="@android:style/Theme.NoDisplay" />
         <provider android:name="dev.swift_host.CameraOutput"
