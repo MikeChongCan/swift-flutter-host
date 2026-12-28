@@ -40,6 +40,11 @@ Future<void> main() async {
 Future<void> _run() async {
   try {
     final kind = await Gate.cold();
+    if (Platform.isAndroid && kind == 'session2') {
+      await gate.guard('session2', secondSession);
+      gate.done();
+      return;
+    }
     if (kind == 'look') {
       // For the eye, beside a screenshot of tests/gate0/ios. It stays until the app is closed.
       await gate.show(TestScene.look, images: await ImageCatalog.load());

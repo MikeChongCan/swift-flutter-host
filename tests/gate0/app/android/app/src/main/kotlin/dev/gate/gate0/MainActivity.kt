@@ -29,7 +29,9 @@ class MainActivity : FlutterActivity() {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         // The phone's keyboard stays away: the test types through Flutter's own InputConnection and must be the only one.
-        window.addFlags(WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM)
+        if (intent.getStringExtra("cold") != "session2") {
+            window.addFlags(WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM)
+        }
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -53,7 +55,9 @@ class MainActivity : FlutterActivity() {
                 "replace" -> {
                     result.success(null)
                     replaced = this
-                    startActivity(Intent(this, MainActivity::class.java))
+                    startActivity(Intent(this, MainActivity::class.java).apply {
+                        if (intent.getStringExtra("cold") == "session2") putExtra("cold", "session2")
+                    })
                 }
                 // The new session is there. Only now the old engine ends, with all that its plugins do then.
                 "attached" -> {

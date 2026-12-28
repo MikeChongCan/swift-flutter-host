@@ -1,13 +1,15 @@
 // Gate 0, checks 2 to 6: what the app shows. `look`, `services` and `notify` are pages of their own, in files with these names. All content is invented.
+import CHost
 import FlutterBackend
 import Foundation
 import Observation
 import _SwiftUICore
 
-enum SceneNumber: Int32 { case texts = 0, life, deep, fields, look, services, notify, foundation, activities, media }
+enum SceneNumber: Int32 { case texts = 0, life, deep, fields, look, services, notify, foundation, activities, media, session2 }
 
 @MainActor func makeScene(_ number: Int32, _ backend: any RenderBackend) -> ViewGraph {
     switch SceneNumber(rawValue: number) {
+    case .session2: return ViewGraph(rootView: SecondSession(), backend: backend)
     case .texts: return ViewGraph(rootView: Texts(), backend: backend)
     case .life, nil: return ViewGraph(rootView: Life(), backend: backend)
     case .deep: return ViewGraph(rootView: Deep(), backend: backend)
@@ -30,6 +32,33 @@ enum SceneNumber: Int32 { case texts = 0, life, deep, fields, look, services, no
     case .notify:
         NotifyModel.shared.start()
         return ViewGraph(rootView: Notify(), backend: backend)
+    }
+}
+
+private struct SecondSession: View {
+    @State private var value = ""
+    @FocusState private var focused: Bool
+    @State private var presented = false
+    @State private var service = false
+
+    var body: some View {
+        VStack(spacing: 16) {
+            SecureField("Entry", text: $value).focused($focused)
+            Text(focused ? "Focused" : "Idle")
+            Text(value == "ab" ? "Received" : "Waiting")
+            Button("Continue") {
+                // Exercise JNI without asking permission or changing the clipboard.
+                var status: UInt8 = 0
+                let result = sf_notify(Int32(SF_NOTIFY_STATUS), nil, 0, { context, bytes, length in
+                    if length == 1, let bytes { context?.storeBytes(of: bytes.pointee, as: UInt8.self) }
+                }, &status)
+                service = result == Int32(SF_SERVICE_DONE) && (48...50).contains(status)
+                focused = false
+                presented = true
+            }.disabled(value.isEmpty)
+        }
+        .padding()
+        .sheet(isPresented: $presented) { Text(service ? "Status received" : "Service failed") }
     }
 }
 
