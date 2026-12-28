@@ -49,6 +49,7 @@ class SwiftHostBinding extends WidgetsFlutterBinding {
   void drawFrame() {
     host?._frame();
     super.drawFrame();
+    if (sendFramesToEngine) host?.frameSubmitted();
   }
 
   @override
@@ -487,6 +488,7 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
     final backChanged = canGoBack != _canGoBack;
     _canGoBack = canGoBack;
     if (backChanged && _standalone) _advertiseBack();
+    if (record.flags & 32 != 0) _reportSubmission = true;
     if (record.flags & 1 != 0) WidgetsBinding.instance.scheduleFrame();
     _arm(record.deadline);
     if (batch != null) {
@@ -539,6 +541,18 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
   /// Tests have a binding of their own, which does not call it.
   @visibleForTesting
   void frame() => _frame();
+
+  bool _reportSubmission = false;
+
+  // FrameTiming callbacks arrive in batches, too late to drive an entrance.
+  // At submission we know which vsyncs predate the completed UI work.
+  @visibleForTesting
+  void frameSubmitted() {
+    if (!_reportSubmission || _isClosed) return;
+    _reportSubmission = false;
+    final rate = WidgetsBinding.instance.platformDispatcher.views.first.display.refreshRate;
+    _call(() => native.event(session, 0, -73, native.monotonicTime(), 1 / (rate > 0 ? rate : 60), 0, nullptr, 0));
+  }
 
   void _frame() {
     onFrameStart?.call();

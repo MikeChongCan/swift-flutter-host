@@ -7,7 +7,7 @@ import 'gate.dart';
 
 const sheetProfiles = {'sheet': TestScene.sheet, 'sheet-no-date': TestScene.sheetNoDate, 'sheet-plain': TestScene.sheetPlain};
 
-/// Release timings arrive in batches. Match the original engine vsync, not
+/// Release timings arrive in batches. Match the engine frame number, not
 /// the time at which the callback happened to run. Log only after the motion.
 Future<void> profileSheet(TestScene scene) async {
   final host = await gate.show(scene);
@@ -15,7 +15,7 @@ Future<void> profileSheet(TestScene scene) async {
   final timings = <int, FrameTiming>{};
   void collect(List<FrameTiming> batch) {
     for (final frame in batch) {
-      timings[frame.timestampInMicroseconds(FramePhase.vsyncStart)] = frame;
+      timings[frame.frameNumber] = frame;
     }
   }
 
@@ -23,7 +23,7 @@ Future<void> profileSheet(TestScene scene) async {
   try {
     await wait(1200);
     for (var run = 1; run <= 3; run++) {
-      final frames = <({int vsync, int native, int apply, int text, int count, double? y})>[];
+      final frames = <({int number, int vsync, int native, int apply, int text, int count, double? y})>[];
       final measurements = measureTimes = <(int, int)>[];
       var calls = host.callTime.elapsedMicroseconds, applied = host.applyTime.elapsedMicroseconds;
       var measured = 0;
@@ -35,6 +35,7 @@ Future<void> profileSheet(TestScene scene) async {
           text += measurements[i].$2 - measurements[i].$1;
         }
         frames.add((
+          number: binding.platformDispatcher.frameData.frameNumber,
           vsync: binding.currentSystemFrameTimeStamp.inMicroseconds,
           native: now - calls - apply,
           apply: apply,
@@ -56,10 +57,10 @@ Future<void> profileSheet(TestScene scene) async {
       final moving = frames.where((f) => (f.y ?? 0) > 0).length;
       var matched = 0;
       for (var i = 0; i < frames.length; i++) {
-        final f = frames[i], t = timings[frames[i].vsync];
+        final f = frames[i], t = timings[frames[i].number];
         final gap = i == 0 ? 0 : f.vsync - frames[i - 1].vsync;
         if (t != null) matched++;
-        gate.log('GATE G0 info sheet ${scene.name} run=$run i=$i vsync=${f.vsync} gap=$gap y=${f.y?.toStringAsFixed(2)} '
+        gate.log('GATE G0 info sheet ${scene.name} run=$run i=$i frame=${f.number} vsync=${f.vsync} gap=$gap y=${f.y?.toStringAsFixed(2)} '
             'native=${f.native} text=${f.text} n=${f.count} apply=${f.apply} overhead=${t?.vsyncOverhead.inMicroseconds} '
             'build=${t?.buildDuration.inMicroseconds} raster=${t?.rasterDuration.inMicroseconds} span=${t?.totalSpan.inMicroseconds}');
       }

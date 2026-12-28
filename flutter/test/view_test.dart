@@ -91,6 +91,23 @@ void main() {
     expect(bottom, 240 / tester.view.devicePixelRatio);
   });
 
+  testWidgets('entrances request one signal after the frame is submitted', (tester) async {
+    await showBatch(tester, _fields([1]));
+    library.reportSubmission = true;
+    host.frame();
+    expect(library.events.where((e) => e.startsWith('submitted')), isEmpty);
+    host.frameSubmitted();
+    host.frameSubmitted();
+    final signal = library.events.where((e) => e.startsWith('submitted')).single;
+    expect(signal, startsWith('submitted 1 0.0 '));
+    expect(double.parse(signal.split(' ').last), greaterThan(0));
+    library.reportSubmission = true;
+    host.frame();
+    host.close();
+    host.frameSubmitted();
+    expect(library.events.where((e) => e.startsWith('submitted')), hasLength(1));
+  });
+
   testWidgets('a late frame retires only the replaced host', (tester) async {
     await showBatch(tester, _fields([1]));
     library.sessionID++; // Another isolate attached to the same Swift library.
