@@ -7,14 +7,19 @@ on:
     paths-ignore: ['bridge/**', '.github/workflows/bridge.yml', '**.md', '**.mdx', '**.mdoc', 'website/**', '.github/workflows/docs.yml']
   pull_request:
     paths-ignore: ['bridge/**', '.github/workflows/bridge.yml']
-  workflow_dispatch: # any branch, by hand
+  workflow_dispatch:
+    inputs:
+      probe:
+        description: Test compiler caching alone
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 # A run on main or for a tag may be publishing, so nothing stops it. The next run waits, and of several that wait only the newest stays.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: linux-probe-ci-${{ github.ref }}-${{ inputs.probe || false }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -22,7 +27,49 @@ env:
   RELEASE: ${{ github.ref_type == 'tag' && github.ref_name || 'canary' }}
 
 jobs:
+  swift-cache:
+    if: inputs.probe && github.ref_type == 'branch'
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04]
+        config: [release, debug]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 88
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/versions
+      - uses: ./.github/actions/setup-swift
+        if: runner.os == 'Linux'
+      - uses: ./.github/actions/setup-windows
+        if: runner.os == 'Windows'
+        with: { tools: python cargo }
+      - if: runner.os == 'Linux'
+        run: sudo apt-get -qq update && sudo apt-get -qq install -y libgtk-3-dev libsecret-1-dev libsqlite3-dev libssl-dev
+      - if: runner.os == 'Windows'
+        shell: cmd
+        run: .github\windows-run.cmd python .github\probe-swift.py ${{ matrix.config }} seed
+      - if: runner.os == 'Linux'
+        run: python3 .github/probe-swift.py ${{ matrix.config }} seed
+      - uses: actions/cache/save@v5
+        with:
+          path: .build/cas
+          key: swift-probe-${{ runner.os }}-${{ matrix.config }}-${{ github.run_id }}
+      - shell: bash
+        run: mv .build/cas .build/original
+      - uses: actions/cache/restore@v5
+        with:
+          path: .build/cas
+          key: swift-probe-${{ runner.os }}-${{ matrix.config }}-${{ github.run_id }}
+          fail-on-cache-miss: true
+      - if: runner.os == 'Windows'
+        shell: cmd
+        run: .github\windows-run.cmd python .github\probe-swift.py ${{ matrix.config }} test
+      - if: runner.os == 'Linux'
+        run: python3 .github/probe-swift.py ${{ matrix.config }} test
+
   dart:
+    if: inputs.probe != true
     name: Dart tests
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -47,6 +94,7 @@ jobs:
         if: ${{ !cancelled() && matrix.path == 'flutter' }}
 
   tools:
+    if: inputs.probe != true
     name: Tool tests
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -60,6 +108,7 @@ jobs:
       - run: python3 tests/tools/build_times_test.py
 
   linux:
+    if: inputs.probe != true
     name: Stand-ins for Apple's modules, and web requests (Linux)
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -90,6 +139,7 @@ jobs:
         with: { name: "timings-${{ github.job }}", path: timings.json, retention-days: 7 }
 
   http:
+    if: inputs.probe != true
     name: Web adapter tests (Rust, Windows)
     runs-on: windows-2022
     timeout-minutes: 30
@@ -111,6 +161,7 @@ jobs:
   # Only the independent consumers below build against the packaged modules.
   # This archive is for Linux checks only. Only the Mac job produces archive-android.
   prebuilt-android:
+    if: inputs.probe != true
     name: Prebuilt archive (Android)
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -263,6 +314,7 @@ jobs:
           ..\..\..\.github\windows-run.cmd flutter build windows --release
 
   consumer:
+    if: inputs.probe != true
     name: Small apps without the repository
     runs-on: ubuntu-24.04
     steps:
