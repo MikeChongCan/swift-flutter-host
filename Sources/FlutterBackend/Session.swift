@@ -217,7 +217,7 @@ public final class Session {
 
     // MARK: Events
 
-    enum Event: Int32 { case primary = 1, submit, focusGained, focusLost, pressed, setBool, setDouble, scrolled, scrollPhase, accessibilityAction, displayCorner }
+    enum Event: Int32 { case primary = 1, submit, focusGained, focusLost, pressed, setBool, setDouble, scrolled, scrollPhase, accessibilityAction, displayCorner, localDrop }
 
     func handle(_ event: Event, node id: Int32, a: Double, b: Double = 0, c: Double = 0) {
         if event == .displayCorner {
@@ -228,6 +228,13 @@ public final class Session {
         guard let node = backend.node(id) else { return }
         let actions = node.actions
         switch event {
+        case .localDrop:
+            guard let source = Int32(exactly: a), b.isFinite, c.isFinite,
+                  let origin = backend.node(source), origin.accessibility?.isDisabled != true,
+                  node.accessibility?.isDisabled != true, let drop = actions.drop,
+                  let provider = origin.actions.dragItem?() else { return }
+            let location = CGPoint(x: b, y: c)
+            _ = drop([provider], location)
         case .displayCorner: break
         case .primary: actions.primary?()
         case .submit: actions.submit?()

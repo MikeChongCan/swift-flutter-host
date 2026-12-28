@@ -24,7 +24,7 @@ enum Wire {
         case imageReference
         /// Follows bitmap content for tiled or capped images. Each new content resets it.
         case resizeImage
-        case scheme = 0x9c, fieldOptions, spokenDetails, keyInterest, focusable, inputTraits
+        case scheme = 0x9c, fieldOptions, spokenDetails, keyInterest, focusable, inputTraits, localTransfer
     }
 
     /// What Dart can do for a screen reader. It asks for it by the place in the list (Session.Event.accessibilityAction).
@@ -618,8 +618,6 @@ extension RenderActions {
     var neverSent: [String] {
         var parts: [String] = []
         if hover != nil || hoverLocation != nil { parts.append("onHover") }
-        if drop != nil { parts.append("onDrop") }
-        if dragItem != nil { parts.append("onDrag") }
         if paste != nil { parts.append("onPasteCommand") }
         if !commands.isEmpty { parts.append("onCommand") }
         if toolTip != nil { parts.append("help") }

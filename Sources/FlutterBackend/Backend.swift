@@ -152,6 +152,13 @@ public final class FlutterBackend: RenderBackend {
             operations.bool(true)
         }
         if node.actions.keyboardShortcut != nil { changedButtons.append(WeakNode(node: view)) }
+        // Providers stay in this process. Dart only needs the two hit-test roles.
+        let roles: UInt8 = (node.actions.dragItem != nil ? 1 : 0) | (node.actions.drop != nil ? 2 : 0)
+        if roles != 0 {
+            report("drag and drop (single item within this view only)", node)
+            begin(.localTransfer, view.id)
+            operations.u8(roles)
+        }
         writeContent(of: view, node: node)
         setFrame(of: view, node: node)
         if !node.presentation.isIdentity { setPresentation(of: view, node: node) }

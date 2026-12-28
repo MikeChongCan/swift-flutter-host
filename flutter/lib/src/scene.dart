@@ -274,6 +274,7 @@ class SceneNode {
   /// What accessibility modifiers say.
   WireAccessibility? accessibility;
   bool? wantsFocus;
+  int transferRoles = 0;
 
   bool get isVisibleModal {
     if (accessibility?.adds(Trait.modal) != true) return false;
@@ -518,6 +519,8 @@ class Scene {
   final loadedImages = ValueNotifier(0);
   final indicatorChanges = ValueNotifier(0);
 
+  final _dragSources = <SceneNode>{};
+  final localDrag = ValueNotifier<(ui.Offset, SceneNode?)?>(null);
   /// The button under the finger.
   final heldButton = ValueNotifier<SceneNode?>(null);
 
@@ -617,7 +620,7 @@ class Scene {
   bool get hasGlassSheets => _sheets.any((node) => node.sheetGlassRadius != null);
   final _movingRows = <SceneNode>{};
   bool get hasTouch => _gestures.any((node) => node.gesture?.touchFlags != null);
-  bool get hasGestures => _gestures.isNotEmpty;
+  bool get hasGestures => _gestures.isNotEmpty || _dragSources.isNotEmpty;
 
   /// A tap away from the row closes it, except on a layer in front of its list.
   SceneNode? openRowAt(ui.Offset position) {
@@ -726,6 +729,7 @@ class Scene {
         nodes.remove(id);
         _scrolls.remove(node);
         _gestures.remove(node);
+        _dragSources.remove(node);
         _sheets.remove(node);
         _movingRows.remove(node);
         keyHandlers.remove(id);
@@ -766,6 +770,9 @@ class Scene {
         } else {
           keyHandlers.remove(id);
         }
+      case 0xa2:
+        node.transferRoles = reader.u8();
+        if (node.transferRoles & 1 != 0) _dragSources.add(node);
       case 0xa0:
         node.wantsFocus = reader.flag();
         _focusable.add(node);
@@ -936,6 +943,14 @@ class Scene {
     return find(root, position);
   }
 
+  SceneNode? transferAt(ui.Offset position, {required bool source}) {
+    final role = source ? 1 : 2;
+    for (var node = _hit(root, position); node != null; node = node.parent) {
+      if (node.transferRoles & role != 0 && canFocus(node)) return node;
+    }
+    return null;
+  }
+
   /// The front-most enabled button at a position of the scene, unless a text field lies in front of it.
   SceneNode? buttonAt(ui.Offset position) {
     final node = _buttonOrFieldAt(root, position);
@@ -1024,7 +1039,7 @@ class Scene {
     final covers = isInside && node.isVisibleModal ||
         (isInside &&
             switch (node.kind) {
-              NodeKind.container => node.wantsFocus != null,
+              NodeKind.container => node.wantsFocus != null || node.transferRoles != 0,
               NodeKind.transform || NodeKind.projection || NodeKind.opacity || NodeKind.clip || NodeKind.untouchable => false,
               NodeKind.contentShape => true,
               NodeKind.color => node.color!.a > 0,

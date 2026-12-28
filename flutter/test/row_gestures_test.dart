@@ -14,6 +14,34 @@ void main() {
   const hold = Duration(milliseconds: 500);
   List<String> events() => library.events.where((event) => event.startsWith('gesture') || event.startsWith('primary')).toList();
 
+  testWidgets('local drag reports destination coordinates only on release', (tester) async {
+    final writer = Writer();
+    writer
+      ..node(1, 2, [0, 0, 80, 80], () => writer.u32(red))
+      ..op(0xa2, 1)
+      ..u8(1)
+      ..node(2, 2, [100, 0, 80, 80], () => writer.u32(red))
+      ..op(0xa2, 2)
+      ..u8(2)
+      ..children(0, [1, 2]);
+    library = FakeLibrary(writer.batch());
+    host = SwiftHost.attach(library);
+    addTearDown(host.close);
+    await tester.pumpWidget(Directionality(textDirection: TextDirection.ltr, child: SwiftView(host)));
+    for (final cancel in [true, false]) {
+      final finger = await tester.startGesture(const Offset(20, 20));
+      await tester.pump(hold);
+      await finger.moveTo(const Offset(115, 28));
+      if (cancel) {
+        await finger.cancel();
+      } else {
+        await finger.up();
+      }
+    }
+    expect(library.events.where((e) => e.startsWith('localDrop')), ['localDrop 2 1.0 15.0 28.0']);
+    expect(host.scene.localDrag.value, isNull);
+  });
+
   void disable(Writer writer, int id) {
     writer
       ..op(8, id)

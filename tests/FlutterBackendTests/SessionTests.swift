@@ -59,6 +59,7 @@ struct Batch {
         let lines, pattern: UInt8
         let color: UInt32
     }
+    var transfers: [Int32: UInt8] = [:]
     var gestures: [Int32: UInt8] = [:]
     var children: [Int32: [Int32]] = [:]
     var shapeFills: [Int32: UInt32] = [:]
@@ -177,6 +178,7 @@ struct Batch {
                     customContent[id] = (0..<integer(Int32.self)).map { _ in
                         AccessibilityCustomContentEntry(label: string(), value: string(), isImportant: integer(UInt8.self) == 1)
                     }
+                case .localTransfer: transfers[id] = integer(UInt8.self)
                 case .keyInterest: keyInterest = integer(UInt8.self) == 1
                 case .focusable: focusable[id] = integer(UInt8.self) == 1
                 case .create: break
@@ -1314,6 +1316,26 @@ struct Batch {
         #expect(!frame(host, 101).texts.values.contains("Mark"))
     }
 
+    @Test func localDropPassesProviderAndTargetCoordinates() throws {
+        let item = NSItemProvider(object: "Example" as NSString)
+        var received: CGPoint?
+        let host = session(VStack {
+            Text("Source").onDrag { item }
+            Text("Destination").onDrop(of: [.plainText, .utf8PlainText], isTargeted: nil) { providers, point in
+                guard providers.first === item else { return false }
+                received = point
+                return true
+            }
+        })
+        let batch = frame(host, 100)
+        let source = try #require(batch.transfers.first { $0.value == 1 }?.key)
+        let target = try #require(batch.transfers.first { $0.value == 2 }?.key)
+        host.handle(.localDrop, node: target, a: -1, b: 10, c: 15)
+        #expect(received == nil)
+        host.handle(.localDrop, node: target, a: Double(source), b: 10, c: 15)
+        #expect(received == CGPoint(x: 10, y: 15))
+    }
+
     @Test func whatWaitsForAnEventThatDartDoesNotSendIsReported() {
         let batch = frame(session(VStack {
             Text("a").contextMenu { Button("b") {} }.onHover { _ in }.help("c").onKeyPress(.return) { .handled }
@@ -1321,7 +1343,7 @@ struct Batch {
             Button("e") {}.keyboardShortcut("e")
             Button("no shortcut") {}
         }.onOpenURL { _ in }.refreshable {}), 100)
-        #expect(batch.reports.sorted() == ["help", "onDrag", "onDrop", "onHover"])
+        #expect(Set(batch.reports) == ["drag and drop (single item within this view only)", "help", "onHover"])
         #expect(batch.keyInterest == true)
     }
 

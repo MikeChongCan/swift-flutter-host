@@ -189,7 +189,7 @@ class _RenderSceneCanvas extends RenderStack {
   _RenderSceneCanvas(this.scene, this.background) : _hasGlass = scene.hasGlassSheets, _slide = scene.movingSheet, super(alignment: Alignment.topLeft, fit: StackFit.expand);
   final Scene scene;
   bool _hasGlass;
-  late final _repaint = Listenable.merge([scene.loadedImages, scene.heldButton, scene.indicatorChanges]);
+  late final _repaint = Listenable.merge([scene.loadedImages, scene.heldButton, scene.localDrag, scene.indicatorChanges]);
 
   // Measured across a black to white edge behind an iOS partial sheet.
   static final _sheetBlur = ui.ImageFilter.blur(sigmaX: 15, sigmaY: 15);
@@ -385,6 +385,15 @@ class _RenderSceneCanvas extends RenderStack {
     finish();
     page?.dispose();
     _discardUnused(used);
+    final drag = scene.localDrag.value;
+    if (drag != null) {
+      final (point, target) = drag;
+      if (target != null) {
+        final box = MatrixUtils.transformRect(target.toScene, Offset.zero & target.frame.size);
+        if (box.isFinite) context.canvas.drawRect(box.shift(offset), ui.Paint()..color = const Color(0x330078FF));
+      }
+      context.canvas.drawCircle(offset + point, 12, ui.Paint()..color = const Color(0xB30078FF));
+    }
 
     if (slide != null) {
       (context as _SliceContext).end();

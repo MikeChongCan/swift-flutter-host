@@ -58,7 +58,7 @@ Offset? _local(SceneNode node, Offset position) {
 /// Reserved negative accessibility action indices in Session.Event.
 enum _Phase {
   swipeStart, swipeUpdate, swipeEnd, moveStart, moveUpdate, moveEnd, cancel, menu, close,
-  sliderStart, sliderUpdate, sliderEnd, sliderCancel,
+  sliderStart, sliderUpdate, sliderEnd, sliderCancel, localDrag,
 }
 
 class _RowRecognizer extends OneSequenceGestureRecognizer {
@@ -68,7 +68,7 @@ class _RowRecognizer extends OneSequenceGestureRecognizer {
   int? _pointer;
   bool _won = false;
   Offset _origin = Offset.zero, _position = Offset.zero;
-  SceneNode? _slider, _swipe, _hold, _close, _target, _scroll;
+  SceneNode? _slider, _swipe, _hold, _source, _close, _target, _scroll;
   _Phase? _phase;
   Timer? _timer;
   late final _ticker = Ticker(_autoScroll);
@@ -108,16 +108,23 @@ class _RowRecognizer extends OneSequenceGestureRecognizer {
       }
       _hold = hits.where((node) => node.gesture!.isHandle).firstOrNull ??
           hits.where((node) => node.gesture!.hasMenu || node.gesture!.canMove).firstOrNull;
-      if (_swipe == null && _hold == null && _close == null) return;
+      _source = scene.transferAt(event.localPosition, source: true);
+      if (_swipe == null && _hold == null && _close == null && _source == null) return;
     }
     _pointer = event.pointer;
     _origin = _position = event.localPosition;
     super.addAllowedPointer(event);
     if (_hold?.gesture?.isHandle == true && _close == null) {
       _claim(_hold!, _Phase.moveStart);
-    } else if (_hold != null && _close == null) {
+    } else if ((_hold != null || _source != null) && _close == null) {
       _timer = Timer(const Duration(milliseconds: 500), () {
-        final node = _hold!;
+        final source = _source;
+        if (source != null && identical(source, scene.transferAt(_origin, source: true))) {
+          _claim(source, _Phase.localDrag);
+          return;
+        }
+        final node = _hold;
+        if (node == null) return;
         if (!_isCurrent(node) || !(node.gesture!.hasMenu || node.gesture!.canMove)) return;
         _claim(node, node.gesture!.hasMenu ? _Phase.menu : _Phase.moveStart);
       });
@@ -152,6 +159,10 @@ class _RowRecognizer extends OneSequenceGestureRecognizer {
 
   void _start() {
     final target = _target;
+    if (_phase == _Phase.localDrag) {
+      host.scene.localDrag.value = (_position, null);
+      return;
+    }
     if (target == null || !_isCurrent(target)) return;
     if (_phase == _Phase.moveStart) {
       _scroll = host.scene.scrollsAt(_origin).where((node) => node.scroll!.isVertical).firstOrNull;
@@ -195,7 +206,9 @@ class _RowRecognizer extends OneSequenceGestureRecognizer {
     } else if (event is PointerMoveEvent) {
       final target = _target;
       if (target != null) {
-        if (!_isCurrent(target)) {
+        if (_phase == _Phase.localDrag) {
+          host.scene.localDrag.value = (_position, host.scene.transferAt(_position, source: false));
+        } else if (!_isCurrent(target)) {
           _finish(cancelled: true);
         } else if (_phase == _Phase.swipeStart) {
           _send(target, _Phase.swipeUpdate);
@@ -253,7 +266,12 @@ class _RowRecognizer extends OneSequenceGestureRecognizer {
     _ticker.stop();
     if (phase == null) resolve(GestureDisposition.rejected);
     stopTrackingPointer(pointer);
-    if (target != null && _hasGesture(target)) {
+    if (phase == _Phase.localDrag && target != null) {
+      host.scene.localDrag.value = null;
+      if (won && !cancelled && identical(host.scene.nodes[target.id], target) && host.scene.canFocus(target)) {
+        _drop(target);
+      }
+    } else if (target != null && _hasGesture(target)) {
       // A target that became disabled or hidden still needs to end its active gesture.
       cancelled = cancelled || !_isCurrent(target);
       if (phase == _Phase.sliderStart && won) {
@@ -262,8 +280,20 @@ class _RowRecognizer extends OneSequenceGestureRecognizer {
         _send(target, cancelled ? _Phase.cancel : phase == _Phase.swipeStart ? _Phase.swipeEnd : _Phase.moveEnd);
       }
     }
-    _slider = _swipe = _hold = _close = _target = _scroll = null;
+    _slider = _swipe = _hold = _source = _close = _target = _scroll = null;
     _startOffset = 0;
+  }
+
+  void _drop(SceneNode source) {
+    if ((_position - _origin).distance <= kTouchSlop) {
+      final row = _hold;
+      if (row != null && _isCurrent(row) && row.gesture!.hasMenu) _send(row, _Phase.menu);
+      return;
+    }
+    final destination = host.scene.transferAt(_position, source: false);
+    if (destination == null) return;
+    final local = _local(destination, _position);
+    if (local != null) host.send(HostEvent.localDrop, destination.id, source.id.toDouble(), local.dx, local.dy);
   }
 
   @override
