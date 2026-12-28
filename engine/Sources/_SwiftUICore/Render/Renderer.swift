@@ -406,6 +406,7 @@ struct TransitionAnimation {
     var animation: Animation
     var start: Double
     var isRemoval: Bool
+    var clip: TransitionClip?
     var initialPresentation: (@MainActor () -> RenderPresentation)?
     /// Replacing a surface animation cancels the previous destination and its callback.
     var onArrival: (@MainActor () -> Void)?
@@ -620,7 +621,7 @@ public final class Renderer {
                 record.node.transitionAnimation = TransitionAnimation(
                     from: record.node.presentation,
                     to: RenderPresentation(effect: transition.removal, size: record.node.frame.size),
-                    animation: animation, start: now, isRemoval: true, group: group
+                    animation: animation, start: now, isRemoval: true, clip: transition.removal.clip, group: group
                 )
                 animating[ObjectIdentifier(record.node)] = record.node
                 needsChildSync[ObjectIdentifier(record.container)] = record.container
@@ -681,12 +682,14 @@ public final class Renderer {
                         let transition = transition ?? .opacity
                         if let animation = transition.animation ?? animation(for: child) {
                             let active = RenderPresentation(effect: transition.insertion, size: child.frame.size)
-                            if !active.isIdentity {
+                            let clip = transition.insertion.clip
+                            if !active.isIdentity || clip != nil {
                                 let group = groupForCommit()
                                 group?.remaining += 1
                                 child.presentation = active
                                 backend.setPresentation(of: child.handle!, node: child)
-                                child.transitionAnimation = TransitionAnimation(from: active, to: .identity, animation: animation, start: now, isRemoval: false, group: group)
+                                if let clip { updateClip(clip, of: child, progress: 0) }
+                                child.transitionAnimation = TransitionAnimation(from: active, to: .identity, animation: animation, start: now, isRemoval: false, clip: clip, group: group)
                                 animating[ObjectIdentifier(child)] = child
                             }
                         }
@@ -814,6 +817,22 @@ public final class Renderer {
         animating[ObjectIdentifier(node)] = node
     }
 
+    /// The transition owns a group, or an isolated list row forwarding the
+    /// transition of its content. Restore the group's normal drawing at rest.
+    private func updateClip(_ clip: TransitionClip, of node: RenderNode, progress: Double?) {
+        guard let handle = node.handle, case .effect(.group) = node.targetContent else {
+            UnsupportedNotes.shared.add("transition clip without a render group")
+            return
+        }
+        if let progress {
+            let bounds = CGRect(origin: .zero, size: node.frame.size)
+            node.content = .effect(.clip(clip.path(bounds, progress)))
+        } else {
+            node.content = node.targetContent
+        }
+        backend.updateContent(of: handle, node: node)
+    }
+
     /// Advances running animations. Returns true while animations remain.
     @discardableResult
     public func tick(at now: Double) -> Bool {
@@ -853,6 +872,10 @@ public final class Renderer {
                     node.transitionAnimation = transition
                 }
                 let (progress, finished) = transition.animation.sample(at: now - transition.start)
+                if let clip = transition.clip {
+                    let fraction = transition.isRemoval ? 1 - progress : progress
+                    updateClip(clip, of: node, progress: finished ? nil : fraction)
+                }
                 if finished {
                     node.transitionAnimation = nil
                     node.presentation = transition.to

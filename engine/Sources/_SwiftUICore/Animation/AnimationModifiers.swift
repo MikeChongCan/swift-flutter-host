@@ -188,15 +188,18 @@ public struct AnyTransition: Sendable {
         /// Offset as a fraction of the view's own size (move/slide).
         var relativeOffset: CGSize = .zero
         var rotationDegrees: Double = 0
+        var clip: TransitionClip?
 
         func combined(with other: Effect) -> Effect {
-            Effect(
+            if clip != nil && other.clip != nil { UnsupportedNotes.shared.add("transition with multiple clips") }
+            return Effect(
                 opacity: opacity * other.opacity,
                 scale: CGSize(width: scale.width * other.scale.width, height: scale.height * other.scale.height),
                 scaleAnchor: other.scale == CGSize(width: 1, height: 1) ? scaleAnchor : other.scaleAnchor,
                 offset: CGSize(width: offset.width + other.offset.width, height: offset.height + other.offset.height),
                 relativeOffset: CGSize(width: relativeOffset.width + other.relativeOffset.width, height: relativeOffset.height + other.relativeOffset.height),
-                rotationDegrees: rotationDegrees + other.rotationDegrees
+                rotationDegrees: rotationDegrees + other.rotationDegrees,
+                clip: clip ?? other.clip
             )
         }
 
@@ -277,11 +280,16 @@ public struct _TransitionModifier: ViewModifier {
     public static func _makeView(modifier: _GraphValue<Self>, inputs: _ViewInputs, body: @escaping @MainActor (_ViewInputs) -> _ViewOutputs) -> _ViewOutputs {
         let renderer = inputs.host.renderer
         let group = renderer.makeGroup(path: inputs.path)
-        group.transition = AnyAttribute.withoutDependencies { modifier.attribute.value.transition }
+        let transition = AnyAttribute.withoutDependencies { modifier.attribute.value.transition }
+        group.transition = transition
         renderer.append(group, to: inputs.render.parent)
         inputs.subgraph.onDestroy { renderer.remove(group) }
         var childInputs = inputs
         childInputs.render = _RenderInputs(parent: group, origin: inputs.render.origin)
+        // Clip all descendants together, even for a layout with several roots.
+        if transition.insertion.clip != nil || transition.removal.clip != nil {
+            childInputs.render = childInputs.makePlatformNode(content: inputs.constant(.effect(.group)))
+        }
         return body(childInputs)
     }
 }
