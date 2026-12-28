@@ -1,0 +1,29 @@
+#!/bin/bash
+# Run on Linux with the pinned Swift toolchain. Compare the actual Android ICU data
+# selected by android-swift with the full data in the same Foundation formatters.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+tools=$(cd "$1" && pwd)
+data=$(cd "$2" && pwd)
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+cd "$work"
+swiftc -static-stdlib -c "$here/Formatting.swift"
+clang -c "$tools/android-icu.c" -DSF_LANGUAGES='",en,fr,zh,"'
+for choice in input locales; do
+  # The pinned Linux and Android Swift kits share ICU's format and symbol.
+  sed -e "s/locales.dat/$choice.dat/" -e 's/%progbits/@progbits/' -e 's/%object/@object/' "$data/data.S" > data.S
+  ln -s "$data/$choice.dat" "$choice.dat"
+  clang -c data.S
+  extra=()
+  if [ "$choice" = locales ]; then
+    extra=(android-icu.o -Xlinker --wrap=swift_ures_open -Xlinker --wrap=swift_ures_openDirect -Xlinker --wrap=swift_ures_openNoDefault)
+  fi
+  symbol=$(sed -n 's/^\.global __wrap_//p' data.S)
+  swiftc -static-stdlib Formatting.o data.o -Xlinker "--wrap=$symbol" "${extra[@]}" -o "$choice"
+  "./$choice" en_US en_GB fr_FR fr_CA zh_CN zh_TW zh_HK > "$choice.txt" 2> "$choice.err"
+done
+diff -u input.txt locales.txt
+if grep -F 'Unsupported ICU language' locales.err; then exit 1; fi
+./locales de_DE > /dev/null 2> missing.err
+grep -F 'Unsupported ICU language de' missing.err

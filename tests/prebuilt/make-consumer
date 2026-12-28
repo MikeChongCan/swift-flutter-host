@@ -22,3 +22,10 @@ change() { # file, old text, new text
 }
 change "$1/app/pubspec.yaml" "../../../flutter" "../../framework/flutter"
 change "$1/app/android/app/build.gradle.kts" "../../../../cli/" "../../../framework/tools/"
+
+# A release size check using the same archive as the isolated Gate 0 app.
+hello=$here/../hello
+mkdir "$1/hello"
+cp -R "$hello/Package.swift" "$hello/Sources" "$1/hello/"
+"$hello/make-app" "$1/app" "$1/hello-app"
+cp "$hello/check-formatting" "$hello/Formatting.swift" "$here/../../tools/apk-size" "$hello/baseline-bytes" "$1/"
