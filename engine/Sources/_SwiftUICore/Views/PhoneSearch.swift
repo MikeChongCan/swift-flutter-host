@@ -148,7 +148,7 @@ private struct PhoneSearchPadding: ViewModifier {
 
     static func _makeView(modifier: _GraphValue<Self>, inputs: _ViewInputs,
                           body: @escaping @MainActor (_ViewInputs) -> _ViewOutputs) -> _ViewOutputs {
-        let host = inputs.host
+        unowned let host = inputs.host
         return inputs.makeUnaryLayout(component: "searchPadding", body: body) { child, path in
             let safe = host.safeAreas.value
             let gap = PhoneMetrics.Bar.searchGap

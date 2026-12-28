@@ -81,7 +81,7 @@ private struct _PhoneListMargins: ViewModifier {
 
     static func _makeView(modifier: _GraphValue<Self>, inputs: _ViewInputs,
                           body: @escaping @MainActor (_ViewInputs) -> _ViewOutputs) -> _ViewOutputs {
-        let host = inputs.host
+        unowned let host = inputs.host
         return inputs.makeUnaryLayout(component: "listWidth", body: { rows in
             rows.makeUnaryLayout(component: "listMargins", body: body) { child, path in
                 let safe = host.safeAreas.value.combined.physical(host.hostLayoutDirection)

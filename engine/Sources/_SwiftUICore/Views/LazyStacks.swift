@@ -430,7 +430,7 @@ extension _ViewInputs {
         }
         let state = LazyStackState(axis: axis, spacing: spacing, tracer: tracer)
         let geometry = self.geometry
-        let host = self.host
+        unowned let host = self.host
         func wantedIndices(_ viewport: CGRect) -> [Int] {
             let origin = geometry.peekValue?.origin ?? .zero
             let start = viewport.origin[axis] - origin[axis]

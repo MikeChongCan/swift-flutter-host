@@ -158,7 +158,7 @@ private func makeAnimator<A: Animatable>(_ source: Attribute<A>, host: ViewGraph
         if state.isRunning { host?.animatorStopped() }
         state.layers.removeAll()
     }
-    let attribute = Attribute<A>(subgraph) {
+    let attribute = Attribute<A>(subgraph) { [unowned host] in
         var value = source.value
         let target = value.animatableData
         // A layout may try multiple targets before one commit. Each retarget

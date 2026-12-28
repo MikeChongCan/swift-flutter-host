@@ -353,7 +353,7 @@ public struct _ScrollVisibilityModifier: ViewModifier {
     public static func _makeView(modifier: _GraphValue<Self>, inputs: _ViewInputs, body: @escaping @MainActor (_ViewInputs) -> _ViewOutputs) -> _ViewOutputs {
         guard let viewport = inputs.scrollViewport else { return body(inputs) }
         let geometry = inputs.geometry
-        let host = inputs.host
+        unowned let host = inputs.host
         let visible = Attribute<Bool>(inputs.subgraph, isEqual: { $0 == $1 }) {
             let threshold = modifier.attribute.value.threshold
             return visibleFraction(of: geometry.value.frame, in: viewport.value) >= max(threshold, 0.0001)

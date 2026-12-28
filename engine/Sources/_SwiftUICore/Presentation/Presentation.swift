@@ -205,7 +205,7 @@ extension _ViewInputs {
             let deferred = Attribute<CGRect?>(subgraph, value: nil, isEqual: { $0 == $1 })
             entry.deferredAnchor = deferred
             frame.order = depth
-            frame.onChange = { value in host.enqueueAfterUpdate { deferred.setValue(value) } }
+            frame.onChange = { [unowned host] value in host.enqueueAfterUpdate { deferred.setValue(value) } }
             frame.isEager = true
         }
         // Observed: `isPresented` often reads a binding into an `@Observable` model (`$model.isShown`), which changes
@@ -231,7 +231,7 @@ extension _ViewInputs {
         }
         observer.order = depth
         var wasPresented = false
-        observer.onChange = { [weak observer] presented in
+        observer.onChange = { [weak observer, unowned host] presented in
             host.enqueueAfterUpdate { [registry] in
                 if presented {
                     if entry.slideSheet?(true, {}) != true { registry.present(entry) }
@@ -381,7 +381,7 @@ struct _PresentationContent: View {
         let host = inputs.host
         if let appearance = outputs.preferences.attribute(for: PresentationAppearanceKey.self, in: inputs.subgraph) {
             let observer = Attribute<PresentationAppearance>(inputs.subgraph, isEqual: { $0 == $1 }) { appearance.value }
-            observer.onChange = { value in
+            observer.onChange = { [unowned host] value in
                 // The chrome reads preferences after layout. Carry a bound
                 // phone detent's animation across that update boundary once
                 // the presentation has published its initial selection.
@@ -408,7 +408,7 @@ struct _PresentationContent: View {
             // The sheet shows its own toolbar items (`_SheetActionBar`); the window's toolbar doesn't get them.
             if let items = outputs.preferences.attribute(for: ToolbarItemsKey.self, in: inputs.subgraph) {
                 let observer = Attribute<[ToolbarEntry]>(inputs.subgraph, isEqual: { $0 == $1 }) { items.value }
-                observer.onChange = { value in host.enqueueAfterUpdate { entry.toolbar.setValue(value) } }
+                observer.onChange = { [unowned host] value in host.enqueueAfterUpdate { entry.toolbar.setValue(value) } }
                 observer.isEager = true
             }
             if inputs.requests(ToolbarItemsKey.self) {

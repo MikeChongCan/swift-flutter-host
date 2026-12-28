@@ -27,7 +27,7 @@ public struct _AppearanceActionModifier: ViewModifier {
     public static func _makeViewList(modifier: _GraphValue<Self>, inputs: _ViewListInputs, body: @escaping @MainActor (_ViewListInputs) -> _ViewListOutputs) -> _ViewListOutputs {
         let host = inputs.host
         let attribute = modifier.attribute
-        return makeListPresence(modifier: modifier, inputs: inputs, list: body(inputs).list) { [weak attribute] subgraph in
+        return makeListPresence(modifier: modifier, inputs: inputs, list: body(inputs).list) { [weak attribute, unowned host] subgraph in
             host.enqueueAfterUpdate { [weak attribute, weak subgraph] in
                 guard subgraph?.isValid == true else { return }
                 attribute?.value.appear?()
@@ -105,7 +105,7 @@ public struct _ValueActionModifier<Value: Equatable>: ViewModifier {
 
     public static func _makeViewList(modifier: _GraphValue<Self>, inputs: _ViewListInputs, body: @escaping @MainActor (_ViewListInputs) -> _ViewListOutputs) -> _ViewListOutputs {
         let host = inputs.host, depth = inputs.depth
-        return makeListPresence(modifier: modifier, inputs: inputs, list: body(inputs).list) { subgraph in
+        return makeListPresence(modifier: modifier, inputs: inputs, list: body(inputs).list) { [unowned host] subgraph in
             observe(modifier.attribute, host: host, subgraph: subgraph, depth: depth)
         }
     }
@@ -134,7 +134,7 @@ public struct _TaskModifier<ID: Equatable>: ViewModifier {
 
     public static func _makeViewList(modifier: _GraphValue<Self>, inputs: _ViewListInputs, body: @escaping @MainActor (_ViewListInputs) -> _ViewListOutputs) -> _ViewListOutputs {
         let host = inputs.host, depth = inputs.depth
-        return makeListPresence(modifier: modifier, inputs: inputs, list: body(inputs).list) { subgraph in
+        return makeListPresence(modifier: modifier, inputs: inputs, list: body(inputs).list) { [unowned host] subgraph in
             run(modifier.attribute, host: host, subgraph: subgraph, depth: depth)
         }
     }
@@ -143,10 +143,10 @@ public struct _TaskModifier<ID: Equatable>: ViewModifier {
         let running = LastValue<Task<Void, Never>>()
         let id = Attribute<ID>(subgraph, isEqual: { $0 == $1 }) { source.value.id }
         id.order = depth
-        id.onChange = { [weak source] _ in
+        id.onChange = { [weak source, unowned host] _ in
             host.enqueueAfterUpdate {
                 running.value?.cancel()
-                guard let task = source?.peekValue else { return }
+                guard let source, !source.isDestroyed, let task = source.peekValue else { return }
                 running.value = Task(priority: task.priority) { @MainActor in await task.action() }
             }
         }

@@ -510,6 +510,17 @@ public final class ViewGraph: AttributeGraphDelegate {
         return true
     }
 
+    // Rules can refer to other attributes in the same subgraph. Break those links and
+    // cancel owned work even when the host goes away without an explicit tearDown.
+    isolated deinit {
+        // No next frame can deliver an animation completion or start a transaction.
+        renderer.schedule = { _ in }
+        graph.willChangeSource = nil
+        rootSubgraph.destroy()
+        // Queued attributes own the graph. Drain the destroyed entries without evaluating rules.
+        if graph.liveAttributeCount == 0 && graph.hasPendingUpdates { graph.update() }
+    }
+
     /// Destroys the hierarchy (runs onDisappear, removes platform views).
     public func tearDown() {
         guard !isTornDown else { return }

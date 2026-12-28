@@ -539,7 +539,9 @@ struct InteractionTests {
                 }
             }
         }
-        @MainActor func attributes(_ view: some View) -> Int { TestHost(view).graph.graph.liveAttributeCount }
+        @MainActor func attributes(_ view: some View) -> Int {
+            withExtendedLifetime(TestHost(view)) { $0.graph.graph.liveAttributeCount }
+        }
         var total = 0
         let one = attributes(Content().onPreferenceChange(K1.self) { total = $0 })
         let three = attributes(Content().onPreferenceChange(K1.self) { total = $0 }.onPreferenceChange(K2.self) { _ in }.onPreferenceChange(K3.self) { _ in })

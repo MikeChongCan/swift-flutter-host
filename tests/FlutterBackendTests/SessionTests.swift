@@ -310,6 +310,20 @@ struct Batch {
         return Batch(session.takeBatch() ?? [])
     }
 
+    @Test func closingSessionReleasesWindow() {
+        weak var graph: ViewGraph?
+        do {
+            let host = session(NavigationStack {
+                ScrollView { TextField("Field", text: .constant("")) }
+                    .sheet(isPresented: .constant(false)) { Text("Sheet") }
+            })
+            graph = host.graph
+            _ = frame(host, 100)
+            host.tearDown()
+        }
+        #expect(graph == nil)
+    }
+
     private struct Form: View {
         var limit = 100
         @State private var text = "hello"
