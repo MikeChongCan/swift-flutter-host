@@ -12,6 +12,9 @@ use tokio::time::sleep;
 static CONNECTIONS: AtomicUsize = AtomicUsize::new(0);
 static OPEN: AtomicUsize = AtomicUsize::new(0);
 static PEAK: AtomicUsize = AtomicUsize::new(0);
+static POLICY_ORIGINS: AtomicUsize = AtomicUsize::new(0);
+static POLICY_TARGETS: AtomicUsize = AtomicUsize::new(0);
+static POLICY_TARGET_AUTHORIZATION: AtomicUsize = AtomicUsize::new(0);
 
 #[tokio::main]
 async fn main() {
@@ -138,6 +141,26 @@ async fn serve(stream: TcpStream) -> std::io::Result<()> {
             "/redirect-away" => {
                 let port = out.local_addr()?.port();
                 full(out, "302 Go", &format!("Location: http://localhost:{port}/echo\r\n"), &method, b"").await?
+            }
+            "/policy-redirect" => {
+                if head.lines().any(|line| line.eq_ignore_ascii_case("Authorization: Bearer test-only")) {
+                    POLICY_ORIGINS.fetch_add(1, Relaxed);
+                    let port = out.local_addr()?.port();
+                    full(out, "302 Go", &format!("Location: http://localhost:{port}/policy-target\r\n"), &method, b"moved").await?
+                } else {
+                    full(out, "400 Missing test authorization", "", &method, b"").await?
+                }
+            }
+            "/policy-target" => {
+                POLICY_TARGETS.fetch_add(1, Relaxed);
+                if head.lines().any(|line| line.to_ascii_lowercase().starts_with("authorization:")) {
+                    POLICY_TARGET_AUTHORIZATION.fetch_add(1, Relaxed);
+                }
+                full(out, "200 OK", "", &method, b"reachable").await?
+            }
+            "/policy-ledger" => {
+                let ledger = format!("{} {} {}", POLICY_ORIGINS.load(Relaxed), POLICY_TARGETS.load(Relaxed), POLICY_TARGET_AUTHORIZATION.load(Relaxed));
+                full(out, "200 OK", "", &method, ledger.as_bytes()).await?
             }
             "/loop" => full(out, "302 Go", "Location: /loop\r\n", &method, b"").await?,
             "/cookies" => full(out, "200 OK", "Set-Cookie: a=1; Path=/; Expires=Wed, 01 Jan 2200 00:00:00 GMT\r\nSet-Cookie: b=2; Path=/\r\n", &method, b"").await?,

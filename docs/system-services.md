@@ -122,3 +122,7 @@ These compile and report themselves when used:
 - `UIApplication.registerForRemoteNotifications` (reports and calls `didFailToRegisterForRemoteNotificationsWithError`)
 - `UIApplication.shortcutItems` (reported when non-empty)
 - Calling a `UIKit` service before the first window is attached reports `<API> before the first window`.
+
+## HTTP request policies
+
+On Android use the delegate protocols from HostNet, also exported by SwiftUI. Both async and completion-handler implementations can veto a redirect. Gate 0 checks the destination request count and Authorization header count with a loopback server. Custom server trust and certificate fingerprint checks are unavailable at compile time. See [Web requests](http.md) for import rules and byte-stream limits.

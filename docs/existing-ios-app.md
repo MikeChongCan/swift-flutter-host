@@ -15,7 +15,7 @@ View files keep `import SwiftUI` as written for iOS. On Android and Windows, the
 
 - `Foundation`, `_SwiftUICore`, `Observation`
 - `CoreTransferable`, `UniformTypeIdentifiers`
-- `FoundationNetworking`
+- `HostNet` on Android, which exposes FoundationNetworking and adapts async delegate policies. On Windows use HostNet for web requests.
 - `UIKit` (our stand-in module, matching iOS where `import SwiftUI` makes `UIKit` types visible)
 
 In addition to `SwiftUI`, the prebuilt archives include these modules: `FlutterBackend`, `HostNet`, `Combine`, `CryptoKit`, `SQLite3`, `LocalData`, `LocalDataUI`, `os`, `Network`, `SwiftData`, `Charts`, `UIKit`, `Photos`, `PhotosUI`, `QuickLook`, and `SwiftUIPortability`.

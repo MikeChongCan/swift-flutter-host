@@ -52,6 +52,7 @@ let package = Package(
         .executable(name: "ReferenceApp2", targets: ["ReferenceApp2"]),
     ],
     dependencies: [
+        .package(path: "../hostnet"),
         // Macros (@Entry, #Preview).
         .package(url: "https://github.com/swiftlang/swift-syntax", "600.0.0"..<"700.0.0"),
     ],
@@ -113,6 +114,7 @@ let package = Package(
             name: "SwiftUI",
             dependencies: [
                 "_SwiftUICore",
+                .product(name: "HostNet", package: "hostnet", condition: .when(platforms: [.android])),
                 .target(name: "SwiftUIAppKit", condition: .when(platforms: [.macOS])),
                 .target(name: "SwiftUIAndroid", condition: .when(platforms: [.android])),
                 .target(name: "SwiftUIGtk", condition: .when(platforms: [.linux])),

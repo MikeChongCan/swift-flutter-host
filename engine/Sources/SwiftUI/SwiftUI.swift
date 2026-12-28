@@ -9,7 +9,9 @@
 #if canImport(UniformTypeIdentifiers)
 @_exported import UniformTypeIdentifiers
 #endif
-#if canImport(FoundationNetworking)
+#if os(Android)
+@_exported import HostNet
+#elseif canImport(FoundationNetworking)
 // URLSession and friends: part of Foundation on Apple platforms, their own module elsewhere.
 @_exported import FoundationNetworking
 #endif

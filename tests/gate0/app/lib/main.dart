@@ -10,6 +10,7 @@ import 'package:swift_host/swift_host.dart';
 import 'checks.dart';
 import 'cold.dart';
 import 'gate.dart';
+import 'http_policy.dart';
 import 'restarts.dart';
 import 'typing.dart';
 import 'verdict.dart';
@@ -70,6 +71,7 @@ Future<void> _run() async {
           if (Platform.isWindows && only == 'prepared') 'prepared': (false, () async {}),
           // First, while nothing is warm.
           'speed': (true, speed),
+          if (Platform.isAndroid) 'http-policy': (false, httpPolicy),
           if (Platform.isWindows) 'chain': (false, waitChain),
           'deep': (false, deep),
           'typing': (false, typing),

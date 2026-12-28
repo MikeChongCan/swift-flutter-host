@@ -1,12 +1,12 @@
-# Web requests on Windows
+# Web requests
 
 Foundation's own `URLSession` crashes there inside its runtime (0xC000001D) or loses answers when many requests run. The runtime stays the
 official one. `hostnet/` has a stand-in for `URLSession`: Swift on top, a small Rust library with its own threads below. Rust does not use
-libdispatch. On Android and Linux `HostNet` passes Foundation on and adds the two things below. On Apple's systems it adds nothing.
+libdispatch. On Android and Linux `HostNet` keeps Foundation's transport and adds the APIs below. On Apple's systems it adds nothing.
 
 **App files do not change.** They import `Foundation`. The build adds `-Xfrontend -import-module -Xfrontend HostNet`, as in
-`tests/gate0/swift/Package.swift`. A file that imports `FoundationNetworking` by its name sees two `URLSession`; then one more file in the
-app's own module settles it: `import HostNet; typealias URLSession = HostNet.URLSession` (the same for the other types it uses).
+`tests/gate0/swift/Package.swift`. On Windows, if another import brings in FoundationNetworking's own `URLSession`, add a file to the app's
+module with `import HostNet; typealias URLSession = HostNet.URLSession` (the same for the other types it uses).
 
 A `URLProtocol` was tried first and is not enough: uploads from data, downloads with a delegate, credentials and progress need internal
 parts of Foundation.
@@ -44,14 +44,26 @@ Not covered, still Foundation's own session: `Data(contentsOf:)` and `String(con
 and `dataTaskPublisher`.
 
 ## Android and Linux
-Foundation's own session works there. `HostNet` adds what apps use of Apple's and it lacks:
-- `bytes(for:)`, `bytes(from:)` and `lines`. Redirects and login questions go to the delegate of the request, or else to the session's.
+`HostNet` adapts async `URLSession` delegate policies to the completion callbacks that FoundationNetworking invokes. Apps can use either version of a method. When a delegate implements both, Foundation calls its completion-handler version. On Android, `import SwiftUI` brings in the HostNet delegate protocols. For a target that imports only Foundation, use the HostNet compiler flags above. A file that directly imports `FoundationNetworking` must use the `HostNet` delegate protocols, either qualified in that file or through aliases in its target.
+
+- Redirect, authentication, response, replacement body-stream and cache policies accept async implementations for events that FoundationNetworking delivers. Delayed requests need a background session and are unavailable on Android and Linux. Stream-resume callbacks with a body offset are unavailable.
+- `bytes(for:)`, `bytes(from:)` and `lines`. Redirect, authentication and response policy go to the delegate of the request, or else to the session's. A response veto throws `URLError.cancelled` before exposing a byte sequence. Turning a byte stream into a download or stream task is reported and cancels the request.
   Different from Apple's: each call has a connection of its own, and a slow reader does not slow the server down. What has come and is not
   read yet waits in memory, so do not read a very large file slowly with it.
 - `waitsForConnectivity`. Requests never wait for a network there: `false` is right, `true` is reported in the log once and changes nothing.
 
+### Server trust
+
+HTTPS uses the certificate validation provided by FoundationNetworking's transport. Custom server trust and `SecTrust` certificate pinning are unavailable. Swift refuses `URLProtectionSpace.serverTrust`, `NSURLAuthenticationMethodServerTrust`, and trust-based credentials at compile time. Keep a connection that requires a certificate fingerprint disabled until its trust policy is supported.
+
 ## Checks
-On Android and Linux only `hostnet-check 18080 only=bytes,stream,cancel` is meant to pass: the other checks are for the stand-in on Windows.
+On Android and Linux use `hostnet-check 18080 only=portable-policy,bytes,stream,cancel`. The other checks exercise the Windows transport. `portable-policy` uses a local HTTP 302 from `127.0.0.1` to `localhost`, verifies that the destination is reachable, then checks that neither the vetoed request nor its Authorization header reaches there. It also checks cancellation through a response policy.
+
+With Gate 0's Android artifacts built, run `tools/dev-android-phone gate0 <artifact directory>`. The `http-policy` check runs the same redirect cases and byte-stream cancellation from inside the app on the phone, using its bundled FoundationNetworking runtime.
+
+`swiftc -typecheck hostnet/tests/unavailable-server-trust.swift` must fail with unavailable diagnostics on Linux. The same source can be type-checked with the Android Swift SDK to verify the build refuses pinning there.
+
+On Windows:
 ```
 cd hostnet/rust && cargo build --release --lib --example server
 cd .. && swift build -c release -Xlinker /LIBPATH:rust/target/release

@@ -73,6 +73,29 @@ final class Recorder: NSObject, URLSessionDataDelegate, URLSessionDownloadDelega
     }
 }
 
+#if os(Android) || os(Linux)
+final class AsyncPolicy: NSObject, URLSessionDataDelegate, Sendable {
+    let calls = Box<[String]>([])
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest) async -> URLRequest? {
+        calls.with { $0.append("redirect \(response.statusCode) to \(request.url?.host ?? "?")") }
+        return nil
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse) async
+        -> URLSession.ResponseDisposition {
+        if (response as? HTTPURLResponse)?.statusCode == 302 { return .allow }
+        calls.with { $0.append("response \((response as? HTTPURLResponse)?.statusCode ?? 0)") }
+        return .cancel
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        calls.with { $0.append("completed \((error as? URLError)?.errorCode ?? 0)") }
+    }
+}
+#endif
+
 final class Stub: URLProtocol, @unchecked Sendable {
     override class func canInit(with request: URLRequest) -> Bool { request.url?.host == "stub.test" }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
@@ -222,6 +245,57 @@ check("bytes") {
     try await expect(cancelled == .cancelled, "\(String(describing: cancelled))")
     return "status, body, redirects, an error, cancelled while it reads"
 }
+
+#if os(Android) || os(Linux)
+check("portable-policy") {
+    let plain = fresh { $0.timeoutIntervalForRequest = 3 }
+    defer { plain.finishTasksAndInvalidate() }
+    func ledger() async throws -> [Int] {
+        text(try await plain.data(from: url("/policy-ledger")).0).split(separator: " ").compactMap { Int($0) }
+    }
+    let before = try await ledger()
+    var destination = URLComponents(url: url("/policy-target"), resolvingAgainstBaseURL: false)!
+    destination.host = "localhost"
+    let (control, _) = try await plain.data(from: destination.url!)
+    try await expect(text(control) == "reachable", "the destination did not answer the control request")
+
+    var request = URLRequest(url: url("/policy-redirect"), timeoutInterval: 3)
+    request.setValue("Bearer test-only", forHTTPHeaderField: "Authorization")
+    let asyncSession = AsyncPolicy()
+    let session = fresh({ $0.timeoutIntervalForRequest = 3 }, asyncSession)
+    defer { session.finishTasksAndInvalidate() }
+    let asyncTask = AsyncPolicy()
+    let callback = Recorder()
+    callback.follow = { _ in nil }
+    let byteTask = AsyncPolicy()
+    let (_, sessionResponse) = try await session.data(for: request)
+    let (_, taskResponse) = try await plain.data(for: request, delegate: asyncTask)
+    let (_, callbackResponse) = try await plain.data(for: request, delegate: callback)
+    let (bytes, byteResponse) = try await plain.bytes(for: request, delegate: byteTask)
+    var body = Data()
+    for try await byte in bytes { body.append(byte) }
+    let statuses = [sessionResponse, taskResponse, callbackResponse, byteResponse].compactMap { ($0 as? HTTPURLResponse)?.statusCode }
+    try await expect(statuses == [302, 302, 302, 302] && text(body) == "moved", "redirection results: \(statuses)")
+    for policy in [asyncSession, asyncTask, byteTask] {
+        try await expect(policy.calls.now.filter { $0.hasPrefix("redirect") } == ["redirect 302 to localhost"], "\(policy.calls.now)")
+    }
+    try await expect(callback.calls.now.contains("redirect 302"), "\(callback.calls.now)")
+    let after = try await ledger()
+    let delta = zip(after, before).map { $0 - $1 }
+    try await expect(delta == [4, 1, 0], "authorized origin requests, destination requests, destination authorization: \(delta)")
+
+    let responsePolicy = AsyncPolicy()
+    let responseSession = fresh({ $0.timeoutIntervalForRequest = 3 }, responsePolicy)
+    defer { responseSession.finishTasksAndInvalidate() }
+    responseSession.dataTask(with: url("/status?code=200")).resume()
+    for _ in 0..<300 where !responsePolicy.calls.now.contains("completed -999") { try await Task.sleep(for: .milliseconds(10)) }
+    try await expect(responsePolicy.calls.now == ["response 200", "completed -999"], "\(responsePolicy.calls.now)")
+    let responseCode = await failure { _ = try await plain.bytes(from: url("/status?code=200"), delegate: responsePolicy) }
+    try await expect(responseCode == .cancelled && responsePolicy.calls.now.last == "response 200", "\(responsePolicy.calls.now)")
+    return "cross-host redirect vetoes, no destination authorization, cancelled response and bytes"
+}
+#endif
+
 check("slow-reader") {
     let (bytes, _) = try await URLSession.shared.bytes(from: url("/big?n=30000000"))
     var iterator = bytes.makeAsyncIterator()
