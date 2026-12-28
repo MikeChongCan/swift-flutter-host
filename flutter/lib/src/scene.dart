@@ -239,8 +239,18 @@ class SceneNode {
     return _scene?._snap(position, frame.size) ?? (ui.Offset.zero, frame.size);
   }
 
-  // Flutter paints these independently of the scene.
   late final visibleIndicators = <Axis>{};
+
+  // A separate Flutter layer cannot inherit a scene mask. Reuse the live
+  // scrollbar painter inside that mask, in viewport coordinates above the rows.
+  late final indicatorPainters = <Axis, void Function(ui.Canvas, ui.Size)>{};
+  bool get hasMaskAncestor {
+    for (var node = parent; node != null; node = node.parent) {
+      if (node.layer?.kind == LayerKind.mask) return true;
+    }
+    return false;
+  }
+
   ScrollContent? scroll;
   GestureContent? gesture;
   double sheetExpansion = 0;
@@ -1286,6 +1296,15 @@ class Scene {
       finish(canvas);
     } else {
       if (isolated) canvas.restore();
+      canvas.restore();
+    }
+    if (node.kind == NodeKind.scroll && node.visibleIndicators.isNotEmpty && node.hasMaskAncestor) {
+      begin(canvas);
+      if (opacity < 1) canvas.saveLayer(null, ui.Paint()..color = ui.Color.fromRGBO(0, 0, 0, opacity));
+      for (final axis in node.visibleIndicators) {
+        node.indicatorPainters[axis]?.call(canvas, size);
+      }
+      if (opacity < 1) canvas.restore();
       canvas.restore();
     }
     // Distinguish a child from a sibling with the same local geometry.

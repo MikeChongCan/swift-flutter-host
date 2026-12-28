@@ -70,13 +70,16 @@ class _SceneScrollbarState extends RawScrollbarState<_SceneScrollbar> {
   @override
   void initState() {
     super.initState();
+    widget.node.indicatorPainters[widget.axis] = scrollbarPainter.paint;
     scrollbarPainter.fadeoutOpacityAnimation.addListener(_updateIndicator);
   }
 
   void _updateIndicator() {
     final visible = scrollbarPainter.fadeoutOpacityAnimation.value > 0;
     final axes = widget.node.visibleIndicators;
-    if ((visible ? axes.add(widget.axis) : axes.remove(widget.axis)) && widget.scene.hasGlassSheets) {
+    final changed = visible ? axes.add(widget.axis) : axes.remove(widget.axis);
+    // A mask needs every step of the fade, including the last transparent frame.
+    if ((changed && widget.scene.hasGlassSheets) || widget.node.hasMaskAncestor) {
       widget.scene.indicatorChanges.value++;
     }
   }
@@ -84,6 +87,7 @@ class _SceneScrollbarState extends RawScrollbarState<_SceneScrollbar> {
   @override
   void dispose() {
     scrollbarPainter.fadeoutOpacityAnimation.removeListener(_updateIndicator);
+    widget.node.indicatorPainters.remove(widget.axis);
     widget.node.visibleIndicators.remove(widget.axis);
     super.dispose();
   }
@@ -230,7 +234,9 @@ class _ScrollerState extends State<_Scroller> {
     final surface = Listener(
       onPointerDown: (_) => _cancelled = false,
       onPointerCancel: (_) => _cancelled = true,
-      child: scrollbar,
+      // Opacity keeps the scrollable mounted and hit-testable when the scene
+      // takes over painting the thumb. The refresh spinner is a sibling.
+      child: Opacity(opacity: widget.node.hasMaskAncestor ? 0 : 1, child: scrollbar),
     );
     final pull = math.max(0.0, -_offset);
     final bottom = content.indicatorInsets.top - content.refreshTitleHeight + pull;

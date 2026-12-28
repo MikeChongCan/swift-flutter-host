@@ -1005,6 +1005,16 @@ struct Batch {
         #expect(reports.contains("blendMode plusDarker"))
     }
 
+    @Test func maskedScrollThumbUsesTheSceneButAnEditorStillReports() {
+        let host = session(ScrollView {
+            TextField("field", text: .constant(""))
+            Color.blue.frame(height: 1000)
+        }.mask(Color.white))
+        let reports = frame(host, 100).reports
+        #expect(!reports.contains("mask on scroll indicators"))
+        #expect(reports.contains("mask on TextField"))
+    }
+
     @Test func changingAncestorEffectsReportsExistingEmbeddedViews() throws {
         struct Changing: View {
             @State private var active = false
