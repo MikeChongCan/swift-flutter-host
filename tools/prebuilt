@@ -2,7 +2,7 @@
 """Makes the archives for apps that do not compile the framework (docs/prebuilt.md). CI and people use the same commands.
 usage: tools/prebuilt archive <android-arm64 | windows-x64> <version> <output folder> [<host>=<macro plug-in for another host> ...]
        tools/prebuilt macro <output file>                       the macro plug-in for this computer
-       tools/prebuilt sums <version> <folder with archives>     checks that all are of one commit, writes SHA256SUMS
+       tools/prebuilt sums <version> <folder with archives and optional APKs>     checks archive commits, writes SHA256SUMS
 needs: what tools/android-swift (Linux or Mac) or tools/windows-swift.cmd (Windows, with Rust) needs"""
 import glob, hashlib, json, os, platform, re, shutil, subprocess, sys, tarfile, zipfile
 
@@ -339,6 +339,9 @@ def sums(version, folder):
     commits = {m["commit"] for m in manifests}
     if {m["version"] for m in manifests} != {version} or len(commits) != 1: fail(f"these are not archives of {version} and of one commit: {files}")
     lines = [f"# {version} {commits.pop()}"]
+    for apk in sorted(f for f in os.listdir(folder) if f.endswith(".apk")):
+        print(f"{apk}: checksum only (no manifest.json to check version and commit)", file=sys.stderr)
+        files.append(apk)
     for f in files:
         with open(os.path.join(folder, f), "rb") as data: lines.append(f"{hashlib.file_digest(data, 'sha256').hexdigest()}  {f}")
     write(os.path.join(folder, "SHA256SUMS"), "\n".join(lines) + "\n")

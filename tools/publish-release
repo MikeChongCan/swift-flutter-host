@@ -1,5 +1,5 @@
 #!/bin/bash
-# Puts prebuilt archives in a GitHub release. usage: tools/publish-release [--dry-run] <canary | v1.2.3> <commit> <folder with the archives and SHA256SUMS>
+# Puts prebuilt archives and the Todo APK in a GitHub release. usage: tools/publish-release [--dry-run] <canary | v1.2.3> <commit> <folder with the archives, APK and SHA256SUMS>
 # needs: gh, jq, curl, GH_REPO (owner/name), GH_TOKEN (contents: write). --dry-run checks everything and prints what it would change.
 #
 # A reader never sees files of two commits: all files go into a hidden draft first, and the draft becomes the release in one step.
@@ -26,6 +26,8 @@ grep -v '^#' SHA256SUMS | sha256sum --quiet --strict -c -
 for target in android-arm64 windows-x64; do
   grep -q " swift-flutter-host-$version-$target-" SHA256SUMS || fail "no archive for $target"
 done
+apk=todo-example-$version-android-arm64.apk
+awk -v apk="$apk" '!/^#/ && NF == 2 && $2 == apk { found=1 } END { exit !found }' SHA256SUMS || fail "no checksum for $apk"
 files=(SHA256SUMS)
 while read -r _ file; do files+=("$file"); done < <(grep -v '^#' SHA256SUMS)
 
@@ -48,7 +50,8 @@ for id in $(jq -r '.[] | select(.draft and .author.login == "github-actions[bot]
   change gh api -X DELETE "$api/releases/$id"
 done
 
-notes="Prebuilt framework from commit $commit. How to use it: https://github.com/$GH_REPO/blob/$commit/docs/prebuilt.md"
+notes="Prebuilt framework from commit $commit. How to use it: https://github.com/$GH_REPO/blob/$commit/docs/prebuilt.md
+Install $apk to try Todo on an arm64 phone with Android 9 or newer."
 if [ "$tag" = canary ]; then notes="The newest state of main. This release is replaced again and again. $notes"; fi
 draft=$(jq -n --arg tag "$tag" --arg commit "$commit" --arg notes "$notes" --argjson prerelease $prerelease \
   '{tag_name: $tag, target_commitish: $commit, name: $tag, body: $notes, draft: true, prerelease: $prerelease}')

@@ -11,6 +11,15 @@ val versions = Properties().apply {
     rootDir.resolve("../../framework/tools/versions.env").takeIf { it.isFile }?.inputStream()?.use { load(it) }
 }
 
+val keystorePath = System.getenv("EXAMPLES_KEYSTORE_PATH")
+val keystorePassword = System.getenv("EXAMPLES_KEYSTORE_PASSWORD")
+require((keystorePath == null) == (keystorePassword == null)) {
+    "Set both EXAMPLES_KEYSTORE_PATH and EXAMPLES_KEYSTORE_PASSWORD, or neither."
+}
+require(keystorePath == null || (!keystorePath.isNullOrBlank() && !keystorePassword.isNullOrEmpty())) {
+    "EXAMPLES_KEYSTORE_PATH and EXAMPLES_KEYSTORE_PASSWORD must not be empty."
+}
+
 android {
     namespace = "dev.swifthost.examples.todo"
     compileSdk = flutter.compileSdkVersion
@@ -34,9 +43,21 @@ android {
         versionName = flutter.versionName
     }
 
+    signingConfigs {
+        keystorePath?.let { path ->
+            create("examples") {
+                storeFile = file(path)
+                storeType = "PKCS12"
+                storePassword = keystorePassword
+                keyAlias = "examples"
+                keyPassword = keystorePassword
+            }
+        }
+    }
+
     buildTypes {
         release {
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName(if (keystorePath == null) "debug" else "examples")
         }
     }
 }

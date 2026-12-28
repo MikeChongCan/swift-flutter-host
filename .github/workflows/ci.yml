@@ -377,10 +377,45 @@ jobs:
       - uses: ./.github/actions/dependencies
         with: { kind: gradle, phase: restore }
       - working-directory: examples/todo/flutter
+        run: framework/tools/android-swift swift app
+      - name: Build the Todo APK
+        working-directory: examples/todo/flutter
+        shell: bash
+        env:
+          EXAMPLES_KEYSTORE_BASE64: ${{ github.event_name == 'push' && secrets.EXAMPLES_KEYSTORE_BASE64 || '' }}
+          EXAMPLES_KEYSTORE_PASSWORD: ${{ github.event_name == 'push' && secrets.EXAMPLES_KEYSTORE_PASSWORD || '' }}
         run: |
-          framework/tools/android-swift swift app
-          framework/tools/android-apk app release
-          unzip -l app/build/app/outputs/flutter-apk/app-release.apk | grep -F lib/arm64-v8a/libtodo.so
+          version=${RELEASE#v}
+          name=$version
+          if [[ $version == canary ]]; then
+            name=$(awk '/^version:/ {print $2}' app/pubspec.yaml)
+            name="${name%+*}-canary"
+          fi
+
+          if [[ $GITHUB_EVENT_NAME == push ]]; then
+            : "${EXAMPLES_KEYSTORE_BASE64:?Missing signing key}" "${EXAMPLES_KEYSTORE_PASSWORD:?Missing signing password}"
+            export EXAMPLES_KEYSTORE_PATH
+            EXAMPLES_KEYSTORE_PATH=$(mktemp "$RUNNER_TEMP/examples.XXXXXX")
+            trap 'rm -f "$EXAMPLES_KEYSTORE_PATH"' EXIT
+            printf '%s' "$EXAMPLES_KEYSTORE_BASE64" | base64 --decode > "$EXAMPLES_KEYSTORE_PATH"
+          else
+            unset EXAMPLES_KEYSTORE_PASSWORD
+          fi
+          unset EXAMPLES_KEYSTORE_BASE64
+          framework/tools/android-apk app release --build-number "$GITHUB_RUN_NUMBER" --build-name "$name"
+          apk=app/build/app/outputs/flutter-apk/app-release.apk
+          unzip -l "$apk" | grep -F lib/arm64-v8a/libtodo.so
+          if [[ $GITHUB_EVENT_NAME == push ]]; then
+            signer=$(printf '%s\n' "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+            expected=579a57714b0c8f02c0dee1ca2372ef829243269034fef5702c37790117b9bf88
+            "$signer" verify --print-certs "$apk" | grep -Fx "Signer #1 certificate SHA-256 digest: $expected" || {
+              echo "Todo APK signature does not match the examples key" >&2
+              exit 1
+            }
+          fi
+          mv "$apk" "$RUNNER_TEMP/todo-example-$version-android-arm64.apk"
+      - uses: actions/upload-artifact@v6
+        with: { name: todo-apk, path: "${{ runner.temp }}/todo-example-*.apk", if-no-files-found: error, compression-level: 0, retention-days: 7 }
 
   use-android:
     name: App with the archive (Android, ${{ matrix.on }})
@@ -528,12 +563,12 @@ jobs:
   # What a release would get. Runs always, so that a mistake is seen before the release.
   release-files:
     name: Release files (nothing is published)
-    needs: [prebuilt-android, prebuilt-windows]
+    needs: [prebuilt-android, prebuilt-windows, example-todo]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v7
-        with: { pattern: "archive-*", merge-multiple: true, path: files }
+        with: { pattern: "{archive-*,todo-apk}", merge-multiple: true, path: files }
       - run: tools/prebuilt sums "$RELEASE" files
       - run: tools/publish-release --dry-run "$RELEASE" "$(git rev-parse HEAD)" files
         env:
@@ -544,7 +579,7 @@ jobs:
 
   publish:
     name: Publish ${{ github.ref_type == 'tag' && github.ref_name || 'canary' }}
-    needs: [swift, dart, tools, linux, http, android, windows, use-android, use-windows, release-files, cli]
+    needs: [swift, dart, tools, linux, http, android, windows, use-android, use-windows, example-todo, release-files, cli]
     if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -553,7 +588,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v7
-        with: { pattern: "{archive-*,SHA256SUMS}", merge-multiple: true, path: files }
+        with: { pattern: "{archive-*,todo-apk,SHA256SUMS}", merge-multiple: true, path: files }
       - run: tools/publish-release "$RELEASE" "$GITHUB_SHA" files
         env:
           GH_REPO: ${{ github.repository }}

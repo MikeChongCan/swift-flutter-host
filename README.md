@@ -93,6 +93,7 @@ More docs: [how unsupported API shows itself](docs/unsupported-api.md), [known l
 
 [Releases](https://github.com/MikeChongCan/swift-flutter-host/releases) have ready binaries for Android arm64 and Windows x64: `canary` from
 `main`, and stable versions. They need exactly Swift 6.4.4. How: [docs/prebuilt.md](docs/prebuilt.md).
+You can also [install the Todo APK](examples/todo/README.md#install-on-android) on an arm64 phone with Android 9 or newer.
 
 ## Build
 

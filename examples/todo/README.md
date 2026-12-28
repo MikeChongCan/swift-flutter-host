@@ -4,6 +4,13 @@ Open **Home** in demo mode to see completed and upcoming tasks. Tap a title to e
 
 Both hosts import [TodoCore](Packages/TodoCore) and [TodoUI](Packages/TodoUI). The store writes each change atomically to `todo.json`. If reading fails, the app shows the backup filename. If it cannot preserve the original, it disables saving. Demo mode uses a fixed clock, sample data and in-memory storage and reminders. Restarting resets the demo.
 
+## Install on Android
+
+On an arm64 phone with Android 9 or newer, download `todo-example-canary-android-arm64.apk` from [canary](https://github.com/MikeChongCan/swift-flutter-host/releases/tag/canary).
+Open the file and allow your browser to install apps when prompted.
+From a computer, run `adb install -r todo-example-canary-android-arm64.apk`.
+This is the regular app. It keeps your tasks on the phone across updates.
+
 ## iOS 18 or later
 
 From this folder, run `cd apple && tuist generate`. In Xcode choose **Todo** and an iPhone simulator, then Run. For demo mode add `TODO_DEMO=1` as a launch argument or set the environment variable `TODO_DEMO` to `1`. The Apple project uses the system SwiftUI and UserNotifications. It needs no archive.

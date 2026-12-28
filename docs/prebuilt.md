@@ -12,6 +12,8 @@ Swift compiles only your files.
 |---|---|---|
 | `swift-flutter-host-<version>-android-arm64-swift6.4.4.tar.gz` | Android arm64, from Android 9 | Linux x64, Mac with Apple chip |
 | `swift-flutter-host-<version>-windows-x64-swift6.4.4.zip` | Windows x64 | Windows x64 |
+| `todo-example-<version>-android-arm64.apk` | [Todo](../examples/todo/README.md#install-on-android) for Android arm64, from Android 9 | Install directly on the phone |
+| `SHA256SUMS` | Checksums for both archives and the APK | Any |
 
 **The Swift version must match exactly.** Swift modules can be read only by the compiler that made them. Take Swift 6.4.4 from
 [swift.org](https://www.swift.org/install); on a Mac, Xcode's own Swift does not work. With another version the tools stop with a clear error.
@@ -60,11 +62,16 @@ On Apple's systems your views use Apple's SwiftUI. There you need nothing of thi
 ## How a release is made
 
 `tools/prebuilt` makes an archive, in CI and by hand. CI then builds small apps on clean computers that have only the archive, and checks that no
-part of the framework is compiled there. Only if every job is green, `tools/publish-release` publishes:
+part of the framework is compiled there. It also builds Todo with the Android archive.
+On pushes, CI signs the APK with the examples key and checks its certificate. The CI run number is the Android version code.
+Pull requests use a debug key and never publish.
 
-- a push to `main`: `canary`. The files go into a hidden draft first; then the draft takes the place of the old release. For a moment there is no
+CI checks the version and commit in both archives. The APK has no `manifest.json`, so CI takes it from the same run and includes its checksum in `SHA256SUMS`.
+Once all checks pass, `tools/publish-release` uploads everything to one hidden draft and checks the uploaded files against the local checksums.
+
+- A push to `main` replaces `canary` with the draft. For a moment there is no
   canary, but never one with files of two commits. An older commit never replaces a newer one.
-- a pushed tag such as `v1.2.3`: a normal release with this version. If it exists already, the job fails and changes nothing.
+- A pushed tag such as `v1.2.3` publishes a normal release with this version. If it exists already, the job fails and changes nothing.
 
 On Windows SwiftPM 6.4.4 plans the build of the archive in about 5 seconds, but in about one of five runs in minutes, once in 53. The cause is in
 SwiftPM. During planning only, the Windows source build in CI and `tools/prebuilt` stop Swift after three minutes
