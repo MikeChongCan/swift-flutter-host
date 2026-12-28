@@ -9,7 +9,8 @@ import glob, hashlib, json, os, platform, re, shutil, subprocess, sys, tarfile, 
 root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 modules_package = os.path.join(root, "tools", "prebuilt-modules")
 HOST = {"Linux": "linux-x64", "Darwin": "macos-arm64", "Windows": "windows-x64"}[platform.system()]
-EMPTY = {"Host", "Modules"}  # The two targets of tools/prebuilt-modules hold nothing.
+EMPTY = {"Host", "Modules", "Gate0", "SourceCheck"}  # No test or wrapper objects in an archive.
+source_app = os.environ.get("SF_GATE0") == "1"
 LOCAL_DATA = ("LocalData", "LocalDataUI")
 
 def fail(text): sys.exit("error: " + text)
@@ -48,14 +49,26 @@ def strip_plug_in(file):
 
 def build(target):
     """Builds all modules. Returns the folders with the results for the target and for this computer."""
+    flags = []
+    cas = os.environ.get("SF_BASE")
+    if cas:
+        os.makedirs(cas, exist_ok=True)
+        for flag in ("-explicit-module-build", "-cache-compile-job", "-cas-path", cas, "-Rcache-compile-job"):
+            flags += ["-Xswiftc", flag]
     if target == "windows-x64":
+        # Branch checks cannot publish. Keep the release graph and debug conditions
+        # but skip optimization there. Main and tags always use the release defaults.
+        if os.environ.get("SF_WINDOWS_CHECK") == "1":
+            flags += ["-Xswiftc", "-Onone"]
         run("cargo", "build", "--release", "--lib", "--locked", cwd=os.path.join(root, "hostnet", "rust"))
-        run(sys.executable, os.path.join(root, "tools", "windows_plan.py"), "--package-path", modules_package, "-c", "release")
+        rust = os.environ.get("CARGO_TARGET_DIR") or os.path.join(root, "hostnet", "rust", "target")
+        link = ["-Xlinker", "/LIBPATH:" + os.path.join(rust, "release")] if source_app else []
+        run(sys.executable, os.path.join(root, "tools", "windows_plan.py"), "--package-path", modules_package, "-c", "release", *flags, *link)
         products = output("swift", "build", "--package-path", modules_package, "-c", "release", "--show-bin-path").splitlines()[-1]
         return products, products
     # The name that the engine has for "Swift and Foundation are in the app's library". See REAL_FUNCTIONS.
-    script = '. "$1/tools/android-build.sh" && android_build "$2" -Xcc -DSWIFTUI_STATIC_RUNTIME >&2 && cd "$products" && pwd -P'
-    products = output("bash", "-c", script, "bash", root, modules_package)
+    script = '. "$1/tools/android-build.sh" && android_build "$2" -Xcc -DSWIFTUI_STATIC_RUNTIME "${@:3}" >&2 && cd "$products" && pwd -P'
+    products = output("bash", "-c", script, "bash", root, modules_package, *flags)
     return products, one([p for p in glob.glob(os.path.dirname(products) + "/Release*") if p != products], "results for this computer")
 
 def scratch_of(products):
@@ -213,6 +226,9 @@ COMPONENT_DIRS = ("lib", "modules", "include", "macros", "licenses")
 def build_components(target, out):
     products, host_products = build(target)
     is_windows = target == "windows-x64"
+    if source_app:
+        name = "gate0.dll" if is_windows else "libgate0.so"
+        copy(os.path.join(products, name), os.path.join(root, ".build", name))
     modules, libraries = (windows_libraries if is_windows else android_libraries)(products, out)
     c_modules = add_modules(products, out, modules)
     plug_in = "SwiftUIMacros.exe" if is_windows else "SwiftUIMacros"
@@ -235,6 +251,11 @@ def archive(target, version, folder, plug_ins):
     name = f"swift-flutter-host-{version}-{target}-swift{swift.split('-')[1]}"
     out = os.path.join(os.path.abspath(folder), name)
     cache = os.environ.get("SF_COMPILED")
+    if source_app:
+        if read(modules_package + "/Package.resolved") != read(root + "/tests/gate0/swift/Package.resolved"):
+            fail("the source and archive packages must agree on dependency pins")
+        gate = "gate0.dll" if is_windows else "libgate0.so"
+        built = os.path.join(root, ".build", gate)
     if cache and not os.path.isabs(cache):
         print("SF_COMPILED must be an absolute path; building without a cache", file=sys.stderr)
         cache = None
@@ -250,6 +271,7 @@ def archive(target, version, folder, plug_ins):
             for name in COMPONENT_DIRS:
                 source = os.path.join(cache, name)
                 if os.path.isdir(source): shutil.copytree(source, os.path.join(out, name), copy_function=copy)
+            if source_app: copy(os.path.join(cache, gate), built)
             components = data
             print("Using compiled components from", cache, file=sys.stderr)
         except (OSError, ValueError, KeyError, TypeError) as error:
@@ -263,6 +285,7 @@ def archive(target, version, folder, plug_ins):
                 for name in COMPONENT_DIRS:
                     source = os.path.join(out, name)
                     if os.path.isdir(source): shutil.copytree(source, os.path.join(cache, name), copy_function=copy)
+                if source_app: copy(built, os.path.join(cache, gate))
                 write(os.path.join(cache, "components.json"), json.dumps(components, indent=2) + "\n")
                 print("Saved compiled components to", cache, file=sys.stderr)
             except OSError as error: print(f"Could not save compiled cache ({error}); continuing", file=sys.stderr)

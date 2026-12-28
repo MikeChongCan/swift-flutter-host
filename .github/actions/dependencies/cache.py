@@ -47,7 +47,9 @@ def paths(group):
         return [cargo / "registry/index", cargo / "registry/cache", cargo / "registry/src", cargo / "git/db"]
     if kind == "gradle":
         gradle = Path(os.environ.get("GRADLE_USER_HOME") or home / ".gradle")
-        return [gradle / "wrapper/dists", gradle / "caches/modules-2"]
+        # The wrapper fetches one versioned zip. Caching every extracted
+        # distribution duplicates hundreds of MB for each dependency key.
+        return [gradle / "caches/modules-2"]
     raise ValueError("unknown dependency cache")
 
 
@@ -82,7 +84,8 @@ def config():
     version = os.environ.get(version_name, "")
     if not re.fullmatch(r"\d+(?:\.\d+){1,3}", version):
         raise ValueError(f"{version_name} is not an exact version")
-    prefix = "deps-v1-" + "-".join(image) + f"-{kind}-{version}-"
+    layout = "v2" if kind == "gradle" else "v1"
+    prefix = f"deps-{layout}-" + "-".join(image) + f"-{kind}-{version}-"
     if kind == "cargo":
         root = workspace / "hostnet/rust"
         files = [("Cargo.lock", root / "Cargo.lock"), ("Cargo.toml", root / "Cargo.toml")]
@@ -182,15 +185,16 @@ def unpack(group):
     marker(group).write_text(os.environ["CACHE_KEY"], encoding="utf-8")
 
 
-try:
-    if sys.argv[1] == "config":
-        config()
-    elif sys.argv[1] == "pack":
-        pack(sys.argv[2])
-    elif sys.argv[1] == "unpack":
-        unpack(sys.argv[2])
-    else:
-        raise ValueError("unknown operation")
-except Exception as e:
-    print(f"Dependency cache skipped: {e}", file=sys.stderr)
-    sys.exit(1)
+if __name__ == "__main__":
+    try:
+        if sys.argv[1] == "config":
+            config()
+        elif sys.argv[1] == "pack":
+            pack(sys.argv[2])
+        elif sys.argv[1] == "unpack":
+            unpack(sys.argv[2])
+        else:
+            raise ValueError("unknown operation")
+    except Exception as e:
+        print(f"Dependency cache skipped: {e}", file=sys.stderr)
+        sys.exit(1)

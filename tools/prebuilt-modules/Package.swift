@@ -29,3 +29,13 @@ let package = Package(
         ] + more.map { .product(name: $0, package: "SwiftUI") }),
     ]
 )
+
+// CI also links the unmodified source Gate 0 package. Its dynamic product is a
+// sibling of Host and Modules, never a dependency of either archive library.
+if Context.environment["SF_GATE0"] == "1" {
+    package.dependencies.append(.package(name: "SourceApp", path: "../../tests/gate0/swift"))
+    package.products.append(.library(name: "SourceCheck", type: .static, targets: ["SourceCheck"]))
+    package.targets.append(.target(name: "SourceCheck", dependencies: [
+        .product(name: "gate0", package: "SourceApp")
+    ]))
+}
