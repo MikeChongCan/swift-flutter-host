@@ -1,10 +1,10 @@
 #ifdef __ANDROID__
-#include "jni_support.h"
+#include "../CSwiftUIAndroid/jni_support.h"
 #include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
 
-extern JavaVM *sui_java_vm;
+JavaVM *sui_java_vm;
 
 static pthread_key_t attachedKey;
 static pthread_once_t attachedOnce = PTHREAD_ONCE_INIT;

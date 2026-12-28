@@ -11,8 +11,12 @@ let windowsLibraries = ["host_http", "ws2_32", "userenv", "ntdll", "bcrypt", "nc
 let package = Package(
     name: "HostNet",
     platforms: [.macOS(.v14)],
-    products: [.library(name: "HostNet", targets: ["HostNet"])],
+    products: [
+        .library(name: "HostNet", targets: ["HostNet"]),
+        .library(name: "ServerTrust", targets: ["ServerTrust"]),
+    ],
     targets: [
+        .target(name: "ServerTrust"),
         .target(name: "CHostNet", linkerSettings: windowsLibraries.map { .linkedLibrary($0, .when(platforms: [.windows])) }),
         .target(name: "HostNet", dependencies: ["CHostNet"]),
         .executableTarget(name: "hostnet-check", dependencies: ["HostNet"], swiftSettings: seesHostNet),

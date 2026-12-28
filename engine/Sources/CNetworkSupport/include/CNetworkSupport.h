@@ -1,6 +1,6 @@
 // The system headers the Network stand-in needs: Winsock and SChannel (SSPI) on Windows, BSD sockets elsewhere, and
 // on Linux and Android a small TLS client: OpenSSL on Linux (tls.c; its headers stay out of Swift), the system's
-// SSLEngine on Android (CSwiftUIAndroid's tls.c).
+// SSLEngine on Android (android_tls.c).
 #pragma once
 
 #if defined(_WIN32)
@@ -62,4 +62,16 @@ int cns_tls_read(cns_tls *tls, void *buffer, int capacity);
 const unsigned char *cns_tls_alpn(cns_tls *tls, unsigned *length);
 /// The last OpenSSL error on this thread, for messages.
 unsigned long cns_tls_last_error(char *message, size_t capacity);
+#endif
+
+#ifdef __ANDROID__
+#include <stdbool.h>
+#include <stdint.h>
+
+typedef void (*cns_event)(int64_t id, int32_t event, const char *name, int32_t value);
+bool cns_watch(int64_t id, const char *type, const char *name, cns_event event);
+void cns_stop(int64_t id);
+typedef bool (*cns_verify)(void *context, const uint8_t *chain, size_t length);
+int cns_handshake_with_verify(cns_tls *tls, void *context, cns_verify verify);
+bool cns_local_address(const void *bytes, size_t size);
 #endif

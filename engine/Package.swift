@@ -298,7 +298,10 @@ if !crossCompiling {
     ]
 } else {
     package.products += [.library(name: "Security", targets: ["Security"])]
-    package.targets += [.target(name: "Security", dependencies: ["CSecurityAndroid", "_SwiftUICore"])]
+    package.targets += [.target(name: "Security", dependencies: [
+        "CSecurityAndroid", "_SwiftUICore", .product(name: "ServerTrust", package: "hostnet"),
+    ])]
+    package.targets.first { $0.name == "Network" }?.dependencies.append("Security")
     // SecretService on Android: the same API over the bridge's store (CSwiftUIAndroid's secrets.c), which the Android
     // Keystore encrypts.
     package.targets += [
@@ -308,8 +311,9 @@ if !crossCompiling {
     for target in package.targets where ["CryptoKit", "CompatTests"].contains(target.name) {
         target.dependencies += ["SecretService"]
     }
-    // The Network stand-in's TLS client is the bridge's (CSwiftUIAndroid's tls.c).
-    for target in package.targets where target.name == "CNetworkSupport" { target.dependencies += ["CSwiftUIAndroid"] }
+    // The renderer uses the same JNI helpers and TLS as standalone Network.
+    // Importing Network alone must not pull in the renderer's entry points.
+    for target in package.targets where target.name == "CSwiftUIAndroid" { target.dependencies += ["CNetworkSupport"] }
     // Android apps are shared libraries the Kotlin host loads (`lib<Name>.so`); the library's
     // `main` (from `@main`) registers the app's scenes. Same sources as the macOS Demo.
     package.targets += [.target(name: "DemoAndroid", dependencies: ["SwiftUI"])]

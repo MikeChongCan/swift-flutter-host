@@ -11,6 +11,7 @@ import 'checks.dart';
 import 'cold.dart';
 import 'gate.dart';
 import 'http_policy.dart';
+import 'local_network.dart';
 import 'restarts.dart';
 import 'typing.dart';
 import 'verdict.dart';
@@ -44,6 +45,11 @@ Future<void> _run() async {
       await gate.show(TestScene.look, images: await ImageCatalog.load());
       gate.result.value = '';
       gate.log('GATE LOOK shown, not supported: ${gate.host.scene.reports}');
+      return;
+    }
+    if (Platform.isAndroid && kind == 'network') {
+      await gate.guard('network', localNetwork);
+      gate.done();
       return;
     }
     if (Platform.isAndroid && kind == 'foundation') {

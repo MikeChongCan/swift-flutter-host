@@ -195,10 +195,10 @@ final class Socket: @unchecked Sendable {
         return Data(buffer[0..<count])
     }
 
-    /// Listens on a port (0: any), on every IPv4 and IPv6 address where possible.
-    static func listen(port: UInt16, reuse: Bool) throws -> (Socket, UInt16) {
+    /// Listens on a port (0: any), on the requested address or all interfaces by default.
+    static func listen(host: String, port: UInt16, reuse: Bool) throws -> (Socket, UInt16) {
         startup()
-        let addresses = try resolve("", port: port, udp: false, passive: true)
+        let addresses = try resolve(host, port: port, udp: false, passive: true)
         guard let address = addresses.first(where: { family($0) == AF_INET6 }) ?? addresses.first else { throw NWError.posix(.EADDRNOTAVAIL) }
         #if os(Windows)
         let handle = socket(family(address), Int32(SOCK_STREAM), Int32(IPPROTO_TCP.rawValue))

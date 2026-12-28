@@ -7,9 +7,19 @@ import SwiftUIPortability
 
 /// The Network stand-in: TCP through a listener, connected UDP, and TLS to a public server.
 struct NetworkTests {
+    @Test func listenerRejectsConflictingPortsAndUnsupportedAddresses() {
+        let options = NWParameters.tcp
+        options.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: 12_345)
+        #expect(throws: NWError.posix(.EINVAL)) { try NWListener(using: options, on: 12_346) }
+        options.requiredLocalEndpoint = .unix(path: "unused")
+        #expect(throws: NWError.posix(.EAFNOSUPPORT)) { try NWListener(using: options) }
+    }
+
     @Test func tcpRoundTripsThroughAListener() async throws {
         let queue = DispatchQueue(label: "test")
-        let listener = try NWListener(using: .tcp, on: .any)
+        let local = NWParameters.tcp
+        local.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: .any)
+        let listener = try NWListener(using: local)
         let port: UInt16 = try await withCheckedThrowingContinuation { continuation in
             listener.stateUpdateHandler = { state in
                 switch state {

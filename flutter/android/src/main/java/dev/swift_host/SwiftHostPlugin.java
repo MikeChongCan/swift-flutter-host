@@ -61,6 +61,7 @@ public final class SwiftHostPlugin implements FlutterPlugin, ActivityAware {
     });
     MediaPicker.attach(binding);
     Activities.attach(binding);
+    Networks.attach(binding);
     Notifications.attach(binding);
     SystemTimeZone.attach(binding);
   }
@@ -74,6 +75,7 @@ public final class SwiftHostPlugin implements FlutterPlugin, ActivityAware {
     if (activity != null) {
       MediaPicker.detach(activity, comesBack);
       Activities.detach(activity, comesBack);
+      Networks.detach(activity, comesBack);
       Notifications.detach(activity, comesBack);
       SystemTimeZone.detach(activity);
     }

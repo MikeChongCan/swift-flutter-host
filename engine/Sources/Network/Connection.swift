@@ -95,6 +95,9 @@ public final class NWConnection: @unchecked Sendable {
     private var socket: Socket?
     private var accepted: Socket?
     private var tls: TLSSession?
+    #if os(Android)
+    private let lookup = AndroidLookup()
+    #endif
     private var isCancelled = false
     private var buffer = Data()
     private var reachedEnd = false
@@ -132,7 +135,16 @@ public final class NWConnection: @unchecked Sendable {
         sendQueue.suspend()
     }
 
-    public var currentPath: NWPath? { nil }
+    public var currentPath: NWPath? {
+        switch state {
+        case .ready: NWPath(.satisfied)
+        #if os(Android)
+        case .waiting(.dns(kDNSServiceErr_PolicyDenied)): NWPath(.unsatisfied, reason: .localNetworkDenied)
+        #endif
+        case .failed, .waiting: NWPath(.unsatisfied)
+        default: nil
+        }
+    }
 
     deinit {
         (socket ?? accepted)?.close()
@@ -154,6 +166,9 @@ public final class NWConnection: @unchecked Sendable {
             if let accepted {
                 lock.withLock { socket = accepted }
             } else {
+                #if os(Android)
+                let (name, addresses) = try lookup.resolve(endpoint, udp: parameters.isUDP)
+                #else
                 guard case let .hostPort(host, port) = endpoint else { throw NWError.posix(.EAFNOSUPPORT) }
                 let name: String = switch host {
                 case .name(let name, _): name
@@ -161,6 +176,7 @@ public final class NWConnection: @unchecked Sendable {
                 case .ipv6(let address): address.debugDescription
                 }
                 let addresses = try Socket.resolve(name, port: port.rawValue, udp: parameters.isUDP)
+                #endif
                 let socket = try Socket.connect(
                     to: addresses, udp: parameters.isUDP, noDelay: parameters.tcpOptions?.noDelay ?? false,
                     cancelled: { lock.withLock { isCancelled } },
@@ -176,7 +192,15 @@ public final class NWConnection: @unchecked Sendable {
         } catch {
             let error = error as? NWError ?? .posix(.EIO)
             if lock.withLock({ isCancelled }) { return }
+            #if os(Android)
+            if error == .dns(kDNSServiceErr_PolicyDenied) {
+                update(.waiting(error))
+            } else {
+                update(.failed(error))
+            }
+            #else
             update(.failed(error))
+            #endif
             socket?.close()
             releaseSends()
         }
@@ -199,6 +223,9 @@ public final class NWConnection: @unchecked Sendable {
         let socket = self.socket ?? accepted
         let wasStarted = queue != nil
         lock.unlock()
+        #if os(Android)
+        lookup.cancel()
+        #endif
         socket?.close()
         releaseSends()
         if wasStarted {
@@ -300,10 +327,17 @@ public final class NWConnection: @unchecked Sendable {
     }
 }
 
-/// The path a connection takes (not tracked here).
-public final class NWPath: @unchecked Sendable {
+/// A snapshot of the default route or of one connection.
+public struct NWPath: Sendable {
     public enum Status: Sendable { case satisfied, unsatisfied, requiresConnection }
-    public var status: Status { .satisfied }
+    public enum UnsatisfiedReason: Sendable { case notAvailable, localNetworkDenied }
+    public let status: Status
+    public let unsatisfiedReason: UnsatisfiedReason
+
+    init(_ status: Status, reason: UnsatisfiedReason = .notAvailable) {
+        self.status = status
+        self.unsatisfiedReason = reason
+    }
 }
 
 /// Listens for TCP connections on a port.
@@ -321,6 +355,7 @@ public final class NWListener: @unchecked Sendable {
     public var newConnectionHandler: (@Sendable (NWConnection) -> Void)?
     public private(set) var port: NWEndpoint.Port?
 
+    private let requestedHost: String
     private let requestedPort: UInt16
     private let lock = NSLock()
     private var socket: Socket?
@@ -329,14 +364,23 @@ public final class NWListener: @unchecked Sendable {
     public init(using parameters: NWParameters, on port: NWEndpoint.Port = .any) throws {
         guard !parameters.isUDP else { throw NWError.posix(.EPROTONOSUPPORT) }
         self.parameters = parameters
-        requestedPort = port.rawValue
+        if let local = parameters.requiredLocalEndpoint {
+            guard case let .hostPort(host, localPort) = local else { throw NWError.posix(.EAFNOSUPPORT) }
+            guard port == .any || localPort == .any || port == localPort else { throw NWError.posix(.EINVAL) }
+            requestedHost = host.debugDescription
+            guard !requestedHost.isEmpty else { throw NWError.posix(.EINVAL) }
+            requestedPort = localPort == .any ? port.rawValue : localPort.rawValue
+        } else {
+            requestedHost = ""
+            requestedPort = port.rawValue
+        }
     }
 
     public func start(queue: DispatchQueue) {
         let thread = Thread { [self] in
             let socket: Socket
             do {
-                let (listening, port) = try Socket.listen(port: requestedPort, reuse: parameters.allowLocalEndpointReuse)
+                let (listening, port) = try Socket.listen(host: requestedHost, port: requestedPort, reuse: parameters.allowLocalEndpointReuse)
                 socket = listening
                 lock.withLock {
                     self.socket = socket
