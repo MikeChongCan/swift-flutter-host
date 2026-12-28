@@ -102,6 +102,28 @@ extension Scene {
             window.environmentTransforms.append { $0[keyPath: keyPath] = value }
         }
     }
+
+    /// Scene descriptions are collected once. Defer the expression so each window tracks
+    /// its own environment and observable inputs, including before its first frame.
+    public func onChange<V: Equatable>(of value: @autoclosure @escaping @MainActor () -> V, initial: Bool = false,
+                                      _ action: @escaping @MainActor (V, V) -> Void) -> some Scene {
+        _ModifiedScene(base: self) { window in
+            window.sceneObservers.append { graph in
+                let observer = makeObservedAttribute(graph.rootSubgraph, of: V.self, isEqual: { $0 == $1 }) { [unowned graph] in
+                    EnvironmentValues.withAmbient(graph.sceneEnvironment) { value() }
+                }
+                observer.observeSettled(in: graph) { [unowned graph] old, new in
+                    guard old != nil || initial else { return }
+                    EnvironmentValues.withAmbient(graph.sceneEnvironment) { action(old ?? new, new) }
+                }
+            }
+        }
+    }
+
+    public func onChange<V: Equatable>(of value: @autoclosure @escaping @MainActor () -> V, initial: Bool = false,
+                                      _ action: @escaping @MainActor () -> Void) -> some Scene {
+        onChange(of: value(), initial: initial) { _, _ in action() }
+    }
     /// Work the system lets the app do now and then while no window shows. Only Android's backend runs it, when a turn was
     /// asked for (`AndroidServices`' "background.schedule").
     public func backgroundTask<D, R>(_ task: BackgroundTask<D, R>, action: @escaping @Sendable (D) async -> R) -> some Scene {

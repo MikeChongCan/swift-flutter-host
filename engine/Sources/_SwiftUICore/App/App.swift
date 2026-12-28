@@ -55,6 +55,7 @@ public struct WindowDescription {
     private let buildGraph: @MainActor (any RenderBackend, AnyHashable?) -> ViewGraph
     /// Scene-level environment (`Scene.environment`, `Scene.modelContainer`), applied in order.
     public var environmentTransforms: [@MainActor (inout EnvironmentValues) -> Void] = []
+    var sceneObservers: [@MainActor (ViewGraph) -> Void] = []
 
     public init(title: String, defaultSize: CGSize?, makeGraph: @escaping @MainActor (any RenderBackend, AnyHashable?) -> ViewGraph) {
         self.title = title
@@ -66,6 +67,7 @@ public struct WindowDescription {
     public var makeGraphForValue: @MainActor (any RenderBackend, AnyHashable?) -> ViewGraph {
         let build = buildGraph
         let transforms = environmentTransforms
+        let observers = sceneObservers
         return { backend, value in
             let graph = build(backend, value)
             if !transforms.isEmpty {
@@ -73,6 +75,7 @@ public struct WindowDescription {
                     for transform in transforms { transform(&values) }
                 }
             }
+            for install in observers { install(graph) }
             return graph
         }
     }

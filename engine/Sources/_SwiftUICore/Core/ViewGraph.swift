@@ -243,6 +243,9 @@ public final class ViewGraph: AttributeGraphDelegate {
     var hostProposal: ProposedViewSize { proposal.value }
     var hostLayoutDirection: LayoutDirection { environment.value.layoutDirection }
 
+    /// Scene observers need a tracked read, unlike the snapshot used by platform services.
+    var sceneEnvironment: EnvironmentValues { environment.value }
+
     public func setProposedSize(_ size: ProposedViewSize) {
         proposal.setValue(size)
     }
