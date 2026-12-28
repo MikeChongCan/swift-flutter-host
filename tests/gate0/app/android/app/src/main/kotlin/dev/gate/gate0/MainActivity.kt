@@ -75,7 +75,10 @@ class MainActivity : FlutterActivity() {
     private fun page(): String? {
         val pages = getSharedPreferences("pages", MODE_PRIVATE)
         val page = intent.getStringExtra("cold")
-        if (page == null && intent.hasCategory(Intent.CATEGORY_LAUNCHER) && pages.getString("last", null) == "notify") return "notify"
+        if (page == null && intent.hasCategory(Intent.CATEGORY_LAUNCHER)) {
+            val last = pages.getString("last", null)
+            if (last == "notify" || last == "activities") return last
+        }
         pages.edit().putString("last", page).apply()
         return page
     }

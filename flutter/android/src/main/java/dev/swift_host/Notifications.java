@@ -2,7 +2,6 @@ package dev.swift_host;
 
 import android.Manifest;
 import android.app.Activity;
-import android.app.ActivityManager;
 import android.app.AlarmManager;
 import android.app.Notification;
 import android.app.NotificationChannel;
@@ -366,26 +365,8 @@ final class Notifications implements PluginRegistry.RequestPermissionsResultList
     } catch (JSONException error) {
       Log.e(TAG, "a notification cannot be read", error);
     }
-    showApp(from);
+    Activities.showApp(from);
     if (isHeard) event(WAITING);
-  }
-
-  private static void showApp(Activity from) {
-    if (!activities.isEmpty()) {
-      int id = activities.get(activities.size() - 1).getActivity().getTaskId();
-      for (ActivityManager.AppTask task : from.getSystemService(ActivityManager.class).getAppTasks()) {
-        if (task.getTaskInfo().id != id) continue;
-        task.moveToFront();
-        return;
-      }
-    }
-    Intent intent = from.getPackageManager().getLaunchIntentForPackage(from.getPackageName());
-    if (intent == null) {
-      Log.e(TAG, "the app has no activity for its icon, so a notification cannot open it");
-      return;
-    }
-    // Exactly what the icon does, so that Android finds the app's task again.
-    from.startActivity(intent.setPackage(null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED));
   }
 
   // The app's activities. Main thread

@@ -1,4 +1,5 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.VIBRATE" />
     <queries>
         <intent><action android:name="android.media.action.IMAGE_CAPTURE" /></intent>
         <intent>
@@ -9,6 +10,8 @@
         <intent><action android:name="android.support.customtabs.action.CustomTabsService" /></intent>
     </queries>
     <application>
+        <activity android:name="dev.swift_host.Shortcuts" android:exported="false"
+            android:taskAffinity="" android:excludeFromRecents="true" android:theme="@android:style/Theme.NoDisplay" />
         <provider android:name="dev.swift_host.CameraOutput"
             android:authorities="${applicationId}.swift_host.camera"
             android:exported="false" android:grantUriPermissions="true" />

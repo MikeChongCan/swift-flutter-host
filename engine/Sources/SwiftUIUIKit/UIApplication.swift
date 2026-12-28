@@ -25,9 +25,54 @@ public final class UIApplication: NSObject {
         return phases.contains(.active) ? .active : phases.contains(.inactive) ? .inactive : .background
     }
 
-    /// Kept, but the system shows no quick actions: reported unless empty.
     public var shortcutItems: [UIApplicationShortcutItem]? {
-        didSet { if shortcutItems?.isEmpty == false { note("UIApplication.shortcutItems") } }
+        didSet {
+            #if os(Android)
+            pendingShortcuts = true
+            connectShortcuts()
+            #else
+            if shortcutItems?.isEmpty == false { note("UIApplication.shortcutItems") }
+            #endif
+        }
+    }
+
+    private var pendingShortcuts = false
+    private weak var listening: (any RenderBackend)?
+
+    func connectShortcuts() {
+        guard let backend = ViewGraph._live.last?._backend else { return }
+        if pendingShortcuts {
+            let items = shortcutItems ?? []
+            if items.contains(where: { $0.icon != nil }) { note("UIApplicationShortcutIcon system image") }
+            let options = ["types": items.map(\.type), "titles": items.map(\.localizedTitle),
+                           "subtitles": items.map { $0.localizedSubtitle ?? "" }]
+            pendingShortcuts = false
+            if !backend.systemActivity("shortcuts", options: options, completion: { _ in }) { note("UIApplication.shortcutItems") }
+        }
+        guard listening !== backend else { return }
+        listening = backend
+        if !backend.systemActivity("shortcutTap", options: [:], completion: { [weak self, weak backend] values in
+            guard let self, let backend, self.listening === backend else { return }
+            self.listening = nil
+            guard let values, values.count == 3 else { return }
+            let item = UIApplicationShortcutItem(type: values[0], localizedTitle: values[1],
+                                                localizedSubtitle: values[2].isEmpty ? nil : values[2])
+            self.perform(item)
+            self.connectShortcuts()
+        }) {
+            listening = nil
+            note("UIApplication shortcut delivery")
+        }
+    }
+
+    func perform(_ item: UIApplicationShortcutItem) {
+        let done: (Bool) -> Void = { handled in if !handled { note("Unhandled launcher shortcut") } }
+        if let graph = ViewGraph._live.last, let scene = UIWindow.of(graph).windowScene,
+           let target = scene.delegate as? any UIWindowSceneDelegate {
+            target.windowScene(scene, performActionFor: item, completionHandler: done)
+        } else if let delegate {
+            delegate.application(self, performActionFor: item, completionHandler: done)
+        } else { done(false) }
     }
 
     /// Reported. The system may stop the app in the background at any time: the task gives no time, and `handler` is never called.

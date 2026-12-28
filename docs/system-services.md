@@ -78,7 +78,7 @@ Flutter receives `accessibilityInputLabels` as spoken hints. It has no separate 
 - **Windows:** Flutter provides no haptics on Windows. Calling haptics reports `sensoryFeedback`.
 - **Limits:**
   - `soft` maps to `light`; `rigid` maps to `heavy`.
-  - `intensity` other than `1` is reported (`sensoryFeedback: intensity`).
+  - Android uses a short vibration for fractional impact intensity when the motor has amplitude control and haptics are enabled. Otherwise the backend reports the unsupported intensity and uses the standard impact. Zero requests no vibration. Android has no preparation call and reports `prepare()`.
   - `increase`, `decrease`, `start`, `stop`, and `levelChange` play nothing (as on iOS).
 
 ## Photo picker
@@ -118,7 +118,6 @@ These compile and report themselves when used:
 - `revealFile`
 - `UIApplication.beginBackgroundTask` (returns an identifier, grants no background time, never calls the expiration handler)
 - `UIApplication.registerForRemoteNotifications` (reports and calls `didFailToRegisterForRemoteNotificationsWithError`)
-- `UIApplication.shortcutItems` (reported when non-empty)
 - Calling a `UIKit` service before the first window is attached reports `<API> before the first window`.
 
 ## HTTP request policies
@@ -187,3 +186,11 @@ For `.https(host:path:)`, put `android:autoVerify="true"` on the filter and spec
 `UIImagePickerController` with `.camera` uses the system camera app. If the app declares CAMERA, the host requests it when necessary. Denial reports the reason and calls the cancel delegate. Without that declaration, Android delegates capture without giving the host camera access. The camera receives a temporary writable URI. The host revokes it on return and deletes the file after reading it. The full image retains JPEG orientation. Editing and other media types are reported.
 
 On the activities page try denial, grant and Back. Take both portrait and landscape pictures. Check the preview, dimensions and orientation, then inspect the share preview.
+
+## Large content and launcher actions
+
+At accessibility text sizes, hold a control with `accessibilityShowsLargeContentViewer()` to see its content in a larger overlay. Use the trailing closure for a custom preview. Release to hide it. The overlay belongs to the control, so an ancestor can clip it. There is no sliding between adjacent controls.
+
+On Android, setting `UIApplication.shared.shortcutItems` publishes dynamic shortcuts. Clearing it removes this bridge's actions. Titles and subtitles go to Android. System image icons are reported. Launcher limits and rate limits can reject an update. A tap goes to the window scene delegate or, without one, the application delegate. A cold launch also delivers through `performActionFor` after the window opens. It does not populate connection options.
+
+On the activities page hold the label, compare the two taps and add Sample. Go Home, hold the app icon and tap Sample. Check the shortcut result and remove Sample. The complete log ends with `GATE activities DONE 12/12`. Visual checks and vibration still need a person.

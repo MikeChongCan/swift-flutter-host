@@ -1,6 +1,7 @@
 package dev.swift_host;
 
 import android.app.Activity;
+import android.app.ActivityManager;
 import android.content.Intent;
 import android.os.Handler;
 import android.os.Looper;
@@ -26,6 +27,24 @@ final class Activities implements PluginRegistry.ActivityResultListener {
   static int pending;
   static String action;
 
+  static void showApp(Activity from) {
+    if (!bindings.isEmpty()) {
+      int id = bindings.get(bindings.size() - 1).getActivity().getTaskId();
+      for (ActivityManager.AppTask task : from.getSystemService(ActivityManager.class).getAppTasks()) {
+        if (task.getTaskInfo().id != id) continue;
+        task.moveToFront();
+        return;
+      }
+    }
+    Intent intent = from.getPackageManager().getLaunchIntentForPackage(from.getPackageName());
+    if (intent == null) {
+      Log.e("SwiftHost", "No launcher activity");
+      return;
+    }
+    // Exactly what the icon does, so that Android finds the app's task again.
+    from.startActivity(intent.setPackage(null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED));
+  }
+
   static void attach(ActivityPluginBinding binding) {
     bindings.add(binding);
     binding.addActivityResultListener(listener);
@@ -42,7 +61,7 @@ final class Activities implements PluginRegistry.ActivityResultListener {
     if (!changing) finish(pending, new JSONArray());
   }
 
-  private static native void result(int id, byte[] values);
+  static native void result(int id, byte[] values);
 
   static void finish(int id, JSONArray values) {
     if (id == 0 || pending != id) return;
@@ -56,11 +75,41 @@ final class Activities implements PluginRegistry.ActivityResultListener {
 
   static int code(int id) { return 0x6D00 + (id & 255); }
 
+  private static boolean impact(JSONObject options) throws Exception {
+    android.content.Context context = SystemServices.context;
+    if (context.checkSelfPermission(android.Manifest.permission.VIBRATE) != android.content.pm.PackageManager.PERMISSION_GRANTED)
+      return false;
+    android.os.Vibrator motor = context.getSystemService(android.os.Vibrator.class);
+    if (motor == null || !motor.hasAmplitudeControl()) return false;
+    if (android.provider.Settings.System.getInt(context.getContentResolver(),
+        android.provider.Settings.System.HAPTIC_FEEDBACK_ENABLED, 1) != 0) {
+      JSONArray pulse = options.getJSONArray("pulse");
+      android.media.AudioAttributes attributes = new android.media.AudioAttributes.Builder()
+          .setUsage(android.media.AudioAttributes.USAGE_ASSISTANCE_SONIFICATION).build();
+      motor.vibrate(android.os.VibrationEffect.createOneShot(pulse.getInt(0), pulse.getInt(1)), attributes);
+    }
+    return true;
+  }
+
   static boolean start(int id, byte[] payload) {
     if (bindings.isEmpty()) return false;
     try {
       JSONObject options = new JSONObject(new String(payload, StandardCharsets.UTF_8));
       String command = options.getJSONArray("action").getString(0);
+      if ("shortcutTap".equals(command)) {
+        Shortcuts.listen(id);
+        return true;
+      }
+      if ("shortcuts".equals(command)) {
+        if (!Shortcuts.set(bindings.get(bindings.size() - 1).getActivity(), options)) return false;
+        result(id, "[]".getBytes(StandardCharsets.UTF_8));
+        return true;
+      }
+      if ("impact".equals(command)) {
+        if (!impact(options)) return false;
+        result(id, "[]".getBytes(StandardCharsets.UTF_8));
+        return true;
+      }
       if ("hasCamera".equals(command)) {
         if (!CameraOutput.available(bindings.get(bindings.size() - 1).getActivity())) return false;
         result(id, "[]".getBytes(StandardCharsets.UTF_8));

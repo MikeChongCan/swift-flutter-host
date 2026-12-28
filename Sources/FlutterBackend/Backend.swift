@@ -726,7 +726,17 @@ public final class FlutterBackend: RenderBackend {
     public func readPasteboard() -> [NSItemProvider] { readPasteboardString().map { [NSItemProvider(object: $0 as NSString)] } ?? [] }
 
     public func performHapticFeedback(_ feedback: SensoryFeedback) {
-        if feedback.intensity != 1 { report("sensoryFeedback: intensity", nil) }
+        if feedback.intensity != 1 {
+            #if os(Android)
+            if feedback.intensity == 0 { return }
+            if (0...1).contains(feedback.intensity) {
+                let kind = DartService.Haptic(feedback, hasNotifications: true)
+                let pulse = [kind == .light ? "10" : kind == .heavy ? "30" : "18", String(max(1, Int((feedback.intensity * 255).rounded())))]
+                if systemActivity("impact", options: ["pulse": pulse], completion: { _ in }) { return }
+            }
+            #endif
+            report("sensoryFeedback: intensity", nil)
+        }
         if let haptic = DartService.Haptic(feedback, hasNotifications: system.hasNotificationHaptics) { services.append(.haptic(haptic)) }
     }
 

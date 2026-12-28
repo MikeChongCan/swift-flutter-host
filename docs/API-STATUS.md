@@ -8,9 +8,9 @@ Made by `tools/api-status.sh`; do not edit by hand. Compared with the public, no
 
 | | Declared |
 |---|---|
-| View modifiers, by name (`padding`) | **348 of 403 (86%)** |
+| View modifiers, by name (`padding`) | **349 of 403 (87%)** |
 | of these, modifiers that compile but **do nothing** | 32, of which 30 are reported to the app |
-| View modifiers, each form (`padding(_:_:)`) | 447 of 556 (80%) |
+| View modifiers, each form (`padding(_:_:)`) | 449 of 556 (81%) |
 | Views (types that conform to `View`) | **91 of 120 (76%)** |
 | All types and protocols | 492 of 726 (68%) |
 | Their members: functions, properties, initializers | 2242 of 4645 (48%) |
@@ -19,7 +19,7 @@ A form counts when its name and argument labels are the same. Two forms that dif
 
 ## 2. Drawn by Flutter: does it show?
 
-**119 of 129** often used views and modifiers are taken without a report. This is a sample that we chose, not a share of the whole API. `StatusTests` measures it: it shows each one and collects what the Flutter backend reports as missing. No report does not prove that the picture is right.
+**120 of 130** often used views and modifiers are taken without a report. This is a sample that we chose, not a share of the whole API. `StatusTests` measures it: it shows each one and collects what the Flutter backend reports as missing. No report does not prove that the picture is right.
 
 | View or modifier | Flutter backend |
 |---|---|
@@ -134,6 +134,7 @@ A form counts when its name and argument labels are the same. Two forms that dif
 | accessibilityLabel | no report |
 | accessibilityValue, accessibilityHint | no report |
 | accessibilityAddTraits | no report |
+| accessibilityShowsLargeContentViewer | no report |
 | accessibilityHidden | no report |
 | accessibilityElement | no report |
 | accessibilityAction | no report |
@@ -157,7 +158,7 @@ A form counts when its name and argument labels are the same. Two forms that dif
 
 | Topic | Names declared |
 |---|---|
-| Accessibility | 33 of 39 (85%) |
+| Accessibility | 34 of 39 (87%) |
 | Navigation, tabs, toolbar | 28 of 39 (72%) |
 | Sheets, alerts, menus, files | 33 of 34 (97%) |
 | Lists and scrolling | 37 of 42 (88%) |
@@ -171,9 +172,9 @@ A form counts when its name and argument labels are the same. Two forms that dif
 
 ## 4. Not declared
 
-<details><summary>Modifiers, Accessibility: 6</summary>
+<details><summary>Modifiers, Accessibility: 5</summary>
 
-`accessibilityIgnoresInvertColors`, `accessibilityShowsLargeContentViewer`, `speechAdjustedPitch`, `speechAlwaysIncludesPunctuation`, `speechAnnouncementsQueued`, `speechSpellsOutCharacters`
+`accessibilityIgnoresInvertColors`, `speechAdjustedPitch`, `speechAlwaysIncludesPunctuation`, `speechAnnouncementsQueued`, `speechSpellsOutCharacters`
 
 </details>
 

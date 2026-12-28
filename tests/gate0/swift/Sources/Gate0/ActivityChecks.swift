@@ -5,7 +5,18 @@ import Foundation
 import SwiftUIUIKit
 import _SwiftUICore
 
+private final class ActionDelegate: NSObject, UIApplicationDelegate {
+    @MainActor var received: ((String) -> Void)?
+    @MainActor var pending: String?
+    @MainActor func application(_ application: UIApplication, performActionFor shortcutItem: UIApplicationShortcutItem,
+                                completionHandler: @escaping (Bool) -> Void) {
+        if let received { received(shortcutItem.type) } else { pending = shortcutItem.type }
+        completionHandler(shortcutItem.type == "sample")
+    }
+}
+
 struct ActivityChecks: View {
+    @UIApplicationDelegateAdaptor(ActionDelegate.self) private var actions
     @State private var results: [String: Bool] = [:]
     @State private var sheet = false
     @State private var camera = false
@@ -14,7 +25,7 @@ struct ActivityChecks: View {
     @State private var importing = false
     @State private var exporting = false
     @State private var folder = false
-    private let checks = ["share", "cancel", "files", "folder", "export", "import-cancel", "web", "back", "one-session", "camera", "camera-cancel"]
+    private let checks = ["share", "cancel", "files", "folder", "export", "import-cancel", "web", "back", "one-session", "camera", "camera-cancel", "shortcut"]
 
     var body: some View {
         ScrollView {
@@ -37,11 +48,27 @@ struct ActivityChecks: View {
                         UIViewController().present(UIActivityViewController(activityItems: [picture], applicationActivities: nil), animated: true)
                     }
                 }
+                Text("Hold here")
+                    .accessibilityShowsLargeContentViewer { Text("Large") }
+                    .dynamicTypeSize(.accessibility1)
+                HStack {
+                    Button("Soft tap") { UIImpactFeedbackGenerator().impactOccurred(intensity: 0.25) }
+                    Button("Strong tap") { UIImpactFeedbackGenerator(style: .heavy).impactOccurred() }
+                }
+                Button("Add Sample to the launcher") {
+                    UIApplication.shared.shortcutItems = [UIApplicationShortcutItem(type: "sample", localizedTitle: "Sample")]
+                }
+                Button("Remove Sample") { UIApplication.shared.shortcutItems = nil }
                 ForEach(checks, id: \.self) { key in
                     Text(key + (results[key].map { $0 ? " PASS" : " FAIL" } ?? " …"))
                 }
             }.padding(20)
         }
+        .onAppear {
+            actions.received = { check("shortcut", $0 == "sample") }
+            if let type = actions.pending { actions.pending = nil; actions.received?(type) }
+        }
+        .onDisappear { actions.received = nil }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.plainText, .image], allowsMultipleSelection: true) { result in
             let files = (try? result.get()) ?? []
             check("files", files.count == 2 && files.allSatisfy { FileManager.default.isReadableFile(atPath: $0.path) })

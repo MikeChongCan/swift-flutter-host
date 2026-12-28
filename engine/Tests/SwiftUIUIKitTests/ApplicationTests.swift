@@ -21,7 +21,12 @@ private final class Delegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: any Error) { heard.append(error.localizedDescription) }
 }
 
-private final class SceneDelegate: NSObject, UIWindowSceneDelegate {}
+private final class SceneDelegate: NSObject, UIWindowSceneDelegate {
+    func windowScene(_ windowScene: UIWindowScene, performActionFor shortcutItem: UIApplicationShortcutItem, completionHandler: @escaping (Bool) -> Void) {
+        heard.append(shortcutItem.type)
+        completionHandler(true)
+    }
+}
 
 private struct TestApp: App {
     @UIApplicationDelegateAdaptor(Delegate.self) private var delegate
@@ -50,6 +55,8 @@ extension Shared {
             let item = TestHost { ViewGraph(rootView: Text("item"), backend: $0, _isWindow: false) }
             #expect(heard == ["scene, no action"] && UIApplication.shared.connectedScenes.count == 1)
             withExtendedLifetime(item) {}
+            UIApplication.shared.perform(UIApplicationShortcutItem(type: "new", localizedTitle: "New"))
+            #expect(heard == ["scene, no action", "new"])
 
             heard = []
             #expect(Shared.notes { UIApplication.shared.registerForRemoteNotifications() } == ["UIApplication.registerForRemoteNotifications"])

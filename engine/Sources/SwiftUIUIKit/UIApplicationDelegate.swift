@@ -10,6 +10,7 @@ public protocol UIApplicationDelegate: AnyObject {
     init()
     @MainActor func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool
     @MainActor func application(_ application: UIApplication, configurationForConnecting connectingSceneSession: UISceneSession, options: UIScene.ConnectionOptions) -> UISceneConfiguration
+    @MainActor func application(_ application: UIApplication, performActionFor shortcutItem: UIApplicationShortcutItem, completionHandler: @escaping (Bool) -> Void)
     @MainActor func application(_ application: UIApplication, handleEventsForBackgroundURLSession identifier: String, completionHandler: @escaping () -> Void)
     @MainActor func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data)
     @MainActor func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: any Error)
@@ -22,6 +23,7 @@ extension UIApplicationDelegate {
     public func application(_ application: UIApplication, configurationForConnecting connectingSceneSession: UISceneSession, options: UIScene.ConnectionOptions) -> UISceneConfiguration {
         UISceneConfiguration(name: nil, sessionRole: connectingSceneSession.role)
     }
+    public func application(_ application: UIApplication, performActionFor shortcutItem: UIApplicationShortcutItem, completionHandler: @escaping (Bool) -> Void) { completionHandler(false) }
     public func application(_ application: UIApplication, handleEventsForBackgroundURLSession identifier: String, completionHandler: @escaping () -> Void) { completionHandler() }
     public func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {}
     public func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: any Error) {}
@@ -44,7 +46,12 @@ public struct UIApplicationDelegateAdaptor<DelegateType: NSObject & UIApplicatio
         let delegate = make(delegateType)
         wrappedValue = delegate
         UIApplication.shared.own(delegate)
-        ViewGraph._willShowWindow = { _ = UIWindow.of($0) }
+        ViewGraph._willShowWindow = { graph in
+            _ = UIWindow.of(graph)
+            #if os(Android)
+            UIApplication.shared.connectShortcuts()
+            #endif
+        }
         AppRuntime._whenLaunched { _ = delegate.application(.shared, didFinishLaunchingWithOptions: nil) }
     }
 }
@@ -60,7 +67,7 @@ public final class UISceneConfiguration: NSObject {
 public protocol UIWindowSceneDelegate: AnyObject {
     /// The scene makes it. The class must be `final` or have a `required init()`.
     init()
-    /// Never called here: the system shows no quick actions.
+    /// The Android launcher sends dynamic shortcut taps here.
     @MainActor func windowScene(_ windowScene: UIWindowScene, performActionFor shortcutItem: UIApplicationShortcutItem, completionHandler: @escaping (Bool) -> Void)
 }
 
@@ -76,7 +83,7 @@ public final class UIApplicationShortcutIcon: NSObject, Sendable {
 
 public final class UIApplicationShortcutItem: NSObject {
     public let type: String, localizedTitle: String, localizedSubtitle: String?, icon: UIApplicationShortcutIcon?
-    public init(type: String, localizedTitle: String, localizedSubtitle: String?, icon: UIApplicationShortcutIcon?) {
+    public init(type: String, localizedTitle: String, localizedSubtitle: String? = nil, icon: UIApplicationShortcutIcon? = nil) {
         (self.type, self.localizedTitle, self.localizedSubtitle, self.icon) = (type, localizedTitle, localizedSubtitle, icon)
     }
 }

@@ -110,6 +110,7 @@ safeAreaInset
 accessibilityLabel	
 accessibilityValue, accessibilityHint	
 accessibilityAddTraits	
+accessibilityShowsLargeContentViewer	
 accessibilityHidden	
 accessibilityElement	
 accessibilityAction	

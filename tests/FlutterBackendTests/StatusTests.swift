@@ -133,6 +133,7 @@ private struct Sample { let name: String, view: @MainActor () -> AnyView }
     add("accessibilityLabel") { Text("a").accessibilityLabel("b") }
     add("accessibilityValue, accessibilityHint") { Text("a").accessibilityValue("b").accessibilityHint("c") }
     add("accessibilityAddTraits") { Text("a").accessibilityAddTraits(.isHeader) }
+    add("accessibilityShowsLargeContentViewer") { Text("a").accessibilityShowsLargeContentViewer() }
     add("accessibilityHidden") { Text("a").accessibilityHidden(true) }
     add("accessibilityElement") { HStack { Text("a"); Text("b") }.accessibilityElement(children: .combine) }
     add("accessibilityAction") { Text("a").accessibilityAction(named: "b") {} }

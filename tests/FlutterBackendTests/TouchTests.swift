@@ -97,3 +97,25 @@ extension SessionTests {
         send(-42, 20)
     }
 }
+
+extension SessionTests {
+    @Test func largePreviewDuringHoldOnly() throws {
+        let view = Text("small").accessibilityShowsLargeContentViewer { Text("expanded") }
+        let ordinary = session(view)
+        ordinary.frame(time: 100, size: CGSize(width: 300, height: 600), pixelRatio: 2)
+        #expect(!Batch(ordinary.takeBatch() ?? []).kinds.values.contains(.touch))
+        let host = session(view.dynamicTypeSize(.accessibility1))
+        func draw(_ time: Double) -> Batch {
+            host.frame(time: time, size: CGSize(width: 300, height: 600), pixelRatio: 2)
+            return Batch(host.takeBatch() ?? [])
+        }
+        let initial = draw(100)
+        let id = try #require(initial.kinds.first { $0.value == .touch }?.key)
+        #expect(!initial.texts.values.contains("expanded"))
+        host.handle(.accessibilityAction, node: id, a: -40)
+        host.handle(.accessibilityAction, node: id, a: -44)
+        #expect(draw(101).texts.values.contains("expanded"))
+        host.handle(.accessibilityAction, node: id, a: -42)
+        #expect(draw(102).operations.contains(.destroy))
+    }
+}
