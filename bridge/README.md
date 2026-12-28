@@ -65,7 +65,7 @@ shutdown and misuse tests. Nothing here was tested on an Intel Mac, a real iPhon
 
 Versions: Swift 6.4.4, Flutter 3.50, Bun 1.5.0 (Electrobun has its own Bun 1.4.4), Node.js 26.
 
-| ![Flutter on macOS](https://github.com/MikeChongCan/swift-flutter-host/releases/download/media/bridge-flutter-macos.png) | ![Flutter on the iOS simulator](https://github.com/MikeChongCan/swift-flutter-host/releases/download/media/bridge-flutter-ios-simulator.png) | ![Electrobun](https://github.com/MikeChongCan/swift-flutter-host/releases/download/media/bridge-electrobun-macos.png) |
+| ![Flutter on macOS](https://github.com/MikeChongCan/swift-flutter-host/releases/download/media/bridge-flutter-macos.webp) | ![Flutter on the iOS simulator](https://github.com/MikeChongCan/swift-flutter-host/releases/download/media/bridge-flutter-ios-simulator.webp) | ![Electrobun](https://github.com/MikeChongCan/swift-flutter-host/releases/download/media/bridge-electrobun-macos.webp) |
 | --- | --- | --- |
 
 > **`bun:ffi` is experimental.** Bun says so in its documentation, and swift-bridgegen uses its thread-safe callbacks. The tests put
