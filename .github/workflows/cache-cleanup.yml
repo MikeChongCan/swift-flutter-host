@@ -1,0 +1,23 @@
+name: Clean stale branch caches
+
+on:
+  schedule:
+    - cron: '17 6 * * *'
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  cleanup:
+    name: Remove old caches from deleted branches
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Delete stale caches
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/actions/dependencies/cache_cleanup.py

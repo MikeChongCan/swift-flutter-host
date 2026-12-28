@@ -11,6 +11,7 @@ runs:
   using: composite
   steps:
     - id: config
+      if: github.ref_type != 'tag'
       name: Find cache keys
       shell: bash
       continue-on-error: true
@@ -61,7 +62,12 @@ runs:
         "$python" "$GITHUB_ACTION_PATH/cache.py" unpack target
     - id: pack
       name: Pack dependencies
-      if: inputs.phase == 'save' && !startsWith(github.event_name, 'pull_request') && steps.config.outputs.key != '' && steps.config.outputs.used != 'true'
+      if: >-
+        inputs.phase == 'save' &&
+        !startsWith(github.event_name, 'pull_request') &&
+        (inputs.kind != 'gradle' || github.ref == 'refs/heads/main') &&
+        steps.config.outputs.key != '' &&
+        steps.config.outputs.used != 'true'
       shell: bash
       continue-on-error: true
       env:
