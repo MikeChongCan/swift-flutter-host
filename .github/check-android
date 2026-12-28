@@ -34,4 +34,12 @@ nm=("$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/*/bin/llvm-nm)
   consumer/app/android/app/src/main/jniLibs/arm64-v8a/libgate0.so | grep -E '^(sf|gate0|Java)_|^JNI_' | LC_ALL=C sort | grep -vx gate0_umbrella | diff files/exports.txt -
 
 # Each module can be used
-framework/tools/android-swift consumer/everything consumer/everything-app
+framework/tools/android-swift consumer/everything consumer/everything-app -v > everything.log 2>&1 || { tail -c 30000 everything.log; exit 1; }
+consumer/check-build framework everything.log Everything
+# Require the calls in the stripped app, even if both builds were to lose a bridge.
+"${nm[0]}" -D --defined-only --format=just-symbols \
+  consumer/everything-app/android/app/src/main/jniLibs/arm64-v8a/libeverything.so > everything-exports.txt
+for symbol in everything_keychain everything_camera everything_pdf everything_recognize everything_network everything_pinned \
+              sf_keychain_register sf_security_call sf_security_random sf_android_media_register sf_android_media; do
+  grep -Fxq "$symbol" everything-exports.txt || { echo "error: missing $symbol in libeverything.so"; exit 1; }
+done

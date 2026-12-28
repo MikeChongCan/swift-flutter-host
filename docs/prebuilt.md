@@ -60,8 +60,10 @@ repository's `LICENSE`. SwiftPM's Git URL dependency reads the manifest at the r
 - On Windows, a module that not every app needs (`Network`, `CryptoKit`, `SwiftData`, `Charts`, …) is linked in parts: only what your code names. If
   a cast such as `value as? any SomeProtocol` fails there but not in a build from the source, link the module as a whole: add
   `-Xlinker /WHOLEARCHIVE:<archive>/lib/<module>.lib` to the command.
-- On Android, TLS of `NWConnection` and the keys of `SecureEnclave` need the Java part of the engine's own backend. It is not in a Flutter app, so
-  they return errors there. Use `URLSession` for HTTPS.
+- On Android, use the Flutter plugin from the same archive. It registers the Keychain and media bridges when loading the library.
+  Their C objects are linked directly so the SDK's static-library visibility rules preserve the exports of a source build.
+  See [Network](https://github.com/MikeChongCan/swift-flutter-host/blob/main/docs/network-android.md) for TLS and local network permissions.
+  `SecureEnclave` still needs the engine's own Java backend.
 - The licences of everything inside are in `LICENSE`, `licenses/` and `PROVENANCE.md`. A published app must ship these texts.
 
 ## How a release is made
