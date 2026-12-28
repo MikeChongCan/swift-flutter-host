@@ -26,7 +26,8 @@ def plan():
         folder = "tests/gate0/app/android/app/src/main/jniLibs"
     # Git tree IDs cover deletions, renames and file modes as well as contents.
     tree = subprocess.check_output(["git", "ls-tree", "-r", "HEAD", "--", "Package.swift", "Package.resolved",
-                                    "Sources", "engine", "hostnet", "tools", "licenses", "tests/gate0/swift", ".github",
+                                    "Sources", "engine", "hostnet", "tools", "licenses", "tests/gate0/swift",
+                                    ".github/actions", ".github/windows-run.cmd", ".github/workflows/ci.yml",
                                     "cli/versions.env"])
     versions = "-".join(env[k] for k in ("ImageOS", "ImageVersion", "RUNNER_ARCH", "SWIFT_VERSION",
                                           "RUST_VERSION", "FLUTTER_VERSION", "ANDROID_SDK_SHA256"))
