@@ -678,7 +678,7 @@ public final class FlutterBackend: RenderBackend {
             let layer = token.object as! any _TextureLayer
             operations.i32(layer._textureID)
             operations.bool(layer._textureFill)
-            reportLayerLimitations("video preview", node)
+            reportLayerLimitations(node)
         case .empty, .effect(.group):
             break
         case .effect(.contentShape(let path)):
