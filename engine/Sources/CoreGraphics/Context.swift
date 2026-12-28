@@ -227,6 +227,16 @@ public final class CGContext: @unchecked Sendable {
     public func draw(_ image: CGImage, in rect: CGRect, byTiling: Bool = false) {
         let r = rect.standardized
         guard r.width > 0, r.height > 0 else { return }
+        // A whole image at native resolution covers every pixel exactly. Its
+        // rows are already top first, so skip scan conversion and interpolation.
+        if !byTiling, image.width == width, image.height == height,
+           r == CGRect(x: 0, y: 0, width: width, height: height),
+           state.ctm == CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: CGFloat(height)),
+           state.clip == nil, state.alpha == 1, state.blendMode == .normal,
+           format.bytesPerPixel == 1, format.a < 0 {
+            drawGrayscale(image)
+            return
+        }
         let corners = [CGPoint(x: r.minX, y: r.minY), CGPoint(x: r.maxX, y: r.minY), CGPoint(x: r.maxX, y: r.maxY), CGPoint(x: r.minX, y: r.maxY)]
             .map { $0.applying(state.ctm) }
         let inverse = state.ctm.inverted()
@@ -242,6 +252,23 @@ public final class CGContext: @unchecked Sendable {
                 v = v.truncatingRemainder(dividingBy: h); if v < 0 { v += h }
             }
             return Self.sample(image, u, v, smooth: smooth)
+        }
+    }
+
+    private func drawGrayscale(_ image: CGImage) {
+        let input = image.format
+        image.bytes.withUnsafeBufferPointer { bytes in
+            for y in 0..<height {
+                var source = bytes.baseAddress! + y * image.bytesPerRow
+                var target = storage + y * bytesPerRow
+                for _ in 0..<width {
+                    let (r, g, b, a) = input.load(source)
+                    let background = a == 1 ? 0 : Double(target.pointee) / 255 * (1 - a)
+                    format.store(target, (r + background, g + background, b + background, 1))
+                    source += input.bytesPerPixel
+                    target += 1
+                }
+            }
         }
     }
 

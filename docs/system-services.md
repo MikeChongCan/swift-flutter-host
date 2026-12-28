@@ -108,7 +108,7 @@ Flutter receives `accessibilityInputLabels` as spoken hints. It has no separate 
 - **API:** `AccessibilityNotification.Announcement`, `AccessibilityNotification.PageScrolled`, and `UIAccessibility.post(notification: .announcement, argument:)`.
 - **Android and Windows:** sent to Dart and spoken through Flutter's `SemanticsService.sendAnnouncement` (`TextDirection.ltr`). If no screen reader is active, nothing happens.
 - **Limits:**
-  - `AccessibilityNotification.LayoutChanged` and `ScreenChanged` are not supported and report themselves.
+  - Android posts `AccessibilityNotification.ScreenChanged` as a window state change on the active activity. Other platforms report this notification as unsupported. `LayoutChanged` still reports on all platforms.
   - `UIAccessibility.isVoiceOverRunning` always returns `false` and reports `UIAccessibility.isVoiceOverRunning`.
 
 ## Services not implemented yet

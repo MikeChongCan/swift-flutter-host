@@ -3,6 +3,7 @@ import CHost
 import Foundation
 import ImageIO
 import Vision
+import _SwiftUICore
 
 func checkOCR() async {
     var passed = 0, total = 0
@@ -23,6 +24,8 @@ func checkOCR() async {
         return
     }
 
+    let cornerNote = "VNRecognizedTextObservation: Android returns axis-aligned text line boxes"
+    _ = UnsupportedNotes.shared.take()
     let request = VNRecognizeTextRequest()
     request.recognitionLanguages = ["en-US", "fr-FR"]
     request.usesLanguageCorrection = false
@@ -36,8 +39,10 @@ func checkOCR() async {
         }
         check("english", best.string.contains("OPEN") && best.string.contains("824"))
         check("confidence", best.confidence > 0 && best.confidence <= 1)
+        check("ordinary-box", line.boundingBox.width > 0 && !UnsupportedNotes.shared.take().contains(cornerNote))
         check("bounds", line.topLeft.x < 0.1 && line.topLeft.y > 0.8 && line.bottomRight.y > 0.6
               && line.bottomRight.x > 0.8 && line.topRight.y > line.bottomLeft.y && line.boundingBox.height > 0.15)
+        check("corner-limit", UnsupportedNotes.shared.take().contains(cornerNote))
         request.recognitionLanguages = ["fr-FR"]
         request.usesLanguageCorrection = true
         try handler.perform([request])

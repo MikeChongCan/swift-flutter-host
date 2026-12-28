@@ -148,6 +148,8 @@ enum {
 };
 
 #ifdef __ANDROID__
+/// Queue a window change on the active Android activity, on the main thread.
+bool sf_screen_changed(void);
 /// Android backup exclusion. Pass -1 to read or 0/1 to update. Negative results are errors.
 int32_t sf_backup_mark(const uint8_t *path, int32_t length, int32_t operation);
 #endif
