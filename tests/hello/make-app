@@ -1,0 +1,45 @@
+#!/bin/bash
+# Reuse the Gate 0 Android scaffold. No test scenes, test assets or test Dart code.
+# Usage: tests/hello/make-app tests/gate0/app tests/hello/app
+set -euo pipefail
+source_app=$(cd "$1" && pwd)
+app=$2
+mkdir "$app"
+mkdir "$app/lib"
+cp -R "$1/android" "$app/"
+cd "$app"
+sed '/^flutter:$/,$d; s/^name: .*/name: hello/; /^description:/d' "$source_app/pubspec.yaml" > pubspec.yaml
+cat > lib/main.dart <<'DART'
+import 'dart:ffi';
+import 'package:flutter/widgets.dart';
+import 'package:swift_host/swift_host.dart';
+
+void main() {
+  SwiftHostBinding.ensureInitialized();
+  final native = NativeLibrary.open('hello');
+  native.library.lookupFunction<Void Function(), void Function()>('hello_setup')();
+  runApp(SwiftView(SwiftHost.attach(native)));
+}
+DART
+# This disposable app has its own package ID and the standard Flutter activity.
+rm -rf android/.gradle android/app/src/main/{kotlin,jniLibs} android/app/src/main/java
+sed '/^swiftHostOCR=/d' android/gradle.properties > properties
+mv properties android/gradle.properties
+sed 's/dev[.]gate[.]gate0/dev.gate.hello/g' android/app/build.gradle.kts > build.gradle.kts
+mv build.gradle.kts android/app/build.gradle.kts
+cat > android/app/src/main/AndroidManifest.xml <<'XML'
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application android:label="Hello" android:name="${applicationName}" android:icon="@mipmap/ic_launcher">
+        <activity android:name="io.flutter.embedding.android.FlutterActivity" android:exported="true"
+            android:theme="@style/LaunchTheme" android:hardwareAccelerated="true">
+            <meta-data android:name="io.flutter.embedding.android.NormalTheme" android:resource="@style/NormalTheme" />
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <meta-data android:name="flutterEmbedding" android:value="2" />
+        <meta-data android:name="dev.swift_host.library" android:value="hello" />
+    </application>
+</manifest>
+XML
