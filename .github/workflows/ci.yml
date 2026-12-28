@@ -4,10 +4,27 @@ on:
   push:
     branches: [main]
     tags: ['v*']
-    paths-ignore: ['bridge/**', '.github/workflows/bridge.yml', '**.md', '**.mdx', '**.mdoc', 'website/**', '.github/workflows/docs.yml']
+    paths:
+      - '**'
+      - '!bridge/**'
+      - '!.github/workflows/bridge.yml'
+      - '!.github/workflows/docs.yml'
+      - '!website/**'
+      - '!engine/docs/**'
+      - '!docs/**/*.md'
+      - '!docs/**/*.mdx'
+      - '!docs/**/*.mdoc'
+      - '!AGENTS.md'
+      - '!README.md'
+      - '!ROADMAP.md'
+      - '!VISION.md'
+      - '!examples/todo/README.md'
+      # The CLI reads the API inventory and the archives ship the prebuilt guide.
+      - 'docs/API-STATUS.md'
+      - 'docs/prebuilt.md'
   pull_request:
     paths-ignore: ['bridge/**', '.github/workflows/bridge.yml']
-  workflow_dispatch: # any branch, by hand
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -22,7 +39,39 @@ env:
   RELEASE: ${{ github.ref_type == 'tag' && github.ref_name || 'canary' }}
 
 jobs:
+  affected:
+    name: Select affected jobs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      jobs: ${{ steps.plan.outputs.jobs }}
+    steps:
+      - uses: actions/checkout@v7
+        with: { fetch-depth: 0 }
+      - id: plan
+        shell: bash
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" != push ]]; then
+            mode=branch
+            base=${PR_BASE:-origin/main}
+          elif [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            mode=tag
+            base=
+          else
+            mode=main
+            # A failed or superseded push might never have published. Include
+            # every change since the last checked canary, or select all.
+            base=refs/tags/canary
+          fi
+          jobs=$(python3 .github/affected.py --mode "$mode" --base "$base" --head "$GITHUB_SHA")
+          printf 'jobs=%s\n' "$jobs" >> "$GITHUB_OUTPUT"
+          printf 'Selected CI jobs %s\n' "$jobs" >> "$GITHUB_STEP_SUMMARY"
+
   dart:
+    needs: [affected]
+    if: ${{ contains(fromJSON(needs.affected.outputs.jobs), 'dart') }}
     name: Dart tests
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -47,6 +96,8 @@ jobs:
         if: ${{ !cancelled() && matrix.path == 'flutter' }}
 
   tools:
+    needs: [affected]
+    if: ${{ contains(fromJSON(needs.affected.outputs.jobs), 'tools') }}
     name: Tool tests
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -59,8 +110,11 @@ jobs:
       - run: python3 tests/tools/finish_android_test.py
       - run: python3 tests/tools/build_times_test.py
       - run: python3 tests/tools/products_test.py
+      - run: python3 tests/tools/affected_test.py
 
   linux:
+    needs: [affected]
+    if: ${{ contains(fromJSON(needs.affected.outputs.jobs), 'linux') }}
     name: Stand-ins for Apple's modules, and web requests (Linux)
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -91,6 +145,8 @@ jobs:
         with: { name: "timings-${{ github.job }}", path: timings.json, retention-days: 7 }
 
   http:
+    needs: [affected]
+    if: ${{ contains(fromJSON(needs.affected.outputs.jobs), 'http') }}
     name: Web adapter tests (Rust, Windows)
     runs-on: windows-2022
     timeout-minutes: 30
@@ -112,6 +168,8 @@ jobs:
   # Only the independent consumers below build against the packaged modules.
   # This archive is for Linux checks only. Only the Mac job produces archive-android.
   prebuilt-android:
+    needs: [affected]
+    if: ${{ contains(fromJSON(needs.affected.outputs.jobs), 'prebuilt-android') }}
     name: Prebuilt archive (Android)
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -162,7 +220,8 @@ jobs:
 
   android:
     name: Gate 0 APK from source
-    needs: [prebuilt-android]
+    needs: [affected, prebuilt-android]
+    if: ${{ contains(fromJSON(needs.affected.outputs.jobs), 'android') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     steps:
@@ -189,8 +248,9 @@ jobs:
         with: { kind: gradle, phase: save }
 
   prebuilt-windows:
-    needs: [linux]
+    needs: [affected, linux]
     name: Prebuilt archive (Windows)
+    if: ${{ contains(fromJSON(needs.affected.outputs.jobs), 'prebuilt-windows') }}
     runs-on: windows-2022
     timeout-minutes: 75
     env:
@@ -245,7 +305,8 @@ jobs:
 
   windows:
     name: Gate 0 Windows app from source
-    needs: [prebuilt-windows]
+    needs: [affected, prebuilt-windows]
+    if: ${{ contains(fromJSON(needs.affected.outputs.jobs), 'windows') }}
     runs-on: windows-2022
     timeout-minutes: 35
     steps:
@@ -264,6 +325,8 @@ jobs:
           ..\..\..\.github\windows-run.cmd flutter build windows --release
 
   consumer:
+    needs: [affected]
+    if: ${{ contains(fromJSON(needs.affected.outputs.jobs), 'consumer') }}
     name: Small apps without the repository
     runs-on: ubuntu-24.04
     steps:
@@ -276,8 +339,8 @@ jobs:
   # Check the final Android archive on pushes. Its checksum does not depend on Windows.
   cli:
     name: CLI starter with this run's Android archive
-    if: github.event_name == 'push'
-    needs: [mac]
+    if: ${{ github.event_name == 'push' && contains(fromJSON(needs.affected.outputs.jobs), 'cli') }}
+    needs: [affected, mac]
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps: &starter
@@ -315,15 +378,16 @@ jobs:
   # A queued Mac must not hold the starter result on a PR or manual branch run.
   cli-branch:
     name: CLI starter with the Linux archive
-    if: github.event_name != 'push'
-    needs: [prebuilt-android]
+    if: ${{ github.event_name != 'push' && contains(fromJSON(needs.affected.outputs.jobs), 'cli-branch') }}
+    needs: [affected, prebuilt-android]
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps: *starter
 
   example-todo:
     name: TodoCore tests and Todo APK
-    needs: [prebuilt-android]
+    needs: [affected, prebuilt-android]
+    if: ${{ contains(fromJSON(needs.affected.outputs.jobs), 'example-todo') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
@@ -386,7 +450,8 @@ jobs:
 
   use-android:
     name: App with the archive (Android, Linux)
-    needs: [prebuilt-android, consumer]
+    needs: [affected, prebuilt-android, consumer]
+    if: ${{ contains(fromJSON(needs.affected.outputs.jobs), 'use-android') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
@@ -417,7 +482,8 @@ jobs:
 
   mac:
     name: Swift tests and Android archive (Mac)
-    needs: [android, prebuilt-android, consumer, linux]
+    needs: [affected, android, prebuilt-android, consumer, linux]
+    if: ${{ contains(fromJSON(needs.affected.outputs.jobs), 'mac') }}
     runs-on: macos-26
     timeout-minutes: 90
     steps:
@@ -473,7 +539,8 @@ jobs:
 
   use-windows:
     name: App with the archive (Windows)
-    needs: [prebuilt-windows, consumer]
+    needs: [affected, prebuilt-windows, consumer]
+    if: ${{ contains(fromJSON(needs.affected.outputs.jobs), 'use-windows') }}
     runs-on: windows-2022
     timeout-minutes: 40
     steps:
@@ -544,10 +611,11 @@ jobs:
           python run.py consumer/app/build/windows/x64/runner/Release gate0 gate0_umbrella
           python run.py consumer/everything-app/windows/swift-libraries everything everything
 
-  # What a release would get. Runs always, so that a mistake is seen before the release.
+  # Assemble and validate the archives and example for publication.
   release-files:
     name: Release files (nothing is published)
-    needs: [mac, prebuilt-windows, example-todo]
+    needs: [affected, mac, prebuilt-windows, example-todo]
+    if: ${{ contains(fromJSON(needs.affected.outputs.jobs), 'release-files') }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -563,13 +631,35 @@ jobs:
 
   publish:
     name: Publish ${{ github.ref_type == 'tag' && github.ref_name || 'canary' }}
-    needs: [mac, dart, tools, linux, http, android, windows, prebuilt-android, prebuilt-windows, use-android, use-windows, example-todo, release-files, cli]
-    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    needs: [affected, mac, dart, tools, linux, http, android, windows, prebuilt-android, prebuilt-windows,
+      consumer, use-android, use-windows, example-todo, release-files, cli]
+    if: >-
+      ${{ !cancelled() && !failure() && needs.affected.result == 'success'
+      && github.event_name == 'push'
+      && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+      && contains(fromJSON(needs.affected.outputs.jobs), 'publish') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
       contents: write
     steps:
+      - name: Require every selected check to succeed
+        env:
+          JOB_PLAN: ${{ needs.affected.outputs.jobs }}
+          JOB_RESULTS: ${{ toJSON(needs) }}
+        run: |
+          python3 - <<'PYTHON'
+          import json
+          import os
+          import sys
+
+          selected = set(json.loads(os.environ["JOB_PLAN"]))
+          results = json.loads(os.environ["JOB_RESULTS"])
+          required = (selected - {"publish"}) | {"android", "windows", "cli", "release-files", "use-android", "use-windows"}
+          incomplete = sorted(job for job in required if results.get(job, {}).get("result") != "success")
+          if incomplete:
+              sys.exit("Required jobs without a successful result: " + ", ".join(incomplete))
+          PYTHON
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v7
         with: { pattern: "{archive-*,todo-apk,SHA256SUMS}", merge-multiple: true, path: files }
