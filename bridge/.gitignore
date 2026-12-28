@@ -1,0 +1,12 @@
+.build/
+.swiftpm/
+.dart_tool/
+build/
+node_modules/
+.DS_Store
+.super-build.toml
+examples/typescript/lib/
+dist/
+hosts/typescript/build/
+.hutch/
+examples/electrobun/artifacts/
