@@ -26,3 +26,7 @@ import ImageIO
 #if os(Android)
 import PDFKit
 #endif
+
+#if os(Android)
+import Vision
+#endif

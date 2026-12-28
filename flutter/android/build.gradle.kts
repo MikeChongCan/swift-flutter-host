@@ -1,3 +1,6 @@
+import java.net.URI
+import java.security.MessageDigest
+
 plugins { id("com.android.library") }
 
 android {
@@ -27,4 +30,42 @@ kotlin {
 
 dependencies {
     implementation("com.google.zxing:core:3.5.3")
+}
+
+if (providers.gradleProperty("swiftHostOCR").orNull == "true") {
+    rootProject.allprojects {
+        repositories.maven {
+            url = uri("https://jitpack.io")
+            content { includeGroup("cz.adaptech.tesseract4android") }
+        }
+    }
+    dependencies { implementation("cz.adaptech.tesseract4android:tesseract4android:4.9.0") }
+    val assets = layout.buildDirectory.dir("generated/ocrAssets")
+    val revision = "87416418657359cb625c412a48b6e1d6d41c29bd"
+    val models = mapOf(
+        "eng" to "7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2",
+        "fra" to "ced037562e8c80c13122dece28dd477d399af80911a28791a66a63ac1e3445ca",
+        "chi_sim" to "a5fcb6f0db1e1d6d8522f39db4e848f05984669172e584e8d76b6b3141e1f730",
+    )
+    val prepareOCR = tasks.register("prepareOCR") {
+        inputs.property("models", models)
+        outputs.dir(assets)
+        doLast {
+            val dir = assets.get().dir("tessdata").asFile
+            dir.mkdirs()
+            models.forEach { (name, digest) ->
+                val target = dir.resolve("$name.traineddata")
+                val bytes = URI("https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/$revision/${target.name}").toURL().readBytes()
+                val hash = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+                check(hash == digest) { "Unexpected checksum for ${target.name}" }
+                target.writeBytes(bytes)
+            }
+        }
+    }
+    android.defaultConfig.consumerProguardFiles("ocr.pro")
+    androidComponents.onVariants { variant ->
+        variant.sources.java?.addStaticSourceDirectory("src/ocr/java")
+        variant.sources.assets?.addStaticSourceDirectory(assets.get().asFile.absolutePath)
+    }
+    tasks.named("preBuild").configure { dependsOn(prepareOCR) }
 }

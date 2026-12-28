@@ -30,6 +30,7 @@ struct CaptureChecks: View {
                 // Independent of camera hardware and permission.
                 await checkPictures()
                 checkPDF()
+                await checkOCR()
             }
             if await AVCaptureDevice.requestAccess(for: .video) { open(false) }
             else { message = "Camera permission denied" }
