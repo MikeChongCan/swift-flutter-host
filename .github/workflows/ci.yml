@@ -7,19 +7,14 @@ on:
     paths-ignore: ['bridge/**', '.github/workflows/bridge.yml', '**.md', '**.mdx', '**.mdoc', 'website/**', '.github/workflows/docs.yml']
   pull_request:
     paths-ignore: ['bridge/**', '.github/workflows/bridge.yml']
-  workflow_dispatch:
-    inputs:
-      probe:
-        description: Test compiler caching alone
-        type: boolean
-        default: false
+  workflow_dispatch: # any branch, by hand
 
 permissions:
   contents: read
 
 # A run on main or for a tag may be publishing, so nothing stops it. The next run waits, and of several that wait only the newest stays.
 concurrency:
-  group: android-probe-ci-${{ github.ref }}-${{ inputs.probe || false }}
+  group: ci-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -27,44 +22,7 @@ env:
   RELEASE: ${{ github.ref_type == 'tag' && github.ref_name || 'canary' }}
 
 jobs:
-  android-cas:
-    if: inputs.probe && github.ref_type == 'branch'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 55
-    steps:
-      - uses: actions/checkout@v7
-      - uses: ./.github/actions/versions
-      - uses: ./.github/actions/setup-android
-      - name: Exercise Swift Build with the actual cross SDK and framework
-        env:
-          SF_GATE0: '1'
-        run: |
-          source tools/android-build.sh
-          nm=("$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/*/bin/llvm-nm)
-          mkdir -p .build/cas
-          for stage in clean backend core; do
-            rm -rf tools/prebuilt-modules/.build-android
-            file=Sources/FlutterBackend/Backend.swift
-            if [[ $stage == core ]]; then file=engine/Sources/_SwiftUICore/Core/ViewGraph.swift; fi
-            if [[ $stage != clean ]]; then printf '\nprivate func ciProbeValue() -> Int { 7 }\n' >> "$file"; fi
-            SECONDS=0
-            if ! android_build tools/prebuilt-modules -Xcc -DSWIFTUI_STATIC_RUNTIME \
-                -Xswiftc -explicit-module-build -Xswiftc -cache-compile-job -Xswiftc -cas-path -Xswiftc "$PWD/.build/cas" \
-                -Xswiftc -Rcache-compile-job > "$stage.log" 2>&1; then
-              grep -m10 'error:' "$stage.log" | cut -c1-350 || tail -8 "$stage.log"
-              exit 1
-            fi
-            echo "$stage $SECONDS s"
-            du -sh .build/cas
-            grep -Eo 'cache (hit|miss) for input file' "$stage.log" | sort | uniq -c
-            "${nm[0]}" -D --defined-only --format=just-symbols "$products/libgate0.so" | LC_ALL=C sort > "$stage.symbols"
-            wc -l "$stage.symbols"
-            cmp clean.symbols "$stage.symbols"
-            git restore -- "$file"
-          done
-
   dart:
-    if: inputs.probe != true
     name: Dart tests
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -89,7 +47,6 @@ jobs:
         if: ${{ !cancelled() && matrix.path == 'flutter' }}
 
   tools:
-    if: inputs.probe != true
     name: Tool tests
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -103,7 +60,6 @@ jobs:
       - run: python3 tests/tools/build_times_test.py
 
   linux:
-    if: inputs.probe != true
     name: Stand-ins for Apple's modules, and web requests (Linux)
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -134,7 +90,6 @@ jobs:
         with: { name: "timings-${{ github.job }}", path: timings.json, retention-days: 7 }
 
   http:
-    if: inputs.probe != true
     name: Web adapter tests (Rust, Windows)
     runs-on: windows-2022
     timeout-minutes: 30
@@ -156,7 +111,6 @@ jobs:
   # Only the independent consumers below build against the packaged modules.
   # This archive is for Linux checks only. Only the Mac job produces archive-android.
   prebuilt-android:
-    if: inputs.probe != true
     name: Prebuilt archive (Android)
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -309,7 +263,6 @@ jobs:
           ..\..\..\.github\windows-run.cmd flutter build windows --release
 
   consumer:
-    if: inputs.probe != true
     name: Small apps without the repository
     runs-on: ubuntu-24.04
     steps:
