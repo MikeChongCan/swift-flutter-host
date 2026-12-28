@@ -5,7 +5,7 @@ import SwiftUIUIKit
 @testable import FlutterBackend
 @testable import _SwiftUICore
 
-@MainActor private final class FixedText: TextMeasuring {
+@MainActor final class FixedText: TextMeasuring {
     var count = 0
     var widths: [CGFloat] = []
     var isBroken = false
@@ -22,6 +22,7 @@ import SwiftUIUIKit
 
 /// Reads the operations of a batch as Dart does.
 struct Batch {
+    var presentationY: [Int32: Float] = [:]
     var sheetExpansion: [Int32: Float] = [:]
     var sheetBottomRadii: [Int32: Float] = [:]
     var sheetGlassRadii: [Int32: Float] = [:]
@@ -194,7 +195,10 @@ struct Batch {
                 case .frame:
                     origins[id] = CGPoint(x: CGFloat(float()), y: CGFloat(float()))
                     frames[id] = CGSize(width: CGFloat(float()), height: CGFloat(float()))
-                case .presentation: at += 32
+                case .presentation:
+                    at += 24
+                    presentationY[id] = float()
+                    at += 4
                 case .children: children[id] = (0..<integer(Int32.self)).map { _ in integer(Int32.self) }
                 case .content, .imageReference:
                     let kind = Wire.NodeKind(rawValue: integer(UInt8.self))!

@@ -36,6 +36,29 @@ struct PhoneSheetTests {
         }
     }
 
+    @Test(arguments: [PresentationDetent.medium, .large])
+    func openingTracksTheCardWithoutFadingItsContents(detent: PresentationDetent) throws {
+        let host = TestHost(size: CGSize(width: 402, height: 874), interfaceFamily: .phone) { backend in
+            ViewGraph(rootView: Text("Page").sheet(isPresented: .constant(true)) {
+                Text("Content").presentationDetents([detent])
+            }, backend: backend)
+        }
+        let sheet = try #require(host.allViews.first { $0.node?.actions.sheetDrag != nil })
+        // A missed frame while mounting must not skip the first part of the spring.
+        host.advance(by: 0.15)
+        let distance = detent == .medium ? 874 * 0.56 : 874
+        // Remaining travel measured at 60 Hz on iOS, relative to the unscaled height.
+        var previous = 1
+        for (frame, fraction) in [(1, 0.963), (4, 0.657), (10, 0.193), (18, 0.027), (30, 0.001)] {
+            if frame > previous { host.advance(by: Double(frame - previous) / 60) }
+            previous = frame
+            #expect(abs(sheet.presentation.offset.height / distance - fraction) < 0.005)
+            #expect(sequence(first: sheet, next: { $0.superview }).allSatisfy { $0.presentation.opacity == 1 })
+        }
+        host.advance(by: 1.0 / 60)
+        #expect(sheet.presentation.isIdentity)
+    }
+
     @Test func detentsUseLayoutHeightBeforeScaling() throws {
         for (width, height, top, bottom) in [(402, 874, 62, 34), (390, 844, 47, 34), (375, 667, 20, 0)] {
             let available = CGFloat(height - top - bottom)

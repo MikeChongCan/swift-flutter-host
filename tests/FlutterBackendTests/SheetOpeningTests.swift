@@ -1,0 +1,140 @@
+import Foundation
+import Testing
+@testable import FlutterBackend
+@testable import _SwiftUICore
+
+// Keep the fields, sections, footer and toolbar in sync with the Todo
+// example's TaskEditorView, using the values from DemoSeed.
+private struct BreadEditor: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var title = "Bake bread"
+    @State private var notes = "Start the dough tonight"
+    @State private var list = "Home"
+    @State private var priority = "High"
+    @State private var hasDueDate = true
+    @State private var dueDate = Date(timeIntervalSince1970: 1_767_355_200)
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("Title", text: $title)
+                    TextField("Notes", text: $notes, axis: .vertical).lineLimit(2...5)
+                }
+                Section {
+                    Picker("List", selection: $list) {
+                        ForEach(["Home", "Garden", "Errands"], id: \.self) { Text($0).tag($0) }
+                    }
+                    Picker("Priority", selection: $priority) {
+                        ForEach(["Low", "Normal", "High"], id: \.self) { Text($0).tag($0) }
+                    }
+                }
+                Section {
+                    Toggle("Due date", isOn: $hasDueDate)
+                    if hasDueDate { DatePicker("Due", selection: $dueDate) }
+                } footer: {
+                    Text("Allow notifications in Settings to receive a reminder when a task is due.")
+                }
+            }
+            .navigationTitle("Edit Task")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") { dismiss() }
+                        .disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+        }
+    }
+}
+
+private struct HomePage: View {
+    let half: Bool
+    @State private var editing = false
+    var body: some View {
+        NavigationStack {
+            List {
+                Button("Bake bread") { editing = true }
+                Text("Wash the sheets")
+                Text("Sort the books")
+            }
+            .navigationTitle("Home")
+            .sheet(isPresented: $editing) {
+                if half { BreadEditor().presentationDetents([.medium, .large]) }
+                else { BreadEditor() }
+            }
+        }
+    }
+}
+
+extension SessionTests {
+    @Test(arguments: [false, true])
+    func sheetOpeningFrames(half: Bool) throws {
+        let size = CGSize(width: 402, height: 874)
+        let meter = FixedText()
+        let host = Session(id: 1, measurer: meter, size: size, pixelRatio: 3, time: 100, phase: .active) {
+            ViewGraph(rootView: HomePage(half: half), backend: $0)
+        }
+        defer { host.tearDown() }
+        let directory = ProcessInfo.processInfo.environment["SHEET_TRACE"].map {
+            URL(fileURLWithPath: $0).appendingPathComponent(half ? "half" : "full")
+        }
+        if let directory { try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true) }
+        var rows = "frame,passes,sizes,placements,measurements,bytes\n"
+        var button: Int32 = 0
+        var sheet: Int32 = 0
+        var travel: Float = 0
+        var firstMove: Float = 0
+        var moves = 0
+        for index in 0...108 {
+            host.graph.tracer.resetCounters()
+            let previous = host.graph.updateSequence
+            meter.count = 0
+            switch index {
+            case 1, 73: host.handle(.primary, node: button, a: 0)
+            case 37: host.handleBack()
+            default: break
+            }
+            // Simulate a slow build of the second editor. Its first visible
+            // step should match the first opening despite the missed vsyncs.
+            let time = 100 + Double(index) / 60 + (index >= 74 ? 0.15 : 0)
+            host.frame(time: time, size: size, pixelRatio: 3)
+            let bytes = host.takeBatch() ?? []
+            let batch = Batch(bytes)
+            let passes = host.graph.updateSequence - previous
+            let counts = host.graph.tracer.counters
+            if let directory {
+                rows += "\(index),\(passes),\(counts[.sizeThatFits]),\(counts[.placement]),\(meter.count),\(bytes.count)\n"
+                try Data(bytes).write(to: directory.appendingPathComponent(String(format: "%03d.bin", index)))
+            }
+            switch index {
+            case 0: button = try #require(batch.buttons.first)
+            case 1, 73:
+                #expect(Set(batch.fields).count == 2)
+                sheet = try #require(batch.sheetExpansion.keys.first)
+                travel = batch.presentationY[sheet] ?? 0
+                #expect(travel > 0)
+                moves = 0
+            case 2...36, 74...108:
+                #expect(counts[.placement] == 0)
+                #expect(counts[.sizeThatFits] == 0)
+                #expect(meter.count == 0)
+                #expect(!batch.operations.contains(.create))
+                if let y = batch.presentationY[sheet] {
+                    if index == 2 { firstMove = travel - y }
+                    if index == 74 { #expect(abs(travel - y - firstMove) < 0.001) }
+                    moves += 1
+                }
+                if index == 2 || index == 74 {
+                    #expect(moves == 1)
+                    #expect(firstMove > 0 && firstMove < travel)
+                }
+                if index == 36 || index == 108 { #expect(moves > 23) }
+            default: break
+            }
+        }
+        if let directory {
+            try rows.write(to: directory.appendingPathComponent("counts.csv"), atomically: true, encoding: .utf8)
+        }
+    }
+}

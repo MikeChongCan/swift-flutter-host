@@ -38,6 +38,7 @@ public struct SheetDragAction {
 /// A sheet has one surface even while it changes height. Its content and any
 /// fields in it keep their identity across selection changes and drags.
 private struct SheetDragModifier: ViewModifier {
+    let openingDistance: CGFloat
     let expansion: CGFloat
     let glassRadius: CGFloat?
     let glassBottomRadius: CGFloat
@@ -56,6 +57,18 @@ private struct SheetDragModifier: ViewModifier {
         child.render = child.makePlatformNode(content: child.constant(.effect(.group)), actions: actions)
         let node = child.render.parent
         let renderer = inputs.host.renderer
+        // The outer presentation is inserted as a unit, so a nested
+        // .transition would be suppressed. Move the actual drag surface.
+        inputs.host.enqueueAfterUpdate {
+            // Fit to iOS 27.3 presentation-layer positions at both detents.
+            let spring = Animation(curve: .spring(response: 2 * .pi / 18.26, dampingFraction: 1), duration: 0.505)
+            renderer.animateInsertion(node, animation: spring) { [weak source] in
+                guard let source, !source.isDestroyed else { return .identity }
+                var start = RenderPresentation.identity
+                start.offset.height = source.value.openingDistance
+                return start
+            }
+        }
         let expansion = Attribute<(CGFloat, CGFloat?, CGFloat)>(inputs.subgraph, isEqual: { $0 == $1 }) {
             (source.value.expansion, source.value.glassRadius, source.value.glassBottomRadius)
         }
@@ -229,7 +242,8 @@ extension PhoneSheet {
                                 .frame(width: stops.width, height: cardHeight / scale)
                                 .scaleEffect(scale, anchor: .bottom)
                                 .frame(width: stops.width * scale, height: cardHeight, alignment: .bottom)
-                                .modifier(SheetDragModifier(expansion: max(0, stops.largest.height - start),
+                                .modifier(SheetDragModifier(openingDistance: cardHeight / scale,
+                                                            expansion: max(0, stops.largest.height - start),
                                                             glassRadius: glass ? radius * scale : nil,
                                                             glassBottomRadius: glass ? bottomRadius * scale : 0) { phase, translation, velocity in
                                     move(phase, translation: translation, velocity: velocity, stops: stops, start: start)
@@ -241,7 +255,6 @@ extension PhoneSheet {
                         .environment(\.isPhoneSheet, true)
                         .environment(\.hasCustomSheetBackground, custom)
                         .environment(\.phoneSheetGlass, glass)
-                        .transition(.move(edge: .bottom))
                 }
                 .opacity(1)
                 .modifier(semantics(stops, onCard: false))

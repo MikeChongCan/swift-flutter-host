@@ -118,7 +118,9 @@ final class PresentationRegistry {
         let shown = entries.peekValue ?? []
         // At once: what a cover hides must not show through while it comes in.
         if entry.kind == .windowCover { return entries.setValue(shown + [entry]) }
-        withAnimation(.easeOut(duration: 0.18)) {
+        // Phone sheets animate the card itself. An insertion animation here
+        // would fade every descendant, including the fields and the backdrop.
+        withAnimation(entry.dimsPhoneBackground == nil ? .easeOut(duration: 0.18) : nil) {
             entries.setValue(shown.filter { $0.kind != .windowCover } + [entry] + shown.filter { $0.kind == .windowCover })
         }
     }

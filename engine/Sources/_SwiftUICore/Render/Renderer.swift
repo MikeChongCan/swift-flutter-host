@@ -406,6 +406,7 @@ struct TransitionAnimation {
     var animation: Animation
     var start: Double
     var isRemoval: Bool
+    var initialPresentation: (@MainActor () -> RenderPresentation)?
     var group: CompletionGroup?
 }
 
@@ -798,6 +799,18 @@ public final class Renderer {
         backend.replaceChildren(of: handle, node: container, range: removed, with: inserted, all: handles)
     }
 
+    /// A surface inside a newly mounted container can have its own entrance.
+    func animateInsertion(_ node: RenderNode, animation: Animation, from initial: @escaping @MainActor () -> RenderPresentation) {
+        guard !node.isRemoved, let handle = node.handle else { return }
+        let start = initial()
+        node.presentation = start
+        backend.setPresentation(of: handle, node: node)
+        node.transitionAnimation = TransitionAnimation(
+            from: start, to: .identity, animation: animation,
+            start: clock(), isRemoval: false, initialPresentation: initial, group: nil)
+        animating[ObjectIdentifier(node)] = node
+    }
+
     /// Advances running animations. Returns true while animations remain.
     @discardableResult
     public func tick(at now: Double) -> Bool {
@@ -824,7 +837,18 @@ public final class Renderer {
                 backend.setFrame(of: handle, node: node)
                 backend.updateContent(of: handle, node: node)
             }
-            if let transition = node.transitionAnimation {
+            if var transition = node.transitionAnimation {
+                if let initial = transition.initialPresentation {
+                    // The insertion tick has the build's timestamp. Detent
+                    // preferences can still change the travel in that build.
+                    transition.from = initial()
+                    if now > transition.start {
+                        // Never spend the opening on mounting the form.
+                        transition.start = max(transition.start, now - 1.0 / 60)
+                        transition.initialPresentation = nil
+                    }
+                    node.transitionAnimation = transition
+                }
                 let (progress, finished) = transition.animation.sample(at: now - transition.start)
                 if finished {
                     node.transitionAnimation = nil
