@@ -66,6 +66,8 @@ PATH_JOBS = (
     (("tests/gate0/",), CONSUMER | {"dart", "windows"}),
     (("tests/prebuilt/",), CONSUMER),
     (("tests/backup/",), {"prebuilt-android"}),
+    (("tools/android-link.py", "tools/android-icu.c"), ANDROID | {"tools"}),
+    (("tests/hello/", "tools/apk-size"), {"use-android", "tools"}),
     (("tests/tools/",), {"tools"}),
 )
 

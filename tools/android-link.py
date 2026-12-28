@@ -1,0 +1,142 @@
+#!/usr/bin/env python3
+"""Prepare Android app linker flags and optional data from the unmodified SDK."""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import re
+import struct
+import subprocess
+import sys
+
+
+# Resource bundles are slices of the original data. Keep shared pools, Unicode
+# properties, time zone rules, converters, dictionaries and all other non-locale
+# items. Preserve ICU's own ordering, header (including copyright) and alignment.
+def subset(data, languages, required=()):
+    header = int.from_bytes(data[:2], "little")
+    if (data[2:4] != b"\xda\x27" or data[8:11] != b"\x00\x00\x02"
+            or data[12:17] != b"CmnD\x01" or header % 16):
+        raise ValueError("expected a little-endian ICU common-data archive")
+    body = data[header:]
+    count, = struct.unpack_from("<I", body)
+    if not 0 < count < len(body) // 8:
+        raise ValueError("invalid ICU item count")
+    entries = list(struct.iter_unpack("<II", body[4:4 + 8 * count]))
+    kept = []
+    available = set()
+    for (name, start), (_, end) in zip(entries, entries[1:] + [(0, len(body))]):
+        if not 4 + 8 * count <= name < entries[0][1] or not start < end <= len(body) or start % 16:
+            raise ValueError("invalid ICU package offsets")
+        key = body[name:body.index(b"\0", name, entries[0][1])]
+        path = key.decode("ascii").split("/", 1)[1]
+        match = re.fullmatch(r"([a-z]{2,3})(?:_(?:[A-Z0-9][A-Za-z0-9_]*)?)?\.res", path.split("/")[-1])
+        if match:
+            language = match[1]
+            if path == language + ".res":
+                available.add(language)
+            if language not in languages and path not in required:
+                continue
+        kept.append((key, start, end))
+    missing = languages - available
+    if missing:
+        raise ValueError("no ICU locale data for " + ", ".join(sorted(missing)))
+    result = bytearray(struct.pack("<I", len(kept)) + bytes(8 * len(kept)))
+    offsets = []
+    for key, _, _ in kept:
+        offsets.append(len(result))
+        result.extend(key + b"\0")
+    result.extend(b"\xaa" * (-len(result) % 16))
+    for i, (_, start, end) in enumerate(kept):
+        struct.pack_into("<II", result, 4 + 8 * i, offsets[i], len(result))
+        result.extend(body[start:end])
+    return data[:header] + result
+
+
+def checked_subset(data, languages, destination):
+    # CLDR aliases can cross language families (e.g. zh_Hant_HK -> yue).
+    # Ask ICU for dependencies rather than maintaining our own locale graph.
+    required = set()
+    while True:
+        filtered = subset(data, languages, required)
+        destination.write_bytes(filtered)
+        result = subprocess.run(["icupkg", "--auto_toc_prefix", "-l", destination],
+                                stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+        if result.returncode == 0 and not result.stderr:
+            return filtered
+        missing = set(re.findall(r"depends on missing item (\S+)", result.stderr))
+        if not missing - required:
+            raise ValueError("icupkg could not verify the subset: " + result.stderr[:500])
+        required.update(missing)
+
+
+def build(args):
+    folder = args.output.resolve()
+    folder.mkdir(parents=True, exist_ok=True)
+    script = folder / "swift.map"
+    script.write_text("{ local: $s*; };\n")
+    flags = ["--gc-sections", "--icf=safe", "--version-script=" + str(script)]
+    if args.languages:
+        flags.extend(icu_objects(args))
+    (folder / "link.json").write_text(json.dumps({
+        "schemaVersion": "1.0", "linker": {"extraCLIOptions": flags},
+    }))
+
+
+def icu_objects(args):
+    languages = set(args.languages.split(","))
+    if not all(re.fullmatch("[a-z]{2,3}", lang) for lang in languages):
+        raise ValueError("use comma-separated lowercase language codes, for example en,fr,zh")
+    # A new selection needs a new linker command even when the app is unchanged.
+    policy = "," + ",".join(sorted(languages)) + ","
+    source = Path(__file__).resolve().with_name("android-icu.c")
+    key = hashlib.sha256(policy.encode() + source.read_bytes() + Path(__file__).read_bytes())
+    folder = args.output.resolve() / key.hexdigest()[:16]
+    folder.mkdir(parents=True, exist_ok=True)
+    tools = args.bin.resolve()
+    archive = args.sdk / "swift-resources/usr/lib/swift_static-aarch64/android/lib_FoundationICU.a"
+    raw = subprocess.check_output([tools / "llvm-ar", "p", archive, "icu_packaged_data.cpp.o"])
+    obj = folder / "original.o"
+    obj.write_bytes(raw)
+    symbols = subprocess.check_output([tools / "llvm-nm", obj], text=True)
+    symbol, = re.findall(r" R (icudt[0-9]+_dat)$", symbols, re.M)
+    subprocess.run([tools / "llvm-objcopy", "--dump-section", f".rodata.{symbol}=input.dat", obj],
+                   cwd=folder, check=True)
+    obj.unlink()
+    data = (folder / "input.dat").read_bytes()
+    filtered = checked_subset(data, languages, folder / "locales.dat")
+    # The SDK archive can appear before our objects. Redirect references at
+    # link time so its original member is never pulled in for this symbol.
+    original = symbol
+    symbol = "__wrap_" + original
+    (folder / "data.S").write_text(f"""
+.section .rodata.{symbol},"a",%progbits
+.balign 16
+.global {symbol}
+.hidden {symbol}
+.type {symbol}, %object
+{symbol}:
+.incbin "locales.dat"
+.size {symbol}, .-{symbol}
+""")
+    flags = [tools / "clang", "--target=aarch64-linux-android28", "-fPIC", "-Os", "-c"]
+    subprocess.run([*flags, "data.S", "-o", "data.o"], cwd=folder, check=True)
+    subprocess.run([*flags, "-fvisibility=hidden", source,
+                    f'-DSF_LANGUAGES="{policy}"', "-o", "locales.o"], cwd=folder, check=True)
+    print(f"ICU data {len(data)} -> {len(filtered)} bytes. Only {policy.strip(',')} supported. "
+          "Requests for other languages will log a warning and may fall back.", file=sys.stderr)
+
+    return ["--wrap=" + original, str(folder / "data.o"), str(folder / "locales.o"),
+            "--wrap=swift_ures_open", "--wrap=swift_ures_openDirect", "--wrap=swift_ures_openNoDefault"]
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("languages")
+    parser.add_argument("sdk", type=Path)
+    parser.add_argument("bin", type=Path)
+    parser.add_argument("output", type=Path)
+    try:
+        build(parser.parse_args())
+    except (ValueError, OSError, struct.error, subprocess.CalledProcessError) as error:
+        sys.exit(f"ICU filtering failed: {error}")

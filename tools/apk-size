@@ -1,0 +1,575 @@
+#!/usr/bin/env python3
+"""Usage: tools/apk-size <apk> [--baseline-bytes N] [--max-growth-percent P]
+
+Report APK payload sizes, native-library packaging, and ELF section sizes.
+With a baseline, exit 1 when compressed APK bytes grow by more than the limit.
+"""
+import argparse
+from collections import defaultdict
+from decimal import Decimal, InvalidOperation
+from pathlib import Path, PurePosixPath
+import struct
+import sys
+import xml.etree.ElementTree as ElementTree
+import zipfile
+
+
+ANDROID_NS = "http://schemas.android.com/apk/res/android"
+ANDROID_EXTRACT_NATIVE_LIBS = "{" + ANDROID_NS + "}extractNativeLibs"
+UTF8_FLAG = 0x00000100
+NO_INDEX = 0xFFFFFFFF
+ZIP_LOCAL_FILE_HEADER = 0x04034B50
+SHT_NOBITS = 8
+PT_LOAD = 1
+
+
+class APKSizeError(ValueError):
+    pass
+
+
+def _u16(data, offset):
+    if offset < 0 or offset + 2 > len(data):
+        raise APKSizeError("truncated Android binary XML")
+    return struct.unpack_from("<H", data, offset)[0]
+
+
+def _u32(data, offset):
+    if offset < 0 or offset + 4 > len(data):
+        raise APKSizeError("truncated Android binary XML")
+    return struct.unpack_from("<I", data, offset)[0]
+
+
+def _length8(data, offset):
+    first = data[offset]
+    if first & 0x80:
+        if offset + 1 >= len(data):
+            raise APKSizeError("truncated Android string length")
+        return ((first & 0x7F) << 8) | data[offset + 1], offset + 2
+    return first, offset + 1
+
+
+def _length16(data, offset):
+    first = _u16(data, offset)
+    if first & 0x8000:
+        return ((first & 0x7FFF) << 16) | _u16(data, offset + 2), offset + 4
+    return first, offset + 2
+
+
+def _string_pool(data, offset, header_size, chunk_size):
+    if header_size < 28 or offset + chunk_size > len(data):
+        raise APKSizeError("invalid Android string pool")
+    count, _, flags, strings_start, _ = struct.unpack_from("<IIIII", data, offset + 8)
+    offsets_start = offset + header_size
+    strings_base = offset + strings_start
+    if count > 1_000_000 or offsets_start + count * 4 > offset + chunk_size:
+        raise APKSizeError("invalid Android string count")
+    if strings_base < offsets_start + count * 4 or strings_base > offset + chunk_size:
+        raise APKSizeError("invalid Android string data offset")
+
+    strings = []
+    for index in range(count):
+        relative = _u32(data, offsets_start + index * 4)
+        at = strings_base + relative
+        end = offset + chunk_size
+        if at < strings_base or at >= end:
+            raise APKSizeError("Android string offset is out of range")
+        if flags & UTF8_FLAG:
+            _, at = _length8(data, at)
+            byte_count, at = _length8(data, at)
+            if at + byte_count > end:
+                raise APKSizeError("truncated Android UTF-8 string")
+            value = data[at:at + byte_count].decode("utf-8", errors="replace")
+        else:
+            char_count, at = _length16(data, at)
+            byte_count = char_count * 2
+            if at + byte_count > end:
+                raise APKSizeError("truncated Android UTF-16 string")
+            value = data[at:at + byte_count].decode("utf-16le", errors="replace")
+        strings.append(value)
+    return strings
+
+
+def _pool_string(strings, index):
+    if index == NO_INDEX:
+        return None
+    if index >= len(strings):
+        raise APKSizeError("Android string index is out of range")
+    return strings[index]
+
+
+def _binary_manifest_extract_native_libs(data):
+    if len(data) < 8:
+        raise APKSizeError("truncated Android binary XML header")
+    xml_type, xml_header, xml_size = struct.unpack_from("<HHI", data, 0)
+    if xml_type != 0x0003 or xml_header < 8 or xml_size > len(data) or xml_size < xml_header:
+        raise APKSizeError("invalid Android binary XML header")
+
+    strings = []
+    offset = xml_header
+    while offset < xml_size:
+        if offset + 8 > xml_size:
+            raise APKSizeError("truncated Android XML chunk")
+        chunk_type, header_size, chunk_size = struct.unpack_from("<HHI", data, offset)
+        if header_size < 8 or chunk_size < header_size or offset + chunk_size > xml_size:
+            raise APKSizeError("invalid Android XML chunk size")
+        if chunk_type == 0x0001:
+            strings = _string_pool(data, offset, header_size, chunk_size)
+        elif chunk_type == 0x0102:
+            node_header = offset + 16
+            if header_size < 16 or node_header + 20 > offset + chunk_size:
+                raise APKSizeError("truncated Android start-element chunk")
+            _, element_name = struct.unpack_from("<II", data, node_header)
+            attr_start, attr_size, attr_count = struct.unpack_from("<HHH", data, node_header + 8)
+            if attr_size < 20 or attr_count > 100_000:
+                raise APKSizeError("invalid Android attribute table")
+            application = _pool_string(strings, element_name) == "application"
+            attributes = node_header + attr_start
+            if attributes + attr_count * attr_size > offset + chunk_size:
+                raise APKSizeError("Android attribute table is out of range")
+            if application:
+                for index in range(attr_count):
+                    at = attributes + index * attr_size
+                    namespace, name, raw, value_size, _, value_type, value = struct.unpack_from("<IIIHBBI", data, at)
+                    if (_pool_string(strings, name) != "extractNativeLibs"
+                            or _pool_string(strings, namespace) != ANDROID_NS):
+                        continue
+                    if value_type == 0x12:
+                        return bool(value), "binary manifest"
+                    if value_type == 0x10:
+                        return bool(value), "binary manifest"
+                    raw_value = _pool_string(strings, raw)
+                    if raw_value is None and value_type == 0x03:
+                        raw_value = _pool_string(strings, value)
+                    if isinstance(raw_value, str) and raw_value.strip().lower() in ("true", "false"):
+                        return raw_value.strip().lower() == "true", "binary manifest"
+                    return None, "binary manifest value is not a boolean"
+        offset += chunk_size
+    return None, "binary manifest does not set android:extractNativeLibs"
+
+
+def manifest_extract_native_libs(data):
+    if data.lstrip().startswith(b"<"):
+        try:
+            root = ElementTree.fromstring(data)
+        except ElementTree.ParseError:
+            return None, "text manifest could not be parsed"
+        application = next((node for node in root.iter() if node.tag.rsplit("}", 1)[-1] == "application"), None)
+        if application is None:
+            return None, "text manifest has no application element"
+        value = application.get(ANDROID_EXTRACT_NATIVE_LIBS)
+        if value is None:
+            return None, "text manifest does not set android:extractNativeLibs"
+        normalized = value.strip().lower()
+        if normalized in ("true", "1"):
+            return True, "text manifest"
+        if normalized in ("false", "0"):
+            return False, "text manifest"
+        return None, "text manifest value is not a boolean"
+    try:
+        return _binary_manifest_extract_native_libs(data)
+    except APKSizeError as error:
+        return None, f"binary manifest could not be parsed: {error}"
+
+
+def _elf_section_header(data, offset, elf_class, endian, entry_size):
+    fmt = endian + ("IIIIIIIIII" if elf_class == 1 else "IIQQQQIIQQ")
+    required = struct.calcsize(fmt)
+    if entry_size < required or offset < 0 or offset + required > len(data):
+        raise APKSizeError("invalid ELF section header")
+    return struct.unpack_from(fmt, data, offset)
+
+
+def _elf_program_alignments(data, offset, count, entry_size, elf_class, endian):
+    fmt = endian + ("IIIIIIII" if elf_class == 1 else "IIQQQQQQ")
+    required = struct.calcsize(fmt)
+    if count == 0 or offset == 0:
+        return []
+    if entry_size < required or offset + count * entry_size > len(data):
+        raise APKSizeError("invalid ELF program header table")
+    alignments = []
+    for index in range(count):
+        fields = struct.unpack_from(fmt, data, offset + index * entry_size)
+        p_type = fields[0]
+        p_align = fields[7]
+        if p_type == PT_LOAD:
+            alignments.append(p_align)
+    return alignments
+
+
+def elf_info(data):
+    if len(data) < 16 or data[:4] != b"\x7fELF":
+        raise APKSizeError("native library is not an ELF file")
+    elf_class, data_encoding = data[4], data[5]
+    if elf_class not in (1, 2) or data_encoding not in (1, 2):
+        raise APKSizeError("unsupported ELF class or byte order")
+    endian = "<" if data_encoding == 1 else ">"
+    header_format = endian + ("HHIIIIIHHHHHH" if elf_class == 1 else "HHIQQQIHHHHHH")
+    header_size = 16 + struct.calcsize(header_format)
+    if len(data) < header_size:
+        raise APKSizeError("truncated ELF header")
+    header = struct.unpack_from(header_format, data, 16)
+    machine, phoff, shoff = header[1], header[4], header[5]
+    phentsize, phnum = header[8], header[9]
+    shentsize, shnum, shstrndx = header[10], header[11], header[12]
+    alignments = _elf_program_alignments(data, phoff, phnum, phentsize, elf_class, endian)
+
+    result = {
+        "bits": 32 if elf_class == 1 else 64,
+        "machine": machine,
+        "sections": {},
+        "section_table": False,
+        "load_alignments": alignments,
+        "file_section_bytes": 0,
+        "memory_only_bytes": 0,
+        "unsectioned_bytes": len(data),
+    }
+    if shoff == 0:
+        return result
+    section_format = endian + ("IIIIIIIIII" if elf_class == 1 else "IIQQQQIIQQ")
+    required = struct.calcsize(section_format)
+    if shentsize < required or shoff + shentsize > len(data):
+        raise APKSizeError("invalid ELF section table")
+    first = _elf_section_header(data, shoff, elf_class, endian, shentsize)
+    if shnum == 0:
+        shnum = first[5]
+    if shstrndx == 0xFFFF:
+        shstrndx = first[6]
+    if shnum == 0:
+        return result
+    if shnum > (len(data) - shoff) // shentsize:
+        raise APKSizeError("ELF section count is out of range")
+
+    headers = [_elf_section_header(data, shoff + index * shentsize, elf_class, endian, shentsize)
+               for index in range(shnum)]
+    if shstrndx == 0:
+        return result
+    if shstrndx >= len(headers):
+        raise APKSizeError("ELF section-name table index is out of range")
+    names_header = headers[shstrndx]
+    names_offset, names_size = names_header[4], names_header[5]
+    if names_offset + names_size > len(data):
+        raise APKSizeError("ELF section-name table is out of range")
+    names = data[names_offset:names_offset + names_size]
+
+    sections = {}
+    file_bytes = memory_bytes = 0
+    for section in headers[1:]:
+        name_offset, section_type, section_offset, section_size = section[0], section[1], section[4], section[5]
+        if section_size == 0:
+            continue
+        if name_offset >= len(names):
+            raise APKSizeError("ELF section name is out of range")
+        terminator = names.find(b"\0", name_offset)
+        if terminator < 0:
+            raise APKSizeError("unterminated ELF section name")
+        name = names[name_offset:terminator].decode("utf-8", errors="replace") or "<unnamed>"
+        nobits = section_type == SHT_NOBITS
+        if not nobits and section_offset + section_size > len(data):
+            raise APKSizeError(f"ELF section {name} is out of range")
+        row = sections.setdefault(name, {"file_bytes": 0, "memory_bytes": 0})
+        row["memory_bytes" if nobits else "file_bytes"] += section_size
+        if nobits:
+            memory_bytes += section_size
+        else:
+            file_bytes += section_size
+
+    result.update({
+        "sections": sections,
+        "section_table": True,
+        "file_section_bytes": file_bytes,
+        "memory_only_bytes": memory_bytes,
+        "unsectioned_bytes": max(0, len(data) - file_bytes),
+    })
+    return result
+
+
+def _load_mode(info, data_offset, manifest_flag, alignments):
+    stored = info.compress_type == zipfile.ZIP_STORED
+    aligned_4k = data_offset % 4096 == 0
+    aligned_16k = data_offset % 16384 == 0
+    elf_4k = bool(alignments) and all(value >= 4096 for value in alignments)
+    elf_16k = bool(alignments) and all(value >= 16384 for value in alignments)
+    if manifest_flag is True:
+        return "extracted", "manifest requests extraction"
+    if not stored:
+        if manifest_flag is False:
+            return "unknown", "manifest disables extraction but the ZIP member is compressed"
+        return "extracted", "compressed native library requires extraction; manifest default is unspecified"
+    if manifest_flag is False:
+        if not aligned_4k or not elf_4k:
+            return "unknown", "direct loading is not established by ZIP/ELF alignment"
+        page = "16 KiB" if aligned_16k and elf_16k else "4 KiB"
+        return "direct", f"stored; ZIP data and ELF PT_LOAD segments meet {page} alignment"
+    if aligned_4k and elf_4k:
+        return "unknown", "direct-load candidate; manifest default depends on minSdkVersion and AGP"
+    return "unknown", "stored; extraction behavior and direct-load alignment are not established"
+
+
+def _entry_category(name):
+    normalized = name.lower()
+    base = PurePosixPath(normalized).name
+    if normalized.endswith(".so"):
+        return "Native libraries"
+    if base == "icudtl.dat" or (base.startswith("icudt") and base.endswith(".dat")):
+        return "ICU data"
+    if base.startswith("classes") and base.endswith(".dex"):
+        return "DEX"
+    if normalized == "resources.arsc" or normalized.startswith("res/"):
+        return "Resources"
+    if normalized == "androidmanifest.xml":
+        return "Manifest"
+    if normalized.startswith("assets/"):
+        return "Assets"
+    return "Other"
+
+
+def _abi_for(name):
+    parts = PurePosixPath(name).parts
+    for index, part in enumerate(parts[:-2]):
+        if part == "lib":
+            return parts[index + 1]
+    return "unknown"
+
+
+def _zip_data_offset(apk_path, info):
+    with apk_path.open("rb") as apk:
+        apk.seek(info.header_offset)
+        header = apk.read(30)
+    if len(header) != 30:
+        raise APKSizeError(f"truncated ZIP header for {info.filename}")
+    fields = struct.unpack("<IHHHHHIIIHH", header)
+    if fields[0] != ZIP_LOCAL_FILE_HEADER:
+        raise APKSizeError(f"invalid ZIP header for {info.filename}")
+    if fields[3] != info.compress_type:
+        raise APKSizeError(f"ZIP compression method differs for {info.filename}")
+    return info.header_offset + 30 + fields[9] + fields[10]
+
+
+def analyze_apk(apk_path, icu_data=None):
+    apk_path = Path(apk_path)
+    if not apk_path.is_file():
+        raise APKSizeError("APK file does not exist")
+    apk_size = apk_path.stat().st_size
+    try:
+        apk = zipfile.ZipFile(apk_path, "r")
+    except (OSError, zipfile.BadZipFile) as error:
+        raise APKSizeError(f"invalid APK ZIP: {error}") from None
+
+    with apk:
+        infos = [item for item in apk.infolist() if not item.is_dir()]
+        manifest = next((item for item in infos if item.filename == "AndroidManifest.xml"), None)
+        if manifest is None:
+            manifest_flag, manifest_source = None, "AndroidManifest.xml is missing"
+        else:
+            manifest_flag, manifest_source = manifest_extract_native_libs(apk.read(manifest))
+        parts = defaultdict(lambda: {"compressed": 0, "uncompressed": 0})
+        libraries = []
+        icu_libraries = []
+        icu_entries = []
+        compressed_payload = uncompressed_payload = 0
+
+        for info in infos:
+            category = _entry_category(info.filename)
+            parts[category]["compressed"] += info.compress_size
+            parts[category]["uncompressed"] += info.file_size
+            compressed_payload += info.compress_size
+            uncompressed_payload += info.file_size
+            if category == "ICU data":
+                icu_entries.append({
+                    "name": info.filename,
+                    "compressed": info.compress_size,
+                    "uncompressed": info.file_size,
+                })
+            if category != "Native libraries":
+                continue
+            try:
+                raw = apk.read(info)
+                elf = elf_info(raw)
+                if icu_data and icu_data in raw:
+                    icu_libraries.append({
+                        "name": info.filename + " (embedded data, exact match)",
+                        "compressed": len(icu_data) if info.compress_type == zipfile.ZIP_STORED else "shared ZIP stream",
+                        "uncompressed": len(icu_data),
+                    })
+                del raw
+                data_offset = _zip_data_offset(apk_path, info)
+            except (OSError, RuntimeError, APKSizeError) as error:
+                raise APKSizeError(f"cannot inspect {info.filename}: {error}") from None
+            mode, mode_detail = _load_mode(info, data_offset, manifest_flag, elf["load_alignments"])
+            native_install_bytes = info.file_size if mode == "extracted" else 0 if mode == "direct" else None
+            libraries.append({
+                "name": info.filename,
+                "abi": _abi_for(info.filename),
+                "compressed": info.compress_size,
+                "uncompressed": info.file_size,
+                "zip_method": {
+                    zipfile.ZIP_STORED: "stored",
+                    zipfile.ZIP_DEFLATED: "deflated",
+                }.get(info.compress_type, f"method-{info.compress_type}"),
+                "data_offset": data_offset,
+                "mode": mode,
+                "mode_detail": mode_detail,
+                "native_install_bytes": native_install_bytes,
+                "elf": elf,
+            })
+            if PurePosixPath(info.filename).name.lower().startswith("libicu"):
+                icu_libraries.append({
+                    "name": info.filename,
+                    "compressed": info.compress_size,
+                    "uncompressed": info.file_size,
+                })
+
+    overhead = apk_size - compressed_payload
+    if overhead < 0:
+        raise APKSizeError("ZIP entries exceed the APK file size")
+    # Android extracts the selected ABI only, even with a universal APK.
+    arm = [lib for lib in libraries if lib["abi"] == "arm64-v8a"]
+    install_sizes = [lib["native_install_bytes"] for lib in arm]
+    if libraries and not arm:
+        install_sizes = [None]
+    return {
+        "apk_size": apk_size,
+        "compressed_payload": compressed_payload,
+        "uncompressed_payload": uncompressed_payload,
+        "zip_overhead": overhead,
+        "parts": dict(parts),
+        "libraries": libraries,
+        "icu_libraries": icu_libraries,
+        "icu_entries": icu_entries,
+        "manifest_flag": manifest_flag,
+        "manifest_source": manifest_source,
+        "native_install_extra": None if any(size is None for size in install_sizes) else sum(install_sizes),
+    }
+
+
+def _section_group(name):
+    if name.startswith(".text") or name.startswith(".plt"):
+        return ".text"
+    if name.startswith(".rodata"):
+        return ".rodata"
+    if name.startswith((".data", ".sdata", ".tdata", ".got")):
+        return ".data"
+    if name.startswith((".bss", ".sbss", ".tbss")):
+        return ".bss"
+    return "other"
+
+
+def format_report(report, baseline_bytes=None, max_growth_percent=Decimal("5")):
+    lines = [
+        f"APK file bytes (compressed): {report['apk_size']}",
+        f"ZIP entry payload: {report['compressed_payload']} compressed / {report['uncompressed_payload']} uncompressed bytes",
+        f"ZIP/container overhead: {report['zip_overhead']} bytes (headers, alignment, signing block, central directory)",
+        f"android:extractNativeLibs: {report['manifest_flag'] if report['manifest_flag'] is not None else 'unspecified'} ({report['manifest_source']})",
+    ]
+    installed = report["native_install_extra"]
+    lines.append("Native-library extraction overhead (arm64-v8a): " + (str(installed) if installed is not None else "unknown from APK metadata"))
+    if installed is not None:
+        lines.append(f"Installed estimate (APK + arm64 extraction, excludes ART and app data): {report['apk_size'] + installed}")
+    lines.append("APK parts (compressed / uncompressed bytes):")
+    if report["parts"]:
+        for name in sorted(report["parts"]):
+            part = report["parts"][name]
+            lines.append(f"  {name}: {part['compressed']} / {part['uncompressed']}")
+    else:
+        lines.append("  none")
+
+    lines.append("Native libraries (APK compressed / uncompressed / extra installed bytes / loading):")
+    if not report["libraries"]:
+        lines.append("  none")
+    for library in sorted(report["libraries"], key=lambda item: item["name"]):
+        lines.append(
+            f"  {library['abi']}/{PurePosixPath(library['name']).name}: "
+            f"{library['compressed']} / {library['uncompressed']} / "
+            f"{library['native_install_bytes'] if library['native_install_bytes'] is not None else 'unknown'} / "
+            f"{library['mode']} ({library['mode_detail']}; ZIP {library['zip_method']}, "
+            f"data offset {library['data_offset']})"
+        )
+
+    lines.append("ELF sections (uncompressed bytes; ZIP compresses each shared library as a whole):")
+    for library in sorted(report["libraries"], key=lambda item: item["name"]):
+        elf = library["elf"]
+        label = f"{library['abi']}/{PurePosixPath(library['name']).name}"
+        if not elf["section_table"]:
+            lines.append(f"  {label}: section table unavailable")
+            continue
+        grouped = defaultdict(lambda: {"file_bytes": 0, "memory_bytes": 0})
+        detail = defaultdict(int)
+        for name, sizes in elf["sections"].items():
+            grouped[_section_group(name)]["file_bytes"] += sizes["file_bytes"]
+            grouped[_section_group(name)]["memory_bytes"] += sizes["memory_bytes"]
+            if _section_group(name) == "other":
+                detail[name] += sizes["file_bytes"]
+        align = max(elf["load_alignments"], default=0)
+        fields = [
+            f".text={grouped['.text']['file_bytes']}",
+            f".rodata={grouped['.rodata']['file_bytes']}",
+            f".data={grouped['.data']['file_bytes']}",
+            f".bss(memory-only)={grouped['.bss']['memory_bytes']}",
+            f"other-file={grouped['other']['file_bytes']}",
+            f"other-memory={grouped['other']['memory_bytes']}",
+            f"ELF non-section bytes={elf['unsectioned_bytes']}",
+            f"PT_LOAD max p_align={align}",
+        ]
+        lines.append(f"  {label}: " + ", ".join(fields))
+        if detail:
+            lines.append("    other sections (file bytes): " + ", ".join(
+                f"{name}={size}" for name, size in sorted(detail.items(), key=lambda item: (-item[1], item[0]))
+            ))
+
+    lines.append("ICU data entries:")
+    if report["icu_entries"]:
+        for entry in report["icu_entries"]:
+            lines.append(f"  {entry['name']}: {entry['compressed']} / {entry['uncompressed']} bytes")
+    else:
+        lines.append("  no separate ICU data file identified by archive name")
+    if report["icu_libraries"]:
+        lines.append("ICU-related native libraries (included in native-library totals):")
+        for library in report["icu_libraries"]:
+            lines.append(f"  {library['name']}: {library['compressed']} / {library['uncompressed']} bytes")
+
+    passed = True
+    if baseline_bytes is not None:
+        growth = (Decimal(report["apk_size"]) - Decimal(baseline_bytes)) * Decimal(100) / Decimal(baseline_bytes)
+        limit = Decimal(baseline_bytes) * (Decimal(100) + max_growth_percent) / Decimal(100)
+        passed = Decimal(report["apk_size"]) <= limit
+        verdict = "PASS" if passed else "FAIL"
+        lines.append(
+            f"Growth check: {verdict} {growth:.2f}% (APK {report['apk_size']} bytes; "
+            f"baseline {baseline_bytes}; limit {max_growth_percent}% / {limit:.2f} bytes)"
+        )
+    return "\n".join(lines), passed
+
+
+def _percent(value):
+    try:
+        result = Decimal(value)
+    except InvalidOperation:
+        raise argparse.ArgumentTypeError("growth percent must be a number") from None
+    if not result.is_finite() or result < 0:
+        raise argparse.ArgumentTypeError("growth percent must be a finite non-negative number")
+    return result
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("apk", type=Path)
+    parser.add_argument("--icu-data", type=Path, help="identify exact embedded copy of this ICU common-data file")
+    parser.add_argument("--baseline-bytes", type=int, help="fail if compressed APK bytes exceed this baseline")
+    parser.add_argument("--max-growth-percent", type=_percent, default=Decimal("5"))
+    args = parser.parse_args(argv)
+    if args.baseline_bytes is not None and args.baseline_bytes <= 0:
+        parser.error("--baseline-bytes must be greater than zero")
+    if args.baseline_bytes is None and args.max_growth_percent != Decimal("5"):
+        parser.error("--max-growth-percent requires --baseline-bytes")
+    try:
+        report = analyze_apk(args.apk, args.icu_data.read_bytes() if args.icu_data else None)
+    except (APKSizeError, OSError, zipfile.BadZipFile) as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 2
+    output, passed = format_report(report, args.baseline_bytes, args.max_growth_percent)
+    print(output)
+    return 0 if passed else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

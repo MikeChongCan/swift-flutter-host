@@ -26,6 +26,9 @@ public final class Session {
     private var batch: [UInt8]?
     private var clock: Double
     private var frameNumber: UInt32 = 0
+    #if os(Android)
+    private var hasUpdatedGraph = false
+    #endif
     private var isVisible: Bool
     /// Dart knows that a frame is wanted and has not made it yet.
     private var isFrameRequested = false
@@ -49,7 +52,13 @@ public final class Session {
         clock = time
         backend = FlutterBackend(measurer: measurer, images: images)
         backend.textEnvironment.pixelRatio = pixelRatio
+        #if os(Android)
+        sf_startup_mark("swift_graph_create_begin")
+        #endif
         graph = makeGraph(backend)
+        #if os(Android)
+        sf_startup_mark("swift_graph_create_end")
+        #endif
         graph.setProposedSize(ProposedViewSize(size))
         graph.setEnvironment {
             $0.scenePhase = phase.value
@@ -95,7 +104,19 @@ public final class Session {
         isPhaseUnseen = false
         frameNumber &+= 1
         backend.frameTime = clock
-        if graph.needsUpdate { graph.update() }
+        if graph.needsUpdate {
+            #if os(Android)
+            let first = !hasUpdatedGraph
+            if first { sf_startup_mark("swift_graph_first_update_begin") }
+            #endif
+            graph.update()
+            #if os(Android)
+            if first {
+                hasUpdatedGraph = true
+                sf_startup_mark("swift_graph_first_update_end")
+            }
+            #endif
+        }
         if !opening.isEmpty {
             let urls = opening
             opening.removeAll()
@@ -110,6 +131,9 @@ public final class Session {
         }
         guard let changes = backend.takeBatch(session: id, frame: frameNumber) else { return }
         batch = (batch ?? []) + changes
+        #if os(Android)
+        if frameNumber == 1 { sf_startup_mark("swift_first_batch") }
+        #endif
     }
 
     func setMetrics(_ metrics: sf_view_metrics) {

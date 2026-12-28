@@ -30,6 +30,8 @@ class JobSelectionTests(unittest.TestCase):
             "flutter/test/drawing_test.dart": {"dart"},
             "tests/tools/affected_test.py": {"tools"},
             "tests/backup/BackupPolicyTest.java": {"prebuilt-android"},
+            "tests/hello/baseline-bytes": {"use-android", "consumer", "prebuilt-android", "tools"},
+            "tools/apk-size": {"use-android", "consumer", "prebuilt-android", "tools"},
             "data/Tests/LocalDataTests/NamesTests.swift": {"android", "consumer", "linux", "mac", "prebuilt-android"},
         }
         for path, jobs in cases.items():
