@@ -74,7 +74,7 @@ final class PresentationEntry {
     /// A sheet's toolbar items (`.toolbar` in its content): shown along the sheet's bottom edge, as on macOS,
     /// rather than in the window's toolbar.
     let toolbar: Attribute<[ToolbarEntry]>
-    var back: Attribute<[BackPath]>?
+    var back: Attribute<[BackTarget]>?
     var isPresented: (@MainActor () -> Bool)?
 
     /// Escape key / click outside: honors `interactiveDismissDisabled` and
@@ -99,7 +99,7 @@ final class PresentationEntry {
 @MainActor
 final class PresentationRegistry {
     let entries: Attribute<[PresentationEntry]>
-    var rootBack: Attribute<[BackPath]>?
+    var rootBack: Attribute<[BackTarget]>?
     var lastCanGoBack = false
     var onCanGoBackChange: ((Bool) -> Void)?
     private var nextID = 0
@@ -618,6 +618,12 @@ public struct _SheetModifier<SheetContent: View>: ViewModifier {
 }
 
 extension View {
+    public func _presentMenu<Items: View>(isPresented: Binding<Bool>, onDismiss: @escaping () -> Void,
+                                          @ViewBuilder items: @escaping () -> Items) -> some View {
+        modifier(_SheetModifier(isPresented: isPresented, onDismiss: onDismiss,
+                                content: { _MenuItems(content: items()) }, kind: .menu))
+    }
+
     public func sheet<Content: View>(isPresented: Binding<Bool>, onDismiss: (() -> Void)? = nil, @ViewBuilder content: @escaping () -> Content) -> some View {
         modifier(_SheetModifier(isPresented: isPresented, onDismiss: onDismiss, content: content, kind: .sheet))
     }

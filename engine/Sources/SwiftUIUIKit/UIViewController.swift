@@ -24,6 +24,8 @@ open class UIViewController: UIResponder {
 
     open func viewDidLoad() {}
     open func viewDidLayoutSubviews() {}
+    open func viewWillAppear(_ animated: Bool) {}
+    open internal(set) weak var navigationController: UINavigationController?
     open func viewDidAppear(_ animated: Bool) {}
 
     weak var hostWindow: UIWindow?
@@ -90,6 +92,16 @@ extension UIAdaptivePresentationControllerDelegate {
 public protocol UINavigationControllerDelegate: AnyObject {}
 
 open class UINavigationController: UIViewController {
+    open private(set) var interactivePopGestureRecognizer: UIGestureRecognizer? = UIGestureRecognizer()
+
+    /// The stack owns the pages. These controllers expose their order and depth to the delegate.
+    func mirror(_ pages: [AnyView]) {
+        viewControllers = pages.map { page in
+            let controller = UIHostingController(rootView: page)
+            controller.navigationController = self
+            return controller
+        }
+    }
     open private(set) var viewControllers: [UIViewController]
 
     public override init(nibName: String?, bundle: Bundle?) {
@@ -100,6 +112,7 @@ open class UINavigationController: UIViewController {
     public init(rootViewController: UIViewController) {
         viewControllers = [rootViewController]
         super.init(nibName: nil, bundle: nil)
+        rootViewController.navigationController = self
         view.addSubview(rootViewController.view)
     }
 
@@ -119,4 +132,24 @@ open class UIHostingController<Content: View>: UIViewController {
     }
 
     override var drawsItself: Bool { true }
+}
+
+@MainActor
+public protocol UIGestureRecognizerDelegate: AnyObject {
+    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool
+}
+
+extension UIGestureRecognizerDelegate {
+    public func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool { true }
+}
+
+@MainActor
+open class UIGestureRecognizer: NSObject, _PopGesture {
+    open weak var delegate: (any UIGestureRecognizerDelegate)?
+    open var isEnabled = true
+
+    public func _shouldBegin() -> Bool {
+        guard isEnabled, let delegate else { return false }
+        return delegate.gestureRecognizerShouldBegin(self)
+    }
 }

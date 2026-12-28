@@ -10,7 +10,7 @@ public struct UIViewRepresentableContext<Representable: UIViewRepresentable> {
     public var environment: EnvironmentValues
 }
 
-/// The view is made, updated, put in its window, given its size and taken away as on iOS. A view that shows something is reported, not drawn.
+/// The view is made, updated, put in its window, given its size and taken away as on iOS. Buttons use SwiftUI content. Other visible views are reported.
 @MainActor @preconcurrency
 public protocol UIViewRepresentable: View where Body == Never {
     associatedtype UIViewType: UIView
@@ -36,7 +36,11 @@ extension UIViewRepresentable {
     public static func _makeView(view: _GraphValue<Self>, inputs: _ViewInputs) -> _ViewOutputs {
         // The graph keeps its window, not this closure.
         weak let window = UIWindow.of(inputs._graph)
-        return _makePlatformViewHost(view: view, inputs: inputs, make: { value, environment, transaction in
+        var render: (@MainActor (AnyObject, Int) -> AnyView)?
+        if UIViewType.self is UIButton.Type {
+            render = { AnyView(ButtonContent(button: $0 as! UIButton, version: $1)) }
+        }
+        return _makePlatformViewHost(view: view, inputs: inputs, render: render, make: { value, environment, transaction in
             let coordinator = value.makeCoordinator()
             let context = Context(coordinator: coordinator, transaction: transaction, environment: environment)
             return ViewProvider<Self>(view: value.makeUIView(context: context), coordinator: coordinator, representable: value, context: context)
@@ -73,6 +77,7 @@ private final class ViewProvider<R: UIViewRepresentable>: _PlatformViewProvider 
     }
 
     func dismantle() {
+        (view as? UIButton)?.endMenu()
         view.removeFromSuperview()
         R.dismantleUIView(view, coordinator: coordinator)
     }
@@ -114,8 +119,14 @@ extension UIViewControllerRepresentable {
         }, update: { provider, value, environment, transaction in
             let provider = provider as! ControllerProvider<Self>
             provider.controller.closeSheet = environment.isPresented ? { environment.dismiss() } : nil
+            provider.attachNavigation(environment)
             value.updateUIViewController(provider.controller, context: Context(coordinator: provider.coordinator, transaction: transaction, environment: environment))
             if provider.controller.view.superview == nil {
+                provider.controller.viewWillAppear(false)
+                if let recognizer = provider.controller.navigationController?.interactivePopGestureRecognizer,
+                   recognizer.delegate != nil {
+                    environment._interactivePop?.recognizer = recognizer
+                }
                 window?.addSubview(provider.controller.view)
                 // After this update: the app's answer may change its state.
                 DispatchQueue.main.async { [weak provider] in if let provider, !provider.isGone { provider.controller.viewDidAppear(false) } }
@@ -132,6 +143,15 @@ private final class ControllerProvider<R: UIViewControllerRepresentable>: _Platf
     let controller: R.UIViewControllerType
     let coordinator: R.Coordinator
     private(set) var isGone = false
+    private var navigation: UINavigationController?
+
+    func attachNavigation(_ environment: EnvironmentValues) {
+        guard let gate = environment._interactivePop, let pages = environment._navigationPages else { return }
+        let stack = navigation ?? UINavigationController()
+        navigation = stack
+        stack.mirror(pages)
+        controller.navigationController = stack
+    }
 
     init(controller: R.UIViewControllerType, coordinator: R.Coordinator) { 
         (self.controller, self.coordinator) = (controller, coordinator)

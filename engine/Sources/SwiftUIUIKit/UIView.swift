@@ -31,6 +31,23 @@ open class UIView: UIResponder {
     open var alpha: CGFloat = 1 { didSet { looksChanged() } }
     open var isUserInteractionEnabled = true
     open var accessibilityIdentifier: String?
+    open var accessibilityLabel: String?
+    open private(set) var interactions: [any UIInteraction] = []
+
+    open func addInteraction(_ interaction: any UIInteraction) {
+        guard !interactions.contains(where: { $0 === interaction }) else { return }
+        interaction.view?.removeInteraction(interaction)
+        interaction.willMove(to: self)
+        interactions.append(interaction)
+        interaction.didMove(to: self)
+    }
+
+    open func removeInteraction(_ interaction: any UIInteraction) {
+        guard let index = interactions.firstIndex(where: { $0 === interaction }) else { return }
+        interaction.willMove(to: nil)
+        interactions.remove(at: index)
+        interaction.didMove(to: nil)
+    }
 
     open private(set) weak var superview: UIView?
     open private(set) var subviews: [UIView] = []
