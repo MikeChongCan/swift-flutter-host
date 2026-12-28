@@ -34,9 +34,13 @@ After installing the Gate 0 debug app with the current Swift library and plugin,
 
 ```sh
 adb shell am start -S -W -n dev.gate.gate0.speed/dev.gate.gate0.MainActivity --es cold network
-adb logcat -v brief GATE:I '*:S'
+adb logcat --pid="$(adb shell pidof -s dev.gate.gate0.speed | tr -d '\r')" -v brief GATE:I swift_host:I '*:S'
 ```
 
 Grant the LAN request if prompted. Expect `GATE G0 network PASS Swift=1` and `GATE G0 DONE 1/1` in the new process. The check waits for a route and a Bonjour result, resolves the service, rejects the first handshake, and accepts a fresh handshake only with the same DER leaf. It sends no application bytes. The initial certificate is used for this isolated fixture only. A network name cannot establish a production pin.
+
+On a timeout, read the last `GATE network timeout step=` line. The steps are route, first Bonjour result, matching Bonjour result, then resolve, TCP connect and handshake for each attempt. Both connections resolve the service independently. A nonzero result count without a match means the advertised instance name differs from the fixture.
+
+In a debug APK, the `swift_host` tag shows numbered NsdManager requests and callbacks without service names, addresses or TXT data. Look for `discoverServices`, then `onDiscoveryStarted`, then `onServiceFound`. If discovery starts but no result arrives, check the advertisement and multicast reachability. A start failure includes the Android error code. After a match, look for `resolveService` and `onServiceResolved` or `onResolveFailed` for each attempt.
 
 A negative result identifies a timeout (-1), denied access (-2), discovery failure (-3), incorrect ready state (-4), waiting (-5), missing first certificate or handshake failure (-6), or failed second handshake (-7). Stop both fixture processes after the check.

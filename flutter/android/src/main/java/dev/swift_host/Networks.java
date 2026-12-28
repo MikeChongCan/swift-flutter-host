@@ -1,6 +1,7 @@
 package dev.swift_host;
 
 import android.content.Context;
+import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.net.ConnectivityManager;
 import android.net.Network;
@@ -82,6 +83,13 @@ final class Networks implements PluginRegistry.RequestPermissionsResultListener 
     });
   }
 
+  // A service name, TXT record or resolved address can identify a nearby device.
+  private static void trace(long id, String message) {
+    Context context = SystemServices.context;
+    if (context != null && (context.getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0)
+      Log.i("swift_host", "NsdManager #" + id + " " + message);
+  }
+
   private static void watch(long id, String type, String name) {
     main.post(() -> {
       Context context = SystemServices.context;
@@ -96,6 +104,7 @@ final class Networks implements PluginRegistry.RequestPermissionsResultListener 
         } else if (activity == null || activity.getActivity().isFinishing()) {
           event(id, DENIED, null, 0);
         } else {
+          trace(id, "waiting for local network permission");
           requests.put(id, () -> start(id, type, name));
           if (asking) return;
           asking = true;
@@ -106,6 +115,7 @@ final class Networks implements PluginRegistry.RequestPermissionsResultListener 
           }
         }
       } catch (RuntimeException error) {
+        trace(id, error.getClass().getSimpleName());
         event(id, FAILED, null, 0);
       }
     });
@@ -153,6 +163,7 @@ final class Networks implements PluginRegistry.RequestPermissionsResultListener 
       }
       NsdManager manager = SystemServices.context.getSystemService(NsdManager.class);
       if (name != null) {
+        trace(id, "resolve queued");
         Resolution resolution = new Resolution(manager, id, name, type);
         resolutions.addLast(resolution);
         stops.put(id, () -> resolutions.remove(resolution));
@@ -160,20 +171,35 @@ final class Networks implements PluginRegistry.RequestPermissionsResultListener 
         return;
       }
       NsdManager.DiscoveryListener browser = new NsdManager.DiscoveryListener() {
-        @Override public void onDiscoveryStarted(String type) { event(id, STARTED, null, 0); }
-        @Override public void onDiscoveryStopped(String type) {}
-        @Override public void onStartDiscoveryFailed(String type, int error) { event(id, FAILED, null, error); }
-        @Override public void onStopDiscoveryFailed(String type, int error) {
-          Log.w("swift_host", "Stopping Bonjour failed (" + error + ")");
+        @Override public void onDiscoveryStarted(String type) {
+          trace(id, "onDiscoveryStarted");
+          event(id, STARTED, null, 0);
         }
-        @Override public void onServiceFound(NsdServiceInfo info) { event(id, FOUND, info.getServiceName(), 0); }
-        @Override public void onServiceLost(NsdServiceInfo info) { event(id, LOST, info.getServiceName(), 0); }
+        @Override public void onDiscoveryStopped(String type) { trace(id, "onDiscoveryStopped"); }
+        @Override public void onStartDiscoveryFailed(String type, int error) {
+          trace(id, "onStartDiscoveryFailed error=" + error);
+          event(id, FAILED, null, error);
+        }
+        @Override public void onStopDiscoveryFailed(String type, int error) {
+          Log.w("swift_host", "NsdManager #" + id + " onStopDiscoveryFailed error=" + error);
+        }
+        @Override public void onServiceFound(NsdServiceInfo info) {
+          trace(id, "onServiceFound");
+          event(id, FOUND, info.getServiceName(), 0);
+        }
+        @Override public void onServiceLost(NsdServiceInfo info) {
+          trace(id, "onServiceLost");
+          event(id, LOST, info.getServiceName(), 0);
+        }
       };
+      trace(id, "discoverServices");
       manager.discoverServices(type, NsdManager.PROTOCOL_DNS_SD, browser);
       stops.put(id, () -> manager.stopServiceDiscovery(browser));
     } catch (SecurityException denied) {
+      trace(id, "permission denied");
       event(id, DENIED, null, 0);
     } catch (RuntimeException error) {
+      trace(id, error.getClass().getSimpleName());
       event(id, FAILED, null, 0);
     }
   }
@@ -186,6 +212,7 @@ final class Networks implements PluginRegistry.RequestPermissionsResultListener 
   private static void resolveNext() {
     if (current != null || resolutions.isEmpty()) return;
     current = resolutions.removeFirst();
+    trace(current.id, "resolveService");
     try { current.manager.resolveService(current.info, current); }
     catch (SecurityException denied) { current.finish(DENIED, null, 0); }
     catch (RuntimeException error) { current.finish(FAILED, null, 0); }
@@ -204,6 +231,7 @@ final class Networks implements PluginRegistry.RequestPermissionsResultListener 
     }
 
     void finish(int kind, String host, int port) {
+      trace(id, kind == RESOLVED ? "resolved" : kind == DENIED ? "resolve denied" : "resolve failed error=" + port);
       main.post(() -> {
         if (current != this) return;
         current = null;
@@ -212,10 +240,14 @@ final class Networks implements PluginRegistry.RequestPermissionsResultListener 
       });
     }
 
-    @Override public void onResolveFailed(NsdServiceInfo ignored, int error) { finish(FAILED, null, error); }
+    @Override public void onResolveFailed(NsdServiceInfo ignored, int error) {
+      trace(id, "onResolveFailed error=" + error);
+      finish(FAILED, null, error);
+    }
     @SuppressWarnings("deprecation")
     @Override public void onServiceResolved(NsdServiceInfo resolved) {
       InetAddress address = resolved.getHost();
+      trace(id, "onServiceResolved hasAddress=" + (address != null) + " validPort=" + (resolved.getPort() > 0));
       if (address == null) finish(FAILED, null, 0);
       else finish(RESOLVED, address.getHostAddress(), resolved.getPort());
     }
