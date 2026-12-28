@@ -3,7 +3,7 @@ import Foundation
 import _SwiftUICore
 
 /// nil is an error, an empty array is cancellation. Consume each answer once, inside the Dart pump.
-private func activityResult(_ id: Int32, _ bytes: UnsafePointer<UInt8>?, _ size: Int32) {
+func activityResult(_ id: Int32, _ bytes: UnsafePointer<UInt8>?, _ size: Int32) {
     let data = bytes.map { Data(bytes: $0, count: Int(size)) }
     DispatchQueue.main.async {
         Activities.waiting.removeValue(forKey: id)?(data.flatMap { try? JSONDecoder().decode([String].self, from: $0) })
@@ -27,7 +27,7 @@ extension FlutterBackend {
             if values == nil { HostLog.write("error: \(name) failed") }
             completion(values)
         }
-        if bytes.withUnsafeBytes({ sf_activity(id, $0.bindMemory(to: UInt8.self).baseAddress, size, activityResult) }) { return true }
+        if system.startActivity(id, bytes, size) { return true }
         Activities.waiting[id] = nil
         return false
     }

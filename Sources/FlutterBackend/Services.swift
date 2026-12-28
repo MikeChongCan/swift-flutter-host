@@ -22,6 +22,9 @@ struct SystemServices {
     var hasAppSettings: Bool
     /// Else an impact plays for success, warning and error.
     var hasNotificationHaptics: Bool
+    var startActivity: (Int32, Data, Int32) -> Bool = { id, data, size in
+        data.withUnsafeBytes { sf_activity(id, $0.bindMemory(to: UInt8.self).baseAddress, size, activityResult) }
+    }
 
     static let native: SystemServices = {
         @Sendable func answer(_ code: Int32) -> Answer { code == Int32(SF_SERVICE_DONE) ? .done : code == Int32(SF_SERVICE_FAILED) ? .failed : .missing }

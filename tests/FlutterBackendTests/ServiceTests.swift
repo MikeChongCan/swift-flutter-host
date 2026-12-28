@@ -1,6 +1,7 @@
 import CHost
 import Foundation
 import SwiftUIPhotosUI
+import SwiftUIAuthenticationServices
 import SwiftUIUIKit
 import Testing
 import UniformTypeIdentifiers
@@ -253,5 +254,110 @@ extension ServiceTests {
         #expect(FlutterBackend.documentMime(UTType.image.identifier) == "image/*")
         #expect(FlutterBackend.documentMime(UTType.data.identifier) == "*/*")
         #expect(FlutterBackend.documentMime(UTType.plainText.identifier) == "text/plain")
+    }
+}
+
+extension ServiceTests {
+    /// Keep the native boundary at the same UTF-8 byte arrays that JNI receives.
+    @MainActor private final class Requests {
+        var sent: [(id: Int32, body: [String: [String]])] = []
+
+        init(_ host: Host) {
+            host.backend.system.startActivity = { [self] id, data, size in
+                guard size == data.count, let body = try? JSONDecoder().decode([String: [String]].self, from: data) else { return false }
+                sent.append((id, body))
+                return true
+            }
+        }
+
+        func answer(_ index: Int, _ values: [String]) async throws {
+            let bytes = Array(try JSONEncoder().encode(values))
+            activityResult(try #require(sent.indices.contains(index) ? sent[index].id : nil), bytes, Int32(bytes.count))
+            await withCheckedContinuation { waiting in DispatchQueue.main.async { waiting.resume() } }
+        }
+    }
+
+    @Test func shareLinkAndControllerUseTheSameChooser() async throws {
+        let host = Host(ShareLink("Go", item: URL(string: "https://example.org/")!, subject: Text("Note"), message: Text("Héllo")))
+        let requests = Requests(host)
+        let button = try #require((1..<20).first { host.backend.node($0)?.actions.primary != nil })
+        host.session.handle(.primary, node: button, a: 0)
+        let first = try #require(requests.sent.first?.body)
+        #expect(first["action"] == ["share"] && first["subject"] == ["Note"])
+        #expect(first["text"] == ["Héllo", "https://example.org/"])
+        try await requests.answer(0, [])
+        let root = UIViewController()
+        let image = try #require(UIImage(data: Data("GIF89a".utf8) + [5, 0, 7, 0]))
+        let share = UIActivityViewController(activityItems: [URL(fileURLWithPath: "/test.txt"), image], applicationActivities: nil)
+        var answers: [Bool] = []
+        share.completionWithItemsHandler = { _, completed, _, _ in answers.append(completed) }
+        root.present(share, animated: true)
+        #expect(root.presentedViewController === share)
+        #expect(requests.sent.last?.body["files"] == ["/test.txt"])
+        #expect(requests.sent.last?.body["images"]?.count == 1)
+        try await requests.answer(1, ["target"])
+        try await requests.answer(1, [])
+        #expect(answers == [true] && root.presentedViewController == nil)
+        root.present(share, animated: true)
+        try await requests.answer(2, [])
+        #expect(answers == [true, false])
+        withExtendedLifetime(host) {}
+    }
+
+    @Test func webSessionCompletesOnlyOnceAndReleasesItsSlot() async throws {
+        let host = Host(), requests = Requests(host)
+        let url = try #require(URL(string: "http://127.0.0.1:39177/"))
+        var answers: [String] = []
+        let first = ASWebAuthenticationSession(url: url, callbackURLScheme: "demo") { url, _ in
+            answers.append(url?.absoluteString ?? "missing")
+        }
+        let second = ASWebAuthenticationSession(url: url, callback: .https(host: "example.org", path: "/done")) { _, error in
+            if (error as? ASWebAuthenticationSessionError)?.code == .canceledLogin { answers.append("cancel") }
+        }
+        try #require(first.start())
+        #expect(!second.canStart)
+        try await requests.answer(0, ["demo://return?test=1#end"])
+        try #require(second.start())
+        #expect(requests.sent.last?.body["path"] == ["/done"])
+        second.cancel()
+        #expect(requests.sent.last?.body["action"] == ["cancelWeb"])
+        try await requests.answer(1, [])
+        try await requests.answer(2, [])
+        try await requests.answer(1, ["https://example.org/done"])
+        #expect(answers == ["demo://return?test=1#end", "cancel"])
+        withExtendedLifetime(host) {}
+    }
+}
+
+extension ServiceTests {
+    @Test func exportWaitsForTheProviderAndRemovesItsStagingFile() async throws {
+        struct Screen: View {
+            @State var saving = false
+            var answer: (Result<URL, any Error>) -> Void
+            var body: some View {
+                Button("Save") { saving = true }
+                    .fileExporter(isPresented: $saving, contentType: .plainText, defaultFilename: "Note", write: {
+                        try Data("text".utf8).write(to: $0)
+                    }, onCompletion: answer)
+            }
+        }
+        var results: [Result<URL, any Error>] = []
+        let host = Host(Screen { results.append($0) }), requests = Requests(host)
+        let button = try #require((1..<20).first { host.backend.node($0)?.actions.primary != nil })
+        host.session.handle(.primary, node: button, a: 0)
+        _ = host.frame()
+        let first = try #require(requests.sent.first?.body)
+        #expect(first["action"] == ["save"] && first["name"] == ["Note.txt"])
+        let destination = "content://documents/1"
+        try await requests.answer(0, [destination])
+        #expect(results.isEmpty)
+        let write = try #require(requests.sent.last?.body)
+        #expect(write["action"] == ["write"] && write["destination"] == [destination])
+        let file = URL(fileURLWithPath: try #require(write["files"]?.first))
+        #expect(try Data(contentsOf: file) == Data("text".utf8))
+        try await requests.answer(1, [destination])
+        #expect(try results.first?.get().absoluteString == destination)
+        #expect(!FileManager.default.fileExists(atPath: file.path))
+        withExtendedLifetime(host) {}
     }
 }
