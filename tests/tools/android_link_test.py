@@ -1,0 +1,65 @@
+"""Exercise the ICU package editor without needing a Swift SDK."""
+from pathlib import Path
+import runpy
+import struct
+import tempfile
+import unittest
+from unittest.mock import patch
+import subprocess
+
+
+link = runpy.run_path(str(Path(__file__).resolve().parents[2] / "tools/android-link.py"))
+subset = link["subset"]
+
+
+def package(items):
+    header = bytearray(32)
+    header[:4] = b"\x20\0\xda\x27"
+    header[10] = 2
+    header[12:17] = b"CmnD\x01"
+    table = bytearray(struct.pack("<I", len(items)) + bytes(8 * len(items)))
+    offsets = []
+    for name in items:
+        offsets.append(len(table))
+        table.extend(b"icudt76l/" + name.encode() + b"\0")
+    table.extend(b"\xaa" * (-len(table) % 16))
+    for i, name in enumerate(items):
+        struct.pack_into("<II", table, 4 + i * 8, offsets[i], len(table))
+        table.extend(name.encode().ljust(32, b"."))
+    return bytes(header + table)
+
+
+class DataTest(unittest.TestCase):
+    def test_region_script_pool_and_shared_data(self):
+        keep = ["brkitr/root.res", "coll/zh_Hant.res", "en.res", "en_GB.res",
+                "pool.res", "res_index.res", "root.res", "ubidi.icu", "zh.res", "zone/en.res"]
+        data = package(sorted(keep + ["de.res", "coll/de.res", "zone/de_AT.res"]))
+        self.assertEqual(subset(data, {"zh", "en"}), package(keep))
+
+    def test_bad_input(self):
+        with self.assertRaisesRegex(ValueError, "no ICU locale data"):
+            subset(package(["fr.res"]), {"en"})
+        with self.assertRaises(ValueError):
+            subset(b"not an archive", {"en"})
+        broken = bytearray(package(["en.res"]))
+        struct.pack_into("<I", broken, 40, 99)
+        with self.assertRaises(ValueError):
+            subset(broken, {"en"})
+
+    def test_cross_language_alias(self):
+        data = package(["fr.res", "rbnf/yue.res", "zh.res"])
+        missing = subprocess.CompletedProcess([], 2, stderr="item rbnf/zh_Hant_HK.res depends on missing item rbnf/yue.res\n")
+        ok = subprocess.CompletedProcess([], 0, stderr="")
+        with tempfile.TemporaryDirectory() as folder, patch.object(subprocess, "run", side_effect=[missing, ok]):
+            result = link["checked_subset"](data, {"zh"}, Path(folder) / "test.dat")
+            self.assertEqual(result, package(["rbnf/yue.res", "zh.res"]))
+
+    def test_impossible_dependency_fails(self):
+        missing = subprocess.CompletedProcess([], 2, stderr="depends on missing item gone.res\n")
+        with tempfile.TemporaryDirectory() as folder, patch.object(subprocess, "run", return_value=missing):
+            with self.assertRaisesRegex(ValueError, "could not verify"):
+                link["checked_subset"](package(["en.res"]), {"en"}, Path(folder) / "test.dat")
+
+
+if __name__ == "__main__":
+    unittest.main()

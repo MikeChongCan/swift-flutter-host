@@ -32,6 +32,13 @@ android {
     }
 
     defaultConfig {
+        // Swift ships only arm64. Keep transitive native dependencies on the same ABI.
+        if (providers.gradleProperty("split-per-abi").orNull != "true") {
+            ndk {
+                abiFilters.clear()
+                abiFilters.add("arm64-v8a")
+            }
+        }
         applicationId = "dev.swifthost.examples.todo"
         val defines = providers.gradleProperty("dart-defines").orNull.orEmpty()
         if (defines.split(",").any { String(Base64.getDecoder().decode(it)) == "TODO_DEMO=1" }) {

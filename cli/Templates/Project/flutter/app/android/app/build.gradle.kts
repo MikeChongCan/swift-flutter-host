@@ -22,6 +22,13 @@ android {
     }
 
     defaultConfig {
+        // Swift ships only arm64. Keep transitive native dependencies on the same ABI.
+        if (providers.gradleProperty("split-per-abi").orNull != "true") {
+            ndk {
+                abiFilters.clear()
+                abiFilters.add("arm64-v8a")
+            }
+        }
         applicationId = "__ID__"
         minSdk = 28 // the Swift library is built for Android 9
         targetSdk = flutter.targetSdkVersion

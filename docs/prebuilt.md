@@ -64,6 +64,44 @@ repository's `LICENSE`. SwiftPM's Git URL dependency reads the manifest at the r
   they return errors there. Use `URLSession` for HTTPS.
 - The licences of everything inside are in `LICENSE`, `licenses/` and `PROVENANCE.md`. A published app must ship these texts.
 
+## Android release size
+
+The default includes every language in the Swift SDK. To limit the languages of a release, install
+`icupkg` (Debian or Ubuntu package `icu-devtools`, or the ICU tools from Homebrew) and set the list on the Swift build.
+
+```sh
+SWF_ANDROID_LANGUAGES=en,fr,zh <archive>/tools/android-swift <swift package> <flutter app>
+<archive>/tools/android-apk <flutter app> release
+```
+
+Use lowercase ICU language codes, without regions. The list includes regional and script variants, shared Unicode data,
+time zones, dictionaries and required fallback resources. The build checks dependencies and stops for unknown languages.
+It does not change the SDK or Flutter. Swift Foundation can still accept a locale outside the list. Its output may
+fall back to a different language. The Android log warns once per missing language under `SwiftHost`.
+Leave the list unset if users can choose arbitrary locales or the app must format in any device language.
+Dart localization, app translations and OCR model selection are independent.
+
+The app library keeps its C and JNI exports. Swift implementation symbols are local.
+The linker discards unused sections and folds identical code where addresses are safe to share.
+Use `-Xswiftc -Osize` with a prebuilt archive to optimize just the app for size. Measure frame times before using it on a large scene.
+
+The sample apps limit native dependencies to arm64, matching the Swift target. In existing projects, see
+`defaultConfig.ndk` in Gate 0. Setting only Flutter's target platform can still package other ABIs from dependencies.
+To request an explicit split, append `--split-per-abi` to the APK command. Flutter changes the version code and writes
+`app-arm64-v8a-release.apk`. The usual single APK keeps the original version code and name.
+Keep R8 enabled for release builds. Uncompressed, aligned native libraries load directly from the APK on Android 9 and later.
+
+## Android launch trace
+
+Run `adb shell setprop log.tag.SwiftHostStartup DEBUG` before starting the app process.
+Force-stop the app, start `adb logcat -T 1 -v monotonic -s ActivityTaskManager:I SwiftHostStartup:D`, then tap the icon.
+For an activity creation mark, call `dev.swift_host.StartupTrace.activityCreated()` before `super.onCreate`.
+The engine attachment, library load, Swift initialization, attach, graph creation, first update,
+first batch and first Flutter display marks use Android uptime in milliseconds. Graph creation is inside attach.
+The first displayed Flutter frame can precede Swift content in apps that display a placeholder.
+Use system tracing for the actual touch and screen presentation times.
+Restore `adb shell setprop log.tag.SwiftHostStartup INFO` and stop the process after measuring.
+
 ## How a release is made
 
 `tools/prebuilt` makes an archive, in CI and by hand. CI then builds small apps on clean computers that have only the archive, and checks that no

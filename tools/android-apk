@@ -7,6 +7,10 @@ cd "$1"; shift
 mode=${1:-release}
 if [ "$#" -gt 0 ]; then shift; fi
 flutter pub get
+apk=app-$mode.apk
+for option in "$@"; do
+  if [ "$option" = --split-per-abi ]; then apk=app-arm64-v8a-$mode.apk; fi
+done
 flutter build apk "--$mode" --target-platform android-arm64 "$@"
 ls -l build/app/outputs/flutter-apk/
-"$tools/android-check" "build/app/outputs/flutter-apk/app-$mode.apk"
+"$tools/android-check" "build/app/outputs/flutter-apk/$apk"
