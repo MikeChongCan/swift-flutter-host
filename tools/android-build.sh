@@ -9,6 +9,8 @@ android_build_config() {
   local config=$1 scratch=$2; shift 2
   local tools version sdk clang package=$1 build use=(); shift
   tools=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+  # Interpose the pinned Foundation APIs in the Android link only, including consumer objects.
+  use=(--toolset "$tools/android-foundation-links.json")
   # One NDK for the headers, the linker and the packed C++ library, and the same one that built Swift's own libraries: they use its C++ library.
   local pins=$tools/versions.env
   if [ ! -f "$pins" ]; then pins=$tools/../cli/versions.env; fi
@@ -30,7 +32,7 @@ android_build_config() {
     build=$package/.build-android/prebuilt-$commit
     mkdir -p "$build"
     sed -e "s|@ROOT@|$root|g" -e "s|@HOST@|$host|g" "$root/lib/toolset.json" > "$build/toolset.json"
-    use=(--toolset "$build/toolset.json")
+    use+=(--toolset "$build/toolset.json")
   fi
   grep -q "^Pkg.Revision = $version\$" "$ANDROID_NDK_HOME/source.properties" || { echo "error: $ANDROID_NDK_HOME is not NDK $version" >&2; return 1; }
   # SwiftPM looks at these too. If they name another NDK, it takes that one.

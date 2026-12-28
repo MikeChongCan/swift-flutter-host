@@ -126,3 +126,9 @@ These compile and report themselves when used:
 ## HTTP request policies
 
 On Android use the delegate protocols from HostNet, also exported by SwiftUI. Both async and completion-handler implementations can veto a redirect. Gate 0 checks the destination request count and Authorization header count with a loopback server. Custom server trust and certificate fingerprint checks are unavailable at compile time. See [Web requests](http.md) for import rules and byte-stream limits.
+
+## Foundation on Android
+
+Use the Android build tools in this checkout or in the matching prebuilt archive. They link the backup and defaults hooks against the pinned Swift runtime. A file under `URL.androidNoBackupDirectory` is excluded by Android. Setting exclusion on an arbitrary file throws. Folder uploads produce temporary ZIP archives. Consume or copy them inside the coordinator callback.
+
+See [Foundation behavior](foundation-behavior.md) for item loading, bookmarks, notification delivery and limits. With Gate 0 installed, run `adb shell am start -S -n dev.gate.gate0/.MainActivity --es cold foundation`. Check the gate log, then change the device time and cross local midnight to exercise the live broadcasts. Backup restore needs a separate device test.

@@ -7,8 +7,10 @@ import WinSDK
 #endif
 
 extension URL {
-    /// Apple's sandbox access to a URL the user picked; off Apple platforms there is no sandbox to ask.
-    public func startAccessingSecurityScopedResource() -> Bool { true }
+    /// Local paths use their existing filesystem permissions. Provider URIs require an Android document grant.
+    public func startAccessingSecurityScopedResource() -> Bool {
+        isFileURL && FileManager.default.isReadableFile(atPath: path)
+    }
     public func stopAccessingSecurityScopedResource() {}
 }
 
@@ -126,17 +128,41 @@ extension URL {
         options: BookmarkCreationOptions = [], includingResourceValuesForKeys keys: Set<URLResourceKey>? = nil,
         relativeTo url: URL? = nil
     ) throws -> Data {
-        Data((Self.bookmarkPrefix + standardizedFileURL.path).utf8)
+        guard isFileURL else { throw CocoaError(.fileReadUnsupportedScheme) }
+        let path = standardizedFileURL.path
+        guard FileManager.default.fileExists(atPath: path) else {
+            throw CocoaError(.fileNoSuchFile, userInfo: [NSFilePathErrorKey: path])
+        }
+        let supported: BookmarkCreationOptions = [.minimalBookmark, .withoutImplicitSecurityScope]
+        guard options.isSubset(of: supported), keys?.isEmpty != false, url == nil else {
+            throw CocoaError(.featureUnsupported, userInfo: [
+                NSLocalizedDescriptionKey: "File bookmarks support absolute local paths without security scopes or extra resource values"
+            ])
+        }
+        return Data((Self.bookmarkPrefix + path).utf8)
     }
 
     public init(
         resolvingBookmarkData data: Data, options: BookmarkResolutionOptions = [], relativeTo url: URL? = nil,
         bookmarkDataIsStale: inout Bool
     ) throws {
-        let text = String(decoding: data, as: UTF8.self)
-        guard text.hasPrefix(Self.bookmarkPrefix) else { throw CocoaError(.fileReadCorruptFile) }
+        bookmarkDataIsStale = true
+        guard let text = String(data: data, encoding: .utf8), text.hasPrefix(Self.bookmarkPrefix) else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
         let path = String(text.dropFirst(Self.bookmarkPrefix.count))
-        guard FileManager.default.fileExists(atPath: path) else { throw CocoaError(.fileNoSuchFile, userInfo: [NSFilePathErrorKey: path]) }
+        guard !path.isEmpty, !path.utf8.contains(0), (path as NSString).isAbsolutePath else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        guard FileManager.default.fileExists(atPath: path) else {
+            throw CocoaError(.fileNoSuchFile, userInfo: [NSFilePathErrorKey: path])
+        }
+        let supported: BookmarkResolutionOptions = [.withoutUI, .withoutMounting, .withoutImplicitStartAccessing]
+        guard options.isSubset(of: supported), url == nil else {
+            throw CocoaError(.featureUnsupported, userInfo: [
+                NSLocalizedDescriptionKey: "Resolving a file bookmark requires an absolute local path without a security scope"
+            ])
+        }
         bookmarkDataIsStale = false
         self = URL(fileURLWithPath: path)
     }
@@ -213,7 +239,7 @@ open class NSFileCoordinator: NSObject, @unchecked Sendable {
         readingItemAt url: URL, options: ReadingOptions = [], error outError: UnsafeMutablePointer<NSError?>?,
         byAccessor reader: (URL) -> Void
     ) {
-        reader(url)
+        withReadURL(url, options: options, error: outError, reader)
     }
 
     open func coordinate(
@@ -229,8 +255,10 @@ open class NSFileCoordinator: NSObject, @unchecked Sendable {
         options writingOptions: WritingOptions = [], error outError: UnsafeMutablePointer<NSError?>?,
         byAccessor readerWriter: (URL, URL) -> Void
     ) {
-        readerWriter(readingURL, writingURL)
-        wrote([writingURL])
+        withReadURL(readingURL, options: readingOptions, error: outError) { url in
+            readerWriter(url, writingURL)
+            wrote([writingURL])
+        }
     }
 
     open func coordinate(
@@ -245,6 +273,25 @@ open class NSFileCoordinator: NSObject, @unchecked Sendable {
     open func item(at oldURL: URL, willMoveTo newURL: URL) {}
     open func item(at oldURL: URL, didMoveTo newURL: URL) {}
     open func cancel() {}
+
+    private func withReadURL(
+        _ url: URL, options: ReadingOptions, error outError: UnsafeMutablePointer<NSError?>?,
+        _ reader: (URL) -> Void
+    ) {
+        guard options.contains(.forUploading) else { return reader(url) }
+        do {
+            let supported: ReadingOptions = [.forUploading, .withoutChanges, .resolvesSymbolicLink]
+            guard options.isSubset(of: supported) else {
+                throw CocoaError(.featureUnsupported, userInfo: [
+                    NSLocalizedDescriptionKey: "NSFileCoordinator.forUploading requires file contents"
+                ])
+            }
+            try UploadSnapshot.withURL(options.contains(.resolvesSymbolicLink) ? url.resolvingSymlinksInPath() : url, reader)
+        } catch {
+            if let outError { outError.pointee = error as NSError }
+            else { NSLog("NSFileCoordinator.forUploading: %@", error.localizedDescription) }
+        }
+    }
 
     /// The other presenters of the items hear about the change at once, as on Apple platforms (the watcher would
     /// tell them a second later, by when the writer may have moved on); the writer's own presenter doesn't.

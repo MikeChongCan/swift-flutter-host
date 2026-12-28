@@ -249,7 +249,7 @@ extension View {
     public func baselineOffset(_ offset: CGFloat) -> some View { environment(\._textBaselineOffset, offset) }
     public func textCase(_ textCase: Text.Case?) -> some View { environment(\.textCase, textCase) }
     public func textSelection<S: TextSelectability>(_ selectability: S) -> some View {
-        environment(\.isTextSelectable, S.allowsSelection)
+        environment(\.isTextSelectable, S.allowsSelection)._unsupported(S.allowsSelection)
     }
     public func symbolRenderingMode(_ mode: SymbolRenderingMode?) -> some View { environment(\.symbolRenderingMode, mode) }
     public func symbolVariant(_ variant: SymbolVariants) -> some View { environment(\.symbolVariants, variant) }
@@ -318,7 +318,7 @@ extension TextSelectability where Self == DisabledTextSelectability { public sta
 struct TextSelectableKey: EnvironmentKey { static let defaultValue = false }
 
 extension EnvironmentValues {
-    /// `.textSelection(.enabled)`: text can be selected and copied.
+    /// Whether the view requests text selection.
     public var isTextSelectable: Bool {
         get { self[TextSelectableKey.self] }
         set { self[TextSelectableKey.self] = newValue }

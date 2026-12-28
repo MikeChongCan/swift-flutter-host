@@ -25,6 +25,13 @@ import SwiftUIHeadless
         #expect(host.backend.unsupported.isEmpty)
     }
 
+    @Test func enabledTextSelectionIsReported() {
+        let enabled = TestHost(Text("a").textSelection(.enabled))
+        let disabled = TestHost(Text("a").textSelection(.disabled))
+        #expect(enabled.backend.unsupported == ["textSelection"])
+        #expect(disabled.backend.unsupported.isEmpty)
+    }
+
     @Test func aValueThatChangesIsReportedThen() {
         let host = TestHost(Screen())
         #expect(host.backend.unsupported.isEmpty)

@@ -46,6 +46,11 @@ Future<void> _run() async {
       gate.log('GATE LOOK shown, not supported: ${gate.host.scene.reports}');
       return;
     }
+    if (Platform.isAndroid && kind == 'foundation') {
+      await gate.show(TestScene.foundation);
+      gate.result.value = '';
+      return;
+    }
     if (kind == 'services') {
       // It checks the pasteboard and has buttons for links, haptics and announcements (Services.swift).
       await gate.show(TestScene.services);

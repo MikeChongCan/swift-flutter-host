@@ -1,0 +1,11 @@
+{
+  "schemaVersion": "1.0",
+  "linker": {
+    "extraCLIOptions": [
+      "--wrap=$s20FoundationEssentials3URLV0A0E17setResourceValuesyyAD011URLResourceF0VKF",
+      "--wrap=$s20FoundationEssentials3URLV0A0E14resourceValues7forKeysAD011URLResourceE0VShyAD0H3KeyVG_tKF",
+      "--wrap=$s10Foundation12UserDefaultsC3set_6forKeyyypSg_SStF",
+      "--wrap=$s10Foundation12UserDefaultsC12removeObject6forKeyySS_tF"
+    ]
+  }
+}

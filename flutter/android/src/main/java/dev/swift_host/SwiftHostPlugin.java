@@ -92,6 +92,7 @@ public final class SwiftHostPlugin implements FlutterPlugin, ActivityAware {
   private static void setFolders(Context context) {
     try {
       String home = context.getFilesDir().getAbsolutePath();
+      Os.setenv("SWIFT_HOST_NO_BACKUP", context.getNoBackupFilesDir().getAbsolutePath(), true);
       Os.setenv("HOME", home, true);
       Os.setenv("XDG_DATA_HOME", home + "/.local/share", true);
       Os.setenv("TMPDIR", context.getCacheDir().getAbsolutePath(), false);

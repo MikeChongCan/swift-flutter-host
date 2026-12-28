@@ -2,6 +2,7 @@ import CHost
 import Foundation
 #if os(Android)
 import Android
+import SwiftUIUIKit
 #endif
 
 /// Android tells the host when the zone changes. Foundation caches it, and CoreFoundation reads TZFILE only at launch.
@@ -31,9 +32,19 @@ import Android
 
     #if os(Android)
     private nonisolated static func watch() {
-        sf_time_zone_changes {
+        sf_time_zone_changes { changes in
             // The main queue runs inside the next call from Dart.
-            DispatchQueue.main.async { MainActor.assumeIsolated { HostTimeZone.follow() } }
+            DispatchQueue.main.async { MainActor.assumeIsolated { HostTimeZone.receive(changes) } }
+        }
+    }
+
+    private static func receive(_ changes: Int32) {
+        if changes & Int32(SF_TIME_ZONE_CHANGED) != 0 { follow() }
+        if changes & Int32(SF_CALENDAR_DAY_CHANGED) != 0 {
+            NotificationCenter.default.post(name: .NSCalendarDayChanged, object: nil)
+        }
+        if changes != 0 {
+            NotificationCenter.default.post(name: UIApplication.significantTimeChangeNotification, object: UIApplication.shared)
         }
     }
 

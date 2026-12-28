@@ -2,6 +2,7 @@
 // (`NSItemProvider`, `NSUserActivity`, `FileWrapper`). Built on non-Apple platforms only.
 #if !canImport(ObjectiveC)
 import Foundation
+import UniformTypeIdentifiers
 
 /// Lazily provides data for drag & drop, copy/paste and sharing, by type identifier.
 open class NSItemProvider: NSObject, @unchecked Sendable {
@@ -12,15 +13,22 @@ open class NSItemProvider: NSObject, @unchecked Sendable {
         public static let openInPlace = FileOptions(rawValue: 1)
     }
     public typealias LoadHandler = (@escaping @Sendable (Data?, (any Error)?) -> Void) -> Progress?
+    private typealias FileLoadHandler = (@escaping @Sendable (URL?, Bool, (any Error)?) -> Void) -> Progress?
 
     private struct Representation {
         let type: String
-        let load: LoadHandler
+        let fileOptions: FileOptions
+        let loadData: LoadHandler
+        let loadFile: FileLoadHandler?
     }
 
     private var representations: [Representation] = []
+    private var name: String?
     private let lock = NSLock()
-    public var suggestedName: String?
+    public var suggestedName: String? {
+        get { lock.withLock { name } }
+        set { lock.withLock { name = newValue } }
+    }
 
     public override init() { super.init() }
 
@@ -38,11 +46,16 @@ open class NSItemProvider: NSObject, @unchecked Sendable {
     }
 
     public convenience init?(contentsOf fileURL: URL) {
-        guard let data = try? Data(contentsOf: fileURL) else { return nil }
+        guard fileURL.isFileURL, FileManager.default.isReadableFile(atPath: fileURL.path),
+              (try? fileURL.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { return nil }
         self.init()
         suggestedName = fileURL.lastPathComponent
+        let type = UTType(filenameExtension: fileURL.pathExtension) ?? .data
+        registerFileRepresentation(forTypeIdentifier: type.identifier, visibility: .all) { completion in
+            completion(fileURL, false, nil)
+            return nil
+        }
         registerURL(fileURL)
-        registerData(data, type: "public.data")
     }
 
     private func registerString(_ string: String) {
@@ -67,27 +80,48 @@ open class NSItemProvider: NSObject, @unchecked Sendable {
         return representations.map(\.type)
     }
 
-    public func registeredTypeIdentifiers(fileOptions: FileOptions) -> [String] { registeredTypeIdentifiers }
+    public func registeredTypeIdentifiers(fileOptions: FileOptions) -> [String] {
+        lock.withLock { representations.filter { fileOptions.isSubset(of: $0.fileOptions) }.map(\.type) }
+    }
 
     public func hasItemConformingToTypeIdentifier(_ typeIdentifier: String) -> Bool {
-        registeredTypeIdentifiers.contains(typeIdentifier)
+        representation(for: typeIdentifier) != nil
     }
 
     public func hasRepresentationConforming(toTypeIdentifier typeIdentifier: String, fileOptions: FileOptions = []) -> Bool {
-        hasItemConformingToTypeIdentifier(typeIdentifier)
+        representation(for: typeIdentifier, fileOptions: fileOptions) != nil
+    }
+
+    private func representation(for type: String, fileOptions: FileOptions = []) -> Representation? {
+        lock.withLock {
+            let available = representations.filter { fileOptions.isSubset(of: $0.fileOptions) }
+            return available.first { $0.type == type } ?? available.first { Self.conforms($0.type, to: type) }
+        }
+    }
+
+    private static func conforms(_ concrete: String, to requested: String) -> Bool {
+        if concrete == requested { return true }
+        guard let concrete = UTType(concrete), let requested = UTType(requested) else { return false }
+        return concrete.conforms(to: requested)
     }
 
     public func registerDataRepresentation(forTypeIdentifier typeIdentifier: String, visibility: RepresentationVisibility, loadHandler: @escaping LoadHandler) {
         lock.lock(); defer { lock.unlock() }
-        representations.append(Representation(type: typeIdentifier, load: loadHandler))
+        representations.append(Representation(type: typeIdentifier, fileOptions: [], loadData: loadHandler, loadFile: nil))
     }
 
     public func registerFileRepresentation(forTypeIdentifier typeIdentifier: String, fileOptions: FileOptions = [], visibility: RepresentationVisibility,
                                            loadHandler: @escaping (@escaping @Sendable (URL?, Bool, (any Error)?) -> Void) -> Progress?) {
-        registerDataRepresentation(forTypeIdentifier: typeIdentifier, visibility: visibility) { completion in
+        let loadData: LoadHandler = { completion in
             loadHandler { url, _, error in
-                completion(url.flatMap { try? Data(contentsOf: $0) }, error)
+                if let error { return completion(nil, error) }
+                guard let url else { return completion(nil, CocoaError(.fileReadUnknown)) }
+                do { completion(try Data(contentsOf: url), nil) }
+                catch { completion(nil, error) }
             }
+        }
+        lock.withLock {
+            representations.append(Representation(type: typeIdentifier, fileOptions: fileOptions, loadData: loadData, loadFile: loadHandler))
         }
     }
 
@@ -99,65 +133,140 @@ open class NSItemProvider: NSObject, @unchecked Sendable {
 
     @discardableResult
     public func loadDataRepresentation(forTypeIdentifier typeIdentifier: String, completionHandler: @escaping @Sendable (Data?, (any Error)?) -> Void) -> Progress {
-        let representation = { lock.lock(); defer { lock.unlock() }; return representations.first { $0.type == typeIdentifier } }()
-        guard let representation else {
+        guard let representation = representation(for: typeIdentifier) else {
             completionHandler(nil, CocoaError(.fileReadUnknown))
             return Progress(totalUnitCount: 0)
         }
-        return representation.load(completionHandler) ?? Progress(totalUnitCount: 1)
+        return representation.loadData(completionHandler) ?? Progress(totalUnitCount: 1)
     }
 
     @discardableResult
     public func loadFileRepresentation(forTypeIdentifier typeIdentifier: String, completionHandler: @escaping @Sendable (URL?, (any Error)?) -> Void) -> Progress {
-        loadDataRepresentation(forTypeIdentifier: typeIdentifier) { data, error in
-            guard let data else { return completionHandler(nil, error) }
-            let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        guard let representation = representation(for: typeIdentifier) else {
+            completionHandler(nil, CocoaError(.fileReadUnknown))
+            return Progress(totalUnitCount: 0)
+        }
+        let suffix = UTType(representation.type)?.preferredFilenameExtension
+        let name = suggestedName ?? suffix.map { "item." + $0 } ?? "item"
+        let deliver: @Sendable (@Sendable (URL) throws -> Void) -> Void = { write in
+            let files = FileManager.default
+            let directory = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+            let safeName = !name.isEmpty && name != "." && name != ".." && !name.contains("/") && !name.contains("\\") && !name.contains(":") && !name.utf8.contains(0)
+            let url = directory.appendingPathComponent(safeName ? name : "item")
             do {
-                try data.write(to: url)
+                try files.createDirectory(at: directory, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+                defer { try? files.removeItem(at: directory) }
+                try write(url)
                 completionHandler(url, nil)
             } catch {
                 completionHandler(nil, error)
             }
         }
+        if let loadFile = representation.loadFile {
+            return loadFile { url, _, error in
+                if let error { return completionHandler(nil, error) }
+                guard let url else { return completionHandler(nil, CocoaError(.fileReadUnknown)) }
+                deliver {
+                    let source = url.resolvingSymlinksInPath()
+                    guard source.isFileURL, try source.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
+                        throw CocoaError(.fileReadUnknown)
+                    }
+                    try FileManager.default.copyItem(at: source, to: $0)
+                }
+            } ?? Progress(totalUnitCount: 1)
+        }
+        return representation.loadData { data, error in
+            if let error { return completionHandler(nil, error) }
+            guard let data else { return completionHandler(nil, CocoaError(.fileReadUnknown)) }
+            deliver { try data.write(to: $0) }
+        } ?? Progress(totalUnitCount: 1)
     }
 
     /// `loadItem(forTypeIdentifier:options:)`: the item as data, string or URL.
     public func loadItem(forTypeIdentifier typeIdentifier: String, options: [AnyHashable: Any]? = nil, completionHandler: (@Sendable ((any NSSecureCoding)?, (any Error)?) -> Void)? = nil) {
-        loadDataRepresentation(forTypeIdentifier: typeIdentifier) { data, error in
-            guard let data else { completionHandler?(nil, error); return }
-            if typeIdentifier.hasSuffix("url"), let url = URL(dataRepresentation: data, relativeTo: nil) {
-                completionHandler?(url as NSURL, nil)
-            } else if typeIdentifier.contains("text"), let string = String(data: data, encoding: .utf8) {
-                completionHandler?(string as NSString, nil)
-            } else {
-                completionHandler?(data as NSData, nil)
+        guard let completionHandler else { return }
+        do {
+            let representation = try itemRepresentation(for: typeIdentifier, options: options)
+            let type = representation.type
+            _ = representation.loadData { data, error in
+                if let error { return completionHandler(nil, error) }
+                guard let data else { return completionHandler(nil, CocoaError(.fileReadUnknown)) }
+                do { completionHandler(try Self.decodeItem(data, as: typeIdentifier, from: type), nil) }
+                catch { completionHandler(nil, error) }
             }
+        } catch {
+            completionHandler(nil, error)
         }
     }
 
+    public nonisolated(nonsending) func loadItem(forTypeIdentifier typeIdentifier: String, options: [AnyHashable: Any]? = nil) async throws -> any NSSecureCoding {
+        let representation = try itemRepresentation(for: typeIdentifier, options: options)
+        let data: Data = try await withCheckedThrowingContinuation { continuation in
+            _ = representation.loadData { data, error in
+                if let error { continuation.resume(throwing: error) }
+                else if let data { continuation.resume(returning: data) }
+                else { continuation.resume(throwing: CocoaError(.fileReadUnknown)) }
+            }
+        }
+        return try Self.decodeItem(data, as: typeIdentifier, from: representation.type)
+    }
+
+    private func itemRepresentation(for type: String, options: [AnyHashable: Any]?) throws -> Representation {
+        guard options?.isEmpty != false else {
+            throw CocoaError(.featureUnsupported, userInfo: [NSLocalizedDescriptionKey: "NSItemProvider.loadItem options are unsupported"])
+        }
+        guard let representation = representation(for: type) else { throw CocoaError(.fileReadUnknown) }
+        return representation
+    }
+
+    private static func decodeItem(_ data: Data, as requested: String, from type: String) throws -> any NSSecureCoding {
+        if conforms(requested, to: UTType.url.identifier) {
+            guard let url = URL(dataRepresentation: data, relativeTo: nil),
+                  !conforms(requested, to: UTType.fileURL.identifier) || url.isFileURL else {
+                throw CocoaError(.fileReadCorruptFile)
+            }
+            return url as NSURL
+        }
+        if conforms(requested, to: UTType.text.identifier) {
+            let isUTF16 = type == UTType.utf16PlainText.identifier || type == UTType.utf16ExternalPlainText.identifier
+            guard let string = String(data: data, encoding: isUTF16 ? .utf16 : .utf8) else {
+                throw CocoaError(.fileReadCorruptFile)
+            }
+            return string as NSString
+        }
+        return data as NSData
+    }
+
     public func canLoadObject(ofClass aClass: Any.Type) -> Bool {
-        if aClass == String.self || aClass == NSString.self { return registeredTypeIdentifiers.contains { $0.contains("text") } }
-        if aClass == URL.self || aClass == NSURL.self { return registeredTypeIdentifiers.contains { $0.hasSuffix("url") } }
+        if aClass == String.self || aClass == NSString.self { return hasItemConformingToTypeIdentifier(UTType.text.identifier) }
+        if aClass == URL.self || aClass == NSURL.self { return hasItemConformingToTypeIdentifier(UTType.url.identifier) }
         return false
     }
 
     /// Strings and URLs (`loadObject(ofClass: String.self)` / `URL.self`).
     @discardableResult
     public func loadObject<T>(ofClass aClass: T.Type, completionHandler: @escaping @Sendable (T?, (any Error)?) -> Void) -> Progress {
-        if aClass == String.self || aClass == NSString.self, let type = registeredTypeIdentifiers.first(where: { $0.contains("text") }) {
-            return loadDataRepresentation(forTypeIdentifier: type) { data, error in
-                let string = data.flatMap { String(data: $0, encoding: .utf8) }
-                completionHandler((aClass == NSString.self ? string.map { $0 as NSString } as Any? : string as Any?) as? T, error)
-            }
+        let requested: UTType
+        switch aClass {
+        case is String.Type, is NSString.Type: requested = .text
+        case is URL.Type, is NSURL.Type: requested = .url
+        default:
+            completionHandler(nil, CocoaError(.fileReadUnknown))
+            return Progress(totalUnitCount: 0)
         }
-        if aClass == URL.self || aClass == NSURL.self, let type = registeredTypeIdentifiers.first(where: { $0.hasSuffix("url") }) {
-            return loadDataRepresentation(forTypeIdentifier: type) { data, error in
-                let url = data.flatMap { URL(dataRepresentation: $0, relativeTo: nil) }
-                completionHandler((aClass == NSURL.self ? url.map { $0 as NSURL } as Any? : url as Any?) as? T, error)
-            }
+        guard let representation = representation(for: requested.identifier) else {
+            completionHandler(nil, CocoaError(.fileReadUnknown))
+            return Progress(totalUnitCount: 0)
         }
-        completionHandler(nil, CocoaError(.fileReadUnknown))
-        return Progress(totalUnitCount: 0)
+        let type = representation.type
+        return representation.loadData { data, error in
+            if let error { return completionHandler(nil, error) }
+            guard let data else { return completionHandler(nil, CocoaError(.fileReadUnknown)) }
+            do {
+                let item = try Self.decodeItem(data, as: requested.identifier, from: type)
+                completionHandler(item as? T, nil)
+            } catch { completionHandler(nil, error) }
+        } ?? Progress(totalUnitCount: 1)
     }
 }
 

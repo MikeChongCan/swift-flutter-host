@@ -1,0 +1,226 @@
+#if os(Android)
+import CHost
+import FlutterBackend
+import Foundation
+import SwiftUIUIKit
+import Synchronization
+import _SwiftUICore
+
+struct FoundationBehavior: View {
+    @State private var summary = "Checking Foundation"
+    @State private var clock = ClockNotifications()
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(summary)
+            Text("Text selection requires a report").textSelection(.enabled)
+        }
+        .padding(24)
+        .onAppear { clock.start() }
+        .onDisappear { clock.stop() }
+        .task { summary = await Self.run() }
+    }
+
+    private static func run() async -> String {
+        var passed = 0, total = 0
+        func check(_ name: String, _ test: () throws -> Bool) {
+            total += 1
+            let ok = (try? test()) == true
+            if ok { passed += 1 }
+            sf_log("GATE foundation \(name) \(ok ? "PASS" : "FAIL") \(ok ? "verified" : "unexpected result")")
+        }
+
+        let files = FileManager.default
+        let root = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? files.removeItem(at: root) }
+        let directory = root.appendingPathComponent("directory", isDirectory: true)
+        let nested = directory.appendingPathComponent("nested", isDirectory: true)
+        let file = nested.appendingPathComponent("café.txt")
+        let bytes = Data("upload snapshot bytes".utf8)
+        do {
+            try files.createDirectory(at: nested, withIntermediateDirectories: true)
+            try files.createDirectory(at: directory.appendingPathComponent("empty"), withIntermediateDirectories: false)
+            try bytes.write(to: file)
+        } catch {
+            sf_log("GATE foundation fixtures FAIL unable to create fixture")
+            return "Foundation fixtures failed"
+        }
+
+        check("zip-and-cleanup") {
+            var error: NSError?
+            var temporary: URL?
+            var archive = Data()
+            NSFileCoordinator().coordinate(readingItemAt: directory, options: .forUploading, error: &error) {
+                temporary = $0
+                archive = (try? Data(contentsOf: $0)) ?? Data()
+            }
+            return error == nil && temporary.map { !files.fileExists(atPath: $0.path) } == true
+                && archive.starts(with: [0x50, 0x4b, 3, 4])
+                && archive.suffix(22).starts(with: [0x50, 0x4b, 5, 6])
+                && archive.range(of: Data("nested/café.txt".utf8)) != nil
+                && archive.range(of: Data("empty/".utf8)) != nil
+                && archive.range(of: bytes) != nil
+        }
+        check("upload-regular-file") {
+            var error: NSError?
+            var temporary: URL?
+            var snapshot = Data()
+            let destination = root.appendingPathComponent("destination.txt")
+            NSFileCoordinator().coordinate(readingItemAt: file, options: .forUploading, writingItemAt: destination, error: &error) { url, output in
+                temporary = url
+                snapshot = (try? Data(contentsOf: url)) ?? Data()
+                try? files.copyItem(at: url, to: output)
+            }
+            return error == nil && temporary != file && temporary.map { !files.fileExists(atPath: $0.path) } == true
+                && snapshot == bytes && (try? Data(contentsOf: destination)) == bytes
+        }
+        let missing = root.appendingPathComponent("missing")
+        check("upload-missing") {
+            var error: NSError?
+            var called = false
+            NSFileCoordinator().coordinate(readingItemAt: missing, options: .forUploading, error: &error) { _ in called = true }
+            return !called && error != nil
+        }
+        check("scope") {
+            guard !missing.startAccessingSecurityScopedResource(), file.startAccessingSecurityScopedResource() else { return false }
+            file.stopAccessingSecurityScopedResource()
+            return true
+        }
+        check("bookmark-missing") {
+            do { _ = try missing.bookmarkData(options: .minimalBookmark); return false }
+            catch let error as CocoaError { return error.code == .fileNoSuchFile }
+        }
+        check("bookmark-round-trip-and-stale") {
+            let item = root.appendingPathComponent("bookmark.txt")
+            try bytes.write(to: item)
+            let bookmark = try item.bookmarkData(options: .minimalBookmark)
+            var stale = true
+            guard try URL(resolvingBookmarkData: bookmark, bookmarkDataIsStale: &stale) == item, !stale else { return false }
+            try files.removeItem(at: item)
+            do { _ = try URL(resolvingBookmarkData: bookmark, bookmarkDataIsStale: &stale); return false }
+            catch let error as CocoaError { return error.code == .fileNoSuchFile && stale }
+        }
+        check("backup-exclusion") {
+            guard let root = URL.androidNoBackupDirectory else { return false }
+            var item = root.appendingPathComponent(UUID().uuidString)
+            defer { try? files.removeItem(at: item) }
+            var values = URLResourceValues()
+            values.isExcludedFromBackup = true
+            try item.setResourceValues(values)
+            try bytes.write(to: item, options: .atomic)
+            let fresh = URL(fileURLWithPath: item.path)
+            let readback = try fresh.resourceValues(forKeys: [.isExcludedFromBackupKey, .fileSizeKey])
+            return readback.isExcludedFromBackup == true && readback.fileSize == bytes.count
+        }
+        check("backup-refusal") {
+            var item = URL.documentsDirectory.appendingPathComponent(UUID().uuidString)
+            var values = URLResourceValues()
+            values.isExcludedFromBackup = true
+            do { try item.setResourceValues(values); return false }
+            catch let error as CocoaError { return error.code == .featureUnsupported }
+        }
+
+        let key = UUID().uuidString
+        let standard = UserDefaults.standard
+        let suite = "gate-foundation." + UUID().uuidString
+        check("defaults-standard") {
+            let count = Mutex(0)
+            let token = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: standard, queue: nil) { _ in
+                count.withLock { $0 += 1 }
+            }
+            defer { NotificationCenter.default.removeObserver(token) }
+            standard.set("value", forKey: key)
+            let read = standard.string(forKey: key)
+            standard.removeObject(forKey: key)
+            return read == "value" && count.withLock { $0 } == 2
+        }
+        check("defaults-suite") {
+            guard let defaults = UserDefaults(suiteName: suite) else { return false }
+            defer { defaults.removePersistentDomain(forName: suite) }
+            let thread = ObjectIdentifier(Thread.current)
+            let received = Mutex((count: 0, correctThread: true))
+            let token = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: defaults, queue: nil) { _ in
+                received.withLock {
+                    $0.count += 1
+                    $0.correctThread = $0.correctThread && ObjectIdentifier(Thread.current) == thread
+                }
+            }
+            defer { NotificationCenter.default.removeObserver(token) }
+            defaults.set(17, forKey: "value")
+            let number = defaults.integer(forKey: "value")
+            defaults.set(file, forKey: "file")
+            let url = defaults.url(forKey: "file")
+            defaults.removeObject(forKey: "value")
+            return number == 17 && url == file && received.withLock { $0.count == 3 && $0.correctThread }
+        }
+
+        let textProvider = NSItemProvider(object: "plain text")
+        check("item-hierarchy") {
+            textProvider.hasItemConformingToTypeIdentifier(UTType.text.identifier)
+                && textProvider.hasItemConformingToTypeIdentifier(UTType.data.identifier)
+                && !textProvider.hasItemConformingToTypeIdentifier(UTType.image.identifier)
+        }
+        let text = try? await textProvider.loadItem(forTypeIdentifier: UTType.text.identifier)
+        check("item-async-text") { text as? String == "plain text" }
+        let fileProvider = NSItemProvider(contentsOf: file)
+        let item = try? await fileProvider?.loadItem(forTypeIdentifier: UTType.url.identifier)
+        check("item-async-url") { item as? URL == file }
+        let failing = NSItemProvider()
+        failing.registerDataRepresentation(forTypeIdentifier: UTType.plainText.identifier, visibility: .all) { finish in
+            finish(nil, CocoaError(.fileReadNoPermission))
+            return nil
+        }
+        let errorCode: CocoaError.Code?
+        do {
+            _ = try await failing.loadItem(forTypeIdentifier: UTType.text.identifier)
+            errorCode = nil
+        } catch {
+            errorCode = (error as? CocoaError)?.code
+        }
+        check("item-async-error") { errorCode == .fileReadNoPermission }
+        check("item-file-copy") {
+            let result = Mutex((url: Optional<URL>.none, ok: false))
+            fileProvider?.loadFileRepresentation(forTypeIdentifier: UTType.text.identifier) { url, error in
+                result.withLock {
+                    $0.url = url
+                    $0.ok = error == nil && url?.lastPathComponent == file.lastPathComponent
+                        && url.flatMap { try? Data(contentsOf: $0) } == bytes
+                }
+            }
+            return result.withLock { $0.ok && $0.url.map { !files.fileExists(atPath: $0.path) } == true }
+        }
+
+        sf_log("GATE foundation DONE \(passed)/\(total)")
+        return "Foundation \(passed)/\(total)"
+    }
+}
+
+@MainActor private final class ClockNotifications {
+    private var tokens: [any NSObjectProtocol] = []
+    nonisolated private let observed = Mutex<Set<String>>([])
+
+    func start() {
+        guard tokens.isEmpty else { return }
+        let center = NotificationCenter.default
+        let names: [(Notification.Name, Any?, String)] = [
+            (UIApplication.significantTimeChangeNotification, UIApplication.shared, "significant-time"),
+            (.NSCalendarDayChanged, nil, "calendar-day"),
+        ]
+        for (name, object, label) in names {
+            tokens.append(center.addObserver(forName: name, object: object, queue: nil) { [weak self] _ in
+                let correctThread = Thread.isMainThread
+                sf_log("GATE foundation-clock \(label) \(correctThread ? "PASS main-thread" : "FAIL wrong-thread")")
+                if correctThread, self?.observed.withLock({ $0.insert(label).inserted && $0.count == 2 }) == true {
+                    sf_log("GATE foundation-clock DONE 2/2")
+                }
+            })
+        }
+    }
+
+    func stop() {
+        for token in tokens { NotificationCenter.default.removeObserver(token) }
+        tokens.removeAll()
+        observed.withLock { $0.removeAll() }
+    }
+}
+#endif

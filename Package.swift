@@ -18,7 +18,7 @@ let package = Package(
                 .linkedLibrary("user32", .when(platforms: [.windows])), .linkedLibrary("advapi32", .when(platforms: [.windows])),
                 .linkedLibrary("shell32", .when(platforms: [.windows])), .linkedLibrary("shlwapi", .when(platforms: [.windows])), .linkedLibrary("ole32", .when(platforms: [.windows])), .linkedLibrary("uuid", .when(platforms: [.windows])),
             ]),
-        .target(name: "FlutterBackend", dependencies: ["CHost", .product(name: "_SwiftUICore", package: "SwiftUI"), .product(name: "SwiftUISymbols", package: "SwiftUI")]),
+        .target(name: "FlutterBackend", dependencies: ["CHost", .product(name: "SwiftUIUIKit", package: "SwiftUI", condition: .when(platforms: [.android])), .product(name: "_SwiftUICore", package: "SwiftUI"), .product(name: "SwiftUISymbols", package: "SwiftUI")]),
         .testTarget(name: "FlutterBackendTests", dependencies: ["FlutterBackend", "CHost", .product(name: "SwiftUIUIKit", package: "SwiftUI"), .product(name: "SwiftUIPhotosUI", package: "SwiftUI"), .product(name: "SwiftUIQuickLook", package: "SwiftUI")], path: "tests/FlutterBackendTests"),
     ]
 )

@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.Build
+import android.os.SystemClock
 import android.system.ErrnoException
 import android.system.Os
 import android.util.Log
@@ -18,7 +19,10 @@ import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.file.Files
+import java.time.Instant
+import java.time.LocalDate
 import java.util.TimeZone
+import kotlin.math.abs
 
 /**
  * Gives Foundation the phone's time zone and its rules. Main thread only.
@@ -27,7 +31,15 @@ import java.util.TimeZone
  */
 @Keep
 internal object SystemTimeZone {
+    // The same bit values as host.h.
+    private const val ZONE_CHANGED = 1
+    private const val CLOCK_CHANGED = 2
+    private const val DAY_CHANGED = 4
+
     private var current: String? = null
+    private var day: LocalDate? = null
+    private var offset: Int? = null
+    private var clockDifference: Long? = null
     private var watching = false
     private val observer = LifecycleEventObserver { _, event ->
         // A change in the background may arrive late or miss us altogether.
@@ -47,11 +59,21 @@ internal object SystemTimeZone {
         if (watching) return
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
-                // Java's default may still be the old zone when the broadcast arrives.
-                follow(intent.getStringExtra("time-zone") ?: TimeZone.getDefault().id)
+                when (intent.action) {
+                    // Java's default may still be the old zone when the broadcast arrives.
+                    Intent.ACTION_TIMEZONE_CHANGED -> follow(intent.getStringExtra("time-zone") ?: TimeZone.getDefault().id)
+                    Intent.ACTION_TIME_CHANGED -> checkClock(timeSet = true)
+                    Intent.ACTION_DATE_CHANGED, Intent.ACTION_TIME_TICK -> checkClock()
+                }
             }
         }
-        context.applicationContext.registerReceiver(receiver, IntentFilter(Intent.ACTION_TIMEZONE_CHANGED))
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_TIMEZONE_CHANGED)
+            addAction(Intent.ACTION_TIME_CHANGED)
+            addAction(Intent.ACTION_DATE_CHANGED)
+            addAction(Intent.ACTION_TIME_TICK)
+        }
+        context.applicationContext.registerReceiver(receiver, filter)
         watching = true
     }
 
@@ -68,14 +90,35 @@ internal object SystemTimeZone {
     private fun follow(id: String) {
         // CoreFoundation takes GMT+0200, Java gives GMT+02:00.
         val zone = if (id.startsWith("GMT")) id.replace(":", "") else id
-        if (zone == current) return
-        setenv("TZFILE", zone)
-        current = zone
-        if (watching) changed()
+        val zoneChanged = current != null && zone != current
+        if (zone != current) {
+            setenv("TZFILE", zone)
+            current = zone
+        }
+        checkClock(zoneChanged = zoneChanged)
+    }
+
+    private fun checkClock(zoneChanged: Boolean = false, timeSet: Boolean = false) {
+        val now = System.currentTimeMillis()
+        val steadyTime = SystemClock.elapsedRealtime()
+        val time = Instant.ofEpochMilli(now).atZone(TimeZone.getTimeZone(current ?: TimeZone.getDefault().id).toZoneId())
+        val nextDay = time.toLocalDate()
+        val nextOffset = time.offset.totalSeconds
+        val nextDifference = now - steadyTime
+
+        var changes = if (zoneChanged) ZONE_CHANGED else 0
+        if (day?.let { it != nextDay } == true) changes = changes or DAY_CHANGED
+        if (timeSet || offset?.let { it != nextOffset } == true ||
+            clockDifference?.let { abs(nextDifference - it) > 2_000 } == true
+        ) changes = changes or CLOCK_CHANGED
+        day = nextDay
+        offset = nextOffset
+        clockDifference = nextDifference
+        if (watching && changes != 0) changed(changes)
     }
 
     @JvmStatic
-    external fun changed()
+    external fun changed(changes: Int)
 
     private fun setenv(name: String, value: String) {
         try {

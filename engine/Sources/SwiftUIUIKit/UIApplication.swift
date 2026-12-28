@@ -49,8 +49,12 @@ public final class UIApplication: NSObject {
         DispatchQueue.main.async { [self] in delegate?.application(self, didFailToRegisterForRemoteNotificationsWithError: NoRemoteNotifications()) }
     }
 
-    /// Never posted here, and reported when an app asks for it.
+    #if os(Android)
+    /// Posted by the Flutter host for system clock, time zone, and local day changes.
+    public nonisolated static let significantTimeChangeNotification = Notification.Name("UIApplicationSignificantTimeChangeNotification")
+    #else
     public nonisolated static var significantTimeChangeNotification: Notification.Name { neverPosted("UIApplicationSignificantTimeChangeNotification") }
+    #endif
 
     public struct OpenExternalURLOptionsKey: RawRepresentable, Hashable, Sendable {
         public let rawValue: String
