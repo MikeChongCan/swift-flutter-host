@@ -15,6 +15,7 @@ final class MediaBridge {
       JSONObject options = new JSONObject(new String(header, StandardCharsets.UTF_8));
       action = options.getString("action");
       if (action.startsWith("camera.")) return Capture.call(action, options);
+      if (action.startsWith("image.")) return PictureCodec.call(action, options, data);
       throw new IllegalArgumentException();
     } catch (Exception | OutOfMemoryError error) {
       // Content, paths and OCR results must not reach logcat.

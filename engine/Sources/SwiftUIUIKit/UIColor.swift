@@ -6,7 +6,17 @@ public enum UIUserInterfaceStyle: Int, Sendable { case unspecified, light, dark 
 /// What a dynamic colour is asked with.
 public final class UITraitCollection: NSObject, Sendable {
     public let userInterfaceStyle: UIUserInterfaceStyle
-    public init(userInterfaceStyle: UIUserInterfaceStyle) { self.userInterfaceStyle = userInterfaceStyle }
+    public let displayScale: CGFloat
+
+    public init(userInterfaceStyle: UIUserInterfaceStyle) {
+        self.userInterfaceStyle = userInterfaceStyle
+        displayScale = 0
+    }
+
+    public init(displayScale: CGFloat) {
+        userInterfaceStyle = .unspecified
+        self.displayScale = displayScale
+    }
 }
 
 /// A colour with a light and a dark value. UIKit's other traits (raised surfaces, higher contrast) do not change it.

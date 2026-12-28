@@ -18,3 +18,7 @@ import UserNotifications
 #if os(Android)
 import AVFoundation
 #endif
+
+#if os(Android)
+import ImageIO
+#endif

@@ -26,6 +26,10 @@ struct CaptureChecks: View {
             if let picture { Image(uiImage: picture).resizable().scaledToFit().frame(height: 120) }
         }
         .task {
+            Task.detached {
+                // Independent of camera hardware and permission.
+                await checkPictures()
+            }
             if await AVCaptureDevice.requestAccess(for: .video) { open(false) }
             else { message = "Camera permission denied" }
         }
