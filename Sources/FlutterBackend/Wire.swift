@@ -322,30 +322,31 @@ struct ByteWriter {
         font(text.font)
         color(text.color)
         i32(text.lineLimit ?? 0)
+        var flags: UInt8 = text.alignment == .leading ? 0 : text.alignment == .center ? 1 : 2
+        // Bit 4 changes the spacing slot to a per-line height, including the first line.
+        if text.exactLineHeight != nil { flags |= 0x10 }
         if text.isRedacted {
             // The same writer handles measurement, display and canvas text. Keep
             // approximate word lengths and hard breaks, never send the original runs.
-            let alignment: UInt8 = text.alignment == .leading ? 0 : text.alignment == .center ? 1 : 2
-            u8(0x10 | alignment | (text.layoutDirection == .rightToLeft ? 0x40 : 0))
+            u8(0x08 | flags | (text.layoutDirection == .rightToLeft ? 0x40 : 0))
             f32(text.tracking)
-            f32(text.lineSpacing)
+            f32(text.exactLineHeight ?? text.lineSpacing)
             string(String(text.string.map { $0.isNewline ? "\n" : $0.isWhitespace ? " " : "•" }))
             return
         }
         let firstImage = text.runs.first { $0.image != nil }?.image
-        let hasLines = text.strikethrough || text.underline || text.runs.contains { $0.needsStyle(over: text.font) }
-        var flags: UInt8 = text.alignment == .leading ? 0 : text.alignment == .center ? 1 : 2
+        let hasStyles = text.strikethrough || text.underline || text.runs.contains {
+            $0.needsStyle(over: text.font) || $0.needsTracking(over: text.tracking)
+        }
         if firstImage != nil { flags |= 0x80 }
         if (firstImage?.layoutDirection ?? text.layoutDirection) == .rightToLeft { flags |= 0x40 }
-        if hasLines { flags |= 0x20 }
-        // Bit 4 changes the spacing slot to a per-line height, including the first line.
-        if text.exactLineHeight != nil { flags |= 0x10 }
+        if hasStyles { flags |= 0x20 }
         u8(flags)
         f32(text.tracking)
         f32(text.exactLineHeight ?? text.lineSpacing)
         string(text.string)
         if firstImage != nil { inlineSymbols(text) }
-        if hasLines { decorations(text) }
+        if hasStyles { decorations(text) }
     }
 
     private mutating func inlineSymbols(_ text: ResolvedText) {
@@ -364,24 +365,36 @@ struct ByteWriter {
         overwrite(written, at: countOffset)
     }
 
-    /// UTF-16 ranges, followed by the lines, pattern and colour of each run.
+    /// Fixed-size UTF-16 ranges. A tracking record has no lines, pattern 0x80
+    /// and a float in the colour slot. It follows any other style of that range.
     private mutating func decorations(_ text: ResolvedText) {
-        let runs = text.effectiveRuns
-        i32(runs.filter { $0.needsStyle(over: text.font) }.count)
-        var offset = 0
-        for run in runs {
+        let countOffset = count
+        i32(0)
+        var offset = 0, written: UInt32 = 0
+        for run in text.effectiveRuns {
             let end = offset + run.string.utf16.count
             defer { offset = end }
-            guard run.needsStyle(over: text.font) else { continue }
-            i32(offset)
-            i32(end)
-            // Bits 2...5 hold the weight in hundreds, zero inherits the paragraph.
-            let weight = run.font.weight == text.font.weight ? 0 : UInt8(run.font.weight.cssValue / 100)
-            u8((run.underline ? 1 : 0) | (run.strikethrough ? 2 : 0) | (weight << 2))
-            let style = run.strikethroughStyle ?? run.underlineStyle
-            u8(style?.pattern == .dot ? 1 : style?.pattern == .dash ? 2 : 0)
-            color(style?.color ?? text.color)
+            if run.needsStyle(over: text.font) {
+                i32(offset)
+                i32(end)
+                // Bits 2...5 hold the weight in hundreds, zero inherits the paragraph.
+                let weight = run.font.weight == text.font.weight ? 0 : UInt8(run.font.weight.cssValue / 100)
+                u8((run.underline ? 1 : 0) | (run.strikethrough ? 2 : 0) | (weight << 2))
+                let style = run.strikethroughStyle ?? run.underlineStyle
+                u8(style?.pattern == .dot ? 1 : style?.pattern == .dash ? 2 : 0)
+                color(style?.color ?? text.color)
+                written += 1
+            }
+            if run.needsTracking(over: text.tracking) {
+                i32(offset)
+                i32(end)
+                u8(0)
+                u8(0x80)
+                f32(run.tracking)
+                written += 1
+            }
         }
+        overwrite(written, at: countOffset)
     }
 }
 
@@ -444,6 +457,8 @@ extension Font.Weight {
 private extension ResolvedText.Run {
     var hasLines: Bool { strikethrough || underline }
 
+    func needsTracking(over tracking: CGFloat) -> Bool { image == nil && self.tracking != tracking }
+
     func needsStyle(over font: Font.Resolved) -> Bool {
         hasLines || (image == nil && self.font.weight != font.weight)
     }
@@ -464,6 +479,7 @@ extension ResolvedText {
                 var expected = base
                 expected.string = run.string
                 expected.font.weight = run.font.weight
+                if run.image == nil { expected.tracking = run.tracking }
                 expected.strikethrough = run.strikethrough
                 expected.underline = run.underline
                 expected.strikethroughStyle = run.strikethroughStyle

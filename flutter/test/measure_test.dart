@@ -52,9 +52,15 @@ class _Baselines extends Fake implements ui.Canvas {
 void main() {
   testWidgets('exact height applies to the first line and every following line', (tester) async {
     for (final height in [15.5, 28.0]) {
-      expect(_measure(_text('A', exactHeight: height), 300)[1], height);
+      final visible = _text('A', exactHeight: height);
+      expect(_measure(visible, 300)[1], height);
+      expect(WireText.read(WireReader(visible)).isRedacted, isFalse);
       expect(_measure(_text('A\nB', exactHeight: height), 300)[1], 2 * height);
+      final placeholder = _text('•', alignment: 0x08, exactHeight: height);
+      expect(WireText.read(WireReader(placeholder)).isRedacted, isTrue);
+      expect(_measure(placeholder, 300)[1], height);
     }
+    expect(_measure(_text('•', alignment: 0x08), 300)[1], _measure(_text('A'), 300)[1]);
   });
 
   testWidgets('unbounded alignment preserves hard breaks and the two heights used by the stack', (_) async {

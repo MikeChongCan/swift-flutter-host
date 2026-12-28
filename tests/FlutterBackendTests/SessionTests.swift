@@ -854,6 +854,21 @@ struct Batch {
         #expect(text.widths == [150], "its start can be wider than all of it")
     }
 
+    @Test func trackingOnARangeSurvivesMeasurementAndDisplay() throws {
+        let label = Text("😀ab").tracking(-2.5).underline() + Text("c")
+        let host = session(label)
+        let batch = frame(host, 100)
+        let id = try #require(batch.texts.keys.first)
+        let styles = try #require(batch.decorations["😀abc"])
+        #expect(styles.first?.lines == 1)
+        #expect(styles.last == .init(start: 0, end: 4, lines: 0, pattern: 0x80, color: Float(-2.5).bitPattern))
+        #expect(!batch.reports.contains("Text: styled runs"))
+        guard case .text(let resolved)? = host.backend.node(id)?.content else { Issue.record("no text"); return }
+        text.widths = []
+        _ = host.backend.measureText(resolved, proposal: .init(width: 150, height: nil))
+        #expect(text.widths == [150])
+    }
+
     @Test func aFailedMeasureIsNotTriedTwice() throws {
         let session = session(Text("text")), id = try #require(frame(session, 100).texts.keys.first)
         guard case .text(var other)? = session.backend.node(id)?.content else { Issue.record("no text"); return }
@@ -979,7 +994,7 @@ struct Batch {
         #expect(!measured.isEmpty)
         #expect(!(measured + [bytes]).contains { String(decoding: $0, as: UTF8.self).contains("Hidden") })
         let batch = Batch(bytes)
-        #expect(batch.textFlags["•••••• ••••"] == 0x10)
+        #expect(batch.textFlags["•••••• ••••"] == 0x08)
         #expect(batch.symbols.isEmpty && !batch.colorValues.isEmpty)
     }
 
@@ -1401,9 +1416,11 @@ struct Batch {
         let batch = frame(session(VStack {
             Text("Fixed").lineHeight(.exact(points: 32))
             Text("Natural")
+            Text("Hidden").redacted(reason: .placeholder).lineHeight(.exact(points: 32))
         }), 200)
-        #expect(batch.textFlags["Fixed"].map { $0 & 0x10 } == 0x10)
-        #expect(batch.textFlags["Natural"].map { $0 & 0x10 } == 0)
+        #expect(batch.textFlags["Fixed"] == 0x10)
+        #expect(batch.textFlags["Natural"] == 0)
+        #expect(batch.textFlags["••••••"] == 0x18)
     }
 
     @Test func keyboardTraitsPreserveFallbackDiagnostics() throws {

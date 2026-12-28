@@ -94,6 +94,49 @@ Future<void> _loadFonts(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets('tracking between digits fits the same line at measurement and paint', (tester) async {
+    await _loadFonts(tester);
+    const digits = '12345678';
+    const gap = -2.5;
+    final bytes = (Writer()
+          ..bytes(_wireText(digits, size: 48, tabular: true, lineLimit: 1, alignment: 0x20))
+          ..i32(1)
+          ..i32(0)
+          ..i32(digits.length - 1)
+          ..u8(0)
+          ..u8(0x80)
+          ..f32(gap))
+        .body();
+    final uniform = _measure(_wireText(digits, size: 48, tabular: true, tracking: gap))[0];
+    // The untracked last digit contributes one more advance without the gap.
+    final width = uniform - gap;
+    expect(_measure(bytes)[0], closeTo(width, 0.05));
+    final paragraph = WireText.read(WireReader(bytes)).layout(width + 0.5);
+    expect(paragraph.didExceedMaxLines, isFalse);
+    expect(paragraph.longestLine, closeTo(width, 0.05));
+    paragraph.dispose();
+  });
+
+  testWidgets('a tracked range keeps its weight and can reset inherited spacing', (tester) async {
+    await _loadFonts(tester);
+    final run = Writer()
+      ..bytes(_wireText('111', alignment: 0x20, tabular: true, tracking: 2))
+      ..i32(2)
+      ..i32(1)
+      ..i32(2)
+      ..u8(7 << 2)
+      ..u8(0)
+      ..i32(-16777216)
+      ..i32(1)
+      ..i32(2)
+      ..u8(0)
+      ..u8(0x80)
+      ..f32(0);
+    final outer = _measure(_wireText('1', tabular: true, tracking: 2))[0];
+    final inner = _measure(_wireText('1', weight: 700, tabular: true))[0];
+    expect(_measure(run.body())[0], closeTo(outer * 2 + inner, 0.05));
+  });
+
   testWidgets('a weighted range uses its own font axis during measurement', (tester) async {
     await _loadFonts(tester);
     final run = Writer()

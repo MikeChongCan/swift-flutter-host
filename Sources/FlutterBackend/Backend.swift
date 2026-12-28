@@ -964,7 +964,7 @@ public final class FlutterBackend: RenderBackend {
         guard let width, width.isFinite else { return ideal(text) ?? TextSize() }
         let known = sizes(of: text)
         // With negative tracking the start of a line can be wider than the whole line, so it can still break.
-        if text.tracking >= 0 {
+        if text.tracking >= 0 && !text.runs.contains(where: { $0.tracking < 0 }) {
             guard let ideal = ideal(text, known) else { return TextSize() }
             // SwiftUI too gives a text its line from its own width on. Dart paints it with half a point more, so it does not break there.
             if width >= ideal.width - 0.01 { return ideal }

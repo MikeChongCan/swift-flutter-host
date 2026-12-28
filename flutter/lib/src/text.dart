@@ -148,15 +148,29 @@ class SystemLines {
 
 /// A decorated range in the UTF-16 coordinates of the original paragraph.
 class _Decoration {
-  _Decoration.read(WireReader reader)
-    : start = reader.i32(),
-      end = reader.i32(),
-      lines = reader.u8(),
-      pattern = reader.u8(),
-      color = ui.Color(reader.u32());
+  _Decoration(this.start, this.end, this.lines, this.pattern, this.color);
 
   final int start, end, lines, pattern;
-  final ui.Color color;
+  final ui.Color? color;
+  double? tracking;
+
+  static List<_Decoration> readAll(WireReader reader) {
+    final count = reader.i32();
+    final ranges = <_Decoration>[];
+    for (var i = 0; i < count; i++) {
+      final start = reader.i32(), end = reader.i32(), lines = reader.u8(), pattern = reader.u8();
+      if (pattern == 0x80) {
+        // A tracking record follows any weight or lines for the same range.
+        if (ranges.isEmpty || ranges.last.start != start || ranges.last.end != end) {
+          ranges.add(_Decoration(start, end, 0, 0, null));
+        }
+        ranges.last.tracking = reader.f32();
+      } else {
+        ranges.add(_Decoration(start, end, lines, pattern, ui.Color(reader.u32())));
+      }
+    }
+    return ranges;
+  }
 
   int? get weight => lines >> 2 == 0 ? null : math.min(lines >> 2, 9) * 100;
   ui.TextDecoration? get decoration => switch (lines & 3) {
@@ -183,14 +197,14 @@ class WireText {
       lineSpacing = reader.f32(),
       string = reader.string() {
     symbols = _flags & 0x80 == 0 ? const [] : List.generate(reader.i32(), (_) => (reader.i32(), WireSymbol.read(reader)));
-    _decorations = _flags & 0x20 == 0 ? const [] : List.generate(reader.i32(), (_) => _Decoration.read(reader));
+    _decorations = _flags & 0x20 == 0 ? const [] : _Decoration.readAll(reader);
   }
 
   final WireFont font;
   final ui.Color color;
   final int lineLimit;
   final int _flags;
-  bool get isRedacted => _flags & 0x10 != 0;
+  bool get isRedacted => _flags & 0x08 != 0;
   /// Swift sends it with each text: a part of a page can have a direction of its own.
   bool get _rtl => _flags & 0x40 != 0;
   ui.TextAlign get align {
@@ -342,7 +356,7 @@ class WireText {
       fontWeight: line?.weight == null ? font.fontWeight : ui.FontWeight.values[line!.weight! ~/ 100 - 1],
       fontStyle: font.fontStyle,
       fontFamily: font.family,
-      letterSpacing: tracking == 0 ? null : tracking,
+      letterSpacing: line?.tracking ?? (tracking == 0 ? null : tracking),
       fontFeatures: font.features,
       fontVariations: font.variations(null, line?.weight),
       decoration: line?.decoration,
