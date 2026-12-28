@@ -14,6 +14,10 @@ def append(name, line):
         print(line, file=stream)
 
 
+def fast_check(job):
+    return job == "prebuilt-windows" and env.get("GITHUB_EVENT_NAME") in ("pull_request", "workflow_dispatch")
+
+
 def keys(job, revision="HEAD"):
     if job not in ("prebuilt-android", "prebuilt-windows"):
         raise ValueError("not a framework producer")
@@ -39,6 +43,8 @@ def keys(job, revision="HEAD"):
     image = "-".join(env[k] for k in ("ImageOS", "ImageVersion", "RUNNER_ARCH"))
     if not all(env[k] for k in ("ImageOS", "ImageVersion", "RUNNER_ARCH")):
         raise ValueError("unknown runner image")
+    if fast_check(job):
+        image += "-Onone"
     lower = f"base-{job}-{image}-" + hashlib.sha256(tree(base)).hexdigest()
     product = f"products-{job}-{image}-" + hashlib.sha256(lower.encode() + tree(upper)).hexdigest()
     return lower, product
@@ -46,6 +52,8 @@ def keys(job, revision="HEAD"):
 
 def plan():
     lower, product = keys(env["GITHUB_JOB"])
+    if fast_check(env["GITHUB_JOB"]):
+        append("GITHUB_ENV", "SF_WINDOWS_CHECK=1")
     append("GITHUB_ENV", f"SF_COMPILED={Path('.build/components').resolve()}")
     append("GITHUB_ENV", f"PRODUCT_KEY={product}")
     append("GITHUB_ENV", "PRODUCT_PATH=.build/components")

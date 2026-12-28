@@ -31,6 +31,15 @@ class ProductTests(unittest.TestCase):
                     self.assertEqual(file.exists(), case == "valid")
                     self.assertEqual("BASE_HIT=true" in env.read_text(), case == "valid")
 
+    def test_check_and_release_keys_never_mix(self):
+        with patch.dict(os.environ, {"ImageOS": "windows", "ImageVersion": "42", "RUNNER_ARCH": "X64"}):
+            def keys(event):
+                os.environ["GITHUB_EVENT_NAME"] = event
+                return products["keys"]("prebuilt-windows")
+            self.assertEqual(keys("workflow_dispatch"), keys("pull_request"))
+            for check, release in zip(keys("pull_request"), keys("push")):
+                self.assertNotEqual(check, release)
+
     def test_layer_invalidation(self):
         with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {
             "ImageOS": "linux", "ImageVersion": "42", "RUNNER_ARCH": "X64",

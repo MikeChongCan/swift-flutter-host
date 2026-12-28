@@ -56,6 +56,10 @@ def build(target):
         for flag in ("-explicit-module-build", "-cache-compile-job", "-cas-path", cas, "-Rcache-compile-job"):
             flags += ["-Xswiftc", flag]
     if target == "windows-x64":
+        # Branch checks cannot publish. Keep the release graph and debug conditions
+        # but skip optimization there. Main and tags always use the release defaults.
+        if os.environ.get("SF_WINDOWS_CHECK") == "1":
+            flags += ["-Xswiftc", "-Onone"]
         run("cargo", "build", "--release", "--lib", "--locked", cwd=os.path.join(root, "hostnet", "rust"))
         rust = os.environ.get("CARGO_TARGET_DIR") or os.path.join(root, "hostnet", "rust", "target")
         link = ["-Xlinker", "/LIBPATH:" + os.path.join(rust, "release")] if source_app else []
