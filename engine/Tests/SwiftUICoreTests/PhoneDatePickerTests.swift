@@ -175,10 +175,28 @@ struct PhoneDatePickerTests {
         }
     }
 
-    @Test func unavailablePhoneStylesReportAndDesktopKeepsNativeControl() {
+    @Test func graphicalSelectionStaysInsideTheSheetAndCanChangeAgain() throws {
+        let model = Model(date(1, 31))
+        let host = phone(Text("Editor").sheet(isPresented: .constant(true)) {
+            Form {
+                DatePicker("Due", selection: model.binding, in: date(1, 1)...date(2, 29))
+                    .datePickerStyle(.graphical)
+            }
+        })
+        host.flush()
+        #expect(!host.backend.unsupported.contains { $0.contains("DatePicker") })
+        #expect(!host.allViews.contains { $0.accessibility?.label == "Due, Date" })
+        _ = try button(host, "Due, Time")
+        try tap(host, "Next month")
+        try tap(host, "Thursday, February 1, 2024")
+        #expect(model.date == date(2, 1))
+        try tap(host, "Thursday, February 29, 2024")
+        #expect(model.date == date(2, 29))
+        #expect(host.graph.presentations?.entries.value.count == 1)
+    }
+
+    @Test func desktopKeepsNativeControl() {
         let picker = DatePicker("Due", selection: .constant(date(1, 1))).datePickerStyle(.graphical)
-        let host = phone(picker)
-        #expect(host.backend.unsupported.contains { $0.contains("DatePicker") })
         let desktop = TestHost(picker)
         #expect(desktop.allViews.contains {
             if case .datePicker(let control) = $0.content { control.style == .graphical } else { false }

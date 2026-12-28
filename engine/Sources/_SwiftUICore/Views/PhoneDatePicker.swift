@@ -25,7 +25,13 @@ struct _PhoneDatePicker<Label: View>: View {
                                          locale: locale, timeZone: timeZone)
         let title = MenuItems.title(of: label).0
         Group {
-            if size.isAccessibilitySize {
+            if style == .graphical && components.contains(.date) {
+                VStack(spacing: 8) {
+                    if !labelsHidden { label }
+                    PhoneCalendar(picker: picker, inline: true)
+                    if components.contains(.hourAndMinute) { timeChip(picker, title: title) }
+                }
+            } else if size.isAccessibilitySize {
                 VStack(alignment: direction == .rightToLeft ? .trailing : .leading, spacing: 8) {
                     if !labelsHidden { label }
                     chips(picker, title: title)
@@ -48,7 +54,7 @@ struct _PhoneDatePicker<Label: View>: View {
                 showTime = false
             }
         }
-        ._unsupported(style != .automatic && style != .compact, "DatePicker: only compact style on phone")
+        ._unsupported(style != .automatic && style != .compact && style != .graphical, "DatePicker: unsupported style on phone")
         ._unsupported(components.isEmpty || components.rawValue & ~3 != 0, "DatePicker: displayedComponents")
     }
 
@@ -100,25 +106,33 @@ struct _PhoneDatePicker<Label: View>: View {
 
 private struct PhoneCalendar: View {
     let picker: _PhoneDateSelection
+    var inline = false
     @Environment(\.layoutDirection) private var direction
     @Environment(\.dismiss) private var dismiss
     @State private var visibleMonth: Date?
 
     var body: some View {
-        ScrollView(showsIndicators: false) {
-            if let month = picker.calendar.dateInterval(of: .month, for: visibleMonth ?? picker.initialMonth) {
-                VStack(spacing: 4) {
-                    monthHeader(month)
-                    days(month)
-                }
+        Group {
+            if inline {
+                content
             } else {
-                Text(verbatim: picker.format("yMMMd").string(from: picker.date))
-                    ._unsupported(true, "DatePicker: calendar month unavailable")
+                ScrollView(showsIndicators: false) { content }.frame(maxWidth: 299)
             }
         }
-        .frame(maxWidth: 299)
         .onChange(of: picker.date) { visibleMonth = nil }
         .onChange(of: picker.range) { visibleMonth = nil }
+    }
+
+    @ViewBuilder private var content: some View {
+        if let month = picker.calendar.dateInterval(of: .month, for: visibleMonth ?? picker.initialMonth) {
+            VStack(spacing: 4) {
+                monthHeader(month)
+                days(month)
+            }
+        } else {
+            Text(verbatim: picker.format("yMMMd").string(from: picker.date))
+                ._unsupported(true, "DatePicker: calendar month unavailable")
+        }
     }
 
     private func monthHeader(_ month: DateInterval) -> some View {
@@ -187,7 +201,7 @@ private struct PhoneCalendar: View {
         let candidate = picker.candidate(on: day)
         return Button {
             if let candidate { picker.selection.wrappedValue = candidate }
-            dismiss()
+            if !inline { dismiss() }
         } label: {
             Text(verbatim: number)
                 .font(.body)
@@ -281,11 +295,18 @@ private extension View {
 }
 
 private struct PhoneDateButtonStyle: ButtonStyle {
-    @Environment(\.isEnabled) private var enabled
-
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .opacity(enabled ? (configuration.isPressed ? 0.5 : 1) : 0.35)
+        Content(configuration: configuration)
+    }
+
+    private struct Content: View {
+        @Environment(\.isEnabled) private var enabled
+        let configuration: Configuration
+
+        var body: some View {
+            configuration.label
+                .opacity(enabled ? (configuration.isPressed ? 0.5 : 1) : 0.35)
+        }
     }
 }
 
