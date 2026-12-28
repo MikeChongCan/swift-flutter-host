@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 @testable import FlutterBackend
-@testable import _SwiftUICore
+@_spi(FlutterBackend) @testable import _SwiftUICore
 
 // Keep the fields, sections, footer and toolbar in sync with the Todo
 // example's TaskEditorView, using the values from DemoSeed.
@@ -154,5 +154,41 @@ extension SessionTests {
         if let directory {
             try rows.write(to: directory.appendingPathComponent("counts.csv"), atomically: true, encoding: .utf8)
         }
+    }
+}
+
+extension SessionTests {
+    /// The phone can queue one old vsync while building the editor. The following
+    /// vsync must not spend the entire build interval on the first visible step.
+    @Test(arguments: [60.0, 120.0])
+    func sheetAfterSlowSubmission(rate: Double) throws {
+        let size = CGSize(width: 402, height: 874)
+        let host = Session(id: 1, measurer: FixedText(), size: size, pixelRatio: 3, time: 100, phase: .active) {
+            ViewGraph(rootView: HomePage(half: false), backend: $0)
+        }
+        defer { host.tearDown() }
+        func frame(_ time: Double) -> Batch {
+            host.frame(time: time, size: size, pixelRatio: 3)
+            return Batch(host.takeBatch() ?? [])
+        }
+        let button = try #require(frame(100).buttons.first)
+        host.handle(.primary, node: button, a: 0)
+        let mount = frame(101)
+        let sheet = try #require(mount.sheetExpansion.keys.first)
+        let travel = try #require(mount.presentationY[sheet])
+        let interval = 1 / rate
+        let renderer = host.graph.renderer
+        #expect(renderer.hasNewEntrances)
+        renderer.submittedEntrances(at: 101.090, interval: interval)
+        #expect(!renderer.hasNewEntrances)
+        let queued = frame(101 + interval)
+        #expect(queued.presentationY[sheet] ?? travel == travel)
+        let first = try #require(frame(101.116).presentationY[sheet])
+        // A later submission must never rebase the already running motion.
+        renderer.submittedEntrances(at: 101.200, interval: interval)
+        let second = try #require(frame(101.116 + interval).presentationY[sheet])
+        #expect(first < travel && second < first)
+        #expect(travel - first < first - second)
+        #expect(travel - first < travel * 0.05)
     }
 }

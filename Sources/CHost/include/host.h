@@ -243,6 +243,8 @@ enum {
     SF_HANDLED_BACK = 8,
     /// The hardware key was consumed by onKeyPress or a shortcut.
     SF_HANDLED_KEY = 16,
+    /// Report submission of this batch's new entrances.
+    SF_REPORT_SUBMISSION = 32,
 };
 
 enum { SF_TEXT_FROM_APP = 1, SF_TEXT_TRANSFORMED = 2 };
@@ -289,6 +291,7 @@ typedef struct {
 //     -70: hardware key. Focused node or 0, key scalar, modifiers, phase and UTF-8 characters.
 //     -71: incoming URL as UTF-8. Node and numbers are unused.
 //     -72: primary Flutter locale as a UTF-8 language tag.
+//     -73: frame submitted, a = monotonic time, b = display interval (seconds).
 //   const sf_record *sf_edit(int32_t session, int32_t node, int64_t sequence, const uint8_t *text, int32_t length, int32_t start, int32_t end, int32_t composing)
 //                                                                 start < 0: no selection
 //   const sf_record *sf_phase(int32_t session, int32_t phase)                      0 active, 1 inactive, 2 background

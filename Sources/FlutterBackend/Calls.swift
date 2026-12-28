@@ -1,6 +1,6 @@
 import CHost
 import Foundation
-import _SwiftUICore
+@_spi(FlutterBackend) import _SwiftUICore
 
 @_silgen_name("_dispatch_main_queue_callback_4CF")
 private func runMainQueue(_ message: UnsafeMutableRawPointer?)
@@ -80,6 +80,9 @@ enum Calls {
                 }
             }
             if let changes = session.takeBatch() {
+                #if os(Android)
+                if session.graph.renderer.hasNewEntrances { result.flags |= UInt32(SF_REPORT_SUBMISSION) }
+                #endif
                 result.batch = batch.store(changes)
                 result.batch_length = Int32(changes.count)
             }

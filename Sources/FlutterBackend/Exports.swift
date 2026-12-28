@@ -1,6 +1,6 @@
 import CHost
 import Foundation
-import _SwiftUICore
+@_spi(FlutterBackend) import _SwiftUICore
 
 // The functions Dart calls (host.h). All on the UI thread; Dart checks the threads first.
 
@@ -98,6 +98,11 @@ public func sf_timers(_ session: Int32) -> UnsafePointer<sf_record> { callFromDa
 
 @_cdecl("sf_event")
 public func sf_event(_ session: Int32, _ node: Int32, _ type: Int32, _ a: Double, _ b: Double, _ c: Double, _ text: UnsafePointer<UInt8>?, _ length: Int32) -> UnsafePointer<sf_record> {
+    if type == -73 {
+        return callFromDart(session: session) {
+            Session.current?.graph.renderer.submittedEntrances(at: a, interval: b)
+        }
+    }
     if type == -70 || type == -71 || type == -72 {
         guard length >= 0, text != nil || length == 0 else {
             return callFromDart(session: session) { HostLog.write("error: invalid event text") }

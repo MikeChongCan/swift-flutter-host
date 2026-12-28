@@ -11,6 +11,7 @@ class FakeLibrary implements NativeLibrary {
   Uint8List? _next;
   final events = <String>[];
   bool canGoBack = false;
+  bool reportSubmission = false;
   int sessionID = 0;
   final locales = <(int, String)>[];
   final edits = <(int, int)>[];
@@ -31,6 +32,10 @@ class FakeLibrary implements NativeLibrary {
       ..session = sessionID
       ..deadline = -1
       ..batchLength = bytes?.length ?? 0;
+    if (reportSubmission) {
+      _record.ref.flags |= 32;
+      reportSubmission = false;
+    }
     if (bytes != null) {
       final memory = allocate<Uint8>(bytes.length);
       memory.asTypedList(bytes.length).setAll(0, bytes);
@@ -94,6 +99,10 @@ class FakeLibrary implements NativeLibrary {
   };
   @override
   Pointer<NativeRecord> Function(int, int, int, double, double, double, Pointer<Uint8>, int) get event => (session, node, event, a, b, c, data, length) {
+    if (event == -73) {
+      events.add('submitted $session $a $b');
+      return _answer();
+    }
     if (event == -72) {
       locales.add((session, utf8.decode(data.asTypedList(length))));
       return _answer();

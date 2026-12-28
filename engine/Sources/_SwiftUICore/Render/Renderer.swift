@@ -406,6 +406,8 @@ struct TransitionAnimation {
     var animation: Animation
     var start: Double
     var isRemoval: Bool
+    var awaitingSubmission = false
+    var firstInterval: Double?
     var clip: TransitionClip?
     var initialPresentation: (@MainActor () -> RenderPresentation)?
     /// Replacing a surface animation cancels the previous destination and its callback.
@@ -689,7 +691,7 @@ public final class Renderer {
                                 child.presentation = active
                                 backend.setPresentation(of: child.handle!, node: child)
                                 if let clip { updateClip(clip, of: child, progress: 0) }
-                                child.transitionAnimation = TransitionAnimation(from: active, to: .identity, animation: animation, start: now, isRemoval: false, clip: clip, group: group)
+                                child.transitionAnimation = TransitionAnimation(from: active, to: .identity, animation: animation, start: now, isRemoval: false, awaitingSubmission: true, clip: clip, group: group)
                                 animating[ObjectIdentifier(child)] = child
                             }
                         }
@@ -813,7 +815,7 @@ public final class Renderer {
         backend.setPresentation(of: handle, node: node)
         node.transitionAnimation = TransitionAnimation(
             from: start, to: target, animation: animation,
-            start: clock(), isRemoval: false, initialPresentation: initial, onArrival: onArrival, group: nil)
+            start: clock(), isRemoval: false, awaitingSubmission: target.isIdentity, initialPresentation: initial, onArrival: onArrival, group: nil)
         animating[ObjectIdentifier(node)] = node
     }
 
@@ -831,6 +833,22 @@ public final class Renderer {
             node.content = node.targetContent
         }
         backend.updateContent(of: handle, node: node)
+    }
+
+    /// A vsync can already be queued when Flutter submits the mounting frame.
+    /// Ignore its stale timestamp only for the entrances in that submission.
+    @_spi(FlutterBackend) public var hasNewEntrances: Bool {
+        animating.values.contains { $0.transitionAnimation?.awaitingSubmission == true }
+    }
+
+    @_spi(FlutterBackend) public func submittedEntrances(at time: Double, interval: Double) {
+        for node in animating.values {
+            guard var transition = node.transitionAnimation, transition.awaitingSubmission else { continue }
+            transition.awaitingSubmission = false
+            transition.start = max(time, transition.start)
+            transition.firstInterval = interval
+            node.transitionAnimation = transition
+        }
     }
 
     /// Advances running animations. Returns true while animations remain.
@@ -864,14 +882,20 @@ public final class Renderer {
                     // The first tick has the build's timestamp. Detent
                     // preferences can still change the travel in that build.
                     transition.from = initial()
-                    if now > transition.start {
-                        // Never spend the slide on building its first frame.
-                        transition.start = max(transition.start, now - 1.0 / 60)
-                        transition.initialPresentation = nil
-                    }
                     node.transitionAnimation = transition
                 }
-                let (progress, finished) = transition.animation.sample(at: now - transition.start)
+                if now > transition.start && (transition.awaitingSubmission || transition.firstInterval != nil || transition.initialPresentation != nil) {
+                    if let interval = transition.firstInterval {
+                        transition.start = max(transition.start, now - interval)
+                    } else if transition.initialPresentation != nil {
+                        transition.start = max(transition.start, now - 1.0 / 60)
+                    }
+                    transition.initialPresentation = nil
+                    transition.firstInterval = nil
+                    transition.awaitingSubmission = false
+                    node.transitionAnimation = transition
+                }
+                let (progress, finished) = transition.animation.sample(at: max(0, now - transition.start))
                 if let clip = transition.clip {
                     let fraction = transition.isRemoval ? 1 - progress : progress
                     updateClip(clip, of: node, progress: finished ? nil : fraction)

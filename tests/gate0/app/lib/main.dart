@@ -13,6 +13,7 @@ import 'gate.dart';
 import 'http_policy.dart';
 import 'local_network.dart';
 import 'restarts.dart';
+import 'sheet_profile.dart';
 import 'typing.dart';
 import 'verdict.dart';
 
@@ -40,6 +41,12 @@ Future<void> main() async {
 Future<void> _run() async {
   try {
     final kind = await Gate.cold();
+    final sheet = sheetProfiles[kind];
+    if (Platform.isAndroid && sheet != null) {
+      await gate.guard('sheet-profile', () => profileSheet(sheet));
+      gate.done();
+      return;
+    }
     if (Platform.isAndroid && kind == 'session2') {
       await gate.guard('session2', secondSession);
       gate.done();
