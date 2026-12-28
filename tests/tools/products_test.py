@@ -77,6 +77,10 @@ class ProductTests(unittest.TestCase):
             self.assertEqual(core[0], rust[0])
             self.assertNotEqual(core[1][0], rust[1][0])
             self.assertNotEqual(core[1][1], rust[1][1])
+            compiler = snapshot(".github/actions/setup-windows/ccache.py")
+            self.assertEqual(rust[0], compiler[0])
+            self.assertNotEqual(rust[1][0], compiler[1][0])
+            self.assertNotEqual(rust[1][1], compiler[1][1])
             os.chdir(old)
 
 
