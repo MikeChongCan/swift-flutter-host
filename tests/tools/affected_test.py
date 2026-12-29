@@ -29,6 +29,7 @@ class JobSelectionTests(unittest.TestCase):
             "bridge/Sources/Editor.swift": set(),
             "flutter/test/drawing_test.dart": {"dart"},
             "tests/tools/affected_test.py": {"tools"},
+            "tests/tools/android_network_test.sh": {"prebuilt-android"},
             "tests/backup/BackupPolicyTest.java": {"prebuilt-android"},
             "tests/hello/baseline-bytes": {"use-android", "consumer", "prebuilt-android", "tools"},
             "tools/apk-size": {"use-android", "consumer", "prebuilt-android", "tools"},

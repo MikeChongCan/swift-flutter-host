@@ -28,6 +28,7 @@ public final class SwiftHostPlugin implements FlutterPlugin, ActivityAware {
   // Only Swift's selected engine owns the activity listeners and camera.
   private static SwiftHostPlugin selected;
   private Capture capture;
+  @Nullable private Networks startupNetworks;
 
   @Nullable static ActivityPluginBinding activeActivity() {
     return selected == null ? null : selected.activity;
@@ -39,6 +40,12 @@ public final class SwiftHostPlugin implements FlutterPlugin, ActivityAware {
       endRequests();
       selected.capture.endSession();
       Shortcuts.listen(0);
+    }
+    if (next == null) {
+      Networks.select(null);
+    } else {
+      Networks.begin(next.startupNetworks);
+      next.startupNetworks = null;
     }
     selected = next;
     if (next != null && next.activity != null) next.connect(next.activity);
@@ -63,6 +70,7 @@ public final class SwiftHostPlugin implements FlutterPlugin, ActivityAware {
       SwiftLibraryLoader.load(binding.getApplicationContext(), libraryName(binding.getApplicationContext()));
       libraryReady = true;
     }
+    startupNetworks = Networks.prepare();
     SystemTimeZone.watch(binding.getApplicationContext());
     // Android has forgotten the alarms if the user has stopped the app in the settings.
     capture = new Capture(binding);
@@ -79,6 +87,7 @@ public final class SwiftHostPlugin implements FlutterPlugin, ActivityAware {
     }
     // Another engine may be attached already: the number says which one has gone.
     if (selected == this) select(null);
+    if (startupNetworks != null) startupNetworks.endStartup();
     capture.dispose();
     TextChannel.engineEnded(binding.getFlutterEngine().getEngineId());
   }

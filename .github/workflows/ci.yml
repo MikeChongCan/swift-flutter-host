@@ -186,6 +186,8 @@ jobs:
       - uses: ./.github/actions/versions
       - uses: ./.github/actions/setup-android
       - run: bash tests/backup/check.sh
+      - run: bash tests/tools/android_attach_test.sh
+      - run: bash tests/tools/android_network_test.sh
       - id: products
         uses: ./.github/actions/compiled
         with: { phase: restore }

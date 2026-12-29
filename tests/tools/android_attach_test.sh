@@ -51,7 +51,25 @@ class SwiftHostPlugin {
     static void attach(ActivityPluginBinding binding) {}
     static void detach(ActivityPluginBinding binding) {}
   }
-  static class Networks extends Activities {}
+  static class Networks extends Activities {
+    static Networks prepare() { return null; }
+    static void begin(Networks startup) {}
+    static void select(Networks active) {}
+    void endStartup() {}
+  }
+  static class StartupTrace {
+    static boolean enabled;
+    static void mark(String label) {}
+    static void enableNative() {}
+  }
+  interface FlutterUiDisplayListener {
+    void onFlutterUiDisplayed();
+    void onFlutterUiNoLongerDisplayed();
+  }
+  static class FlutterRenderer {
+    void addIsDisplayingFlutterUiListener(FlutterUiDisplayListener listener) {}
+    void removeIsDisplayingFlutterUiListener(FlutterUiDisplayListener listener) {}
+  }
   static class Capture {
     Capture(FlutterPluginBinding binding) {}
     void attach(ActivityPluginBinding binding) {}
@@ -72,6 +90,7 @@ class SwiftHostPlugin {
   }
   static class FlutterPluginBinding extends Context {
     FlutterPluginBinding getFlutterEngine() { return this; }
+    FlutterRenderer getRenderer() { return new FlutterRenderer(); }
     long getEngineId() { return 1; }
     Context getApplicationContext() { return this; }
   }

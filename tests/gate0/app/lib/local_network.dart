@@ -4,6 +4,8 @@ import 'gate.dart';
 
 /// Opt in with --es cold network. See docs/network-android.md for the LAN fixture.
 Future<void> localNetwork() async {
+  // Select the engine that owns the activity lifecycle and LAN permissions.
+  await gate.show(TestScene.life);
   final check = gate.library.lookupFunction<Int32 Function(Int32), int Function(int)>('gate0_local_network');
   final elapsed = Stopwatch()..start();
   var result = check(1);

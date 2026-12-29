@@ -18,12 +18,22 @@ The plugin declares network-state access. An app that connects to LAN devices mu
 
 On Android 17 and later for apps targeting API 37 or higher, the plugin requests the runtime `ACCESS_LOCAL_NETWORK` permission when browsing, looking up services or connecting to local addresses. Denied access produces `.waiting(.dns(kDNSServiceErr_PolicyDenied))` and a connection path with `.localNetworkDenied`. Cancel and start a new operation after permission changes. For Android 16 devices explicitly testing the legacy `RESTRICT_LOCAL_NETWORK` compatibility switch, declare `android.permission.NEARBY_WIFI_DEVICES` with `android:maxSdkVersion="36"` in the app. Android 16 without that declaration keeps the normal default behavior. See [Android local network permission](https://developer.android.com/privacy-and-security/local-network-permission).
 
+## Wi-Fi multicast
+
+The plugin declares the normal `CHANGE_WIFI_MULTICAST_STATE` permission. Rebuild the APK to install the plugin and its manifest. After the Swift host attaches, its started activity holds one [Wi-Fi multicast lock](https://developer.android.com/reference/android/net/wifi/WifiManager.MulticastLock) tagged `swift_host:Bonjour` while any browser or active service lookup needs it. No extra permission prompt is needed for this lock. Route monitoring and direct connections do not own it.
+
+Stopping or detaching the activity releases the lock. Returning to the foreground reacquires it for outstanding work. A pause while still visible keeps the lock. The bridge keeps the same discovery listener across these transitions so it can deliver late results. Cancellation, failure and session teardown remove owners. If Wi-Fi locking is unavailable the bridge logs a warning and continues discovery, which may still work over Ethernet.
+
+An OS version check cannot tell whether the system covers a particular request. The initial [Android 13](https://android.googlesource.com/platform/packages/modules/Connectivity/+/android-13.0.0_r1/service-t/src/com/android/server/NsdService.java) and [Android 14](https://android.googlesource.com/platform/packages/modules/Connectivity/+/android-14.0.0_r1/service-t/src/com/android/server/NsdService.java) versions of `NsdService` lack the lock logic found in [Android 15](https://android.googlesource.com/platform/packages/modules/Connectivity/+/android-15.0.0_r1/service-t/src/com/android/server/NsdService.java#502). The latter checks for an active UID and a Java backend request on a relevant Wi-Fi network. An updated Connectivity module can differ from the original release. The plugin uses the same foreground policy on all versions and releases only its own lock.
+
 ## Gate 0
 
 For a manual check, connect a real phone and a Mac to the same test network. Allow inbound connections on the test port. Use a disposable test certificate with its matching private key, outside the repository. Start the TLS fixture and advertise it in separate terminals.
 
 ```sh
-openssl s_server -accept 18443 -cert "$TEST_CERT" -key "$TEST_KEY" -www
+fixture=$(mktemp -d)
+openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost -keyout "$fixture/key.pem" -out "$fixture/cert.pem"
+openssl s_server -accept 18443 -cert "$fixture/cert.pem" -key "$fixture/key.pem" -www
 ```
 
 ```sh
@@ -43,4 +53,15 @@ On a timeout, read the last `GATE network timeout step=` line. The steps are rou
 
 In a debug APK, the `swift_host` tag shows numbered NsdManager requests and callbacks without service names, addresses or TXT data. Look for `discoverServices`, then `onDiscoveryStarted`, then `onServiceFound`. If discovery starts but no result arrives, check the advertisement and multicast reachability. A start failure includes the Android error code. After a match, look for `resolveService` and `onServiceResolved` or `onResolveFailed` for each attempt.
 
-A negative result identifies a timeout (-1), denied access (-2), discovery failure (-3), incorrect ready state (-4), waiting (-5), missing first certificate or handshake failure (-6), or failed second handshake (-7). Stop both fixture processes after the check.
+A negative result identifies a timeout (-1), denied access (-2), discovery failure (-3), incorrect ready state (-4), waiting (-5), missing first certificate or handshake failure (-6), or failed second handshake (-7). Stop both fixture processes after the check. Remove the disposable files with `rm "$fixture/key.pem" "$fixture/cert.pem" && rmdir "$fixture"` in the server terminal.
+
+### Check the filter and a late result
+
+Start the TLS server and leave the advertisement off. Run the following commands before launching Gate 0, while waiting for the first result, after pressing Home and after returning via Recents. Start the advertisement only after returning, within the gate's 45-second timeout.
+
+```sh
+adb shell dumpsys wifi | grep -iE 'swift_host:Bonjour|multicast lock'
+adb shell dumpsys network_stack | grep -E 'ApfConfig|mcast: DROP|DROPPED_IPV[46]_MULTICAST'
+```
+
+Check the current held locks separately from historical counters. Expect the plugin tag during the visible search, absent while stopped, present again on return and absent after the check. Look for one discovery start followed by the late result. On devices exposing Android Packet Filter statistics, `mcast: DROP` indicates filtering. Compare counter changes over time. A past drop count alone cannot identify a missing Bonjour response. Other apps or the system may also hold a lock.
