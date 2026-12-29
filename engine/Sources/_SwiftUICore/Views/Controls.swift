@@ -1083,7 +1083,7 @@ struct _TextInput: View {
                 env.submitAction?(env.submitTrigger)
             }
         }
-        actions.focusChanged = inputs.focusHandler(focus)
+        actions.focusChanged = inputs.fieldFocusHandler(focus)
         inputs.makePlatformNode(content: content, actions: actions)
         let services = inputs.services
         let tracer = inputs.tracer

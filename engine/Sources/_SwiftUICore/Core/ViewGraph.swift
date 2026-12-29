@@ -15,6 +15,10 @@ public final class ViewGraph: AttributeGraphDelegate {
     public private(set) var hoverTracker: HoverTracker!
     let rootSubgraph: Subgraph
     let safeAreas: Attribute<SafeAreas>
+    private var systemAreas = SafeAreas()
+    private var hasKeyboardBar = false
+    private(set) var keyboardTarget: Attribute<KeyboardTarget?>?
+    private var keyboardOutputs: _ViewOutputs?
     private let proposal: Attribute<ProposedViewSize>
     private let environment: Attribute<EnvironmentValues>
     /// The host's scheme survives a temporary override from the root preference.
@@ -154,7 +158,10 @@ public final class ViewGraph: AttributeGraphDelegate {
         )
         presentations = PresentationRegistry(subgraph: rootSubgraph)
         let phone = rootEnvironment.interfaceFamily == .phone
-        if phone { inputs = inputs.requesting(NavigationBackKey.self) }
+        if phone {
+            keyboardTarget = Attribute(rootSubgraph, value: nil, isEqual: { $0?.field === $1?.field })
+            inputs = inputs.requesting(NavigationBackKey.self)
+        }
         rootOutputs = Root._makeView(view: _GraphValue(root), inputs: inputs.requesting(NavigationTitleKey.self).requesting(NavigationSubtitleKey.self).requesting(ToolbarItemsKey.self).requesting(NavigationChromeKey.self).requesting(WindowConfigurationKey.self))
         if phone { installBackPreference(rootOutputs, in: rootSubgraph) }
         let titleAttribute = rootOutputs.preferences.attribute(for: NavigationTitleKey.self, in: rootSubgraph)
@@ -205,6 +212,33 @@ public final class ViewGraph: AttributeGraphDelegate {
         layerInputs.path = ViewPath("PresentationLayer")
         let layer = _PresentationLayer._makeView(view: _GraphValue(Attribute(rootSubgraph, value: _PresentationLayer())), inputs: layerInputs)
         layerOutputs = layer
+        if let keyboardTarget {
+            let items = keyboardTarget.map(rootSubgraph) { target -> [ToolbarEntry] in
+                guard let target, !target.environment.isDestroyed else { return [] }
+                return target.environment.value.keyboardItems
+            }
+            // A field can depend on the safe area (GeometryReader, sheets).
+            // Publish visibility between layout passes to avoid a cycle.
+            let visible = items.map(rootSubgraph, isEqual: { $0 == $1 }) { !$0.isEmpty }
+            visible.onChange = { [weak self] shown in
+                self?.enqueueBeforeCommit { [weak self] _ in
+                    self?.hasKeyboardBar = shown
+                    self?.updateSafeAreas()
+                }
+            }
+            visible.isEager = true
+            let areas = self.safeAreas
+            var bar = layerInputs
+            bar.path = ViewPath("KeyboardBar")
+            bar.geometry = Attribute(rootSubgraph, isEqual: { $0 == $1 }) {
+                let window = layerGeometry.value.size
+                let inset = areas.value.combined.physical(inputs.host.hostLayoutDirection)
+                let size = CGSize(width: max(0, window.width - inset.horizontal), height: KeyboardBar.height)
+                return ViewGeometry(origin: CGPoint(x: inset.leading, y: window.height - inset.bottom),
+                                    size: size, proposal: ProposedViewSize(size))
+            }
+            keyboardOutputs = KeyboardBar._makeView(view: _GraphValue(inputs.constant(KeyboardBar(items: items))), inputs: bar)
+        }
         let layout = rootOutputs.layout
         let proposal = self.proposal
         let rootLayoutForLayer = layout
@@ -251,7 +285,14 @@ public final class ViewGraph: AttributeGraphDelegate {
     }
 
     public func setSafeAreaInsets(container: EdgeInsets, keyboard: EdgeInsets) {
-        safeAreas.setValue(SafeAreas(container: container, keyboard: keyboard))
+        systemAreas = SafeAreas(container: container, keyboard: keyboard)
+        updateSafeAreas()
+    }
+
+    private func updateSafeAreas() {
+        var areas = systemAreas
+        if hasKeyboardBar { areas.keyboard.bottom = areas.combined.bottom + KeyboardBar.height }
+        safeAreas.setValue(areas)
     }
 
     public func setEnvironment(_ transform: (inout EnvironmentValues) -> Void) {

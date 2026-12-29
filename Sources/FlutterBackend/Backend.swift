@@ -102,7 +102,7 @@ public final class FlutterBackend: RenderBackend {
         }
         if graph.navigationTitle != nil { report("navigationTitle", nil) }
         if graph.navigationSubtitle != nil { report("navigationSubtitle", nil) }
-        for item in graph.windowToolbar.items { report(item.id == "navigation.back" ? "back button" : item.search != nil ? "searchable" : "toolbar", nil) }
+        for item in graph.windowToolbar.items { report(item.id == "navigation.back" ? "back button" : item.search != nil ? "searchable" : "toolbar(.\(item.placement))", nil) }
         for part in graph.windowConfiguration.unsupportedParts { report(part, nil) }
     }
 

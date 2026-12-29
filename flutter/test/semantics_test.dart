@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:ui' show Tristate;
 
 import 'package:flutter/foundation.dart' show defaultTargetPlatform, TargetPlatform;
@@ -323,6 +324,36 @@ void main() {
     expect(host.scene.focusAt(const Offset(20, 60)), isNull);
     expect(library.events.where((event) => event.startsWith('focusGained')), isEmpty);
   });
+
+  // Replay keyboardBarStaysAboveSheetAndIgnoringPage with its real Swift hierarchy.
+  const trace = String.fromEnvironment('BAR_TRACE');
+  if (trace.isNotEmpty) {
+    for (final kind in ['sheet', 'page']) {
+      testWidgets('keyboard button above a $kind accepts touch and spoken activation', (tester) async {
+        final handle = tester.ensureSemantics();
+        tester.view
+          ..devicePixelRatio = 2
+          ..physicalSize = const Size(600, 1200);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        addTearDown(tester.view.resetPhysicalSize);
+        library = FakeLibrary(File('$trace/bar-$kind.bin').readAsBytesSync());
+        host = SwiftHost.attach(library, images: ImageCatalog.empty);
+        addTearDown(host.close);
+        await tester.pumpWidget(SwiftView(host));
+        await tester.pump();
+        final ok = find1(tester, 'OK');
+        expect(ok.getSemanticsData().flagsCollection.isButton, isTrue);
+        expect(ok.rect.bottom, 420);
+        expect(ok.rect.height, 48);
+        await tester.tapAt(ok.rect.center);
+        perform(ok, SemanticsAction.tap);
+        final actions = library.events.where((event) => event.startsWith('primary')).toList();
+        expect(actions, hasLength(2));
+        expect(actions.first, actions.last);
+        handle.dispose();
+      });
+    }
+  }
 
   testWidgets('an interactive sheet above a modal excludes the page', (tester) async {
     final handle = tester.ensureSemantics();

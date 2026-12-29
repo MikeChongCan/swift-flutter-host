@@ -416,7 +416,11 @@ private struct _ToolbarModifier: ViewModifier {
             }
         }
         // Items of this `.toolbar` come before those of `.toolbar`s inside the content.
-        return content.transformPreference(ToolbarItemsKey.self) { items in items = entries + items }
+        let keyboard = environment.interfaceFamily == .phone ? entries.filter { $0.placement == .keyboard } : []
+        if !keyboard.isEmpty { entries.removeAll { $0.placement == .keyboard } }
+        return content
+            .transformEnvironment(\.keyboardItems) { $0 += keyboard }
+            .transformPreference(ToolbarItemsKey.self) { items in items = entries + items }
     }
 }
 

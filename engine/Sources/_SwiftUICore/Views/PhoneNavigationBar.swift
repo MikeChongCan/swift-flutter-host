@@ -403,7 +403,6 @@ private struct _PhoneBottomBar: View {
         let items = source.items?.value ?? []
         return EmptyView()
             ._unsupported(items.contains { $0.search != nil }, "searchable")
-            ._unsupported(items.contains { $0.placement == .keyboard }, "toolbar(.keyboard)")
     }
 }
 
