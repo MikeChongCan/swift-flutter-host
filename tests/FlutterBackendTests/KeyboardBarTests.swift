@@ -121,4 +121,31 @@ extension SessionTests {
         defer { host.tearDown() }
         #expect(frame(host, 100).reports == ["toolbar(.bottomBar)"])
     }
+
+    @Test func menuOrderUsesTheOpeningDirection() throws {
+        for order in [MenuOrder.automatic, .priority, .fixed] {
+            for above in [false, true] {
+                let host = session(VStack {
+                    if above { Spacer() }
+                    Menu("Actions") {
+                        Button("First") {}
+                        Button("Second") {}
+                        Button("Third") {}
+                    }.menuOrder(order)
+                    if !above { Spacer() }
+                })
+                defer { host.tearDown() }
+                let first = frame(host, 100)
+                #expect(first.reports.isEmpty)
+                host.handle(.primary, node: try #require(first.buttons.first), a: 0)
+                let opened = frame(host, 101)
+                #expect(opened.reports.isEmpty)
+                func y(_ name: String) throws -> CGFloat {
+                    try windowFrame(host, #require(opened.texts.first { $0.value == name }?.key)).minY
+                }
+                let rows = try ["First", "Second", "Third"].map(y)
+                #expect(rows == (above && order != .fixed ? rows.sorted(by: >) : rows.sorted()))
+            }
+        }
+    }
 }

@@ -530,6 +530,15 @@ extension View {
 
 // MARK: - Menu presentation details
 
+private struct MenuOrderKey: EnvironmentKey { static let defaultValue = MenuOrder.automatic }
+
+extension EnvironmentValues {
+    var menuOrder: MenuOrder {
+        get { self[MenuOrderKey.self] }
+        set { self[MenuOrderKey.self] = newValue }
+    }
+}
+
 public enum MenuOrder: Hashable, Sendable { case automatic, priority, fixed }
 public struct MenuActionDismissBehavior: Hashable, Sendable {
     let dismisses: Bool
@@ -540,7 +549,7 @@ public struct MenuActionDismissBehavior: Hashable, Sendable {
 
 extension View {
     /// macOS menus always list items in declaration order (priority ordering is an iOS layout).
-    public func menuOrder(_ order: MenuOrder) -> some View { _unsupported(order != .automatic) }
+    public func menuOrder(_ order: MenuOrder) -> some View { environment(\.menuOrder, order) }
     /// NSMenu closes after an action; menus that stay open are an iOS/visionOS behavior.
     public func menuActionDismissBehavior(_ behavior: MenuActionDismissBehavior) -> some View { _unsupported(behavior != .automatic) }
 }

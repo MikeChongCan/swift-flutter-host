@@ -9,7 +9,7 @@ Made by `tools/api-status.sh`; do not edit by hand. Compared with the public, no
 | | Declared |
 |---|---|
 | View modifiers, by name (`padding`) | **350 of 403 (87%)** |
-| of these, modifiers that compile but **do nothing** | 32, of which 30 are reported to the app |
+| of these, modifiers that compile but **do nothing** | 31, of which 29 are reported to the app |
 | View modifiers, each form (`padding(_:_:)`) | 450 of 556 (81%) |
 | Views (types that conform to `View`) | **91 of 120 (76%)** |
 | All types and protocols | 492 of 726 (68%) |
@@ -248,9 +248,9 @@ A form counts when its name and argument labels are the same. Two forms that dif
 
 The engine takes these and gives the view back unchanged. A debug build shows a banner with their names, a release build logs each one once. A value that asks for what happens anyway, like `navigationBarBackButtonHidden(false)`, is not reported.
 
-<details><summary>Modifiers, reported: 30</summary>
+<details><summary>Modifiers, reported: 29</summary>
 
-`accessibilityChartDescriptor`, `backgroundExtensionEffect`, `dragConfiguration`, `dragContainer`, `dragContainerSelection`, `flipsForRightToLeftLayoutDirection`, `geometryGroup`, `glassEffectID`, `handlesExternalEvents`, `hoverEffect`, `indexViewStyle`, `invalidatableContent`, `matchedTransitionSource`, `menuActionDismissBehavior`, `menuOrder`, `presentationCompactAdaptation`, `presentationContentInteraction`, `scrollEdgeEffectStyle`, `searchPresentationToolbarBehavior`, `searchSelection`, `searchToolbarBehavior`, `springLoadingBehavior`, `symbolColorRenderingMode`, `symbolVariableValueMode`, `textScale`, `textSelectionAffinity`, `toolbarRole`, `toolbarTitleMenu`, `typesettingLanguage`, `writingDirection`
+`accessibilityChartDescriptor`, `backgroundExtensionEffect`, `dragConfiguration`, `dragContainer`, `dragContainerSelection`, `flipsForRightToLeftLayoutDirection`, `geometryGroup`, `glassEffectID`, `handlesExternalEvents`, `hoverEffect`, `indexViewStyle`, `invalidatableContent`, `matchedTransitionSource`, `menuActionDismissBehavior`, `presentationCompactAdaptation`, `presentationContentInteraction`, `scrollEdgeEffectStyle`, `searchPresentationToolbarBehavior`, `searchSelection`, `searchToolbarBehavior`, `springLoadingBehavior`, `symbolColorRenderingMode`, `symbolVariableValueMode`, `textScale`, `textSelectionAffinity`, `toolbarRole`, `toolbarTitleMenu`, `typesettingLanguage`, `writingDirection`
 
 </details>
 

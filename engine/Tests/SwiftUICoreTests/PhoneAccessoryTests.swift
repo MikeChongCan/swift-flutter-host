@@ -37,4 +37,31 @@ struct PhoneAccessoryTests {
         #expect(host.graph.safeAreas.value.keyboard.bottom == 0)
         #expect(!host.graph.needsUpdate)
     }
+
+    @Test func upwardMenuInSheetKeepsActionsWithTheirLabels() throws {
+        struct Page: View {
+            @State var selected = "None"
+            var body: some View {
+                VStack {
+                    Text(selected)
+                    Spacer()
+                    Menu("Choose") {
+                        Button("A") { selected = "Picked A" }
+                        Button("B") { selected = "Picked B" }
+                    }
+                }.menuOrder(.priority)
+            }
+        }
+        let host = TestHost(Text("Page").sheet(isPresented: .constant(true)) { Page() },
+                            size: CGSize(width: 402, height: 874), interfaceFamily: .phone)
+        host.finishAnimations()
+        host.tap("Choose")
+        host.finishAnimations()
+        let a = try #require(host.view(withText: "A"))
+        let b = try #require(host.view(withText: "B"))
+        #expect(b.absoluteFrame.midY < a.absoluteFrame.midY)
+        host.tap("B")
+        #expect(host.texts.contains("Picked B"))
+        #expect(!host.graph.needsUpdate)
+    }
 }

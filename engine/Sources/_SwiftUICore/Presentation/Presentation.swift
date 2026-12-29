@@ -344,6 +344,13 @@ struct _PresentationContent: View {
         // Only the content inherits the presenter. Reading that environment to
         // construct the chrome would depend on the layer currently being built.
         contentInputs.environment = entry.environment
+        if entry.kind == .menu, inputs.host.renderer.backend.interfaceFamily == .phone {
+            contentInputs.environment = entry.environment.map(inputs.subgraph) { environment in
+                var menu = environment
+                menu.menuAnchor = entry.deferredAnchor.map { $0.value } ?? entry.anchor?.value
+                return menu
+            }
+        }
         if desktopToolbar { contentInputs = contentInputs.requesting(ToolbarItemsKey.self) }
         let needsBack = isSheet && inputs.host.renderer.backend.interfaceFamily == .phone
         if needsBack {
@@ -891,12 +898,47 @@ extension Menu where Label == _SwiftUICore.Label<Text, Image> {
     }
 }
 
+private struct MenuAnchorKey: EnvironmentKey { static let defaultValue: CGRect? = nil }
+
+extension EnvironmentValues {
+    fileprivate var menuAnchor: CGRect? {
+        get { self[MenuAnchorKey.self] }
+        set { self[MenuAnchorKey.self] = newValue }
+    }
+}
+
 struct _MenuItems<Content: View>: View {
     let content: Content
+    @Environment(\.menuOrder) private var order
+    @Environment(\.menuAnchor) private var anchor
+    @State private var above = false
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) { content }
+        // Use the placed card, including safe-area clamping and deferred sheet anchors.
+        MenuColumn(reverse: above && order != .fixed) { content }
+            .onGeometryChange(for: Bool.self) { proxy in
+                guard let anchor else { return false }
+                return proxy.frame(in: .global).maxY <= anchor.minY
+            } action: { above = $0 }
             .buttonStyle(_MenuItemButtonStyle())
             .frame(minWidth: 140, alignment: .leading)
+    }
+}
+
+private struct MenuColumn: Layout, Equatable {
+    let reverse: Bool
+    private let stack = _VStackLayout(alignment: .leading, spacing: 0)
+    static var layoutProperties: LayoutProperties { _VStackLayout.layoutProperties }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Void) -> CGSize {
+        var stackCache = stack.makeCache(subviews: subviews)
+        return stack.sizeThatFits(proposal: proposal, subviews: subviews, cache: &stackCache)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Void) {
+        let rows = reverse ? LayoutSubviews(elements: subviews.elements.reversed()) : subviews
+        var stackCache = stack.makeCache(subviews: rows)
+        stack.placeSubviews(in: bounds, proposal: proposal, subviews: rows, cache: &stackCache)
     }
 }
 
