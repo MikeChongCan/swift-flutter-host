@@ -71,11 +71,15 @@ class Drawing {
       }
       final current = state;
       final shape = tag == 1 || tag == 2 ? WireShape.readCanvas(reader, isStroke: tag == 2) : null;
+      // Impeller clips a path stroke to the path bounds when blending
+      // directly with an advanced mode. Blend the complete stroke on restore.
+      final blendStroke = tag == 2 && current.blend.index >= ui.BlendMode.screen.index;
+      final directShape = shape != null && current.filters.isEmpty && !blendStroke;
       final draw = switch (tag) {
         1 || 2 => (ui.Canvas canvas, ui.Size size, double scale) {
           // Explicit gradient coordinates are in points. A style uses the path's bounds.
-          if (current.filters.isEmpty) {
-            shape!.paint(canvas, const ui.Size(1, 1), opacity: current.opacity, blend: current.blend);
+          if (directShape) {
+            shape.paint(canvas, const ui.Size(1, 1), opacity: current.opacity, blend: current.blend);
           } else {
             shape!.paint(canvas, const ui.Size(1, 1));
           }
@@ -85,7 +89,7 @@ class Drawing {
         6 => _readLayer(reader),
         _ => throw FormatException('unknown drawing command $tag'),
       };
-      draws.add((canvas, size, scale) => current.paint(canvas, size, scale, draw, isShape: shape != null, isLayer: tag == 6));
+      draws.add((canvas, size, scale) => current.paint(canvas, size, scale, draw, directShape: directShape, isLayer: tag == 6));
     }
     return (canvas, size, scale) {
       for (final draw in draws) {
@@ -159,12 +163,12 @@ class _State {
     return Float64List.fromList([a, b, 0, 0, c, d, 0, 0, 0, 0, 1, 0, x, y, 0, 1]);
   }
 
-  void paint(ui.Canvas canvas, ui.Size size, double scale, _Draw draw, {required bool isShape, required bool isLayer}) {
+  void paint(ui.Canvas canvas, ui.Size size, double scale, _Draw draw, {required bool directShape, required bool isLayer}) {
     if (opacity <= 0) return;
     // A filter produces a single source. Apply opacity and blend when restoring
     // that source over the destination, not when drawing into its empty layer.
-    final group = isLayer || (!isShape || filters.isNotEmpty) && (opacity < 1 || blend != ui.BlendMode.srcOver);
-    final save = group || !isShape || clips.isNotEmpty || filters.isNotEmpty || matrix != null;
+    final group = isLayer || !directShape && (opacity < 1 || blend != ui.BlendMode.srcOver);
+    final save = group || !directShape || clips.isNotEmpty || matrix != null;
     if (save) canvas.save();
     for (final clip in clips) {
       clip.apply(canvas, size);

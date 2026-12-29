@@ -1188,6 +1188,36 @@ struct Batch {
         #expect(batch.texts.values.contains("After"))
     }
 
+    @Test func canvasOutlineOverImage() throws {
+        // One opaque grey pixel, stretched to the whole drawing.
+        let data = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGM4cOAAAASEAkHhja8nAAAAAElFTkSuQmCC")!
+        let image = Image(uiImage: try #require(UIImage(data: data)))
+        for angle in [0, 90] {
+            let view = image.resizable().frame(width: 100, height: 100).overlay {
+                Canvas { context, size in
+                    context.blendMode = .multiply
+                    var path = Path()
+                    path.addLines([CGPoint(x: 20, y: 30), CGPoint(x: size.width - 20, y: 30),
+                                   CGPoint(x: size.width - 20, y: size.height - 30), CGPoint(x: 20, y: size.height - 30)])
+                    path.closeSubpath()
+                    let color = Color(red: 1, green: 0.5, blue: 0.25)
+                    context.fill(path, with: .color(color))
+                    context.stroke(path, with: .color(color), style: StrokeStyle(lineWidth: 8, lineJoin: .round))
+                }.blendMode(.multiply)
+            }.rotationEffect(.degrees(Double(angle)))
+            let host = session(view)
+            defer { host.tearDown() }
+            host.frame(time: 100, size: CGSize(width: 100, height: 100), pixelRatio: 2)
+            let bytes = try #require(host.takeBatch())
+            if let directory = ProcessInfo.processInfo.environment["CANVAS_TRACE"] {
+                try Data(bytes).write(to: URL(fileURLWithPath: directory).appendingPathComponent("outline-\(angle).bin"))
+            }
+            let batch = Batch(bytes)
+            #expect(batch.drawingTags == [0, 1, 2])
+            #expect(batch.reports.isEmpty)
+        }
+    }
+
     @Test func canvasCommandsAndNestedLayersSurviveTheBatch() {
         let view = Canvas { context, size in
             context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(.blue))
