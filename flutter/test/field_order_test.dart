@@ -9,7 +9,7 @@ import 'drawing.dart';
 import 'fake_library.dart';
 import 'writer.dart';
 
-void _field(Writer writer, int id, List<double> frame, {String text = 'text', String hint = '', int flags = 0}) {
+void _field(Writer writer, int id, List<double> frame, {String text = 'text', String hint = '', int flags = 0, bool secure = false, bool enabled = true, bool dark = false, double size = 16}) {
   writer.node(id, 3, frame, () {
     writer
       ..u8(1)
@@ -17,14 +17,14 @@ void _field(Writer writer, int id, List<double> frame, {String text = 'text', St
       ..i32(text.isEmpty ? 0 : 2)
       ..i32(text.isEmpty ? 0 : 2)
       ..string(hint)
-      ..f32(16)
+      ..f32(size)
       ..u16(400)
       ..u8(0)
       ..u8(0)
       ..u8(0)
-      ..u32(0xFF000000)
-      ..u8(1)
-      ..u8(0)
+      ..u32(dark ? 0xFFFFFFFF : 0xFF000000)
+      ..u8(enabled ? 1 : 0)
+      ..u8(secure ? 1 : 0)
       ..u8(flags)
       ..u8(0);
   });
@@ -42,10 +42,10 @@ void _cover(Writer writer, int id) {
 }
 
 /// Include the Flutter editor layers in the picture, as on screen.
-Future<int Function(int x, int y)> _pixel(WidgetTester tester) async {
+Future<int Function(int x, int y)> _pixel(WidgetTester tester, {double ratio = 1}) async {
   final boundary = tester.renderObject<RenderRepaintBoundary>(find.byKey(const ValueKey('scene')));
   return (await tester.runAsync(() async {
-    final image = await boundary.toImage();
+    final image = await boundary.toImage(pixelRatio: ratio);
     final width = image.width;
     final bytes = (await image.toByteData(format: ui.ImageByteFormat.rawRgba))!;
     image.dispose();
@@ -82,6 +82,53 @@ void main() {
     addTearDown(host.close);
     await tester.pumpWidget(transparent ? view([], null) : view());
   }
+
+  for (final dark in [false, true]) {
+    testWidgets('field rims, fills and insets match the native styles (dark=$dark)', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetDevicePixelRatio);
+      const rounded = 64, square = 128;
+      final writer = Writer();
+      _field(writer, 1, [20, 20, 200, 34], flags: rounded, dark: dark);
+      _field(writer, 2, [20, 70, 200, 34], flags: rounded, dark: dark, secure: true, enabled: false);
+      _field(writer, 3, [20, 120, 200, 24], flags: square, dark: dark);
+      _field(writer, 4, [20, 170, 200, 73], flags: rounded, dark: dark, size: 53, text: '', hint: 'Hint');
+      writer.children(0, [1, 2, 3, 4]);
+      await show(tester, writer);
+      await tester.pump();
+      final pixel = await _pixel(tester);
+      expect(pixel(20, 20), 0xFFFFFFFF);
+      expect(pixel(20, 35), dark ? 0x333333FF : 0xCCCCCCFF);
+      expect(pixel(21, 35), dark ? 0x000000FF : 0xFFFFFFFF);
+      expect(pixel(20, 85), dark ? 0x303030FF : 0xCFCFCFFF);
+      expect(pixel(21, 85), dark ? 0x050505FF : 0xFAFAFAFF);
+      expect(pixel(19, 130), dark ? 0x171717FF : 0xD9D9D9FF);
+      expect(pixel(20, 130), dark ? 0x111111FF : 0xFFFFFFFF);
+      expect(pixel(20, 200), dark ? 0x333333FF : 0xCCCCCCFF);
+      final editors = find.byType(EditableText);
+      expect([for (var i = 0; i < 4; i++) tester.getTopLeft(editors.at(i)).dx], [27, 27, 26, 27]);
+      expect(tester.getTopLeft(find.text('Hint')).dx, 27);
+      await tester.tapAt(const Offset(22, 35));
+      await tester.pump();
+      expect(library.events, contains('focusGained 1'));
+    });
+  }
+
+  testWidgets('the rounded edge stays one physical pixel at 3x', (tester) async {
+    tester.view.devicePixelRatio = 3;
+    addTearDown(tester.view.resetDevicePixelRatio);
+    const rounded = 64;
+    final writer = Writer();
+    _field(writer, 1, [20, 20, 200, 34], flags: rounded, secure: true);
+    writer.children(0, [1]);
+    await show(tester, writer);
+    await tester.pump();
+    final pixel = await _pixel(tester, ratio: 3);
+    expect(pixel(60, 90), 0xCCCCCCFF);
+    expect(pixel(61, 90), 0xFFFFFFFF);
+    expect(pixel(110, 60), 0xCCCCCCFF);
+    expect(pixel(110, 61), 0xFFFFFFFF);
+  });
 
   testWidgets('field text and prompt align inside the full editable width', (tester) async {
     const center = 8, trailing = 16, rtl = 32;

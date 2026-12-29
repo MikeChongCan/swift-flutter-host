@@ -572,6 +572,8 @@ public final class FlutterBackend: RenderBackend {
             if field.alignment == .center { lines |= Wire.FieldFlag.center }
             if field.alignment == .trailing { lines |= Wire.FieldFlag.trailing }
             if field.layoutDirection == .rightToLeft { lines |= Wire.FieldFlag.rightToLeft }
+            if field.style == .roundedBorder { lines |= Wire.FieldFlag.roundedBorder }
+            if field.style == .squareBorder { lines |= Wire.FieldFlag.squareBorder }
             operations.u8(lines)
             operations.bool(field.wantsFocus)
             if field.submitLabel != nil || field.keyboardScheme != nil {
@@ -1122,6 +1124,10 @@ public final class FlutterBackend: RenderBackend {
         case .checkbox: return ControlMetrics(minSize: CGSize(width: 22, height: 22))
         case .switch: return ControlMetrics(minSize: CGSize(width: 51, height: 31))
         case .textField(let style):
+            if style == .squareBorder {
+                return ControlMetrics(contentInsets: EdgeInsets(top: 4, leading: 6, bottom: 4, trailing: 6),
+                                      minSize: CGSize(width: 0, height: 24), idealWidth: 96)
+            }
             return ControlMetrics(contentInsets: style == .plain ? EdgeInsets() : EdgeInsets(top: 7, leading: 7, bottom: 7, trailing: 7), idealWidth: 120)
         case .slider: return ControlMetrics(minSize: CGSize(width: 0, height: 31))
         case .datePicker: return ControlMetrics(minSize: CGSize(width: 110, height: 34))

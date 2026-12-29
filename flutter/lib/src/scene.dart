@@ -53,6 +53,7 @@ enum NodeKind {
 abstract final class _FieldFlag {
   static const multiline = 1, strike = 2, wraps = 4;
   static const center = 8, trailing = 16, rightToLeft = 32;
+  static const roundedBorder = 64, squareBorder = 128;
 }
 
 class FieldContent {
@@ -78,6 +79,8 @@ class FieldContent {
   final ui.Color color;
   final bool isEnabled, isSecure, wantsFocus;
   final int _lineFlags;
+  bool get roundedBorder => _lineFlags & _FieldFlag.roundedBorder != 0;
+  bool get squareBorder => _lineFlags & _FieldFlag.squareBorder != 0;
   bool get isMultiline => _lineFlags & _FieldFlag.multiline != 0;
   bool get isStruckThrough => _lineFlags & _FieldFlag.strike != 0;
   bool get wrapsWithAction => _lineFlags & _FieldFlag.wraps != 0 && const {1, 2, 3, 6, 8}.contains(submitLabel);

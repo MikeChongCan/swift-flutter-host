@@ -1591,6 +1591,37 @@ struct Batch {
         #expect(!batch.reports.contains("Text: styled runs"))
     }
 
+    @Test func borderedFieldsCarryTheirStyleAlongsideAlignment() {
+        let host = session(VStack {
+            TextField("Name", text: .constant("")).textFieldStyle(.roundedBorder)
+            SecureField("Key", text: .constant("")).textFieldStyle(.roundedBorder).multilineTextAlignment(.trailing)
+            TextField("City", text: .constant("")).textFieldStyle(.squareBorder)
+            SecureField("Code", text: .constant("")).textFieldStyle(.squareBorder)
+            TextField("Plain", text: .constant("")).textFieldStyle(.plain)
+        })
+        defer { host.tearDown() }
+        let batch = frame(host, 100)
+        let rounded = Wire.FieldFlag.roundedBorder, square = Wire.FieldFlag.squareBorder
+        #expect(batch.fields.compactMap { batch.fieldLines[$0] } == [
+            rounded, rounded | Wire.FieldFlag.trailing, square, square, 0
+        ])
+        #expect(batch.fields.compactMap { batch.frames[$0]?.height } == [34, 34, 28, 28, 20])
+        #expect(batch.reports.isEmpty)
+    }
+
+    @Test func roundedFieldsFollowLargeTextMetrics() {
+        text.metrics = { _ in TextSize(width: 80, height: 63.25, firstBaseline: 50, lineHeight: 62) }
+        let host = session(VStack {
+            TextField("Name", text: .constant("Hello"))
+            TextField("City", text: .constant(""))
+            SecureField("Key", text: .constant("abc"))
+        }.textFieldStyle(.roundedBorder).dynamicTypeSize(.accessibility5))
+        defer { host.tearDown() }
+        let batch = frame(host, 100)
+        // Native frames are 73 and 71 2/3 pt at 3x. The host rounds to 2x.
+        #expect(batch.fields.compactMap { batch.frames[$0]?.height } == [73, 71.5, 71.5])
+    }
+
     @Test func fieldAlignmentSharesTheLineByteWithoutChangingInputTraits() throws {
         let host = session(VStack {
             TextField("First", text: .constant("one"))

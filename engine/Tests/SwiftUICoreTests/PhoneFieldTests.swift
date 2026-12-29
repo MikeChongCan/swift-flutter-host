@@ -52,6 +52,21 @@ struct PhoneFieldTests {
         #expect(host.allViews.contains { $0.accessibility?.label == "Address" })
     }
 
+    @Test func roundedFieldsKeepTheirTitleAndGrowBeyondTheMinimum() {
+        let host = TestHost(VStack(spacing: 0) {
+            TextField("Title", text: .constant(""), prompt: Text("Hint"))
+            SecureField("Key", text: .constant("abc")).disabled(true)
+            TextField("Large", text: .constant("Hello")).dynamicTypeSize(.accessibility5)
+            SecureField("Large key", text: .constant("")).dynamicTypeSize(.accessibility5)
+        }.textFieldStyle(.roundedBorder), interfaceFamily: .phone)
+        let editors = host.allViews.filter { if case .textField = $0.content { return true }; return false }
+        let heights = editors.map(\.frame.height)
+        #expect(heights.prefix(2) == [34, 34])
+        #expect(heights.suffix(2).allSatisfy { $0 > 34 })
+        #expect(editors.compactMap { $0.accessibility?.label } == ["Title", "Key", "Large", "Large key"])
+        #expect(fields(host).allSatisfy { $0.style == .roundedBorder })
+    }
+
     @Test func desktopKeepsItsSeparateLabel() throws {
         let host = TestHost(Form { TextField("Name", text: .constant("")) })
         let field = try #require(fields(host).first)

@@ -28,7 +28,7 @@ extension on Writer {
 
   void button(int id, List<double> frame, {int flags = 3}) => node(id, 4, frame, () => u8(flags));
 
-  void field(int id, List<double> frame, String text, String placeholder) => node(id, 3, frame, () {
+  void field(int id, List<double> frame, String text, String placeholder, {bool secure = false, bool enabled = true}) => node(id, 3, frame, () {
     u8(1);
     string(text);
     i32(-1);
@@ -40,8 +40,8 @@ extension on Writer {
     u8(0);
     u8(0);
     u32(red);
-    u8(1);
-    u8(0);
+    u8(enabled ? 1 : 0);
+    u8(secure ? 1 : 0);
     u8(0);
     u8(0);
   });
@@ -609,6 +609,73 @@ void main() {
     await change(tester, (writer) => writer.says(3));
     expect(labels(tester), ['page', 'name', 'sheet']);
     expect(fields(tester).single.label, 'name');
+    handle.dispose();
+  });
+
+  for (final secure in [false, true]) {
+    for (final titled in [false, true]) {
+      testWidgets('field keeps its spoken name through editing (secure=$secure, title=$titled)', (tester) async {
+        final handle = tester.ensureSemantics();
+        const value = 'sample';
+        await show(tester, (writer) {
+          writer.field(1, [0, 0, 200, 34], '', 'Prompt', secure: secure);
+          if (titled) writer.says(1, label: 'Title');
+          writer.field(2, [0, 40, 200, 34], value, 'Prompt', secure: secure, enabled: false);
+          if (titled) writer.says(2, label: 'Title');
+          writer.field(3, [0, 80, 200, 34], '', 'Prompt', secure: secure, enabled: false);
+          if (titled) writer.says(3, label: 'Title');
+          writer.children(0, [1, 2, 3]);
+        });
+        void check({required bool focused, required bool filled}) {
+          final data = fields(tester).map((e) => e.getSemanticsData()).toList();
+          expect(data, hasLength(3));
+          for (final field in data) {
+            expect(field.label, titled ? 'Title' : 'Prompt');
+            expect(field.flagsCollection.isObscured, secure);
+          }
+          expect(data.first.flagsCollection.isFocused, focused ? Tristate.isTrue : Tristate.isFalse);
+          expect(data[1].flagsCollection.isEnabled, Tristate.isFalse);
+          expect(data.last.flagsCollection.isEnabled, Tristate.isFalse);
+          expect(data.last.value, isEmpty);
+          if (secure) {
+            expect(data[1].value, '•' * value.length);
+            expect(data.first.value, filled ? '•' * value.length : '');
+            for (final node in nodes(root(tester))) {
+              final spoken = node.getSemanticsData();
+              expect([spoken.label, spoken.value, spoken.hint].join(), isNot(contains(value)));
+            }
+          } else {
+            expect(data.first.value, filled ? value : '');
+            expect(data[1].value, value);
+          }
+        }
+        check(focused: false, filled: false);
+        perform(fields(tester).first, SemanticsAction.tap);
+        await tester.pump();
+        await tester.pump();
+        check(focused: true, filled: false);
+        await tester.enterText(find.byType(EditableText).first, value);
+        await tester.pump();
+        check(focused: true, filled: true);
+        FocusManager.instance.primaryFocus?.unfocus();
+        await tester.pump();
+        await tester.pump();
+        check(focused: false, filled: true);
+        handle.dispose();
+      });
+    }
+  }
+
+  testWidgets('the debug count is one named button that reads the list after activation', (tester) async {
+    final handle = tester.ensureSemantics();
+    await show(tester, (writer) => writer..op(7, 0)..string('example'));
+    final button = nodes(root(tester)).singleWhere((n) => !n.isMergedIntoParent && n.getSemanticsData().hasAction(SemanticsAction.tap));
+    expect(button.label, '1 not supported');
+    expect(button.rect.isEmpty, isFalse);
+    expect(button.getSemanticsData().flagsCollection.isButton, isTrue);
+    perform(button, SemanticsAction.tap);
+    await tester.pump();
+    expect(labels(tester), ['Not supported:\nexample']);
     handle.dispose();
   });
 

@@ -29,6 +29,8 @@ enum Wire {
         static let center: UInt8 = 8
         static let trailing: UInt8 = 16
         static let rightToLeft: UInt8 = 32
+        static let roundedBorder: UInt8 = 64
+        static let squareBorder: UInt8 = 128
     }
     /// Font feature byte, shared with WireFont in text.dart.
     enum FontFeature {
@@ -613,7 +615,6 @@ extension ResolvedTextField {
 
     var unsupportedParts: [String] {
         var parts = font.unsupportedParts
-        if style == .roundedBorder || style == .squareBorder { parts.append("textFieldStyle") }
         if keyboardType != 0 && inputKeyboard == 0 { parts.append("keyboardType") }
         if contentType != nil && autofillHint.isEmpty { parts.append("textContentType") }
         if lineSpacing != 0 { parts.append("lineSpacing") }

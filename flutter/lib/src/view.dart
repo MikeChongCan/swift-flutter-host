@@ -670,22 +670,31 @@ class UnsupportedBanner extends StatefulWidget {
 class _UnsupportedBannerState extends State<UnsupportedBanner> {
   bool _isOpen = false;
 
+  void _toggle() => setState(() => _isOpen = !_isOpen);
+
   @override
-  Widget build(BuildContext context) => GestureDetector(
-    behavior: HitTestBehavior.opaque,
-    onTap: () => setState(() => _isOpen = !_isOpen),
-    child: Container(
-      color: const Color(0xFFCC0000),
-      padding: const EdgeInsets.all(6),
-      child: SingleChildScrollView(
-        child: Text(
-          _isOpen ? 'Not supported:\n${widget.names.join('\n')}' : '${widget.names.length} not supported',
-          textDirection: TextDirection.ltr,
-          style: const TextStyle(color: Color(0xFFFFFFFF), fontSize: 12),
+  Widget build(BuildContext context) {
+    final caption = _isOpen ? 'Not supported:\n${widget.names.join('\n')}' : '${widget.names.length} not supported';
+    return Semantics(
+      container: true,
+      button: true,
+      label: caption,
+      textDirection: TextDirection.ltr,
+      onTap: _toggle,
+      excludeSemantics: true,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: _toggle,
+        child: Container(
+          color: const Color(0xFFCC0000),
+          padding: const EdgeInsets.all(6),
+          child: SingleChildScrollView(
+            child: Text(caption, textDirection: TextDirection.ltr, style: const TextStyle(color: Color(0xFFFFFFFF), fontSize: 12)),
+          ),
         ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 /// Cuts its child to an area of the scene, also for touches. Without an area it does nothing, but it is there, so the child keeps its state.
@@ -914,7 +923,7 @@ class SwiftTextFieldState extends State<SwiftTextField> {
     final scaler = content.hasResolvedType ? TextScaler.noScaling : MediaQuery.textScalerOf(context);
     final scaledSize = scaler.scale(font.size);
     final style = TextStyle(
-      color: content.color,
+      color: content.squareBorder && !content.isEnabled ? content.color.withValues(alpha: 0.3) : content.color,
       fontSize: font.size,
       fontWeight: font.fontWeight,
       fontStyle: font.fontStyle,
@@ -986,37 +995,68 @@ class SwiftTextFieldState extends State<SwiftTextField> {
         ? child
         : _FieldLine(lines.baseline(ratio), math.max(0.0, lines.pitch - lines.height), child);
 
+    final bordered = content.roundedBorder || content.squareBorder;
+    Widget input = Stack(
+      alignment: bordered && !content.isMultiline ? Alignment.center : AlignmentDirectional.topStart,
+      clipBehavior: Clip.none,
+      children: [
+        ListenableBuilder(
+          listenable: controller,
+          builder: (_, _) => controller.text.isEmpty
+              ? ExcludeSemantics(
+                  child: SizedBox(
+                    width: double.infinity,
+                    child: aligned(Text(
+                      content.placeholder,
+                      textAlign: content.textAlign,
+                      textDirection: content.textDirection,
+                      textScaler: scaler,
+                      maxLines: 1,
+                      strutStyle: strut,
+                      style: style.copyWith(color: placeholderColor),
+                    )),
+                  ),
+                )
+              : const SizedBox.shrink(),
+        ),
+        aligned(editor),
+      ],
+    );
+    if (bordered) {
+      final square = content.squareBorder;
+      final (fill, edge) = switch ((square, dark, content.isEnabled)) {
+        (true, false, _) => (0xFFFFFFFF, 0xFFD9D9D9),
+        (true, true, _) => (0xFF111111, 0xFF171717),
+        (false, false, true) => (0xFFFFFFFF, 0xFFCCCCCC),
+        (false, true, true) => (0xFF000000, 0xFF333333),
+        (false, false, false) => (0xFFFAFAFA, 0xFFCFCFCF),
+        (false, true, false) => (0xFF050505, 0xFF303030),
+      };
+      // The desktop square style has a 1 pt outer rim and softened corners.
+      // The phone rounded style draws one physical pixel inside the field.
+      input = DecoratedBox(
+        decoration: BoxDecoration(
+          color: Color(fill),
+          border: Border.all(
+            color: Color(edge),
+            width: square ? 1 : 1 / ratio,
+            strokeAlign: square ? BorderSide.strokeAlignOutside : BorderSide.strokeAlignInside,
+          ),
+          borderRadius: BorderRadius.circular(square ? 6 : 5),
+        ),
+        child: Padding(
+          padding: EdgeInsets.symmetric(horizontal: square ? 6 : 7, vertical: content.isMultiline ? 4 : 0),
+          child: input,
+        ),
+      );
+    }
     return FieldStop(
       widget.host,
       widget.node,
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: content.isEnabled ? focus.requestFocus : null,
-        child: Stack(
-          clipBehavior: Clip.none,
-          children: [
-            ListenableBuilder(
-              listenable: controller,
-              builder: (_, _) => controller.text.isEmpty
-                  ? ExcludeSemantics(
-                      child: SizedBox(
-                        width: double.infinity,
-                        child: aligned(Text(
-                          content.placeholder,
-                          textAlign: content.textAlign,
-                          textDirection: content.textDirection,
-                          textScaler: scaler,
-                          maxLines: 1,
-                          strutStyle: strut,
-                          style: style.copyWith(color: placeholderColor),
-                        )),
-                      ),
-                    )
-                  : const SizedBox.shrink(),
-            ),
-            aligned(editor),
-          ],
-        ),
+        child: input,
       ),
     );
   }

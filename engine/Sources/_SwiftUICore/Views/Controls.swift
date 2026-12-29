@@ -1090,11 +1090,28 @@ struct _TextInput: View {
         let path = inputs.path
         return _ViewOutputs(layout: inputs.makeLayoutAttribute {
             let env = environment.value
-            var metrics = services.controlMetrics(.textField(fieldStyle(in: env)))
+            let style = fieldStyle(in: env)
+            var metrics = services.controlMetrics(.textField(style))
+            let phoneBorder = env.interfaceFamily == .phone && style == .roundedBorder && kind != .editor
+            if phoneBorder {
+                // The phone bezel is at least 34 pt tall. At large sizes the
+                // filled single-line editor also includes the text leading.
+                metrics.minSize.height = 34
+                metrics.contentInsets = EdgeInsets(top: 4, leading: 7, bottom: 4, trailing: 7)
+            }
             let font = (env.font ?? .body).resolve(env.dynamicTypeSize)
             let black = Color.Resolved(red: 0, green: 0, blue: 0, opacity: 1)
             let line = ResolvedText(string: "X", font: font, color: black, lineLimit: 1, alignment: .leading, strikethrough: false, underline: false)
-            let lineHeight = services.measureText(line, proposal: .unspecified).height
+            var lineHeight = services.measureText(line, proposal: .unspecified).height
+            if phoneBorder, kind == .field {
+                // Round the line once, before display-scale snapping.
+                let filledHeight = (services.textLineMetrics(line)?.height ?? lineHeight).rounded() + 2
+                // A standard-size field need not invalidate layout on every edit.
+                if filledHeight + metrics.contentInsets.vertical > metrics.minSize.height,
+                   case .textField(let field) = content.value, !field.text.isEmpty {
+                    lineHeight = filledHeight
+                }
+            }
             if kind == .verticalField {
                 // The rendered content carries the (observed) current text.
                 guard case .textField(let field) = content.value else { return ControlLayoutComputer(metrics: metrics, path: path, tracer: tracer) }
