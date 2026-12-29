@@ -214,51 +214,56 @@ final class FlexFrameComputer: UnaryLayoutComputer {
         super.init(child: child, path: path, tracer: tracer)
     }
 
-    private static func clampProposal(_ value: CGFloat?, min: CGFloat?, ideal: CGFloat?, max: CGFloat?) -> CGFloat? {
-        guard var value else { return ideal }
-        if let min { value = Swift.max(value, min) }
-        if let max { value = Swift.min(value, max) }
+    private static func clamp(_ value: CGFloat, min: CGFloat?, max: CGFloat?) -> CGFloat {
+        if let min, value < min { return min }
+        if let max, value > max { return max }
         return value
     }
 
     private static func resolve(_ proposed: CGFloat?, child: CGFloat, min: CGFloat?, ideal: CGFloat?, max: CGFloat?) -> CGFloat {
+        guard let proposed else {
+            return clamp(ideal ?? child, min: min, max: max)
+        }
         guard min != nil || max != nil else { return child }
-        let candidate = proposed ?? ideal ?? child
         let lower = min ?? child
         let upper = Swift.max(max ?? child, lower)
-        return Swift.min(Swift.max(candidate, lower), upper)
+        return Swift.min(Swift.max(proposed, lower), upper)
     }
 
     override func computeSize(_ proposal: ProposedViewSize) -> CGSize {
         let l = layout
-        let childProposal = ProposedViewSize(
-            width: Self.clampProposal(proposal.width, min: l.minWidth, ideal: l.idealWidth, max: l.maxWidth),
-            height: Self.clampProposal(proposal.height, min: l.minHeight, ideal: l.idealHeight, max: l.maxHeight)
-        )
-        let childSize = child.sizeThatFits(childProposal)
+        let childSize = child.sizeThatFits(childProposal(proposal))
         return CGSize(
             width: Self.resolve(proposal.width, child: childSize.width, min: l.minWidth, ideal: l.idealWidth, max: l.maxWidth),
             height: Self.resolve(proposal.height, child: childSize.height, min: l.minHeight, ideal: l.idealHeight, max: l.maxHeight)
         )
     }
 
-    override func explicitAlignment(_ key: AlignmentKey, in size: CGSize) -> CGFloat? {
+    private func childProposal(_ proposal: ProposedViewSize, placingIn size: CGSize? = nil) -> ProposedViewSize {
+        func axis(_ value: CGFloat?, size: CGFloat?, min: CGFloat?, ideal: CGFloat?, max: CGFloat?) -> CGFloat? {
+            if let value { return Self.clamp(value, min: min, max: max) }
+            // Measure at the ideal. Without one, only placement offers a
+            // concrete dimension, and only when the frame reached a bound.
+            if let ideal { return ideal }
+            if let size, size == min || size == max { return size }
+            return nil
+        }
         let l = layout
-        let proposal = ProposedViewSize(
-            width: Self.clampProposal(size.width, min: l.minWidth, ideal: l.idealWidth, max: l.maxWidth),
-            height: Self.clampProposal(size.height, min: l.minHeight, ideal: l.idealHeight, max: l.maxHeight)
+        return ProposedViewSize(
+            width: axis(proposal.width, size: size?.width, min: l.minWidth, ideal: l.idealWidth, max: l.maxWidth),
+            height: axis(proposal.height, size: size?.height, min: l.minHeight, ideal: l.idealHeight, max: l.maxHeight)
         )
-        return alignment(key, in: size, proposal: proposal, alignment: l.alignment)
+    }
+
+    override func explicitAlignment(_ key: AlignmentKey, in size: CGSize) -> CGFloat? {
+        let proposal = childProposal(ProposedViewSize(size), placingIn: size)
+        return alignment(key, in: size, proposal: proposal, alignment: layout.alignment)
     }
 
     override func placeChild(in geometry: ViewGeometry, child: LayoutComputer) -> ViewGeometry {
-        let l = layout
-        let proposal = ProposedViewSize(
-            width: Self.clampProposal(geometry.proposal.width, min: l.minWidth, ideal: l.idealWidth, max: l.maxWidth),
-            height: Self.clampProposal(geometry.proposal.height, min: l.minHeight, ideal: l.idealHeight, max: l.maxHeight)
-        )
+        let proposal = childProposal(geometry.proposal, placingIn: geometry.size)
         let childSize = child.sizeThatFits(proposal)
-        return geometry.aligning(childSize: childSize, child: child, container: ViewDimensions(size: geometry.size), alignment: l.alignment, proposal: proposal)
+        return geometry.aligning(childSize: childSize, child: child, container: ViewDimensions(size: geometry.size), alignment: layout.alignment, proposal: proposal)
     }
 
     override func hasSameParameters(as other: LayoutComputer) -> Bool {
