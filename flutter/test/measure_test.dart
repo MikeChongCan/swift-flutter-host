@@ -55,6 +55,36 @@ void main() {
     expect(WireText.read(WireReader(_text('•••••', alignment: 0x08))).isRedacted, isTrue);
   });
 
+  test('two negatively spaced lines collapse together', () {
+    final bytes = _text('One\nTwo', exactHeight: -5);
+    expect(_measure(bytes, 200)[1], 0);
+    final text = WireText.read(WireReader(bytes));
+    final painting = TextPainting(text, text.layout(200, height: 0));
+    final canvas = _Baselines();
+    painting.paint(canvas, 1);
+    painting.dispose();
+    expect(canvas.values, isEmpty);
+  });
+
+  test('zero line height preserves the advance without painting and negative baselines go up', () {
+    for (final height in [0.0, -5.0]) {
+      final bytes = _text('One\nTwo\nThree', exactHeight: height);
+      final metrics = _measure(bytes, 200);
+      expect(metrics[0], greaterThan(0));
+      expect(metrics[1], 3 * height);
+      final text = WireText.read(WireReader(bytes));
+      final painting = TextPainting(text, text.layout(200, height: 0));
+      final canvas = _Baselines();
+      painting.paint(canvas, 1);
+      painting.dispose();
+      if (height == 0) {
+        expect(canvas.values, isEmpty);
+      } else {
+        expect(canvas.values, [15, 10, 5]);
+      }
+    }
+  });
+
   testWidgets('exact height applies to the first line and every following line', (tester) async {
     for (final height in [15.5, 28.0]) {
       final visible = _text('A', exactHeight: height);

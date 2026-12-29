@@ -130,7 +130,16 @@ final class TextLayoutComputer: LayoutComputer {
     }
 
     private func sizeOfLines(_ proposal: ProposedViewSize) -> CGSize {
-        let size = naturalSize(width: proposal.width)
+        var size = naturalSize(width: proposal.width)
+        if text.usesProposedHeight {
+            // Bound the native infinite ideal height at the layout boundary.
+            size.height = proposal.height ?? 0
+            return size
+        }
+        if let pitch = text.exactLineHeight, pitch <= 0 {
+            if pitch == 0 { size.height = 0 }
+            return size
+        }
         // SwiftUI: text shows only as many lines as fit the proposed height (at least one).
         guard let height = proposal.height, height.isFinite, size.height > height, (text.lineLimit ?? 2) > 1 else { return size }
         if hasInlineImages, let lineMetrics {
@@ -159,6 +168,14 @@ final class TextLayoutComputer: LayoutComputer {
             return text.layoutDirection == .rightToLeft ? size.width : 0
         }
         guard key.axis == .vertical else { return nil }
+        if key == VerticalAlignment.lastTextBaseline.key {
+            if text.usesProposedHeight || text.exactLineHeight == 0 { return firstBaseline }
+            if let pitch = text.exactLineHeight, pitch < 0 {
+                // A two-line negative block collapses but keeps both baselines.
+                let height = naturalSize(width: size.width).height
+                return firstBaseline + (height == 0 ? pitch : height - pitch)
+            }
+        }
         if hasInlineImages && (key == VerticalAlignment.firstTextBaseline.key || key == VerticalAlignment.lastTextBaseline.key) {
             var visible = text
             if naturalSize(width: size.width).height > size.height + 0.01, let lineMetrics {

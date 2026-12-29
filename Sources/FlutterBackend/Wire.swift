@@ -572,7 +572,7 @@ extension ResolvedText {
             }
         }
         if baselineOffset != 0 { parts.append("baselineOffset") }
-        if exactLineHeight != nil && font.name != nil { parts.append("lineHeight with a custom font") }
+        if let exactLineHeight, exactLineHeight != 0 && font.name != nil { parts.append("lineHeight with a custom font") }
         if lineSpacing != 0 { parts.append("lineSpacing") }
         if background != nil { parts.append("text background") }
         if minimumScaleFactor != 1 { parts.append("minimumScaleFactor") }

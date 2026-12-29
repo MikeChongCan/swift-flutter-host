@@ -1582,6 +1582,23 @@ struct Batch {
         #expect(Wire.TextFlag.all.reduce(0) { $0 + Int($1) } == Int(Wire.TextFlag.all.reduce(0, |)))
     }
 
+    @Test func specialLineHeightsDoNotReportOrInherit() {
+        let host = session(VStack {
+            Text("Zero").lineHeight(.exact(points: 0))
+            Text("Negative").lineHeight(.exact(points: -5))
+            Text("Not a number").lineHeight(.exact(points: .nan)).frame(height: 100)
+            Text("Infinite").lineHeight(.exact(points: .infinity)).frame(height: 100)
+        }.lineHeight(.exact(points: 40)))
+        defer { host.tearDown() }
+        let batch = frame(host, 100)
+        #expect(batch.reports.isEmpty)
+        #expect(batch.textFlags["Not a number"] == 0)
+        for name in ["Zero", "Negative", "Infinite"] {
+            #expect(batch.textFlags[name] == Wire.TextFlag.exactLineHeight)
+        }
+        #expect(batch.frames.values.allSatisfy { $0.width.isFinite && $0.height.isFinite })
+    }
+
     @Test func exactLineHeightSelectsTheHeightSlotOnlyInItsSubtree() {
         let batch = frame(session(VStack {
             Text("Fixed").lineHeight(.exact(points: 32))

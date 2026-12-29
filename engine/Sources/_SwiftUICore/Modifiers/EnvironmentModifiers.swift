@@ -250,8 +250,7 @@ extension View {
     public func lineHeight(_ height: Text.LineHeight?) -> some View {
         transformEnvironment(\.self) { values in
             switch height {
-            case .exact(let points)? where points > 0 && points.isFinite: values[LineHeightKey.self] = points
-            case .exact?: UnsupportedNotes.shared.add("lineHeight: expected positive finite points")
+            case .exact(let points)?: values[LineHeightKey.self] = points
             case nil: values[LineHeightKey.self] = nil
             }
         }

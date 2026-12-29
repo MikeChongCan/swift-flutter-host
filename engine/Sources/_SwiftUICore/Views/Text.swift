@@ -258,6 +258,7 @@ public struct ResolvedText: Hashable, Sendable {
     /// Markdown link of uniformly styled text.
     public var link: URL? = nil
     public var exactLineHeight: CGFloat? = nil
+    var usesProposedHeight = false
     /// Extra space between lines.
     public var lineSpacing: CGFloat = 0
     public var truncationMode: TruncationMode = .tail
@@ -320,6 +321,7 @@ public struct ResolvedText: Hashable, Sendable {
         TextLayoutKey(string: string, font: font, lineLimit: lineLimit, layoutDirection: layoutDirection,
                       tracking: tracking, runFonts: runs.map(\.font), runTracking: runs.map(\.tracking),
                       runImages: runs.map { $0.image.map(TextLayoutKey.InlineImage.init) },
+                      exactLineHeight: exactLineHeight, usesProposedHeight: usesProposedHeight,
                       lineSpacing: lineSpacing, minimumScaleFactor: minimumScaleFactor)
     }
 }
@@ -346,6 +348,8 @@ struct TextLayoutKey: Hashable {
         }
     }
     var runImages: [InlineImage?] = []
+    var exactLineHeight: CGFloat?
+    var usesProposedHeight: Bool
     var lineSpacing: CGFloat = 0
     var minimumScaleFactor: CGFloat = 1
 }
@@ -671,7 +675,17 @@ public struct Text: Equatable {
             background: background,
             link: link
         )
-        resolved.exactLineHeight = environment[LineHeightKey.self]
+        if let points = environment[LineHeightKey.self] {
+            if points.isFinite {
+                resolved.exactLineHeight = points
+            } else {
+                // Keep nonfinite advances out of shaping and the wire. In a
+                // finite frame NaN shows one line and infinity shows no ink.
+                resolved.usesProposedHeight = true
+                if points.isNaN { resolved.lineLimit = 1 }
+                else { resolved.exactLineHeight = 0 }
+            }
+        }
         resolved.lineSpacing = environment.lineSpacing
         if environment.interfaceFamily == .phone { resolved.layoutDirection = environment.layoutDirection }
         resolved.truncationMode = environment.truncationMode

@@ -237,7 +237,10 @@ class WireText {
   final double tracking, lineSpacing;
   final String string;
 
-  late final SystemLines? lines = _flags & _TextFlag.exactLineHeight != 0 ? font.lines(exactHeight: lineSpacing) : font.lines(spacing: lineSpacing);
+  bool get _exact => _flags & _TextFlag.exactLineHeight != 0;
+  // Native text collapses a pair of lines with negative advance.
+  bool _collapsed(ui.Paragraph paragraph) => _exact && (lineSpacing == 0 || (lineSpacing < 0 && paragraph.numberOfLines == 2));
+  late final SystemLines? lines = _exact ? font.lines(exactHeight: lineSpacing) : font.lines(spacing: lineSpacing);
 
   ui.Paragraph layout(double width, {double? height}) {
     // SkParagraph discards the lines of centred and right-aligned text at infinite width.
@@ -245,7 +248,9 @@ class WireText {
     final paragraph = _layoutWithLimit(width, lineLimit, alignment: alignment);
     // Flutter rounds advances to whole points. A frame that holds the native
     // paragraph already needs no truncation, even if the logical pitch is taller.
-    if (height == null) return paragraph;
+    // Zero advance never consumes a line budget. A negative advance
+    // positions successive baselines above the first one.
+    if (height == null || (_exact && lineSpacing <= 0)) return paragraph;
     if (symbols.isEmpty && height >= paragraph.height) return paragraph;
     final budget = _inline(paragraph)?.linesFitting(height) ?? lines?.linesFitting(height);
     if (budget == null || paragraph.numberOfLines <= budget) return paragraph;
@@ -373,7 +378,8 @@ class WireText {
     ui.TextStyle style([_Decoration? line]) => ui.TextStyle(
       color: color,
       fontSize: font.size,
-      height: lines?.multiplier,
+      // Shape at the font's natural height for nonpositive advances.
+      height: _exact && lineSpacing <= 0 ? null : lines?.multiplier,
       fontWeight: line?.weight == null ? font.fontWeight : ui.FontWeight.values[line!.weight! ~/ 100 - 1],
       fontStyle: font.fontStyle,
       fontFamily: font.family,
@@ -488,6 +494,7 @@ class TextPainting {
   late final _InlineLayout? _inline = text._inline(paragraph);
 
   void paint(ui.Canvas canvas, double scale) {
+    if (text._collapsed(paragraph)) return;
     final metrics = text.lines;
     final count = paragraph.numberOfLines;
     if (text.isRedacted) {
@@ -777,7 +784,7 @@ int measureText(Pointer<Uint8> bytes, int length, double width, Pointer<Float> r
       final lines = text.lines;
       final inline = text._inline(effective);
       result[0] = effective.longestLine;
-      result[1] = inline?.height ?? lines?.paragraphHeight(effective) ?? effective.height;
+      result[1] = text._collapsed(effective) ? 0 : inline?.height ?? lines?.paragraphHeight(effective) ?? effective.height;
       result[2] = inline?.baselines.firstOrNull ?? lines?.ascent ?? effective.alphabeticBaseline;
       result[3] = lines?.pitch ?? effective.getLineMetricsAt(0)?.height ?? effective.height;
       if (inline != null && inline.baselines.isNotEmpty) result[4] = inline.baselines.last;

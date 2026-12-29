@@ -211,7 +211,13 @@ public final class HeadlessBackend: RenderBackend {
         let lines = layoutLines(text.string, charWidth: charWidth, maxWidth: proposal.width, lineLimit: text.lineLimit)
         let width = lines.map { CGFloat($0.count) * charWidth }.max() ?? 0
         let count = CGFloat(max(lines.count, 1, text.minimumLines ?? 0))
-        return CGSize(width: min(width, proposal.width ?? .infinity).rounded(.up), height: count * lineHeight + (count - 1) * text.lineSpacing)
+        let height: CGFloat
+        if let pitch = text.exactLineHeight {
+            height = pitch < 0 && count == 2 ? 0 : count * pitch
+        } else {
+            height = count * lineHeight + (count - 1) * text.lineSpacing
+        }
+        return CGSize(width: min(width, proposal.width ?? .infinity).rounded(.up), height: height)
     }
 
     func layoutLines(_ string: String, charWidth: CGFloat, maxWidth: CGFloat?, lineLimit: Int?) -> [String] {
