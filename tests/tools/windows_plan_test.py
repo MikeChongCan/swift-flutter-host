@@ -10,6 +10,9 @@ spec.loader.exec_module(plan)
 
 class WindowsPlan(unittest.TestCase):
     def setUp(self):
+        snapshots = mock.patch.object(plan, "snapshot", return_value={})
+        self.snapshot = snapshots.start()
+        self.addCleanup(snapshots.stop)
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.folder = Path(self.temp.name)
@@ -133,6 +136,64 @@ sys.exit(3)
 ''' % stream, seconds=0.06)
                 self.assertEqual(status, 3)
                 self.assertEqual(self.kills, [])
+
+    def stalled(self, kill_status, *, alive=False, after=None, hold_pipe=False):
+        # The handle is unsignalled when taskkill returns, even on success.
+        process = mock.Mock(pid=10, stdout=io.BytesIO(b"[Planning 1/2]\n"))
+        process.poll.return_value = None
+        if alive:
+            process.wait.side_effect = subprocess.TimeoutExpired("swift", 1)
+        else:
+            process.wait.return_value = 1
+        # Keep an output handle open through the planning timeout.
+        release = threading.Event()
+        def read(size):
+            release.wait(2)
+            return b""
+        process.stderr = mock.Mock(read=read)
+        def kill(command, **kwargs):
+            if not hold_pipe: release.set()
+            return subprocess.CompletedProcess(command, kill_status)
+        self.taskkill.stop()
+        second = mock.Mock(stdout=io.BytesIO(b"done"), stderr=io.BytesIO())
+        second.wait.return_value = 0
+        before = {10: (1, 100), 11: (10, 101), 12: (11, 102)}
+        self.snapshot.side_effect = lambda *args: before if self.snapshot.call_count == 1 else (after or {})
+        self.log = io.StringIO()
+        try:
+            with mock.patch.object(plan.subprocess, "Popen", side_effect=[process, second]) as start, \
+                 mock.patch.object(plan.subprocess, "run", side_effect=kill), \
+                 mock.patch.object(plan, "STOP_SECONDS", 0.05), mock.patch.object(sys, "stderr", self.log):
+                status = self.run_script("", seconds=0.02)
+                process.wait.assert_any_call(timeout=0.05)
+                return status, start.call_count
+        finally:
+            release.set()
+
+    def test_unrelated_process_with_reused_parent_pid(self):
+        tree = {10: 100, 11: 110}
+        self.assertEqual(plan.descendants(tree, {11: (1, 200), 12: (11, 201)}), [])
+
+    def test_all_ended(self):
+        self.assertEqual(self.stalled(0), (0, 2))
+        self.assertIn("No surviving", self.log.getvalue())
+
+    def test_taskkill_reported_already_missing_child(self):
+        # A later process using the same PID is unrelated.
+        self.assertEqual(self.stalled(128, after={11: (9, 200)}), (0, 2))
+        self.assertIn("taskkill returned 128", self.log.getvalue())
+
+    def test_still_alive_even_when_taskkill_succeeds(self):
+        self.assertEqual(self.stalled(0, alive=True), (1, 1))
+        self.assertIn("still alive", self.log.getvalue())
+
+    def test_surviving_grandchild_prevents_restart_even_with_closed_pipes(self):
+        self.assertEqual(self.stalled(1, after={12: (11, 102)}), (1, 1))
+        self.assertIn("live processes [12]", self.log.getvalue())
+
+    def test_inherited_pipe_has_a_deadline(self):
+        self.assertEqual(self.stalled(1, hold_pipe=True), (0, 2))
+        self.assertIn("pipes did not close", self.log.getvalue())
 
     def test_failed_taskkill_returns_failure_without_retry(self):
         def refuse(command, **kwargs):
