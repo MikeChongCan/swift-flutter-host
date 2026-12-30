@@ -239,6 +239,7 @@ public struct Path: Equatable, Sendable {
 public protocol Shape: View, Animatable {
     func path(in rect: CGRect) -> Path
     func sizeThatFits(_ proposal: ProposedViewSize) -> CGSize
+    var layoutDirectionBehavior: LayoutDirectionBehavior { get }
 }
 
 /// Shapes that can be inset (needed by `strokeBorder`).
@@ -314,6 +315,7 @@ extension Shape {
 }
 
 public struct _InsetShape<Base: Shape>: InsettableShape {
+    public var layoutDirectionBehavior: LayoutDirectionBehavior { base.layoutDirectionBehavior }
     let base: Base
     let inset: CGFloat
     public func path(in rect: CGRect) -> Path {
@@ -330,6 +332,7 @@ extension Shape {
 }
 
 public struct _TrimmedShape<Base: Shape>: Shape {
+    public var layoutDirectionBehavior: LayoutDirectionBehavior { base.layoutDirectionBehavior }
     let base: Base
     var from: CGFloat
     var to: CGFloat
@@ -341,12 +344,14 @@ public struct _TrimmedShape<Base: Shape>: Shape {
 }
 
 public struct _OffsetShape<Base: Shape>: Shape {
+    public var layoutDirectionBehavior: LayoutDirectionBehavior { base.layoutDirectionBehavior }
     let base: Base
     let offset: CGSize
     public func path(in rect: CGRect) -> Path { base.path(in: rect).offsetBy(dx: offset.width, dy: offset.height) }
 }
 
 public struct _RotatedShape<Base: Shape>: Shape {
+    public var layoutDirectionBehavior: LayoutDirectionBehavior { base.layoutDirectionBehavior }
     let base: Base
     let angle: Angle
     let anchor: UnitPoint
@@ -358,6 +363,7 @@ public struct _RotatedShape<Base: Shape>: Shape {
 }
 
 public struct _ScaledShape<Base: Shape>: Shape {
+    public var layoutDirectionBehavior: LayoutDirectionBehavior { base.layoutDirectionBehavior }
     let base: Base
     let scale: CGSize
     let anchor: UnitPoint
@@ -371,7 +377,11 @@ public struct _ScaledShape<Base: Shape>: Shape {
 /// Type-erased shape.
 public struct AnyShape: Shape {
     let make: @MainActor (CGRect) -> Path
-    public init<S: Shape>(_ shape: S) { make = { shape.path(in: $0) } }
+    public let layoutDirectionBehavior: LayoutDirectionBehavior
+    public init<S: Shape>(_ shape: S) {
+        make = { shape.path(in: $0) }
+        layoutDirectionBehavior = shape.layoutDirectionBehavior
+    }
     public func path(in rect: CGRect) -> Path { make(rect) }
 }
 
@@ -391,6 +401,7 @@ public struct _ShapeView<S: Shape, Style: ShapeStyle>: View {
         let inputs = inputs.with(path: typeName(S.self))
         let environment = inputs.environment
         let geometry = inputs.geometry
+        let supportsCustomPaint = inputs.host.renderer.backend.supportsCompositing
         // Animatable shapes (trim, custom animatableData) interpolate per frame.
         // Layout measures the target shape; drawing uses the animated one (the same attribute when
         // the shape doesn't animate).
@@ -400,7 +411,8 @@ public struct _ShapeView<S: Shape, Style: ShapeStyle>: View {
             let shapeView = view.attribute.value
             let size = geometry.value.size
             let paint = shapeView.style._resolvePaint(in: environment.value)
-            var path = shape.value.path(in: CGRect(origin: .zero, size: size))
+            let direction = environment.value.layoutDirection
+            var path = shape.value.path(in: CGRect(origin: .zero, size: size), layoutDirection: direction)
             if shape.value is ContainerRelativeShape || (shape.value as? _InsetShape<ContainerRelativeShape>) != nil,
                let container = environment.value._containerShape {
                 let inset = (shape.value as? _InsetShape<ContainerRelativeShape>)?.inset ?? 0
@@ -408,15 +420,22 @@ public struct _ShapeView<S: Shape, Style: ShapeStyle>: View {
             }
             var gradient: ResolvedGradient?
             var color: Color.Resolved?
+            var customPaint: ResolvedPaint?
             switch paint {
             case .color(let c): color = c
             case .gradient(let g): gradient = g
+            case .mesh, .shader:
+                if supportsCustomPaint { customPaint = paint } else { color = paint.colorValue }
             }
-            let shadow = shapeView.style._resolveShadow(in: environment.value)
+            var shadow = shapeView.style._resolveShadow(in: environment.value)
+            if shadow?.isInner == true, !supportsCustomPaint {
+                UnsupportedNotes.shared.add("ShapeStyle.shadow: inner shadows require the Flutter renderer")
+                shadow = nil
+            }
             if let stroke = shapeView.stroke {
-                return .shape(ResolvedShape(path: path, fill: nil, stroke: color, lineWidth: stroke.lineWidth, gradient: gradient, strokeStyle: stroke, shadow: shadow, pathSize: size))
+                return .shape(ResolvedShape(path: path, fill: nil, stroke: color, lineWidth: stroke.lineWidth, gradient: gradient, customPaint: customPaint, strokeStyle: stroke, shadow: shadow, pathSize: size))
             }
-            return .shape(ResolvedShape(path: path, fill: color, stroke: nil, lineWidth: 0, gradient: gradient, shadow: shadow, pathSize: size))
+            return .shape(ResolvedShape(path: path, fill: color, stroke: nil, lineWidth: 0, gradient: gradient, customPaint: customPaint, shadow: shadow, pathSize: size))
         }
         let tracer = inputs.tracer
         let path = inputs.path

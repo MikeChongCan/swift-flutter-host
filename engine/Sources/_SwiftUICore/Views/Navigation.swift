@@ -30,7 +30,22 @@ public struct ColumnWidthKey: PreferenceKey {
 
 public enum NavigationBarItem { public enum TitleDisplayMode: Sendable { case automatic, inline, large } }
 
+private struct NavigationLinkIndicatorVisibilityKey: EnvironmentKey {
+    static let defaultValue = Visibility.automatic
+}
+
+extension EnvironmentValues {
+    public var navigationLinkIndicatorVisibility: Visibility {
+        get { self[NavigationLinkIndicatorVisibilityKey.self] }
+        set { self[NavigationLinkIndicatorVisibilityKey.self] = newValue }
+    }
+}
+
 extension View {
+    public func navigationLinkIndicatorVisibility(_ visibility: Visibility) -> some View {
+        environment(\.navigationLinkIndicatorVisibility, visibility)
+    }
+
     public func navigationTitle(_ title: Text) -> some View { preference(key: NavigationTitleKey.self, value: title) }
     @_disfavoredOverload public func navigationTitle<S: StringProtocol>(_ title: S) -> some View { preference(key: NavigationTitleKey.self, value: Text(title)) }
     public func navigationTitle(_ titleKey: LocalizedStringKey) -> some View { preference(key: NavigationTitleKey.self, value: Text(titleKey)) }
@@ -73,14 +88,40 @@ public struct NavigationPath: Equatable {
 final class NavigationDestinations {
     // Signed in screen coordinates. Android accepts a drag from either edge.
     var backOffset: CGFloat = 0
+    private struct TransitionRecord: Equatable {
+        let value: AnyHashable
+        let style: NavigationTransitionStyle
+    }
+
     var builders: [ObjectIdentifier: Attribute<(Any) -> AnyView>] = [:]
     @ObservationIgnored var direct: [AnyHashable: AnyView] = [:]
+    private var transitions: [Int: TransitionRecord] = [:]
 
     func view(for value: AnyHashable) -> AnyView? {
         if let direct = direct[value] { return direct }
         let base = value.base
         let key = ObjectIdentifier(type(of: base))
         return builders[key]?.value(base)
+    }
+
+    func transition(for value: AnyHashable, at index: Int) -> NavigationTransitionStyle {
+        if let direct = direct[value] { return direct.navigationTransitionStyle ?? .automatic }
+        guard let record = transitions[index], record.value == value else { return .automatic }
+        return record.style
+    }
+
+    func recordTransition(_ style: NavigationTransitionStyle, for value: AnyHashable, at index: Int) {
+        guard direct[value] == nil else { return }
+        if style == .automatic {
+            if transitions[index] != nil { transitions[index] = nil }
+        } else {
+            let record = TransitionRecord(value: value, style: style)
+            if transitions[index] != record { transitions[index] = record }
+        }
+    }
+
+    func discardTransition(for value: AnyHashable, at index: Int) {
+        if transitions[index]?.value == value { transitions[index] = nil }
     }
 }
 
@@ -137,6 +178,7 @@ public struct NavigationStack<Root: View>: View {
     @State private var internalPath: [AnyHashable] = []
     @State private var destinations = NavigationDestinations()
     @State private var directCounter = 0
+    @State private var matchRegistry = NavigationMatchRegistry()
     @Environment(\.interfaceFamily) private var family
     @Environment(\.layoutDirection) private var direction
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -187,12 +229,29 @@ public struct NavigationStack<Root: View>: View {
         )
         if family == .phone {
             GeometryReader { proxy in
+                let values = path.wrappedValue
+                // A value builder belongs to the root's view list, which this reader is
+                // about to produce. Resolve builders in their individual ForEach slots.
+                let styles = values.enumerated().map { destinations.transition(for: $0.element, at: $0.offset) }
+                let viewport = proxy.frame(in: .global)
+                let zooms = styles.enumerated().map { index, style in
+                    style.source.flatMap { matchRegistry.transition(source: $0, page: index, viewport: viewport) }
+                }
                 ZStack {
-                    phoneLevel(0, content: AnyView(root), depth: depth, proxy: proxy)
-                    ForEach(Array(path.wrappedValue.enumerated()), id: \.offset) { index, value in
-                        phoneLevel(index + 1, content: destination(for: value), depth: depth, proxy: proxy)
+                    phoneLevel(0, content: AnyView(root), depth: depth, proxy: proxy, style: .automatic, zoom: nil,
+                               covering: styles.first, coveredBy: zooms.first.flatMap { $0 } == nil ? nil : styles.first?.source)
+                    ForEach(Array(values.enumerated()), id: \.offset) { index, value in
+                        let page = destination(for: value)
+                        let style = page.navigationTransitionStyle ?? .automatic
+                        let zoom = style.source.flatMap { matchRegistry.transition(source: $0, page: index, viewport: viewport) }
+                        let nextIndex = index + 1
+                        let covering = styles.indices.contains(nextIndex) ? styles[nextIndex] : nil
+                        let coveredBy = zooms.indices.contains(nextIndex) && zooms[nextIndex] != nil ? covering?.source : nil
+                        phoneLevel(nextIndex, content: page, depth: depth, proxy: proxy, style: style, zoom: zoom,
+                                   covering: covering, coveredBy: coveredBy)
                             .environment(\.dismiss, DismissAction { if path.wrappedValue.count > index { path.wrappedValue.removeLast(path.wrappedValue.count - index) } })
                             .environment(\.isPresented, true)
+                            .modifier(NavigationTransitionRecorder(destinations: destinations, path: path, index: index, value: value, style: style))
                     }
                 }
                 .animation(reduceMotion ? nil : .easeInOut(duration: 0.35), value: depth)
@@ -217,12 +276,17 @@ public struct NavigationStack<Root: View>: View {
         // macOS: titles go to the window title and toolbar items (plus a back button) to the
         // window toolbar; only the visible level contributes. Like SwiftUI, a stack without
         // toolbar items keeps the plain title bar, and each level centers its content.
-        ZStack {
-            level(0, content: AnyView(root), depth: depth)
-            ForEach(Array(path.wrappedValue.enumerated()), id: \.offset) { index, value in
-                level(index + 1, content: destination(for: value), depth: depth)
+        let values = path.wrappedValue
+        let crossFading = values.last.map { destinations.transition(for: $0, at: depth - 1) } == .crossFade && !reduceMotion
+        return ZStack {
+            level(0, content: AnyView(root), depth: depth, showPrevious: crossFading)
+            ForEach(Array(values.enumerated()), id: \.offset) { index, value in
+                let page = destination(for: value)
+                level(index + 1, content: page, depth: depth, showPrevious: crossFading)
                     .environment(\.dismiss, DismissAction { if path.wrappedValue.count > index { path.wrappedValue.removeLast(path.wrappedValue.count - index) } })
                     .environment(\.isPresented, true)
+                    .modifier(NavigationTransitionRecorder(destinations: destinations, path: path, index: index, value: value,
+                                                           style: page.navigationTransitionStyle ?? .automatic))
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -233,7 +297,9 @@ public struct NavigationStack<Root: View>: View {
         }
     }
 
-    private func phoneLevel(_ index: Int, content: AnyView, depth: Int, proxy: GeometryProxy) -> some View {
+    private func phoneLevel(_ index: Int, content: AnyView, depth: Int, proxy: GeometryProxy,
+                            style: NavigationTransitionStyle, zoom: AnyTransition?,
+                            covering: NavigationTransitionStyle?, coveredBy: MatchKey?) -> some View {
         let active = index == depth
         let width = proxy.size.width
         let sides = proxy.safeAreaInsets
@@ -245,8 +311,12 @@ public struct NavigationStack<Root: View>: View {
         }
         let progress = reduceMotion ? 0 : destinations.backOffset * (direction == .rightToLeft ? -1 : 1)
         let revealed = index == depth - 1 ? abs(progress) : 0
-        let offset = active ? width * progress : -width * 0.3 * (1 - revealed)
+        let offset = active ? width * progress : (covering?.retainsSourcePosition == true ? 0 : -width * 0.3 * (1 - revealed))
+        let slide = AnyTransition.move(edge: direction == .rightToLeft ? .leading : .trailing)
+        let transition = zoom ?? (style.retainsSourcePosition ? .opacity : slide)
         return _PhoneNavigationLevel(content: content, pop: index == 0 ? nil : pop, inlineByDefault: isPresented)
+            .environment(\.navigationMatchScope, NavigationMatchScope(registry: matchRegistry, page: index, coveredBy: reduceMotion ? nil : coveredBy))
+            .environment(\.mountedNavigationTransition, index == 0 || style == .custom ? nil : style)
             .frame(maxWidth: maxWidth, maxHeight: .infinity)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .backgroundPreferenceValue(PhoneGroupedListKey.self) { grouped in
@@ -260,18 +330,47 @@ public struct NavigationStack<Root: View>: View {
             .modifier(EdgePop(index: index, width: width, direction: direction, pop: pop))
             .accessibilityHidden(!active)
             .transformPreference(NavigationBackKey.self) { if !active { $0 = [] } }
+            .transformPreference(TabScrollOffsetKey.self) { if !active { $0 = nil } }
             .offset(x: offset)
-            .transition(.move(edge: direction == .rightToLeft ? .leading : .trailing))
+            .modifier(_TransitionModifier(transition: transition, followsTransitionUpdates: style.source != nil))
+            ._unsupported(!reduceMotion && style.source != nil && zoom == nil, "navigationTransition zoom without a unique visible source")
     }
 
-    private func level(_ index: Int, content: AnyView, depth: Int) -> some View {
-        content
+    private func level(_ index: Int, content: AnyView, depth: Int, showPrevious: Bool) -> some View {
+        let crossFade = index > 0 && content.navigationTransitionStyle == .crossFade
+        let transition: AnyTransition = crossFade && !reduceMotion ? .opacity.animation(.easeInOut(duration: 0.25)) : .opacity
+        return content
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .opacity(index == depth ? 1 : 0)
+            .opacity(index == depth || (showPrevious && index == depth - 1) ? 1 : 0)
             .allowsHitTesting(index == depth)
+            .accessibilityHidden(index != depth)
+            .environment(\.mountedNavigationTransition, crossFade ? .crossFade : nil)
             .transformPreference(NavigationTitleKey.self) { if index != depth { $0 = nil } }
             .transformPreference(ToolbarItemsKey.self) { if index != depth { $0 = [] } }
-            .transition(.opacity)
+            .transition(transition)
+    }
+}
+
+private struct NavigationTransitionRecorder: ViewModifier {
+    let destinations: NavigationDestinations
+    let path: Binding<[AnyHashable]>
+    let index: Int
+    let value: AnyHashable
+    let style: NavigationTransitionStyle
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: style, initial: true) { _, style in
+                if isCurrent { destinations.recordTransition(style, for: value, at: index) }
+            }
+            .onDisappear {
+                if !isCurrent { destinations.discardTransition(for: value, at: index) }
+            }
+    }
+
+    private var isCurrent: Bool {
+        let values = path.wrappedValue
+        return values.indices.contains(index) && values[index] == value
     }
 }
 
@@ -283,6 +382,7 @@ public struct NavigationLink<Label: View, Destination: View>: View {
     @Environment(\.listContext) private var listContext
     @Environment(\.layoutDirection) private var direction
     @Environment(\.phoneListLinkMetrics) private var rowMetrics
+    @Environment(\.navigationLinkIndicatorVisibility) private var indicator
 
     public init(@ViewBuilder destination: () -> Destination, @ViewBuilder label: () -> Label) {
         self.label = label()
@@ -321,19 +421,12 @@ public struct NavigationLink<Label: View, Destination: View>: View {
 
     public var body: some View {
         if listContext?.style.isPhone == true {
-            let rtl = direction == .rightToLeft
             Button { activate() } label: {
                 label
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.trailing, 22)
+                    .padding(.trailing, indicator == .hidden ? 0 : 22)
                     .overlay(alignment: .trailing) {
-                        PhoneLinkChevron(rtl: rtl)
-                            .stroke(Color.secondary.opacity(0.5), style: StrokeStyle(
-                                lineWidth: PhoneMetrics.linkStroke, lineCap: .round, lineJoin: .round))
-                            .frame(width: PhoneMetrics.linkChevron.width, height: PhoneMetrics.linkChevron.height)
-                            .frame(width: PhoneMetrics.linkAccessoryWidth)
-                            .accessibilityHidden(true)
-                            .allowsHitTesting(false)
+                        if indicator != .hidden { disclosureIndicator.frame(width: PhoneMetrics.linkAccessoryWidth) }
                     }
                     .padding(rowMetrics?.insets ?? EdgeInsets())
                     .frame(maxWidth: .infinity, minHeight: rowMetrics?.minimumHeight)
@@ -346,14 +439,31 @@ public struct NavigationLink<Label: View, Destination: View>: View {
                 HStack {
                     label
                     Spacer(minLength: 0)
+                    if indicator == .visible { disclosureIndicator }
                 }
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
         } else {
             // Outside lists, a navigation link is a regular button.
-            Button { activate() } label: { label }
+            Button { activate() } label: {
+                if indicator == .visible {
+                    HStack {
+                        label
+                        disclosureIndicator
+                    }
+                } else { label }
+            }
         }
+    }
+
+    private var disclosureIndicator: some View {
+        PhoneLinkChevron()
+            .stroke(Color.secondary.opacity(0.5), style: StrokeStyle(
+                lineWidth: PhoneMetrics.linkStroke, lineCap: .round, lineJoin: .round))
+            .frame(width: PhoneMetrics.linkChevron.width, height: PhoneMetrics.linkChevron.height)
+            .accessibilityHidden(true)
+            .allowsHitTesting(false)
     }
 }
 
@@ -645,16 +755,14 @@ public struct NavigationView<Content: View>: View {
 
 /// Inset the centerline by half the stroke to keep the round ends in the accessory box.
 private struct PhoneLinkChevron: Shape {
-    let rtl: Bool
-
+    // The Shape renderer mirrors this path in right-to-left environments.
     func path(in rect: CGRect) -> Path {
         let inset = PhoneMetrics.linkStroke / 2
         let box = rect.insetBy(dx: inset, dy: inset)
-        let base = rtl ? box.maxX : box.minX
         return Path {
-            $0.move(to: CGPoint(x: base, y: box.minY))
-            $0.addLine(to: CGPoint(x: rtl ? box.minX : box.maxX, y: box.midY))
-            $0.addLine(to: CGPoint(x: base, y: box.maxY))
+            $0.move(to: CGPoint(x: box.minX, y: box.minY))
+            $0.addLine(to: CGPoint(x: box.maxX, y: box.midY))
+            $0.addLine(to: CGPoint(x: box.minX, y: box.maxY))
         }
     }
 }

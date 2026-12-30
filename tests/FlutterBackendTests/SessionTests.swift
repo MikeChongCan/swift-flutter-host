@@ -23,10 +23,17 @@ import SwiftUIUIKit
 /// Reads the operations of a batch as Dart does.
 struct Batch {
     var destroyed: Set<Int32> = []
+    var inputKinds: [Int32: UInt8] = [:]
+    var spatial: Set<Int32> = []
+    var transitionBlurs: [Int32: Float] = [:]
+    var presentationScale: [Int32: Float] = [:]
     var presentationY: [Int32: Float] = [:]
     var sheetExpansion: [Int32: Float] = [:]
     var sheetBottomRadii: [Int32: Float] = [:]
     var sheetGlassRadii: [Int32: Float] = [:]
+    var backgroundExtensions: [Int32: [Float]] = [:]
+    var scrollEdgeBands: [Int32: [(style: UInt8, width: Float)]] = [:]
+    var glassSurfaces: [(variant: UInt8, container: Int32, spacing: Float, shape: Int32, union: Int32, flags: UInt8)] = []
     var scales: [Int32: CGSize] = [:]
     var scheme: UInt8?
     var editorRuns: [Int32: [(Range<Int>, UInt16)]] = [:]
@@ -34,6 +41,8 @@ struct Batch {
     var fieldOptions: [Int32: (label: UInt8, dark: Bool)] = [:]
     var inputLabels: [Int32: [String]] = [:]
     var customContent: [Int32: [AccessibilityCustomContentEntry]] = [:]
+    var hover: Set<Int32> = []
+    var help: [Int32: String] = [:]
     var keyInterest: Bool?
     var focusable: [Int32: Bool] = [:]
     private(set) var batchCount = 0
@@ -64,10 +73,13 @@ struct Batch {
         let color: UInt32
     }
     var transfers: [Int32: UInt8] = [:]
+    var dragPoints: [Int32: (CGPoint, String)] = [:], dropPoints: [Int32: (CGPoint, String)] = [:]
     var gestures: [Int32: UInt8] = [:]
     var children: [Int32: [Int32]] = [:]
     var shapeFills: [Int32: UInt32] = [:]
     var drawingTags: [UInt8] = []
+    var shaderAssets: [String] = []
+    var shaderKinds: [UInt8] = []
     var drawingImageRects: [[Float]] = []
     struct Symbol: Equatable { var glyph: String, isFilled = false, weight: UInt16 = 400, size: Float, isResizable = false, color: UInt32 }
     struct Shape: Equatable { var elements: Int, size: CGSize, fill: UInt32?, stroke: UInt32?, gradientStops: Int, lineWidth: Float, dashes: [Float] }
@@ -104,10 +116,33 @@ struct Batch {
             switch integer(UInt8.self) {
             case 0: return (nil, 0)
             case 1: return (integer(UInt32.self), 0)
-            default:
+            case 2:
                 gradientGeometry.append((integer(UInt8.self), float(), float(), float(), float()))
                 gradients.append((0..<integer(Int32.self)).map { _ in (float(), integer(UInt32.self)) })
                 return (nil, gradients.last!.count)
+            case 3:
+                let width = Int(integer(Int32.self)), height = Int(integer(Int32.self)), flags = integer(UInt8.self)
+                at += 4 + width * height * (flags & 2 != 0 ? 56 : 44)
+                return (nil, 0)
+            case 4:
+                shader()
+                return (nil, 0)
+            default:
+                Issue.record("unknown paint")
+                return (nil, 0)
+            }
+        }
+        func shader() {
+            shaderAssets.append(string())
+            at += 4
+            if integer(UInt8.self) != 0 { at += 16 }
+            for _ in 0..<integer(Int32.self) { at += 4 * Int(integer(UInt8.self)) }
+        }
+        func shaderEffects() {
+            for _ in 0..<integer(Int32.self) {
+                shaderKinds.append(integer(UInt8.self))
+                at += 8
+                shader()
             }
         }
         func readText(_ id: Int32) {
@@ -138,16 +173,20 @@ struct Batch {
                 case 0:
                     at += 29
                     for _ in 0..<integer(Int32.self) { _ = path(); at += 3 }
-                    for _ in 0..<integer(Int32.self) { at += [5, 16, 36, 0][Int(integer(UInt8.self))] }
+                    for _ in 0..<integer(Int32.self) {
+                        let filter = integer(UInt8.self)
+                        if filter == 4 { shaderEffects() } else { at += [5, 16, 36, 0, 0, 18][Int(filter)] }
+                    }
                 case 1:
                     _ = path(); _ = paint(); at += 1
                 case 2:
                     _ = path(); _ = paint(); at += 14
                     let count = integer(Int32.self)
                     at += 4 * Int(count)
-                case 3, 4:
+                case 3, 4, 7, 8:
                     at += 16
                     readText(id)
+                    if tag >= 7 { _ = paint() }
                 case 5:
                     drawingImageRects.append((0..<4).map { _ in float() })
                     let kind = integer(UInt8.self)
@@ -194,11 +233,23 @@ struct Batch {
                     customContent[id] = (0..<integer(Int32.self)).map { _ in
                         AccessibilityCustomContentEntry(label: string(), value: string(), isImportant: integer(UInt8.self) == 1)
                     }
+                case .hover: hover.insert(id)
+                case .help: help[id] = string()
                 case .numericText:
                     let action = integer(UInt8.self)
                     if action == 0 { digitProgress.append(float()) }
                     else { digitActions.append(action) }
                 case .localTransfer: transfers[id] = integer(UInt8.self)
+                case .spokenTransferPoints:
+                    func point() -> (CGPoint, String)? {
+                        guard integer(UInt8.self) == 1 else { return nil }
+                        return (CGPoint(x: CGFloat(float()), y: CGFloat(float())), string())
+                    }
+                    dragPoints[id] = point()
+                    dropPoints[id] = point()
+                case .scrollEdgeEffects:
+                    at += 4
+                    scrollEdgeBands[id] = (0..<4).map { _ in (integer(UInt8.self), float()) }
                 case .keyInterest: keyInterest = integer(UInt8.self) == 1
                 case .focusable: focusable[id] = integer(UInt8.self) == 1
                 case .create: break
@@ -232,6 +283,7 @@ struct Batch {
                     frames[id] = CGSize(width: CGFloat(float()), height: CGFloat(float()))
                 case .presentation:
                     let values = (0..<8).map { _ in float() }
+                    presentationScale[id] = values[1]
                     presentationY[id] = values[6]
                     presentations.append(values)
                 case .children: children[id] = (0..<integer(Int32.self)).map { _ in integer(Int32.self) }
@@ -251,6 +303,8 @@ struct Batch {
                             let count = Int(integer(UInt8.self))
                             at += 8 * count
                         }
+                        if flags & 64 != 0 { spatial.insert(id) }
+                        if flags & 128 != 0 { inputKinds[id] = integer(UInt8.self) }
                     case .gesture:
                         let flags = integer(UInt8.self)
                         gestures[id] = flags
@@ -286,11 +340,18 @@ struct Batch {
                         if bounce & 64 != 0 { _ = float() }
                         scrolls[id] = Scroll(flags: flags, bounce: bounce, extent: CGSize(width: extent.x, height: extent.y), request: request, offset: offset, anchor: hasAnchor ? anchor : nil, indicatorInsets: insets)
                     case .mask, .maskSource, .compositingGroup: break
-                    case .blur: at += 5
+                    case .blur: transitionBlurs[id] = float(); at += 1
                     case .blend: at += 1
+                    case .shaderEffect: shaderEffects()
+                    case .backgroundExtension: backgroundExtensions[id] = (0..<4).map { _ in float() }
+                    case .glassSurface:
+                        _ = path()
+                        at += 8
+                        glassSurfaces.append((integer(UInt8.self), integer(Int32.self), float(), integer(Int32.self), integer(Int32.self), integer(UInt8.self)))
+                        at += 4
                     case .shadow: at += 16
-                    case .shape, .shadowedShape:
-                        if kind == .shadowedShape { at += 16 }
+                    case .shape, .shadowedShape, .innerShadowedShape:
+                        if kind != .shape { at += 16 }
                         let elements = path(), size = CGSize(width: CGFloat(float()), height: CGFloat(float())), fill = paint(), stroke = paint(), width = float()
                         at += 10
                         let dashes = (0..<Int(integer(Int32.self))).map { _ in float() }
@@ -299,7 +360,9 @@ struct Batch {
                     case .color: colorValues[id] = integer(UInt32.self)
                     case .button: buttonFlags[id] = integer(UInt8.self); buttons.append(id)
                     case .unsupported: _ = string()
-                    case .text: readText(id)
+                    case .text, .textWithPaint:
+                        readText(id)
+                        if kind == .textWithPaint { _ = paint() }
                     case .drawing: drawing(id)
                     case .texture: textures[id] = (integer(Int32.self), integer(UInt8.self) != 0)
                     case .textField:
@@ -1146,7 +1209,8 @@ struct Batch {
         let host = session(TextField("a", text: .constant("")).blur(radius: 2).blendMode(.plusDarker))
         let reports = frame(host, 100).reports
         #expect(reports.contains("blur on TextField"))
-        #expect(reports.contains("blendMode plusDarker"))
+        #expect(reports.contains("blendMode on TextField"))
+        #expect(!reports.contains("blendMode plusDarker"))
     }
 
     @Test func maskedScrollThumbUsesTheSceneButAnEditorStillReports() {
@@ -1269,7 +1333,7 @@ struct Batch {
             context.stroke(path, with: .foreground, lineWidth: 8)
             context.fill(path, with: .linearGradient(gradient, startPoint: CGPoint(x: 0.5, y: 0), endPoint: CGPoint(x: 0.5, y: 1)))
         }.foregroundStyle(style)), 100)
-        #expect(batch.gradientGeometry.map(\.kind) == [4, 4, 0])
+        #expect(batch.gradientGeometry.map(\.kind) == [4, 4, 32])
     }
 
     @Test func canvasPointSymbolsMeasureAndDrawTheSameInkBox() {
@@ -1313,6 +1377,18 @@ struct Batch {
             #expect(batch.symbols.last?.color == 0xff00ff00)
             #expect(batch.reports.contains("Image: symbolRenderingMode \(mode)"))
         }
+    }
+
+    @Test func explicitLayoutDirectionMirroringUsesTheChosenEnvironmentDirection() {
+        let batch = frame(session(VStack {
+            Color.red.frame(width: 30, height: 20).flipsForRightToLeftLayoutDirection(true)
+                .environment(\.layoutDirection, .rightToLeft)
+            Color.green.frame(width: 30, height: 20).layoutDirectionBehavior(.mirrors(in: .leftToRight))
+                .environment(\.layoutDirection, .leftToRight)
+            Color.blue.frame(width: 30, height: 20).flipsForRightToLeftLayoutDirection(false)
+                .environment(\.layoutDirection, .rightToLeft)
+        }), 100)
+        #expect(batch.scales.values.filter { $0.width == -1 && $0.height == 1 }.count == 2)
     }
 
     @Test func drawingTransformsSurviveTheBatch() {
@@ -1529,6 +1605,7 @@ struct Batch {
         let batch = frame(host, 100)
         let source = try #require(batch.transfers.first { $0.value == 1 }?.key)
         let target = try #require(batch.transfers.first { $0.value == 2 }?.key)
+        // A host from before drag events can send just the source and target at release.
         host.handle(.localDrop, node: target, a: -1, b: 10, c: 15)
         #expect(received == nil)
         host.handle(.localDrop, node: target, a: Double(source), b: 10, c: 15)
@@ -1637,7 +1714,8 @@ struct Batch {
             Button("e") {}.keyboardShortcut("e")
             Button("no shortcut") {}
         }.onOpenURL { _ in }.onContinueUserActivity("other") { _ in }.refreshable {}), 100)
-        #expect(Set(batch.reports) == ["help", "onHover", "onContinueUserActivity"])
+        #expect(Set(batch.reports) == ["onContinueUserActivity"])
+        #expect(batch.hover.count == 1 && batch.help.values.first == "c")
         #expect(batch.keyInterest == true)
     }
 
@@ -1910,7 +1988,7 @@ struct Batch {
         }), 100)
         #expect(batch.reports.sorted() == [
             "accessibility trait playsSound", "accessibilityAction magicTap", "accessibilityActivationPoint",
-            "accessibilityCustomContent: rotor", "accessibilityInputLabels: voice aliases", "accessibilityZoomAction",
+            "accessibilityZoomAction",
         ])
         #expect(batch.inputLabels.values.first == ["b"])
         #expect(batch.customContent.values.first?.first?.value == "d")
@@ -2054,7 +2132,73 @@ struct Batch {
         #expect(batch.reports.isEmpty)
     }
 
+    @Test func shadersReachTheWireForTextAndGeometryEffects() {
+        let paint = ShaderLibrary.flutter(assets: ["fill": "shaders/fill.frag"]).fill(.boundingRect, .color(.red))
+        let batch = frame(session(VStack {
+            Text(verbatim: "Shade").foregroundStyle(paint)
+            Color.red.visualEffect { content, geometry in
+                content.colorEffect(ShaderLibrary.tint(.float(geometry.size.width)))
+                    .layerEffect(ShaderLibrary.shift(.float2(3, 5)), maxSampleOffset: CGSize(width: 3, height: 5))
+            }
+            Color.blue.colorEffect(ShaderLibrary.unused(), isEnabled: false)
+        }), 100)
+        #expect(batch.kinds.values.contains(.textWithPaint))
+        #expect(Set(batch.shaderAssets) == ["shaders/fill.frag", "shaders/tint.frag", "shaders/shift.frag"])
+        #expect(Array(batch.shaderKinds.prefix(2)) == [0, 2])
+        #expect(batch.reports.isEmpty)
+    }
+
     /// The middles that iOS 27.3 shows. Flutter mixes in sRGB, so Swift sends stops in between.
+    @Test func backgroundExtensionSelectsOnlyAvailableEdgesAndCanBeDisabled() {
+        var metrics = sf_view_metrics()
+        metrics.container = sf_insets(top: 27, left: 0, bottom: 16, right: 0)
+        metrics.font_scale = 1
+        let active = session(Color.red.backgroundExtensionEffect())
+        active.setMetrics(metrics)
+        let activeFrame = frame(active, 100)
+        #expect(activeFrame.backgroundExtensions.values.contains([27, 0, 16, 0]))
+
+        let inactive = session(Color.red.backgroundExtensionEffect(isEnabled: false))
+        inactive.setMetrics(metrics)
+        #expect(frame(inactive, 100).backgroundExtensions.isEmpty)
+    }
+
+    @Test func scrollEdgeStyleAndHiddenResolveIndependentlyByEdge() throws {
+        let scroll = session(ScrollView { Color.red.frame(height: 900) }
+            .scrollEdgeEffectStyle(.hard, for: .vertical).scrollEdgeEffectHidden(true, for: .bottom))
+        var metrics = sf_view_metrics()
+        metrics.container = sf_insets(top: 27, left: 0, bottom: 16, right: 0)
+        metrics.font_scale = 1
+        scroll.setMetrics(metrics)
+        let batch = frame(scroll, 100)
+        let bands = try #require(batch.scrollEdgeBands.values.first)
+        #expect(bands.map(\.width) == [27, 0, 0, 0])
+        #expect(bands[0].style == ScrollEdgeEffectStyle.hard.rawValue)
+        #expect(batch.reports.isEmpty)
+    }
+
+    @Test func glassContainerResolvesUnionTokensVariantsAndTransitions() {
+        struct Surfaces: View {
+            @Namespace private var ids
+            var body: some View {
+                GlassEffectContainer(spacing: 9) {
+                    HStack {
+                        Color.red.glassEffect(.clear).glassEffectID(1, in: ids).glassEffectUnion(id: 3, namespace: ids)
+                        Color.blue.glassEffect(.clear).glassEffectID(2, in: ids).glassEffectUnion(id: 3, namespace: ids).glassEffectTransition(.materialize)
+                        Color.black.glassEffect(.identity)
+                    }
+                }
+            }
+        }
+        let batch = frame(session(Surfaces()), 100)
+        #expect(batch.glassSurfaces.count == 2)
+        #expect(batch.glassSurfaces.allSatisfy { $0.variant == 1 && $0.container != 0 && $0.spacing == 9 && $0.union != 0 })
+        #expect(Set(batch.glassSurfaces.map(\.union)).count == 1)
+        #expect(Set(batch.glassSurfaces.map(\.shape)).count == 1)
+        #expect(Set(batch.glassSurfaces.map { $0.flags & 3 }) == [1, 2])
+        #expect(batch.reports.isEmpty)
+    }
+
     @Test func gradientsMixTheirColoursAsOnIOS() throws {
         func color(_ red: Double, _ green: Double, _ blue: Double, _ opacity: Double = 1) -> Color { Color(.sRGB, red: red, green: green, blue: blue, opacity: opacity) }
         func stops(_ gradient: Gradient) -> [(location: Float, color: UInt32)] {

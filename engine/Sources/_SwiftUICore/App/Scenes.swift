@@ -85,8 +85,10 @@ extension Scene {
     }
     /// Window frames are restored between launches unless disabled.
     public func restorationBehavior(_ behavior: SceneRestorationBehavior) -> some Scene { _noteUnsupported(self, behavior != .automatic) }
-    /// External events (opened files and URLs) go to the open windows' `onOpenURL` handlers.
-    public func handlesExternalEvents(matching conditions: Set<String>) -> some Scene { _noteUnsupported(self) }
+    /// Matches external events when no open window accepts them.
+    public func handlesExternalEvents(matching conditions: Set<String>) -> some Scene {
+        _ModifiedScene(base: self) { $0.externalEventConditions = conditions }
+    }
     public func windowLevel(_ level: WindowLevel) -> some Scene {
         _ModifiedScene(base: self) { $0.level = level }
     }
@@ -154,6 +156,7 @@ extension WindowDescription {
         copy.role = role
         copy.id = id
         copy.valueType = valueType
+        copy.hasDefaultValue = hasDefaultValue
         copy.isSingle = isSingle
         copy.kind = kind
         copy.resizability = resizability
@@ -163,6 +166,7 @@ extension WindowDescription {
         copy.level = level
         copy.menuBarExtra = menuBarExtra
         copy.document = document
+        copy.externalEventConditions = externalEventConditions
         return copy
     }
 }

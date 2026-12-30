@@ -14,7 +14,9 @@ import 'package:flutter/widgets.dart';
 
 import 'capture.dart';
 import 'editor.dart';
+import 'glass.dart';
 import 'host.dart';
+import 'hover.dart';
 import 'row_gestures.dart';
 import 'sheet_gestures.dart';
 import 'scene.dart';
@@ -123,7 +125,7 @@ class _SwiftViewState extends State<SwiftView> {
     );
     Widget content = Directionality(
       textDirection: direction,
-      child: scene,
+      child: SceneHover(host, key: ObjectKey(host), child: scene),
     );
     if (defaultTargetPlatform == TargetPlatform.android) {
       content = ListenableBuilder(
@@ -206,9 +208,11 @@ class _SceneCanvas extends MultiChildRenderObjectWidget {
 }
 
 class _RenderSceneCanvas extends RenderStack {
-  _RenderSceneCanvas(this.scene, this.background) : _hasGlass = scene.hasGlassSheets, _slide = scene.movingSheet, super(alignment: Alignment.topLeft, fit: StackFit.expand);
+  _RenderSceneCanvas(this.scene, this.background) : _hasGlass = scene.hasGlassSheets, _hasGlassViews = scene.hasGlassSurfaces,
+    _slide = scene.movingSheet, super(alignment: Alignment.topLeft, fit: StackFit.expand);
   final Scene scene;
   bool _hasGlass;
+  bool _hasGlassViews;
   late final _repaint = Listenable.merge([scene.loadedImages, scene.heldButton, scene.localDrag, scene.indicatorChanges]);
 
   // Measured across a black to white edge behind an iOS partial sheet.
@@ -218,7 +222,7 @@ class _RenderSceneCanvas extends RenderStack {
   final _glass = <SceneNode, _GlassImage>{};
 
   @override
-  bool get alwaysNeedsCompositing => _hasGlass || _slide != null;
+  bool get alwaysNeedsCompositing => _hasGlass || _hasGlassViews || _slide != null;
 
   SceneNode? _slide;
   final _slices = <LayerHandle<OffsetLayer>>[];
@@ -265,11 +269,13 @@ class _RenderSceneCanvas extends RenderStack {
   void updateScene(Color? color) {
     background = color;
     final hasGlass = scene.hasGlassSheets;
+    final hasGlassViews = scene.hasGlassSurfaces;
     final slide = scene.movingSheet;
-    if (hasGlass != _hasGlass || slide != _slide) {
+    if (hasGlass != _hasGlass || hasGlassViews != _hasGlassViews || slide != _slide) {
       _slide = slide;
       markNeedsLayout();
       _hasGlass = hasGlass;
+      _hasGlassViews = hasGlassViews;
       markNeedsCompositingBitsUpdate();
     }
     markNeedsPaint();
@@ -369,12 +375,21 @@ class _RenderSceneCanvas extends RenderStack {
           context.paintChild(child, offset);
         }
       },
+      viewport: size,
+      background: background,
       splitSheet: slide == null ? null : () {
         finish();
         (context as _SliceContext).end();
         nextSlice();
       },
       backdropInputs: page == null ? null : () => page.recording ? page.inputs : null,
+      paintGlass: !_hasGlassViews ? null : (node, surface) {
+        finish();
+        // A live backdrop introduces a Flutter layer that the page cache
+        // cannot replay. Later sheet glass samples it live as well.
+        page?.recording = false;
+        _viewGlass(context, offset, surface, _sheetShift(node, slide));
+      },
       paintBackdrop: !_hasGlass ? null : (node) {
         finish();
         remaining--;
@@ -454,6 +469,17 @@ class _RenderSceneCanvas extends RenderStack {
     context.pushClipRRect(true, offset, clip.outerRect, clip, (context, offset) {
       context.pushLayer(BackdropFilterLayer(filter: _sheetBlur), (_, _) {}, offset);
     });
+  }
+
+  void _viewGlass(PaintingContext context, Offset offset, GlassSurface surface, Offset slide) {
+    final path = surface.path.shift(-slide);
+    if (surface.sigma > .05) {
+      final filter = ui.ImageFilter.blur(sigmaX: surface.sigma, sigmaY: surface.sigma, tileMode: ui.TileMode.clamp);
+      context.pushClipPath(true, offset, path.getBounds(), path, (context, offset) {
+        context.pushLayer(BackdropFilterLayer(filter: filter), (_, _) {}, offset);
+      });
+    }
+    surface.paint(context.canvas, path.shift(offset));
   }
 
   void _discardUnused(Set<SceneNode> used) {

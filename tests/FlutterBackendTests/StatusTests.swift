@@ -35,6 +35,8 @@ private struct Sample { let name: String, view: @MainActor () -> AnyView }
     add("Button, a style of the app") { Button("a") {}.buttonStyle(OwnStyle()) }
     add("Button, bordered style") { Button("a") {}.buttonStyle(.bordered) }
     add("Button, bordered prominent style") { Button("a") {}.buttonStyle(.borderedProminent) }
+    add("Button, glass style") { Button("a") {}.buttonStyle(.glass) }
+    add("Button, glass prominent style") { Button("a") {}.buttonStyle(.glassProminent) }
     add("Button, plain style") { Button("a") {}.buttonStyle(.plain) }
     add("TextField") { TextField("a", text: text) }
     add("SecureField") { SecureField("a", text: text) }
@@ -54,6 +56,10 @@ private struct Sample { let name: String, view: @MainActor () -> AnyView }
     add("RoundedRectangle") { RoundedRectangle(cornerRadius: 8) }
     add("stroke, strokeBorder") { Circle().stroke(.red, lineWidth: 2, antialiased: true); Capsule().strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [3, 2])) }
     add("LinearGradient") { LinearGradient(colors: [.red, .blue], startPoint: .top, endPoint: .bottom) }
+    add("MeshGradient") {
+        MeshGradient(width: 2, height: 2, points: [.init(0, 0), .init(1, 0), .init(0, 1), .init(1, 1)],
+                     colors: [.red, .green, .blue, .white])
+    }
     add("Canvas") { Canvas { context, size in context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(.red)) } }
 
     add("VStack, HStack, ZStack") { VStack { HStack { Text("a"); Spacer(); Text("b") }; ZStack { Color.red; Text("c") } } }
@@ -101,6 +107,8 @@ private struct Sample { let name: String, view: @MainActor () -> AnyView }
     add("onTapGesture") { Text("a").onTapGesture {} }
     add("onLongPressGesture") { Text("a").onLongPressGesture {} }
     add("gesture(DragGesture)") { Text("a").gesture(DragGesture()) }
+    add("gesture(SpatialEventGesture)") { Text("a").gesture(AnyGesture(SpatialEventGesture())) }
+    add("onTapGesture(inputKinds:)") { Text("a").onTapGesture(inputKinds: .pointer) { _ in } }
     add("allowsHitTesting") { Text("a").allowsHitTesting(false) }
     add("contentShape") { Text("a").contentShape(Rectangle()).onTapGesture {} }
     add("contextMenu") { Text("a").contextMenu { Button("b") {} } }

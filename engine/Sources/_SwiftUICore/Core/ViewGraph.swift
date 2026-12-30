@@ -21,7 +21,7 @@ public final class ViewGraph: AttributeGraphDelegate {
     private(set) var keyboardTarget: Attribute<KeyboardTarget?>?
     private var keyboardOutputs: _ViewOutputs?
     private let proposal: Attribute<ProposedViewSize>
-    private let environment: Attribute<EnvironmentValues>
+    let environment: Attribute<EnvironmentValues>
     /// The host's scheme survives a temporary override from the root preference.
     private var systemScheme: ColorScheme
     private var rootOutputs: _ViewOutputs!
@@ -99,9 +99,11 @@ public final class ViewGraph: AttributeGraphDelegate {
         rootEnvironment[DefaultTextFontKey.self] = backend.defaultTextFont
         rootEnvironment.dimsDisabledContent = backend.dimsDisabledContent
         rootEnvironment.labelColors = backend.labelColors
+        let externalEventWindow = ExternalEventWindow()
+        rootEnvironment.externalEventWindow = externalEventWindow
         CornerRule.isApple = backend.drawsAppleCorners
-        rootEnvironment.openURL = OpenURLAction(system: { [weak backend] url, completion in
-            if let backend { backend.openURL(url, completion: completion) } else { completion(false) }
+        rootEnvironment.openURL = OpenURLAction(system: { [weak backend] url, prefersInApp, completion in
+            if let backend { backend.openURL(url, prefersInApp: prefersInApp, completion: completion) } else { completion(false) }
         })
         rootEnvironment._share = ShareAction { [weak backend] items in backend?.share(items) }
         rootEnvironment._pasteboard = PasteboardWriter { [weak backend] items in backend?.writeToPasteboard(items) }
@@ -129,6 +131,7 @@ public final class ViewGraph: AttributeGraphDelegate {
         }
         systemScheme = rootEnvironment.colorScheme
         self.environment = Attribute(rootSubgraph, value: rootEnvironment)
+        externalEventWindow.graph = self
         graph.delegate = self
         animationTime = Attribute(rootSubgraph, value: 0, isEqual: { $0 == $1 })
         graph.willChangeSource = { [unowned self] in

@@ -274,7 +274,6 @@ public struct ShadowStyle: Equatable, Sendable {
         ShadowStyle(kind: .drop, color: color, radius: radius, x: x, y: y)
     }
 
-    /// Inner shadows are not drawn (accepted for source compatibility).
     public static func inner(color: Color = Color(white: 0, opacity: 0.55), radius: CGFloat, x: CGFloat = 0, y: CGFloat = 0) -> ShadowStyle {
         ShadowStyle(kind: .inner, color: color, radius: radius, x: x, y: y)
     }
@@ -285,8 +284,8 @@ public struct _ShadowShapeStyle<Base: ShapeStyle>: ShapeStyle {
     let shadow: ShadowStyle
     public func _resolvePaint(in environment: EnvironmentValues) -> ResolvedPaint { base._resolvePaint(in: environment) }
     public func _resolveShadow(in environment: EnvironmentValues) -> ResolvedShadow? {
-        guard shadow.kind == .drop else { return base._resolveShadow(in: environment) }
-        return ResolvedShadow(color: shadow.color.resolve(in: environment), radius: shadow.radius, offset: CGSize(width: shadow.x, height: shadow.y))
+        ResolvedShadow(color: shadow.color.resolve(in: environment), radius: shadow.radius,
+                       offset: CGSize(width: shadow.x, height: shadow.y), isInner: shadow.kind == .inner)
     }
 }
 
@@ -320,10 +319,12 @@ extension Color.Resolved: ShapeStyle {
     public func _resolvePaint(in environment: EnvironmentValues) -> ResolvedPaint { .color(self) }
 }
 
-/// A resolved fill: a solid color or a gradient.
-public enum ResolvedPaint: Equatable, Sendable {
+/// A resolved fill for the rendering backend.
+public enum ResolvedPaint: Hashable, Sendable {
     case color(Color.Resolved)
     case gradient(ResolvedGradient)
+    indirect case mesh(ResolvedMeshGradient)
+    indirect case shader(ResolvedShader)
 
     public var colorValue: Color.Resolved { color }
 
@@ -331,6 +332,34 @@ public enum ResolvedPaint: Equatable, Sendable {
         switch self {
         case .color(let color): return color
         case .gradient(let gradient): return gradient.averageColor
+        case .mesh(let mesh):
+            UnsupportedNotes.shared.add("MeshGradient: this content only accepts a solid color")
+            return mesh.background
+        case .shader:
+            UnsupportedNotes.shared.add("Shader: this content only accepts a solid color")
+            return Color.Resolved(red: 0, green: 0, blue: 0, opacity: 0)
+        }
+    }
+
+    func withOpacity(_ opacity: Double) -> ResolvedPaint {
+        guard opacity != 1 else { return self }
+        func adjusted(_ color: Color.Resolved) -> Color.Resolved {
+            var color = color
+            color.opacity *= Float(opacity)
+            return color
+        }
+        switch self {
+        case .color(let color): return .color(adjusted(color))
+        case .gradient(var gradient):
+            for index in gradient.stops.indices { gradient.stops[index].color = adjusted(gradient.stops[index].color) }
+            return .gradient(gradient)
+        case .mesh(var mesh):
+            mesh.background = adjusted(mesh.background)
+            mesh.colors = mesh.colors.map(adjusted)
+            return .mesh(mesh)
+        case .shader(var shader):
+            shader.opacity *= opacity
+            return .shader(shader)
         }
     }
 }

@@ -18,12 +18,18 @@ public struct ResolvedGradient: Hashable, Sendable {
         public var location: CGFloat
     }
 
+    public enum TileMode: UInt8, Sendable { case clamp, repeated, mirror }
+
     public var kind: Kind
     public var stops: [Stop]
     /// Where the colours between the stops are mixed: a backend has to do it.
     public var colorSpace = Gradient.ColorSpace.perceptual
+    public var linearColor = false
+    public var tileMode = TileMode.clamp
     /// Canvas styles use the drawn path's box. Explicit GraphicsContext gradients use points.
     public var usesPathBounds = false
+    /// Explicit drawing gradients define their coordinates in Canvas points.
+    public var usesPoints = false
 
     /// Interpolates matching gradients (same kind and stop count): points, radii, angles and stop
     /// colors/locations; others jump to `b`.
@@ -82,7 +88,13 @@ public struct Gradient: Hashable, Sendable {
     }
 
     func resolve(in environment: EnvironmentValues) -> [ResolvedGradient.Stop] {
-        stops.map { ResolvedGradient.Stop(color: $0.color.resolve(in: environment), location: $0.location) }
+        stops.compactMap { stop -> ResolvedGradient.Stop? in
+            guard stop.location.isFinite else {
+                UnsupportedNotes.shared.add("Gradient: stop locations must be finite")
+                return nil
+            }
+            return ResolvedGradient.Stop(color: stop.color.resolve(in: environment), location: min(max(stop.location, 0), 1))
+        }.sorted { $0.location < $1.location }
     }
 }
 
@@ -211,8 +223,29 @@ public struct EllipticalGradient: ShapeStyle {
         self.init(gradient: Gradient(colors: colors), center: center, startRadiusFraction: startRadiusFraction, endRadiusFraction: endRadiusFraction)
     }
 
+    public init(stops: [Gradient.Stop], center: UnitPoint = .center, startRadiusFraction: CGFloat = 0, endRadiusFraction: CGFloat = 0.5) {
+        self.init(gradient: Gradient(stops: stops), center: center, startRadiusFraction: startRadiusFraction, endRadiusFraction: endRadiusFraction)
+    }
+
     public func _resolvePaint(in environment: EnvironmentValues) -> ResolvedPaint {
         .gradient(ResolvedGradient(kind: .elliptical(center: center, startFraction: startRadiusFraction, endFraction: endRadiusFraction), stops: gradient.resolve(in: environment), colorSpace: gradient.space))
+    }
+}
+
+extension ShapeStyle where Self == EllipticalGradient {
+    public static func ellipticalGradient(_ gradient: Gradient, center: UnitPoint = .center, startRadiusFraction: CGFloat = 0,
+                                          endRadiusFraction: CGFloat = 0.5) -> EllipticalGradient {
+        EllipticalGradient(gradient: gradient, center: center, startRadiusFraction: startRadiusFraction, endRadiusFraction: endRadiusFraction)
+    }
+
+    public static func ellipticalGradient(colors: [Color], center: UnitPoint = .center, startRadiusFraction: CGFloat = 0,
+                                          endRadiusFraction: CGFloat = 0.5) -> EllipticalGradient {
+        EllipticalGradient(colors: colors, center: center, startRadiusFraction: startRadiusFraction, endRadiusFraction: endRadiusFraction)
+    }
+
+    public static func ellipticalGradient(stops: [Gradient.Stop], center: UnitPoint = .center, startRadiusFraction: CGFloat = 0,
+                                          endRadiusFraction: CGFloat = 0.5) -> EllipticalGradient {
+        EllipticalGradient(stops: stops, center: center, startRadiusFraction: startRadiusFraction, endRadiusFraction: endRadiusFraction)
     }
 }
 
@@ -285,14 +318,7 @@ public struct _OpacityShapeStyle<Base: ShapeStyle>: ShapeStyle {
     let opacity: Double
 
     public func _resolvePaint(in environment: EnvironmentValues) -> ResolvedPaint {
-        switch base._resolvePaint(in: environment) {
-        case .color(var color):
-            color.opacity *= Float(opacity)
-            return .color(color)
-        case .gradient(var gradient):
-            gradient.stops = gradient.stops.map { var stop = $0; stop.color.opacity *= Float(opacity); return stop }
-            return .gradient(gradient)
-        }
+        base._resolvePaint(in: environment).withOpacity(opacity)
     }
 }
 

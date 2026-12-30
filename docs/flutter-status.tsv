@@ -14,6 +14,8 @@ Button, tint
 Button, a style of the app	
 Button, bordered style	
 Button, bordered prominent style	
+Button, glass style	
+Button, glass prominent style	
 Button, plain style	
 TextField	
 SecureField	
@@ -33,6 +35,7 @@ Circle
 RoundedRectangle	
 stroke, strokeBorder	
 LinearGradient	
+MeshGradient	
 Canvas	
 VStack, HStack, ZStack	
 Grid	
@@ -71,22 +74,24 @@ mask
 compositingGroup	
 drawingGroup	
 blendMode, multiply	
-blendMode, plusDarker	blendMode plusDarker
+blendMode, plusDarker	
 TimelineView	
 disabled	
 hidden	
 onTapGesture	
 onLongPressGesture	
 gesture(DragGesture)	
+gesture(SpatialEventGesture)	
+onTapGesture(inputKinds:)	
 allowsHitTesting	
 contentShape	
 contextMenu	
-onHover	onHover
+onHover	
 onDrag	
 dropDestination	
 onKeyPress	
 keyboardShortcut	
-help	help
+help	
 onOpenURL	
 refreshable	
 List, onMove	
@@ -115,8 +120,8 @@ accessibilityHidden
 accessibilityElement	
 accessibilityAction	
 accessibilityAdjustableAction	
-accessibilityCustomContent	accessibilityCustomContent: rotor
-accessibilityInputLabels	accessibilityInputLabels: voice aliases
+accessibilityCustomContent	
+accessibilityInputLabels	
 UIKit: Color(uiColor:)	
 UIKit: Image(uiImage:)	
 openURL	
@@ -128,4 +133,4 @@ PhotosUI: PhotosPicker
 PhotosUI: photosPicker(isPresented:)	
 QuickLook: quickLookPreview	
 UIKit: UIViewRepresentable, shows nothing	
-UIKit: UIViewRepresentable, shows something	UIViewRepresentable, platformView
+UIKit: UIViewRepresentable, shows something	

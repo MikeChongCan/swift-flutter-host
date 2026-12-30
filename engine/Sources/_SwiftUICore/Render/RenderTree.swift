@@ -53,6 +53,8 @@ public struct ResolvedShape: Equatable, Sendable {
     public var lineWidth: CGFloat
     /// Gradient paint replacing `fill` / `stroke` color when set.
     public var gradient: ResolvedGradient?
+    /// Paints beyond the color and gradient cases used by all renderers.
+    public var customPaint: ResolvedPaint?
     public var strokeStyle: StrokeStyle?
     public var shadow: ResolvedShadow?
     /// Size the path was built for; backends scale it to the node's current (possibly animating)
@@ -198,6 +200,7 @@ public struct ResolvedScrollView: Equatable, Sendable {
     /// Whether dragging the content puts the on-screen keyboard away (`scrollDismissesKeyboard`)
     public var dismissesKeyboard = false
     public var indicatorInsets = EdgeInsets()
+    public var edgeEffects: ResolvedScrollEdgeEffects?
 }
 
 public enum DisplayEffect: Equatable, Sendable {
@@ -225,6 +228,10 @@ public enum DisplayEffect: Equatable, Sendable {
     case colorFilter(ColorFilter)
     /// How the view composites with what is behind it.
     case blendMode(BlendMode)
+    /// A fragment program applied to the rasterized contents.
+    case shaderEffect([ResolvedShaderEffect])
+    case backgroundExtension(EdgeInsets)
+    case glassSurface(ResolvedGlassEffect)
     /// The hit-testing area of the content (`contentShape`), in the view's coordinates.
     case contentShape(Path)
 }
@@ -233,10 +240,14 @@ public struct ResolvedShadow: Equatable, Sendable {
     public var color: Color.Resolved
     public var radius: CGFloat
     public var offset: CGSize
+    public var isInner = false
+    public var drawingOptions: GraphicsContext.ShadowOptions = []
+    public var drawingBlendMode: BlendMode = .normal
 
     static func interpolate(_ a: ResolvedShadow, _ b: ResolvedShadow, _ t: Double) -> ResolvedShadow {
         ResolvedShadow(color: .interpolate(a.color, b.color, t), radius: lerp(a.radius, b.radius, t),
-                       offset: CGSize(width: lerp(a.offset.width, b.offset.width, t), height: lerp(a.offset.height, b.offset.height, t)))
+                       offset: CGSize(width: lerp(a.offset.width, b.offset.width, t), height: lerp(a.offset.height, b.offset.height, t)),
+                       isInner: b.isInner, drawingOptions: b.drawingOptions, drawingBlendMode: b.drawingBlendMode)
     }
 }
 
@@ -322,7 +333,8 @@ public struct RenderActions {
     /// Items dropped (platform item providers, e.g. `NSItemProvider`) at a local location.
     /// Returns whether the drop was accepted.
     public var drop: (@MainActor (_ providers: [AnyObject], _ location: CGPoint) -> Bool)?
-    var activeDropTypes: (@MainActor () -> [String])?
+    var acceptsDrop: (@MainActor (DragInteraction) -> Bool)?
+    var dropConfiguration: (@MainActor (DropSession) -> DropConfiguration?)?
     var dropValidation: (@MainActor (CGPoint) -> Bool)?
     var dropProposal: (@MainActor (CGPoint) -> DropOperation?)?
     var dropObserver: (@MainActor (DropSession) -> Void)?
@@ -330,6 +342,7 @@ public struct RenderActions {
     @_spi(FlutterBackend) public var isDragPreview = false
     /// Drag source: makes the item provider (`NSItemProvider` on Apple platforms) for a drag.
     public var dragItem: (@MainActor () -> AnyObject?)?
+    @_spi(FlutterBackend) public var canSpringLoad: (@MainActor () -> Bool)?
     /// Tooltip (`.help`).
     public var toolTip: String?
     /// Key presses (`onKeyPress`, `onExitCommand`, ...).
@@ -349,6 +362,10 @@ public struct PointerEvent: Sendable {
     public enum Phase: Sendable { case began, moved, ended, cancelled }
     /// Flutter delivers hold deadlines from its own event loop.
     public var hostTimed = false
+    public var inputKind: GestureInputKinds = .directTouch
+    public var contactID: Int64?
+    public var modifierKeys: EventModifiers = []
+    public var inputDevicePose: SpatialEventCollection.Event.InputDevicePose?
     public var holdDeadline = false
     public var holdDuration: Double?
     var originInSpace: (@MainActor (CoordinateSpace) -> CGPoint)?
@@ -491,6 +508,7 @@ public struct ControlMetrics: Hashable, Sendable {
 @MainActor
 public protocol RenderBackend: PlatformServices {
     var supportsCompositing: Bool { get }
+    var supportsLocalTransfer: Bool { get }
     var interfaceFamily: InterfaceFamily { get }
     /// The view that hosts the root of the tree.
     var rootHandle: AnyObject { get }
@@ -554,6 +572,7 @@ public protocol RenderBackend: PlatformServices {
 
 extension RenderBackend {
     public var supportsCompositing: Bool { false }
+    public var supportsLocalTransfer: Bool { false }
     public var interfaceFamily: InterfaceFamily { .desktop }
     public func replaceChildren(of view: AnyObject, node: RenderNode, range: Range<Int>, with children: [AnyObject], all: [AnyObject]) {
         setChildren(of: view, node: node, to: all)

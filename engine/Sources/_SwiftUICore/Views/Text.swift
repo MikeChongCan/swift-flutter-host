@@ -290,6 +290,7 @@ public struct ResolvedText: Hashable, Sendable {
     public var isRedacted = false
     /// Text filled with a gradient (`foregroundStyle` gradients).
     public var gradient: ResolvedGradient? = nil
+    public var customPaint: ResolvedPaint? = nil
     public var strikethroughStyle: LineStyle? = nil
     public var underlineStyle: LineStyle? = nil
     /// Lines reserved even when the text is shorter (`lineLimit(_:reservesSpace:)`, ranges).
@@ -328,13 +329,14 @@ public struct ResolvedText: Hashable, Sendable {
         public var image: ResolvedImage? = nil
         public var link: URL? = nil
         public var gradient: ResolvedGradient? = nil
+        public var customPaint: ResolvedPaint? = nil
         public var strikethroughStyle: LineStyle? = nil
         public var underlineStyle: LineStyle? = nil
     }
 
     /// The runs to draw (a single run for uniform text).
     public var effectiveRuns: [Run] {
-        runs.isEmpty ? [Run(string: string, font: font, color: color, strikethrough: strikethrough, underline: underline, tracking: tracking, baselineOffset: baselineOffset, background: background, link: link, gradient: gradient, strikethroughStyle: strikethroughStyle, underlineStyle: underlineStyle)] : runs
+        runs.isEmpty ? [Run(string: string, font: font, color: color, strikethrough: strikethrough, underline: underline, tracking: tracking, baselineOffset: baselineOffset, background: background, link: link, gradient: gradient, customPaint: customPaint, strikethroughStyle: strikethroughStyle, underlineStyle: underlineStyle)] : runs
     }
 
     /// The part of the text that affects measurement.
@@ -650,17 +652,31 @@ public struct Text: Equatable {
         var strikethroughStyle = environment.textStrikethrough
         var underlineStyle = environment.textUnderline
         var gradient: ResolvedGradient?
+        var customPaint: ResolvedPaint?
         var tracking: CGFloat = environment._textTracking ?? 0
         var baselineOffset: CGFloat = environment._textBaselineOffset ?? 0
         var background: Color.Resolved?
         var link: URL?
+        func applyPaint(_ paint: ResolvedPaint?) {
+            gradient = nil
+            customPaint = nil
+            let adjusted = paint?.withOpacity(Double(environment.disabledContentOpacity))
+            switch adjusted {
+            case .some(.gradient(let value)):
+                gradient = value
+                color = paint?.colorValue
+            case .some(.mesh), .some(.shader):
+                customPaint = adjusted
+                color = Color.primary.resolve(in: environment)
+            default:
+                color = paint?.colorValue
+            }
+        }
         for modifier in modifiers {
             switch modifier {
             case .font(let value): font = value ?? environment[DefaultTextFontKey.self]
-            case .color(let value): color = value?.resolve(in: environment)
-            case .style(let style):
-                color = style._resolveColor(in: environment)
-                if case .gradient(let g) = style._resolvePaint(in: environment) { gradient = g } else { gradient = nil }
+            case .color(let value): applyPaint(value.map { .color($0.resolve(in: environment)) })
+            case .style(let style): applyPaint(style._resolvePaint(in: environment))
             case .weight(let weight): font = font.weight(weight ?? .regular)
             case .italic: font = font.italic()
             case .strikethrough(let value): strikethroughStyle = value
@@ -676,8 +692,8 @@ public struct Text: Equatable {
                 color = Color.accentColor.resolve(in: environment)
             }
         }
-        if color == nil, gradient == nil, let style = environment.foregroundStyle, case .gradient(let g) = style._resolvePaint(in: environment) {
-            gradient = g
+        if color == nil, gradient == nil, customPaint == nil, let style = environment.foregroundStyle {
+            applyPaint(style._resolvePaint(in: environment))
         }
         let strikethrough = strikethroughStyle != nil
         let underline = underlineStyle != nil
@@ -721,6 +737,7 @@ public struct Text: Equatable {
         resolved.isRedacted = environment._isRedacted
         resolved.contentTransition = environment.contentTransition
         resolved.gradient = gradient
+        resolved.customPaint = customPaint
         func resolveLine(_ style: LineStyle) -> ResolvedText.LineStyle {
             var color = style.color?.resolve(in: environment)
             if environment.interfaceFamily == .phone { color?.opacity *= environment.disabledContentOpacity }

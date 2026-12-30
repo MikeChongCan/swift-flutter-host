@@ -42,6 +42,9 @@ open class UIActivityViewController: UIViewController, SystemController {
         if applicationActivities?.isEmpty == false { note("UIActivityViewController applicationActivities") }
     }
 
+    @available(*, unavailable, message: "Use the programmatic initializer")
+    public required init?(coder: NSCoder) { return nil }
+
     open override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         if let backend = view.window?.graph?._backend { show(using: backend) }

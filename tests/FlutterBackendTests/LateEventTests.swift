@@ -2,7 +2,7 @@ import Foundation
 import Observation
 import Testing
 @testable import FlutterBackend
-@testable import _SwiftUICore
+@_spi(FlutterBackend) @testable import _SwiftUICore
 
 @MainActor @Observable private final class Page {
     var shown = true
@@ -98,6 +98,37 @@ extension SessionTests {
         _ = frame(session, 101.1)
         #expect(page.heard == 0 && page.text.isEmpty)
         if removal == .transition || removal == .immediate { #expect(gone.contains { $0.1.isRemoved && $0.1.targetContent != .empty }) }
+    }
+
+    @Test func aParkedTabRejectsQueuedEventsAndRestoresItsContent() throws {
+        struct RetainedTabs: View {
+            let page: Page
+
+            var body: some View {
+                TabView(selection: Binding(get: { page.shown ? 0 : 1 }, set: { page.shown = $0 == 0 })) {
+                    Tab("First", systemImage: "1.circle", value: 0) {
+                        ScrollView { Text("Retained").frame(height: 800) }
+                            .onScrollPhaseChange { _, _ in page.heard += 1 }
+                    }
+                    Tab("Second", systemImage: "2.circle", value: 1) { Text("Another page") }
+                }
+            }
+        }
+        let page = Page()
+        let session = session(RetainedTabs(page: page))
+        defer { session.tearDown() }
+        let scroll = try #require(frame(session, 100).scrolls.keys.first)
+        page.shown = false
+        _ = frame(session, 100.1)
+        let retained = try #require(session.backend.node(scroll))
+        #expect(retained.isParkedByLayout)
+        session.handle(.scrollPhase, node: scroll, a: 2)
+        #expect(page.heard == 0)
+        page.shown = true
+        _ = frame(session, 100.2)
+        #expect(session.backend.node(scroll) === retained && !retained.isParkedByLayout)
+        session.handle(.scrollPhase, node: scroll, a: 2)
+        #expect(page.heard == 1)
     }
 
     /// The tap that closes a page and the end of its scroll come before one frame. What the handler reads brings the

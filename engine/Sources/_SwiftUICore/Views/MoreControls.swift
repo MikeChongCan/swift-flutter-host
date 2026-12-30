@@ -108,10 +108,11 @@ extension FocusRequest: _GraphComparable {
 }
 
 public struct OpenURLAction: @unchecked Sendable {
-    typealias System = @MainActor (URL, @escaping @MainActor (Bool) -> Void) -> Void
+    typealias System = @MainActor (URL, Bool, @escaping @MainActor (Bool) -> Void) -> Void
     private let handler: @MainActor (URL) -> Result
     /// What the window's backend does with a link. An app's own action gets it from the environment that it is put into.
     fileprivate(set) var system: System?
+    fileprivate var prefersInApp: Bool?
 
     public init(handler: @escaping @MainActor (URL) -> Result) { self.handler = handler }
     init(system: System?) {
@@ -129,7 +130,7 @@ public struct OpenURLAction: @unchecked Sendable {
         case .handled: completion(true)
         case .discarded: completion(false)
         case .system(let other):
-            if let system { system(other ?? url) { completion($0) } } else { completion(false) }
+            if let system { system(other ?? url, prefersInApp == true) { completion($0) } } else { completion(false) }
         }
     }
 
@@ -211,6 +212,7 @@ extension EnvironmentValues {
         set {
             var action = newValue
             if action.system == nil { action.system = self[OpenURLKey.self].system }
+            if action.prefersInApp == nil { action.prefersInApp = self[OpenURLKey.self].prefersInApp }
             self[OpenURLKey.self] = action
         }
     }
@@ -229,6 +231,29 @@ extension EnvironmentValues {
     public var imageScale: Image.Scale {
         get { self[ImageScaleKey.self] }
         set { self[ImageScaleKey.self] = newValue }
+    }
+}
+
+extension View {
+    public func onOpenURL(prefersInApp: Bool) -> some View {
+        transformEnvironment(\.openURL) { $0.prefersInApp = prefersInApp }
+    }
+}
+
+extension RenderBackend {
+    func openURL(_ url: URL, prefersInApp: Bool, completion: @escaping @MainActor (Bool) -> Void) {
+        guard prefersInApp, let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https", url.host?.isEmpty == false else {
+            return openURL(url, completion: completion)
+        }
+        let openExternally: @MainActor () -> Void = { [weak self] in
+            guard let self else { return completion(false) }
+            reportUnsupported("onOpenURL(prefersInApp:): in-app browser", path: ViewPath("Link"))
+            openURL(url, completion: completion)
+        }
+        let options = ["url": [url.absoluteString], "scheme": [""], "host": [""], "path": [""]]
+        if !systemActivity("web", options: options, completion: { values in
+            if values != nil { completion(true) } else { openExternally() }
+        }) { openExternally() }
     }
 }
 
@@ -257,7 +282,12 @@ extension View {
     public func controlSize(_ size: ControlSize) -> some View { environment(\.controlSize, size) }
     public func labelsHidden() -> some View { environment(\.labelsHidden, true) }
     /// A tooltip, and what a screen reader says after the view's name.
-    public func help(_ text: String) -> some View { _accessibility { if $0.hint == nil { $0.hint = text } }.modifier(_HelpModifier(text: text)) }
+    public func help(_ text: String) -> some View {
+        _accessibility {
+            $0.help = text
+            if $0.hint == nil { $0.hint = text }
+        }.modifier(_HelpModifier(text: text))
+    }
     public func help(_ text: Text) -> some View { help(text.plainString) }
     public func help(_ key: LocalizedStringKey) -> some View { help(Text(key).plainString) }
     public func imageScale(_ scale: Image.Scale) -> some View { environment(\.imageScale, scale) }
@@ -305,6 +335,7 @@ public struct FocusState<Value: Hashable>: DynamicProperty {
     @propertyWrapper
     public struct Binding {
         let location: AnyLocation<Value>
+        let unfocusedValue: Value
         @MainActor public var wrappedValue: Value {
             get { location.get() }
             nonmutating set { location.set(newValue, transaction: Transaction()) }
@@ -321,7 +352,7 @@ public struct FocusState<Value: Hashable>: DynamicProperty {
     }
 
     public var projectedValue: Binding {
-        Binding(location: location ?? StoredLocation(attribute: MainActor.assumeIsolated { _orphanAttribute(initial) }))
+        Binding(location: location ?? StoredLocation(attribute: MainActor.assumeIsolated { _orphanAttribute(initial) }), unfocusedValue: initial)
     }
 }
 
@@ -705,6 +736,7 @@ public struct Stepper<Label: View>: View {
             .opacity(enabled ? 1 : 0.3)
         }
         .buttonStyle(.plain)
+        .transformEnvironment(\.menuActionDismissBehavior) { if $0 == .automatic { $0 = .disabled } }
         .disabled(!enabled)
         .accessibilityLabel(title.isEmpty ? action : "\(title), \(action)")
     }
@@ -729,6 +761,7 @@ public struct Stepper<Label: View>: View {
                 .accessibilityLabel("Decrement")
         }
         .background(RoundedRectangle(cornerRadius: 4).fill(Color.gray.opacity(0.2)))
+        .transformEnvironment(\.menuActionDismissBehavior) { if $0 == .automatic { $0 = .disabled } }
     }
 }
 
@@ -1071,6 +1104,8 @@ public struct DatePicker<Label: View>: View {
     let components: DatePickerComponents
     let label: Label
     var range: ClosedRange<Date>?
+    private var usesConfiguredStyle = true
+    @Environment(\.self) private var environment
     @Environment(\.interfaceFamily) private var interfaceFamily
     @Environment(\.labelsHidden) private var labelsHidden
     @Environment(\.isInForm) private var isInForm
@@ -1095,7 +1130,9 @@ public struct DatePicker<Label: View>: View {
     }
 
     public var body: some View {
-        if interfaceFamily == .phone {
+        if usesConfiguredStyle, let style = environment[style: DatePickerStyleConfiguration.self] {
+            style.make(DatePickerStyleConfiguration(label: label, components: components, range: range, selection: selection))
+        } else if interfaceFamily == .phone {
             _PhoneDatePicker(selection: selection, components: components, range: range, label: label)
         } else {
             HStack {
@@ -1104,6 +1141,14 @@ public struct DatePicker<Label: View>: View {
                 _DatePickerControl(selection: selection, components: components, range: range)
             }
         }
+    }
+}
+
+extension DatePicker where Label == DatePickerStyleConfiguration.Label {
+    public init(_ configuration: DatePickerStyleConfiguration) {
+        self.init(selection: configuration.$selection, displayedComponents: configuration.displayedComponents) { configuration.label }
+        range = configuration.range
+        usesConfiguredStyle = false
     }
 }
 
@@ -1526,10 +1571,11 @@ struct _SearchFieldInput: View {
     let prompt: String
     let text: Binding<String>
     @Environment(\.searchFocusRequest) private var focus
+    @Environment(\.searchSelectionBinding) private var selection
 
     var body: some View {
-        TextField(prompt, text: text).textFieldStyle(.plain)
-            .environment(\.focusRequest, focus)
+        _TextInput(text: text, prompt: prompt, kind: .field, selection: selection).textFieldStyle(.plain)
+            .transformEnvironment(\.focusRequest) { $0 = focus?.inside($0) ?? $0 }
             .environment(\.submitTrigger, .search)
     }
 }

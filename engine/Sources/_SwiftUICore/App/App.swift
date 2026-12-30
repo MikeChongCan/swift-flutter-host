@@ -56,6 +56,7 @@ public struct WindowDescription {
     /// Scene-level environment (`Scene.environment`, `Scene.modelContainer`), applied in order.
     public var environmentTransforms: [@MainActor (inout EnvironmentValues) -> Void] = []
     var sceneObservers: [@MainActor (ViewGraph) -> Void] = []
+    var externalEventConditions: Set<String>?
 
     public init(title: String, defaultSize: CGSize?, makeGraph: @escaping @MainActor (any RenderBackend, AnyHashable?) -> ViewGraph) {
         self.title = title
@@ -384,6 +385,7 @@ public enum AppRuntime {
         self.app = app
         var windows: [WindowDescription] = []
         app.body._collectWindows(into: &windows)
+        externalEventScenes = windows
         var collected: [any Commands] = []
         app.body._collectCommands(into: &collected)
         commands = collected

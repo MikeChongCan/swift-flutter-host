@@ -15,21 +15,37 @@ struct _DropModifier: PlatformEffectModifier {
     let types: [String]
     let isTargeted: Binding<Bool>?
     let delegate: (any _DropHandler)
-    var observer: ((DropSession) -> Void)? = nil
+    var enabled = true
+    var needsSession = false
 
     static var pathComponent: String { "onDrop" }
     func effect(size: CGSize) -> DisplayEffect { .opacity(1) }
 
-    func actions(modifier: Attribute<Self>) -> RenderActions {
+    func actions(modifier: Attribute<Self>, inputs: _ViewInputs) -> RenderActions {
         var actions = RenderActions()
-        actions.dropTypes = types
-        actions.activeDropTypes = { [weak modifier] in
-            guard let modifier, !modifier.isDestroyed else { return [] }
-            return AnyAttribute.withoutDependencies { modifier.value.types }
+        let environment = inputs.environment
+        let backend = inputs.host.renderer.backend
+        if !backend.supportsLocalTransfer {
+            let values = environment.value
+            if needsSession { backend.reportUnsupported("dropDestination session details", path: inputs.path) }
+            if values._configureDrop != nil { backend.reportUnsupported("dropConfiguration", path: inputs.path) }
+            if values._dropObserver != nil { backend.reportUnsupported("onDropSessionUpdated", path: inputs.path) }
         }
-        actions.dropObserver = { [weak modifier] session in
-            guard let modifier, !modifier.isDestroyed else { return }
-            AnyAttribute.withoutDependencies { modifier.value.observer?(session) }
+        actions.dropTypes = types
+        actions.acceptsDrop = { [weak modifier, weak environment] interaction in
+            guard let modifier, !modifier.isDestroyed, let environment, !environment.isDestroyed else { return false }
+            return AnyAttribute.withoutDependencies {
+                let value = modifier.value
+                return value.enabled && environment.value.isEnabled && value.delegate.accepts(interaction, types: value.types)
+            }
+        }
+        actions.dropObserver = { [weak environment] session in
+            guard let environment, !environment.isDestroyed else { return }
+            AnyAttribute.withoutDependencies { environment.value._dropObserver?(session) }
+        }
+        actions.dropConfiguration = { [weak environment] session in
+            guard let environment, !environment.isDestroyed else { return nil }
+            return AnyAttribute.withoutDependencies { environment.value._configureDrop?(session) }
         }
         actions.dropValidation = { [weak modifier] point in
             guard let modifier, !modifier.isDestroyed else { return false }
@@ -43,6 +59,7 @@ struct _DropModifier: PlatformEffectModifier {
             guard let modifier, !modifier.isDestroyed else { return }
             AnyAttribute.withoutDependencies {
                 let value = modifier.value
+                guard value.enabled || !targeted else { return }
                 if let isTargeted = value.isTargeted, isTargeted.wrappedValue != targeted {
                     isTargeted.wrappedValue = targeted
                 }
@@ -56,7 +73,7 @@ struct _DropModifier: PlatformEffectModifier {
         actions.drop = { [weak modifier] providers, location in
             guard let modifier, !modifier.isDestroyed else { return false }
             return AnyAttribute.withoutDependencies {
-                modifier.value.delegate.perform(providers: providers, location: location, types: modifier.value.types)
+                modifier.value.enabled && modifier.value.delegate.perform(providers: providers, location: location, types: modifier.value.types)
             }
         }
         return actions
@@ -65,6 +82,7 @@ struct _DropModifier: PlatformEffectModifier {
 
 @MainActor
 protocol _DropHandler {
+    func accepts(_ interaction: DragInteraction, types: [String]) -> Bool
     func targeted(_ value: Bool)
     func validate(location: CGPoint) -> Bool
     func proposal(location: CGPoint) -> DropOperation?
@@ -73,28 +91,58 @@ protocol _DropHandler {
 }
 
 extension _DropHandler {
+    func accepts(_ interaction: DragInteraction, types: [String]) -> Bool {
+        interaction.hasMatchingItem(types)
+    }
     func validate(location: CGPoint) -> Bool { true }
     func proposal(location: CGPoint) -> DropOperation? { nil }
 }
 
 struct _DragModifier: PlatformEffectModifier {
     static var hasActions: Bool { true }
-    let makeItem: @MainActor () -> AnyObject?
-    var makeItems: (@MainActor () -> _DragPayload?)? = nil
+    let makePayload: @MainActor (EnvironmentValues) -> _DragPayload?
+
+    init(makePayload: @escaping @MainActor (EnvironmentValues) -> _DragPayload?) {
+        self.makePayload = makePayload
+    }
+
+    init(makeItem: @escaping @MainActor () -> AnyObject?) {
+        makePayload = { _ in (makeItem() as? NSItemProvider).map { _DragPayload(providers: [$0]) } }
+    }
     static var pathComponent: String { "onDrag" }
     func effect(size: CGSize) -> DisplayEffect { .opacity(1) }
 
-    func actions(modifier: Attribute<Self>) -> RenderActions {
+    func actions(modifier: Attribute<Self>, inputs: _ViewInputs) -> RenderActions {
         var actions = RenderActions()
-        if makeItems != nil {
-            actions.dragItems = { [weak modifier] in
-                guard let modifier, !modifier.isDestroyed else { return nil }
-                return AnyAttribute.withoutDependencies { modifier.value.makeItems?() }
+        let environment = inputs.environment
+        let backend = inputs.host.renderer.backend
+        let path = inputs.path
+        let read: @MainActor () -> _DragPayload? = { [weak modifier, weak environment] in
+            AnyAttribute.withoutDependencies {
+                guard let modifier, !modifier.isDestroyed, let environment, !environment.isDestroyed else { return nil }
+                let value = modifier.value, values = environment.value
+                guard values.isEnabled else { return nil }
+                let configuration = values._dragConfiguration
+                guard var payload = value.makePayload(values), payload.itemCount > 0 else { return nil }
+                if configuration.allowAlias || configuration.allowDelete {
+                    backend.reportUnsupported("dragConfiguration alias and delete operations", path: path)
+                }
+                payload.operations = payload.reorderContainer == nil ? configuration.localOperations : .move
+                payload.observe = values._dragObserver
+                return payload.operations.isEmpty ? nil : payload
             }
         }
-        actions.dragItem = { [weak modifier] in
-            guard let modifier, !modifier.isDestroyed else { return nil }
-            return AnyAttribute.withoutDependencies { modifier.value.makeItem() }
+        actions.dragItems = read
+        actions.dragItem = {
+            guard let payload = read() else { return nil }
+            if payload.providers.count != 1 || !payload.operations.contains(.copy) {
+                backend.reportUnsupported("dragContainer or dragConfiguration requires local transfer support", path: path)
+                return nil
+            }
+            if payload.operations != .copy {
+                backend.reportUnsupported("dragConfiguration operation negotiation requires local transfer support", path: path)
+            }
+            return payload.providers.first
         }
         return actions
     }
@@ -120,7 +168,7 @@ public struct DropInfo {
     }
 }
 
-public enum DropOperation: Hashable, Sendable { case cancel, forbidden, copy, move }
+public enum DropOperation: Hashable, Sendable { case cancel, forbidden, copy, move, delete, alias }
 
 public struct DropProposal: Sendable {
     public let operation: DropOperation
@@ -178,20 +226,20 @@ private struct DelegateDropHandler: _DropHandler {
 
 extension View {
     public func onDrop(of supportedContentTypes: [UTType], isTargeted: Binding<Bool>?, perform action: @escaping @MainActor ([NSItemProvider]) -> Bool) -> some View {
-        modifier(_DropDestination(types: supportedContentTypes.map(\.identifier), isTargeted: isTargeted, delegate: ClosureDropHandler { providers, _ in action(providers) }))
+        modifier(_DropModifier(types: supportedContentTypes.map(\.identifier), isTargeted: isTargeted, delegate: ClosureDropHandler { providers, _ in action(providers) }))
     }
 
     public func onDrop(of supportedContentTypes: [UTType], isTargeted: Binding<Bool>?, perform action: @escaping @MainActor ([NSItemProvider], CGPoint) -> Bool) -> some View {
-        modifier(_DropDestination(types: supportedContentTypes.map(\.identifier), isTargeted: isTargeted, delegate: ClosureDropHandler(action: action)))
+        modifier(_DropModifier(types: supportedContentTypes.map(\.identifier), isTargeted: isTargeted, delegate: ClosureDropHandler(action: action)))
     }
 
     public func onDrop(of supportedContentTypes: [UTType], delegate: any DropDelegate) -> some View {
-        modifier(_DropDestination(types: supportedContentTypes.map(\.identifier), isTargeted: nil, delegate: DelegateDropHandler(delegate: delegate)))
+        modifier(_DropModifier(types: supportedContentTypes.map(\.identifier), isTargeted: nil, delegate: DelegateDropHandler(delegate: delegate)))
     }
 
     /// Drag source: `data` builds the item provider when a drag starts.
     public func onDrag(_ data: @escaping @MainActor () -> NSItemProvider) -> some View {
-        modifier(_DragSource { _ in _DragPayload(providers: [data()]) })
+        modifier(_DragModifier(makeItem: data))
     }
 
     public func onDrag<V: View>(_ data: @escaping @MainActor () -> NSItemProvider, @ViewBuilder preview: () -> V) -> some View {
@@ -209,19 +257,26 @@ public struct DragConfiguration: Sendable {
     public var allowDelete: Bool
     public var allowAlias: Bool
 
-    public init(allowMove: Bool = true, allowCopy: Bool = true, allowDelete: Bool = false, allowAlias: Bool = false) {
+    public init(allowMove: Bool = false, allowCopy: Bool = true, allowDelete: Bool = false, allowAlias: Bool = false) {
         self.allowMove = allowMove
         self.allowCopy = allowCopy
         self.allowDelete = allowDelete
         self.allowAlias = allowAlias
     }
+
+    var localOperations: DropOperation.Set {
+        var proposed: DropOperation.Set = []
+        if allowCopy { proposed.insert(.copy) }
+        if allowMove { proposed.insert(.move) }
+        return proposed
+    }
 }
 
 /// A drag in progress, as `onDragSessionUpdated` reports it.
 public struct DragSession: Identifiable {
-    public enum Phase {
+    public enum Phase: Hashable, Sendable {
         case initial, active
-        case ended(DropOperation)
+        case ending(DropOperation), ended(DropOperation)
         case dataTransferCompleted
     }
 
@@ -243,7 +298,7 @@ public struct DragSession: Identifiable {
 @MainActor
 public enum DragSessions {
     final class Observer {
-        var action: (DragSession) -> Void = { _ in }
+        var action: @MainActor (DragSession) -> Void = { _ in }
     }
 
     static var interaction: DragInteraction?
@@ -256,71 +311,33 @@ public enum DragSessions {
 
     /// Called by backends when a drag starts and ends.
     public static func update(_ phase: DragSession.Phase) {
-        for observer in observers.values { observer.action(DragSession(phase: phase)) }
+        if phase == .initial || nativeID == nil { nativeID = .init() }
+        guard let nativeID else { return }
+        let session = DragSession(phase: phase, id: nativeID)
+        for observer in Array(observers.values) { observer.action(session) }
+        if case .ended = phase { self.nativeID = nil }
     }
+
+    private static var nativeID: DragSession.ID?
 }
 
 struct _DragSessionObserverModifier: ViewModifier {
-    let action: (DragSession) -> Void
+    let action: @MainActor (DragSession) -> Void
     @State private var observer = DragSessions.Observer()
 
     func body(content: Content) -> some View {
         observer.action = action
         let observer = self.observer
         return content
-            .transformEnvironment(\.dragContext) { $0.observe = action }
+            .environment(\._dragObserver, action)
             .onAppear { DragSessions.observers[ObjectIdentifier(observer)] = observer }
             .onDisappear { DragSessions.observers[ObjectIdentifier(observer)] = nil }
     }
 }
 
 extension View {
-    public func dragConfiguration(_ configuration: DragConfiguration) -> some View {
-        if configuration.allowAlias || configuration.allowDelete {
-            UnsupportedNotes.shared.add("dragConfiguration: alias and delete")
-        }
-        return transformEnvironment(\.dragContext) { $0.configuration = configuration }
-    }
-
-    public func onDragSessionUpdated(_ action: @escaping (DragSession) -> Void) -> some View {
+    /// Calls `action` as a drag started by this app moves through its phases.
+    public func onDragSessionUpdated(_ action: @escaping @MainActor (DragSession) -> Void) -> some View {
         modifier(_DragSessionObserverModifier(action: action))
-    }
-
-    public func onDropSessionUpdated(_ action: @escaping (DropSession) -> Void) -> some View {
-        transformEnvironment(\.dragContext) { $0.drop = action }
-    }
-
-    public func draggable<ItemID: Hashable & Sendable>(containerItemID: ItemID, containerNamespace: Namespace.ID? = nil) -> some View {
-        modifier(_DragSource { context in
-            guard let container = context.containers[containerNamespace] else {
-                UnsupportedNotes.shared.add("draggable: no matching drag container")
-                return nil
-            }
-            let current = AnyHashable(containerItemID)
-            let selected = context.selection[containerNamespace]?() ?? []
-            return container(selected.contains(current) ? selected : [current], current)
-        })
-    }
-
-    public func dragContainerSelection<ItemID: Hashable & Sendable>(_ selection: @autoclosure @escaping () -> [ItemID], containerNamespace: Namespace.ID? = nil) -> some View {
-        transformEnvironment(\.dragContext) { context in
-            context.selection[containerNamespace] = { selection().map(AnyHashable.init) }
-        }
-    }
-
-    public func dragContainer<ItemID: Hashable & Sendable, Item: Transferable, Data: Collection>(for itemType: Item.Type = Item.self, itemID: KeyPath<Item, ItemID>, in namespace: Namespace.ID? = nil, _ payload: @escaping (_ draggedItemIDs: [ItemID]) -> Data) -> some View where Item == Data.Element {
-        transformEnvironment(\.dragContext) { context in
-            context.containers[namespace] = { ids, current in
-                let items = Array(payload(ids.compactMap { $0.base as? ItemID }))
-                var result = _DragPayload(items: items)
-                result.ids = items.map { AnyHashable($0[keyPath: itemID]) }
-                result.index = result.ids.firstIndex(of: current) ?? 0
-                return result
-            }
-        }
-    }
-
-    public func dragContainer<Item: Transferable & Identifiable, Data: Collection>(for itemType: Item.Type = Item.self, in namespace: Namespace.ID? = nil, _ payload: @escaping ([Item.ID]) -> Data) -> some View where Item == Data.Element, Item.ID: Sendable {
-        dragContainer(for: itemType, itemID: \.id, in: namespace, payload)
     }
 }

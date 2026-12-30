@@ -151,6 +151,9 @@ struct TransferableDropHandler<T: Transferable>: _DropHandler {
     let action: @MainActor ([T], CGPoint) -> Bool
     let isTargeted: @MainActor (Bool) -> Void
     var sessionAction: (@MainActor ([T], DropSession) -> Void)? = nil
+    func accepts(_ interaction: DragInteraction, types: [String]) -> Bool {
+        interaction.localValues.contains { $0 is T } || interaction.hasMatchingItem(types)
+    }
     func targeted(_ value: Bool) { isTargeted(value) }
     func updated(location: CGPoint) {}
     func perform(providers: [AnyObject], location: CGPoint, types: [String]) -> Bool {
@@ -174,8 +177,8 @@ struct TransferableDropHandler<T: Transferable>: _DropHandler {
             for provider in boxes.value {
                 if let item = await Self.load(provider) { items.append(item) }
             }
-            if !items.isEmpty { _ = send(items) }
-            interaction?.imported()
+            let accepted = !items.isEmpty && send(items)
+            interaction?.imported(accepted: accepted)
         }
         return true
     }
@@ -192,20 +195,32 @@ struct TransferableDropHandler<T: Transferable>: _DropHandler {
 
 extension View {
     public func draggable<T: Transferable>(_ payload: @autoclosure @escaping () -> T) -> some View {
-        modifier(_DragSource { _ in _DragPayload(items: [payload()]) })
+        modifier(_DragModifier(makePayload: { _ in _DragPayload(items: [payload()]) }))
+    }
+
+    public func draggable<T: Transferable & Identifiable>(_ payload: @autoclosure @escaping @MainActor () -> T) -> some View where T.ID: Sendable {
+        draggable(T.self, id: \.id) { payload() }
     }
 
     public func draggable<T: Transferable, V: View>(_ payload: @autoclosure @escaping () -> T, @ViewBuilder preview: () -> V) -> some View {
         modifier(_DragSource(preview: AnyView(preview())) { _ in _DragPayload(items: [payload()]) })
     }
 
+    public func draggable<T: Transferable & Identifiable, V: View>(
+        _ payload: @autoclosure @escaping @MainActor () -> T, @ViewBuilder preview: () -> V
+    ) -> some View where T.ID: Sendable {
+        modifier(_DragSource(preview: AnyView(preview())) { environment in
+            identifiedDragPayload(payload(), id: \.id, namespace: nil, in: environment)
+        })
+    }
+
     public func dropDestination<T: Transferable>(for payloadType: T.Type = T.self, action: @escaping @MainActor (_ items: [T], _ location: CGPoint) -> Bool, isTargeted: @escaping @MainActor (Bool) -> Void = { _ in }) -> some View {
-        modifier(_DropDestination(types: dropTypes(for: T.self), isTargeted: nil, delegate: TransferableDropHandler(action: action, isTargeted: isTargeted)))
+        modifier(_DropModifier(types: dropTypes(for: T.self), isTargeted: nil, delegate: TransferableDropHandler(action: action, isTargeted: isTargeted)))
     }
 
     public func dropDestination<T: Transferable>(for type: T.Type = T.self, isEnabled: Bool = true, action: @escaping @MainActor ([T], DropSession) -> Void) -> some View {
         let delegate = TransferableDropHandler<T>(action: { _, _ in false }, isTargeted: { _ in }, sessionAction: action)
-        return modifier(_DropDestination(types: isEnabled ? dropTypes(for: T.self) : [], isTargeted: nil, delegate: delegate))
+        return modifier(_DropModifier(types: dropTypes(for: T.self), isTargeted: nil, delegate: delegate, enabled: isEnabled, needsSession: true))
     }
 
     private func dropTypes<T: Transferable>(for type: T.Type) -> [String] {
@@ -284,7 +299,21 @@ extension EnvironmentValues {
     }
 }
 
-public protocol DatePickerStyle { var _kind: DatePickerStyleKind { get } }
+@MainActor @preconcurrency
+public protocol DatePickerStyle {
+    associatedtype Body: View = DatePicker<DatePickerStyleConfiguration.Label>
+    typealias Configuration = DatePickerStyleConfiguration
+    @ViewBuilder func makeBody(configuration: Configuration) -> Body
+    var _kind: DatePickerStyleKind { get }
+}
+
+extension DatePickerStyle {
+    public var _kind: DatePickerStyleKind { .automatic }
+}
+
+extension DatePickerStyle where Body == DatePicker<DatePickerStyleConfiguration.Label> {
+    public func makeBody(configuration: Configuration) -> Body { DatePicker(configuration) }
+}
 public struct DefaultDatePickerStyle: DatePickerStyle { public init() {}; public var _kind: DatePickerStyleKind { .automatic } }
 public struct FieldDatePickerStyle: DatePickerStyle { public init() {}; public var _kind: DatePickerStyleKind { .field } }
 public struct StepperFieldDatePickerStyle: DatePickerStyle { public init() {}; public var _kind: DatePickerStyleKind { .stepperField } }
@@ -304,23 +333,6 @@ extension DatePickerStyle where Self == StepperFieldDatePickerStyle { public sta
 extension DatePickerStyle where Self == CompactDatePickerStyle { public static var compact: CompactDatePickerStyle { .init() } }
 extension DatePickerStyle where Self == GraphicalDatePickerStyle { public static var graphical: GraphicalDatePickerStyle { .init() } }
 
-/// macOS 26 Liquid Glass description (rendered as a translucent material).
-public struct Glass: Sendable {
-    var tint: Color?
-    var isInteractive = false
-    public static let regular = Glass()
-    public static let clear = Glass()
-    public static let identity = Glass()
-    public func tint(_ color: Color?) -> Glass { var copy = self; copy.tint = color; return copy }
-    public func interactive(_ isEnabled: Bool = true) -> Glass { var copy = self; copy.isInteractive = isEnabled; return copy }
-}
-
-public struct GlassEffectContainer<Content: View>: View {
-    let content: Content
-    public init(spacing: CGFloat? = nil, @ViewBuilder content: () -> Content) { self.content = content() }
-    public var body: some View { content }
-}
-
 public enum ScrollBounceBehavior: Sendable { case automatic, always, basedOnSize }
 extension View {
     public func menuStyle<S: MenuStyle>(_ style: S) -> some View {
@@ -334,7 +346,17 @@ extension View {
         environment(\.menuIndicatorVisibility, visibility)
     }
 
-    public func datePickerStyle<S: DatePickerStyle>(_ style: S) -> some View { environment(\.datePickerStyle, style._kind) }
+    public func datePickerStyle<S: DatePickerStyle>(_ style: S) -> some View {
+        environment(\.datePickerStyle, style._kind)
+            .transformEnvironment(\.self) { values in
+                if style is DefaultDatePickerStyle || style is FieldDatePickerStyle || style is StepperFieldDatePickerStyle
+                    || style is CompactDatePickerStyle || style is GraphicalDatePickerStyle {
+                    values[style: DatePickerStyleConfiguration.self] = nil
+                } else {
+                    values[style: DatePickerStyleConfiguration.self] = _AnyStyle(style) { AnyView(style.makeBody(configuration: $0)) }
+                }
+            }
+    }
 
     public func fontDesign(_ design: Font.Design?) -> some View {
         transformEnvironment(\.font) { font in
@@ -353,22 +375,6 @@ extension View {
         safeAreaInset(edge: edge, alignment: alignment, spacing: spacing, content: content)
     }
 
-    public func glassEffect<S: Shape>(_ glass: Glass = .regular, in shape: S) -> some View {
-        background {
-            ZStack {
-                shape.fill(.regularMaterial)
-                if let tint = glass.tint { shape.fill(tint.opacity(0.25)) }
-                shape.stroke(Color.white.opacity(0.15), lineWidth: 0.5)
-            }
-        }
-    }
-
-    public func glassEffect(_ glass: Glass = .regular) -> some View {
-        glassEffect(glass, in: Capsule())
-    }
-
-    public func glassEffectID<ID: Hashable>(_ id: ID?, in namespace: Namespace.ID) -> some View { _unsupported(id != nil) }
-
     public func scrollPosition<ID: Hashable>(id: Binding<ID?>, anchor: UnitPoint? = nil) -> some View {
         modifier(_ScrollPositionModifier(id: id, anchor: anchor))
     }
@@ -377,7 +383,6 @@ extension View {
         modifier(_ScrollTargetLayoutModifier(enabled: isEnabled))
     }
 
-    public func matchedTransitionSource<ID: Hashable>(id: ID, in namespace: Namespace.ID) -> some View { _unsupported() }
 }
 
 struct _ScrollTargetLayoutModifier: ViewModifier {

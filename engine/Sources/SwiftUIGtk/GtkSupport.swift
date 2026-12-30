@@ -270,6 +270,8 @@ func setPaint(_ cr: Cairo, _ paint: ResolvedPaint, size: CGSize) {
         let pattern = gradientPattern(gradient, size: size)
         cairo_set_source(cr, pattern)
         cairo_pattern_destroy(pattern)
+    case .mesh, .shader:
+        paint.colorValue.set(cr)
     }
 }
 #endif

@@ -280,7 +280,7 @@ extension _ViewInputs {
             inputs.render = inputs.makePlatformNode(content: inputs.constant(RenderContent.effect(.group)))
         }
         if let component { inputs.path = path.appending(component) }
-        let container = ViewListContainer(list: list, inputs: inputs, childAxis: L.layoutProperties.stackOrientation)
+        let container = ViewListContainer(list: list.standaloneSwipeRows(in: inputs), inputs: inputs, childAxis: L.layoutProperties.stackOrientation)
         let path = inputs.path
         let tracer = inputs.tracer
         let cacheBox = LayoutCacheBox<L.Cache>()
@@ -333,7 +333,11 @@ extension _ViewInputs {
             let membership = Attribute<[ObjectIdentifier]>(inputs.subgraph, isEqual: { $0 == $1 }) {
                 let currentItems = items.value
                 let hidden = placements.value.hidden
-                let visible = currentItems.indices.filter { $0 >= hidden.count || !hidden[$0] }.map { currentItems[$0].group }
+                let visible = currentItems.indices.compactMap { index -> RenderNode? in
+                    let item = currentItems[index].group
+                    item.isExcludedByLayout = index < hidden.count && hidden[index]
+                    return item.isExcludedByLayout ? nil : item
+                }
                 renderer.setChildren(of: group, visible)
                 return visible.map { ObjectIdentifier($0) }
             }

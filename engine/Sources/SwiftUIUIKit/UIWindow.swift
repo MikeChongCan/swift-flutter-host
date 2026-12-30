@@ -2,7 +2,7 @@ import Foundation
 #if canImport(CoreGraphics)
 import CoreGraphics
 #endif
-import _SwiftUICore
+@_spi(UIKit) import _SwiftUICore
 
 @MainActor
 public final class UIScreen: NSObject {
@@ -34,10 +34,30 @@ open class UIWindow: UIView {
         get { graph.map { CGRect(x: 0, y: 0, width: $0.proposedSize.width ?? 0, height: $0.proposedSize.height ?? 0) } ?? super.frame }
         set { super.frame = newValue }
     }
-    open override var traitCollection: UITraitCollection { UITraitCollection(userInterfaceStyle: graph?._environment.colorScheme == .dark ? .dark : .light) }
+    open override var traitCollection: UITraitCollection { UITraitCollection(environment: environmentValues) }
+    override var environmentValues: EnvironmentValues { graph?._environment ?? EnvironmentValues() }
+    open override var safeAreaInsets: UIEdgeInsets {
+        guard let graph else { return .zero }
+        let insets = graph._platformContainerInsets
+        let rtl = environmentValues.layoutDirection == .rightToLeft
+        return UIEdgeInsets(top: insets.top, left: rtl ? insets.trailing : insets.leading,
+                            bottom: insets.bottom, right: rtl ? insets.leading : insets.trailing)
+    }
     open var screen: UIScreen { UIScreen(scale: graph?._environment.displayScale ?? 1) }
     /// The newest window has the keyboard.
     open var isKeyWindow: Bool { graph != nil && graph === ViewGraph._live.last }
+
+    private weak var firstResponder: UIResponder?
+
+    func takeFirstResponder(_ responder: UIResponder) -> Bool {
+        if let old = firstResponder, old !== responder, !old.resignFirstResponder() { return false }
+        firstResponder = responder
+        return true
+    }
+
+    func releaseFirstResponder(_ responder: UIResponder) {
+        if firstResponder === responder { firstResponder = nil }
+    }
 
     private lazy var root = UIViewController()
     open var rootViewController: UIViewController? { root.hostWindow = self; return root }

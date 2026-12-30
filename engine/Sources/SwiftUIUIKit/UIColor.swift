@@ -1,30 +1,57 @@
 import Foundation
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
 import _SwiftUICore
 
 public enum UIUserInterfaceStyle: Int, Sendable { case unspecified, light, dark }
+public enum UITraitEnvironmentLayoutDirection: Int, Sendable { case unspecified = -1, leftToRight, rightToLeft }
 
 /// What a dynamic colour is asked with.
 public final class UITraitCollection: NSObject, Sendable {
     public let userInterfaceStyle: UIUserInterfaceStyle
     public let displayScale: CGFloat
     public let preferredContentSizeCategory: UIContentSizeCategory
+    public let layoutDirection: UITraitEnvironmentLayoutDirection
+
+    @TaskLocal private static var chosenTraits: UITraitCollection?
+
+    public static var current: UITraitCollection {
+        chosenTraits ?? onMainActor { UITraitCollection(environment: ViewGraph._live.last?._environment ?? EnvironmentValues()) }
+    }
+
+    public func performAsCurrent(_ actions: () -> Void) { withTraits(actions) }
+
+    func withTraits<Value>(_ action: () -> Value) -> Value {
+        Self.$chosenTraits.withValue(self, operation: action)
+    }
 
     public init(userInterfaceStyle: UIUserInterfaceStyle) {
         self.userInterfaceStyle = userInterfaceStyle
         displayScale = 0
         preferredContentSizeCategory = .unspecified
+        layoutDirection = .unspecified
     }
 
     public init(displayScale: CGFloat) {
         userInterfaceStyle = .unspecified
         self.displayScale = displayScale
         preferredContentSizeCategory = .unspecified
+        layoutDirection = .unspecified
     }
 
     public init(preferredContentSizeCategory: UIContentSizeCategory) {
         userInterfaceStyle = .unspecified
         displayScale = 0
         self.preferredContentSizeCategory = preferredContentSizeCategory
+        layoutDirection = .unspecified
+    }
+
+    public init(layoutDirection: UITraitEnvironmentLayoutDirection) {
+        userInterfaceStyle = .unspecified
+        displayScale = 0
+        preferredContentSizeCategory = .unspecified
+        self.layoutDirection = layoutDirection
     }
 
     /// Later specified values take precedence.
@@ -32,7 +59,27 @@ public final class UITraitCollection: NSObject, Sendable {
         userInterfaceStyle = traits.last { $0.userInterfaceStyle != .unspecified }?.userInterfaceStyle ?? .unspecified
         displayScale = traits.last { $0.displayScale != 0 }?.displayScale ?? 0
         preferredContentSizeCategory = traits.last { $0.preferredContentSizeCategory != .unspecified }?.preferredContentSizeCategory ?? .unspecified
+        layoutDirection = traits.last { $0.layoutDirection != .unspecified }?.layoutDirection ?? .unspecified
     }
+    convenience init(environment: EnvironmentValues) {
+        self.init(traitsFrom: [
+            UITraitCollection(userInterfaceStyle: environment.colorScheme == .dark ? .dark : .light),
+            UITraitCollection(displayScale: environment.displayScale),
+            UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(environment.dynamicTypeSize)),
+            UITraitCollection(layoutDirection: environment.layoutDirection == .rightToLeft ? .rightToLeft : .leftToRight)
+        ])
+    }
+
+    public override func isEqual(_ object: Any?) -> Bool {
+        guard let other = object as? UITraitCollection else { return false }
+        return userInterfaceStyle == other.userInterfaceStyle && displayScale == other.displayScale
+            && preferredContentSizeCategory == other.preferredContentSizeCategory && layoutDirection == other.layoutDirection
+    }
+
+    public override var hash: Int {
+        userInterfaceStyle.rawValue.hashValue ^ displayScale.hashValue ^ preferredContentSizeCategory.hashValue ^ layoutDirection.rawValue.hashValue
+    }
+
 }
 
 /// A colour with a light and a dark value. UIKit's other traits (raised surfaces, higher contrast) do not change it.
@@ -49,6 +96,18 @@ open class UIColor: NSObject, @unchecked Sendable {
     public init(red: CGFloat, green: CGFloat, blue: CGFloat, alpha: CGFloat) {
         func part(_ value: CGFloat) -> Double { Double(min(max(value, 0), 1)) }
         color = Color(red: part(red), green: part(green), blue: part(blue), opacity: part(alpha))
+    }
+
+    public convenience init(cgColor: CGColor) {
+        self.init(color: Color(uikitCGColor: cgColor) ?? .clear)
+    }
+
+    public var cgColor: CGColor {
+        var environment = EnvironmentValues()
+        environment.colorScheme = UITraitCollection.current.userInterfaceStyle == .dark ? .dark : .light
+        let resolved = color.resolve(in: environment)
+        return CGColor(srgbRed: CGFloat(resolved.red), green: CGFloat(resolved.green),
+                       blue: CGFloat(resolved.blue), alpha: CGFloat(resolved.opacity))
     }
 
     /// Asks `dynamicProvider` once for light and once for dark, now and not each time the colour is shown.

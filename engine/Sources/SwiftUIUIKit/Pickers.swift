@@ -34,6 +34,9 @@ open class UIDocumentPickerViewController: UIViewController, SystemController {
         #endif
     }
 
+    @available(*, unavailable, message: "Use the programmatic initializer")
+    public required init?(coder: NSCoder) { return nil }
+
     public convenience init(documentTypes: [String], in mode: UIDocumentPickerMode) {
         let types = documentTypes.compactMap { UTType($0) }
         if types.count != documentTypes.count { note("UIDocumentPickerViewController document type") }

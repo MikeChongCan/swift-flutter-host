@@ -9,6 +9,8 @@ import 'host.dart';
 import 'scene.dart';
 import 'scroll.dart';
 
+part 'spatial_input.dart';
+
 /// Runs before the scroll views and buttons in the arena. PassOn keeps them in it.
 class RowGestures extends StatelessWidget {
   const RowGestures(this.host, {super.key});
@@ -26,6 +28,10 @@ class RowGestures extends StatelessWidget {
         behavior: HitTestBehavior.opaque,
         excludeFromSemantics: true,
         gestures: {
+          if (host.scene.hasSpatial)
+            _SpatialRecognizer: GestureRecognizerFactoryWithHandlers<_SpatialRecognizer>(
+              () => _SpatialRecognizer(host), (_) {},
+            ),
           if (host.scene.hasTouch)
             _TouchRecognizer: GestureRecognizerFactoryWithHandlers<_TouchRecognizer>(
               () => _TouchRecognizer(host),
@@ -112,7 +118,7 @@ class _RowRecognizer extends OneSequenceGestureRecognizer {
     } else if ((_hold != null || _source != null) && _close == null) {
       _timer = Timer(const Duration(milliseconds: 500), () {
         final source = _source;
-        if (source != null && identical(source, scene.transferAt(_origin, source: true))) {
+        if (source != null && identical(source, scene.transferAt(_origin, source: true)) && host.transfers.begin(source, _origin)) {
           _claim(source, _Phase.localDrag);
           return;
         }
@@ -152,10 +158,7 @@ class _RowRecognizer extends OneSequenceGestureRecognizer {
 
   void _start() {
     final target = _target;
-    if (_phase == _Phase.localDrag) {
-      if (target != null) host.transfers.begin(target, _position);
-      return;
-    }
+    if (_phase == _Phase.localDrag) return;
     if (target == null || !_isCurrent(target)) return;
     if (_phase == _Phase.moveStart) {
       _scroll = host.scene.scrollsAt(_origin).where((node) => node.scroll!.isVertical).firstOrNull;
@@ -261,7 +264,7 @@ class _RowRecognizer extends OneSequenceGestureRecognizer {
     stopTrackingPointer(pointer);
     if (phase == _Phase.localDrag && target != null) {
       final stationary = (_position - _origin).distance <= kTouchSlop;
-      if (won) host.transfers.end(_position, cancelled: cancelled || stationary);
+      host.transfers.end(_position, cancelled: !won || cancelled || stationary);
       if (won && !cancelled && stationary) {
         final row = _hold;
         if (row != null && _isCurrent(row) && row.gesture!.hasMenu) _send(row, _Phase.menu);
@@ -282,6 +285,10 @@ class _RowRecognizer extends OneSequenceGestureRecognizer {
   @override
   void rejectGesture(int pointer) {
     if (pointer != _pointer) return;
+    if (_phase == _Phase.localDrag) {
+      _finish(cancelled: true);
+      return;
+    }
     _phase = null;
     _finish();
   }
@@ -332,7 +339,7 @@ class _TouchRecognizer extends OneSequenceGestureRecognizer {
 
   bool _current(SceneNode node) =>
       identical(host.scene.nodes[node.id], node) &&
-      node.gesture?.touchFlags != null && node.isTouchable &&
+      node.gesture?.touchFlags != null && !node.gesture!.spatial && node.isTouchable &&
       node.accessibility?.isDisabled != true && !host.scene.isCoveredByModal(node);
 
   void _send(SceneNode node, double phase, Offset local) {
@@ -400,7 +407,8 @@ class _TouchRecognizer extends OneSequenceGestureRecognizer {
     }
     if (host.scene.openRowAt(point) != null) return;
     final control = hits.any((n) => n.gesture!.isSlider || n.gesture!.isHandle);
-    final candidates = hits.where(_current).toList();
+    final input = 1 << _inputKind(event.kind);
+    final candidates = hits.where((n) => _current(n) && n.gesture!.inputKinds & input != 0).toList();
     for (final node in [
       ...candidates.reversed.where((n) => n.gesture!.high),
       ...candidates.where((n) => !n.gesture!.high && (!control || n.gesture!.simultaneous)),
@@ -415,7 +423,11 @@ class _TouchRecognizer extends OneSequenceGestureRecognizer {
     for (final target in _targets) {
       final node = target.node, gesture = target.gesture;
       _pendingTaps.remove(node)?.cancel();
-      _send(node, -40, target.origin);
+      if (gesture.inputKinds == 15) {
+        _send(node, -40, target.origin);
+      } else {
+        _sample(host, node, event.pointer, _inputKind(event.kind), 0, target.origin);
+      }
       _hold(target, gesture.hold, gesture.tolerance);
       for (final (seconds, tolerance) in gesture.extraHolds) {
         _hold(target, seconds, tolerance, extra: true);

@@ -69,6 +69,8 @@ public struct AccessibilityProperties: Equatable, @unchecked Sendable {
     public var label: String?
     public var value: String?
     public var hint: String?
+    /// Pointer help can differ from an explicit accessibility hint.
+    public var help: String?
     public var identifier: String?
     public var isHidden = false
     public var addedTraits: AccessibilityTraits = []
@@ -82,9 +84,13 @@ public struct AccessibilityProperties: Equatable, @unchecked Sendable {
     public var respondsToUserInteraction: Bool?
     public var textContentType: AccessibilityTextContentType?
     public var customContent: [AccessibilityCustomContentEntry] = []
+    var customContentKeys: Set<String> = []
+    public var absoluteActivationPoint: CGPoint?
     public var activationPoint: UnitPoint?
     public var dragPoint: UnitPoint?
     public var dropPoint: UnitPoint?
+    public var dragDescription: String?
+    public var dropDescription: String?
     public var linkedGroup: AnyHashable?
     public var labeledPair: AnyHashable?
     public var isDefaultFocus = false
@@ -216,10 +222,10 @@ extension View {
         accessibilityCustomContent(Text(label), value, importance: importance)
     }
 
-    public func accessibilityActivationPoint(_ point: UnitPoint) -> some View { _accessibility { $0.activationPoint = point } }
-    public func accessibilityActivationPoint(_ point: CGPoint) -> some View { _accessibility { $0.activationPoint = UnitPoint(x: point.x, y: point.y) } }
-    public func accessibilityDragPoint(_ point: UnitPoint, description: Text) -> some View { _accessibility { $0.dragPoint = point } }
-    public func accessibilityDropPoint(_ point: UnitPoint, description: Text) -> some View { _accessibility { $0.dropPoint = point } }
+    public func accessibilityActivationPoint(_ point: UnitPoint) -> some View { accessibilityActivationPoint(point, isEnabled: true) }
+    public func accessibilityActivationPoint(_ point: CGPoint) -> some View { accessibilityActivationPoint(point, isEnabled: true) }
+    public func accessibilityDragPoint(_ point: UnitPoint, description: Text) -> some View { accessibilityDragPoint(point, description: description, isEnabled: true) }
+    public func accessibilityDropPoint(_ point: UnitPoint, description: Text) -> some View { accessibilityDropPoint(point, description: description, isEnabled: true) }
 
     public func accessibilityLinkedGroup<ID: Hashable>(id: ID, in namespace: Namespace.ID) -> some View {
         _accessibility { $0.linkedGroup = AnyHashable(id) }
@@ -396,10 +402,10 @@ extension Stepper: _AccessibilityRepresentable {
 /// Texts (and labels) of a view tree, for synthesized accessibility children.
 @MainActor
 func _accessibilityLabels(of view: any View) -> [String] {
-    let (title, _) = MenuItems.title(of: view)
-    if !title.isEmpty { return [title] }
     if let children = view as? _ChildrenReadable { return children._children.flatMap(_accessibilityLabels(of:)) }
     if let stack = view as? _StackContentReadable { return _accessibilityLabels(of: stack._stackContent) }
+    let (title, _) = MenuItems.title(of: view)
+    if !title.isEmpty { return [title] }
     return []
 }
 
@@ -493,6 +499,7 @@ extension View {
         let entries = entries()
         let name = String(label)
         return _accessibility { $0.customContent.append(contentsOf: entries.map { AccessibilityCustomContentEntry(label: name, value: $0, isImportant: false) }) }
+            ._unsupported(!entries.isEmpty, "accessibilityRotor: native VoiceOver navigation")
     }
 
     public func accessibilityRotor(_ label: Text, @AccessibilityRotorContentBuilder entries: () -> [String]) -> some View {

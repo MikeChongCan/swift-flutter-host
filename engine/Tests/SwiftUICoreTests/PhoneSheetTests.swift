@@ -703,6 +703,9 @@ struct PhoneSheetTests {
                         case .gradient(let gradient):
                             let stop = try #require(gradient.stops.first { abs($0.location * 132 - CGFloat(depth)) < 0.01 })
                             color = stop.color
+                        case .mesh, .shader:
+                            Issue.record("Unexpected paint for a phone bar")
+                            return
                         }
                         // Each 1/255 shadow rounds down one level on light grounds.
                         let shadow = !dimmed && !additive && depth > 6 ? 3 : 0

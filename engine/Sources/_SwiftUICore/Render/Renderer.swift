@@ -98,6 +98,19 @@ public final class RenderNode {
         set { if rare != nil || newValue != nil { rareValues.removedInnerMatchKey = newValue } }
     }
     var isRemoved = false
+    var isExcludedByLayout: Bool {
+        get { rare?.isExcludedByLayout ?? false }
+        set { if rare != nil || newValue { rareValues.isExcludedByLayout = newValue } }
+    }
+    /// Layouts can park a subtree while keeping its view state and platform handles.
+    @_spi(FlutterBackend) public var isParkedByLayout: Bool {
+        var ancestor: RenderNode? = self
+        while let node = ancestor {
+            if node.isExcludedByLayout { return true }
+            ancestor = node.parent
+        }
+        return false
+    }
     var needsContent = false
     var needsFrame = false
     var isPending = false
@@ -115,6 +128,7 @@ public final class RenderNode {
 
     /// What few nodes have, together most of a node's size: apart, so the thousands of layout-only nodes stay small.
     private final class Rare {
+        var isExcludedByLayout = false
         var actions = RenderActions()
         var outerPointer: (@MainActor (PointerEvent) -> Void)?
         var accessibility: AccessibilityProperties?
@@ -423,6 +437,8 @@ struct TransitionAnimation {
     var awaitingSubmission = false
     var firstInterval: Double?
     var clip: TransitionClip?
+    var blurRadius: CGFloat = 0
+    var reversesClip = false
     var initialPresentation: (@MainActor () -> RenderPresentation)?
     /// Replacing a surface animation cancels the previous destination and its callback.
     var onArrival: (@MainActor () -> Void)?
@@ -640,7 +656,8 @@ public final class Renderer {
                 record.node.transitionAnimation = TransitionAnimation(
                     from: record.node.presentation,
                     to: RenderPresentation(effect: transition.removal, size: record.node.frame.size),
-                    animation: animation, start: now, isRemoval: true, clip: transition.removal.clip, group: group
+                    animation: animation, start: now, isRemoval: true, clip: transition.removal.clip,
+                    blurRadius: transition.removal.blurRadius, group: group
                 )
                 animating[ObjectIdentifier(record.node)] = record.node
                 needsChildSync[ObjectIdentifier(record.container)] = record.container
@@ -702,13 +719,17 @@ public final class Renderer {
                         if let animation = transition.animation ?? animation(for: child) {
                             let active = RenderPresentation(effect: transition.insertion, size: child.frame.size)
                             let clip = transition.insertion.clip
-                            if !active.isIdentity || clip != nil {
+                            let blurRadius = transition.insertion.blurRadius
+                            if !active.isIdentity || clip != nil || blurRadius > 0 {
                                 let group = groupForCommit()
                                 group?.remaining += 1
                                 child.presentation = active
                                 backend.setPresentation(of: child.handle!, node: child)
                                 if let clip { updateClip(clip, of: child, progress: 0) }
-                                child.transitionAnimation = TransitionAnimation(from: active, to: .identity, animation: animation, start: now, isRemoval: false, awaitingSubmission: true, clip: clip, group: group)
+                                if blurRadius > 0 { updateBlur(blurRadius, of: child) }
+                                child.transitionAnimation = TransitionAnimation(from: active, to: .identity, animation: animation, start: now,
+                                                                               isRemoval: false, awaitingSubmission: true, clip: clip,
+                                                                               blurRadius: blurRadius, group: group)
                                 animating[ObjectIdentifier(child)] = child
                             }
                         }
@@ -825,15 +846,27 @@ public final class Renderer {
 
     /// Move a mounted surface without changing the presentation of its container.
     func animateSurface(_ node: RenderNode, animation: Animation, to target: RenderPresentation = .identity,
+                        clip: TransitionClip? = nil, reversesClip: Bool = false,
                         onArrival: (@MainActor () -> Void)? = nil, from initial: @escaping @MainActor () -> RenderPresentation) {
         guard !node.isRemoved, let handle = node.handle else { return }
         let start = initial()
         node.presentation = start
         backend.setPresentation(of: handle, node: node)
+        if let clip { updateClip(clip, of: node, progress: reversesClip ? 1 : 0) }
         node.transitionAnimation = TransitionAnimation(
             from: start, to: target, animation: animation,
-            start: clock(), isRemoval: false, awaitingSubmission: target.isIdentity, initialPresentation: initial, onArrival: onArrival, group: nil)
+            start: clock(), isRemoval: false, awaitingSubmission: target.isIdentity, clip: clip, reversesClip: reversesClip,
+            initialPresentation: initial, onArrival: onArrival, group: nil)
         animating[ObjectIdentifier(node)] = node
+    }
+
+    private func updateBlur(_ radius: CGFloat, of node: RenderNode) {
+        guard let handle = node.handle, case .effect(.group) = node.targetContent else {
+            UnsupportedNotes.shared.add("transition blur without a render group")
+            return
+        }
+        node.content = radius > 0 ? .effect(.blur(radius: radius, opaque: false)) : node.targetContent
+        backend.updateContent(of: handle, node: node)
     }
 
     /// The transition owns a group, or an isolated list row forwarding the
@@ -913,8 +946,12 @@ public final class Renderer {
                     node.transitionAnimation = transition
                 }
                 let (progress, finished) = transition.animation.sample(at: max(0, now - transition.start))
+                if transition.blurRadius > 0 {
+                    let fraction = transition.isRemoval ? progress : 1 - progress
+                    updateBlur(finished ? 0 : transition.blurRadius * max(0, fraction), of: node)
+                }
                 if let clip = transition.clip {
-                    let fraction = transition.isRemoval ? 1 - progress : progress
+                    let fraction = transition.isRemoval || transition.reversesClip ? 1 - progress : progress
                     updateClip(clip, of: node, progress: finished ? nil : fraction)
                 }
                 if finished {

@@ -154,6 +154,7 @@ struct _IgnoreSafeArea: ViewModifier {
     let regions: SafeAreaRegions
     let edges: Edge.Set
     let name: String
+    var alignment: Alignment? = nil
     typealias Body = Never
 
     private var unsupported: _UnsupportedModifier {
@@ -203,7 +204,7 @@ struct _IgnoreSafeArea: ViewModifier {
             expanded.proposal = ProposedViewSize(expanded.size)
             let size = outputs.layout.value.sizeThatFits(expanded.proposal)
             return expanded.aligning(childSize: size, child: outputs.layout.value,
-                                     container: ViewDimensions(size: expanded.size), alignment: .center,
+                                     container: ViewDimensions(size: expanded.size), alignment: value.alignment ?? .center,
                                      proposal: expanded.proposal)
         }
         return outputs

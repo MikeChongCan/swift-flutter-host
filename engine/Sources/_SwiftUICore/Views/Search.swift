@@ -10,8 +10,12 @@ public struct DismissSearchAction: @unchecked Sendable {
 
 struct DismissSearchKey: EnvironmentKey { static let defaultValue = DismissSearchAction { } }
 struct SearchSuggestionsKey: EnvironmentKey { static let defaultValue: AnyView? = nil }
-struct SearchScopesKey: EnvironmentKey { static let defaultValue: AnyView? = nil }
+struct SearchScopesKey: EnvironmentKey { static var defaultValue: SearchScopes? { nil } }
 struct TextInputSuggestionsKey: EnvironmentKey { static let defaultValue: AnyView? = nil }
+private struct SearchSelectionKey: EnvironmentKey { static let defaultValue: Binding<TextSelection?>? = nil }
+private struct SearchToolbarBehaviorKey: EnvironmentKey { static let defaultValue = SearchToolbarBehavior.automatic }
+private struct SearchPresentationToolbarBehaviorKey: EnvironmentKey { static let defaultValue = SearchPresentationToolbarBehavior.automatic }
+private struct SearchDictationBehaviorKey: EnvironmentKey { static let defaultValue = TextInputDictationBehavior.automatic }
 
 extension EnvironmentValues {
     public var dismissSearch: DismissSearchAction {
@@ -22,7 +26,7 @@ extension EnvironmentValues {
         get { self[SearchSuggestionsKey.self] }
         set { self[SearchSuggestionsKey.self] = newValue }
     }
-    var searchScopes: AnyView? {
+    var searchScopes: SearchScopes? {
         get { self[SearchScopesKey.self] }
         set { self[SearchScopesKey.self] = newValue }
     }
@@ -30,25 +34,57 @@ extension EnvironmentValues {
         get { self[TextInputSuggestionsKey.self] }
         set { self[TextInputSuggestionsKey.self] = newValue }
     }
+    var searchSelectionBinding: Binding<TextSelection?>? {
+        get { self[SearchSelectionKey.self] }
+        set { self[SearchSelectionKey.self] = newValue }
+    }
+    var searchToolbarBehavior: SearchToolbarBehavior {
+        get { self[SearchToolbarBehaviorKey.self] }
+        set { self[SearchToolbarBehaviorKey.self] = newValue }
+    }
+    var searchPresentationToolbarBehavior: SearchPresentationToolbarBehavior {
+        get { self[SearchPresentationToolbarBehaviorKey.self] }
+        set { self[SearchPresentationToolbarBehaviorKey.self] = newValue }
+    }
+    var searchDictationBehavior: TextInputDictationBehavior {
+        get { self[SearchDictationBehaviorKey.self] }
+        set { self[SearchDictationBehaviorKey.self] = newValue }
+    }
 }
 
 extension ContainerValues {
     /// The text a suggestion row completes to (`searchCompletion` / `textInputCompletion`).
     @Entry var searchCompletion: String? = nil
+    @Entry var searchTokenCompletion: SearchTokenCompletion? = nil
 }
 
 public enum SearchPresentationToolbarBehavior: Hashable, Sendable { case automatic, avoidHidingContent }
 public enum SearchToolbarBehavior: Hashable, Sendable { case automatic, minimize }
+public enum TextInputDictationActivation: Equatable, Sendable { case onLook, onSelect }
+public enum TextInputDictationBehavior: Equatable, Sendable {
+    case automatic, preventDictation
+    case inline(activation: TextInputDictationActivation)
+
+    var requiresInlineSpeech: Bool {
+        if case .inline = self { return true }
+        return false
+    }
+}
 public struct SearchSuggestionsPlacement: Hashable, Sendable {
     let id: Int
     public static let automatic = SearchSuggestionsPlacement(id: 0)
     public static let content = SearchSuggestionsPlacement(id: 1)
     public static let menu = SearchSuggestionsPlacement(id: 2)
 }
-public struct SearchScopeActivation: Hashable, Sendable {
-    public static let automatic = SearchScopeActivation()
-    public static let onTextEntry = SearchScopeActivation()
-    public static let onSearchPresentation = SearchScopeActivation()
+public enum SearchScopeActivation: Hashable, Sendable { case automatic, onTextEntry, onSearchPresentation }
+
+struct SearchScopes {
+    let view: AnyView
+    let activation: SearchScopeActivation
+
+    func isShown(active: Bool, hasText: Bool) -> Bool {
+        active && (activation != .onTextEntry || hasText)
+    }
 }
 
 extension View {
@@ -66,22 +102,46 @@ extension View {
         containerValue(\.searchCompletion, String(completion))
     }
 
-    public func searchCompletion(_ token: some Identifiable) -> some View { _unsupported() }
+    public func searchCompletion(_ token: some Identifiable) -> some View {
+        containerValue(\.searchTokenCompletion, SearchTokenCompletion(value: token))
+    }
 
     /// Scopes shown as a segmented control below the search field.
     public func searchScopes<V: Hashable, S: View>(_ scope: Binding<V>, @ViewBuilder scopes: () -> S) -> some View {
-        environment(\.searchScopes, AnyView(Picker("Scope", selection: scope) { scopes() }.pickerStyle(.segmented).labelsHidden()))
+        searchScopes(scope, activation: .automatic, scopes)
     }
 
     public func searchScopes<V: Hashable, S: View>(_ scope: Binding<V>, activation: SearchScopeActivation, @ViewBuilder _ scopes: () -> S) -> some View {
-        searchScopes(scope, scopes: scopes)
+        environment(\.searchScopes, SearchScopes(view: AnyView(Picker("Scope", selection: scope) { scopes() }
+            .pickerStyle(.segmented).labelsHidden()), activation: activation))
     }
 
-    /// The search field's text selection (`TextSelection`); recorded only.
-    public func searchSelection(_ selection: Binding<TextSelection?>) -> some View { _unsupported() }
-    /// Toolbar-collapsing search presentation is an iOS behavior.
-    public func searchPresentationToolbarBehavior(_ behavior: SearchPresentationToolbarBehavior) -> some View { _unsupported(behavior != .automatic) }
-    public func searchToolbarBehavior(_ behavior: SearchToolbarBehavior) -> some View { _unsupported(behavior != .automatic) }
+    public func searchSelection(_ selection: Binding<TextSelection?>) -> some View {
+        environment(\.searchSelectionBinding, selection)
+    }
+
+    public func searchPresentationToolbarBehavior(_ behavior: SearchPresentationToolbarBehavior) -> some View {
+        environment(\.searchPresentationToolbarBehavior, behavior)
+    }
+
+    public func searchToolbarBehavior(_ behavior: SearchToolbarBehavior) -> some View {
+        environment(\.searchToolbarBehavior, behavior)
+    }
+
+    public func searchDictationBehavior(_ behavior: TextInputDictationBehavior) -> some View {
+        environment(\.searchDictationBehavior, behavior)
+    }
+
+    public func searchFocused<V: Hashable>(_ binding: FocusState<V>.Binding, equals value: V) -> some View {
+        environment(\.searchFocusRequest, FocusRequest(isFocused: { binding.wrappedValue == value }, setFocused: { focused in
+            if focused { binding.wrappedValue = value }
+            else if binding.wrappedValue == value { binding.wrappedValue = binding.unfocusedValue }
+        }))
+    }
+
+    public func searchable(text: Binding<String>, isPresented: Binding<Bool>, placement: SearchFieldPlacement = .automatic, prompt: LocalizedStringKey) -> some View {
+        searchable(text: text, isPresented: isPresented, placement: placement, prompt: Text(prompt))
+    }
 
     /// Suggestions under a text field while it is edited (`textInputCompletion` rows fill it).
     public func textInputSuggestions<S: View>(@ViewBuilder _ suggestions: () -> S) -> some View {
@@ -101,6 +161,170 @@ extension View {
     }
 }
 
+struct SearchTokenCompletion {
+    let value: Any
+}
+
+struct SearchTokens {
+    let chips: @MainActor () -> AnyView
+    let suggestions: @MainActor () -> AnyView
+    let complete: @MainActor (SearchTokenCompletion) -> Void
+    let clear: @MainActor () -> Void
+
+    @MainActor init<C: RandomAccessCollection & RangeReplaceableCollection, Token: View>(
+        tokens: Binding<C>, suggested: Binding<C>? = nil, @ViewBuilder label: @escaping @MainActor (Binding<C.Element>) -> Token
+    ) where C.Element: Identifiable {
+        @MainActor func add(_ element: C.Element) {
+            guard !tokens.wrappedValue.contains(where: { $0.id == element.id }) else { return }
+            tokens.wrappedValue.append(element)
+        }
+        chips = {
+            AnyView(Group {
+              if !tokens.wrappedValue.isEmpty {
+                ScrollView(.horizontal) {
+                  HStack(spacing: 4) {
+                    ForEach(Array(tokens.wrappedValue)) { element in
+                        let editable = Binding<C.Element>(get: {
+                            tokens.wrappedValue.first { $0.id == element.id } ?? element
+                        }, set: { replacement in
+                            guard let index = tokens.wrappedValue.firstIndex(where: { $0.id == element.id }) else { return }
+                            tokens.wrappedValue.replaceSubrange(index...index, with: CollectionOfOne(replacement))
+                        })
+                        HStack(spacing: 4) {
+                            label(editable)
+                            Button { tokens.wrappedValue.removeAll { $0.id == element.id } } label: {
+                                Image(systemName: "xmark.circle.fill").accessibilityHidden(true)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Remove token")
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(Capsule().fill(Color.accentColor.opacity(0.18)))
+                        .fixedSize()
+                    }
+                  }
+                }
+                .scrollIndicators(.hidden)
+                .frame(maxHeight: 34)
+                .fixedSize(horizontal: false, vertical: true)
+              }
+            })
+        }
+        suggestions = {
+            AnyView(VStack(alignment: .leading, spacing: 0) {
+                if let suggested {
+                    let available = suggested.wrappedValue.filter { entry in
+                        !tokens.wrappedValue.contains { $0.id == entry.id }
+                    }
+                    ForEach(Array(available)) { element in
+                        Button { add(element) } label: { label(.constant(element)) }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+            })
+        }
+        complete = { completion in
+            if let element = completion.value as? C.Element { add(element) }
+        }
+        clear = { tokens.wrappedValue.removeAll() }
+    }
+}
+
+extension View {
+    public func searchable<C: RandomAccessCollection & RangeReplaceableCollection, Token: View>(
+        text: Binding<String>, tokens: Binding<C>, placement: SearchFieldPlacement = .automatic,
+        prompt: Text? = nil, @ViewBuilder token: @escaping @MainActor (C.Element) -> Token
+    ) -> some View where C.Element: Identifiable {
+        _Searchable(content: self, text: text, isPresented: nil, prompt: prompt?.plainString ?? "Search",
+                    placement: placement, tokens: SearchTokens(tokens: tokens) { token($0.wrappedValue) })
+    }
+
+    public func searchable<C: MutableCollection & RandomAccessCollection & RangeReplaceableCollection, Token: View>(
+        text: Binding<String>, tokens: Binding<C>, suggestedTokens: Binding<C>, placement: SearchFieldPlacement = .automatic,
+        prompt: Text? = nil, @ViewBuilder token: @escaping @MainActor (C.Element) -> Token
+    ) -> some View where C.Element: Identifiable {
+        _Searchable(content: self, text: text, isPresented: nil, prompt: prompt?.plainString ?? "Search",
+                    placement: placement, tokens: SearchTokens(tokens: tokens, suggested: suggestedTokens) { token($0.wrappedValue) })
+    }
+
+    public func searchable<C: RandomAccessCollection & RangeReplaceableCollection, Token: View>(
+        text: Binding<String>, editableTokens: Binding<C>, placement: SearchFieldPlacement = .automatic,
+        prompt: Text? = nil, @ViewBuilder token: @escaping @MainActor (Binding<C.Element>) -> Token
+    ) -> some View where C.Element: Identifiable {
+        _Searchable(content: self, text: text, isPresented: nil, prompt: prompt?.plainString ?? "Search",
+                    placement: placement, tokens: SearchTokens(tokens: editableTokens, label: token))
+    }
+
+    public func searchable<C: RandomAccessCollection & RangeReplaceableCollection, Token: View>(
+        text: Binding<String>, tokens: Binding<C>, isPresented: Binding<Bool>, placement: SearchFieldPlacement = .automatic,
+        prompt: Text? = nil, @ViewBuilder token: @escaping @MainActor (C.Element) -> Token
+    ) -> some View where C.Element: Identifiable {
+        _Searchable(content: self, text: text, isPresented: isPresented, prompt: prompt?.plainString ?? "Search",
+                    placement: placement, tokens: SearchTokens(tokens: tokens) { token($0.wrappedValue) })
+    }
+
+    public func searchable<C: RandomAccessCollection & RangeReplaceableCollection, Token: View>(
+        text: Binding<String>, tokens: Binding<C>, suggestedTokens: Binding<C>, isPresented: Binding<Bool>,
+        placement: SearchFieldPlacement = .automatic, prompt: Text? = nil, @ViewBuilder token: @escaping @MainActor (C.Element) -> Token
+    ) -> some View where C.Element: Identifiable {
+        _Searchable(content: self, text: text, isPresented: isPresented, prompt: prompt?.plainString ?? "Search",
+                    placement: placement, tokens: SearchTokens(tokens: tokens, suggested: suggestedTokens) { token($0.wrappedValue) })
+    }
+
+    public func searchable<C: RandomAccessCollection & RangeReplaceableCollection, Token: View>(
+        text: Binding<String>, editableTokens: Binding<C>, isPresented: Binding<Bool>, placement: SearchFieldPlacement = .automatic,
+        prompt: Text? = nil, @ViewBuilder token: @escaping @MainActor (Binding<C.Element>) -> Token
+    ) -> some View where C.Element: Identifiable {
+        _Searchable(content: self, text: text, isPresented: isPresented, prompt: prompt?.plainString ?? "Search",
+                    placement: placement, tokens: SearchTokens(tokens: editableTokens, label: token))
+    }
+
+    public func searchable<C: RandomAccessCollection & RangeReplaceableCollection, Token: View>(
+        text: Binding<String>, tokens: Binding<C>, placement: SearchFieldPlacement = .automatic,
+        prompt: LocalizedStringKey, @ViewBuilder token: @escaping @MainActor (C.Element) -> Token
+    ) -> some View where C.Element: Identifiable {
+        searchable(text: text, tokens: tokens, placement: placement, prompt: Text(prompt), token: token)
+    }
+
+    public func searchable<C: MutableCollection & RandomAccessCollection & RangeReplaceableCollection, Token: View>(
+        text: Binding<String>, tokens: Binding<C>, suggestedTokens: Binding<C>, placement: SearchFieldPlacement = .automatic,
+        prompt: LocalizedStringKey, @ViewBuilder token: @escaping @MainActor (C.Element) -> Token
+    ) -> some View where C.Element: Identifiable {
+        searchable(text: text, tokens: tokens, suggestedTokens: suggestedTokens, placement: placement, prompt: Text(prompt), token: token)
+    }
+
+    public func searchable<C: RandomAccessCollection & RangeReplaceableCollection, Token: View>(
+        text: Binding<String>, editableTokens: Binding<C>, placement: SearchFieldPlacement = .automatic,
+        prompt: LocalizedStringKey, @ViewBuilder token: @escaping @MainActor (Binding<C.Element>) -> Token
+    ) -> some View where C.Element: Identifiable {
+        searchable(text: text, editableTokens: editableTokens, placement: placement, prompt: Text(prompt), token: token)
+    }
+
+    public func searchable<C: RandomAccessCollection & RangeReplaceableCollection, Token: View>(
+        text: Binding<String>, tokens: Binding<C>, isPresented: Binding<Bool>, placement: SearchFieldPlacement = .automatic,
+        prompt: LocalizedStringKey, @ViewBuilder token: @escaping @MainActor (C.Element) -> Token
+    ) -> some View where C.Element: Identifiable {
+        searchable(text: text, tokens: tokens, isPresented: isPresented, placement: placement, prompt: Text(prompt), token: token)
+    }
+
+    public func searchable<C: RandomAccessCollection & RangeReplaceableCollection, Token: View>(
+        text: Binding<String>, tokens: Binding<C>, suggestedTokens: Binding<C>, isPresented: Binding<Bool>,
+        placement: SearchFieldPlacement = .automatic, prompt: LocalizedStringKey, @ViewBuilder token: @escaping @MainActor (C.Element) -> Token
+    ) -> some View where C.Element: Identifiable {
+        searchable(text: text, tokens: tokens, suggestedTokens: suggestedTokens, isPresented: isPresented,
+                   placement: placement, prompt: Text(prompt), token: token)
+    }
+
+    public func searchable<C: RandomAccessCollection & RangeReplaceableCollection, Token: View>(
+        text: Binding<String>, editableTokens: Binding<C>, isPresented: Binding<Bool>, placement: SearchFieldPlacement = .automatic,
+        prompt: LocalizedStringKey, @ViewBuilder token: @escaping @MainActor (Binding<C.Element>) -> Token
+    ) -> some View where C.Element: Identifiable {
+        searchable(text: text, editableTokens: editableTokens, isPresented: isPresented, placement: placement,
+                   prompt: Text(prompt), token: token)
+    }
+}
+
 /// A text selection range (search field / text views).
 public struct TextSelection: Hashable, Sendable {
     public var indices: Indices
@@ -117,6 +341,11 @@ public struct TextSelection: Hashable, Sendable {
     public init(insertionPoint: String.Index) { indices = .selection(insertionPoint..<insertionPoint) }
     @available(macOS 15.0, *)
     public init(ranges: RangeSet<String.Index>) { indices = .multiSelection(Array(ranges.ranges)) }
+
+    var isMultipleRanges: Bool {
+        if case .multiSelection = indices { return true }
+        return false
+    }
 }
 
 public enum TextSelectionAffinity: Hashable, Sendable { case automatic, upstream, downstream }
@@ -231,6 +460,7 @@ struct _Searchable<Content: View>: View {
     let isPresented: Binding<Bool>?
     let prompt: String
     var placement: SearchFieldPlacement = .automatic
+    var tokens: SearchTokens? = nil
     @FocusState private var isFieldFocused: Bool
     @State private var token = SearchHostToken()
     @Environment(\.searchSuggestions) private var suggestions
@@ -240,21 +470,26 @@ struct _Searchable<Content: View>: View {
     @Environment(\.self) private var environment
 
     var body: some View {
-        if environment.interfaceFamily == .phone {
-            _PhoneSearchable(content: content, text: text, presented: isPresented, prompt: prompt, placement: placement)
-        } else {
-            desktop
+        Group {
+            if environment.interfaceFamily == .phone {
+                _PhoneSearchable(content: content, text: text, presented: isPresented, prompt: prompt, placement: placement, tokens: tokens)
+            } else {
+                desktop
+            }
         }
+        ._unsupported(environment.searchDictationBehavior.requiresInlineSpeech, "searchDictationBehavior inline speech input")
     }
 
     @ViewBuilder private var desktop: some View {
         let text = self.text
-        let isActive = isFieldFocused || !text.wrappedValue.isEmpty || (isPresented?.wrappedValue ?? false)
+        let isFocused = externalFocus?.isFocused() ?? isFieldFocused
+        let isActive = isFocused || !text.wrappedValue.isEmpty || (isPresented?.wrappedValue ?? false)
         let focus = $isFieldFocused
         let isPresented = self.isPresented
-        let field = _SearchField(prompt: prompt, text: text)
+        let field = _SearchField(prompt: prompt, text: text, tokens: tokens)
             .modifier(_OptionalFocus(binding: externalFocus == nil ? focus : nil))
-            .modifier(_SuggestionsPopover(suggestions: suggestions, isEditing: isFieldFocused || !text.wrappedValue.isEmpty, text: text) { focus.wrappedValue = false })
+            .modifier(_SuggestionsPopover(suggestions: suggestions, isEditing: isFocused || !text.wrappedValue.isEmpty,
+                                          text: text, completeToken: tokens?.complete) { focus.wrappedValue = false })
         VStack(spacing: 0) {
             if isSidebarColumn {
                 // Measured (macOS 26, split view sidebar): 9pt above, 12pt below, 10pt sides.
@@ -263,14 +498,17 @@ struct _Searchable<Content: View>: View {
                     .padding(.top, 9)
                     .padding(.bottom, 12)
             }
-            if let scopes, isActive {
-                scopes.padding(.horizontal, 10).padding(.bottom, 8)
+            if let scopes, scopes.isShown(active: isActive, hasText: !text.wrappedValue.isEmpty) {
+                scopes.view.padding(.horizontal, 10).padding(.bottom, 8)
             }
+            if isActive, let tokens { tokens.suggestions() }
             content
                 .environment(\.isSearching, isActive)
                 .environment(\.dismissSearch, DismissSearchAction {
                     text.wrappedValue = ""
+                    tokens?.clear()
                     focus.wrappedValue = false
+                    externalFocus?.setFocused(false, FocusRequest.Memory())
                     isPresented?.wrappedValue = false
                 })
                 .transformEnvironment(\.sidebarSearchField) { hosted in
@@ -291,12 +529,19 @@ struct _Searchable<Content: View>: View {
                 items.append(entry)
             }
         }
-        .onChange(of: isFieldFocused) { _, focused in
+        .onChange(of: isFocused) { _, focused in
             if focused { isPresented?.wrappedValue = true }
         }
-        .onChange(of: isPresented?.wrappedValue ?? false) { _, presented in
+        .onChange(of: isPresented?.wrappedValue, initial: true) { _, presented in
+            guard let presented else { return }
+            if let externalFocus {
+                if externalFocus.isFocused() != presented { externalFocus.setFocused(presented, FocusRequest.Memory()) }
+                return
+            }
             if presented != isFieldFocused { isFieldFocused = presented }
         }
+        ._unsupported(environment.searchToolbarBehavior != .automatic, "searchToolbarBehavior on a desktop toolbar")
+        ._unsupported(environment.searchSelectionBinding?.wrappedValue?.isMultipleRanges == true, "searchSelection multiple ranges")
     }
 }
 
@@ -306,6 +551,7 @@ struct _Searchable<Content: View>: View {
 struct _SearchField: View {
     let prompt: String
     let text: Binding<String>
+    var tokens: SearchTokens? = nil
     @Environment(\._controlDesign) private var design
     @Environment(\._onSidebarMaterial) private var onSidebarMaterial
     @Environment(\._searchFieldInToolbar) private var inToolbar
@@ -317,6 +563,7 @@ struct _SearchField: View {
         let iconStyle = modern ? HierarchicalShapeStyle.secondary : .primary
         HStack(spacing: modern ? 5 : 4) {
             Image(systemName: "magnifyingglass").foregroundStyle(iconStyle).accessibilityHidden(true)
+            if let tokens { tokens.chips() }
             _SearchFieldInput(prompt: prompt, text: text)
             if !text.wrappedValue.isEmpty {
                 Button { text.wrappedValue = "" } label: {
@@ -374,6 +621,7 @@ struct _SuggestionsPopover: ViewModifier {
     let suggestions: AnyView?
     let isEditing: Bool
     let text: Binding<String>
+    var completeToken: (@MainActor (SearchTokenCompletion) -> Void)? = nil
     let finish: @MainActor () -> Void
     @State private var dismissedText: String?
 
@@ -384,7 +632,7 @@ struct _SuggestionsPopover: ViewModifier {
         let shows = suggestions != nil && isEditing && dismissedText != text.wrappedValue
         content.popover(isPresented: Binding(get: { shows }, set: { if !$0 { dismissed.wrappedValue = text.wrappedValue } }), arrowEdge: .bottom) {
             if let suggestions {
-                _SuggestionRows(suggestions: suggestions) { completion in
+                _SuggestionRows(suggestions: suggestions, completeToken: completeToken) { completion in
                     text.wrappedValue = completion
                     dismissed.wrappedValue = completion
                     finish()
@@ -397,6 +645,7 @@ struct _SuggestionsPopover: ViewModifier {
 /// Suggestion rows; rows with a completion fill the field when clicked.
 struct _SuggestionRows: View {
     let suggestions: AnyView
+    var completeToken: (@MainActor (SearchTokenCompletion) -> Void)? = nil
     let complete: @MainActor (String) -> Void
 
     var body: some View {
@@ -405,12 +654,17 @@ struct _SuggestionRows: View {
             Group(subviews: suggestions) { rows in
                 ForEach(rows) { row in
                     let completion = row.containerValues.searchCompletion
+                    let token = row.containerValues.searchTokenCompletion
                     row
                         .padding(.horizontal, 6)
                         .padding(.vertical, 3)
                         .frame(minWidth: 160, maxWidth: .infinity, alignment: .leading)
                         .contentShape(Rectangle())
-                        .onTapGesture { if let completion { complete(completion) } }
+                        .onTapGesture {
+                            if let completion { complete(completion) }
+                            else if let token { completeToken?(token) }
+                        }
+                        ._unsupported(token != nil && completeToken == nil, "searchCompletion outside a token search")
                 }
             }
         }

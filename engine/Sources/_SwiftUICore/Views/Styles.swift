@@ -508,7 +508,10 @@ public struct NavigationControlGroupStyle: ControlGroupStyle {
 public struct PaletteControlGroupStyle: ControlGroupStyle {
     public init() {}
     public func makeBody(configuration: Configuration) -> some View {
-        HStack(spacing: 8) { configuration.content }.buttonStyle(.borderless).labelStyle(.iconOnly)
+        HStack(spacing: 8) { configuration.content }
+            .buttonStyle(.borderless)
+            .labelStyle(.iconOnly)
+            .environment(\.isInPaletteGroup, true)
     }
 }
 
@@ -546,7 +549,21 @@ extension ControlGroup where Content == ControlGroupStyleConfiguration.Content {
 
 public enum TextEditorStyleKind: Hashable, Sendable { case automatic, plain }
 
-public protocol TextEditorStyle { var _kind: TextEditorStyleKind { get } }
+@MainActor @preconcurrency
+public protocol TextEditorStyle {
+    associatedtype Body: View = TextEditorStyleConfiguration
+    typealias Configuration = TextEditorStyleConfiguration
+    @ViewBuilder func makeBody(configuration: Configuration) -> Body
+    var _kind: TextEditorStyleKind { get }
+}
+
+extension TextEditorStyle {
+    public var _kind: TextEditorStyleKind { .automatic }
+}
+
+extension TextEditorStyle where Body == TextEditorStyleConfiguration {
+    public func makeBody(configuration: Configuration) -> Body { configuration }
+}
 public struct AutomaticTextEditorStyle: TextEditorStyle { public init() {}; public var _kind: TextEditorStyleKind { .automatic } }
 public struct PlainTextEditorStyle: TextEditorStyle { public init() {}; public var _kind: TextEditorStyleKind { .plain } }
 extension TextEditorStyle where Self == AutomaticTextEditorStyle { public static var automatic: AutomaticTextEditorStyle { .init() } }
@@ -562,7 +579,16 @@ extension EnvironmentValues {
 
 extension View {
     /// `.plain` removes the editor's bezel and background.
-    public func textEditorStyle<S: TextEditorStyle>(_ style: S) -> some View { environment(\.textEditorStyle, style._kind) }
+    public func textEditorStyle<S: TextEditorStyle>(_ style: S) -> some View {
+        environment(\.textEditorStyle, style._kind)
+            .transformEnvironment(\.self) { values in
+                if style is AutomaticTextEditorStyle || style is PlainTextEditorStyle {
+                    values[style: TextEditorStyleConfiguration.self] = nil
+                } else {
+                    values[style: TextEditorStyleConfiguration.self] = _AnyStyle(style) { AnyView(style.makeBody(configuration: $0)) }
+                }
+            }
+    }
 }
 
 struct TextEditorLineNumbersKey: EnvironmentKey { static let defaultValue = Visibility.automatic }
@@ -697,29 +723,74 @@ extension EnvironmentValues {
 
 // MARK: - TabView
 
-public enum TabViewStyleKind: Hashable, Sendable { case automatic, grouped, tabBarOnly, sidebarAdaptable }
+public enum TabViewStyleKind: Hashable, Sendable { case automatic, grouped, tabBarOnly, sidebarAdaptable, page }
 
 public protocol TabViewStyle { var _kind: TabViewStyleKind { get } }
 public struct DefaultTabViewStyle: TabViewStyle { public init() {}; public var _kind: TabViewStyleKind { .automatic } }
 public struct GroupedTabViewStyle: TabViewStyle { public init() {}; public var _kind: TabViewStyleKind { .grouped } }
 public struct TabBarOnlyTabViewStyle: TabViewStyle { public init() {}; public var _kind: TabViewStyleKind { .tabBarOnly } }
 public struct SidebarAdaptableTabViewStyle: TabViewStyle { public init() {}; public var _kind: TabViewStyleKind { .sidebarAdaptable } }
+public struct PageTabViewStyle: TabViewStyle {
+    public enum IndexDisplayMode: Hashable, Sendable { case automatic, always, never }
+    let indexDisplayMode: IndexDisplayMode
+    public var _kind: TabViewStyleKind { .page }
+
+    public init(indexDisplayMode: IndexDisplayMode = .automatic) { self.indexDisplayMode = indexDisplayMode }
+}
 extension TabViewStyle where Self == DefaultTabViewStyle { public static var automatic: DefaultTabViewStyle { .init() } }
 extension TabViewStyle where Self == GroupedTabViewStyle { public static var grouped: GroupedTabViewStyle { .init() } }
 extension TabViewStyle where Self == TabBarOnlyTabViewStyle { public static var tabBarOnly: TabBarOnlyTabViewStyle { .init() } }
 extension TabViewStyle where Self == SidebarAdaptableTabViewStyle { public static var sidebarAdaptable: SidebarAdaptableTabViewStyle { .init() } }
+extension TabViewStyle where Self == PageTabViewStyle {
+    public static var page: Self { Self() }
+    public static func page(indexDisplayMode: PageTabViewStyle.IndexDisplayMode) -> Self { Self(indexDisplayMode: indexDisplayMode) }
+}
 
 struct TabViewStyleKey: EnvironmentKey { static let defaultValue = TabViewStyleKind.automatic }
+struct PageTabIndexModeKey: EnvironmentKey { static let defaultValue = PageTabViewStyle.IndexDisplayMode.automatic }
+struct PageIndexBackgroundModeKey: EnvironmentKey { static let defaultValue = PageIndexViewStyle.BackgroundDisplayMode.automatic }
 extension EnvironmentValues {
     var tabViewStyle: TabViewStyleKind {
         get { self[TabViewStyleKey.self] }
         set { self[TabViewStyleKey.self] = newValue }
     }
+    var pageTabIndexMode: PageTabViewStyle.IndexDisplayMode {
+        get { self[PageTabIndexModeKey.self] }
+        set { self[PageTabIndexModeKey.self] = newValue }
+    }
+    var pageIndexBackgroundMode: PageIndexViewStyle.BackgroundDisplayMode {
+        get { self[PageIndexBackgroundModeKey.self] }
+        set { self[PageIndexBackgroundModeKey.self] = newValue }
+    }
 }
 
 extension View {
     /// `.sidebarAdaptable` lists the tabs in a sidebar; `.grouped` centers the tab bar.
-    public func tabViewStyle<S: TabViewStyle>(_ style: S) -> some View { environment(\.tabViewStyle, style._kind) }
+    public func tabViewStyle<S: TabViewStyle>(_ style: S) -> some View {
+        environment(\.tabViewStyle, style._kind)
+            .environment(\.pageTabIndexMode, (style as? PageTabViewStyle)?.indexDisplayMode ?? .automatic)
+    }
+
+    public func indexViewStyle<S: IndexViewStyle>(_ style: S) -> some View {
+        environment(\.pageIndexBackgroundMode, (style as? PageIndexViewStyle)?.backgroundDisplayMode ?? .automatic)
+            ._unsupported(!(style is PageIndexViewStyle), "indexViewStyle custom style")
+    }
+}
+
+public protocol IndexViewStyle {}
+
+public struct PageIndexViewStyle: IndexViewStyle {
+    public enum BackgroundDisplayMode: Hashable, Sendable { case automatic, always, interactive, never }
+    let backgroundDisplayMode: BackgroundDisplayMode
+
+    public init(backgroundDisplayMode: BackgroundDisplayMode = .automatic) { self.backgroundDisplayMode = backgroundDisplayMode }
+}
+
+extension IndexViewStyle where Self == PageIndexViewStyle {
+    public static var page: Self { Self() }
+    public static func page(backgroundDisplayMode: PageIndexViewStyle.BackgroundDisplayMode) -> Self {
+        Self(backgroundDisplayMode: backgroundDisplayMode)
+    }
 }
 
 // MARK: - NavigationSplitView

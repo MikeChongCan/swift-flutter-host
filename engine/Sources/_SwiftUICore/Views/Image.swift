@@ -164,6 +164,9 @@ public struct Image: Equatable {
     func resolve(in environment: EnvironmentValues) -> ResolvedImage {
         let font = (environment.font ?? .defaultFont).resolve(in: environment)
         var tint: Color.Resolved? = isTemplate ? ForegroundStyle()._resolveColor(in: environment) : nil
+        if environment.highlightsPaletteImage && !usesCustomPaletteColor(in: environment) {
+            tint = Color.accentColor.resolve(in: environment)
+        }
         // Like a text next to it.
         tint?.opacity *= environment.disabledContentOpacity
         var source = self.source
@@ -190,6 +193,10 @@ public struct Image: Equatable {
         }
         return resolved
     }
+
+    private func usesCustomPaletteColor(in environment: EnvironmentValues) -> Bool {
+        !isTemplate || environment.tint != nil || !environment.foregroundStyles.isEmpty || environment.symbolRenderingMode == .multicolor
+    }
 }
 
 extension Image: View {
@@ -213,7 +220,13 @@ extension Image: View {
         let layout = inputs.makeLayoutAttribute {
             ImageLayoutComputer(image: resolved.value, services: services, path: path, tracer: tracer)
         }
-        return _ViewOutputs(layout: layout)
+        var outputs = _ViewOutputs(layout: layout)
+        if inputs.requests(PaletteUsesCustomImageColor.self) {
+            outputs.preferences[PaletteUsesCustomImageColor.self] = Attribute(inputs.subgraph, isEqual: { $0 == $1 }) {
+                view.value.usesCustomPaletteColor(in: environment.value)
+            }
+        }
+        return outputs
     }
 }
 

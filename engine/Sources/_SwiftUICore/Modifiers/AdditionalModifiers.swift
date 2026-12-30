@@ -48,18 +48,17 @@ public enum ButtonRepeatBehavior: Sendable { case automatic, enabled, disabled }
 public enum SpringLoadingBehavior: Sendable { case automatic, enabled, disabled }
 public enum TextScale: Sendable { case `default`, secondary }
 public enum Prominence: Sendable { case standard, increased }
-public enum ScrollEdgeEffectStyle: Sendable { case automatic, hard, soft }
 public enum InspectorPlacement: Sendable { case automatic }
 
 extension View {
     public func typesettingLanguage(_ language: Locale.Language, isEnabled: Bool = true) -> some View { _unsupported(isEnabled) }
-    public func toolbarTitleMenu<C: View>(@ViewBuilder content: () -> C) -> some View { _unsupported() }
     public func labelsVisibility(_ visibility: Visibility) -> some View { environment(\.labelsHidden, visibility == .hidden) }
     public func allowsTightening(_ flag: Bool) -> some View { environment(\.allowsTightening, flag) }
     public func invalidatableContent(_ invalidatable: Bool = true) -> some View { _unsupported(invalidatable) }
-    /// Which external events (URLs, activities) this window prefers to handle (one window per app
-    /// here: events go to the registered handlers).
-    public func handlesExternalEvents(preferring: Set<String>, allowing: Set<String>) -> some View { _unsupported() }
+    /// Which external URLs and activities the containing window handles when it is open.
+    public func handlesExternalEvents(preferring: Set<String>, allowing: Set<String>) -> some View {
+        _windowConfiguration { $0.externalEvents = ExternalEventConditions(preferred: preferring, allowed: allowing) }
+    }
 
     /// Advertises an `NSUserActivity` (Handoff, Spotlight) while the view is shown and active;
     /// `update` fills it in and runs again when the view updates.
@@ -67,29 +66,29 @@ extension View {
         modifier(_UserActivityModifier(activityType: activityType, isActive: isActive, update: update))._needsHostEvent()
     }
 
+    public func userActivity<P>(_ activityType: String, element: P?, _ update: @escaping (P, NSUserActivity) -> Void) -> some View {
+        modifier(_UserActivityModifier(activityType: activityType, isActive: element != nil, element: element.map { $0 as Any }) { activity in
+            if let element { update(element, activity) }
+        })._needsHostEvent()
+    }
+
     /// Handles a user activity of `activityType` continued from another device or Spotlight.
     public func onContinueUserActivity(_ activityType: String, perform action: @escaping (NSUserActivity) -> Void) -> some View {
         modifier(_ContinueActivityModifier(activityType: activityType, action: action))
             ._needsHostEvent(activityType == "dev.swift_host.share" ? "incomingShare" : #function)
     }
-    public func hoverEffect(_ effect: HoverEffect = .automatic, isEnabled: Bool = true) -> some View { _unsupported(isEnabled) }
-    public func hoverEffectDisabled(_ disabled: Bool = true) -> some View { self }
-    public func indexViewStyle<S>(_ style: S) -> some View { _unsupported() }
     public func buttonBorderShape(_ shape: ButtonBorderShape) -> some View { environment(\.buttonBorderShape, shape) }
     public func buttonSizing(_ sizing: ButtonSizing) -> some View { environment(\._buttonSizing, sizing) }
     /// Held buttons repeat their action (`.enabled`).
     public func buttonRepeatBehavior(_ behavior: ButtonRepeatBehavior) -> some View {
         environment(\._buttonRepeats, behavior == .enabled)
     }
-    public func springLoadingBehavior(_ behavior: SpringLoadingBehavior) -> some View { _unsupported(behavior == .enabled) }
     public func textScale(_ scale: TextScale, isEnabled: Bool = true) -> some View { _unsupported(isEnabled && scale != .default) }
     /// Radio-group pickers lay their options out in a row.
     public func horizontalRadioGroupLayout() -> some View { environment(\._horizontalRadioGroup, true) }
-    public func scrollEdgeEffectStyle(_ style: ScrollEdgeEffectStyle?, for edges: Edge.Set) -> some View { _unsupported(style != nil && style != .automatic) }
-    /// Scroll edge effects are the platform's (none on the AppKit backend).
-    public func scrollEdgeEffectHidden(_ hidden: Bool = true, for edges: Edge.Set = .all) -> some View { self }
-    public func backgroundExtensionEffect() -> some View { _unsupported() }
-    public func flipsForRightToLeftLayoutDirection(_ enabled: Bool) -> some View { _unsupported(enabled) }
+    public func flipsForRightToLeftLayoutDirection(_ enabled: Bool) -> some View {
+        layoutDirectionBehavior(enabled ? .mirrors : .fixed)
+    }
     public func symbolVariableValueMode(_ mode: SymbolVariableValueMode?) -> some View { _unsupported(mode != nil) }
     public func symbolColorRenderingMode(_ mode: SymbolColorRenderingMode?) -> some View { _unsupported(mode != nil) }
 
@@ -152,10 +151,12 @@ extension EnvironmentValues {
 /// Registers an `onOpenURL` handler while the view is on screen.
 struct _OpenURLHandlerModifier: ViewModifier {
     let action: @MainActor (URL) -> Void
+    @Environment(\.externalEventWindow) private var window
     @State private var token = _OpenURLToken()
 
     func body(content: Content) -> some View {
         token.action = action
+        token.window = window
         let token = self.token
         return content
             .onAppear {
@@ -174,6 +175,7 @@ struct _OpenURLHandlerModifier: ViewModifier {
 final class _OpenURLToken {
     var appearances = 0
     var action: (@MainActor (URL) -> Void)?
+    weak var window: ExternalEventWindow?
 }
 
 extension AppRuntime {
@@ -183,9 +185,21 @@ extension AppRuntime {
     /// Delivers URLs opened in the app; returns false if no view handles them.
     @discardableResult
     public static func handleOpenURLs(_ urls: [URL]) -> Bool {
-        guard !urlHandlers.isEmpty else { return false }
-        for url in urls { for handler in urlHandlers { handler.action?(url) } }
-        return true
+        var handled = false
+        for url in urls {
+            if let routed = routeExternalEvent(url.absoluteString, deliver: { graph in
+                let handlers = urlHandlers.filter { $0.window?.graph === graph }
+                for handler in handlers { handler.action?(url) }
+                return !handlers.isEmpty
+            }) {
+                handled = handled || routed
+            } else {
+                let handlers = urlHandlers
+                for handler in handlers { handler.action?(url) }
+                handled = handled || !handlers.isEmpty
+            }
+        }
+        return handled
     }
 
     /// Files and folders on the command line (`app <path>…`, or file URLs as a Linux .desktop file's `%U` passes them)
@@ -291,9 +305,25 @@ final class _UserActivityBox {
     var activity: NSUserActivity?
 }
 
+private struct _UserActivityState: Equatable {
+    let type: String
+    let isActive: Bool
+    let element: Any?
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        guard lhs.type == rhs.type, lhs.isActive == rhs.isActive else { return false }
+        switch (lhs.element, rhs.element) {
+        case (nil, nil): return true
+        case let (first?, second?): return GraphComparison.compareAny(first, second)
+        default: return false
+        }
+    }
+}
+
 struct _UserActivityModifier: ViewModifier {
     let activityType: String
     let isActive: Bool
+    var element: Any? = nil
     let update: (NSUserActivity) -> Void
     @State private var box = _UserActivityBox()
 
@@ -301,8 +331,7 @@ struct _UserActivityModifier: ViewModifier {
         let box = self.box
         return content
             .onAppear { refresh(box) }
-            .onChange(of: isActive) { refresh(box) }
-            .onChange(of: activityType) { refresh(box) }
+            .onChange(of: _UserActivityState(type: activityType, isActive: isActive, element: element)) { refresh(box) }
             .onDisappear {
                 box.activity?.invalidate()
                 box.activity = nil
@@ -314,8 +343,11 @@ struct _UserActivityModifier: ViewModifier {
             box.activity?.resignCurrent()
             return
         }
-        let activity = box.activity?.activityType == activityType ? box.activity! : NSUserActivity(activityType: activityType)
-        box.activity = activity
+        if box.activity?.activityType != activityType {
+            box.activity?.invalidate()
+            box.activity = NSUserActivity(activityType: activityType)
+        }
+        guard let activity = box.activity else { return }
         update(activity)
         activity.needsSave = true
         activity.becomeCurrent()
@@ -326,6 +358,7 @@ struct _UserActivityModifier: ViewModifier {
 final class _ActivityHandler {
     var activityType: String
     var action: (NSUserActivity) -> Void
+    weak var window: ExternalEventWindow?
     init(activityType: String, action: @escaping (NSUserActivity) -> Void) {
         self.activityType = activityType
         self.action = action
@@ -335,6 +368,7 @@ final class _ActivityHandler {
 struct _ContinueActivityModifier: ViewModifier {
     let activityType: String
     let action: (NSUserActivity) -> Void
+    @Environment(\.externalEventWindow) private var window
     @State private var handler: _ActivityHandler?
 
     func body(content: Content) -> some View {
@@ -343,6 +377,7 @@ struct _ContinueActivityModifier: ViewModifier {
         return content
             .onAppear {
                 let handler = _ActivityHandler(activityType: activityType, action: action)
+                handler.window = window
                 self.handler = handler
                 AppRuntime.activityHandlers.append(handler)
             }
@@ -359,11 +394,20 @@ extension AppRuntime {
     /// Delivers a continued user activity; returns false if no view handles its type.
     /// Whether a view handles continued activities of this type.
     public static func handlesUserActivity(type: String) -> Bool {
-        activityHandlers.contains { $0.activityType == type }
+        if activityHandlers.contains(where: { $0.activityType == type }) { return true }
+        // An unopened scene can only match after the host supplies the activity's identifier.
+        return (openExternalEventScene != nil || presentWindow != nil)
+            && externalEventScenes.contains { $0.externalEventConditions?.isEmpty == false }
     }
 
     @discardableResult
     public static func continueUserActivity(_ activity: NSUserActivity) -> Bool {
+        let identifier = activity.targetContentIdentifier ?? activity.webpageURL?.absoluteString
+        if let routed = routeExternalEvent(identifier, deliver: { graph in
+            let handlers = activityHandlers.filter { $0.activityType == activity.activityType && $0.window?.graph === graph }
+            for handler in handlers { handler.action(activity) }
+            return !handlers.isEmpty
+        }) { return routed }
         let matching = activityHandlers.filter { $0.activityType == activity.activityType }
         for handler in matching { handler.action(activity) }
         return !matching.isEmpty

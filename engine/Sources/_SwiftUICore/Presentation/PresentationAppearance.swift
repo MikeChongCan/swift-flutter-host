@@ -35,6 +35,9 @@ public struct PresentationAppearance: Equatable, @unchecked Sendable {
     var detents: SheetDetents?
     var indicator: Visibility?
     var interaction: PresentationBackgroundInteraction?
+    var contentInteraction = PresentationContentInteraction.automatic
+    var placement = PresentationPlacement.automatic
+    var compactAdaptation: CompactPresentationAdaptation?
     /// Presents a confirmation instead of dismissing interactively.
     public var dismissConfirmation: (@MainActor () -> Void)?
 
@@ -43,6 +46,7 @@ public struct PresentationAppearance: Equatable, @unchecked Sendable {
     public static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.cornerRadius == rhs.cornerRadius && lhs.sizing == rhs.sizing && lhs.isInteractiveDismissDisabled == rhs.isInteractiveDismissDisabled
             && lhs.detents == rhs.detents && lhs.indicator == rhs.indicator && lhs.interaction == rhs.interaction
+            && lhs.contentInteraction == rhs.contentInteraction && lhs.placement == rhs.placement && lhs.compactAdaptation == rhs.compactAdaptation
             && (lhs.dismissConfirmation == nil) == (rhs.dismissConfirmation == nil)
             && GraphComparison.isIdentical(lhs.background, rhs.background)
             && lhs.backgroundAlignment == rhs.backgroundAlignment && GraphComparison.isIdentical(lhs.backgroundView, rhs.backgroundView)
@@ -64,6 +68,9 @@ public struct PresentationAppearanceKey: PreferenceKey {
         value.detents = next.detents ?? value.detents
         value.indicator = next.indicator ?? value.indicator
         value.interaction = next.interaction ?? value.interaction
+        if next.contentInteraction != .automatic { value.contentInteraction = next.contentInteraction }
+        if next.placement != .automatic { value.placement = next.placement }
+        value.compactAdaptation = next.compactAdaptation ?? value.compactAdaptation
         value.dismissConfirmation = next.dismissConfirmation ?? value.dismissConfirmation
     }
 }
@@ -106,10 +113,21 @@ extension View {
         modifier(_DismissalConfirmationModifier(title: title, message: nil, shouldPresent: shouldPresent, actions: { AnyView(actions()) }))
     }
 
-    // iOS sheet behaviors without a macOS counterpart (sheets are window-modal panels).
-    public func presentationCompactAdaptation(_ adaptation: PresentationAdaptation) -> some View { _unsupported(adaptation != .automatic) }
-    public func presentationCompactAdaptation(horizontal: PresentationAdaptation, vertical: PresentationAdaptation) -> some View { _unsupported(horizontal != .automatic || vertical != .automatic) }
-    public func presentationContentInteraction(_ behavior: PresentationContentInteraction) -> some View { _unsupported(behavior != .automatic) }
+    public func presentationCompactAdaptation(_ adaptation: PresentationAdaptation) -> some View {
+        presentationCompactAdaptation(horizontal: adaptation, vertical: adaptation)
+    }
+
+    public func presentationCompactAdaptation(horizontal: PresentationAdaptation, vertical: PresentationAdaptation) -> some View {
+        _presentationAppearance { $0.compactAdaptation = CompactPresentationAdaptation(horizontal: horizontal, vertical: vertical) }
+    }
+
+    public func presentationContentInteraction(_ behavior: PresentationContentInteraction) -> some View {
+        _presentationAppearance { $0.contentInteraction = behavior }
+    }
+
+    public func presentationPlacement(_ placement: PresentationPlacement) -> some View {
+        _presentationAppearance { $0.placement = placement }
+    }
 }
 
 private struct SheetBackground<Background: View>: ViewModifier {
@@ -141,8 +159,27 @@ public struct PresentationBackgroundInteraction: Equatable, Sendable {
     }
 }
 
-public enum PresentationAdaptation: Sendable { case automatic, none, popover, sheet, fullScreenCover }
-public enum PresentationContentInteraction: Sendable { case automatic, resizes, scrolls }
+public enum PresentationAdaptation: Hashable, Sendable { case automatic, none, popover, sheet, fullScreenCover }
+public enum PresentationContentInteraction: Hashable, Sendable { case automatic, resizes, scrolls }
+public enum PresentationPlacement: Hashable, Sendable { case automatic, center, leading, trailing }
+
+struct CompactPresentationAdaptation: Equatable {
+    let horizontal: PresentationAdaptation
+    let vertical: PresentationAdaptation
+
+    func kind(for original: PresentationEntry.Kind, verticalCompact: Bool) -> PresentationEntry.Kind {
+        switch verticalCompact ? vertical : horizontal {
+        case .none: return original
+        case .popover: return .popover
+        case .sheet: return .sheet
+        case .fullScreenCover: return .fullScreenCover
+        case .automatic:
+            if original == .popover { return verticalCompact ? .fullScreenCover : .sheet }
+            if original == .sheet && verticalCompact { return .fullScreenCover }
+            return original
+        }
+    }
+}
 
 struct _DismissalConfirmationModifier: ViewModifier {
     let title: Text

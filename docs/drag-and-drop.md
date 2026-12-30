@@ -21,6 +21,7 @@ VStack {
 }
 .dragContainer(for: String.self, itemID: \.self) { $0 }
 .dragContainerSelection(selection)
+.dragConfiguration(.init(allowMove: true, allowCopy: false))
 ```
 
 Use distinct item IDs. The container receives the selected IDs in order if the
@@ -35,7 +36,12 @@ the offer and may propose a copy, a move, cancellation or refusal. Only an
 allowed copy or move can finish. `onDropSessionUpdated` reports entry, updates,
 exit, the end operation and completion of the data transfer. `onDragSessionUpdated`
 reports the source and its item IDs. A canceled drag cannot commit later.
-The bridge reports alias and delete requests as unsupported.
+A source offers copy by default. For a move, opt in with `allowMove`.
+A destination can use `dropConfiguration` to choose an allowed operation
+and accept a prefix of the selection. The source receives the accepted IDs
+on successful completion. Alias and delete requests report unsupported.
+See [local controls](local-transfer-controls.md) for reordering, spring
+loading and screen reader actions.
 
 ## Other apps on Android
 

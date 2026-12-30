@@ -393,6 +393,7 @@ extension ByteWriter {
         switch paint {
         case .color(let color): u8(0); self.color(color)
         case .gradient(let gradient): u8(1); self.gradient(gradient)
+        case .mesh, .shader: u8(0); self.color(paint.colorValue)
         }
     }
 
@@ -438,6 +439,9 @@ extension ByteWriter {
             for value in ColorMatrix.matrix(for: filter) { f32(value) }
         case .blendMode(let mode): u8(13); u8(Self.blendMode(mode))
         case .contentShape(let path): u8(14); self.path(path)
+        case .shaderEffect: u8(9); UnsupportedNotes.shared.add("Shader effects require the Flutter renderer")
+        case .backgroundExtension: u8(9); UnsupportedNotes.shared.add("backgroundExtensionEffect requires the Flutter renderer")
+        case .glassSurface: u8(9); UnsupportedNotes.shared.add("Glass surfaces require the Flutter renderer")
         }
     }
 

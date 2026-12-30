@@ -458,7 +458,7 @@ extension _ViewInputs {
         }
         var placedRows: Set<ViewListID> = []
         var anchor: (position: Int, offset: CGFloat)?
-        let container = ViewListContainer(list: list, inputs: self, childAxis: axis, usesFullListPositions: usesFullListPositions) { flat in
+        let container = ViewListContainer(list: list.standaloneSwipeRows(in: self), inputs: self, childAxis: axis, usesFullListPositions: usesFullListPositions) { flat in
             state.setList(flat)
             // Peek (no dependency): the viewport's size depends on this stack's layout. Viewport
             // changes re-run this filter through the observer below.
@@ -530,7 +530,10 @@ extension _ViewInputs {
                 return frame
             }
             targets.addResolver(state, enumerate: { state.ids.compactMap(\.lastExplicit) }) { id in
-                state.position(ofExplicit: id).map { frame(at: $0) }
+                if let section = id.base as? ListSectionIndexTarget, let index = state.index[section.row] {
+                    return frame(at: index)
+                }
+                return state.position(ofExplicit: id).map { frame(at: $0) }
             }
             if let enabled = targetLayout {
                 targets.addLayout(state) {

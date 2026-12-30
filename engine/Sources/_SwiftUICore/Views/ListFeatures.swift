@@ -82,6 +82,7 @@ struct _RowSwipeActions: View {
     let edge: HorizontalEdge
     let allowsFullSwipe: Bool
     let content: AnyView
+    var onPresentationChanged: ((Bool) -> Void)? = nil
     var body: some View { content }
 }
 
@@ -176,8 +177,13 @@ extension View {
 
     /// Swipe actions; on macOS they are offered in the row's context menu.
     public func swipeActions<T: View>(edge: HorizontalEdge = .trailing, allowsFullSwipe: Bool = true, @ViewBuilder content: () -> T) -> some View {
-        let view = AnyView(_RowSwipeActions(edge: edge, allowsFullSwipe: allowsFullSwipe, content: AnyView(content())))
-        return _transformTrait(SwipeActionsTraitKey.self) { $0.append(view) }
+        modifier(SwipeActionsRegistration(actions: _RowSwipeActions(edge: edge, allowsFullSwipe: allowsFullSwipe, content: AnyView(content()))))
+    }
+
+    public func swipeActions<T: View>(edge: HorizontalEdge = .trailing, allowsFullSwipe: Bool = true, @ViewBuilder content: () -> T,
+                                     onPresentationChanged: @escaping (Bool) -> Void) -> some View {
+        modifier(SwipeActionsRegistration(actions: _RowSwipeActions(edge: edge, allowsFullSwipe: allowsFullSwipe,
+                                                                     content: AnyView(content()), onPresentationChanged: onPresentationChanged)))
     }
 
     /// Typing this text selects the row (List type-select).

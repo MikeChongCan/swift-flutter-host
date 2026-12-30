@@ -82,7 +82,7 @@ public final class Session {
         // An escaped backend must never measure with a retired isolate's callback.
         (backend.measurer as? DartTextMeasurer)?.close()
         field = nil
-        transfer.cancel()
+        graph.graph.handlingEvent { transfer.cancel() }
         graph.tearDown()
         // Dart does not listen any more.
         if backend.hasServices { HostLog.write("error: service requests at the end of a session are lost") }
@@ -276,7 +276,10 @@ public final class Session {
         graph.setEnvironment { $0.scenePhase = phase.value }
         let wasVisible = isVisible
         isVisible = phase != .background
-        if wasVisible && !isVisible { step(at: sf_monotonic_time()) }
+        if wasVisible && !isVisible {
+            graph.graph.handlingEvent { transfer.cancel() }
+            step(at: sf_monotonic_time())
+        }
         if phase != .active { UserDefaults.standard.synchronize() }
     }
 
@@ -289,7 +292,10 @@ public final class Session {
 
     // MARK: Events
 
-    enum Event: Int32 { case primary = 1, submit, focusGained, focusLost, pressed, setBool, setDouble, scrolled, scrollPhase, accessibilityAction, displayCorner, localDrop }
+    enum Event: Int32 {
+        case primary = 1, submit, focusGained, focusLost, pressed, setBool, setDouble, scrolled, scrollPhase, accessibilityAction, displayCorner, localDrop, hover
+        case pointerSample, stylusPose
+    }
 
     /// The views' handlers read the graph, also of a view that such a read destroys.
     func handle(_ event: Event, node id: Int32, a: Double, b: Double = 0, c: Double = 0) {
@@ -303,6 +309,12 @@ public final class Session {
             return
         }
         guard let node = backend.node(id) else { return }
+        if event == .pointerSample || event == .stylusPose {
+            deliverPointer(event, to: node, header: a, x: b, y: c)
+            return
+        }
+        // A parked page has no host widget, but blur and cancellation can finish a live interaction.
+        guard !node.isParkedByLayout || event == .focusLost || (event == .accessibilityAction && a == -43) else { return }
         let actions = node.actions
         switch event {
         case .localDrop:
@@ -311,6 +323,18 @@ public final class Session {
                   let origin = backend.node(source),
                   let interaction = DragInteraction(source: origin, location: .zero) else { return }
             interaction.drop(node, at: CGPoint(x: b, y: c))
+        case .pointerSample, .stylusPose: break // Handled above, including cancellation on a parked page.
+        case .hover:
+            guard b.isFinite, c.isFinite else { return }
+            switch a {
+            case 0:
+                actions.hover?(false)
+                actions.hoverLocation?(nil)
+            case 1, 2:
+                if a == 1 { actions.hover?(true) }
+                actions.hoverLocation?(CGPoint(x: b, y: c))
+            default: break
+            }
         case .displayCorner: break
         case .primary: actions.primary?()
         case .submit: actions.submit?()
@@ -417,7 +441,7 @@ public final class Session {
         if !isNext || !isFocused { stats.order_errors += 1 }
         if isOld { return }
         lastSequence = sequence
-        guard isFocused else { return }
+        guard isFocused, backend.node(id)?.isParkedByLayout == false else { return }
         var refused = false, suppressed = false
         let result = graph.graph.handlingEvent { field?.apply(edit, refused: &refused, suppressed: &suppressed) }
         if let result { answer = (id, result) }

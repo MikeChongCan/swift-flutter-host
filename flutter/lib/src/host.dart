@@ -17,7 +17,10 @@ import 'text.dart';
 import 'transfer.dart';
 
 /// What Swift may be told about a node (Session.Event).
-enum HostEvent { primary, submit, focusGained, focusLost, pressed, setBool, setDouble, scrolled, scrollPhase, accessibilityAction, displayCorner, localDrop }
+enum HostEvent {
+  primary, submit, focusGained, focusLost, pressed, setBool, setDouble, scrolled, scrollPhase, accessibilityAction, displayCorner, localDrop, hover,
+  pointerSample, stylusPose,
+}
 
 /// Flutter's binding, with two changes: Swift's step runs in the frame before widgets are built, and messages for the input method go
 /// there by a direct call.
@@ -154,7 +157,7 @@ void _writeMetrics(NativeViewMetrics target, _Metrics metrics) {
 class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
   SwiftHost._(this.native, ImageCatalog images) : scene = Scene(images: images) {
     scene.onImageError = _imageFailed;
-    scene.onProjectionError = scene.onNumericTextError = (message) {
+    scene.onProjectionError = scene.onNumericTextError = scene.onDrawingError = (message) {
       native.log('unsupported $message');
       // Layout errors can surface during painting or semantics.
       scheduleMicrotask(() {
@@ -421,18 +424,23 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
     LogicalKeyboardKey.clear: 0xf739,
   };
 
+  // Use the same command/control mapping for keys and pointer samples.
+  int get eventModifiers {
+    final keyboard = HardwareKeyboard.instance;
+    final apple = defaultTargetPlatform == TargetPlatform.iOS || defaultTargetPlatform == TargetPlatform.macOS;
+    return (keyboard.isShiftPressed ? 1 : 0) |
+        (keyboard.isAltPressed ? 4 : 0) |
+        (keyboard.isControlPressed ? (apple ? 2 : 8) : 0) |
+        (keyboard.isMetaPressed ? (apple ? 8 : 2) : 0);
+  }
+
   KeyEventResult _key(KeyEvent event) {
     const ignored = KeyEventResult.ignored;
     if (_isClosed || event.synthesized || (!_standalone && focusedNode == null)) return ignored;
     final key = event.logicalKey;
     final scalar = _specialKeys[key] ?? (key.keyLabel.runes.length == 1 ? key.keyLabel.toLowerCase().runes.first : null);
     if (scalar == null) return ignored;
-    final keyboard = HardwareKeyboard.instance;
-    final apple = defaultTargetPlatform == TargetPlatform.iOS || defaultTargetPlatform == TargetPlatform.macOS;
-    final modifiers = (keyboard.isShiftPressed ? 1 : 0) |
-        (keyboard.isAltPressed ? 4 : 0) |
-        (keyboard.isControlPressed ? (apple ? 2 : 8) : 0) |
-        (keyboard.isMetaPressed ? (apple ? 8 : 2) : 0);
+    final modifiers = eventModifiers;
     final phase = event is KeyUpEvent ? 4 : event is KeyRepeatEvent ? 2 : 1;
     final handled = _textEvent(-70, focusedNode ?? 0, scalar.toDouble(), modifiers.toDouble(), phase.toDouble(), event.character ?? '');
     return handled ? KeyEventResult.handled : ignored;
@@ -631,8 +639,14 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
   /// A function of the app's own library that returns a record (`callFromDart` in Swift).
   void perform(SessionCall function) => _call(() => function(session));
 
-  void send(HostEvent event, int node, [double a = 0, double b = 0, double c = 0]) =>
+  bool send(HostEvent event, int node, [double a = 0, double b = 0, double c = 0]) =>
       _call(() => native.event(session, node, event.index + 1, a, b, c, nullptr, 0));
+
+  void setSpokenDragSource(int? source) {
+    if (scene.spokenDragSource == source) return;
+    scene.spokenDragSource = source;
+    _show();
+  }
 
   final _moved = <SceneNode>{};
   final _phases = <({SceneNode node, int phase, Offset? offset, int request})>[];
@@ -745,6 +759,7 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
     final phase = _phaseOf(state);
     if (phase == _phase) return;
     _phase = phase;
+    if (phase == 2) transfers.hide();
     _call(() => native.phase(session, phase));
   }
 }

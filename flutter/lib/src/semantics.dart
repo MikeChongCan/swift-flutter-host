@@ -6,6 +6,7 @@ import 'package:flutter/widgets.dart';
 
 import 'host.dart';
 import 'scene.dart';
+import 'services.dart';
 import 'text.dart';
 
 /// What an action of the app is for (Wire.AccessibilityAction).
@@ -87,6 +88,8 @@ class SpokenElement {
   bool isScrolledAway = false;
   String label = '';
   final childHints = <String>[];
+  final childDetails = <WireAccessibility>[];
+  final transferChildren = <SceneNode>[];
 
   String get spokenLabel => _said?.spokenLabel(label) ?? label;
   String get spokenHint => [if (_said?.spokenHint case final hint? when hint.isNotEmpty) hint, ...childHints].join(', ');
@@ -174,8 +177,31 @@ class SpokenElement {
       }
       named[action] = run(deed)!;
     }
+    for (final details in [if (said != null) said, ...childDetails]) {
+      // Give voice and switch users named actions. Preserve explicit actions
+      // when an app uses the same name for more than one purpose.
+      if (config.onTap case final activate? when isEnabled) {
+        for (final label in details.inputLabels) {
+          if (label.trim().isNotEmpty && label != spoken) {
+            named.putIfAbsent(CustomSemanticsAction(label: label), () => activate);
+          }
+        }
+      }
+      for (final (label, value, _) in details.customContent) {
+        final message = [label, value].where((part) => part.trim().isNotEmpty).join(', ');
+        if (message.isNotEmpty) {
+          named.putIfAbsent(CustomSemanticsAction(label: message), () => () => AnnouncementRequest(message).perform());
+        }
+      }
+    }
     if (node.scroll case final scroll? when scroll.canRefresh && !scroll.isRefreshing && isEnabled) {
       named[const CustomSemanticsAction(label: 'Refresh')] = () => host.releaseScroll(node, -60);
+    }
+    if (isEnabled) {
+      addSpokenTransferActions(host, node, named);
+      for (final child in transferChildren) {
+        addSpokenTransferActions(host, child, named);
+      }
     }
     if (named.isNotEmpty) config.customSemanticsActions = named;
     return config;
@@ -244,7 +270,7 @@ extension on SceneNode {
     if (said == null || said.containsChildren || kind == NodeKind.scroll) return false;
     // A named area with a tap: the tap belongs to the name.
     if (kind == NodeKind.button && (said.label != null || said.value != null || said.hint != null)) return true;
-    return said.ignoresChildren ||
+    return hasSpokenTransferPoint || said.ignoresChildren ||
         said.combinesChildren ||
         said.isOn != null ||
         said.adds(Trait.button) ||
@@ -256,7 +282,7 @@ extension on SceneNode {
     final said = accessibility;
     if (kind == NodeKind.scroll) return true;
     return said != null &&
-        (said.containsChildren ||
+        (hasSpokenTransferPoint || said.containsChildren ||
             said.label != null ||
             said.value != null ||
             said.hint != null ||
@@ -267,6 +293,8 @@ extension on SceneNode {
             said.adds(~0) ||
             said.actions.isNotEmpty);
   }
+
+  bool get hasSpokenTransferPoint => spokenDragPoint != null || spokenDropPoint != null;
 }
 
 /// What a screen reader finds in a scene, in its order: that of the views in Swift, unless the app gives priorities.
@@ -309,7 +337,7 @@ class _Reader {
     if (node._isSilent) return;
     // A picture without a name is decoration.
     if (node.isPicture && node.ownName!.isEmpty && node.accessibility?.customContent.isNotEmpty != true &&
-        node.accessibility?.inputLabels.isNotEmpty != true) return;
+        node.accessibility?.inputLabels.isNotEmpty != true && !node.hasSpokenTransferPoint) return;
     final matrix = around.matrix.multiplied(node.toParent), bounds = MatrixUtils.transformRect(matrix, Offset.zero & node.frame.size);
     final takesTouches = around.takesTouches && node.kind != NodeKind.untouchable;
     final tap = !takesTouches ? null : node.kind == NodeKind.button ? (node._takesTap ? node._tap : null) : around.tap;
@@ -340,7 +368,8 @@ class _Reader {
       } else {
         final words = <String>[], details = <String>[];
         for (final child in node.children) {
-          _collect(child, words, others, withControls: combines, details: details, hints: stop.childHints);
+          _collect(child, words, others, withControls: combines, details: details, hints: stop.childHints,
+              actions: stop.childDetails, transferNodes: stop.transferChildren);
         }
         final name = node.ownName ?? words.join(', ');
         stop.label = [if (name.isNotEmpty) name, ...details].join(', ');
@@ -424,7 +453,8 @@ class _Reader {
   static bool _saysSomething(SpokenElement element) {
     final said = element.node.accessibility;
     return element.spokenLabel.trim().isNotEmpty || element.spokenHint.isNotEmpty || element.children.isNotEmpty ||
-        element.tap != null || (said?.value ?? '').isNotEmpty || (said?.actions.isNotEmpty ?? false);
+        element.tap != null || element.node.hasSpokenTransferPoint || element.transferChildren.isNotEmpty ||
+        (said?.value ?? '').isNotEmpty || (said?.actions.isNotEmpty ?? false);
   }
 
   /// The words in a node. Controls go to `controls`; their words count only if asked for.
@@ -432,6 +462,8 @@ class _Reader {
     required bool withControls,
     List<String>? details,
     List<String>? hints,
+    List<WireAccessibility>? actions,
+    List<SceneNode>? transferNodes,
   }) {
     if (node._isSilent) return;
     if (withControls) {
@@ -447,11 +479,14 @@ class _Reader {
       if (own.trim().isNotEmpty) words.add(own);
     } else if (!(node.accessibility?.ignoresChildren ?? false)) {
       for (final child in node.children) {
-        _collect(child, words, controls, withControls: withControls, details: details, hints: hints);
+        _collect(child, words, controls, withControls: withControls, details: details, hints: hints, actions: actions,
+            transferNodes: transferNodes);
       }
     }
     if (value != null && value.isNotEmpty) words.add(value);
+    if (node.hasSpokenTransferPoint) transferNodes?.add(node);
     if (node.accessibility case final said?) {
+      if (said.inputLabels.isNotEmpty || said.customContent.isNotEmpty) actions?.add(said);
       final detail = said.spokenLabel('');
       if (detail.isNotEmpty) details?.add(detail);
       if (said.spokenHint.isNotEmpty) hints?.add(said.spokenHint);
@@ -547,6 +582,11 @@ class _RenderFieldStop extends RenderProxyBox {
     if (stop?.isScrolledAway ?? false) config.isHidden = true;
     if (said?.spokenHint case final hint? when hint.isNotEmpty) config.hint = hint;
     if (said?.identifier case final identifier?) config.identifier = identifier;
+    if (node.hasSpokenTransferPoint && (node.field?.isEnabled ?? true)) {
+      final actions = <CustomSemanticsAction, VoidCallback>{};
+      addSpokenTransferActions(host, node, actions);
+      if (actions.isNotEmpty) config.customSemanticsActions = actions;
+    }
   }
 }
 
@@ -620,5 +660,47 @@ class _RenderSceneSemantics extends RenderProxyBox {
   void clearSemantics() {
     super.clearSemantics();
     _nodes = {};
+  }
+}
+
+void addSpokenTransferActions(SwiftHost host, SceneNode node, Map<CustomSemanticsAction, VoidCallback> actions) {
+  final scene = host.scene;
+  final source = scene.spokenDragSource;
+  if (!scene.canFocus(node)) return;
+
+  void add((Offset, String)? point, {required bool pick}) {
+    if (point == null) return;
+    final (unit, description) = point;
+    Offset anchor() {
+      final size = node.frame.size;
+      return MatrixUtils.transformPoint(node.toScene, Offset(unit.dx * size.width, unit.dy * size.height));
+    }
+    final position = anchor();
+    if (!position.isFinite) return;
+    final destination = scene.transferAt(position, source: pick);
+    if (destination == null) return;
+    final operation = pick ? 'Drag' : 'Drop';
+    final label = description.isEmpty ? operation : '$operation $description';
+    actions.putIfAbsent(CustomSemanticsAction(label: label), () => () {
+      final position = anchor();
+      if (!position.isFinite) return;
+      if (!scene.canFocus(node) || !identical(scene.transferAt(position, source: pick), destination)) return;
+      if (pick) {
+        host.transfers.begin(destination, position, spoken: true);
+      } else if (source != null && scene.spokenDragSource == source) {
+        host.transfers.end(position, cancelled: false);
+      }
+    });
+  }
+
+  if (source == null) {
+    add(node.spokenDragPoint, pick: true);
+  } else {
+    add(node.spokenDropPoint, pick: false);
+    if (node.spokenDragPoint != null || node.spokenDropPoint != null) {
+      actions.putIfAbsent(const CustomSemanticsAction(label: 'Cancel drag'), () => () {
+        if (scene.spokenDragSource == source) host.transfers.end(Offset.zero, cancelled: true);
+      });
+    }
   }
 }

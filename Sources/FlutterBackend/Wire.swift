@@ -7,7 +7,7 @@ import SwiftUISymbols
 enum Wire {
     static let magic: UInt32 = 0x3142_4653 // "SFB1"
     static let major: UInt16 = 2
-    static let minor: UInt16 = 7
+    static let minor: UInt16 = 10
 
     /// The byte before a text's spacing. Each feature has its own bit; `_TextFlag` in text.dart has the same list.
     enum TextFlag {
@@ -56,6 +56,10 @@ enum Wire {
         case scheme = 0x9c, fieldOptions, spokenDetails, keyInterest, focusable, inputTraits, localTransfer
         /// 1/2 capture the last painting before content changes (up/down), 0 samples progress (f32), 3 ends.
         case numericText
+        /// A node listening for pointer entry, movement or exit. Help text can change independently.
+        case hover = 0xa4, help
+        case scrollEdgeEffects = 0xa8
+        case spokenTransferPoints = 0xaa
         /// Optional editor attributes follow text field content. All offsets are UTF-16.
         case fieldStyles = 0xb0
     }
@@ -68,10 +72,9 @@ enum Wire {
     }
 
     static func blendCode(_ mode: BlendMode) -> UInt8? {
-        guard mode != .plusDarker else { return nil }
         let modes: [BlendMode] = [.normal, .multiply, .screen, .overlay, .darken, .lighten,
             .colorDodge, .colorBurn, .softLight, .hardLight, .difference, .exclusion,
-            .hue, .saturation, .color, .luminosity, .sourceAtop, .destinationOver, .destinationOut, .plusLighter]
+            .hue, .saturation, .color, .luminosity, .sourceAtop, .destinationOver, .destinationOut, .plusLighter, .plusDarker]
         return modes.firstIndex(of: mode).map(UInt8.init)
     }
 
@@ -103,6 +106,11 @@ enum Wire {
         case gesture
         case transform = 0x60, projection, shadow, shadowedShape
         case blur = 0x64, mask, maskSource, compositingGroup, blend
+        case shaderEffect = 0x69
+        case innerShadowedShape = 0x6a
+        case textWithPaint = 0x6b
+        case backgroundExtension = 0x6c
+        case glassSurface = 0x6d
         case drawing = 0x78
         case texture = 0x79
         /// A phone sheet's drag surface, with the distance to its largest detent.
@@ -226,7 +234,7 @@ struct ByteWriter {
             // Points are parts of the node's size. The last two numbers: radii, angles in radians, or parts of the size.
             func geometry(_ kind: UInt8, _ point: UnitPoint, _ a: CGFloat, _ b: CGFloat) {
                 // Bit 2 distinguishes path-relative Canvas styles from point gradients.
-                u8(gradient.usesPathBounds ? kind | 4 : kind)
+                u8(kind | (gradient.usesPathBounds ? 4 : 0) | (gradient.tileMode.rawValue << 3) | (gradient.usesPoints ? 32 : 0))
                 for value in [point.x, point.y, a, b] { f32(value) }
             }
             switch gradient.kind {
@@ -241,6 +249,58 @@ struct ByteWriter {
                 f32(stop.location)
                 color(stop.color)
             }
+        case .mesh(let mesh):
+            u8(3)
+            i32(mesh.width)
+            i32(mesh.height)
+            u8((mesh.smoothsColors ? 1 : 0) | (mesh.colorSpace == .perceptual ? 2 : 0))
+            color(mesh.background)
+            for (vertex, value) in zip(mesh.vertices, mesh.colors) {
+                for point in [vertex.position, vertex.leadingControlPoint, vertex.topControlPoint,
+                              vertex.trailingControlPoint, vertex.bottomControlPoint] {
+                    f32(CGFloat(point.x))
+                    f32(CGFloat(point.y))
+                }
+                if mesh.colorSpace == .perceptual {
+                    let lab = OKLab(value)
+                    for component in [lab.l, lab.a, lab.b, lab.opacity] { f32(CGFloat(component)) }
+                } else {
+                    color(value)
+                }
+            }
+        case .shader(let shader):
+            u8(4)
+            self.shader(shader)
+        }
+    }
+
+    mutating func shader(_ shader: ResolvedShader) {
+        string(shader.asset)
+        f32(CGFloat(shader.opacity))
+        bool(shader.bounds != nil)
+        if let bounds = shader.bounds {
+            point(bounds.origin)
+            f32(bounds.width)
+            f32(bounds.height)
+        }
+        i32(shader.uniforms.count)
+        for uniform in shader.uniforms {
+            switch uniform {
+            case .bounds: u8(0)
+            case .floats(let values):
+                u8(UInt8(values.count))
+                for value in values { f32(CGFloat(value)) }
+            }
+        }
+    }
+
+    mutating func shaderEffects(_ effects: [ResolvedShaderEffect]) {
+        i32(effects.count)
+        for effect in effects {
+            u8(effect.kind.rawValue)
+            f32(max(0, effect.maxSampleOffset.width))
+            f32(max(0, effect.maxSampleOffset.height))
+            shader(effect.shader)
         }
     }
 
@@ -255,10 +315,10 @@ struct ByteWriter {
         path(shape.path)
         f32(shape.pathSize.width)
         f32(shape.pathSize.height)
-        // A gradient paints the line if there is a stroke style, else the inside.
-        let gradient = shape.gradient.map(ResolvedPaint.gradient)
-        paint(gradient == nil ? shape.fill.map(ResolvedPaint.color) : shape.strokeStyle == nil ? gradient : nil)
-        paint(gradient == nil ? shape.stroke.map(ResolvedPaint.color) : shape.strokeStyle == nil ? nil : gradient)
+        // A style paints the line if there is a stroke style, else the inside.
+        let style = shape.customPaint ?? shape.gradient.map(ResolvedPaint.gradient)
+        paint(style == nil ? shape.fill.map(ResolvedPaint.color) : shape.strokeStyle == nil ? style : nil)
+        paint(style == nil ? shape.stroke.map(ResolvedPaint.color) : shape.strokeStyle == nil ? nil : style)
         strokeStyle(shape.strokeStyle ?? StrokeStyle(lineWidth: shape.lineWidth), width: shape.lineWidth)
     }
 
@@ -531,7 +591,13 @@ extension ResolvedText {
     /// What this version of the wire format cannot say. Reported, never dropped in silence.
     var unsupportedParts: [String] { unsupportedParts(standalone: false) }
 
-    func unsupportedParts(standalone: Bool) -> [String] {
+    var uniformPaint: ResolvedPaint? {
+        guard !isRedacted, runs.isEmpty, background == nil, numericDirection == nil,
+              underlineStyle?.color == nil, strikethroughStyle?.color == nil else { return nil }
+        return customPaint ?? gradient.map(ResolvedPaint.gradient)
+    }
+
+    func unsupportedParts(standalone: Bool, paintsForeground: Bool = false) -> [String] {
         var parts: [String] = []
         if !runs.isEmpty {
             // A symbol carries its own size, weight and colour. Other run-level
@@ -583,7 +649,10 @@ extension ResolvedText {
         if background != nil { parts.append("text background") }
         if minimumScaleFactor != 1 { parts.append("minimumScaleFactor") }
         if truncationMode != .tail { parts.append("truncationMode") }
-        if gradient != nil { parts.append("gradient") }
+        if !paintsForeground {
+            if gradient != nil || runs.contains(where: { $0.gradient != nil }) { parts.append("gradient on styled or animated text") }
+            if customPaint != nil || runs.contains(where: { $0.customPaint != nil }) { parts.append("custom paint on styled or animated text") }
+        }
         if link != nil { parts.append("link") }
         if allowsTightening { parts.append("allowsTightening") }
         if contentTransition != .interpolate && !(standalone && numericDirection != nil) { parts.append("contentTransition") }
@@ -655,13 +724,9 @@ extension ResolvedImage {
 extension AccessibilityProperties {
     var unsupportedParts: [String] {
         var parts: [String] = []
-        if !inputLabels.isEmpty { parts.append("accessibilityInputLabels: voice aliases") }
         if respondsToUserInteraction != nil { parts.append("accessibilityRespondsToUserInteraction") }
         if textContentType != nil { parts.append("accessibilityTextContentType") }
-        // The engine turns the entries of a rotor into custom content.
-        if !customContent.isEmpty { parts.append("accessibilityCustomContent: rotor") }
-        if activationPoint != nil { parts.append("accessibilityActivationPoint") }
-        if dragPoint != nil || dropPoint != nil { parts.append("accessibilityDragPoint, accessibilityDropPoint") }
+        if activationPoint != nil || absoluteActivationPoint != nil { parts.append("accessibilityActivationPoint") }
         if linkedGroup != nil { parts.append("accessibilityLinkedGroup") }
         if labeledPair != nil { parts.append("accessibilityLabeledPair") }
         if tracksFocus { parts.append("accessibilityFocused") }
@@ -700,10 +765,8 @@ extension RenderActions {
     /// Actions of events that Dart does not send. (`pointer`: see `.tapTarget`.)
     var neverSent: [String] {
         var parts: [String] = []
-        if hover != nil || hoverLocation != nil { parts.append("onHover") }
         if paste != nil { parts.append("onPasteCommand") }
         if !commands.isEmpty { parts.append("onCommand") }
-        if toolTip != nil { parts.append("help") }
         if platformInput != nil { parts.append("platform input") }
         return parts
     }

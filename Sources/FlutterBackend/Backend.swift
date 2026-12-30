@@ -9,6 +9,8 @@ import CoreGraphics
 private enum LayerLimitation: String {
     case shadow = "shadow on", blur = "blur on", mask = "mask on"
     case blend = "blendMode on", group = "compositingGroup with"
+    case shader = "shader effect on"
+    case backgroundExtension = "backgroundExtensionEffect on", scrollEdgeEffects = "scroll edge effects on"
 }
 
 /// A node of Dart's scene. Dart is told to destroy it with the next batch after the last reference is gone.
@@ -25,6 +27,8 @@ final class SceneNode {
     var displayedSymbol: String?
     var displayedNumber: (text: String, value: Double?)?
     var pinchStart: CGPoint?
+    var pendingStylusPose: (Int64, SpatialEventCollection.Event.InputDevicePose)?
+    var hasSpokenTransferPoints = false
     private let released: ReleasedNodes
 
     init(id: Int32, kind: Wire.NodeKind, released: ReleasedNodes) {
@@ -48,6 +52,7 @@ final class ReleasedNodes: @unchecked Sendable {
 @MainActor
 public final class FlutterBackend: RenderBackend {
     public var supportsCompositing: Bool { true }
+    public var supportsLocalTransfer: Bool { true }
     private let root: SceneNode
     private let released = ReleasedNodes()
     private var nodes: [Int32: WeakNode] = [:]
@@ -61,6 +66,7 @@ public final class FlutterBackend: RenderBackend {
     var hasReplacements: Bool { !replacements.isEmpty || !digitAnimations.isEmpty }
 
     private var nextID: Int32 = 1
+    private var glassTokens = GlassWireTokens()
     private var operations = ByteWriter()
     private var operationCount: UInt32 = 0
     private struct WeakNode { weak var node: SceneNode? }
@@ -158,6 +164,7 @@ public final class FlutterBackend: RenderBackend {
         nodes[view.id] = WeakNode(node: view)
         for name in node.actions.neverSent { report(name, node) }
         begin(.create, view.id)
+        if node.actions.hover != nil || node.actions.hoverLocation != nil { begin(.hover, view.id) }
         if node.actions.keyPress != nil {
             begin(.keyInterest, view.id)
             operations.bool(true)
@@ -263,11 +270,11 @@ public final class FlutterBackend: RenderBackend {
         if node.actions.isSliderDrag && node.content == .effect(.tapTarget) { return .gesture }
         return switch node.content {
         case .empty, .effect(.group), .effect(.focusable): .container
-        case .text: .text
+        case .text(let text): text.uniformPaint == nil ? .text : .textWithPaint
         case .color: .color
         case .textField: .textField
         case .button: .button
-        case .shape(let shape): shape.shadow == nil ? .shape : .shadowedShape
+        case .shape(let shape): shape.shadow.map { $0.isInner ? .innerShadowedShape : .shadowedShape } ?? .shape
         case .drawing: .drawing
         case .platformView(let token) where token.object is any _TextureLayer: .texture
         case .effect(.shadow): .shadow
@@ -278,6 +285,9 @@ public final class FlutterBackend: RenderBackend {
         case .effect(.maskSource): .maskSource
         case .effect(.compositingGroup): .compositingGroup
         case .effect(.blendMode): .blend
+        case .effect(.shaderEffect): .shaderEffect
+        case .effect(.backgroundExtension): .backgroundExtension
+        case .effect(.glassSurface): .glassSurface
         case .effect(.transform): .transform
         case .effect(.projection): .projection
         case .effect(.opacity): .opacity
@@ -401,11 +411,19 @@ public final class FlutterBackend: RenderBackend {
                         operations.f32(radius)
                         operations.bool(opaque)
                     case .shadow(let shadow):
-                        operations.u8(1)
+                        let hasOptions = !shadow.drawingOptions.isEmpty || shadow.drawingBlendMode != .normal
+                        operations.u8(hasOptions ? 5 : 1)
                         operations.dropShadow(shadow)
+                        if hasOptions {
+                            operations.u8(UInt8(truncatingIfNeeded: shadow.drawingOptions.rawValue))
+                            operations.u8(Wire.blendCode(shadow.drawingBlendMode) ?? 0)
+                        }
                     case .projection(let m):
                         operations.u8(2)
                         for value in [m.m11, m.m12, m.m13, m.m21, m.m22, m.m23, m.m31, m.m32, m.m33] { operations.f32(value) }
+                    case .shaderEffect(let effects):
+                        operations.u8(4)
+                        operations.shaderEffects(effects)
                     default:
                         report("GraphicsContext: filter", node)
                         operations.u8(3)
@@ -422,17 +440,17 @@ public final class FlutterBackend: RenderBackend {
                 operations.paint(paint)
                 operations.strokeStyle(style, width: style.lineWidth)
             case let .text(text, point, anchor):
-                operations.u8(3)
+                let paint = text.uniformPaint
+                operations.u8(paint == nil ? 3 : 7)
                 operations.point(point)
                 operations.f32(anchor.x)
                 operations.f32(anchor.y)
-                for part in text.unsupportedParts { report("Text: \(part)", node) }
-                operations.text(text)
+                writeText(text, with: paint, node: node, standalone: false)
             case let .textBox(text, box):
-                operations.u8(4)
+                let paint = text.uniformPaint
+                operations.u8(paint == nil ? 4 : 8)
                 rect(box)
-                for part in text.unsupportedParts { report("Text: \(part)", node) }
-                operations.text(text)
+                writeText(text, with: paint, node: node, standalone: false)
             case let .image(image, box):
                 operations.u8(5)
                 guard [box.origin.x, box.origin.y, box.width, box.height].allSatisfy({ Float($0).isFinite }) else {
@@ -488,6 +506,7 @@ public final class FlutterBackend: RenderBackend {
     }
 
     private func writeContent(of view: SceneNode, node: RenderNode) {
+        if view.kind != .glassSurface { glassTokens.remove(node: view.id) }
         if view.kind == .text || view.displayedNumber != nil { updateDigits(view, node) }
         var drawingIDs: [ObjectIdentifier: Int32] = [:]
         let picture: Picture? = if case .image(let image) = node.content, view.kind != .gesture { self.picture(of: image) } else { nil }
@@ -503,7 +522,8 @@ public final class FlutterBackend: RenderBackend {
         }
         operations.u8(view.kind.rawValue)
         if let drag = node.actions.sheetDrag {
-            operations.f32(drag.expansion)
+            // Negative values carry the scroll-first policy without adding payload to the old node kinds.
+            operations.f32(drag.scrollsFirst ? -(drag.expansion + 1) : drag.expansion)
             if let radius = drag.glassRadius {
                 operations.f32(radius)
                 operations.f32(drag.glassBottomRadius)
@@ -519,6 +539,18 @@ public final class FlutterBackend: RenderBackend {
             let extras = holds.dropFirst().prefix(255)
             var flags = priority | (touch.pinch ? 4 : 0) | (touch.taps > 0 ? 8 : 0) | (touch.waitsForMoreTaps ? 16 : 0)
             if !extras.isEmpty { flags |= 32 }
+            if touch.spatial {
+                flags |= 64
+                if touch.pinch || touch.hold != nil || touch.waitsForMoreTaps {
+                    report("SpatialEventGesture: combine timed or pinch recognizers using a separate simultaneousGesture", node)
+                }
+            }
+            if touch.inputKinds != .all {
+                flags |= 128
+                if touch.inputKinds.contains(.indirectTouch) {
+                    report("indirectTouch: trackpad scroll and pan signals provide no individual touch contacts", node)
+                }
+            }
             operations.u8(flags)
             operations.f32(touch.drag ?? -1)
             operations.f32(holds.first?.duration ?? -1)
@@ -530,7 +562,8 @@ public final class FlutterBackend: RenderBackend {
                     operations.f32(hold.tolerance)
                 }
             }
-            if touch.drag == nil && touch.hold == nil && touch.taps == 0 && !touch.pinch { report("gesture", node) }
+            if flags & 128 != 0 { operations.u8(UInt8(truncatingIfNeeded: touch.inputKinds.rawValue)) }
+            if touch.drag == nil && touch.hold == nil && touch.taps == 0 && !touch.pinch && !touch.spatial { report("gesture", node) }
             return
         }
         if view.kind == .gesture {
@@ -544,8 +577,7 @@ public final class FlutterBackend: RenderBackend {
         }
         switch node.content {
         case .text(let text):
-            for part in text.unsupportedParts(standalone: true) { report("Text: \(part)", node) }
-            operations.text(text)
+            writeText(text, with: view.kind == .textWithPaint ? text.uniformPaint : nil, node: node, standalone: true)
         case .color(let color):
             operations.color(color)
         case .textField(let field):
@@ -664,15 +696,28 @@ public final class FlutterBackend: RenderBackend {
             if scroll.scrollRequestID != view.scrollRequest, node.contentAnimation != nil { report("scrollTo: its animation", node) }
             view.scrollRequest = scroll.scrollRequestID
             operations.scroll(scroll)
+            if let effects = scroll.edgeEffects {
+                begin(.scrollEdgeEffects, view.id)
+                operations.color(effects.color)
+                for band in [effects.top, effects.left, effects.bottom, effects.right] {
+                    operations.u8(band.style.rawValue)
+                    operations.f32(band.width)
+                }
+            }
         case .effect(.blur(let radius, let opaque)):
             operations.f32(radius)
             operations.bool(opaque)
         case .effect(.mask), .effect(.maskSource), .effect(.compositingGroup):
             break
         case .effect(.blendMode(let mode)):
-            let code = Wire.blendCode(mode)
-            if code == nil { report("blendMode plusDarker", node) }
-            operations.u8(code ?? 0)
+            operations.u8(Wire.blendCode(mode) ?? 0)
+        case .effect(.shaderEffect(let effects)):
+            operations.shaderEffects(effects)
+        case .effect(.backgroundExtension(let insets)):
+            for inset in [insets.top, insets.leading, insets.bottom, insets.trailing] { operations.f32(inset) }
+        case .effect(.glassSurface(let glass)):
+            let shape = glassTokens.shape(glass.shape), union = glassTokens.union(glass.union, node: view.id)
+            operations.glass(glass, shape: shape, union: union)
         case .effect(.shadow(let shadow)):
             operations.dropShadow(shadow)
         case let .effect(.transform(offset, scale, degrees, anchor)):
@@ -710,6 +755,14 @@ public final class FlutterBackend: RenderBackend {
         }
     }
 
+    private func writeText(_ text: ResolvedText, with paint: ResolvedPaint?, node: RenderNode, standalone: Bool) {
+        for part in text.unsupportedParts(standalone: standalone, paintsForeground: paint != nil) { report("Text: \(part)", node) }
+        var mask = text
+        if paint != nil { mask.color.opacity = 1 }
+        operations.text(mask)
+        if let paint { operations.paint(paint) }
+    }
+
     // The scene paints masked scroll thumbs in the same layer as the rows.
     // Editors and refresh spinners remain independently composited widgets.
     private func layerLimitation(_ content: RenderContent) -> LayerLimitation? {
@@ -718,6 +771,9 @@ public final class FlutterBackend: RenderBackend {
         case .effect(.blur(let radius, _)) where radius > 0: .blur
         case .effect(.mask): .mask
         case .effect(.blendMode(let mode)) where mode != .normal: .blend
+        case .effect(.shaderEffect): .shader
+        case .effect(.backgroundExtension(let insets)) where insets != EdgeInsets(): .backgroundExtension
+        case .scrollView(let scroll) where scroll.edgeEffects != nil: .scrollEdgeEffects
         case .effect(.compositingGroup): .group
         default: nil
         }
@@ -916,14 +972,24 @@ public final class FlutterBackend: RenderBackend {
     }
     public func updateAccessibility(of view: AnyObject, node: RenderNode) {
         guard let properties = node.accessibility else { return }
+        let view = view as! SceneNode
         var diagnostics = properties
         // Flutter uses this trait on editors for the keyboard's Search action.
         if case .textField = node.content { diagnostics.addedTraits.remove(.isSearchField) }
+        // The engine uses the point when synthesizing accessible touch gestures.
+        if node.actions.touch != nil {
+            diagnostics.activationPoint = nil
+            diagnostics.absoluteActivationPoint = nil
+        }
         for part in diagnostics.unsupportedParts { report(part, node) }
-        begin(.accessibility, (view as! SceneNode).id)
+        begin(.accessibility, view.id)
         operations.accessibility(properties)
+        if let help = properties.help {
+            begin(.help, view.id)
+            operations.string(help)
+        }
         if !properties.inputLabels.isEmpty || !properties.customContent.isEmpty {
-            begin(.spokenDetails, (view as! SceneNode).id)
+            begin(.spokenDetails, view.id)
             operations.i32(properties.inputLabels.count)
             for label in properties.inputLabels { operations.string(label) }
             operations.i32(properties.customContent.count)
@@ -933,11 +999,27 @@ public final class FlutterBackend: RenderBackend {
                 operations.bool(item.isImportant)
             }
         }
+        let hasPoints = properties.dragPoint != nil || properties.dropPoint != nil
+        if hasPoints || view.hasSpokenTransferPoints {
+            view.hasSpokenTransferPoints = hasPoints
+            begin(.spokenTransferPoints, view.id)
+            writeSpokenTransferPoint(properties.dragPoint, description: properties.dragDescription)
+            writeSpokenTransferPoint(properties.dropPoint, description: properties.dropDescription)
+        }
+    }
+
+    private func writeSpokenTransferPoint(_ point: UnitPoint?, description: String?) {
+        guard let point, point.x.isFinite, point.y.isFinite else { operations.bool(false); return }
+        operations.bool(true)
+        operations.f32(point.x)
+        operations.f32(point.y)
+        operations.string(description ?? "")
     }
 
     /// The changes since the last batch, nil without any. The caller owns the bytes: nothing here can drop them (plan, rule 8).
     func takeBatch(session: Int32, frame: UInt32) -> [UInt8]? {
         for id in released.take() {
+            glassTokens.remove(node: id)
             nodes[id] = nil
             shortcutNodes.remove(id)
             begin(.destroy, id)

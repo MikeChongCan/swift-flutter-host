@@ -127,6 +127,7 @@ final class SessionTransfer {
             clear()
         case 7: interaction.movedSource(to: point)
         case 9: answered = interaction.matches(backend.node(node))
+        case 10: interaction.springLoad(backend.node(node))
         default: HostLog.write("error: invalid drag phase")
         }
     }

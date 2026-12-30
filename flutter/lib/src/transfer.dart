@@ -21,7 +21,9 @@ class TransferController {
   int _serial = 0;
   String? _token;
   Offset _start = Offset.zero;
-  SceneNode? _source, _reserved;
+  SceneNode? _source, _reserved, _springTarget;
+  Timer? _spring;
+  Offset _position = Offset.zero;
   bool _pending = false;
   Map<String, dynamic>? _offer;
   bool _moved = false, _starting = false, _handedOff = false, _cancelled = false;
@@ -48,7 +50,14 @@ class TransferController {
     _clear();
   }
 
+  void hide() {
+    _host.setSpokenDragSource(null);
+    _clear();
+  }
+
   void _clear() {
+    _spring?.cancel();
+    _springTarget = null;
     _source = _reserved = null;
     _pending = false;
     _token = null;
@@ -60,15 +69,24 @@ class TransferController {
   bool _send(int phase, [SceneNode? node, Offset point = Offset.zero, String? data]) =>
       _host.transferEvent(phase, node?.id ?? 0, point, data ?? _token!);
 
-  void begin(SceneNode source, Offset point) {
-    if (_token != null) return;
+  bool begin(SceneNode source, Offset point, {bool spoken = false}) {
+    if (_scene.spokenDragSource != null) end(Offset.zero, cancelled: true);
+    if (_token != null) return false;
     final local = source.localPoint(point);
-    if (local == null) return;
+    if (local == null) return false;
     _source = source;
     _start = point;
     _token = '${_host.session}-${++_serial}';
-    if (!_send(0, source, local)) return _clear();
-    _scene.localDrag.value = (point, null, source);
+    if (!_send(0, source, local)) {
+      _clear();
+      return false;
+    }
+    if (spoken) {
+      _host.setSpokenDragSource(source.id);
+    } else {
+      _scene.localDrag.value = (point, null, source);
+    }
+    return true;
   }
 
   SceneNode? _target(Offset point) => _scene.transferAt(point, source: false, matches: (node) => _send(9, node));
@@ -83,7 +101,22 @@ class TransferController {
     final local = node?.localPoint(point);
     final accepted = _send(1, local == null ? null : node, local ?? Offset.zero);
     _scene.localDrag.value = (point, accepted ? node : null, _handedOff ? null : source);
+    _position = point;
+    _trackSpring(source == null || (point - _start).distance > kTouchSlop ? _scene.buttonAt(point) : null);
     return accepted;
+  }
+
+  // A button opens once per visit. Swift checks the current policy at the deadline.
+  void _trackSpring(SceneNode? button) {
+    if (identical(button, _springTarget)) return;
+    _spring?.cancel();
+    _springTarget = button;
+    if (button == null || button.kind != NodeKind.button || !_scene.canFocus(button)) return;
+    _spring = Timer(const Duration(milliseconds: 650), () {
+      if (_token != null && identical(_scene.buttonAt(_position), button) && _scene.canFocus(button)) {
+        _send(10, button);
+      }
+    });
   }
 
   void move(Offset point) {
@@ -107,6 +140,8 @@ class TransferController {
 
   void end(Offset point, {required bool cancelled}) {
     if (_source == null || _handedOff) return;
+    _host.setSpokenDragSource(null);
+    _trackSpring(null);
     if (cancelled && _starting) {
       _cancelled = true;
       return;
@@ -176,10 +211,12 @@ class TransferController {
       case 'hover':
         return _hover(point());
       case 'leave':
+        _trackSpring(null);
         _send(1);
         _scene.localDrag.value = null;
         return true;
       case 'pending':
+        _trackSpring(null);
         _pending = true;
         _reserved = _target(point());
         return _reserved != null;

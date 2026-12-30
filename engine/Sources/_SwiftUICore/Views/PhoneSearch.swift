@@ -8,18 +8,32 @@ struct _PhoneSearchable<Content: View>: View {
     let presented: Binding<Bool>?
     let prompt: String
     let placement: SearchFieldPlacement
+    var tokens: SearchTokens? = nil
 
     @Environment(\.self) private var environment
     @Environment(\.searchFocusRequest) private var externalFocus
     @Environment(\.searchScopes) private var scopes
     @Environment(\.searchSuggestions) private var suggestions
+    @Environment(\.searchSelectionBinding) private var selection
+    @Environment(\.searchToolbarBehavior) private var toolbarBehavior
+    @Environment(\.searchPresentationToolbarBehavior) private var presentationToolbarBehavior
     @Environment(\.isEnabled) private var enabled
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var focused = false
     @State private var searching = false
+    @State private var tabRoute: TabSearchRoute?
+    @State private var drawerOffset: CGFloat = 0
+    @State private var toolbarToken = SearchHostToken()
 
     private var bottom: Bool { placement == .automatic || placement == .toolbar }
     private var active: Bool { presented?.wrappedValue ?? searching }
+    private var expanded: Bool { active || focused || externalFocus?.isFocused() == true }
+    private var usesPrincipalSlot: Bool {
+        placement == .toolbarPrincipal && (environment.navigationContext != nil || environment.isPhoneSheet || environment.isPhoneCover)
+    }
+    private var showsDrawer: Bool {
+        expanded || placement.kind != .navigationBarDrawer || placement.drawerDisplayMode == .always || drawerOffset <= 8
+    }
 
     private func setActive(_ value: Bool) {
         if searching != value { searching = value }
@@ -28,7 +42,9 @@ struct _PhoneSearchable<Content: View>: View {
 
     private func dismiss() {
         if !text.wrappedValue.isEmpty { text.wrappedValue = "" }
+        tokens?.clear()
         focused = false
+        externalFocus?.setFocused(false, FocusRequest.Memory())
         setActive(false)
     }
 
@@ -37,11 +53,15 @@ struct _PhoneSearchable<Content: View>: View {
             .environment(\.isSearching, active)
             .environment(\.dismissSearch, DismissSearchAction(action: dismiss))
             .safeAreaInset(edge: bottom ? .bottom : .top, spacing: 0) {
+              if tabRoute?.showsInSelectedTab != false {
                 VStack(spacing: 0) {
-                    if !bottom { bar }
-                    if active, let scopes { scopes.padding(.horizontal, 16) }
+                    if !bottom && !usesPrincipalSlot && showsDrawer { bar }
+                    if let scopes, scopes.isShown(active: active, hasText: !text.wrappedValue.isEmpty) {
+                        scopes.view.padding(.horizontal, 16)
+                    }
+                    if focused, let tokens { tokens.suggestions().padding(.horizontal, 16) }
                     if focused, let suggestions {
-                        _SuggestionRows(suggestions: suggestions) { completion in
+                        _SuggestionRows(suggestions: suggestions, completeToken: tokens?.complete) { completion in
                             text.wrappedValue = completion
                             focused = false
                         }
@@ -59,25 +79,75 @@ struct _PhoneSearchable<Content: View>: View {
                     }
                 }
                 .offset(y: bottom ? 0 : -(environment[PhoneTitleOffset.self]?.value ?? 0))
+              }
             }
+            .onPreferenceChange(ScrollOffsetKey.self) { value in
+                let offset = value?.y ?? 0
+                if placement.kind == .navigationBarDrawer && drawerOffset != offset { drawerOffset = offset }
+            }
+            .onPreferenceChange(TabSearchRouteKey.self) { selectedTabChanged($0) }
+            .transformPreference(TabSearchRouteKey.self) { $0 = nil }
+            .transformPreference(ToolbarItemsKey.self) { items in
+                if usesPrincipalSlot && tabRoute?.showsInSelectedTab != false {
+                    var entry = ToolbarEntry(id: "search.\(ObjectIdentifier(toolbarToken))", placement: .principal,
+                                             content: AnyView(bar), environment: environment, button: nil)
+                    entry.isPhoneSearchPrincipal = true
+                    items.append(entry)
+                }
+            }
+            .preference(key: PhoneSearchPresentationKey.self, value: PhoneSearchPresentation(
+                hiddenToolbar: active && presentationToolbarBehavior == .automatic ? (bottom ? .bottom : .top) : nil,
+                minimizesNavigationBar: usesPrincipalSlot && !expanded))
+            ._unsupported(placement == .toolbarPrincipal && !usesPrincipalSlot, "searchable toolbarPrincipal outside phone navigation chrome")
+            ._unsupported(selection?.wrappedValue?.isMultipleRanges == true, "searchSelection multiple ranges")
             .onChange(of: presented?.wrappedValue, initial: true) { _, value in
                 if let value, focused != value { focused = value }
             }
     }
 
+    private func selectedTabChanged(_ route: TabSearchRoute?) {
+        let previous = tabRoute
+        guard previous != route else { return }
+        tabRoute = route
+        if route?.showsInSelectedTab == false {
+            if active || focused { dismiss() }
+        } else if let route, route.hasSearchTab && route.activation == .searchTabSelection {
+            setActive(true)
+            focused = true
+        } else if let previous, previous.selected != route?.selected {
+            dismiss()
+        }
+    }
+
     private var bar: some View {
         HStack(spacing: 12) {
-            HStack(spacing: PhoneMetrics.Bar.promptGap) {
-                glass
-                editor
-                if !text.wrappedValue.isEmpty { clear }
+            if bottom && toolbarBehavior == .minimize && !expanded {
+                Spacer(minLength: 0)
+                Button {
+                    setActive(true)
+                    focused = true
+                } label: {
+                    glass
+                        .frame(width: PhoneMetrics.Bar.searchHeight, height: PhoneMetrics.Bar.searchHeight)
+                        .background { PhoneBarCapsule(fill: PhoneMetrics.Bar.searchFace) }
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(prompt)
+            } else {
+                HStack(spacing: PhoneMetrics.Bar.promptGap) {
+                    glass
+                    if let tokens { tokens.chips().frame(maxWidth: 110) }
+                    editor
+                    if !text.wrappedValue.isEmpty { clear }
+                }
+                .padding(.horizontal, PhoneMetrics.Bar.searchInset)
+                .frame(maxWidth: .infinity, minHeight: max(PhoneMetrics.Bar.searchHeight, 22 * typeSize._scale + 16))
+                .background { PhoneBarCapsule(fill: PhoneMetrics.Bar.searchFace) }
+                .contentShape(Capsule())
+                .onTapGesture { if enabled { focused = true } }
+                if active { cancel }
             }
-            .padding(.horizontal, PhoneMetrics.Bar.searchInset)
-            .frame(maxWidth: .infinity, minHeight: max(PhoneMetrics.Bar.searchHeight, 22 * typeSize._scale + 16))
-            .background { PhoneBarCapsule(fill: PhoneMetrics.Bar.searchFace) }
-            .contentShape(Capsule())
-            .onTapGesture { if enabled { focused = true } }
-            if active { cancel }
         }
         .padding(.horizontal, bottom && !focused ? PhoneMetrics.Bar.searchMargin : PhoneMetrics.Bar.searchGap)
         .modifier(PhoneSearchPadding(bottom: bottom))
@@ -89,7 +159,7 @@ struct _PhoneSearchable<Content: View>: View {
             if focused != value { focused = value }
             if value { setActive(true) }
         })
-        return _TextInput(text: text, prompt: prompt, kind: .field)
+        return _TextInput(text: text, prompt: prompt, kind: .field, selection: selection)
             .textFieldStyle(.plain)
             .environment(\.focusRequest, request.inside(externalFocus))
             .environment(\.submitTrigger, .search)
@@ -132,6 +202,19 @@ struct _PhoneSearchable<Content: View>: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Cancel")
+    }
+}
+
+struct PhoneSearchPresentation: Equatable {
+    enum Placement: Equatable { case top, bottom }
+    var hiddenToolbar: Placement?
+    var minimizesNavigationBar: Bool
+}
+
+enum PhoneSearchPresentationKey: PreferenceKey {
+    static let defaultValue: PhoneSearchPresentation? = nil
+    static func reduce(value: inout PhoneSearchPresentation?, nextValue: () -> PhoneSearchPresentation?) {
+        if value == nil { value = nextValue() }
     }
 }
 

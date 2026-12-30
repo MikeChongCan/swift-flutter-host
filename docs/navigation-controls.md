@@ -1,0 +1,35 @@
+# Navigation, tabs, search, and menus
+
+## Navigation
+
+A phone `NavigationStack` can zoom a destination from a `matchedTransitionSource` with the same identifier and namespace on the previous page. The match uses the source’s laid-out bounds, intersected with the visible scroll area when applicable. Popping goes back to that source. Source configuration supplies a background, rounded clip, and shadow during the transition. Keep `navigationTransition` on the destination’s outer view. Use `.automatic`, `.crossFade`, `.zoom`, or `AnyNavigationTransition` to select the transition.
+
+Phone sheets use the same source matching for their opening and closing card animation, including sources outside a navigation stack. The sheet keeps its own detents and drag behavior. A missing, offscreen, or ambiguous match fades and reports the unavailable source. The desktop stack supports `.crossFade`. Zoom on a desktop, or on a presentation without a zoom-capable card, reports the unavailable transition. Reduced Motion uses the phone stack’s existing non-animated update and a fade for explicitly styled sheets. [Navigation transitions](https://developer.apple.com/documentation/swiftui/navigationtransition)
+
+`navigationLinkIndicatorVisibility` hides a list row’s disclosure indicator and its reserved space. `.visible` can add the indicator to a link outside a list. [Link indicator visibility](https://developer.apple.com/documentation/swiftui/view/navigationlinkindicatorvisibility(_:))
+
+## Toolbars and search
+
+`toolbarTitleMenu` makes an inline or large phone navigation title open its menu. `ToolbarTitleMenu()` can use the app’s save and print command groups. Explicit items from `ToolbarOverflowMenu` and `toolbarOverflowMenu` share the navigation bar’s More button. A phone editor or browser role leads with the inline title and leaves the center available for principal actions. Scrolling can minimize navigation chrome in either direction. The restoration and safe area settings control when the bar returns and whether the page reserves its height while minimized. [Toolbar minimization](https://developer.apple.com/documentation/swiftui/toolbarminimizationbehavior)
+
+On a phone, the inactive bottom search can use a single magnifying-glass button. An active search can keep the regular toolbar actions with `searchPresentationToolbarBehavior(.avoidHidingContent)`. A navigation bar drawer can stay visible or recede with scrolling. A phone `.toolbarPrincipal` search uses the principal slot inside a navigation stack or sheet. Without a navigation chrome host it falls back to a drawer and reports the missing slot.
+
+`searchFocused` follows the actual editor focus, including typed focus values. `searchSelection` bridges one range or insertion point through the same UTF-16 offsets as text fields. It reports a request for multiple ranges. Token searches show selected chips and suggested entries and support removal, editable bindings, token completions, and programmatic presentation. The chips are separate controls beside the editor, and text selection stays relative to the text alone. [Search selection](https://developer.apple.com/documentation/swiftui/view/searchselection(_:))
+
+`searchDictationBehavior(.preventDictation)` keeps the search field free of an inline microphone. Speech input from the platform keyboard follows that keyboard’s configuration. The engine reports requests for `.inline` speech activation. [Dictating search text](https://developer.apple.com/documentation/swiftui/view/searchdictationbehavior(_:))
+
+## Tabs
+
+`TabView` accepts a builder of typed `Tab` and `TabSection` content, including conditional content, groups, and `ForEach`. Visited typed tabs keep their view state and independent navigation stacks while another tab is selected. A parked tab stays out of the displayed tree, skips input events, and cannot present over the active tab. The legacy `tabItem` form mounts its selected page.
+
+The phone uses a bottom tab bar. A prominent or search tab can sit separately from the other tabs. Scrolling can reduce the bar to the selected tab and keep a bottom accessory beside it. The selected button restores the full bar. Accessory content receives its expanded or inline placement through the environment. `.sidebarAdaptable` can show named, collapsible sections in a sidebar. Tab customization uses explicit identifiers, stores visibility and section order in the caller’s binding, and offers a menu for editing and resetting them. `.pinned` tabs stay available, and `.sidebarOnly` tabs appear in the sidebar. [Tab navigation](https://developer.apple.com/documentation/swiftui/enhancing-your-app-content-with-tab-navigation)
+
+`contentToolbar(for: .tabViewSidebar)` puts actions on the sidebar itself. Attach it to a sidebar-adaptable `TabView` to keep those actions visible as selection changes. [Content toolbar placement](https://developer.apple.com/documentation/swiftui/contenttoolbarplacement)
+
+With a shared `searchable`, the first tab with the search role owns the search UI. `.searchTabSelection` activates it when selected. Without a search tab, each tab can search and changing tabs resets the search. Page-style tabs use a paged horizontal viewport, with selectable index dots and optional indicator backgrounds. [Tab search activation](https://developer.apple.com/documentation/swiftui/view/tabviewsearchactivation(_:))
+
+## Menus
+
+`menuActionDismissBehavior` can apply to a menu or an individual action. Buttons and picker options normally dismiss the menu. Stepper buttons keep an automatic menu open. `.enabled` and `.disabled` explicitly select the behavior. A context menu on a phone can display a custom preview above its actions. The desktop context menu displays its actions. [Menu action dismissal](https://developer.apple.com/documentation/swiftui/view/menuactiondismissbehavior(_:)) [Context menu previews](https://developer.apple.com/documentation/swiftui/view/contextmenu(menuitems:preview:))
+
+`paletteSelectionEffect` controls selected palette picker options and toggles in a palette control group. The default tints template icons, and adds an outline around icons with their own colors. `.custom` leaves the selection appearance to the label. `.symbolVariant` applies the requested variant to the selected icon. [Palette selection effects](https://developer.apple.com/documentation/swiftui/paletteselectioneffect)

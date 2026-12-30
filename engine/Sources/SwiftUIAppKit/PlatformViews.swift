@@ -1239,6 +1239,12 @@ class EffectNodeView: FlippedView, PlatformNodeView {
             isMaskContainer = true
         case .maskSource, .blur, .compositingGroup, .group:
             break
+        case .shaderEffect:
+            UnsupportedNotes.shared.add("Shader effects require the Flutter renderer")
+        case .backgroundExtension:
+            UnsupportedNotes.shared.add("backgroundExtensionEffect requires the Flutter renderer")
+        case .glassSurface:
+            UnsupportedNotes.shared.add("Glass surfaces require the Flutter renderer")
         case .contentShape(let path):
             hitShape = path.cgPath
         case let .focusable(wantsFocus, showsFocusRing):
@@ -1418,7 +1424,10 @@ class EffectNodeView: FlippedView, PlatformNodeView {
 
     private func pointer(_ phase: PointerEvent.Phase, _ event: NSEvent) {
         let location = convert(event.locationInWindow, from: nil)
-        node?.actions.pointer?(PointerEvent(phase: phase, location: location, timestamp: event.timestamp))
+        var sample = PointerEvent(phase: phase, location: location, timestamp: event.timestamp)
+        sample.inputKind = .pointer
+        sample.modifierKeys = GraphHostingView.modifiers(event.modifierFlags)
+        node?.actions.pointer?(sample)
     }
 
     override func mouseUp(with event: NSEvent) {

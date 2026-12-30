@@ -28,6 +28,7 @@ public struct SheetDragAction {
     public internal(set) var expansion: CGFloat = 0
     public internal(set) var glassRadius: CGFloat? = nil
     public internal(set) var glassBottomRadius: CGFloat = 0
+    public internal(set) var scrollsFirst = false
     let perform: @MainActor (PointerEvent.Phase, CGFloat, CGFloat) -> Void
 
     @MainActor public func handle(_ phase: PointerEvent.Phase, translation: CGFloat, velocity: CGFloat) {
@@ -45,6 +46,7 @@ private struct SheetDragModifier: ViewModifier {
     let expansion: CGFloat
     let glassRadius: CGFloat?
     let glassBottomRadius: CGFloat
+    let scrollsFirst: Bool
     let perform: @MainActor (PointerEvent.Phase, CGFloat, CGFloat) -> Void
     typealias Body = Never
 
@@ -57,26 +59,54 @@ private struct SheetDragModifier: ViewModifier {
             source.value.perform(phase, translation, velocity)
         }
         var child = inputs.with(path: "sheetDrag")
+        let entry = AnyAttribute.withoutDependencies { source.value.entry }
+        // The gesture node carries the sheet wire data. A separate surface can also carry a moving clip.
+        let hasCustomTransition = AnyAttribute.withoutDependencies { entry.sheetNavigationTransition?.style() != nil }
+        var surface: RenderNode?
+        if hasCustomTransition {
+            child.render = child.makePlatformNode(content: child.constant(.effect(.group)))
+            surface = child.render.parent
+        }
         child.render = child.makePlatformNode(content: child.constant(.effect(.group)), actions: actions)
-        let node = child.render.parent
+        let gestureNode = child.render.parent
+        let node = surface ?? gestureNode
         let renderer = inputs.host.renderer
         // The outer presentation is inserted as a unit, so a nested
         // .transition would be suppressed. Move the actual drag surface.
         // Fit to iOS 27.3 presentation-layer positions at both detents.
         let spring = Animation(curve: .spring(response: 2 * .pi / 18.26, dampingFraction: 1), duration: 0.505)
-        let entry = AnyAttribute.withoutDependencies { source.value.entry }
+        let path = inputs.path
+        let geometry = inputs.geometry
+        func motion(for entry: PresentationEntry, backend: any RenderBackend, pull: CGFloat = 0) -> SheetNavigationTransition.Motion? {
+            let frame = geometry.value.frame.offsetBy(dx: 0, dy: pull)
+            let motion = entry.sheetNavigationTransition?.motion(in: frame)
+            if motion?.sourceMissing == true {
+                backend.reportUnsupported("navigationTransition sheet zoom without a unique visible source", path: path)
+            }
+            return motion
+        }
+        func mark(_ motion: SheetNavigationTransition.Motion?, in entry: PresentationEntry) {
+            entry.sheetNavigationTransition?.registry.setSource(motion?.source, from: motion?.presenter, forSheet: entry.id)
+        }
+        let fade = Animation.easeInOut(duration: 0.25)
         // iOS completes the current trip before starting the opposite one.
         // More binding changes while moving replace the queued destination.
-        var moving = true
+        var moving = entry.animatesOpening
         var pending: (@MainActor () -> Void)?
         let open: @MainActor () -> Void = { [weak renderer, weak node, weak source, weak entry] in
-            guard let node, !node.isRemoved else { return }
+            guard let renderer, let node, !node.isRemoved, let entry else { return }
             moving = true
-            renderer?.animateSurface(node, animation: spring, onArrival: { [weak entry] in
+            let matched = motion(for: entry, backend: renderer.backend)
+            let initialPose = matched.map { RenderPresentation(effect: $0.effect, size: node.frame.size) }
+            if matched?.source != nil { mark(matched, in: entry) }
+            renderer.animateSurface(node, animation: matched != nil && matched?.source == nil ? fade : spring,
+                                    clip: matched?.effect.clip, onArrival: { [weak entry] in
                 moving = false
+                if let entry, matched?.source != nil { mark(nil, in: entry) }
                 if let finish = pending, entry?.slideSheet?(false, finish) != true { finish() }
             }) { [weak source] in
                 guard let source, !source.isDestroyed else { return .identity }
+                if let initialPose { return initialPose }
                 var start = RenderPresentation.identity
                 start.offset.height = source.value.openingDistance
                 return start
@@ -89,14 +119,22 @@ private struct SheetDragModifier: ViewModifier {
             guard !moving, !showing else { return true }
             moving = true
             let card = source.value
+            let matched = motion(for: card.entry, backend: renderer.backend, pull: card.pull)
+            if matched?.source != nil { mark(matched, in: card.entry) }
             card.entry.holdingSheetContent?.setValue(true)
             card.setClosing(true)
             var target = RenderPresentation.identity
-            target.offset.height = max(0, card.openingDistance - card.pull)
-            renderer.animateSurface(node, animation: spring, to: target, onArrival: { [weak source] in
+            if let matched {
+                target = RenderPresentation(effect: matched.effect, size: node.frame.size)
+            } else {
+                target.offset.height = max(0, card.openingDistance - card.pull)
+            }
+            renderer.animateSurface(node, animation: matched != nil && matched?.source == nil ? fade : spring,
+                                    to: target, clip: matched?.effect.clip, reversesClip: true, onArrival: { [weak source] in
                 guard let source, !source.isDestroyed else { return }
                 moving = false
                 let sheet = source.value
+                if matched?.source != nil { mark(nil, in: sheet.entry) }
                 sheet.entry.holdingSheetContent?.setValue(false)
                 if let finish = pending {
                     pending = nil
@@ -108,16 +146,17 @@ private struct SheetDragModifier: ViewModifier {
             }) { .identity }
             return true
         }
-        inputs.host.enqueueAfterUpdate(open)
-        let expansion = Attribute<(CGFloat, CGFloat?, CGFloat)>(inputs.subgraph, isEqual: { $0 == $1 }) {
-            (source.value.expansion, source.value.glassRadius, source.value.glassBottomRadius)
+        if entry.animatesOpening { inputs.host.enqueueAfterUpdate(open) }
+        let expansion = Attribute<(CGFloat, CGFloat?, CGFloat, Bool)>(inputs.subgraph, isEqual: { $0 == $1 }) {
+            (source.value.expansion, source.value.glassRadius, source.value.glassBottomRadius, source.value.scrollsFirst)
         }
         expansion.onChange = { value in
-            node.actions.sheetDrag?.expansion = value.0
-            node.actions.sheetDrag?.glassRadius = value.1
-            node.actions.sheetDrag?.glassBottomRadius = value.2
-            node.needsContent = true
-            renderer.update(node, frame: node.targetFrame, content: node.targetContent)
+            gestureNode.actions.sheetDrag?.expansion = value.0
+            gestureNode.actions.sheetDrag?.glassRadius = value.1
+            gestureNode.actions.sheetDrag?.glassBottomRadius = value.2
+            gestureNode.actions.sheetDrag?.scrollsFirst = value.3
+            gestureNode.needsContent = true
+            renderer.update(gestureNode, frame: gestureNode.targetFrame, content: gestureNode.targetContent)
         }
         expansion.isEager = true
         return body(child)
@@ -241,7 +280,17 @@ extension PhoneSheet {
                 let cardHeight = max(0, height - margin)
                 let indicator = appearance.indicator == .visible ||
                     (appearance.indicator != .hidden && stops.stops.count > 1)
-                return ZStack(alignment: .bottom) {
+                let placement = appearance.placement
+                let trailing = environment.layoutDirection == .rightToLeft ? Alignment.bottomLeading : .bottomTrailing
+                let leading = environment.layoutDirection == .rightToLeft ? Alignment.bottomTrailing : .bottomLeading
+                let alignment: Alignment = switch placement {
+                case .center: .center
+                case .leading: leading
+                case .trailing: trailing
+                case .automatic: .bottom
+                }
+                let entranceTravel = placement == .center ? (proxy.size.height + cardHeight) / 2 : cardHeight / scale
+                return ZStack(alignment: alignment) {
                     Color.black.opacity(stops.backgroundEnabled ? 0 : (environment.colorScheme == .dark ? 0.48 : 0.2))
                         .contentShape(Rectangle())
                         .onTapGesture { entry.interactiveDismiss() }
@@ -282,14 +331,15 @@ extension PhoneSheet {
                                 .frame(width: stops.width, height: cardHeight / scale)
                                 .scaleEffect(scale, anchor: .bottom)
                                 .frame(width: stops.width * scale, height: cardHeight, alignment: .bottom)
-                                .modifier(SheetDragModifier(entry: entry, openingDistance: cardHeight / scale, pull: pull,
+                                .modifier(SheetDragModifier(entry: entry, openingDistance: entranceTravel, pull: pull,
                                                             setClosing: { value in
                                                                 closing = value
                                                                 if !value { drag = nil }
                                                             },
                                                             expansion: max(0, stops.largest.height - start),
                                                             glassRadius: glass ? radius * scale : nil,
-                                                            glassBottomRadius: glass ? bottomRadius * scale : 0) { phase, translation, velocity in
+                                                            glassBottomRadius: glass ? bottomRadius * scale : 0,
+                                                            scrollsFirst: appearance.contentInteraction == .scrolls) { phase, translation, velocity in
                                     move(phase, translation: translation, velocity: velocity, stops: stops, start: start)
                                 })
                                 .modifier(semantics(stops, onCard: true))

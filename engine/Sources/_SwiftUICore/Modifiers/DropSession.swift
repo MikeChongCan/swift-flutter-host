@@ -5,20 +5,9 @@ import UniformTypeIdentifiers
 import CoreGraphics
 #endif
 
-extension DropOperation {
-    public struct Set: OptionSet, Sendable {
-        public let rawValue: Int
-        public init(rawValue: Int) { self.rawValue = rawValue }
-        public static let copy = Set(rawValue: 1)
-        public static let move = Set(rawValue: 2)
-        public static let cancel = Set(rawValue: 4)
-        public static let forbidden = Set(rawValue: 8)
-        public static let delete = Set(rawValue: 16)
-        public static let alias = Set(rawValue: 32)
-    }
-}
+public struct DropSession: Identifiable, CustomDebugStringConvertible {
+    public var debugDescription: String { "DropSession(\(phase), \(itemsCount) items at \(location))" }
 
-public struct DropSession: Identifiable {
     public enum Phase: Hashable, Sendable {
         case entering, active, exiting
         case ended(DropOperation)
@@ -50,8 +39,10 @@ struct _DragPayload {
     var values: [Any] = []
     var ids: [AnyHashable] = []
     var index = 0
-    var configuration = DragConfiguration()
-    var observe: ((DragSession) -> Void)?
+    var operations: DropOperation.Set = .copy
+    var reorderContainer: ReorderContainerIdentity?
+    var itemCount: Int { reorderContainer == nil ? providers.count : ids.count }
+    var observe: (@MainActor (DragSession) -> Void)?
     var preview: (@MainActor (Bool) -> Void)?
 
     init(providers: [NSItemProvider]) { self.providers = providers }
@@ -82,12 +73,14 @@ public final class DragInteraction {
     private var size = CGSize.zero
     private var finished = false
     private var delayed = false
+    private var limit: Int?
+    private var proposedCount: Int?
     public private(set) var providers: [NSItemProvider]
     public private(set) var operation = DropOperation.cancel
     public var allowsExport: Bool { source != nil && allowed.contains(.copy) }
 
     public init?(source node: RenderNode, location: CGPoint) {
-        guard node.accessibility?.isDisabled != true else { return nil }
+        guard Self.enabled(node) else { return nil }
         let payload: _DragPayload
         if let make = node.actions.dragItems {
             guard let value = make() else { return nil }
@@ -96,17 +89,13 @@ public final class DragInteraction {
             guard let provider = node.actions.dragItem?() as? NSItemProvider else { return nil }
             payload = _DragPayload(providers: [provider])
         }
-        var operations: DropOperation.Set = []
-        if payload.configuration.allowCopy { operations.insert(.copy) }
-        if payload.configuration.allowMove { operations.insert(.move) }
-        guard !operations.isEmpty, !payload.providers.isEmpty else { return nil }
+        guard !payload.operations.isEmpty, payload.itemCount > 0 else { return nil }
         source = payload
         providers = payload.providers
-        allowed = operations
+        allowed = payload.operations
         dragLocation = location
         notifySource(.initial)
         payload.preview?(true)
-        notifySource(.active)
     }
 
     /// An external operation can copy bytes, but cannot authorize deletion of
@@ -129,15 +118,15 @@ public final class DragInteraction {
         notifySource(.active)
     }
 
-    private func notifySource(_ phase: DragSession.Phase) {
+    private func notifySource(_ phase: DragSession.Phase, accepted: Bool = false) {
         guard let source else { return }
         source.observe?(DragSession(phase: phase, id: dragID, location: dragLocation,
-                                    draggedItemIndex: source.index, ids: source.ids))
+                                    draggedItemIndex: source.index, ids: accepted ? localIDs : source.ids))
     }
 
     private func snapshot(_ phase: DropSession.Phase) -> DropSession {
         DropSession(id: sessionID, phase: phase, localSession: source.map { .init(ids: $0.ids) },
-                    suggestedOperations: allowed, itemsCount: providers.count, location: point, size: size)
+                    suggestedOperations: allowed, itemsCount: source?.itemCount ?? providers.count, location: point, size: size)
     }
 
     private func call<R>(_ action: () -> R) -> R {
@@ -149,7 +138,12 @@ public final class DragInteraction {
         return action()
     }
 
-    var localValues: [Any] { source?.values ?? [] }
+    var reorderContainer: ReorderContainerIdentity? { source?.reorderContainer }
+    var localIDs: [AnyHashable] { Array((source?.ids ?? []).prefix(limit ?? .max)) }
+    var localValues: [Any] { Array((source?.values ?? []).prefix(limit ?? .max)) }
+    func hasMatchingItem(_ types: [String]) -> Bool {
+        providers.contains { item in types.contains { item.hasItemConformingToTypeIdentifier($0) } }
+    }
     var dropped: DropSession { snapshot(.ended(operation)) }
     func waitForImport() { delayed = true }
 
@@ -159,16 +153,28 @@ public final class DragInteraction {
         destination = nil
         observer = nil
         operation = .cancel
+        limit = nil
+    }
+
+    private static func enabled(_ node: RenderNode) -> Bool {
+        var current: RenderNode? = node
+        while let ancestor = current {
+            if ancestor.isParkedByLayout || ancestor.accessibility?.isDisabled == true { return false }
+            current = ancestor.parent
+        }
+        return true
+    }
+
+    public func springLoad(_ node: RenderNode?) {
+        guard !finished, let node, Self.enabled(node), node.actions.canSpringLoad?() == true else { return }
+        node.actions.primary?()
     }
 
     /// An inner destination that is disabled or takes a different type must
     /// leave the outer destination reachable, without a spurious hover exit.
     public func matches(_ node: RenderNode?) -> Bool {
-        guard !finished, let node, node.accessibility?.isDisabled != true, node.actions.drop != nil else { return false }
-        let types = node.actions.activeDropTypes?() ?? node.actions.dropTypes
-        return providers.contains { item in
-            types.contains { item.hasItemConformingToTypeIdentifier($0) }
-        }
+        guard !finished, let node, Self.enabled(node), node.actions.drop != nil else { return false }
+        return node.actions.acceptsDrop?(self) ?? hasMatchingItem(node.actions.dropTypes)
     }
 
     /// Return true only for a live target, matching type and allowed proposal.
@@ -186,6 +192,7 @@ public final class DragInteraction {
             leave()
             return false
         }
+        let config = actions.dropConfiguration?(snapshot(destination == nil ? .entering : .active))
         if destination == nil {
             destination = node
             observer = actions.dropObserver
@@ -194,11 +201,18 @@ public final class DragInteraction {
         }
         observer?(snapshot(.active))
         let proposal = call { actions.dropProposal?(location) }
-        switch proposal {
+        guard config?.acceptedItemCount.map({ $0 > 0 }) ?? true else { operation = .cancel; return false }
+        // Apply the accepted count at release only. A subsequent hover always
+        // negotiates with the original selection, including at a new target.
+        proposedCount = config?.acceptedItemCount
+        switch config?.operation ?? proposal {
         case .cancel: operation = .cancel
         case .forbidden: operation = .forbidden
-        case .copy: operation = allowed.contains(.copy) ? .copy : .forbidden
-        case .move: operation = allowed.contains(.move) ? .move : .forbidden
+        case .copy: operation = allowed.contains(.copy) ? .copy : .cancel
+        case .move: operation = allowed.contains(.move) ? .move : .cancel
+        case .alias, .delete:
+            UnsupportedNotes.shared.add("dropConfiguration: alias and delete")
+            operation = .forbidden
         case nil: operation = allowed.contains(.copy) ? .copy : .move
         }
         return operation == .copy || operation == .move
@@ -210,7 +224,9 @@ public final class DragInteraction {
             finish(accepted: false)
             return false
         }
-        let accepted = call { perform(providers, point) }
+        limit = proposedCount
+        notifySource(.ending(operation), accepted: true)
+        let accepted = call { perform(Array(providers.prefix(limit ?? .max)), point) }
         finish(accepted: accepted)
         return accepted
     }
@@ -219,6 +235,7 @@ public final class DragInteraction {
         guard !finished else { return }
         leave()
         operation = .copy
+        if accepted && allowsExport { notifySource(.ending(.copy), accepted: true) }
         finish(accepted: accepted && allowsExport)
     }
 
@@ -233,59 +250,37 @@ public final class DragInteraction {
         if let destination { call { destination.actions.dropTargeted?(false) } }
         destination = nil
         source?.preview?(false)
-        observer?(snapshot(.ended(operation)))
-        notifySource(.ended(operation))
-        if accepted && !delayed { imported() }
+        if !delayed { imported(accepted: accepted) }
     }
 
-    func imported() {
-        observer?(snapshot(.dataTransferCompleted))
-        notifySource(.dataTransferCompleted)
+    func imported(accepted: Bool) {
+        if !accepted && operation != .forbidden { operation = .cancel }
+        observer?(snapshot(.ended(operation)))
+        notifySource(.ended(operation), accepted: accepted)
+        if accepted {
+            observer?(snapshot(.dataTransferCompleted))
+            notifySource(.dataTransferCompleted, accepted: true)
+        }
         observer = nil
     }
 }
 
-struct DragContext {
-    var selection: [Namespace.ID?: @MainActor () -> [AnyHashable]] = [:]
-    var containers: [Namespace.ID?: @MainActor ([AnyHashable], AnyHashable) -> _DragPayload] = [:]
-    var observe: ((DragSession) -> Void)?
-    var drop: ((DropSession) -> Void)?
-    var configuration = DragConfiguration()
-}
-
-private struct DragContextKey: EnvironmentKey {
-    static var defaultValue: DragContext { DragContext() }
-}
-
-extension EnvironmentValues {
-    var dragContext: DragContext {
-        get { self[DragContextKey.self] }
-        set { self[DragContextKey.self] = newValue }
-    }
-}
-
 struct _DragSource: ViewModifier {
-    @Environment(\.dragContext) private var context
     @State private var lifted = false
-    var preview: AnyView? = nil
-    let items: @MainActor (DragContext) -> _DragPayload?
+    let preview: AnyView
+    let items: @MainActor (EnvironmentValues) -> _DragPayload?
 
     func body(content: Content) -> some View {
-        let make: @MainActor () -> _DragPayload? = {
-            guard var payload = items(context) else { return nil }
-            payload.configuration = context.configuration
-            payload.observe = context.observe
-            if preview != nil { payload.preview = { lifted = $0 } }
+        content.modifier(_DragModifier(makePayload: { environment in
+            guard var payload = items(environment) else { return nil }
+            payload.preview = { lifted = $0 }
             return payload
-        }
-        let source = content.modifier(_DragModifier(makeItem: { make()?.providers.first }, makeItems: make))
-        if let preview {
-            source.overlay {
-                if lifted {
-                    preview.fixedSize().accessibilityHidden(true).allowsHitTesting(false).modifier(_DragPreview())
-                }
+        }))
+        .overlay {
+            if lifted {
+                preview.fixedSize().accessibilityHidden(true).allowsHitTesting(false).modifier(_DragPreview())
             }
-        } else { source }
+        }
     }
 }
 
@@ -297,16 +292,5 @@ private struct _DragPreview: PlatformEffectModifier {
         var actions = RenderActions()
         actions.isDragPreview = true
         return actions
-    }
-}
-
-struct _DropDestination: ViewModifier {
-    @Environment(\.dragContext) private var context
-    let types: [String]
-    let isTargeted: Binding<Bool>?
-    let delegate: any _DropHandler
-
-    func body(content: Content) -> some View {
-        content.modifier(_DropModifier(types: types, isTargeted: isTargeted, delegate: delegate, observer: context.drop))
     }
 }

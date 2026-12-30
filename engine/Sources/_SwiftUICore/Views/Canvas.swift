@@ -11,8 +11,13 @@ public struct GraphicsContext {
         case color(Color)
         case _style(AnyShapeStyle)
         case _gradient(Gradient, ResolvedGradient.Kind, GradientOptions)
+        case _shader(Shader, CGRect)
 
         public static var foreground: Shading { .style(ForegroundStyle()) }
+
+        public static func meshGradient(_ mesh: MeshGradient) -> Shading { .style(mesh) }
+
+        public static func shader(_ shader: Shader, bounds: CGRect = .zero) -> Shading { ._shader(shader, bounds) }
 
         public static func style<S: ShapeStyle>(_ style: S) -> Shading {
             if let erased = style as? AnyShapeStyle { return ._style(erased) }
@@ -48,8 +53,14 @@ public struct GraphicsContext {
                 gradient.usesPathBounds = true
                 return .gradient(gradient)
             case let ._gradient(gradient, kind, options):
-                if !options.isEmpty { UnsupportedNotes.shared.add("GraphicsContext: gradient options") }
-                return .gradient(ResolvedGradient(kind: kind, stops: gradient.resolve(in: environment), colorSpace: gradient.space))
+                if !options.subtracting([.linearColor, .repeat, .mirror]).isEmpty {
+                    UnsupportedNotes.shared.add("GraphicsContext: unknown gradient options")
+                }
+                let tile: ResolvedGradient.TileMode = options.contains(.mirror) ? .mirror : options.contains(.repeat) ? .repeated : .clamp
+                return .gradient(ResolvedGradient(kind: kind, stops: gradient.resolve(in: environment), colorSpace: gradient.space,
+                                                  linearColor: options.contains(.linearColor), tileMode: tile, usesPoints: true))
+            case let ._shader(shader, bounds):
+                return shader._resolvePaint(in: environment, bounds: bounds)
             }
         }
     }
@@ -95,6 +106,7 @@ public struct GraphicsContext {
             case blur(CGFloat, BlurOptions)
             case shadow(Color, CGFloat, CGSize, BlendMode, ShadowOptions)
             case projection(ProjectionTransform)
+            case shader(Shader, ResolvedShaderEffect.Kind, CGSize)
         }
         let kind: Kind
 
@@ -109,6 +121,16 @@ public struct GraphicsContext {
 
         public static func projectionTransform(_ matrix: ProjectionTransform) -> Filter {
             Filter(kind: .projection(matrix))
+        }
+
+        public static func colorShader(_ shader: Shader) -> Filter { Filter(kind: .shader(shader, .colorShader, .zero)) }
+
+        public static func distortionShader(_ shader: Shader, maxSampleOffset: CGSize) -> Filter {
+            Filter(kind: .shader(shader, .distortionShader, maxSampleOffset))
+        }
+
+        public static func layerShader(_ shader: Shader, maxSampleOffset: CGSize) -> Filter {
+            Filter(kind: .shader(shader, .layerShader, maxSampleOffset))
         }
     }
 
@@ -161,10 +183,19 @@ public struct GraphicsContext {
             if flags.contains(.dithersResult) { UnsupportedNotes.shared.add("GraphicsContext: blur dithering") }
             if radius > 0 { state.filters.append(.blur(radius: radius, opaque: flags.contains(.opaque))) }
         case let .shadow(color, radius, offset, blend, flags):
-            if blend != .normal || !flags.isEmpty { UnsupportedNotes.shared.add("GraphicsContext: shadow options") }
-            state.filters.append(.shadow(ResolvedShadow(color: color.resolve(in: environment), radius: max(0, radius), offset: offset)))
+            if !flags.subtracting([.shadowOnly, .shadowAbove, .invertsAlpha, .disablesGroup]).isEmpty {
+                UnsupportedNotes.shared.add("GraphicsContext: unknown shadow options")
+            }
+            let blendMode = blend == .plusDarker ? .normal : blend
+            if blend == .plusDarker { UnsupportedNotes.shared.add("GraphicsContext: plusDarker on a shadow filter") }
+            state.filters.append(.shadow(ResolvedShadow(color: color.resolve(in: environment), radius: max(0, radius), offset: offset,
+                                                        drawingOptions: flags, drawingBlendMode: blendMode)))
         case .projection(let matrix):
             state.filters.append(.projection(matrix))
+        case let .shader(shader, kind, offset):
+            if let effect = ResolvedShaderEffect.resolve(shader, kind: kind, offset: offset, in: environment, use: "GraphicsContext.\(kind)") {
+                state.filters.append(.shaderEffect([effect]))
+            }
         }
     }
 
@@ -239,7 +270,8 @@ public struct GraphicsContext {
         fileprivate let text: _SwiftUICore.ResolvedText
         fileprivate let services: any PlatformServices
         fileprivate let environment: EnvironmentValues
-        public var shading: Shading
+        public var shading: Shading { didSet { hasExplicitShading = true } }
+        fileprivate var hasExplicitShading = false
 
         @MainActor public func measure(in size: CGSize) -> CGSize {
             services.measureText(text, proposal: ProposedViewSize(size))
@@ -254,10 +286,18 @@ public struct GraphicsContext {
         }
 
         fileprivate var painted: _SwiftUICore.ResolvedText {
+            guard hasExplicitShading else { return text }
             var result = text
             let paint = shading.resolve(in: environment)
-            result.color = paint.colorValue
-            if case .gradient(let gradient) = paint { result.gradient = gradient }
+            result.gradient = nil
+            result.customPaint = nil
+            switch paint {
+            case .gradient(let gradient):
+                result.gradient = gradient
+                result.color = paint.colorValue
+            case .color(let color): result.color = color
+            case .shader, .mesh: result.customPaint = paint
+            }
             return result
         }
     }
@@ -335,15 +375,10 @@ extension Array where Element == DrawCommand {
     public var legacyDrawing: [DrawCommand] {
         var state = DrawingState()
         func paint(_ value: ResolvedPaint) -> ResolvedPaint {
-            guard state.opacity != 1 else { return value }
-            switch value {
-            case .color(var color):
-                color.opacity *= Float(state.opacity)
-                return .color(color)
-            case .gradient(var gradient):
-                for i in gradient.stops.indices { gradient.stops[i].color.opacity *= Float(state.opacity) }
-                return .gradient(gradient)
+            if case .gradient(let gradient) = value, gradient.linearColor || gradient.tileMode != .clamp {
+                UnsupportedNotes.shared.add("GraphicsContext: gradient options require the Flutter renderer")
             }
+            return value.withOpacity(state.opacity)
         }
         return compactMap { command in
             switch command {
@@ -355,7 +390,11 @@ extension Array where Element == DrawCommand {
                 return nil
             case let .fill(path, color): return .fill(path.applying(state.transform), paint(color))
             case let .stroke(path, color, style): return .stroke(path.applying(state.transform), paint(color), style)
-            case let .text(text, point, anchor): return .text(text, point.applying(state.transform), anchor)
+            case let .text(text, point, anchor):
+                if text.customPaint != nil || text.runs.contains(where: { $0.customPaint != nil }) {
+                    UnsupportedNotes.shared.add("GraphicsContext: mesh and shader text paint require the Flutter renderer")
+                }
+                return .text(text, point.applying(state.transform), anchor)
             case .textBox, .image, .layer:
                 UnsupportedNotes.shared.add("GraphicsContext: text rectangle, image or layer")
                 return nil
@@ -381,6 +420,7 @@ public struct Canvas<Symbols: View>: View {
         let size = Attribute<CGSize>(inputs.subgraph, isEqual: { $0 == $1 }) { geometry.value.size }
         let content = makeObservedAttribute(inputs.subgraph, of: RenderContent.self, isEqual: { $0 == $1 }) {
             let canvas = view.attribute.value
+            if canvas.isOpaque { UnsupportedNotes.shared.add("Canvas: opaque rendering optimization") }
             if canvas.colorMode != .nonLinear { UnsupportedNotes.shared.add("Canvas: linear color mode") }
             if canvas.rendersAsynchronously { UnsupportedNotes.shared.add("Canvas: asynchronous rendering") }
             let recorder = DrawingRecorder(size: size.value, services: services)

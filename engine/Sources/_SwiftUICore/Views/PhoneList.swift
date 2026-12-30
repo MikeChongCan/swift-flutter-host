@@ -38,6 +38,8 @@ struct _PhoneListScroll<Content: View>: View {
     @Environment(\.isPhoneSheet) var isSheet
     @Environment(\.hasCustomSheetBackground) var customBackground
     @Environment(\.phoneSheetGlass) private var glass
+    @Environment(\.listSectionIndexVisibility) private var indexVisibility
+    @Environment(\.layoutDirection) private var direction
 
     private var ground: Color {
         if background == .hidden { return .clear }
@@ -70,7 +72,19 @@ struct _PhoneListScroll<Content: View>: View {
         }
         .modifier(_BackgroundModifier(background: groundLayer, alignment: .center, ignoresSafeAreaEdges: .all))
         .preference(key: PhoneGroupedListKey.self, value: style == .phoneGrouped && background != .hidden && !customBackground)
+        .overlayPreferenceValue(ListSectionIndexKey.self, alignment: .trailing) { entries in
+            if indexVisibility != .hidden && !entries.isEmpty { ListSectionIndexRail(entries: entries) }
+        }
+        .transformPreference(ListSectionIndexKey.self) { $0 = [] }
     }
+}
+
+@MainActor
+func phoneListDefaultMargins(grouped: Bool, in host: ViewGraph) -> EdgeInsets {
+    let safe = host.safeAreas.value.combined.physical(host.hostLayoutDirection)
+    let margin: CGFloat = grouped ? 16 : 0
+    return EdgeInsets(leading: safe.leading > 0 ? 0 : margin, bottom: margin,
+                      trailing: safe.trailing > 0 ? 0 : margin)
 }
 
 /// A navigation bar needs the row preferences before it can place its list.
@@ -82,13 +96,12 @@ private struct _PhoneListMargins: ViewModifier {
     static func _makeView(modifier: _GraphValue<Self>, inputs: _ViewInputs,
                           body: @escaping @MainActor (_ViewInputs) -> _ViewOutputs) -> _ViewOutputs {
         unowned let host = inputs.host
+        let defaults = Attribute<EdgeInsets>(inputs.subgraph, isEqual: { $0 == $1 }) {
+            phoneListDefaultMargins(grouped: modifier.value.grouped, in: host)
+        }
         return inputs.makeUnaryLayout(component: "listWidth", body: { rows in
             rows.makeUnaryLayout(component: "listMargins", body: body) { child, path in
-                let safe = host.safeAreas.value.combined.physical(host.hostLayoutDirection)
-                let margin: CGFloat = modifier.value.grouped ? 16 : 0
-                let insets = EdgeInsets(leading: safe.leading > 0 ? 0 : margin, bottom: margin,
-                                        trailing: safe.trailing > 0 ? 0 : margin)
-                return PaddingComputer(insets: insets, child: child, path: path, tracer: inputs.tracer)
+                PaddingComputer(insets: defaults.value, child: child, path: path, tracer: inputs.tracer)
             }
         }) { child, path in
             let safe = host.safeAreas.value.combined
@@ -172,6 +185,18 @@ struct _PhoneListRow: ViewModifier {
     }
 
     @ViewBuilder func body(content: Content) -> some View {
+        let margins = row.sectionMargins
+        if margins.leading != nil || margins.trailing != nil {
+            let defaults = row.outerMargins
+            sectionElement(content)
+                .padding(EdgeInsets(leading: margins.leading.map { $0 - defaults.leading } ?? 0,
+                                    trailing: margins.trailing.map { $0 - defaults.trailing } ?? 0))
+        } else {
+            sectionElement(content)
+        }
+    }
+
+    @ViewBuilder private func sectionElement(_ content: Content) -> some View {
         switch row.role {
         case .header:
             content
@@ -184,22 +209,34 @@ struct _PhoneListRow: ViewModifier {
                         actions.buttonStyle(.borderless).labelStyle(.iconOnly).padding(.horizontal, row.style.rowInsets.trailing)
                     }
                 }
-                .padding(.top, sectionGap)
+                .padding(.top, row.sectionMargins.top ?? sectionGap)
         case .footer:
             content
                 .font(.system(size: 13 * typeSize._scale))
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, row.style.rowInsets.leading)
                 .padding(.top, grouped ? PhoneMetrics.footerTop : 4)
-                .padding(.bottom, grouped ? PhoneMetrics.footerBottom : 0)
+                .padding(.bottom, sectionBottom(default: grouped ? PhoneMetrics.footerBottom : 0))
                 .frame(maxWidth: .infinity, alignment: .leading)
         case .sectionGap:
-            Color.clear.frame(height: sectionGap)
+            Color.clear.frame(height: row.sectionMargins.top ?? sectionGap)
         case .accessory:
             content.frame(maxWidth: .infinity)
         case .row:
-            cell(content).padding(.top, firstGap)
+            let cell = cell(content).padding(.top, firstGap)
+            if end && row.position.next != .footer && row.sectionMargins.bottom != nil {
+                cell.padding(.bottom, sectionBottom(default: 0))
+            } else {
+                cell
+            }
         }
+    }
+
+    private func sectionBottom(default defaultValue: CGFloat) -> CGFloat {
+        guard let margin = row.sectionMargins.bottom else { return defaultValue }
+        let last = row.position.index + 1 == row.position.count
+        let outer = last ? row.outerMargins.bottom : 0
+        return margin - outer
     }
 
     private func cell(_ content: Content) -> some View {

@@ -37,8 +37,8 @@ class _SheetRecognizer extends OneSequenceGestureRecognizer {
   int? _pointer;
   SceneNode? _sheet, _scroll;
   Offset _start = Offset.zero, _delta = Offset.zero;
-  double _offsetInScene = 0, _expansion = 0, _translation = 0;
-  bool _won = false, _claimed = false, _dragging = false;
+  double _offsetInScene = 0, _maxScrollInScene = 0, _expansion = 0, _translation = 0;
+  bool _won = false, _claimed = false, _dragging = false, _scrollsFirst = false;
   VelocityTracker? _velocity;
   Drag? _scrollDrag;
 
@@ -61,6 +61,9 @@ class _SheetRecognizer extends OneSequenceGestureRecognizer {
     _scroll = scene.scrollsAt(event.localPosition).where((node) => node.scroll!.isVertical && node.scroll!.isEnabled).firstOrNull;
     _offsetInScene = math.max(0.0, _scroll?.scrollOffset.dy ?? 0.0) * _scrollScale;
     _expansion = sheet.sheetExpansion;
+    final scroll = _scroll;
+    _scrollsFirst = sheet.sheetScrollsFirst && scroll != null;
+    _maxScrollInScene = scroll == null ? 0 : math.max(0.0, scroll.scroll!.extent.height - scroll.frame.height) * _scrollScale;
     _pointer = event.pointer;
     _start = event.localPosition;
     _velocity = IOSScrollViewFlingVelocityTracker(event.kind)..addPosition(event.timeStamp, _start);
@@ -99,7 +102,7 @@ class _SheetRecognizer extends OneSequenceGestureRecognizer {
       _velocity!.addPosition(event.timeStamp, event.localPosition);
       if (!_claimed) {
         if (_delta.distance <= computeHitSlop(event.kind, gestureSettings)) return;
-        if (_delta.dx.abs() >= _delta.dy.abs() || _delta.dy < 0 && (_expansion == 0 || _offsetInScene > 0)) {
+        if (_delta.dx.abs() >= _delta.dy.abs() || _delta.dy < 0 && (_expansion == 0 || (!_scrollsFirst && _offsetInScene > 0))) {
           _finish();
           return;
         }
@@ -114,10 +117,17 @@ class _SheetRecognizer extends OneSequenceGestureRecognizer {
   }
 
   void _move() {
-    final distance = _delta.dy - _offsetInScene;
+    var distance = _delta.dy - _offsetInScene;
     final scroll = _scroll;
     if (scroll != null && scroll.scroll?.isEnabled == true) {
-      final target = math.max(0.0, -distance - (_offsetInScene > 0 ? 0 : _expansion)) / _scrollScale;
+      final double target;
+      if (_scrollsFirst) {
+        final consumed = (-distance).clamp(0.0, _maxScrollInScene).toDouble();
+        target = consumed / _scrollScale;
+        distance += consumed;
+      } else {
+        target = math.max(0.0, -distance - (_offsetInScene > 0 ? 0 : _expansion)) / _scrollScale;
+      }
       // Use the scroll position's drag so keyboard dismissal, phase changes,
       // snapping and flings work across the handoff.
       final delta = scroll.scrollOffset.dy - target;
@@ -128,7 +138,7 @@ class _SheetRecognizer extends OneSequenceGestureRecognizer {
       if (target == 0) _scrollDrag?.cancel();
     }
     if (!_dragging) {
-      if (_offsetInScene > 0 && distance <= 0) return;
+      if (_scrollsFirst ? distance.abs() < 0.01 : _offsetInScene > 0 && distance <= 0) return;
       _dragging = true;
       host.send(HostEvent.accessibilityAction, _sheet!.id, -50);
     }

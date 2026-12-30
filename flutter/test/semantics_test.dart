@@ -208,7 +208,52 @@ void main() {
       ..string('Quiet')
       ..u8(0)
       ..children(0, [1]));
-    expect(find1(tester, 'Run, Count, Three').hint, 'Go, Note, Quiet, Start, Begin');
+    final run = find1(tester, 'Run, Count, Three');
+    expect(run.hint, 'Go, Note, Quiet, Start, Begin');
+    final names = run.getSemanticsData().customSemanticsActionIds!.map((id) => CustomSemanticsAction.getAction(id)!.label);
+    expect(names, containsAll(['Start', 'Begin', 'Count, Three', 'Note, Quiet']));
+    perform(run, SemanticsAction.customAction, CustomSemanticsAction.getIdentifier(const CustomSemanticsAction(label: 'Start')));
+    expect(library.events, contains('primary 1'));
+    handle.dispose();
+  });
+
+  testWidgets('accessibility drag and drop actions use their declared points', (tester) async {
+    final handle = tester.ensureSemantics();
+    await show(tester, (writer) => writer
+      ..text(1, [10, 10, 80, 40], 'Card')
+      ..says(1)
+      ..op(0xa2, 1)
+      ..u8(1)
+      ..op(0xaa, 1)
+      ..u8(1)
+      ..f32s([0.3, 0.3])
+      ..string('card')
+      ..u8(0)
+      ..text(2, [130, 10, 80, 40], 'Tray')
+      ..says(2)
+      ..op(0xa2, 2)
+      ..u8(2)
+      ..op(0xaa, 2)
+      ..u8(0)
+      ..u8(1)
+      ..f32s([0.25, 0.75])
+      ..string('tray')
+      ..children(0, [1, 2]));
+
+    void act(String element, String action) {
+      final node = find1(tester, element);
+      final ids = node.getSemanticsData().customSemanticsActionIds ?? [];
+      final id = ids.singleWhere((id) => CustomSemanticsAction.getAction(id)!.label == action);
+      perform(node, SemanticsAction.customAction, id);
+    }
+
+    act('Card', 'Drag card');
+    await tester.pump();
+    expect(library.events.where((event) => event.startsWith('drag 0 1 ')), hasLength(1));
+    act('Tray', 'Drop tray');
+    await tester.pump();
+    expect(library.events, contains('drag 2 2 20.0 30.0 1-1'));
+    expect(find1(tester, 'Tray').getSemanticsData().customSemanticsActionIds ?? [], isEmpty);
     handle.dispose();
   });
 

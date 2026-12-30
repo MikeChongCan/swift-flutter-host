@@ -51,6 +51,50 @@ void main() {
     expect(host.scene.localDrag.value, isNull);
   });
 
+  testWidgets('an accepted drag highlights an accepted destination and spring loads once per visit', (tester) async {
+    final writer = Writer();
+    writer
+      ..node(1, 2, [0, 0, 80, 80], () => writer.u32(red))
+      ..op(0xa2, 1)
+      ..u8(1)
+      ..node(2, 2, [100, 0, 80, 80], () => writer.u32(red))
+      ..op(0xa2, 2)
+      ..u8(2)
+      ..node(3, 4, [200, 0, 80, 80], () => writer.u8(3))
+      ..children(0, [1, 2, 3]);
+    library = FakeLibrary(writer.batch())..acceptsDrag = false;
+    host = SwiftHost.attach(library);
+    addTearDown(host.close);
+    await tester.pumpWidget(Directionality(textDirection: TextDirection.ltr, child: SwiftView(host)));
+
+    var finger = await tester.startGesture(const Offset(20, 20));
+    await tester.pump(hold);
+    await finger.moveTo(const Offset(120, 20));
+    expect(host.scene.localDrag.value, isNull);
+    await finger.up();
+    expect(library.events.where((e) => e.startsWith('drag 2 ')), isEmpty);
+
+    library.acceptsDrag = true;
+    library.refusedDragTargets.add(2);
+    finger = await tester.startGesture(const Offset(20, 20));
+    await tester.pump(hold);
+    await finger.moveTo(const Offset(120, 20));
+    expect(host.scene.localDrag.value!.$2, isNull);
+    library.refusedDragTargets.remove(2);
+    await finger.moveTo(const Offset(125, 20));
+    expect(host.scene.localDrag.value!.$2?.id, 2);
+
+    await finger.moveTo(const Offset(220, 20));
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(library.events.where((e) => e.startsWith('drag 10 ')), isEmpty);
+    await tester.pump(const Duration(milliseconds: 60));
+    await finger.moveTo(const Offset(225, 20));
+    await tester.pump(const Duration(milliseconds: 750));
+    expect(library.events.where((e) => e.startsWith('drag 10 ')), ['drag 10 3 0.0 0.0 1-2']);
+    await finger.cancel();
+    expect(host.scene.localDrag.value, isNull);
+  });
+
   testWidgets('external drag converts pixels, highlights accepted targets and ignores late callbacks', (tester) async {
     final writer = Writer();
     writer

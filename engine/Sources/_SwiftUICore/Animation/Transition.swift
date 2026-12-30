@@ -34,6 +34,10 @@ public struct TransitionProperties: Sendable {
 extension Transition {
     public static var properties: TransitionProperties { TransitionProperties() }
 
+    public func apply<V: View>(content: V, phase: TransitionPhase) -> some View {
+        body(content: PlaceholderContentView(content: content), phase: phase)
+    }
+
     public func combined<T: Transition>(with other: T) -> AnyTransition {
         AnyTransition(self).combined(with: AnyTransition(other))
     }
@@ -106,6 +110,15 @@ extension ModifiedContent: _TransitionEffectSource {
             parts.effect.rotationDegrees += transform.rotation
             parts.effect.offset.width += transform.offset.width
             parts.effect.offset.height += transform.offset.height
+        case let layer as _LayerEffect:
+            if case .blur(let radius, let opaque) = layer.value, !opaque {
+                parts.effect.blurRadius = hypot(parts.effect.blurRadius, radius)
+            } else {
+                UnsupportedNotes.shared.add("transition layer effect")
+            }
+        case let move as _TransitionMove:
+            parts.effect.relativeOffset.width += move.fraction.width
+            parts.effect.relativeOffset.height += move.fraction.height
         case let offset as _OffsetEffect:
             parts.effect.offset.width += offset.offset.width
             parts.effect.offset.height += offset.offset.height
@@ -142,6 +155,7 @@ extension AnyTransition {
 }
 
 extension View {
+    @_disfavoredOverload
     public func transition<T: Transition>(_ transition: T) -> some View {
         self.transition(AnyTransition(transition))
     }

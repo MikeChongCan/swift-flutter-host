@@ -163,8 +163,7 @@ class WireImage {
           ..[10] = 1
           ..[15] = 1;
         final shader = ui.ImageShader(image, ui.TileMode.repeated, ui.TileMode.repeated, matrix);
-        canvas.drawRect(bounds, paint..shader = shader);
-        shader.dispose();
+        _paintTiling(canvas, bounds, paint, shader);
       } else {
         canvas.drawImageRect(image, ui.Offset.zero & ui.Size(image.width.toDouble(), image.height.toDouble()), bounds, paint);
       }
@@ -237,10 +236,20 @@ class WireImage {
       ..[13] = origin.dy
       ..[15] = 1;
     final shader = ui.ImageShader(cell, ui.TileMode.repeated, ui.TileMode.repeated, matrix);
-    canvas.drawRect(visible, paint..shader = shader);
+    _paintTiling(canvas, visible, paint, shader);
+    cell.dispose();
+  }
+
+  static void _paintTiling(ui.Canvas canvas, ui.Rect bounds, ui.Paint paint, ui.ImageShader shader) {
+    // A repeating pattern can span a huge layout rectangle. Let the raster
+    // target supply the coverage geometry so texture coordinates stay precise.
+    canvas
+      ..save()
+      ..clipRect(bounds, doAntiAlias: paint.isAntiAlias)
+      ..drawPaint(paint..shader = shader)
+      ..restore();
     paint.shader = null;
     shader.dispose();
-    cell.dispose();
   }
 
   /// Each axis has at most three regions, regardless of the number of tiles.

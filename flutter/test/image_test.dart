@@ -247,18 +247,20 @@ void main() {
       picture.paint(invalid, const ui.Size(double.infinity, 10), scene.encodedImage(1)!);
       expect(invalid.invocations, isEmpty);
 
-      // More visible cells than the per-tile path can afford. Check both
-      // axes and the phase of the middle region at Float's upper limit.
-      scene.apply((Writer()
-            ..op(3, 1)
-            ..f32s([0, 0, 3.4e38, 3.4e38]))
-          .batch());
-      final at = await pixels(scene);
-      for (final y in [0, 5, 80]) {
-        expect(at(3, y), red);
-        expect(at(6, y), blue);
-        expect(at(93, y), red);
-        expect(at(96, y), blue);
+      // Both sizes have more visible cells than the per-tile path can afford.
+      // The shader must keep the same repeat phase at Float's upper limit.
+      for (final extent in [100.0, 3.4e38]) {
+        scene.apply((Writer()
+              ..op(3, 1)
+              ..f32s([0, 0, extent, extent]))
+            .batch());
+        final at = await pixels(scene);
+        for (final y in [0, 5, 80]) {
+          expect(at(3, y), red, reason: 'extent $extent, y $y');
+          expect(at(6, y), blue, reason: 'extent $extent, y $y');
+          expect(at(93, y), red, reason: 'extent $extent, y $y');
+          expect(at(96, y), blue, reason: 'extent $extent, y $y');
+        }
       }
     });
 
