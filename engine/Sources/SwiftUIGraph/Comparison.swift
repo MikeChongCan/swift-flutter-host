@@ -42,7 +42,7 @@ public enum GraphComparison {
     }
 
     /// The comparator for `type`, from a cache only the main actor uses (no lock): attributes
-    /// resolve theirs once, when they are created.
+    /// resolve theirs once, the first time they compare two values.
     @MainActor
     public static func mainActorComparator(for type: Any.Type) -> SharedComparator {
         let key = ObjectIdentifier(type)
@@ -52,7 +52,7 @@ public enum GraphComparison {
         return made
     }
 
-    @MainActor private static var mainActorCache: [ObjectIdentifier: SharedComparator] = [:]
+    @MainActor private(set) static var mainActorCache: [ObjectIdentifier: SharedComparator] = [:]
 
     /// One type's comparator, for every attribute of that type. An object: a closure read out of a dictionary is wrapped in
     /// a new one each time.

@@ -6,6 +6,22 @@ struct AttributeGraphTests {
     let graph = AttributeGraph()
     var root: Subgraph { Subgraph(graph: graph) }
 
+    @Test func firstEvaluationDoesNotResolveComparators() {
+        struct Row: Equatable { let title: String }
+        let key = ObjectIdentifier(Row.self)
+        let sg = root
+        let row = Attribute(sg, value: Row(title: "One"))
+        let copy = Attribute(sg) { row.value }
+        #expect(copy.value.title == "One")
+        #expect(GraphComparison.mainActorCache[key] == nil)
+        let first = row.changedRevision
+        row.setValue(Row(title: "One"))
+        #expect(GraphComparison.mainActorCache[key] != nil)
+        #expect(row.changedRevision == first)
+        row.setValue(Row(title: "Two"))
+        #expect(copy.value.title == "Two")
+    }
+
     @Test func computedAttributeRecomputesOnlyWhenInputChanges() {
         let sg = Subgraph(graph: graph)
         let a = Attribute(sg, value: 1)

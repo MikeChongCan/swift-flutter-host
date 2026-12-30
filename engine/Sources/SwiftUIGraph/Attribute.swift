@@ -388,16 +388,17 @@ public final class Attribute<Value>: AnyAttribute {
 
     @exclusivity(unchecked) @usableFromInline var storage: Value?
     @exclusivity(unchecked) private var rule: (() -> Value)?
-    private let comparison: Comparison
+    private var comparison: Comparison
 
     private enum Comparison {
+        case unresolved
         case given(Comparator)
         /// `GraphComparison.isIdentical`, resolved once per type.
         case identical(GraphComparison.SharedComparator)
 
         // Written out: a closure that goes through `map` or `??` comes back wrapped in another, allocated each time.
-        @MainActor init(_ given: Comparator?) {
-            if let given { self = .given(given) } else { self = .identical(GraphComparison.mainActorComparator(for: Value.self)) }
+        init(_ given: Comparator?) {
+            if let given { self = .given(given) } else { self = .unresolved }
         }
     }
 
@@ -505,11 +506,17 @@ public final class Attribute<Value>: AnyAttribute {
     }
 
     private func isSame(_ lhs: Value, _ rhs: Value) -> Bool {
+        // Most attributes of a new page have only one value. Reflect the
+        // view type only if a second value actually needs comparing.
+        let comparator: GraphComparison.SharedComparator
         switch comparison {
         case .given(let isEqual): return isEqual(lhs, rhs)
-        case .identical(let isIdentical):
-            return withUnsafePointer(to: lhs) { l in withUnsafePointer(to: rhs) { r in isIdentical.compare(l, r) } }
+        case .identical(let cached): comparator = cached
+        case .unresolved:
+            comparator = GraphComparison.mainActorComparator(for: Value.self)
+            comparison = .identical(comparator)
         }
+        return withUnsafePointer(to: lhs) { l in withUnsafePointer(to: rhs) { r in comparator.compare(l, r) } }
     }
 
     override var awaitsFirstValue: Bool { storage == nil && rule != nil }
