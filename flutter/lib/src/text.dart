@@ -258,15 +258,14 @@ class WireText {
     return _layoutWithLimit(width, budget, alignment: alignment);
   }
 
-  /// Lays out [fragment] (or [string]) with [limit] lines and removes any trailing
-  /// whitespace before "…" when the last visible line overflows [width], as on iOS.
+  /// Lays out [fragment] (or [string]) with the same line break rules as measurement.
   ui.Paragraph _layoutWithLimit(double width, int limit, {required ui.TextAlign alignment, String? fragment, int offset = 0}) {
     final source = fragment ?? string;
     final paragraph = _build(limit, fragment: fragment, alignment: alignment, offset: offset)..layout(ui.ParagraphConstraints(width: width));
-    return _trimEllipsis(paragraph, width, limit, alignment: alignment, source: source, offset: offset);
+    return _adjustLineBreaks(paragraph, width, limit, alignment: alignment, source: source, offset: offset);
   }
 
-  ui.Paragraph _trimEllipsis(
+  ui.Paragraph _adjustLineBreaks(
     ui.Paragraph paragraph,
     double width,
     int limit, {
@@ -275,8 +274,11 @@ class WireText {
     int offset = 0,
     bool disposeOriginal = true,
   }) {
-    // Fast path: uncut text stays untouched at zero extra cost.
-    if (!paragraph.didExceedMaxLines || limit <= 0 || !width.isFinite || source.isEmpty) return paragraph;
+    if (!width.isFinite || source.isEmpty) return paragraph;
+    if (!paragraph.didExceedMaxLines) {
+      return _pushOutLastWord(paragraph, width, limit, alignment, source, offset, disposeOriginal);
+    }
+    if (limit <= 0) return paragraph;
     final count = paragraph.numberOfLines;
     if (count <= 0) return paragraph;
     final last = count - 1;
@@ -349,6 +351,60 @@ class WireText {
     }
     if (disposeOriginal) paragraph.dispose();
     return rebuilt;
+  }
+
+  static final _whitespace = RegExp(r'\s');
+
+  /// The iOS line break strategy keeps a last word with the preceding word in
+  /// a two-line paragraph. Preserve UTF-16 offsets for style ranges.
+  ui.Paragraph _pushOutLastWord(ui.Paragraph paragraph, double width, int limit, ui.TextAlign alignment,
+      String source, int offset, bool disposeOriginal) {
+    if (paragraph.numberOfLines != 2 || symbols.isNotEmpty) return paragraph;
+    final lastPosition = ui.TextPosition(offset: source.trimRight().length - 1);
+    if (lastPosition.offset < 0) return paragraph;
+    final last = paragraph.getLineBoundary(lastPosition);
+    if (!last.isValid || last.start == 0 || last.end > source.length || source.codeUnitAt(last.start - 1) != 0x20 ||
+        _whitespace.hasMatch(source.substring(last.start, last.end).trimRight())) {
+      return paragraph;
+    }
+    final joined = source.replaceRange(last.start - 1, last.start, '\u00A0');
+    final rebuilt = _build(limit, fragment: joined, alignment: alignment, offset: offset)
+      ..layout(ui.ParagraphConstraints(width: width));
+    if (rebuilt.didExceedMaxLines || rebuilt.numberOfLines != 2 || rebuilt.getLineBoundary(lastPosition).start >= last.start) {
+      rebuilt.dispose();
+      return paragraph;
+    }
+    if (disposeOriginal) paragraph.dispose();
+    return rebuilt;
+  }
+
+  /// SkParagraph excludes the break space from its line width. SwiftUI keeps
+  /// its advance, up to the proposed width, when the line wraps.
+  double _measuredWidth(ui.Paragraph paragraph, double width) {
+    var longest = paragraph.longestLine;
+    if (!width.isFinite || longest >= width || paragraph.numberOfLines < 2 || paragraph.didExceedMaxLines) return longest;
+    var position = 0;
+    for (final line in paragraph.computeLineMetrics()) {
+      if (line.lineNumber == paragraph.numberOfLines - 1) break;
+      while (position < string.length && (paragraph.getLineNumberAt(position) ?? line.lineNumber) < line.lineNumber) {
+        position++;
+      }
+      final range = paragraph.getLineBoundary(ui.TextPosition(offset: position));
+      if (!range.isValid || range.end <= position || range.end > string.length) break;
+      position = range.end;
+      if (line.hardBreak || _isLineBreak(string.codeUnitAt(position - 1))) continue;
+      var spaces = position;
+      while (spaces > range.start && _isTrimmedWhitespace(string.codeUnitAt(spaces - 1))) {
+        spaces--;
+      }
+      if (spaces == position) continue;
+      var advance = 0.0;
+      for (final box in paragraph.getBoxesForRange(spaces, position)) {
+        advance += box.right - box.left;
+      }
+      longest = math.max(longest, math.min(width, line.width + advance));
+    }
+    return longest;
   }
 
   static bool _isLineBreak(int c) => c == 0x0A || c == 0x0D || c == 0x2028 || c == 0x2029;
@@ -772,7 +828,7 @@ int measureText(Pointer<Uint8> bytes, int length, double width, Pointer<Float> r
     final constraintWidth = width < 0 ? double.infinity : width;
     paragraph.layout(ui.ParagraphConstraints(width: constraintWidth));
     final text = _lastText!;
-    final effective = text._trimEllipsis(
+    final effective = text._adjustLineBreaks(
       paragraph,
       constraintWidth,
       text.lineLimit,
@@ -783,7 +839,7 @@ int measureText(Pointer<Uint8> bytes, int length, double width, Pointer<Float> r
     try {
       final lines = text.lines;
       final inline = text._inline(effective);
-      result[0] = effective.longestLine;
+      result[0] = text._measuredWidth(effective, constraintWidth);
       result[1] = text._collapsed(effective) ? 0 : inline?.height ?? lines?.paragraphHeight(effective) ?? effective.height;
       result[2] = inline?.baselines.firstOrNull ?? lines?.ascent ?? effective.alphabeticBaseline;
       result[3] = lines?.pitch ?? effective.getLineMetricsAt(0)?.height ?? effective.height;

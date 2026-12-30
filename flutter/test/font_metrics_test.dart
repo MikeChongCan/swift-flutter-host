@@ -513,6 +513,17 @@ void main() {
     }
   });
 
+  testWidgets('soft wraps keep the measured break space and a two-line label pushes out a lone word', (tester) async {
+    await _loadFonts(tester);
+    const text = 'The path runs past the old bridge and beside the field.';
+    expect(_measure(_wireText(text), 312)[0], closeTo(290.2783, 0.5));
+    expect(_measure(_wireText(text), 361)[0], closeTo(345.4453, 0.5));
+    expect(_measure(_wireText(text, alignment: 0x40), 398)[0], closeTo(345.4453, 0.5));
+    expect(_wrappedLines(text, width: 398, size: 17), ['The path runs past the old bridge and beside', 'the field.']);
+    expect(_measure(_wireText(text, size: 33), 361)[0], closeTo(361, 0.5));
+    expect(_wrappedLines(text, width: 361, size: 33), ['The path runs past the', 'old bridge and beside the', 'field.']);
+  });
+
   testWidgets('measuring in Swift and painting in Flutter match widths and preserve baselines', (tester) async {
     await _loadFonts(tester);
     for (final (size, pitch) in [(12, 16), (13, 18), (17, 22), (28, 34), (34, 41)]) {
