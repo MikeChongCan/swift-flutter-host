@@ -1,0 +1,11 @@
+# Transitions, layout and view tasks
+
+`geometryGroup()` gives the view its own render origin. Moving the group animates that origin, including for a child added halfway through a layout change. Each element of a group in a stack retains its layout identity.
+
+`IdentityTransition`, `OpacityTransition`, `ScaleTransition`, `OffsetTransition`, `MoveTransition`, `SlideTransition`, `PushTransition` and `AsymmetricTransition` work in generic transition code and as erased transitions. Moves resolve against the presented view size. Push fades while entering and leaving through opposite edges.
+
+`BlurReplaceTransition` animates blur, opacity and scale on one surface for the transitioning subtree. In the Flutter renderer, the active endpoint has an 8-point Gaussian blur and the settled endpoint has no filter. The normal scale range is 0.8 to 1.0. The `upUp` removal ends at 1.2. These constants describe this renderer. A backend without compositing reports blur and keeps the other effects. A custom clip combined with transition blur also reports and keeps the clip.
+
+`transaction(_:body:)` changes the transaction for the modifiers applied inside its body. The placeholder restores the outer transaction for the original content. The shorter preference background and overlay forms center their result. `ignoresSafeArea(_:edges:alignment:)` places fixed-size content at the specified alignment in the expanded safe area on phones. Omitting the alignment or passing `nil` centers it.
+
+The `task` modifiers use the supplied task name. The two `executorPreference` forms use Swift's task executor for unisolated work. An actor-isolated operation still runs on the declared actor. Changing an identifier or removing the view cancels the previous task, just as it does for ordinary view tasks.

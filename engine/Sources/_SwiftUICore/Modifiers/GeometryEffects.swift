@@ -254,7 +254,13 @@ extension View {
         modifier(_Rotation3DEffect(angle: angle, axis: axis, anchor: anchor, anchorZ: anchorZ, perspective: perspective))
     }
 
-    /// Isolates the view's geometry from its parent's animations (subviews animate from their
-    /// own previous frames, which is how this renderer already animates).
-    public func geometryGroup() -> some View { _unsupported() }
+    /// Animate the enclosing frame once. Children, including newly inserted views,
+    /// receive local frames relative to this moving origin.
+    public func geometryGroup() -> some View { modifier(_GeometryGroup()) }
+}
+
+private struct _GeometryGroup: PlatformEffectModifier {
+    static var hasActions: Bool { false }
+    static var pathComponent: String { "geometryGroup" }
+    func effect(size: CGSize) -> DisplayEffect { .group }
 }

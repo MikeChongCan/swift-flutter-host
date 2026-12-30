@@ -14,6 +14,8 @@ Button, tint
 Button, a style of the app	
 Button, bordered style	
 Button, bordered prominent style	
+Button, glass style	
+Button, glass prominent style	
 Button, plain style	
 TextField	
 SecureField	

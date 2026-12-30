@@ -23,6 +23,8 @@ import SwiftUIUIKit
 /// Reads the operations of a batch as Dart does.
 struct Batch {
     var destroyed: Set<Int32> = []
+    var transitionBlurs: [Int32: Float] = [:]
+    var presentationScale: [Int32: Float] = [:]
     var presentationY: [Int32: Float] = [:]
     var sheetExpansion: [Int32: Float] = [:]
     var sheetBottomRadii: [Int32: Float] = [:]
@@ -246,6 +248,7 @@ struct Batch {
                     frames[id] = CGSize(width: CGFloat(float()), height: CGFloat(float()))
                 case .presentation:
                     let values = (0..<8).map { _ in float() }
+                    presentationScale[id] = values[1]
                     presentationY[id] = values[6]
                     presentations.append(values)
                 case .children: children[id] = (0..<integer(Int32.self)).map { _ in integer(Int32.self) }
@@ -300,7 +303,7 @@ struct Batch {
                         if bounce & 64 != 0 { _ = float() }
                         scrolls[id] = Scroll(flags: flags, bounce: bounce, extent: CGSize(width: extent.x, height: extent.y), request: request, offset: offset, anchor: hasAnchor ? anchor : nil, indicatorInsets: insets)
                     case .mask, .maskSource, .compositingGroup: break
-                    case .blur: at += 5
+                    case .blur: transitionBlurs[id] = float(); at += 1
                     case .blend: at += 1
                     case .shaderEffect: shaderEffects()
                     case .shadow: at += 16

@@ -16,7 +16,7 @@ import SwiftUIHeadless
 
     @Test func aModifierWithoutEffectIsReported() {
         let host = TestHost(Text("a").blur(radius: 3).geometryGroup())
-        #expect(host.backend.unsupported.sorted() == ["blur", "geometryGroup"])
+        #expect(host.backend.unsupported.sorted() == ["blur"])
     }
 
     @Test func aValueThatAsksForNothingIsNotReported() {

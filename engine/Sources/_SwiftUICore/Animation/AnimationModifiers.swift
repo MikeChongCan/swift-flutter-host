@@ -108,11 +108,15 @@ public struct _AlwaysAnimationModifier: ViewModifier {
 
 public struct _TransactionModifier: ViewModifier {
     let transform: @MainActor (inout Transaction) -> Void
+    var scoped = false
     public typealias Body = Never
 
     public static func _makeView(modifier: _GraphValue<Self>, inputs: _ViewInputs, body: @escaping @MainActor (_ViewInputs) -> _ViewOutputs) -> _ViewOutputs {
         var childInputs = inputs
         let source = modifier.attribute
+        if AnyAttribute.withoutDependencies({ modifier.value.scoped }) {
+            childInputs.savedAnimationScope = _SavedAnimationScope(inputs.animationScope)
+        }
         childInputs.animationScope = AnimationScope(parent: inputs.animationScope, kind: .transform { source.value.transform(&$0) })
         return body(childInputs)
     }
@@ -169,6 +173,14 @@ extension View {
         modifier(_TransactionModifier(transform: transform))
     }
 
+    /// Transform only the modifiers applied by the body. Its placeholder
+    /// restores the transaction of the surrounding view.
+    public func transaction<V: View>(_ transform: @escaping @MainActor (inout Transaction) -> Void,
+                                     @ViewBuilder body: (PlaceholderContentView<Self>) -> V) -> some View {
+        body(PlaceholderContentView(content: modifier(_RestoreAnimationScope())))
+            .modifier(_TransactionModifier(transform: transform, scoped: true))
+    }
+
     public func transaction<V: Equatable>(value: V, _ transform: @escaping @MainActor (inout Transaction) -> Void) -> some View {
         modifier(_ValueTransactionModifier(value: value, transform: transform))
     }
@@ -188,6 +200,7 @@ public struct AnyTransition: Sendable {
         /// Offset as a fraction of the view's own size (move/slide).
         var relativeOffset: CGSize = .zero
         var rotationDegrees: Double = 0
+        var blurRadius: CGFloat = 0
         var clip: TransitionClip?
 
         func combined(with other: Effect) -> Effect {
@@ -199,6 +212,7 @@ public struct AnyTransition: Sendable {
                 offset: CGSize(width: offset.width + other.offset.width, height: offset.height + other.offset.height),
                 relativeOffset: CGSize(width: relativeOffset.width + other.relativeOffset.width, height: relativeOffset.height + other.relativeOffset.height),
                 rotationDegrees: rotationDegrees + other.rotationDegrees,
+                blurRadius: hypot(blurRadius, other.blurRadius),
                 clip: clip ?? other.clip
             )
         }
@@ -238,16 +252,19 @@ public struct AnyTransition: Sendable {
     }
 
     public static func push(from edge: Edge) -> AnyTransition {
-        let inserted = move(edge: edge).insertion
+        var inserted = move(edge: edge).insertion
+        inserted.opacity = 0
         let opposite: Edge = [.top: .bottom, .bottom: .top, .leading: .trailing, .trailing: .leading][edge]!
         var removal = move(edge: opposite).removal
         removal.opacity = 0
         return AnyTransition(insertion: inserted, removal: removal)
     }
 
-    /// Blur-and-scale replace; blur is not rendered (Apple-specific effect), so it fades and scales.
-    public static var blurReplace: AnyTransition { .opacity.combined(with: .scale(scale: 0.8)) }
-    public static func blurReplace(_ config: BlurReplaceTransition.Configuration = .downUp) -> AnyTransition { blurReplace }
+    public static var blurReplace: AnyTransition { .blurReplace(.downUp) }
+    public static func blurReplace(_ config: BlurReplaceTransition.Configuration = .downUp) -> AnyTransition {
+        let transition = BlurReplaceTransition(configuration: config)
+        return AnyTransition(insertion: transition.effect(.willAppear), removal: transition.effect(.didDisappear))
+    }
 
     public static func offset(_ offset: CGSize) -> AnyTransition { AnyTransition(Effect(offset: offset)) }
     public static func offset(x: CGFloat = 0, y: CGFloat = 0) -> AnyTransition { .offset(CGSize(width: x, height: y)) }
@@ -280,14 +297,23 @@ public struct _TransitionModifier: ViewModifier {
     public static func _makeView(modifier: _GraphValue<Self>, inputs: _ViewInputs, body: @escaping @MainActor (_ViewInputs) -> _ViewOutputs) -> _ViewOutputs {
         let renderer = inputs.host.renderer
         let group = renderer.makeGroup(path: inputs.path)
-        let transition = AnyAttribute.withoutDependencies { modifier.attribute.value.transition }
+        var transition = AnyAttribute.withoutDependencies { modifier.attribute.value.transition }
+        if transition.insertion.blurRadius > 0 || transition.removal.blurRadius > 0 {
+            if !renderer.backend.supportsCompositing || transition.insertion.clip != nil || transition.removal.clip != nil {
+                let reason = renderer.backend.supportsCompositing ? "transition blur combined with a clip" : "transition blur"
+                renderer.backend.reportUnsupported(reason, path: inputs.path)
+                transition.insertion.blurRadius = 0
+                transition.removal.blurRadius = 0
+            }
+        }
         group.transition = transition
         renderer.append(group, to: inputs.render.parent)
         inputs.subgraph.onDestroy { renderer.remove(group) }
         var childInputs = inputs
         childInputs.render = _RenderInputs(parent: group, origin: inputs.render.origin)
         // Clip all descendants together, even for a layout with several roots.
-        if transition.insertion.clip != nil || transition.removal.clip != nil {
+        if transition.insertion.clip != nil || transition.removal.clip != nil
+            || transition.insertion.blurRadius > 0 || transition.removal.blurRadius > 0 {
             childInputs.render = childInputs.makePlatformNode(content: inputs.constant(.effect(.group)))
         }
         return body(childInputs)
@@ -300,8 +326,29 @@ extension View {
     }
 }
 
-public struct BlurReplaceTransition: Sendable {
-    public enum Configuration: Sendable { case downUp, upUp }
+public struct BlurReplaceTransition: Transition, Sendable {
+    public enum Configuration: Hashable, Sendable { case downUp, upUp }
+    public var configuration: Configuration
+
+    nonisolated public init(configuration: Configuration = .downUp) { self.configuration = configuration }
+
+    nonisolated func effect(_ phase: TransitionPhase) -> AnyTransition.Effect {
+        if phase.isIdentity { return .identity }
+        let scale: CGFloat = phase == .didDisappear && configuration == .upUp ? 1.2 : 0.8
+        return .init(opacity: 0, scale: CGSize(width: scale, height: scale), blurRadius: 8)
+    }
+
+    public func body(content: Content, phase: TransitionPhase) -> some View {
+        let current = effect(phase)
+        content.opacity(current.opacity).scaleEffect(current.scale).blur(radius: current.blurRadius)
+    }
+}
+
+extension Transition where Self == BlurReplaceTransition {
+    public static var blurReplace: Self { Self() }
+    public static func blurReplace(_ configuration: BlurReplaceTransition.Configuration) -> Self {
+        Self(configuration: configuration)
+    }
 }
 
 // MARK: - animation(_:body:)
