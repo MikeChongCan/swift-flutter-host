@@ -407,6 +407,8 @@ private struct _PhoneNavigationBar: View {
                 if large, let title {
                     titleLabel(title, menu: titleMenu, size: 34, weight: .bold)
                         .accessibilityHidden(collapsed)
+                        // Descenders can reach into the retained inline gap. Keep its backing painted.
+                        .opacity(collapsed ? 0 : 1)
                         .padding(.top, 14)
                         .padding(.bottom, 7)
                         .frame(maxWidth: .infinity, minHeight: height, alignment: .leading)

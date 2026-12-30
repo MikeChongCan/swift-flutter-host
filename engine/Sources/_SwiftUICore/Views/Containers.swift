@@ -212,8 +212,13 @@ public struct ScrollView<Content: View>: View {
         contentInputs.coordinateSpaces = CoordinateSpaces(name: AnyHashable(_ScrollViewCoordinateSpaceName()), origin: offset, size: viewportSize, parent: boundary)
         let visibleRect = Attribute<CGRect>(inputs.subgraph, isEqual: { $0 == $1 }) {
             let inset = safeInsets.value
-            return CGRect(origin: CGPoint(x: offset.value.x + inset.leading, y: offset.value.y + inset.top),
-                          size: geometry.value.size)
+            // The bar keeps its expanded layout reservation during collapse.
+            // Mount the rows exposed at the top without moving the bottom edge.
+            let revealed = phone && inset.top > 0 ? min(inset.top, environment.value[PhoneTitleOffset.self]?.value ?? 0) : 0
+            var size = geometry.value.size
+            size.height += revealed
+            return CGRect(origin: CGPoint(x: offset.value.x + inset.leading, y: offset.value.y + inset.top - revealed),
+                          size: size)
         }
         contentInputs.scrollViewport = visibleRect
         let targets = ScrollTargets(axes: AnyAttribute.withoutDependencies { axes.value })
