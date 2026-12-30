@@ -125,7 +125,11 @@ final class AudioPlayback {
       if (player == null || player.sound) return null;
       switch (action) {
         case "audio.prepare": player.prepare(); return reply(true);
-        case "audio.play": player.play(); return reply(true);
+        case "audio.play":
+          if (options.optBoolean("clockProbe")) player.armProbe();
+          player.play();
+          return reply(true);
+        case "audio.clockProbe": return player.takeProbe();
         case "audio.pause": player.pause(); return reply(true);
         case "audio.stop": player.stop(); return reply(true);
         case "audio.playing": return reply(player.playing);
@@ -167,6 +171,51 @@ final class AudioPlayback {
     }
   }
 
+  // Used by the Gate 0 fixture. A probe records the actual media clock even if
+  // the app's UI cannot run. It never supplies a position to AVAudioPlayer.
+  private static final class ClockProbe implements Runnable {
+    final Player player;
+    final long request = SystemClock.uptimeMillis();
+    long started = -1, completed = -1, first = -1, last = -1, advanced = -1;
+    int samples, now, maximum;
+    boolean nativePlaying, everPlaying;
+    String error = "none";
+
+    ClockProbe(Player player) { this.player = player; }
+
+    long elapsed() { return SystemClock.uptimeMillis() - request; }
+
+    void sample() {
+      if (!player.valid || !player.prepared) return;
+      try {
+        nativePlaying = player.media.isPlaying();
+        now = player.media.getCurrentPosition();
+        maximum = Math.max(maximum, now);
+        everPlaying |= nativePlaying;
+        last = elapsed();
+        if (first < 0) first = last;
+        if (advanced < 0 && nativePlaying && now > 0) advanced = last;
+        samples++;
+      } catch (RuntimeException e) {
+        error = e.getClass().getSimpleName();
+      }
+    }
+
+    @Override public void run() {
+      sample();
+      if (elapsed() < 2500 && player.valid) player.worker.handler.postDelayed(this, 25);
+    }
+
+    String result() {
+      sample();
+      return "start=" + started + "ms first=" + first + "ms last=" + last + "ms advancing=" + advanced
+          + "ms completed=" + completed + "ms samples=" + samples + " current=" + now
+          + "ms max=" + maximum + "ms nativePlaying=" + nativePlaying + " everPlaying=" + everPlaying
+          + " bridgePlaying=" + player.playing + " bridgePosition=" + (player.seeking ? player.seekTarget : now)
+          + "ms seeking=" + player.seeking + " error=" + error;
+    }
+  }
+
   private static final class Player {
     final Worker worker;
     final long id;
@@ -187,6 +236,7 @@ final class AudioPlayback {
     boolean rateEnabled;
     boolean customRateApplied;
     Runnable fade;
+    ClockProbe probe;
 
     Player(Worker worker, long id, String path, byte[] data, boolean sound) throws IOException {
       this.worker = worker;
@@ -242,10 +292,25 @@ final class AudioPlayback {
       }
       if (seeking) playAfterSeek = true;
       else {
+        if (probe != null) probe.started = probe.elapsed();
         media.start();
         playing = true;
         applyRate();
       }
+    }
+
+    void armProbe() {
+      if (probe != null) worker.handler.removeCallbacks(probe);
+      probe = new ClockProbe(this);
+      worker.handler.post(probe);
+    }
+
+    byte[] takeProbe() {
+      if (probe == null) return null;
+      worker.handler.removeCallbacks(probe);
+      final String report = probe.result();
+      probe = null;
+      return reply(report);
     }
 
     void pause() {
@@ -321,6 +386,7 @@ final class AudioPlayback {
 
     void completed() {
       if (!playing || !valid) return;
+      if (probe != null) probe.completed = probe.elapsed();
       if (remaining > 0) {
         remaining--;
         media.start(); // PlaybackCompleted restarts from the beginning.
@@ -378,6 +444,7 @@ final class AudioPlayback {
     void release() {
       valid = false;
       if (fade != null) worker.handler.removeCallbacks(fade);
+      if (probe != null) worker.handler.removeCallbacks(probe);
       media.release();
       finishSound();
     }

@@ -103,6 +103,13 @@ public final class AVAudioPlayer: NSObject, @unchecked Sendable {
     public func pause() { _ = command("pause") }
     public func stop() { _ = command("stop") }
 
+    /// Gate-only sampling on Android's audio looper, independent of Swift's main queue.
+    @_spi(PlaybackDiagnostics) public func _playWithClockProbe() -> Bool {
+        command("play", ["clockProbe": true]) == "true"
+    }
+
+    @_spi(PlaybackDiagnostics) public func _takeClockProbe() -> String? { command("clockProbe") }
+
     public var isPlaying: Bool { command("playing") == "true" }
 
     public var currentTime: TimeInterval {

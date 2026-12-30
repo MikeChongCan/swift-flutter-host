@@ -18,6 +18,6 @@ Capability checks, callback and async evaluation, cancellation, and invalidation
 
 ## Android test app
 
-Run the Gate 0 app with the intent extra `cold=audio-auth`. It plays a generated tone from data and a file, checks seek and pause, verifies one repeat and one delegate callback, and checks the completion of a system sound. The file and buffer each have up to two seconds to show an advancing native playback position. It also checks biometric availability and error handling. The run ends with `GATE A7 DONE`.
+Run the Gate 0 app with the intent extra `cold=audio-auth`. It uses four-second tones for the file and buffer clock checks. Each clock has two seconds after the play call returns to advance. The gate logs its first and last Swift readings, the maximum position, and the largest delay between polls. It also logs the native Android readings from the audio looper so a busy UI does not hide playback. The repeat and system sound checks use a separate 600 ms tone. The same run checks seek, pause, stop, biometric availability, and error handling. The run ends with `GATE A7 DONE`.
 
 Use **Use biometrics** or **Use screen lock** on the same page to verify the real system prompt. **Cancel an open prompt** starts device-owner authentication and cancels it after one second. The test logs grant or cancellation separately. A biometric success check requires a device with an enrolled, supported biometric. [Test screen](../tests/gate0/swift/Sources/Gate0/AudioAuthentication.swift)
