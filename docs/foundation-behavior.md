@@ -53,6 +53,8 @@ Objective-C key-value observing requires the Objective-C runtime. The AppKit hos
 
 On the Flutter backend, `textSelection(.enabled)` enables selection on each read-only `Text` it reaches. A nested `.disabled` selection setting opts out. A noneditable `UITextView` uses its `isSelectable` value. Long-press a word and drag the handles on touch screens. Use the mouse or keyboard on desktop. Copy puts plain text on the clipboard while the text keeps its on-screen styling. Button labels and redacted placeholders are excluded. Backends without a selection surface report `textSelection` through the unsupported API banner and log.
 
+Flutter's Android selection toolbar uses Material icons for its More and Back buttons. The app template sets `uses-material-design: true`. Add this flag under `flutter` in the app's `pubspec.yaml` if it is missing.
+
 ## Android gate
 
 With the Gate 0 APK installed on a phone, launch the Foundation scene.

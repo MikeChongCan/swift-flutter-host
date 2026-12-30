@@ -9,7 +9,7 @@ mkdir "$app"
 mkdir "$app/lib"
 cp -R "$1/android" "$app/"
 cd "$app"
-sed '/^flutter:$/,$d; s/^name: .*/name: hello/; /^description:/d' "$source_app/pubspec.yaml" > pubspec.yaml
+sed '/^  assets:$/,$d; s/^name: .*/name: hello/; /^description:/d' "$source_app/pubspec.yaml" > pubspec.yaml
 cat > lib/main.dart <<'DART'
 import 'dart:ffi';
 import 'package:flutter/widgets.dart';
