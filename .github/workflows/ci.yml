@@ -407,7 +407,7 @@ jobs:
           "$tool" check
           "$tool" share
           "$tool" build android
-          flutter/framework/tools/android-dex --transfers flutter/app/build/app/outputs/flutter-apk/app-release.apk
+          flutter/framework/tools/android-dex --foreground-only flutter/app/build/app/outputs/flutter-apk/app-release.apk
           unzip -l flutter/app/build/app/outputs/flutter-apk/app-release.apk | grep -F lib/arm64-v8a/libapp_bridge.so
       # To try the starter on a phone.
       - uses: actions/upload-artifact@v6
@@ -527,7 +527,7 @@ jobs:
           SWF_ANDROID_LANGUAGES=en,fr,zh framework/tools/android-swift consumer/hello consumer/hello-app -Xswiftc -Osize
           consumer/check-formatting framework/tools consumer/hello/.build-android/link/*/
           framework/tools/android-apk consumer/hello-app release
-          framework/tools/android-dex --transfers consumer/hello-app/build/app/outputs/flutter-apk/app-release.apk
+          framework/tools/android-dex --foreground-only consumer/hello-app/build/app/outputs/flutter-apk/app-release.apk
           consumer/apk-size consumer/hello-app/build/app/outputs/flutter-apk/app-release.apk --baseline-bytes "$(cat consumer/baseline-bytes)"
       - name: Link and package the x86_64 and ARMv7 archive consumers
         shell: bash

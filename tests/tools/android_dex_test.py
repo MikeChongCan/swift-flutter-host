@@ -74,6 +74,16 @@ class DexTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Startup metadata"):
             check(self.app, self.classes, transfers=True)
 
+    def test_foreground_starter_excludes_the_bridge_and_work_database(self):
+        check(self.app, self.classes, foreground_only=True)
+        for name in (tool["TRANSFER"], tool["BRIDGE"], database, "androidx.room.RoomDatabase"):
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, "unexpected " + name):
+                check(self.app, {**self.classes, name: concrete()}, foreground_only=True)
+        self.enable_work()
+        check(self.app, self.classes, transfers=True)
+        with self.assertRaisesRegex(ValueError, "unexpected " + tool["WORK"]):
+            check(self.app, self.classes, foreground_only=True)
+
     def test_database_present_but_constructor_removed(self):
         self.enable_work()
         check(self.app, self.classes, transfers=True)

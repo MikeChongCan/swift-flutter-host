@@ -90,13 +90,19 @@ def manifest_classes(manifest):
     return names
 
 
-def check(manifest, classes, *, transfers=False, ocr=False):
+def check(manifest, classes, *, transfers=False, foreground_only=False, ocr=False):
     components = manifest_classes(manifest)
     constructors = dict.fromkeys(components, ())
     methods = {}
     errors = []
     if transfers and WORK not in components:
         errors.append(f"missing {WORK} in AndroidX Startup metadata")
+    if foreground_only:
+        # The starter and Hello must not pay for the background transfer stack.
+        for name in ((WORK,) if WORK in components else classes):
+            if name in (BRIDGE, TRANSFER) or name.startswith(("androidx.work.", "androidx.room.")):
+                errors.append(f"unexpected {name} in foreground-only APK")
+                break
     if transfers or BRIDGE in classes or TRANSFER in classes:
         methods[BRIDGE] = ("attach", ("android.content.Context",), "void")
         constructors[TRANSFER] = WORKER
@@ -144,7 +150,9 @@ def check(manifest, classes, *, transfers=False, ocr=False):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("apk", type=Path)
-    parser.add_argument("--transfers", action="store_true", help="require the default bridge and WorkManager startup")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--transfers", action="store_true", help="require the transfer bridge and WorkManager startup")
+    mode.add_argument("--foreground-only", action="store_true", help="reject the transfer bridge, WorkManager and Room")
     parser.add_argument("--ocr", action="store_true", help="require the optional OCR bridge")
     args = parser.parse_args()
     analyzer = sdk_tool("apkanalyzer", "cmdline-tools/*/bin")
@@ -153,7 +161,7 @@ def main():
     with zipfile.ZipFile(args.apk) as apk:
         classes = dex_classes(apk, dump)
         ocr = args.ocr or any(name.startswith("assets/tessdata/") for name in apk.namelist())
-    print("android-dex:", check(manifest, classes, transfers=args.transfers, ocr=ocr))
+    print("android-dex:", check(manifest, classes, transfers=args.transfers, foreground_only=args.foreground_only, ocr=ocr))
 
 
 if __name__ == "__main__":
