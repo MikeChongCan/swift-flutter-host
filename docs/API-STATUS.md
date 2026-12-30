@@ -8,12 +8,12 @@ Made by `tools/api-status.sh`; do not edit by hand. Compared with the public, no
 
 | | Declared |
 |---|---|
-| View modifiers, by name (`padding`) | **390 of 403 (97%)** |
+| View modifiers, by name (`padding`) | **391 of 403 (97%)** |
 | of these, modifiers that compile but **do nothing** | 4, of which 4 are reported to the app |
-| View modifiers, each form (`padding(_:_:)`) | 542 of 556 (97%) |
-| Views (types that conform to `View`) | **108 of 120 (90%)** |
-| All types and protocols | 631 of 726 (87%) |
-| Their members: functions, properties, initializers | 2959 of 4645 (64%) |
+| View modifiers, each form (`padding(_:_:)`) | 543 of 556 (98%) |
+| Views (types that conform to `View`) | **113 of 120 (94%)** |
+| All types and protocols | 658 of 726 (91%) |
+| Their members: functions, properties, initializers | 3066 of 4645 (66%) |
 
 A form counts when its name and argument labels are the same. Two forms that differ only in types count as one. Members that the engine gives in another way (for example from a protocol) count as missing, so the last row is a lower limit. The engine is read as built for macOS, plus the UIKit bridge re-exported on Android, Linux and Windows and the types and modifiers specific to other systems.
 
@@ -173,7 +173,7 @@ A form counts when its name and argument labels are the same. Two forms that dif
 | Drawing and effects | 53 of 54 (98%) |
 | Layout | 23 of 23 (100%) |
 | Control styles | 28 of 28 (100%) |
-| Life cycle, data, others | 39 of 47 (83%) |
+| Life cycle, data, others | 40 of 47 (85%) |
 
 ## 4. Not declared
 
@@ -195,21 +195,21 @@ A form counts when its name and argument labels are the same. Two forms that dif
 
 </details>
 
-<details><summary>Modifiers, Life cycle, data, others: 8</summary>
+<details><summary>Modifiers, Life cycle, data, others: 7</summary>
 
-`assistiveAccessNavigationIcon`, `attributedTextFormattingDefinition`, `defersSystemGestures`, `documentBrowserContextMenu`, `documentLaunchSubtitle`, `documentLaunchTitle`, `interactionActivityTrackingTag`, `sceneAccessory`
-
-</details>
-
-<details><summary>Views: 12</summary>
-
-`DebugReplaceableView`, `DefaultDocumentGroupLaunchActions`, `DocumentLaunchView`, `EditableCollectionContent`, `GroupElementsOfContent`, `GroupSectionsOfContent`, `LabeledControlGroupContent`, `LabeledToolbarItemGroupContent`, `OutlineSubgroupChildren`, `PresentedWindowContent`, `SubscriptionView`, `TupleContent`
+`assistiveAccessNavigationIcon`, `attributedTextFormattingDefinition`, `documentBrowserContextMenu`, `documentLaunchSubtitle`, `documentLaunchTitle`, `interactionActivityTrackingTag`, `sceneAccessory`
 
 </details>
 
-<details><summary>Other types: 83</summary>
+<details><summary>Views: 7</summary>
 
-`AccessibilityAttachmentModifier`, `AccessibilityRotorContent`, `Animatable()`, `AnimatableIgnored()`, `AnimatableValues`, `AnyScrollTargetBehavior`, `AssistiveAccess`, `AttributedTextFormatting`, `AttributedTextFormattingDefinition`, `AttributedTextValueConstraint`, `AutomaticPresentationSizing`, `ColorMatrix`, `ControlWidget`, `ControlWidgetConfiguration`, `ControlWidgetConfigurationBuilder`, `ControlWidgetTemplate`, `ControlWidgetTemplateBuilder`, `DefaultToolbarItem`, `DismissBehavior`, `Document`, `DocumentBaseBox`, `DocumentConfiguration`, `DocumentCreationContext`, `DocumentCreationSource`, `DocumentGroupLaunchScene`, `DocumentLaunchGeometryProxy`, `DocumentReadConfiguration`, `DocumentReader`, `EditActions`, `EmptyContent`, `EmptyControlWidgetConfiguration`, `EmptyControlWidgetTemplate`, `EmptyWidgetConfiguration`, `EnvironmentalModifier`, `ExternalNonInteractiveAccessory`, `FetchRequest`, `FetchedResults`, `FileWrapperDocumentReader`, `FittedPresentationSizing`, `FixedTextVariant`, `FormPresentationSizing`, `GestureStateGesture`, `GridLayout`, `HandGestureShortcut`, `IndexedIdentifierCollection`, `InterfaceOrientation`, `LimitedAvailabilityConfiguration`, `PagePresentationSizing`, `PencilDoubleTapGestureValue`, `PencilHoverPose`, `PencilPreferredAction`, `PencilSqueezeGesturePhase`, `PencilSqueezeGestureValue`, `PreferredColorSchemeKey`, `PresentationSizingContext`, `PresentationSizingRoot`, `Preview(_:traits:_:body:)`, `Preview(_:traits:arguments:body:)`, `ReadableDocument`, `SceneAccessoryContent`, `ScrollContentOffsetAdjustmentBehavior`, `ScrollInputBehavior`, `ScrollInputKind`, `ScrollTargetBehaviorProperties`, `ScrollTargetBehaviorPropertiesContext`, `SectionedFetchRequest`, `SectionedFetchResults`, `SizeDependentTextVariant`, `SpacerSizing`, `State()`, `State(initialValue:)`, `State(wrappedValue:)`, `TextVariantPreference`, `ToolbarCustomizationBehavior`, `ToolbarCustomizationOptions`, `UIHostingSceneDelegate`, `UITraitBridgedEnvironmentKey`, `URLDocumentConfiguration`, `Widget`, `WidgetBundle`, `WidgetBundleBuilder`, `WidgetConfiguration`, `WindowManagerRole`
+`DebugReplaceableView`, `DefaultDocumentGroupLaunchActions`, `DocumentLaunchView`, `OutlineSubgroupChildren`, `PresentedWindowContent`, `SubscriptionView`, `TupleContent`
+
+</details>
+
+<details><summary>Other types: 61</summary>
+
+`AccessibilityAttachmentModifier`, `AccessibilityRotorContent`, `AssistiveAccess`, `AttributedTextFormatting`, `AttributedTextFormattingDefinition`, `AttributedTextValueConstraint`, `ControlWidget`, `ControlWidgetConfiguration`, `ControlWidgetConfigurationBuilder`, `ControlWidgetTemplate`, `ControlWidgetTemplateBuilder`, `DismissBehavior`, `Document`, `DocumentBaseBox`, `DocumentConfiguration`, `DocumentCreationContext`, `DocumentCreationSource`, `DocumentGroupLaunchScene`, `DocumentLaunchGeometryProxy`, `DocumentReadConfiguration`, `DocumentReader`, `EmptyContent`, `EmptyControlWidgetConfiguration`, `EmptyControlWidgetTemplate`, `EmptyWidgetConfiguration`, `EnvironmentalModifier`, `ExternalNonInteractiveAccessory`, `FetchRequest`, `FetchedResults`, `FileWrapperDocumentReader`, `FixedTextVariant`, `HandGestureShortcut`, `InterfaceOrientation`, `LimitedAvailabilityConfiguration`, `PencilDoubleTapGestureValue`, `PencilHoverPose`, `PencilPreferredAction`, `PencilSqueezeGesturePhase`, `PencilSqueezeGestureValue`, `PreferredColorSchemeKey`, `Preview(_:traits:_:body:)`, `Preview(_:traits:arguments:body:)`, `ReadableDocument`, `SceneAccessoryContent`, `ScrollInputBehavior`, `ScrollInputKind`, `SectionedFetchRequest`, `SectionedFetchResults`, `SizeDependentTextVariant`, `State()`, `State(initialValue:)`, `State(wrappedValue:)`, `TextVariantPreference`, `UIHostingSceneDelegate`, `UITraitBridgedEnvironmentKey`, `URLDocumentConfiguration`, `Widget`, `WidgetBundle`, `WidgetBundleBuilder`, `WidgetConfiguration`, `WindowManagerRole`
 
 </details>
 
