@@ -53,3 +53,31 @@ coordinator.coordinate(readingItemAt: file, error: nil) { _ in
     }
 }
 print("nested-coordination: \(content == Data([2]))")
+
+final class Presenter: NSObject, NSFilePresenter, @unchecked Sendable {
+    let presentedItemURL: URL?
+    let presentedItemOperationQueue = OperationQueue()
+    let moved = DispatchSemaphore(value: 0)
+    let correct = Mutex(false)
+
+    init(url: URL) { presentedItemURL = url }
+
+    func presentedItemDidMove(to newURL: URL) {
+        correct.withLock { $0 = newURL.lastPathComponent == "moved" && OperationQueue.current === presentedItemOperationQueue }
+        moved.signal()
+    }
+}
+
+let presenter = Presenter(url: file)
+NSFileCoordinator.addFilePresenter(presenter)
+defer { NSFileCoordinator.removeFilePresenter(presenter) }
+let newURL = folder.appendingPathComponent("moved")
+coordinator.coordinate(writingItemAt: file, options: .forMoving, writingItemAt: newURL, options: .forReplacing, error: nil) { old, new in
+    coordinator.item(at: old, willMoveTo: new)
+    do {
+        try files.moveItem(at: old, to: new)
+        coordinator.item(at: old, didMoveTo: new)
+    } catch {}
+}
+let moved = presenter.moved.wait(timeout: .now() + 2) == .success && presenter.correct.withLock { $0 }
+print("presenter-move: \(moved)")

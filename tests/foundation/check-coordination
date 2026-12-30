@@ -11,4 +11,5 @@ diff -u - "$scratch/actual" <<'EXPECTED'
 read-waits: true
 cancel-before-writer-finished: true
 nested-coordination: true
+presenter-move: true
 EXPECTED
