@@ -50,6 +50,7 @@ let package = Package(
         .library(name: "SwiftUIPhotosUI", targets: ["SwiftUIPhotosUI"]),
         .library(name: "SwiftUIQuickLook", targets: ["SwiftUIQuickLook"]),
         .library(name: "SwiftUIAuthenticationServices", targets: ["SwiftUIAuthenticationServices"]),
+        .library(name: "SwiftUIBackgroundTasks", targets: ["SwiftUIBackgroundTasks"]),
         .library(name: "SwiftUIUserNotifications", targets: ["SwiftUIUserNotifications"]),
         .executable(name: "Demo", targets: ["Demo"]),
         .executable(name: "ReferenceApp2", targets: ["ReferenceApp2"]),
@@ -111,6 +112,7 @@ let package = Package(
         // quickLookPreview (`import QuickLook` off Apple platforms, see the target of that name).
         .target(name: "SwiftUIQuickLook", dependencies: ["_SwiftUICore"]),
         .target(name: "SwiftUIAuthenticationServices", dependencies: ["SwiftUIUIKit"]),
+        .target(name: "SwiftUIBackgroundTasks"),
         // Local notifications (`import UserNotifications` off Apple platforms, see the target of that name).
         .target(name: "SwiftUIUserNotifications", dependencies: ["_SwiftUICore"]),
         // A Swift Charts subset (import SwiftUICharts instead of Charts).
@@ -149,6 +151,7 @@ let package = Package(
         .testTarget(name: "SwiftUIUIKitTests", dependencies: ["SwiftUIUIKit", "_SwiftUICore", "SwiftUIHeadless"]),
         .testTarget(name: "SwiftUIPhotosUITests", dependencies: ["SwiftUIPhotosUI", "_SwiftUICore", "SwiftUIHeadless"]),
         .testTarget(name: "SwiftUIQuickLookTests", dependencies: ["SwiftUIQuickLook", "_SwiftUICore", "SwiftUIHeadless"]),
+        .testTarget(name: "SwiftUIBackgroundTasksTests", dependencies: ["SwiftUIBackgroundTasks"]),
         .testTarget(name: "SwiftUIUserNotificationsTests", dependencies: ["SwiftUIUserNotifications", "_SwiftUICore"]),
         .testTarget(
             name: "ParityTests",
@@ -178,6 +181,7 @@ if standIns {
         .library(name: "PhotosUI", targets: ["PhotosUI"]),
         .library(name: "QuickLook", targets: ["QuickLook"]),
         .library(name: "AuthenticationServices", targets: ["AuthenticationServices"]),
+        .library(name: "BackgroundTasks", targets: ["BackgroundTasks"]),
         .library(name: "UserNotifications", targets: ["UserNotifications"]),
         // Foundation APIs swift-corelibs-foundation lacks (trash, bookmarks, file coordination, Markdown
         // attributed strings, …), for libraries that don't import SwiftUI.
@@ -227,6 +231,7 @@ if standIns {
         // QuickLook: SwiftUIQuickLook under Apple's module name.
         .target(name: "QuickLook", dependencies: ["SwiftUIQuickLook"]),
         .target(name: "AuthenticationServices", dependencies: ["SwiftUIAuthenticationServices"]),
+        .target(name: "BackgroundTasks", dependencies: ["SwiftUIBackgroundTasks"]),
         // UserNotifications: SwiftUIUserNotifications under Apple's module name.
         .target(name: "UserNotifications", dependencies: ["SwiftUIUserNotifications"]),
         .target(name: "COpenCombineHelpers"),

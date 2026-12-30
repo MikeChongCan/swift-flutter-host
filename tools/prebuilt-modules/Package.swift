@@ -8,6 +8,7 @@ let androidModules: [Target.Dependency] = Context.environment["SWIFTUI_CROSS_COM
     ? [
         .product(name: "PinnedHTTPS", package: "hostnet"),
         .product(name: "AVFoundation", package: "SwiftUI"),
+        .product(name: "BackgroundTasks", package: "SwiftUI"),
         .product(name: "AVFAudio", package: "SwiftUI"),
         .product(name: "AudioToolbox", package: "SwiftUI"),
         .product(name: "LocalAuthentication", package: "SwiftUI"),
