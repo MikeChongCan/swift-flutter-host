@@ -1,0 +1,163 @@
+#!/usr/bin/env python3
+"""Check Android entry points in the final APK after manifest merging and R8."""
+import argparse
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import xml.etree.ElementTree as ET
+import zipfile
+
+
+ANDROID = "{http://schemas.android.com/apk/res/android}"
+STARTUP = "androidx.startup.InitializationProvider"
+WORK = "androidx.work.WorkManagerInitializer"
+WORKER = ("android.content.Context", "androidx.work.WorkerParameters")
+BRIDGE = "dev.swift_host.BackgroundTransfers"
+TRANSFER = "dev.swift_host.BackgroundTransferWorker"
+OCR = "dev.swift_host.OfflineText"
+
+
+def sdk_tool(name, pattern):
+    home = os.environ.get("ANDROID_HOME") or os.environ.get("ANDROID_SDK_ROOT")
+    if home:
+        matches = Path(home).glob(pattern + "/" + name)
+        for binary in sorted(matches, key=lambda p: [int(n) for n in re.findall(r"\d+", str(p))], reverse=True):
+            if binary.is_file():
+                return binary
+    binary = shutil.which(name)
+    if not binary:
+        raise ValueError(f"cannot find {name} in the Android SDK or on PATH")
+    return binary
+
+
+def dex_classes(apk, dump):
+    # Read each DEX separately. Combined XML output can have several roots.
+    classes = {}
+    with tempfile.TemporaryDirectory() as temp:
+        file = Path(temp) / "classes.dex"
+        for name in apk.namelist():
+            if not re.fullmatch(r"classes[0-9]*\.dex", name):
+                continue
+            file.write_bytes(apk.read(name))
+            tree = ET.fromstring(subprocess.check_output([dump, "-l", "xml", file]))
+            for package in tree.findall("package"):
+                for cls in package.findall("class"):
+                    key = (package.attrib["name"] + "." + cls.attrib["name"]).lstrip(".")
+                    if key in classes:
+                        raise ValueError(f"duplicate class {key} in {name}")
+                    classes[key] = cls
+    if not classes:
+        raise ValueError("no DEX class definitions in APK")
+    return classes
+
+
+def manifest_classes(manifest):
+    package = manifest.attrib["package"]
+    app = manifest.find("application")
+    if app is None:
+        raise ValueError("no application in the merged manifest")
+    names = set()
+
+    def add(element, attribute="name"):
+        name = element.get(ANDROID + attribute)
+        if not name:
+            raise ValueError(f"missing android:{attribute} on {element.tag}")
+        if name.startswith("."):
+            name = package + name
+        elif "." not in name:
+            name = package + "." + name
+        if not name.startswith("android."):  # Provided by the OS, e.g. android.app.Application.
+            names.add(name)
+        return name
+
+    for attr in ("name", "backupAgent", "appComponentFactory", "manageSpaceActivity", "zygotePreloadName"):
+        if ANDROID + attr in app.attrib:
+            add(app, attr)
+    for item in manifest.findall("instrumentation"):
+        add(item)
+    for item in app:
+        if item.tag == "activity-alias":
+            add(item, "targetActivity")
+        elif item.tag in ("activity", "service", "receiver", "provider"):
+            if add(item) == STARTUP:
+                for entry in item.findall("meta-data"):
+                    if entry.get(ANDROID + "value") == "androidx.startup":
+                        add(entry)
+    return names
+
+
+def check(manifest, classes, *, transfers=False, ocr=False):
+    components = manifest_classes(manifest)
+    constructors = dict.fromkeys(components, ())
+    methods = {}
+    errors = []
+    if transfers and WORK not in components:
+        errors.append(f"missing {WORK} in AndroidX Startup metadata")
+    if transfers or BRIDGE in classes or TRANSFER in classes:
+        methods[BRIDGE] = ("attach", ("android.content.Context",), "void")
+        constructors[TRANSFER] = WORKER
+    if transfers or TRANSFER in constructors or WORK in components or "androidx.work.impl.WorkDatabase" in classes:
+        constructors["androidx.work.impl.WorkDatabase_Impl"] = ()
+        constructors["androidx.work.OverwritingInputMerger"] = ()
+        if "androidx.work.impl.diagnostics.DiagnosticsReceiver" in components:
+            constructors["androidx.work.impl.workers.DiagnosticsWorker"] = WORKER
+        # These paths can be removed altogether on newer minimum SDKs or
+        # when the app never combines continuations.
+        for worker in ("ConstraintTrackingWorker", "CombineContinuationsWorker"):
+            name = "androidx.work.impl.workers." + worker
+            if name in classes:
+                constructors[name] = WORKER
+        if "androidx.work.ArrayCreatingInputMerger" in classes:
+            constructors["androidx.work.ArrayCreatingInputMerger"] = ()
+    if ocr or OCR in classes:
+        methods[OCR] = ("call", ("java.lang.String", "org.json.JSONObject", "byte[]"), "byte[]")
+
+    def parameters(method):
+        return tuple(p.attrib["type"] for p in method.findall("parameter"))
+
+    for name, params in sorted(constructors.items()):
+        cls = classes.get(name)
+        if cls is None:
+            errors.append(f"missing DEX class {name}")
+        elif cls.get("abstract") != "false" or cls.get("visibility") != "public":
+            errors.append(f"{name} is not a public concrete class")
+        # dexdump labels both <init> and <clinit> as constructors.
+        elif not any(m.get("static") == "false" and m.get("visibility") == "public" and parameters(m) == params
+                     for m in cls.findall("constructor")):
+            errors.append(f"missing public {name}.<init>({', '.join(params)})")
+    for name, (method, params, result) in sorted(methods.items()):
+        cls = classes.get(name)
+        if cls is None:
+            errors.append(f"missing DEX class {name}")
+        elif not any(m.get("name") == method and m.get("static") == "true" and m.get("visibility") != "private"
+                     and parameters(m) == params and m.get("return") == result for m in cls.findall("method")):
+            errors.append(f"missing accessible static {result} {name}.{method}({', '.join(params)})")
+    if errors:
+        raise ValueError("\n".join(errors))
+    return f"{len(components)} manifest entries, {len(constructors)} constructors and {len(methods)} static methods"
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("apk", type=Path)
+    parser.add_argument("--transfers", action="store_true", help="require the default bridge and WorkManager startup")
+    parser.add_argument("--ocr", action="store_true", help="require the optional OCR bridge")
+    args = parser.parse_args()
+    analyzer = sdk_tool("apkanalyzer", "cmdline-tools/*/bin")
+    dump = sdk_tool("dexdump", "build-tools/*")
+    manifest = ET.fromstring(subprocess.check_output([analyzer, "manifest", "print", args.apk]))
+    with zipfile.ZipFile(args.apk) as apk:
+        classes = dex_classes(apk, dump)
+        ocr = args.ocr or any(name.startswith("assets/tessdata/") for name in apk.namelist())
+    print("android-dex:", check(manifest, classes, transfers=args.transfers, ocr=ocr))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, KeyError, ET.ParseError, zipfile.BadZipFile, subprocess.CalledProcessError) as error:
+        sys.exit(f"android-dex: {error}")

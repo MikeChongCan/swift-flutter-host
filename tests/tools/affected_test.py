@@ -55,6 +55,9 @@ class JobSelectionTests(unittest.TestCase):
         self.assertEqual(set(SELECT_JOBS(["tools/android-build.sh"], "branch")),
                          {"android", "cli-branch", "consumer", "example-todo", "linux", "mac", "prebuilt-android", "use-android"})
 
+        self.assertEqual(set(SELECT_JOBS(["tools/android-dex"], "branch")),
+                         {"android", "cli-branch", "consumer", "example-todo", "linux", "mac", "prebuilt-android", "use-android", "tools"})
+
     def test_shared_swift_runs_both_archive_consumers_and_the_mac_tests(self):
         jobs = {"windows", "android", "cli-branch", "consumer", "example-todo", "linux", "mac", "prebuilt-android",
                 "prebuilt-windows", "use-android", "use-windows"}

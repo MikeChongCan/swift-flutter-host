@@ -45,6 +45,14 @@ The first line of `SHA256SUMS` names the commit. If a check of canary fails, it 
 flutter build windows
 ```
 
+Run `<archive>/tools/android-dex --transfers <release.apk>` to check the packaged
+manifest, AndroidX initializers, Room database, workers, input merger and
+the background transfer bridge after R8. Add `--ocr` for an app that
+enables OCR. Omit `--transfers` if the app opts out of the bridge. The
+tool uses `apkanalyzer` and `dexdump` from the Android SDK command-line
+and build tools. It reads class definitions and method signatures from
+every DEX file. It does not launch the app.
+
 On ARMv7, Swift checks protocol conformances directly. The faster conformance index reads 64-bit metadata and is used only on arm64 and x86_64 on Android.
 
 The Android build tools select the ABI from the archive manifest. For a source build, set `SWF_ANDROID_ABI=x86_64` or

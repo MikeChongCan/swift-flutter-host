@@ -106,6 +106,7 @@ jobs:
       - run: sudo apt-get -qq update && sudo apt-get -qq install -y librsvg2-bin
       - run: python3 tests/tools/apk_size_test.py
       - run: python3 tests/tools/android_link_test.py
+      - run: python3 tests/tools/android_dex_test.py
       - run: python3 tests/tools/dev_android_test.py
       - run: python3 tests/tools/image_assets_test.py
       - run: python3 tests/tools/windows_plan_test.py
@@ -264,6 +265,8 @@ jobs:
       - uses: ./.github/actions/dependencies
         with: { kind: gradle, phase: restore }
       - run: tools/android-apk tests/gate0/app release
+      - name: Check manifest classes and reflected constructors after shrinking
+        run: tools/android-dex --transfers --ocr tests/gate0/app/build/app/outputs/flutter-apk/app-release.apk
       - name: The app's Swift library is in the APK
         run: unzip -l tests/gate0/app/build/app/outputs/flutter-apk/app-release.apk | grep lib/arm64-v8a/libgate0.so
       - uses: ./.github/actions/dependencies
@@ -401,6 +404,7 @@ jobs:
           "$tool" check
           "$tool" share
           "$tool" build android
+          flutter/framework/tools/android-dex --transfers flutter/app/build/app/outputs/flutter-apk/app-release.apk
           unzip -l flutter/app/build/app/outputs/flutter-apk/app-release.apk | grep -F lib/arm64-v8a/libapp_bridge.so
       # To try the starter on a phone.
       - uses: actions/upload-artifact@v6
@@ -464,6 +468,7 @@ jobs:
           unset EXAMPLES_KEYSTORE_BASE64
           framework/tools/android-apk app release --build-number "$GITHUB_RUN_NUMBER" --build-name "$name"
           apk=app/build/app/outputs/flutter-apk/app-release.apk
+          framework/tools/android-dex --transfers "$apk"
           unzip -l "$apk" | grep -F lib/arm64-v8a/libtodo.so
           if [[ $GITHUB_EVENT_NAME == push ]]; then
             signer=$(printf '%s\n' "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
@@ -509,6 +514,7 @@ jobs:
         working-directory: ${{ runner.temp }}/check
         run: |
           framework/tools/android-apk consumer/app release
+          framework/tools/android-dex --transfers --ocr consumer/app/build/app/outputs/flutter-apk/app-release.apk
           unzip -l consumer/app/build/app/outputs/flutter-apk/app-release.apk | grep lib/arm64-v8a/libgate0.so
 
       - name: Limit hello release APK growth to five percent
@@ -518,6 +524,7 @@ jobs:
           SWF_ANDROID_LANGUAGES=en,fr,zh framework/tools/android-swift consumer/hello consumer/hello-app -Xswiftc -Osize
           consumer/check-formatting framework/tools consumer/hello/.build-android/link/*/
           framework/tools/android-apk consumer/hello-app release
+          framework/tools/android-dex --transfers consumer/hello-app/build/app/outputs/flutter-apk/app-release.apk
           consumer/apk-size consumer/hello-app/build/app/outputs/flutter-apk/app-release.apk --baseline-bytes "$(cat consumer/baseline-bytes)"
       - name: Link and package the x86_64 and ARMv7 archive consumers
         shell: bash
@@ -534,6 +541,7 @@ jobs:
               cd "$work"
               bash "$GITHUB_WORKSPACE/.github/check-android" 0 "$target"
               framework/tools/android-apk consumer/app release
+              framework/tools/android-dex --transfers --ocr consumer/app/build/app/outputs/flutter-apk/app-release.apk
               unzip -l consumer/app/build/app/outputs/flutter-apk/app-release.apk | grep -F "lib/$abi/libgate0.so"
             )
           done

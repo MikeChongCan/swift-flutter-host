@@ -67,7 +67,7 @@ PATH_JOBS = (
     (("tests/gate0/",), CONSUMER | {"dart", "windows"}),
     (("tests/prebuilt/",), CONSUMER),
     (("tests/backup/", "tests/tools/android_network_test.sh", "tests/tools/android_attach_test.sh"), {"prebuilt-android"}),
-    (("tools/android-link.py", "tools/android-icu.c"), ANDROID | {"tools"}),
+    (("tools/android-link.py", "tools/android-icu.c", "tools/android-dex"), ANDROID | {"tools"}),
     (("tests/hello/", "tools/apk-size"), {"use-android", "tools"}),
     (("tests/tools/",), {"tools"}),
 )
