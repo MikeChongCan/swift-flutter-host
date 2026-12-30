@@ -342,15 +342,16 @@ extension ForEach: View where Content: View {
             offsets?.setSourceValueDuringUpdate(newOffsets)
             AnyAttribute.withoutDependencies {
                 for id in ids where state.elements[id] == nil {
-                    // Every element's content has the same type, and with it the same static list: once one is known to
-                    // be a single view, the others are made when a container asks for them.
-                    if state.isSingle == true {
+                    // A fixed tuple can be made on demand too. Its children keep their separate list identities.
+                    if let count = state.staticCount, count > 0 {
                         state.elements[id] = ForEachElement(id: id, source: source, state: state)
                         continue
                     }
                     let subgraph = parent.makeChild()
                     let list = build(id, subgraph)
-                    if state.isSingle == nil { state.isSingle = list.staticSingleElement != nil }
+                    if state.staticCount == nil {
+                        state.staticCount = list.staticSingleElement != nil ? 1 : list.tupleRows?.count ?? 0
+                    }
                     state.elements[id] = ForEachElement(id: id, source: source, state: state, subgraph: subgraph, list: list)
                 }
                 if state.elements.count != ids.count {
@@ -385,8 +386,8 @@ extension ForEach where Data == Range<Int>, ID == Int, Content: View {
 private final class ForEachState<Data: RandomAccessCollection, ID: Hashable> {
     var index: [ID: Data.Index] = [:]
     var elements: [ID: ForEachElement<Data, ID>] = [:]
-    /// Whether an element's content is one static view; nil until the first is made.
-    var isSingle: Bool?
+    /// Nil until the first item, zero for content with a variable shape.
+    var staticCount: Int?
     /// Made elements a lazy container let go of, the oldest first: the last ones are kept for scrolling back.
     private var idle: [ForEachElement<Data, ID>] = []
     private static var idleLimit: Int { 128 }
@@ -418,6 +419,7 @@ private final class ForEachState<Data: RandomAccessCollection, ID: Hashable> {
         for element in idle.prefix(Self.idleLimit) where element.mayLetGo {
             element.subgraph?.destroy()
             element.subgraph = nil
+            element.rows = nil
             element.letGo()
         }
         idle.removeFirst(Self.idleLimit)
@@ -433,6 +435,21 @@ private final class ForEachElementSource<ID> {
     init(parent: Subgraph, build: @escaping @MainActor (ID, Subgraph) -> ViewList) {
         self.parent = parent
         self.build = build
+    }
+}
+
+private extension ViewList {
+    /// Only plain tuple slots. A section, a conditional or nested content can contribute different rows for every item.
+    @MainActor var tupleRows: [ViewListElement]? {
+        guard nodes.count > 1 else { return nil }
+        var rows: [ViewListElement] = []
+        for (slot, node) in nodes.enumerated() {
+            guard case .nested(.index(let index)?, let child) = node, index == slot,
+                  child.nodes.count == 1, case .element(let row) = child.nodes[0],
+                  row.deferred == nil, row.traits[ListElementRoleKey.self] == nil else { return nil }
+            rows.append(row)
+        }
+        return rows
     }
 }
 
@@ -455,7 +472,24 @@ private final class ForEachElement<Data: RandomAccessCollection, ID: Hashable>: 
         self.made = list
     }
 
-    var list: ViewList { made ?? ViewList(element: ViewListElement(self)) }
+    var rows: [ViewListElement]?
+
+    var list: ViewList {
+        if let made { return made }
+        let first = ViewListElement(self)
+        guard let count = state?.staticCount, count > 1 else { return ViewList(element: first) }
+        return ViewList(nodes: (0..<count).map { index in
+            // The mapped child holds a use of the item while it is visible, even when the first row scrolls off.
+            let row = index == 0 ? first : first.mapped(in: source.parent) { [self] _, _ in
+                guard let rows, rows.indices.contains(index) else {
+                    runtimeWarning("ForEach: the static content changed its number of rows")
+                    return ViewListElement { $0.makeUnary(list: ViewList(nodes: [])) }
+                }
+                return rows[index]
+            }
+            return .nested(.index(index), ViewList(element: row))
+        })
+    }
 
     var mayLetGo: Bool { !isRemoved && !isInUse }
 
@@ -464,7 +498,12 @@ private final class ForEachElement<Data: RandomAccessCollection, ID: Hashable>: 
         // A container still holding a list from before the element went: what it makes is gone from the start.
         if isRemoved { subgraph.destroy() } else { self.subgraph = subgraph }
         let list = source.build(id, subgraph)
-        return list.staticSingleElement ?? ViewListElement { $0.makeUnary(list: list) }
+        if let row = list.staticSingleElement { return row }
+        if let children = list.tupleRows, children.count == state?.staticCount {
+            rows = children
+            return children[0]
+        }
+        return ViewListElement { $0.makeUnary(list: list) }
     }
 
     override func rest() { state?.rest(self) }
