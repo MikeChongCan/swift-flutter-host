@@ -776,10 +776,16 @@ struct _ListRows<Content: View>: View {
             pinned = nil
         }
         let leading = HorizontalAlignment.leading
+        // The phone row chrome supplies a useful starting height. Build the
+        // first window together instead of measuring one row to seed it.
+        let rowEstimate = phone ? AnyAttribute.withoutDependencies {
+            let environment = inputs.environment.value
+            return max(1, environment._defaultMinListRowHeight ?? environment.listContext?.style.minRowHeight ?? ResolvedListStyle.phonePlain.minRowHeight)
+        } : nil
         // Only section boundaries round phone cards. The viewport can cut any other row in half.
         return inputs.makeLazyStack(axis: .vertical, crossGuide: (leading.key, leading.id), spacing: 0, list: chromed,
                                     eagerLayout: inputs.constant(_VStackLayout(alignment: .leading, spacing: 0)), pinned: pinned,
-                                    usesFullListPositions: phone)
+                                    usesFullListPositions: phone, rowEstimate: rowEstimate)
     }
 }
 

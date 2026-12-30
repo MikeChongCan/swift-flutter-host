@@ -242,6 +242,7 @@ final class LazyStackState {
     private(set) var gaps: [ViewListID: CGFloat] = [:]
     private var estimatedSize: CGFloat?
     private var estimatedGap: CGFloat?
+    private let rowEstimate: CGFloat?
     /// Per position: measured sizes and how many are measured, measured gaps and their count.
     private var sizeSums = PrefixSums([])
     private var sizeCounts = PrefixSums([])
@@ -251,9 +252,10 @@ final class LazyStackState {
     private var explicitIndex: [AnyHashable: Int]?
     unowned let tracer: UpdateTracer
 
-    init(axis: Axis, spacing: CGFloat?, tracer: UpdateTracer) {
+    init(axis: Axis, spacing: CGFloat?, rowEstimate: CGFloat?, tracer: UpdateTracer) {
         self.axis = axis
         self.fixedSpacing = spacing
+        self.rowEstimate = rowEstimate
         self.tracer = tracer
     }
 
@@ -310,7 +312,7 @@ final class LazyStackState {
         if old == nil { gapCounts.add(1, at: position) }
     }
 
-    var estimate: CGFloat { estimatedSize ?? 28 }
+    var estimate: CGFloat { rowEstimate ?? estimatedSize ?? 28 }
 
     func size(at position: Int) -> CGFloat { sizes[ids[position]] ?? estimate }
 
@@ -351,7 +353,7 @@ final class LazyStackState {
                 result.append(position)
                 // Nothing measured yet: build one row first so the estimate is real before filling
                 // the viewport (avoids building rows that turn out to be off-screen).
-                if sizes.isEmpty { break }
+                if rowEstimate == nil, sizes.isEmpty { break }
             }
             position += 1
         }
@@ -435,11 +437,11 @@ extension _ViewInputs {
     /// Lazy stack: inside a scroll view only elements near the viewport are instantiated.
     func makeLazyStack(axis: Axis, crossGuide: (AlignmentKey, any AlignmentID.Type), spacing: CGFloat?, list: ViewList,
                        eagerLayout: Attribute<some Layout>, pinned: Attribute<ViewListID?>? = nil,
-                       usesFullListPositions: Bool = false) -> _ViewOutputs {
+                       usesFullListPositions: Bool = false, rowEstimate: CGFloat? = nil) -> _ViewOutputs {
         guard let viewport = scrollViewport else {
             return makeLayoutContainer(layout: eagerLayout, list: list)
         }
-        let state = LazyStackState(axis: axis, spacing: spacing, tracer: tracer)
+        let state = LazyStackState(axis: axis, spacing: spacing, rowEstimate: rowEstimate, tracer: tracer)
         let geometry = self.geometry
         unowned let host = self.host
         func wantedIndices(_ viewport: CGRect) -> [Int] {
