@@ -26,7 +26,7 @@ An app with a custom agent must resolve any manifest conflict in its own applica
 
 `UserDefaults.didChangeNotification` posts once after each `set(_:forKey:)` and `removeObject(forKey:)` call to standard or suite defaults, including repeated writes and removing a missing key. The notification uses the mutated instance as its object and is posted on the writer's thread. Foundation sends its own notification for persistent domain changes. `@AppStorage` also refreshes after writes through a different instance for the same suite. These notifications cover writes in the current process.
 
-The Android link tools wrap the static Swift SDK's object setter and key removal. Typed setters delegate to the object setter. Run `tests/foundation/check-linux` when upgrading the SDK, then run the Foundation gate on Android.
+The Android link tools wrap the static Swift SDK's object setter and key removal. Typed setters delegate to the object setter. Android builds native property-list containers for Swift arrays and dictionaries, including nested values. Foundation stores them as arrays and dictionaries in the preferences file. Run `tests/foundation/check-linux` when upgrading the SDK, then run the Foundation gate on Android.
 
 Android clock, time zone and day changes reach Swift through the Flutter host's main-queue drain. `UIApplication.significantTimeChangeNotification` uses `UIApplication.shared` as its object. A local date change also posts `.NSCalendarDayChanged`. The host checks the current date when an activity returns to the foreground, covering an app that was asleep at midnight.
 
