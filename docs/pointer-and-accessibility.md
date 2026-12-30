@@ -6,6 +6,8 @@ A mouse or trackpad entering a view sends `onHover(true)`. Moving within it send
 
 ## Screen readers
 
+Generic views can return `ModifiedContent<Content, AccessibilityAttachmentModifier>` for a chain of accessibility labels, traits and actions. The last enabled label, value, hint or identifier overrides earlier ones. Actions use the current view state, including when the screen reader keeps the same target across updates. A removed action stops responding.
+
 A context menu preserves separate screen reader targets for the controls and text in a list row. Activating either button still runs its own action. A tap gesture on the row can handle the title. Long press opens the menu from those targets, and swipe and move actions are available as named actions. Use `accessibilityElement(children: .combine)` to request a single target explicitly.
 
 Alternate input labels on an enabled control offer its activation as named accessibility actions. A screen reader can read custom content on demand. High-importance details also follow the name, and other details follow the hint. An app's own action with the same name wins. Grouped controls retain the details of their labels. Voice recognition and the set of commands a device accepts depend on its accessibility service.

@@ -32,47 +32,47 @@ extension PlaceholderContentView: _MenuLabelConvertible {
 extension View {
     public func accessibilityLabel<V: View>(@ViewBuilder content: (PlaceholderContentView<Self>) -> V) -> some View {
         let names = _accessibilityLabels(of: content(PlaceholderContentView(content: self)))
-        return _accessibility { $0.label = names.joined(separator: ", ") }
+        return accessibilityLabel(names.joined(separator: ", "))
     }
 
-    public func accessibilityHint(_ hint: Text, isEnabled: Bool) -> some View {
-        _accessibility { if isEnabled { $0.hint = hint.plainString } }
+    public func accessibilityHint(_ hint: Text, isEnabled: Bool) -> ModifiedContent<Self, AccessibilityAttachmentModifier> {
+        _accessibility { if isEnabled && $0.hint == nil { $0.hint = hint.plainString } }
     }
 
-    public func accessibilityHint(_ hint: LocalizedStringKey, isEnabled: Bool) -> some View {
+    public func accessibilityHint(_ hint: LocalizedStringKey, isEnabled: Bool) -> ModifiedContent<Self, AccessibilityAttachmentModifier> {
         accessibilityHint(Text(hint), isEnabled: isEnabled)
     }
 
-    @_disfavoredOverload public func accessibilityHint(_ hint: some StringProtocol, isEnabled: Bool) -> some View {
+    @_disfavoredOverload public func accessibilityHint(_ hint: some StringProtocol, isEnabled: Bool) -> ModifiedContent<Self, AccessibilityAttachmentModifier> {
         accessibilityHint(Text(hint), isEnabled: isEnabled)
     }
 
-    public func accessibilityValue(_ value: Text, isEnabled: Bool) -> some View {
-        _accessibility { if isEnabled { $0.value = value.plainString } }
+    public func accessibilityValue(_ value: Text, isEnabled: Bool) -> ModifiedContent<Self, AccessibilityAttachmentModifier> {
+        _accessibility { if isEnabled && $0.value == nil { $0.value = value.plainString } }
     }
 
-    public func accessibilityValue(_ value: LocalizedStringKey, isEnabled: Bool) -> some View {
+    public func accessibilityValue(_ value: LocalizedStringKey, isEnabled: Bool) -> ModifiedContent<Self, AccessibilityAttachmentModifier> {
         accessibilityValue(Text(value), isEnabled: isEnabled)
     }
 
-    @_disfavoredOverload public func accessibilityValue(_ value: some StringProtocol, isEnabled: Bool) -> some View {
+    @_disfavoredOverload public func accessibilityValue(_ value: some StringProtocol, isEnabled: Bool) -> ModifiedContent<Self, AccessibilityAttachmentModifier> {
         accessibilityValue(Text(value), isEnabled: isEnabled)
     }
 
-    public func accessibilityInputLabels(_ labels: [Text], isEnabled: Bool) -> some View {
+    public func accessibilityInputLabels(_ labels: [Text], isEnabled: Bool) -> ModifiedContent<Self, AccessibilityAttachmentModifier> {
         _accessibility { if isEnabled { $0.inputLabels = labels.map(\.plainString) } }
     }
 
-    public func accessibilityInputLabels(_ labels: [LocalizedStringKey], isEnabled: Bool) -> some View {
+    public func accessibilityInputLabels(_ labels: [LocalizedStringKey], isEnabled: Bool) -> ModifiedContent<Self, AccessibilityAttachmentModifier> {
         accessibilityInputLabels(labels.map { Text($0) }, isEnabled: isEnabled)
     }
 
-    @_disfavoredOverload public func accessibilityInputLabels<S: StringProtocol>(_ labels: [S], isEnabled: Bool) -> some View {
+    @_disfavoredOverload public func accessibilityInputLabels<S: StringProtocol>(_ labels: [S], isEnabled: Bool) -> ModifiedContent<Self, AccessibilityAttachmentModifier> {
         accessibilityInputLabels(labels.map { Text($0) }, isEnabled: isEnabled)
     }
 
     public func accessibilityCustomContent(_ key: AccessibilityCustomContentKey, _ value: Text?,
-                                           importance: AccessibilityCustomContentImportance = .default) -> some View {
+                                           importance: AccessibilityCustomContentImportance = .default) -> ModifiedContent<Self, AccessibilityAttachmentModifier> {
         _accessibility { properties in
             // Modifiers are visited outside in. The last value, including nil, wins.
             guard properties.customContentKeys.insert(key.id).inserted, let value else { return }
@@ -81,19 +81,19 @@ extension View {
     }
 
     public func accessibilityCustomContent(_ key: AccessibilityCustomContentKey, _ value: some StringProtocol,
-                                           importance: AccessibilityCustomContentImportance = .default) -> some View {
+                                           importance: AccessibilityCustomContentImportance = .default) -> ModifiedContent<Self, AccessibilityAttachmentModifier> {
         accessibilityCustomContent(key, Text(value), importance: importance)
     }
 
-    public func accessibilityActivationPoint(_ point: UnitPoint, isEnabled: Bool) -> some View {
+    public func accessibilityActivationPoint(_ point: UnitPoint, isEnabled: Bool) -> ModifiedContent<Self, AccessibilityAttachmentModifier> {
         _accessibility { if isEnabled { $0.activationPoint = point; $0.absoluteActivationPoint = nil } }
     }
 
-    public func accessibilityActivationPoint(_ point: CGPoint, isEnabled: Bool) -> some View {
+    public func accessibilityActivationPoint(_ point: CGPoint, isEnabled: Bool) -> ModifiedContent<Self, AccessibilityAttachmentModifier> {
         _accessibility { if isEnabled { $0.absoluteActivationPoint = point; $0.activationPoint = nil } }
     }
 
-    public func accessibilityDragPoint(_ point: UnitPoint, description: Text, isEnabled: Bool) -> some View {
+    public func accessibilityDragPoint(_ point: UnitPoint, description: Text, isEnabled: Bool) -> ModifiedContent<Self, AccessibilityAttachmentModifier> {
         _accessibility {
             if isEnabled {
                 $0.dragPoint = point
@@ -102,11 +102,11 @@ extension View {
         }
     }
 
-    public func accessibilityDragPoint(_ point: UnitPoint, description: some StringProtocol, isEnabled: Bool = true) -> some View {
+    public func accessibilityDragPoint(_ point: UnitPoint, description: some StringProtocol, isEnabled: Bool = true) -> ModifiedContent<Self, AccessibilityAttachmentModifier> {
         accessibilityDragPoint(point, description: Text(description), isEnabled: isEnabled)
     }
 
-    public func accessibilityDropPoint(_ point: UnitPoint, description: Text, isEnabled: Bool) -> some View {
+    public func accessibilityDropPoint(_ point: UnitPoint, description: Text, isEnabled: Bool) -> ModifiedContent<Self, AccessibilityAttachmentModifier> {
         _accessibility {
             if isEnabled {
                 $0.dropPoint = point
@@ -115,18 +115,16 @@ extension View {
         }
     }
 
-    public func accessibilityDropPoint(_ point: UnitPoint, description: some StringProtocol, isEnabled: Bool = true) -> some View {
+    public func accessibilityDropPoint(_ point: UnitPoint, description: some StringProtocol, isEnabled: Bool = true) -> ModifiedContent<Self, AccessibilityAttachmentModifier> {
         accessibilityDropPoint(point, description: Text(description), isEnabled: isEnabled)
     }
 
     public func accessibilityActions<Content: View>(category: AccessibilityActionCategory, @ViewBuilder _ content: () -> Content) -> some View {
-        let items = MenuItems.items(content())
-        return _accessibility { properties in
-            for case let .button(title, _, _, _, _, action) in items {
-                let name = category.name.isEmpty ? title : "\(category.name), \(title)"
-                properties.actions.append(.init(kind: .named(name), perform: action))
-            }
-        }
+        _accessibilityActions(MenuItems.items(content()).compactMap { item in
+            guard case let .button(title, _, _, _, _, action) = item else { return nil }
+            let name = category.name.isEmpty ? title : "\(category.name), \(title)"
+            return .init(kind: .named(name), perform: action)
+        })
     }
 }
 
