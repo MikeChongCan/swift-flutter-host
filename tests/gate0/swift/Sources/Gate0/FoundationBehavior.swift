@@ -13,7 +13,12 @@ struct FoundationBehavior: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(summary)
-            Text("Text selection requires a report").textSelection(.enabled)
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Gate code L73")
+                Text("Room number ") + Text("R42").bold()
+                Text("Reference Q18").textSelection(.disabled)
+            }
+            .textSelection(.enabled)
         }
         .padding(24)
         .onAppear { clock.start() }

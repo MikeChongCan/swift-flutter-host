@@ -36,7 +36,7 @@ Objective-C key-value observing requires the Objective-C runtime. The AppKit hos
 
 `NSItemProvider` looks for the exact registered item type and then checks `UTType` conformance. The async and callback versions of `loadItem` return a URL, text or data and propagate loading errors. Nonempty decoding options return an unsupported error. When loading a file representation, copy or move the temporary file within the callback to retain it. For a file-backed provider, the filename extension determines the file type.
 
-`textSelection(.enabled)` reports `textSelection` through the unsupported API banner and log.
+On the Flutter backend, `textSelection(.enabled)` enables selection on each read-only `Text` it reaches. A nested `.disabled` selection setting opts out. A noneditable `UITextView` uses its `isSelectable` value. Long-press a word and drag the handles on touch screens. Use the mouse or keyboard on desktop. Copy puts plain text on the clipboard while the text keeps its on-screen styling. Button labels and redacted placeholders are excluded. Backends without a selection surface report `textSelection` through the unsupported API banner and log.
 
 ## Android gate
 
@@ -46,7 +46,7 @@ With the Gate 0 APK installed on a phone, launch the Foundation scene.
 adb shell am start -S -n dev.gate.gate0/.MainActivity --es cold foundation
 ```
 
-Look for `GATE foundation DONE 17/17` and the `textSelection` report. While the scene is open, change the system clock and move across midnight, then return to the app. Look for `GATE foundation-clock DONE 2/2`. The device gate exercises Foundation calls from the app module. Verify a real system backup and restore separately to confirm the platform excludes the no-backup directory.
+Look for `GATE foundation DONE 17/17`. Long-press `L73` and the bold `R42`, then copy and paste each value. `Reference Q18` is the nested selection-disabled case. While the scene is open, change the system clock and move across midnight, then return to the app. Look for `GATE foundation-clock DONE 2/2`. The device gate exercises Foundation calls from the app module. Verify a real system backup and restore separately to confirm the platform excludes the no-backup directory.
 
 ### Backup and restore check
 
