@@ -261,7 +261,7 @@ extension View {
     public func baselineOffset(_ offset: CGFloat) -> some View { environment(\._textBaselineOffset, offset) }
     public func textCase(_ textCase: Text.Case?) -> some View { environment(\.textCase, textCase) }
     public func textSelection<S: TextSelectability>(_ selectability: S) -> some View {
-        environment(\.isTextSelectable, S.allowsSelection)._unsupported(S.allowsSelection)
+        environment(\.isTextSelectable, S.allowsSelection)
     }
     public func symbolRenderingMode(_ mode: SymbolRenderingMode?) -> some View { environment(\.symbolRenderingMode, mode) }
     public func symbolVariant(_ variant: SymbolVariants) -> some View { environment(\.symbolVariants, variant) }

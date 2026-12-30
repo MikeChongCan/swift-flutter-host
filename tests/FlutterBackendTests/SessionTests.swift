@@ -1774,6 +1774,48 @@ struct Batch {
         #expect(Wire.TextFlag.all.reduce(0) { $0 + Int($1) } == Int(Wire.TextFlag.all.reduce(0, |)))
     }
 
+    @Test func readOnlyTextSelectionIsInheritedAndRedactionKeepsItOff() throws {
+        var value = AttributedString("Styled copy")
+        let emphasized = try #require(value.range(of: "copy"))
+        value[emphasized].inlinePresentationIntent = .stronglyEmphasized
+        let host = session(VStack {
+            Text("Plain copy")
+            Text(value)
+            Text("Nested opt out").textSelection(.disabled)
+            Text("Secret").redacted(reason: .placeholder)
+        }.textSelection(.enabled))
+        defer { host.tearDown() }
+        let batch = frame(host, 100)
+        #expect(batch.textFlags["Plain copy"] == Wire.TextFlag.selectable)
+        #expect(batch.textFlags["Styled copy"] == Wire.TextFlag.selectable | Wire.TextFlag.styledRuns)
+        #expect(batch.textFlags["Nested opt out"] == 0)
+        #expect(batch.textFlags["••••••"] == Wire.TextFlag.redacted)
+        #expect(batch.reports.isEmpty)
+    }
+
+    @Test func readOnlyUIKitTextViewUpdatesItsSelectionPolicy() {
+        struct ReadOnlyView: UIViewRepresentable {
+            let editor: UITextView
+            func makeUIView(context: Context) -> UITextView { editor }
+            func updateUIView(_ uiView: UITextView, context: Context) {}
+        }
+        let editor = UITextView()
+        editor.text = "Read-only UIKit"
+        editor.isEditable = false
+        let host = session(ReadOnlyView(editor: editor)
+            .frame(width: 180, height: 80)
+            .textSelection(.enabled))
+        defer { host.tearDown() }
+        let initial = frame(host, 100)
+        #expect(initial.textFlags["Read-only UIKit"] == Wire.TextFlag.selectable)
+        #expect(initial.fields.isEmpty)
+
+        editor.isSelectable = false
+        let update = frame(host, 101)
+        #expect(update.textFlags["Read-only UIKit"] == 0)
+        #expect(update.fields.isEmpty)
+    }
+
     @Test func specialLineHeightsDoNotReportOrInherit() {
         let host = session(VStack {
             Text("Zero").lineHeight(.exact(points: 0))

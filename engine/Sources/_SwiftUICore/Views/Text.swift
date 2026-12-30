@@ -288,6 +288,8 @@ public struct ResolvedText: Hashable, Sendable {
     public var allowsTightening = false
     /// Drawn as placeholder shapes (`redacted(reason:)`).
     public var isRedacted = false
+    /// Render-only selection policy. Measurement uses the same resolved text without this flag.
+    public var isSelectable = false
     /// Text filled with a gradient (`foregroundStyle` gradients).
     public var gradient: ResolvedGradient? = nil
     public var customPaint: ResolvedPaint? = nil

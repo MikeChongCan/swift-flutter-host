@@ -166,7 +166,10 @@ open class UITextView: UIScrollView, UITextInput {
     }
     open var isEditable = true { didSet { if oldValue != isEditable { looksChanged() } } }
     open var isSelectable = true {
-        didSet { if !isSelectable && isEditable { note("UITextView.isSelectable: editing requires selection") } }
+        didSet {
+            if !isSelectable && isEditable { note("UITextView.isSelectable: editing requires selection") }
+            if oldValue != isSelectable { looksChanged() }
+        }
     }
     open var textContainerInset = UIEdgeInsets(top: 8, left: 0, bottom: 8, right: 0) {
         didSet { if oldValue != textContainerInset { invalidateIntrinsicContentSize() } }
@@ -314,11 +317,9 @@ struct UIKitTextViewContent: View {
                     }
             } else {
                 ScrollView {
-                    if view.isSelectable {
-                        Text(verbatim: view.text ?? "").frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
-                    } else {
-                        Text(verbatim: view.text ?? "").frame(maxWidth: .infinity, alignment: .leading)
-                    }
+                    Text(verbatim: view.text ?? "")
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .environment(\.isTextSelectable, view.isSelectable)
                 }
                 .scrollDisabled(!view.isScrollEnabled)
             }

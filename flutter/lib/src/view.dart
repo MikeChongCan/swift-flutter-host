@@ -23,6 +23,7 @@ import 'scene.dart';
 import 'scroll.dart';
 import 'semantics.dart';
 import 'text.dart' show paintedBaseline;
+import 'text_selection.dart';
 
 /// Shows the host's scene, including its scroll views and text fields.
 class SwiftView extends StatefulWidget {
@@ -105,6 +106,7 @@ class _SwiftViewState extends State<SwiftView> {
               background(),
               children: [
                 _SceneButtons(host, child: const SizedBox.expand()),
+                if (host.scene.selectableTexts.isNotEmpty) TextSelectionSurfaces(host.scene),
                 for (final node in host.scene.scrolls)
                   _Placed(host.scene, node, key: ValueKey(node.id), accepts: (position) => host.scene.scrollsAt(position).contains(node), child: SceneScroll(host, node)),
                 if (host.scene.hasGestures) Positioned.fill(child: RowGestures(host)),
@@ -226,7 +228,9 @@ class _RenderSceneCanvas extends RenderStack {
   final Scene scene;
   bool _hasGlass;
   bool _hasGlassViews;
-  late final _repaint = Listenable.merge([scene.loadedImages, scene.heldButton, scene.localDrag, scene.indicatorChanges]);
+  late final _repaint = Listenable.merge([
+    scene.loadedImages, scene.heldButton, scene.localDrag, scene.indicatorChanges, scene.textSelectionChanges,
+  ]);
 
   // Measured across a black to white edge behind an iOS partial sheet.
   static final _sheetBlur = ui.ImageFilter.blur(sigmaX: 15, sigmaY: 15);

@@ -53,6 +53,7 @@ final class ReleasedNodes: @unchecked Sendable {
 public final class FlutterBackend: RenderBackend {
     public var supportsCompositing: Bool { true }
     public var supportsLocalTransfer: Bool { true }
+    public var supportsTextSelection: Bool { true }
     private let root: SceneNode
     private let released = ReleasedNodes()
     private var nodes: [Int32: WeakNode] = [:]

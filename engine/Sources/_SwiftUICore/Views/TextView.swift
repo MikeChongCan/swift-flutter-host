@@ -9,7 +9,10 @@ extension Text: View {
     public static func _makeView(view: _GraphValue<Text>, inputs: _ViewInputs) -> _ViewOutputs {
         let inputs = inputs.with(path: "Text")
         let environment = inputs.environment
-        let supportsCustomPaint = inputs.host.renderer.backend.supportsCompositing
+        let backend = inputs.host.renderer.backend
+        let supportsCustomPaint = backend.supportsCompositing
+        let supportsSelection = backend.supportsTextSelection
+        let path = inputs.path
         // Relative dates and timers re-resolve every second while shown.
         var clock: Attribute<Date>?
         if AnyAttribute.withoutDependencies({ view.attribute.value.isTimeDependent }) {
@@ -32,13 +35,19 @@ extension Text: View {
         resolved.setLabel("resolved \(inputs.path)")
         var actions = RenderActions()
         actions.openURL = { url in AnyAttribute.withoutDependencies { environment.value.openURL(url) } }
-        inputs.makeLeafPlatformNode(actions: actions) { .text(resolved.value) }
+        inputs.makeLeafPlatformNode(actions: actions) { [weak backend] in
+            var text = resolved.value
+            if environment.value.isTextSelectable && !text.isRedacted {
+                text.isSelectable = supportsSelection
+                if !supportsSelection { backend?.reportUnsupported("textSelection", path: path) }
+            }
+            return .text(text)
+        }
 
         // A new computer is created when the resolved text changes, but `isEquivalent` compares only
         // the layout-relevant part: a color change never invalidates the parent's layout.
         let services = inputs.services
         let tracer = inputs.tracer
-        let path = inputs.path
         let layout = inputs.makeLayoutAttribute {
             TextLayoutComputer(text: resolved.value, services: services,
                                scale: services.measuresTextInPixels ? environment.value.displayScale : nil, path: path, tracer: tracer)
