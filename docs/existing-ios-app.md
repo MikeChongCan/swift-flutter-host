@@ -51,6 +51,12 @@ points below its controls, inside the safe area.
 
 ## Form rows
 
+On mobile, segmented pickers use the footnote text style and keep labels on one line. Segments share
+the available width equally. Long labels can truncate, so prefer short names in narrow forms.
+
+A menu picker refreshes its selected label when the parent supplies a new selection binding.
+This includes a binding whose getter reads an immutable snapshot and whose setter requests an update.
+
 In a grouped form, `LabeledContent` keeps the leading label and trailing value in separate columns.
 A value built with `if let` can disappear without collapsing the label or the surrounding button.
 Multiple views from either builder stay together in their own column.

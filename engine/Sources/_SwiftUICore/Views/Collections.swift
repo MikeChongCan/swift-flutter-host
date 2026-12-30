@@ -1326,6 +1326,9 @@ public struct Picker<Label: View, SelectionValue: Hashable, Content: View>: View
         _ListTransformView(content: content, transform: { list, inputs in
             list.filtered(in: inputs.subgraph) { AnyHashable(selection.wrappedValue) }
         }, layout: AnyLayout(_ZStackLayout(alignment: .leading)))
+        // The transform is installed when its list is made. A binding built from a value
+        // snapshot gets a new getter on the next selection. Replace only the selected label.
+        .id(selection.wrappedValue)
     }
 
     private var selectedValueName: String? {
@@ -1425,12 +1428,16 @@ public struct Picker<Label: View, SelectionValue: Hashable, Content: View>: View
             case .segmented, .tabs:
                 if interfaceFamily == .phone {
                     let name = MenuItems.title(of: label).0
+                    // The options capture the environment when their list is built,
+                    // before the layout wraps individual segments in selection chrome.
+                    let segments = segmentedOptions
+                        .font(.footnote)
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity)
                     if name.isEmpty {
-                        segmentedOptions.frame(maxWidth: .infinity)
+                        segments
                     } else {
-                        segmentedOptions
-                            .frame(maxWidth: .infinity)
-                            .accessibilityLabel(name)
+                        segments.accessibilityLabel(name)
                     }
                 } else {
                     segmentedOptions
@@ -1490,8 +1497,7 @@ struct _SegmentModifier: ViewModifier {
     func body(content: Content) -> some View {
         if interfaceFamily == .phone {
             content
-                .font(.footnote)
-                .padding(.horizontal, 8)
+                .padding(.horizontal, 4)
                 .frame(maxWidth: .infinity)
                 .frame(minHeight: 28)
                 .background {
