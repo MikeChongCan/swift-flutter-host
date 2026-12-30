@@ -11,6 +11,12 @@ bridge enabled while the app has pending transfers. With it disabled, using
 a background session logs a diagnostic and fails with `URLError.unsupportedURL`.
 Foreground sessions continue to use the regular transport.
 
+With the bridge enabled the plugin supplies an R8 consumer rule for the
+no-argument constructor of generated Room databases. AndroidX Startup
+opens WorkManager's database before Flutter starts. Keeping only the
+class name can leave a release build unable to launch. Apps do not need
+to copy this rule or turn off shrinking.
+
 ```swift
 let settings = URLSessionConfiguration.background(withIdentifier: "media-transfer")
 let session = URLSession(configuration: settings, delegate: delegate, delegateQueue: nil)

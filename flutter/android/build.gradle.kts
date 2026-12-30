@@ -36,6 +36,7 @@ dependencies {
 // final APK. Foreground-only clients can omit that dependency and its bridge.
 if (providers.gradleProperty("swiftHostBackgroundTransfers").orNull != "false") {
     dependencies { implementation("androidx.work:work-runtime:2.10.5") }
+    android.defaultConfig.consumerProguardFiles("workmanager.pro")
     androidComponents.onVariants { variant ->
         variant.sources.java?.addStaticSourceDirectory("src/transfers/java")
     }
