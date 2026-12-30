@@ -4,6 +4,7 @@ import android.security.NetworkSecurityPolicy;
 import androidx.annotation.Keep;
 import java.io.IOException;
 import java.net.ConnectException;
+import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.net.SocketTimeoutException;
@@ -28,13 +29,29 @@ import javax.net.ssl.SSLSocketFactory;
   static { timeouts.setRemoveOnCancelPolicy(true); }
 
   private final AtomicBoolean cancelled = new AtomicBoolean();
-  private volatile Socket socket = new Socket();
+  private volatile Socket socket;
 
   @Keep int connect(byte[] name, int port, int timeout) {
+    long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeout);
+    IOException failure = new ConnectException("No address accepted the connection");
     try {
-      socket.connect(new InetSocketAddress(new String(name, StandardCharsets.UTF_8), port), timeout);
-      socket.setTcpNoDelay(true);
-      return 0;
+      for (InetAddress address : InetAddress.getAllByName(new String(name, StandardCharsets.UTF_8))) {
+        long remaining = deadline - System.nanoTime();
+        if (timeout > 0 && remaining <= 0) return -1001;
+        Socket candidate = new Socket();
+        socket = candidate;
+        if (cancelled.get()) { candidate.close(); return -999; }
+        try {
+          candidate.connect(new InetSocketAddress(address, port),
+              timeout == 0 ? 0 : (int)Math.max(1, TimeUnit.NANOSECONDS.toMillis(remaining)));
+          candidate.setTcpNoDelay(true);
+          return 0;
+        } catch (IOException error) {
+          failure = error;
+          candidate.close();
+        }
+      }
+      return code(failure);
     } catch (IOException error) { return code(error); }
     catch (IllegalArgumentException error) { return -1000; }
   }
@@ -93,7 +110,10 @@ import javax.net.ssl.SSLSocketFactory;
   }
 
   private void closeSocket() {
-    try { socket.close(); } catch (IOException ignored) {}
+    Socket running = socket;
+    if (running != null) {
+      try { running.close(); } catch (IOException ignored) {}
+    }
   }
 
   @Keep static boolean permitsCleartext(byte[] name) {

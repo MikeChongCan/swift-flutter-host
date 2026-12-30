@@ -131,7 +131,7 @@ jobs:
       - run: swift test --package-path engine --filter 'CompatTests|SwiftUIUIKitTests|SwiftUIPhotosUITests|SwiftUIUserNotificationsTests'
       - run: swift test --package-path addons/PostHog
       - run: swift test --package-path data
-      # Android has the same Foundation. The other checks of hostnet-check are for the stand-in on Windows (docs/http.md).
+      # Android uses the same FoundationNetworking task APIs. Gate 0 also exercises the Android plugin.
       - name: Web requests
         working-directory: hostnet
         run: |
@@ -139,7 +139,13 @@ jobs:
           swift build
           rust/target/release/examples/server 18080 &
           sleep 1
-          .build/debug/hostnet-check 18080 only=bytes,stream,cancel
+          .build/debug/hostnet-check 18080 only=portable-policy,bytes,stream,cancel,upload,upload-completion,streamed-upload
+          python3 tests/sockets.py .build/debug/hostnet-check
+          scratch=$(mktemp -d)
+          trap 'rm -rf "$scratch"' EXIT
+          curl -fsSL https://repo.maven.apache.org/maven2/org/json/json/20250517/json-20250517.jar -o "$scratch/json.jar"
+          javac -cp "$scratch/json.jar" -d "$scratch" ../flutter/android/src/main/java/dev/swift_host/TransferHTTP.java tests/BackgroundHTTPCheck.java
+          java -cp "$scratch:$scratch/json.jar" dev.swift_host.BackgroundHTTPCheck
       - name: Record Swift Build task times
         if: always() && !cancelled()
         shell: bash

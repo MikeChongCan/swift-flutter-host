@@ -59,8 +59,9 @@ PATH_JOBS = (
     (("data/Tests/", "engine/Tests/"), {"linux", "mac"}),
     (("tests/FlutterBackendTests/",), {"mac"}),
     (("hostnet/rust/",), WINDOWS | {"http", "linux"}),
+    (("hostnet/",), ARCHIVES | {"linux"}),
     (("addons/PostHog/",), {"linux"}),
-    (("Package.swift", "Package.resolved", "Sources/", "data/", "engine/", "hostnet/"), ARCHIVES),
+    (("Package.swift", "Package.resolved", "Sources/", "data/", "engine/"), ARCHIVES),
     (("flutter/test/", "tests/gate0/app/test/"), {"dart"}),
     (("flutter/",), ARCHIVES | {"dart"}),  # Both archives ship the Flutter package.
     (("tests/gate0/",), CONSUMER | {"dart", "windows"}),

@@ -45,6 +45,7 @@ final class TransferHTTP {
 
   static URL address(String source) throws IOException {
     try {
+      if (source.length() > 8192) throw new Refused(-1000, "transfer address is too long");
       URI uri = new URI(source);
       if ((!"https".equalsIgnoreCase(uri.getScheme()) && !"http".equalsIgnoreCase(uri.getScheme()))
           || uri.getHost() == null || uri.getRawUserInfo() != null || uri.getRawFragment() != null) {
@@ -70,6 +71,9 @@ final class TransferHTTP {
       throw new Refused(-1002, "unsupported background transfer method");
     }
     JSONObject headers = request.getJSONObject("headers");
+    if (headers.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 32 * 1024) {
+      throw new Refused(-1000, "request headers exceed the background transfer limit");
+    }
     for (Iterator<String> keys = headers.keys(); keys.hasNext();) {
       String key = keys.next();
       String value = headers.getString(key);
@@ -83,10 +87,13 @@ final class TransferHTTP {
   }
 
   private static JSONObject response(HttpURLConnection connection, URL url, int status, long length)
-      throws JSONException {
+      throws IOException, JSONException {
     JSONObject headers = new JSONObject();
     for (Map.Entry<String, List<String>> field : connection.getHeaderFields().entrySet()) {
       if (field.getKey() != null) headers.put(field.getKey(), String.join(", ", field.getValue()));
+    }
+    if (headers.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 32 * 1024) {
+      throw new Refused(-1011, "response headers exceed the background transfer limit");
     }
     return new JSONObject().put("url", url.toExternalForm()).put("status", status).put("headers", headers)
         .put("length", length).put("etag", connection.getHeaderField("ETag"))

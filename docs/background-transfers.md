@@ -1,25 +1,34 @@
 # Background URLSession on Android
 
-Design only. Keep `URLSessionConfiguration.background(withIdentifier:)` unavailable until the host can recover a transfer without Dart or Swift running. The proposed implementation uses an app-owned Kotlin worker and AndroidX WorkManager. A foreground URLSession cannot provide that recovery.
+Use `URLSessionConfiguration.background(withIdentifier:)` with a stable, nonempty identifier. Use a download task or a file upload task, then call `resume()`. The Flutter Android host registers the WorkManager bridge when it loads the Swift library. WorkManager runs transfers with the application context and can run before Flutter or Swift starts.
 
-## Contract
+```swift
+let settings = URLSessionConfiguration.background(withIdentifier: "media-transfer")
+let session = URLSession(configuration: settings, delegate: delegate, delegateQueue: nil)
+session.downloadTask(with: request).resume()
+```
 
-| Apple-facing behavior | Android commitment |
-|---|---|
-| Named session, file upload or download, task enumeration and cancellation | Reopen the same app-private task ledger by session identifier. Assign a stable integer task ID before returning a suspended task. Enumerate from the ledger, including work waiting for constraints. |
-| Transfer survives process death | Persist inputs before scheduling unique work. Reconcile unfinished tasks on worker startup and app launch, including after reboot and first unlock. Android can stop and retry an attempt. Force-stop blocks progress until the app can run again. Uninstall or clearing app data removes local recovery state. |
-| Scheduling, progress and completion | Request network and power constraints. No deadline or continuous execution guarantee. Report durable byte counts on reattachment. No promise to launch a Flutter UI or run Swift delegates in a dead process. |
-| Delegate decisions | Persist an explicit allowed policy before starting. Refuse a transfer requiring live challenges, custom server trust or an unavailable decision. Never assume approval while disconnected. |
+Keep the session and its delegate while the app is running. Recreate the session with the same identifier to recover pending tasks and callbacks after the process restarts. Use only one live session for an identifier. `getAllTasks` returns the original task IDs and includes tasks waiting for WorkManager constraints. IDs are unique within the app's transfer ledger.
 
-## Execution and recovery
+## Transfer policy
 
-1. On resume, stage an immutable upload or reserve a download in private no-backup storage. Commit the session, account generation, task ID, request metadata, byte limit, validators, state and cancellation generation in SQLite. Protect sensitive metadata with Android Keystore. Pass only an opaque row ID to WorkManager. Reconcile a crash between commit and enqueue with unique work and an atomic claim.
-2. Use platform HTTPS validation. Check redirects before following, cap hops and strip credentials across origins. Stream to a partial file, enforcing the byte limit even without Content-Length. Resume a download only after validating the range and representation validator. Otherwise restart it. Retry transient failures with bounded backoff. Retry an ambiguous upload only with a server-supported idempotency key or resumable protocol.
-3. Cancel by persisting a tombstone before stopping the worker and closing its transport. On sign-out invalidate the account generation first. Recheck both generations before each attempt, file publication and callback. Atomically rename a completed file within its staging directory. Recover an interrupted rename by reconciling the file and ledger. Remove orphaned files after reconciliation.
-4. Commit a single terminal result per task. On session reattachment, drain ordered events on the main thread inside a Dart call. Keep the download until its file delegate returns. Acknowledge the event, then release the file and finish the session event batch. Deduplicate by event ID. A crash between callback and acknowledgement can replay that callback, so recipients must handle duplicates.
+- Downloads use GET or HEAD. Uploads use a staged file and POST, PUT, DELETE or OPTIONS. The worker uses the TLS and cleartext policy of the Android app, with any Authorization or Cookie fields explicitly set in the request. A transfer that requires a live authentication decision fails. Custom protocol handlers, live challenges, cookie-jar updates and app-supplied server trust are available only through their foreground APIs.
+- A download can follow up to five same-origin redirects. An upload fails on a redirect, since the first destination may have already accepted the body. Cross-origin redirects fail before a request can reach the new origin.
+- The worker stages at most 256 MiB per upload or download. An upload response body can be up to 8 MiB. It checks byte limits while streaming, including responses without Content-Length. An upload has an immutable private copy before the work is queued.
+- WorkManager waits for network and battery constraints. Discretionary transfers also require charging and an unmetered network. With cellular access disabled, the worker checks the selected transport and refuses cellular or an opaque VPN route.
+- A worker attempt is limited to nine minutes and can end earlier when Android stops it. A download can retry up to four attempts. The worker resumes at a durable offset only when the server returns the matching strong ETag and a complete validated range; otherwise it restarts the GET. An upload with an ambiguous outcome completes with a connection error. Reconcile any server-side result before asking the app to issue a new upload.
+- Call `cancel()` to retire a task. Call `invalidateAndCancel()` when signing out of the account that owns a session identifier. The ledger retires that session generation before stopping its work. A new session with the same name gets a new generation. Suspension of an active upload ends it with a connection error for the same reason as an interrupted upload.
 
-Use [persistent work](https://developer.android.com/develop/background-work/background-tasks/persistent) for deferrable transfers. [Long-running workers](https://developer.android.com/develop/background-work/background-tasks/persistent/how-to/long-running) need a visible foreground notification and applicable service permissions. Android 16 job quotas can still stop them. Evaluate a user-initiated data transfer job for large, explicitly requested transfers.
+## Results and recovery
 
-## Release checks
+Progress checkpoints and encrypted request and response metadata live in app-private, no-backup storage. WorkManager receives an opaque job identifier. A worker checks the ledger before claiming an attempt and before publishing a result. Publication uses a prepared record and an atomic rename. The next worker can finish publishing across an interruption without sending another HTTP request.
 
-On a phone, interrupt each durable transition, kill and restart the process, reboot, force-stop and reopen, switch networks, cancel during publication and sign out during retry. Verify task identity, byte limits, cross-origin refusal, no duplicate server writes, replay-safe completion and cleanup. Test quota exhaustion separately. No runtime support is claimed by this design.
+When the app reopens the named session, pending delegate events run on its delegate queue. In `didFinishDownloadingTo`, copy or move the file before returning. An async download returns a temporary copy that the caller owns. The host acknowledges the result after its callback. Process death between callback and acknowledgement can replay the callback; use the session identifier and task ID to make handling idempotent. Completion-handler closures are process-local. Use a session delegate to receive results across a process restart.
+
+Background data tasks, in-memory uploads and raw stream or WebSocket tasks fail with an unsupported-URL error. Reopen the app and attach the named session to receive Swift callbacks. A force-stop prevents work until Android allows the app to run again. Clearing app data or uninstalling removes its ledger.
+
+## Checks
+
+Gate 0's `http-policy` case uses loopback to check durable task enumeration, pre-start cancellation, download and file upload with progress. On a phone, separately interrupt the worker during transfer and result publication. Reopen the session, reboot, force-stop and switch networks. Check stable IDs, cancellation, safe range restart, playback of a pending completion and the absence of repeated uploads. Keep the app's normal loopback and network security policy in production.
+
+[Persistent work](https://developer.android.com/develop/background-work/background-tasks/persistent) describes Android's scheduling and force-stop behavior.

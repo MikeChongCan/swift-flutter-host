@@ -63,13 +63,50 @@ open class URLSessionConfiguration: NSObject, NSCopying, @unchecked Sendable {
 #elseif canImport(FoundationNetworking)
 import FoundationNetworking
 
-extension URLSessionConfiguration {
-    /// Always false: without a network a request fails at once. Setting true is written to the log, once.
+extension FoundationNetworking.URLSessionConfiguration {
+    /// Foreground requests cannot wait: without a network a request fails at once. Setting true is written to the log, once.
     public var waitsForConnectivity: Bool {
-        get { false }
-        set { if newValue { _ = Self.sayThatNothingWaits } }
+        get { identifier != nil }
+        set { if newValue && identifier == nil { _ = Self.sayThatNothingWaits } }
     }
 
     private static let sayThatNothingWaits: Void = NSLog("not supported here: URLSessionConfiguration.waitsForConnectivity = true")
+}
+#endif
+
+#if os(Android)
+/// Android adds a durable WorkManager configuration to Foundation's foreground settings.
+public final class URLSessionConfiguration: FoundationNetworking.URLSessionConfiguration, @unchecked Sendable {
+    private init(copying source: FoundationNetworking.URLSessionConfiguration, identifier: String? = nil) {
+        super.init()
+        self.identifier = identifier
+        requestCachePolicy = source.requestCachePolicy
+        timeoutIntervalForRequest = source.timeoutIntervalForRequest
+        timeoutIntervalForResource = source.timeoutIntervalForResource
+        networkServiceType = source.networkServiceType
+        allowsCellularAccess = source.allowsCellularAccess
+        isDiscretionary = source.isDiscretionary
+        httpShouldUsePipelining = source.httpShouldUsePipelining
+        httpShouldSetCookies = source.httpShouldSetCookies
+        httpCookieAcceptPolicy = source.httpCookieAcceptPolicy
+        httpAdditionalHeaders = source.httpAdditionalHeaders
+        httpMaximumConnectionsPerHost = source.httpMaximumConnectionsPerHost
+        httpCookieStorage = source.httpCookieStorage
+        protocolClasses = source.protocolClasses
+        urlCache = source.urlCache
+        urlCredentialStorage = source.urlCredentialStorage
+        connectionProxyDictionary = source.connectionProxyDictionary
+    }
+
+    public override class var `default`: URLSessionConfiguration { URLSessionConfiguration(copying: .default) }
+    public override class var ephemeral: URLSessionConfiguration { URLSessionConfiguration(copying: .ephemeral) }
+    public class func background(withIdentifier identifier: String) -> URLSessionConfiguration {
+        URLSessionConfiguration(copying: .default, identifier: identifier)
+    }
+
+    public override func copy() -> Any { copy(with: nil) }
+    public override func copy(with zone: NSZone? = nil) -> Any {
+        URLSessionConfiguration(copying: self, identifier: identifier)
+    }
 }
 #endif

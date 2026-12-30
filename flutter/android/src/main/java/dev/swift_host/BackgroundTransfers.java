@@ -144,7 +144,8 @@ import javax.crypto.spec.GCMParameterSpec;
     }
     if (op.equals("list")) {
       JSONArray tasks = new JSONArray();
-      for (Job task : tasks("session=? AND generation=?", session, Long.toString(generation))) {
+      String[] parameters = {session, Long.toString(generation), Long.toString(command.optLong("id", 0))};
+      for (Job task : tasks("session=? AND generation=? AND id>?", parameters, "64")) {
         tasks.put(snapshot(task));
       }
       return result.put("tasks", tasks);
@@ -329,7 +330,7 @@ import javax.crypto.spec.GCMParameterSpec;
     for (File file : files) {
       String[] parts = file.getName().split("\\.", 2);
       if (parts.length == 2 && parts[0].matches("[0-9]+")
-          && (task("id=?", parts[0]) == null || (parts[1].startsWith("stage-")
+          && (task("id=?", parts[0]) == null || ((parts[1].startsWith("stage-") || parts[1].startsWith("delivery-"))
               && file.lastModified() < System.currentTimeMillis() - TimeUnit.DAYS.toMillis(1)))) {
         file.delete();
       }
@@ -473,8 +474,12 @@ import javax.crypto.spec.GCMParameterSpec;
   }
 
   private List<Job> tasks(String where, String... args) {
+    return tasks(where, args, null);
+  }
+
+  private List<Job> tasks(String where, String[] args, String limit) {
     List<Job> found = new ArrayList<>();
-    try (Cursor cursor = ledger.getReadableDatabase().query("tasks", TASK_COLUMNS, where, args, null, null, "id")) {
+    try (Cursor cursor = ledger.getReadableDatabase().query("tasks", TASK_COLUMNS, where, args, null, null, "id", limit)) {
       while (cursor.moveToNext()) found.add(read(cursor));
     }
     return found;

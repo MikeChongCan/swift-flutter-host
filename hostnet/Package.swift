@@ -20,7 +20,10 @@ let package = Package(
         .target(name: "ServerTrust"),
         .target(name: "CPinnedHTTPS", linkerSettings: ["curl", "ssl", "crypto"].map { .linkedLibrary($0, .when(platforms: [.android, .linux])) }),
         .target(name: "PinnedHTTPS", dependencies: ["CPinnedHTTPS", "ServerTrust"]),
-        .target(name: "CHostNet", linkerSettings: windowsLibraries.map { .linkedLibrary($0, .when(platforms: [.windows])) }),
+        .target(name: "CHostNet", linkerSettings: windowsLibraries.map { .linkedLibrary($0, .when(platforms: [.windows])) } + [
+            .linkedLibrary("ssl", .when(platforms: [.linux])),
+            .linkedLibrary("crypto", .when(platforms: [.android, .linux])),
+        ]),
         .target(name: "HostNet", dependencies: ["CHostNet"]),
         .executableTarget(name: "hostnet-check", dependencies: ["HostNet"], swiftSettings: seesHostNet),
     ]
