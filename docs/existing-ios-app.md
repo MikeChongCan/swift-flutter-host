@@ -24,6 +24,12 @@ For new local storage use [LocalData](local-data.md) on every platform. Off Appl
 
 Check [API status](API-STATUS.md) to see what compiles today and what Flutter draws without a report.
 
+## Navigation stacks
+
+A direct `NavigationLink(destination:label:)` pushes a view without writing a private identifier to the app’s
+bound path. This also works above value destinations in a typed collection or a `NavigationPath`. Back pops
+the top view first. Replacing the data path programmatically discards the direct views from the old path.
+
 ## Platform checks (`#if`)
 
 When a file needs different code on Apple platforms versus Android and Windows:

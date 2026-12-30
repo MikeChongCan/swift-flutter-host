@@ -161,9 +161,34 @@ public struct NavigationStack<Root: View>: View {
         self.externalPath = Binding(get: { path.wrappedValue.elements }, set: { path.wrappedValue.elements = $0 })
     }
 
-    private var path: Binding<[AnyHashable]> { externalPath ?? $internalPath }
+    /// A bound path contains the app's data. Direct links also need entries in the visible
+    /// stack, but their private identifiers cannot be written into a typed collection.
+    private var path: Binding<[AnyHashable]> {
+        guard let externalPath else { return $internalPath }
+        let pages = $internalPath
+        return Binding(get: {
+            let values = externalPath.wrappedValue
+            let mixed = pages.wrappedValue
+            guard !mixed.isEmpty, mixed.filter({ !($0.base is _DirectDestinationID) }) == values else { return values }
+            return mixed
+        }, set: { next, transaction in
+            let values = next.filter { !($0.base is _DirectDestinationID) }
+            let mixed = next.count == values.count ? [] : next
+            if pages.wrappedValue != mixed { pages.transaction(transaction).wrappedValue = mixed }
+            if externalPath.wrappedValue != values { externalPath.transaction(transaction).wrappedValue = values }
+        })
+    }
 
-    @ViewBuilder public var body: some View {
+    public var body: some View {
+        stack.onChange(of: path.wrappedValue) { _, active in
+            // An external replacement invalidates the old direct pages, even if the same
+            // data path is subsequently restored. Release their destination builders too.
+            if externalPath != nil, !internalPath.isEmpty, internalPath != active { internalPath = [] }
+            if !destinations.direct.isEmpty { destinations.direct = destinations.direct.filter { active.contains($0.key) } }
+        }
+    }
+
+    @ViewBuilder private var stack: some View {
         let path = self.path
         let depth = path.wrappedValue.count
         let destinations = self.destinations
