@@ -99,7 +99,7 @@ public final class DirectoryWatcher: @unchecked Sendable {
                 let child = folder == "/" ? "/" + name : folder + "/" + name
                 var info = stat()
                 // lstat: a link to a folder isn't followed, as FSEvents doesn't.
-                if lstat(child, &info) == 0, info.st_mode & S_IFMT == S_IFDIR { stack.append(child) }
+                if lstat(child, &info) == 0, info.st_mode & mode_t(S_IFMT) == mode_t(S_IFDIR) { stack.append(child) }
             }
         }
     }
