@@ -238,6 +238,19 @@ struct AttributeGraphTests {
         #expect(derived.isDestroyed)
     }
 
+    @Test func conformanceIndexAllowsConformingValuesOnEveryWordSize() {
+        struct Row: ComparisonTestProtocol {}
+        enum Page: ComparisonTestProtocol { case first }
+        let index = ConformanceIndex((any ComparisonTestProtocol).self)
+        #expect(index.mayContain(Row.self))
+        #expect(index.mayContain(Page.self))
+        if MemoryLayout<Int>.size == 4 {
+            // On 32-bit platforms all decisions belong to the runtime.
+            #expect(index.mayContain(Int.self))
+            #expect(index.mayContain((() -> Void).self))
+        }
+    }
+
     @Test func existentialFieldComparison() {
         // A struct holding a non-class protocol existential: comparing must open the payload, not
         // re-box the existential (that recursed until the stack overflowed).
