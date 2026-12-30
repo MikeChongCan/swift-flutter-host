@@ -76,9 +76,11 @@ extension Drawing on Writer {
 }
 
 /// The colour of one pixel of a scene of 100 x 100.
-Future<int Function(int x, int y)> pixels(Scene scene, {double scale = 1}) async {
+Future<int Function(int x, int y)> pixels(Scene scene, {double scale = 1, ui.Rect? bounds}) async {
   final recorder = ui.PictureRecorder();
-  scene.paint(ui.Canvas(recorder)..scale(scale));
+  final canvas = ui.Canvas(recorder)..scale(scale);
+  if (bounds != null) canvas.clipRect(bounds);
+  scene.paint(canvas);
   final picture = recorder.endRecording();
   final image = await picture.toImage(100, 100);
   picture.dispose();

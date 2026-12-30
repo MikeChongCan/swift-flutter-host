@@ -1,3 +1,5 @@
+import 'dart:ui' show Rect;
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:swift_host/swift_host.dart';
 import 'drawing.dart';
@@ -82,6 +84,89 @@ void main() {
     w..children(0, [1, 2])..children(2, [3])..children(3, [4]);
     final pixel = await pixels(Scene()..apply(w.batch(minor: 2)));
     expect(pixel(50, 50), 0xFF00FF00);
+  });
+
+  test('an opaque strip leaves only the fading edge in the source layer', () async {
+    Future<(int Function(int, int), int)> draw({int color = blue, double width = 100, bool grouped = false, Rect? bounds}) async {
+      final w = Writer();
+      w.node(1, 0x65, [0, 0, 100, 100], () {});
+      w.node(2, 2, [0, 0, 100, 100], () => w.u32(red));
+      w.node(3, 0x66, [0, 0, 100, 100], () {});
+      w.node(5, 2, [0, 0, width, 80], () => w.u32(color));
+      w.node(6, 5, [0, 80, 100, 10], () => w
+        ..rectangle(0, 0, 100, 10)
+        ..f32s([100, 10])
+        ..gradient(0, [.5, 0, .5, 1], [(0, blue), (1, clear)])
+        ..color(null)
+        ..line(0));
+      w.node(7, 2, [0, 90, 100, 10], () => w.u32(clear));
+      w.node(8, 0x67, [0, 0, 100, 100], () {});
+      w..children(0, [1])..children(1, [2, 3])..children(3, [grouped ? 8 : 5, 6, 7]);
+      if (grouped) w.children(8, [5]);
+      final stats = SceneProfile();
+      final scene = Scene()..profile = stats..apply(w.batch(minor: 2));
+      final pixel = await pixels(scene, bounds: bounds);
+      scene.dispose();
+      return (pixel, stats.maskPixels);
+    }
+
+    final (fade, area) = await draw();
+    final (reference, full) = await draw(grouped: true);
+    expect(full, 10000);
+    expect(area, inInclusiveRange(1000, 1200));
+    final (clipped, clippedArea) = await draw(bounds: const Rect.fromLTWH(0, 0, 100, 100));
+    expect(clippedArea, area);
+    for (var y = 0; y < 100; y++) {
+      for (var x = 0; x < 100; x++) {
+        expect(fade(x, y), reference(x, y), reason: 'pixel $x, $y');
+        expect(clipped(x, y), reference(x, y), reason: 'clipped $x, $y');
+      }
+    }
+    expect(fade(50, 79), red);
+    expect(fade(50, 84) >> 24, inInclusiveRange(120, 150));
+    expect(fade(50, 90), clear);
+    final (partial, partialArea) = await draw(color: 0x800000ff);
+    expect(partial(0, 0), near(0x80ff0000));
+    expect(partialArea, full);
+    final (narrow, narrowArea) = await draw(width: 80);
+    expect(narrow(90, 0), clear);
+    expect(narrowArea, full);
+  });
+
+  test('mask edges erase overflow at fractional origins on all four sides', () async {
+    const ratio = 2.5;
+    for (final (solid, fade) in const <(List<double>, List<double>)>[
+      ([0, 0, 30, 24], [0, 24, 30, 6]),
+      ([0, 6, 30, 24], [0, 0, 30, 6]),
+      ([0, 0, 24, 30], [24, 0, 6, 30]),
+      ([6, 0, 24, 30], [0, 0, 6, 30]),
+    ]) {
+      Future<int Function(int, int)> draw(bool grouped) async {
+        final w = Writer();
+        w.node(1, 0x65, [4.25, 3.75, 30, 30], () {});
+        w.node(2, 2, [-6, -6, 42, 42], () => w.u32(red));
+        w.node(3, 0x66, [0, 0, 30, 30], () {});
+        w.node(4, 2, solid, () => w.u32(blue));
+        w.node(5, 2, fade, () => w.u32(0x800000ff));
+        w.node(6, 0x67, [0, 0, 30, 30], () {});
+        w..children(0, [1])..children(1, [2, 3])..children(3, [grouped ? 6 : 4, 5]);
+        if (grouped) w.children(6, [4]);
+        final stats = SceneProfile();
+        final scene = Scene()..pixelRatio = ratio..profile = stats..apply(w.batch(minor: 2));
+        final pixel = await pixels(scene, scale: ratio);
+        scene.dispose();
+        expect(stats.maskPixels, grouped ? 5625 : inInclusiveRange(1000, 1500));
+        return pixel;
+      }
+      final actual = await draw(false), reference = await draw(true);
+      expect(actual(5, 5), clear);
+      expect(actual(50, 50), red);
+      for (var y = 0; y < 100; y++) {
+        for (var x = 0; x < 100; x++) {
+          expect(actual(x, y), reference(x, y), reason: 'strip $solid pixel $x, $y');
+        }
+      }
+    }
   });
 
   test('the status bar samples the header through a black mask', () async {

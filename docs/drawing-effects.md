@@ -15,6 +15,12 @@ Linear, radial, angular, elliptical and mesh gradients draw into shapes and Canv
 
 Shapes support drop and inner shadows. Canvas shadow filters also support `shadowOnly`, `shadowAbove`, inverted alpha and separate compositing. An inverted `shadowAbove` using `sourceAtop` creates an inner shadow. `plusDarker` as a shadow filter's internal blend mode reports a limitation. Canvas still reports asynchronous and opaque rendering options, linear color modes, blur dithering and unsupported image shading.
 
+## Edge masks
+
+A plain mask made from an opaque strip and a fading edge can use a smaller source layer. The renderer clips the destination to the bounds of the visible fills, then uses destination-in only along the remaining edge with one physical pixel of overlap. Masks with groups, transforms, shadows or paths extending outside the fill frame keep the general compositing path.
+
+The optional `SceneProfile.maskPixels` counts the recorded source area inside mask frames in physical pixels. This describes drawing coverage. Actual graphics memory depends on sampling, depth buffers, resolves and how the renderer reuses render targets.
+
 ## `plusDarker`
 
 The Flutter runtime shader blends each overlapping color channel with `max(0, source + destination - 1)`. It preserves source and destination contributions outside the overlap and applies source-over alpha. This works inside Canvas drawing layers and when an ordinary Swift scene owns its backdrop. A separate Flutter widget, live glass or an isolated effect between the scene and a `plusDarker` view can prevent backdrop access. Such scenes report and use normal compositing for that blend. A capture is limited to 4096 pixels per axis. Each blend operation rasterizes a source and a destination, so this mode has a higher render cost than a native Flutter blend mode.
