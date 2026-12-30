@@ -65,7 +65,11 @@ On Windows, register the application's protocol in the package manifest or insta
 
 `submitLabel` selects the IME action for a single-line field. Flutter maps Done, Go, Send, Search, Return and Next. The IME decides the displayed text. Join, Route, Continue and multiline labels are reported. The existing `onSubmit` action still handles submission.
 
-Hardware keys go to the focused view's `onKeyPress` handlers first. An unhandled key down can activate a button's `keyboardShortcut` in the front presentation. Control maps to Command and Meta maps to Control on Android and Windows. Plain typing stays with the focused editor. Shortcut localization and focus rings are reported where requested.
+Hardware keys go to the focused view's `onKeyPress` handlers first. An unhandled key down can activate a button's `keyboardShortcut` in the front presentation. Flutter then checks enabled buttons and toggles in scene `commands`, including nested menus. These commands read the focused view's current values. A sheet permits scene shortcuts with Command, Control or Option. Alerts, menus and full-screen presentations block them. Plain typing stays with the focused editor. Shortcut localization and focus rings are reported where requested.
+
+On Android and Windows, Control maps to Command and Meta maps to Control. Holding and releasing modifiers also drives `onModifierKeysChanged` without a focused control. The host clears held modifiers when the scene becomes inactive. On the wire, key interest on node zero covers the window. A hardware key event with scalar −1 carries only the modifier flags.
+
+Focus events from SwiftUI text fields and editors drive the UIKit begin/end editing notifications. During editing, the window contains a `UITextField` (including secure fields) or `UITextView` (editors) with `isFirstResponder` set. The ending notification still identifies that input and its window. The host retains responsibility for rendering, editing and focus requests. The notifications carry no text.
 
 ## Accessibility details
 

@@ -68,6 +68,7 @@ public final class FlutterBackend: RenderBackend {
     /// Shortcut closures read the current environment after the graph has settled.
     private var changedButtons: [WeakNode] = []
     private var shortcutNodes: Set<Int32> = []
+    private var wantsWindowKeys = false
 
     /// The field whose text Dart and Swift exchange directly: batches do not carry its text (plan, rule 20).
     var focusedField: Int32?
@@ -89,11 +90,16 @@ public final class FlutterBackend: RenderBackend {
     public func reportUnsupported(_ name: String, path: ViewPath) { report(name, at: "\(path)") }
 
     public func usesHostEvent(_ name: String, path: ViewPath) {
-        if name != "onOpenURL" && name != "refreshable" { report(name, at: "\(path)") }
+        if name != "onOpenURL" && name != "refreshable" && name != "onModifierKeysChanged" { report(name, at: "\(path)") }
     }
 
     /// Send the window preference and report bars that the scene did not consume.
     func reportWindow(of graph: ViewGraph) {
+        if wantsWindowKeys != graph.needsWindowKeys {
+            wantsWindowKeys = graph.needsWindowKeys
+            begin(.keyInterest, 0)
+            operations.bool(wantsWindowKeys)
+        }
         let preferred = graph.windowConfiguration.preferredColorScheme
         if scheme != preferred {
             scheme = preferred

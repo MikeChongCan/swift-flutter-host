@@ -38,4 +38,25 @@ void main() {
     await tester.sendKeyUpEvent(LogicalKeyboardKey.keyA);
     expect(library.events.where((e) => e.startsWith('key ')), ['key 1 97.0 0.0 1.0 a', 'key 1 97.0 0.0 4.0 ']);
   });
+
+  testWidgets('window commands get Control and its release without a focused view', (tester) async {
+    final writer = Writer()
+      ..op(0x9f, 0)
+      ..u8(1);
+    final library = FakeLibrary(writer.batch(minor: 2));
+    final host = SwiftHost.attach(library);
+    addTearDown(host.close);
+    await tester.pumpWidget(SwiftView(host));
+    await tester.pump();
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.keyG, character: 'g');
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.keyG);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    expect(library.events.where((e) => e.startsWith('key ')), [
+      'key 0 -1.0 8.0 1.0 ',
+      'key 0 103.0 8.0 1.0 g',
+      'key 0 103.0 8.0 4.0 ',
+      'key 0 -1.0 0.0 4.0 ',
+    ]);
+  });
 }

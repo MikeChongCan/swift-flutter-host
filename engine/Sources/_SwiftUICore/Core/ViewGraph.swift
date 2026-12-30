@@ -519,7 +519,12 @@ public final class ViewGraph: AttributeGraphDelegate {
                press.key != .escape { return false }
         }
         guard press.phase == .down else { return false }
-        return performShortcut(KeyboardShortcut(press.key, modifiers: press.modifiers), in: scope)
+        let shortcut = KeyboardShortcut(press.key, modifiers: press.modifiers)
+        if performShortcut(shortcut, in: scope) { return true }
+        // A sheet can offer scene commands, but keeps plain keys (including Escape) for its own controls.
+        if let top = presentations.top,
+           top.kind != .sheet || press.modifiers.intersection([.command, .control, .option]).isEmpty { return false }
+        return performCommandShortcut(shortcut)
     }
 
     /// Routes a key press to `onKeyPress` handlers, innermost (last in tree order) first. Returns
@@ -565,6 +570,7 @@ public final class ViewGraph: AttributeGraphDelegate {
     /// Destroys the hierarchy (runs onDisappear, removes platform views).
     public func tearDown() {
         guard !isTornDown else { return }
+        notifyFocusObserver(nil)
         rootSubgraph.destroy()
         renderer.commit()
         isTornDown = true

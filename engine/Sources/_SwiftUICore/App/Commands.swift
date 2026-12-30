@@ -36,6 +36,38 @@ public enum CommandEntry {
     case standard(String)
 }
 
+extension ViewGraph {
+    /// Scene shortcuts follow the current focused values and disabled state, even between menu presentations.
+    func performCommandShortcut(_ shortcut: KeyboardShortcut) -> Bool {
+        guard !AppRuntime.commands.isEmpty else { return false }
+        if FocusedValuesCenter.shared.activeGraph !== self { FocusedValuesCenter.shared.activate(self) }
+        func run(_ items: [MenuItem]) -> Bool {
+            for item in items {
+                switch item {
+                case .button(_, _, let key, true, _, let action) where key == shortcut:
+                    action()
+                    return true
+                case .toggle(_, let value, let key, true, let set) where key == shortcut:
+                    set(!value)
+                    return true
+                case .submenu(_, _, let children), .section(_, let children):
+                    if run(children) { return true }
+                default: continue
+                }
+            }
+            return false
+        }
+        for entry in AppRuntime.commandEntries() {
+            switch entry {
+            case .group(_, _, let items), .menu(_, let items):
+                if run(items()) { return true }
+            case .standard: continue
+            }
+        }
+        return false
+    }
+}
+
 public struct CommandGroup<Content: View>: Commands {
     let placement: CommandGroupPlacement
     let position: CommandEntry.Position

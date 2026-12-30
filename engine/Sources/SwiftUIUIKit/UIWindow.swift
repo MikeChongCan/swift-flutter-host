@@ -2,7 +2,7 @@ import Foundation
 #if canImport(CoreGraphics)
 import CoreGraphics
 #endif
-import _SwiftUICore
+@_spi(UIKit) import _SwiftUICore
 
 @MainActor
 public final class UIScreen: NSObject {
@@ -19,6 +19,7 @@ open class UIWindow: UIView {
     private var scene: UIWindowScene?
 
     static func of(_ graph: ViewGraph) -> UIWindow {
+        _ = observeFocus
         if let window = graph._window as? UIWindow { return window }
         let window = UIWindow(frame: .zero)
         window.graph = graph
@@ -27,6 +28,35 @@ open class UIWindow: UIView {
         (window.scene, window.windowScene) = (scene, scene)
         if graph._isWindow { scene.connect() }
         return window
+    }
+
+    // The host still draws and edits the text. UIKit identifies the input for the duration
+    // of editing, including while observers handle the end notification.
+    private weak var editingNode: RenderNode?
+    private(set) weak var editingInput: UIView?
+    nonisolated static let observeFocus: Void = ViewGraph.observeFocus { graph, node in
+        guard let node, case .textField(let field) = node.content, field.isEnabled else {
+            (graph._window as? UIWindow)?.finishEditing()
+            return
+        }
+        let window = UIWindow.of(graph)
+        guard window.editingNode !== node else { return }
+        window.finishEditing()
+        let input: UIView = field.isMultiline ? UITextView() : UITextField()
+        window.editingNode = node
+        window.editingInput = input
+        window.addSubview(input)
+        let name = field.isMultiline ? UITextView.textDidBeginEditingNotification : UITextField.textDidBeginEditingNotification
+        NotificationCenter.default.post(name: name, object: input)
+    }
+
+    private func finishEditing() {
+        guard let input = editingInput else { return }
+        editingNode = nil
+        editingInput = nil
+        let name = input is UITextView ? UITextView.textDidEndEditingNotification : UITextField.textDidEndEditingNotification
+        NotificationCenter.default.post(name: name, object: input)
+        input.removeFromSuperview()
     }
 
     open override var window: UIWindow? { self }

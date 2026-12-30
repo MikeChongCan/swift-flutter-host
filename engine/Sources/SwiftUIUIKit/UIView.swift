@@ -8,7 +8,7 @@ import _SwiftUICore
 open class UIResponder: NSObject {
     public override init() { super.init() }
 
-    /// Always false: a view of this module never has the keyboard.
+    /// True for the host's active text input.
     open var isFirstResponder: Bool { false }
 
     @discardableResult
@@ -119,21 +119,28 @@ open class UIView: UIResponder {
     }
 }
 
-/// Only so that code can ask for it: text is entered in SwiftUI's `TextField` and `TextEditor`.
+/// Identifies the host's active text control.
 @MainActor
 public protocol UITextInput: AnyObject {}
 
-/// `UITextField` and `UITextView` are here for these names. SwiftUI's text fields do not post them: reported when an app asks for one.
+/// SwiftUI fields post their begin/end notifications with the input in its window.
 open class UITextField: UIView, UITextInput {
-    public nonisolated static var textDidBeginEditingNotification: Notification.Name { neverPosted("UITextFieldTextDidBeginEditingNotification") }
-    public nonisolated static var textDidEndEditingNotification: Notification.Name { neverPosted("UITextFieldTextDidEndEditingNotification") }
+    public nonisolated static var textDidBeginEditingNotification: Notification.Name { editingName("UITextFieldTextDidBeginEditingNotification") }
+    public nonisolated static var textDidEndEditingNotification: Notification.Name { editingName("UITextFieldTextDidEndEditingNotification") }
+    open override var isFirstResponder: Bool { window?.editingInput === self }
     override var drawsItself: Bool { true }
 }
 
 open class UITextView: UIView, UITextInput {
-    public nonisolated static var textDidBeginEditingNotification: Notification.Name { neverPosted("UITextViewTextDidBeginEditingNotification") }
-    public nonisolated static var textDidEndEditingNotification: Notification.Name { neverPosted("UITextViewTextDidEndEditingNotification") }
+    public nonisolated static var textDidBeginEditingNotification: Notification.Name { editingName("UITextViewTextDidBeginEditingNotification") }
+    public nonisolated static var textDidEndEditingNotification: Notification.Name { editingName("UITextViewTextDidEndEditingNotification") }
+    open override var isFirstResponder: Bool { window?.editingInput === self }
     override var drawsItself: Bool { true }
+}
+
+private func editingName(_ name: String) -> Notification.Name {
+    _ = UIWindow.observeFocus
+    return Notification.Name(name)
 }
 
 func neverPosted(_ name: String) -> Notification.Name {

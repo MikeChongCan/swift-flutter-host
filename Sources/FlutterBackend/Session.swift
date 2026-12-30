@@ -1,6 +1,6 @@
 import CHost
 import Foundation
-import _SwiftUICore
+@_spi(FlutterBackend) import _SwiftUICore
 #if canImport(CoreGraphics)
 import CoreGraphics
 #endif
@@ -21,6 +21,7 @@ public final class Session {
     let backend: FlutterBackend
     let graph: ViewGraph
     private(set) var field: FocusedField?
+    private var focusedNode: Int32?
     private var answer: (field: Int32, answer: FocusedField.Answer)?
     /// Changes for Dart, in order. They stay here until a call hands them over, also from a hidden step.
     private var batch: [UInt8]?
@@ -125,6 +126,10 @@ public final class Session {
         if graph.hasActiveAnimations { graph.renderAnimationFrame() }
         backend.stepReplacements()
         backend.reportWindow(of: graph)
+        if let removed = focusedNode, backend.node(removed) == nil {
+            focusedNode = nil
+            graph.setFocusedNode(nil)
+        }
         if let removed = field?.id, backend.node(removed) == nil {
             field = nil
             backend.focusedField = nil
@@ -189,14 +194,23 @@ public final class Session {
     }
 
     func key(node: Int32, scalar: Double, modifiers: Double, phase: Double, characters: String) {
-        guard let value = UInt32(exactly: scalar), let symbol = Unicode.Scalar(value),
-              let bits = Int(exactly: modifiers), (0...15).contains(bits),
+        guard let bits = Int(exactly: modifiers), (0...15).contains(bits),
               let action = Int(exactly: phase), [1, 2, 4].contains(action) else { return }
+        let flags = EventModifiers(rawValue: bits)
+        // A physical modifier can change on its own, without a KeyEquivalent or any focused view.
+        if scalar == -1 {
+            graph.graph.handlingEvent { graph.receiveModifierFlags(flags) }
+            return
+        }
+        guard let value = UInt32(exactly: scalar), let symbol = Unicode.Scalar(value) else { return }
         let focus = backend.node(node)
         guard node == 0 || focus != nil else { return }
         let press = KeyPress(key: KeyEquivalent(Character(symbol)), characters: characters,
-                             modifiers: EventModifiers(rawValue: bits), phase: KeyPress.Phases(rawValue: action))
-        handledKey = graph.graph.handlingEvent { graph.handleHardwareKey(press, focused: focus) }
+                             modifiers: flags, phase: KeyPress.Phases(rawValue: action))
+        handledKey = graph.graph.handlingEvent {
+            graph.receiveModifierFlags(flags)
+            return graph.handleHardwareKey(press, focused: focus)
+        }
     }
 
     func frame(time: Double, size: CGSize, pixelRatio: CGFloat) {
@@ -237,6 +251,7 @@ public final class Session {
     /// frame follows: apps save in `onChange(of: scenePhase)`.
     func setPhase(_ phase: Phase) {
         if isPhaseUnseen { step(at: sf_monotonic_time()) }
+        if phase != .active { graph.graph.handlingEvent { graph.receiveModifierFlags([]) } }
         isPhaseUnseen = true
         graph.setEnvironment { $0.scenePhase = phase.value }
         let wasVisible = isVisible
@@ -359,6 +374,8 @@ public final class Session {
             let handlers = node.accessibility?.actions ?? []
             if a >= 0, a < Double(handlers.count) { handlers[Int(a)].perform() }
         case .focusGained:
+            focusedNode = id
+            graph.setFocusedNode(node)
             guard case .textField = node.content else { actions.focusChanged?(true); return }
             field = FocusedField(id: id, node: node)
             backend.focusedField = field?.id
@@ -366,6 +383,10 @@ public final class Session {
             if let field { answer = (id, .write(field.observed)) }
             actions.focusChanged?(true)
         case .focusLost:
+            if focusedNode == id {
+                focusedNode = nil
+                graph.setFocusedNode(nil)
+            }
             guard case .textField = node.content else { actions.focusChanged?(false); return }
             if field?.id == id {
                 field = nil
