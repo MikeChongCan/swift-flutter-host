@@ -69,6 +69,14 @@ For HTTPS links, use a verified Android App Link and publish the matching Digita
 
 On Windows, register the application's protocol in the package manifest or installer. Pass the activation URI to Dart on launch and forward later activations to the running instance. Call `host.openURL(uri.toString())` on the UI isolate after `SwiftHost.attach`. The host does not register a protocol or start a second instance on its own.
 
+## Navigation bars on phones
+
+Inside a navigation stack, apply `.toolbar(.hidden, for: .navigationBar)` or
+`.toolbarVisibility(.hidden, for: .navigationBar)` to the page that draws its
+own header. This removes the title, Back button, other top items and their
+reserved height for that page. The bottom bar and system Back still work.
+Use `.navigationBarBackButtonHidden()` to hide just the Back button.
+
 ## Appearance and keyboard
 
 `preferredColorScheme` sets the scheme for a phone presentation. The window follows the system when the preference clears. The status bar uses the color behind it. Fields use the scheme of their own presentation for keyboard appearance and placeholder colors.

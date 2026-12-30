@@ -58,7 +58,8 @@ extension EnvironmentValues {
 
 private struct PhoneBarOptions {
     var mode: NavigationBarItem.TitleDisplayMode = .automatic
-    var hidden = false
+    var hidesBackButton = false
+    var visibility: Visibility = .automatic
 }
 
 struct _NavigationBarOptions: ViewModifier {
@@ -75,7 +76,7 @@ struct _NavigationBarOptions: ViewModifier {
         if family == .phone && (context != nil || isSheet || isCover) {
             content.transformPreference(NavigationBarOptionsKey.self) { options in
                 if mode != .automatic { options.mode = mode }
-                if hidden { options.hidden = true }
+                if hidden { options.hidesBackButton = true }
             }
         } else {
             content._unsupported(mode != .automatic || hidden, api)
@@ -89,7 +90,23 @@ private struct NavigationBarOptionsKey: PreferenceKey {
     static func reduce(value: inout PhoneBarOptions, nextValue: () -> PhoneBarOptions) {
         let next = nextValue()
         if next.mode != .automatic { value.mode = next.mode }
-        if next.hidden { value.hidden = true }
+        if next.hidesBackButton { value.hidesBackButton = true }
+        if next.visibility != .automatic { value.visibility = next.visibility }
+    }
+}
+
+extension View {
+    func _toolbarVisibility(_ visibility: Visibility, bars: [ToolbarPlacement]) -> some View {
+        let automatic = bars.isEmpty || bars.contains(.automatic)
+        let window = automatic || bars.contains(.windowToolbar)
+        let navigation = automatic || bars.contains(.navigationBar)
+        return _windowConfiguration {
+            if window && visibility != .automatic { $0.isToolbarHidden = visibility == .hidden }
+        }
+        .transformPreference(NavigationBarOptionsKey.self) { options in
+            // Each level consumes its own preference. A more specific choice inside wins.
+            if navigation && options.visibility == .automatic { options.visibility = visibility }
+        }
     }
 }
 
@@ -308,7 +325,7 @@ private struct _PhoneNavigationBar: View {
         let leading = items.filter { $0.phonePlacement == .leading }
         let trailing = trailingItems(from: items)
         let principal = items.filter { $0.phonePlacement == .principal }
-        let back = options.hidden ? nil : pop
+        let back = options.hidesBackButton ? nil : pop
         let large = principal.isEmpty && title != nil && (options.mode == .large || (options.mode == .automatic && !titleLeads && (isSheet || !inlineByDefault)))
         let height = PhoneMetrics.Bar.largeTitleHeight(typeSize)
         // A refresh reserves space above the large title, while a normal
@@ -324,7 +341,7 @@ private struct _PhoneNavigationBar: View {
         let travel = height - PhoneMetrics.inlineBarGap
         let collapsed = !large || offset >= travel
         return Group {
-          if title != nil || back != nil || !leading.isEmpty || !trailing.isEmpty || !principal.isEmpty {
+          if options.visibility != .hidden, title != nil || back != nil || !leading.isEmpty || !trailing.isEmpty || !principal.isEmpty {
             let dimmed = source.dimmed.value
             VStack(spacing: 0) {
                 PhoneBarLayout(titleLeads: titleLeads && principal.isEmpty) {
