@@ -112,7 +112,6 @@ public class UNNotificationTrigger: NSObject, @unchecked Sendable {
 public final class UNCalendarNotificationTrigger: UNNotificationTrigger, @unchecked Sendable {
     public let dateComponents: DateComponents
 
-    /// `repeats` is reported: only the next time is set.
     public init(dateMatching dateComponents: DateComponents, repeats: Bool) {
         self.dateComponents = dateComponents
         super.init(repeats: repeats)
@@ -142,6 +141,53 @@ public final class UNCalendarNotificationTrigger: UNNotificationTrigger, @unchec
         func two(_ number: Int?) -> String { String(format: "%02d", number ?? 0) }
         return String(format: "%04d", parts.year ?? 0) + "-\(two(parts.month))-\(two(parts.day))T\(two(parts.hour)):\(two(parts.minute)):\(two(parts.second))"
     }
+
+    func repeatDate(for date: Date) throws -> NotificationCalendarRepeat {
+        let parts = dateComponents
+        let hasDayOfYear: Bool
+        if #available(macOS 15, iOS 18, tvOS 18, watchOS 11, visionOS 2, *) {
+            hasDayOfYear = parts.dayOfYear != nil
+        } else {
+            hasDayOfYear = false
+        }
+        guard [Calendar.Identifier.gregorian, .iso8601].contains(calendar.identifier),
+              parts.era == nil || parts.era == 1,
+              parts.weekOfYear == nil, parts.weekOfMonth == nil, parts.yearForWeekOfYear == nil,
+              !hasDayOfYear, parts.quarter == nil, parts.nanosecond == nil || parts.nanosecond == 0,
+              parts.isLeapMonth != true,
+              parts.weekdayOrdinal == nil || parts.weekday != nil else {
+            UnsupportedNotes.shared.add("UNCalendarNotificationTrigger: calendar or components for a repeating trigger")
+            throw UNError(.notificationInvalidNoDate)
+        }
+        let fields = [
+            "year": parts.year, "month": parts.month, "day": parts.day,
+            "weekday": parts.weekday, "weekdayOrdinal": parts.weekdayOrdinal,
+            "hour": parts.hour, "minute": parts.minute, "second": parts.second,
+        ].compactMapValues { $0 }
+        return NotificationCalendarRepeat(fields: fields, zone: localTime(date) == nil ? calendar.timeZone.identifier : nil)
+    }
+}
+
+public final class UNTimeIntervalNotificationTrigger: UNNotificationTrigger, @unchecked Sendable {
+    public let timeInterval: TimeInterval
+    private let scheduledAt: Date?
+
+    public convenience init(timeInterval: TimeInterval, repeats: Bool) {
+        self.init(timeInterval: timeInterval, repeats: repeats, scheduledAt: nil)
+    }
+
+    fileprivate init(timeInterval: TimeInterval, repeats: Bool, scheduledAt: Date?) {
+        self.timeInterval = timeInterval
+        self.scheduledAt = scheduledAt
+        super.init(repeats: repeats)
+    }
+
+    public func nextTriggerDate() -> Date? { scheduledAt ?? nextDate(after: Date()) }
+
+    func nextDate(after now: Date) -> Date? {
+        guard timeInterval.isFinite, timeInterval > 0, !repeats || timeInterval >= 60 else { return nil }
+        return now.addingTimeInterval(timeInterval)
+    }
 }
 
 // MARK: Request, notification, response
@@ -160,18 +206,26 @@ public final class UNNotificationRequest: NSObject, Sendable {
         var userInfo: PropertyValue
         var date: DateComponents?
         var repeats: Bool
+        var interval: TimeInterval?
     }
 
     func record(now: Date = Date()) throws -> NotificationRecord {
         guard let userInfo = PropertyValue(content.userInfo) else { throw UNError(.notificationInvalidNoContent) }
-        let calendar = trigger as? UNCalendarNotificationTrigger, date = calendar?.nextDate(after: now)
+        let calendar = trigger as? UNCalendarNotificationTrigger
+        let interval = trigger as? UNTimeIntervalNotificationTrigger
+        let date = calendar?.nextDate(after: now) ?? interval?.nextDate(after: now)
         if trigger != nil, date == nil { throw UNError(.notificationInvalidNoDate) }
-        if trigger?.repeats == true { UnsupportedNotes.shared.add("UNCalendarNotificationTrigger.repeats") }
-        let extra = Extra(userInfo: userInfo, date: calendar?.dateComponents, repeats: trigger?.repeats ?? false)
+        let at = date.flatMap { Int64(exactly: ($0.timeIntervalSince1970 * 1000).rounded(.up)) }
+        if date != nil, at == nil { throw UNError(.notificationInvalidNoDate) }
+        let repeatDate = try calendar.flatMap { calendar in
+            try date.flatMap { calendar.repeats ? try calendar.repeatDate(for: $0) : nil }
+        }
+        let repeatInterval = interval.flatMap { $0.repeats ? Int64(exactly: ($0.timeInterval * 1000).rounded(.up)) : nil }
+        let extra = Extra(userInfo: userInfo, date: calendar?.dateComponents, repeats: trigger?.repeats ?? false, interval: interval?.timeInterval)
         return NotificationRecord(
             id: identifier, title: content.title, body: content.body, hasSound: content.sound != nil, category: content.categoryIdentifier,
-            at: date.map { Int64(($0.timeIntervalSince1970 * 1000).rounded(.up)) }, local: date.flatMap { calendar?.localTime($0) },
-            extra: String(decoding: try JSONEncoder().encode(extra), as: UTF8.self))
+            at: at, local: date.flatMap { calendar?.localTime($0) },
+            extra: String(decoding: try JSONEncoder().encode(extra), as: UTF8.self), repeatInterval: repeatInterval, repeatDate: repeatDate)
     }
 
     /// Nil for one that an other version of the app has written in a way that this one cannot read.
@@ -181,7 +235,12 @@ public final class UNNotificationRequest: NSObject, Sendable {
         (content.title, content.body, content.categoryIdentifier) = (record.title, record.body, record.category)
         content.sound = record.hasSound ? .default : nil
         content.userInfo = extra.userInfo.value as? [AnyHashable: Any] ?? [:]
-        self.init(identifier: record.id, content: content, trigger: extra.date.map { UNCalendarNotificationTrigger(dateMatching: $0, repeats: extra.repeats) })
+        let trigger: UNNotificationTrigger? = extra.date.map { UNCalendarNotificationTrigger(dateMatching: $0, repeats: extra.repeats) }
+            ?? extra.interval.map {
+                UNTimeIntervalNotificationTrigger(timeInterval: $0, repeats: extra.repeats,
+                    scheduledAt: record.at.map { Date(timeIntervalSince1970: Double($0) / 1000) })
+            }
+        self.init(identifier: record.id, content: content, trigger: trigger)
     }
 }
 

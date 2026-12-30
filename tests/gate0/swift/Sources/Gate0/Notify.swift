@@ -119,6 +119,8 @@ struct Notify: View {
                 Button("In 2 min") { Task { await add("two", after: 120) } }
             }
             Button("In 5 s, without sound") { Task { await add("silent", after: 5, hasSound: false) } }
+            Button("Repeat each minute") { Task { await add("repeat", after: 60, hasSound: false, repeats: true) } }
+            Button("Repeat at second 10") { Task { await addCalendarRepeat() } }
             HStack(spacing: 20) {
                 Button("Pending") { Task { await pending() } }
                 Button("Cancel \"In 2 min\"") { center.removePendingNotificationRequests(withIdentifiers: ["two"]) }
@@ -143,14 +145,18 @@ struct Notify: View {
         do { model.say("allowed: \(try await center.requestAuthorization(options: [.alert, .sound, .badge]))") } catch { model.say("\(error)") }
     }
 
-    private func add(_ id: String, after seconds: TimeInterval?, hasSound: Bool = true) async {
+    private func add(_ id: String, after seconds: TimeInterval?, hasSound: Bool = true, repeats: Bool = false) async {
         let content = UNMutableNotificationContent(), date = seconds.map { Date(timeIntervalSinceNow: $0) }
         content.title = "Water the plants (\(id))"
         content.body = "Due \((date ?? Date()).formatted(date: .omitted, time: .standard)). The balcony first, then the two pots in the kitchen."
         content.sound = hasSound ? .default : nil
         content.categoryIdentifier = "task"
         content.userInfo = ["number": NSNumber(value: Int64(42))]
-        let trigger = date.map { UNCalendarNotificationTrigger(dateMatching: Calendar.current.dateComponents([.year, .month, .day, .hour, .minute, .second], from: $0), repeats: false) }
+        let trigger: UNNotificationTrigger? = if repeats, let seconds {
+            UNTimeIntervalNotificationTrigger(timeInterval: seconds, repeats: true)
+        } else {
+            date.map { UNCalendarNotificationTrigger(dateMatching: Calendar.current.dateComponents([.year, .month, .day, .hour, .minute, .second], from: $0), repeats: false) }
+        }
         do {
             try await center.add(UNNotificationRequest(identifier: id, content: content, trigger: trigger))
             model.say("added \(id)")
@@ -161,7 +167,20 @@ struct Notify: View {
         let list = await center.pendingNotificationRequests()
         model.say("pending \(list.count): " + list.map { request in
             let date = (request.trigger as? UNCalendarNotificationTrigger)?.nextTriggerDate()
+                ?? (request.trigger as? UNTimeIntervalNotificationTrigger)?.nextTriggerDate()
             return "\(request.identifier) \(date?.formatted(date: .omitted, time: .standard) ?? "over")"
         }.joined(separator: ", "))
+    }
+
+    private func addCalendarRepeat() async {
+        let content = UNMutableNotificationContent()
+        content.title = "Calendar repeat"
+        content.body = "Repeats at the tenth second on the local clock."
+        content.categoryIdentifier = "task"
+        let trigger = UNCalendarNotificationTrigger(dateMatching: DateComponents(second: 10), repeats: true)
+        do {
+            try await center.add(UNNotificationRequest(identifier: "calendar-repeat", content: content, trigger: trigger))
+            model.say("added calendar-repeat")
+        } catch { model.say("not added: \(error)") }
     }
 }

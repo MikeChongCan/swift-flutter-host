@@ -35,6 +35,9 @@ import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
+import java.util.Iterator;
+import java.util.Map;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -73,7 +76,6 @@ final class Notifications implements PluginRegistry.RequestPermissionsResultList
 
   // Of this process, guarded by the class.
   private static boolean isListening;
-  private static final ArrayList<JSONObject> answers = new ArrayList<>();
   private static final AlarmManager.OnAlarmListener alarm = () -> refresh(SystemServices.context);
   /** The same without an alarm. A field, because it is removed by identity. */
   private static final Runnable timer = () -> refresh(SystemServices.context);
@@ -123,7 +125,7 @@ final class Notifications implements PluginRegistry.RequestPermissionsResultList
       case ARRIVALS:
         return bytes(takeArrivals(context).toString());
       case ANSWERS:
-        return bytes(takeAnswers().toString());
+        return bytes(takeAnswers(context).toString());
       case ASK:
         ask(context);
         return NOTHING;
@@ -136,9 +138,13 @@ final class Notifications implements PluginRegistry.RequestPermissionsResultList
     return text.getBytes(StandardCharsets.UTF_8);
   }
 
-  private static synchronized JSONArray takeAnswers() {
-    JSONArray list = new JSONArray(answers);
-    answers.clear();
+  private static synchronized JSONArray takeAnswers(Context context) throws IOException {
+    Store store = Store.read(context);
+    JSONArray list = new JSONArray(store.answers);
+    if (!store.answers.isEmpty()) {
+      store.answers.clear();
+      store.write(context);
+    }
     return list;
   }
 
@@ -147,9 +153,10 @@ final class Notifications implements PluginRegistry.RequestPermissionsResultList
     // The user has left the app meanwhile: then it is shown without a question, when the alarm comes again.
     if (!isInFront()) return new JSONArray();
     Store store = Store.read(context);
-    ArrayList<JSONObject> due = store.due(System.currentTimeMillis());
+    long now = System.currentTimeMillis();
+    ArrayList<JSONObject> due = store.due(now);
     if (due.isEmpty()) return new JSONArray();
-    store.pending.removeAll(due);
+    store.advance(due, now);
     store.write(context);
     setAlarm(context, store);
     return new JSONArray(due);
@@ -217,7 +224,8 @@ final class Notifications implements PluginRegistry.RequestPermissionsResultList
     if (store.pending.isEmpty()) return false;
     boolean isChanged = false;
     for (JSONObject record : store.pending) isChanged |= moveWithZone(record);
-    ArrayList<JSONObject> due = store.due(System.currentTimeMillis());
+    long now = System.currentTimeMillis();
+    ArrayList<JSONObject> due = store.due(now);
     boolean hasArrivals = !due.isEmpty() && isListening && isInFront();
     if (!hasArrivals) {
       for (JSONObject record : due) {
@@ -228,7 +236,7 @@ final class Notifications implements PluginRegistry.RequestPermissionsResultList
           Log.e(TAG, "a notification cannot be shown", error);
         }
       }
-      isChanged |= store.pending.removeAll(due);
+      isChanged |= store.advance(due, now);
     }
     if (isChanged) {
       try {
@@ -317,7 +325,7 @@ final class Notifications implements PluginRegistry.RequestPermissionsResultList
             .setContentIntent(openIntent(context, record, null));
     if (!title.isEmpty()) builder.setContentTitle(title);
     JSONArray buttons = categories.optJSONArray(record.optString("category"));
-    for (int i = 0; buttons != null && i < buttons.length(); i++) {
+    for (int i = 0; buttons != null && i < Math.min(buttons.length(), 3); i++) {
       JSONObject button = buttons.optJSONObject(i);
       builder.addAction(new Notification.Action.Builder(null, button.optString("title"), openIntent(context, record, button.optString("id"))).build());
     }
@@ -350,18 +358,21 @@ final class Notifications implements PluginRegistry.RequestPermissionsResultList
 
   /** Keeps the answer until the app takes it, and shows the app. Main thread. */
   static void open(Activity from, String notification, @Nullable String button) {
+    if (notification == null) return;
     boolean isHeard = false;
     try {
       JSONObject record = new JSONObject(notification);
-      // Android removes it only after a tap on the notification itself.
-      from.getSystemService(NotificationManager.class).cancel(record.optString("id"), NUMBER);
       JSONObject answer = new JSONObject().put("notification", record).putOpt("button", button);
       synchronized (Notifications.class) {
-        answers.add(answer);
+        Store store = Store.read(from);
+        store.answers.add(answer);
+        store.write(from);
         isHeard = isListening;
       }
-    } catch (JSONException error) {
-      Log.e(TAG, "a notification cannot be read", error);
+      // Android removes it only after a tap on the notification itself.
+      from.getSystemService(NotificationManager.class).cancel(record.optString("id"), NUMBER);
+    } catch (IOException | JSONException error) {
+      Log.e(TAG, "a notification response cannot be stored", error);
     }
     Activities.showApp(from);
     if (isHeard) event(WAITING);
@@ -461,6 +472,7 @@ final class Notifications implements PluginRegistry.RequestPermissionsResultList
     boolean hasAsked;
     JSONObject categories = new JSONObject();
     final ArrayList<JSONObject> pending = new ArrayList<>();
+    final ArrayList<JSONObject> answers = new ArrayList<>();
 
     private static File file(Context context) {
       return new File(context.getNoBackupFilesDir(), "swift_host_notifications.json");
@@ -474,6 +486,39 @@ final class Notifications implements PluginRegistry.RequestPermissionsResultList
       return due;
     }
 
+    boolean advance(ArrayList<JSONObject> due, long now) {
+      if (!pending.removeAll(due)) return false;
+      for (JSONObject occurrence : due) {
+        try {
+          long interval = occurrence.optLong("repeatInterval");
+          JSONObject recurrence = occurrence.optJSONObject("repeatDate");
+          Long next = null;
+          if (interval > 0) {
+            next = NotificationRecurrence.nextInterval(occurrence.getLong("at"), interval, now);
+          } else if (recurrence != null) {
+            JSONObject parts = recurrence.getJSONObject("fields");
+            Map<String, Integer> fields = new HashMap<>();
+            for (Iterator<String> keys = parts.keys(); keys.hasNext();) {
+              String name = keys.next();
+              fields.put(name, parts.getInt(name));
+            }
+            String zone = recurrence.optString("zone");
+            next = NotificationRecurrence.nextDate(fields, zone.isEmpty() ? ZoneId.systemDefault() : ZoneId.of(zone), now);
+          }
+          if (next == null) continue;
+          // The notification returned to Swift keeps the occurrence that fired.
+          JSONObject future = new JSONObject(occurrence.toString()).put("at", next);
+          if (future.has("local")) {
+            future.put("local", Instant.ofEpochMilli(next).atZone(ZoneId.systemDefault()).toLocalDateTime().toString());
+          }
+          pending.add(future);
+        } catch (RuntimeException | JSONException error) {
+          Log.e(TAG, "a repeating notification could not be rescheduled", error);
+        }
+      }
+      return true;
+    }
+
     static Store read(Context context) {
       Store store = new Store();
       try {
@@ -482,6 +527,8 @@ final class Notifications implements PluginRegistry.RequestPermissionsResultList
         store.categories = json.getJSONObject("categories");
         JSONArray list = json.getJSONArray("pending");
         for (int i = 0; i < list.length(); i++) store.pending.add(list.getJSONObject(i));
+        JSONArray answers = json.optJSONArray("answers");
+        for (int i = 0; answers != null && i < answers.length(); i++) store.answers.add(answers.getJSONObject(i));
       } catch (FileNotFoundException error) {
         // Nothing yet.
       } catch (IOException | JSONException error) {
@@ -494,7 +541,8 @@ final class Notifications implements PluginRegistry.RequestPermissionsResultList
       AtomicFile file = new AtomicFile(file(context));
       FileOutputStream stream = file.startWrite();
       try {
-        JSONObject json = new JSONObject().put("hasAsked", hasAsked).put("categories", categories).put("pending", new JSONArray(pending));
+        JSONObject json = new JSONObject().put("hasAsked", hasAsked).put("categories", categories)
+            .put("pending", new JSONArray(pending)).put("answers", new JSONArray(answers));
         stream.write(bytes(json.toString()));
         file.finishWrite(stream);
       } catch (IOException | JSONException error) {

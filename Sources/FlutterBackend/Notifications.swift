@@ -103,7 +103,7 @@ final class HostNotifications: NotificationSystem, @unchecked Sendable {
     func setCategories(_ categories: [String: [NotificationButton]]) {
         // Android leaves the others out.
         if categories.values.contains(where: { $0.count > 3 }) { unsupported("UNNotificationCategory with more than 3 actions") }
-        send(Int(SF_NOTIFY_CATEGORIES), json(categories))
+        send(Int(SF_NOTIFY_CATEGORIES), json(categories.mapValues { Array($0.prefix(3)) }))
     }
     func add(_ notification: NotificationRecord) -> Bool { send(Int(SF_NOTIFY_ADD), json(notification)) != nil }
     func pending() -> [NotificationRecord] { list(Int(SF_NOTIFY_PENDING)) }
