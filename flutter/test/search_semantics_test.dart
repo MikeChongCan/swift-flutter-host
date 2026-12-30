@@ -52,29 +52,39 @@ Iterable<Uint8List> _frames() sync* {
   }
 }
 
-void _checkField(_Binding binding, WidgetTester tester) {
-  final fields = <Rect>[];
-  // Updates are incremental. Only follow nodes still reachable from the root.
-  void visit(int id, Matrix4 parent) {
-    final node = binding.updates[id]!;
-    final matrix = parent.multiplied(Matrix4.fromFloat64List(node[#transform] as Float64List));
-    final flags = node[#flags] as ui.SemanticsFlags;
-    if (flags.isTextField) {
-      expect(flags.isHidden, isFalse);
-      expect(flags.isFocused, ui.Tristate.isFalse);
-      expect(node[#value], isEmpty);
-      expect([node[#label], node[#hint]], contains('Search titles and notes'));
-      fields.add(MatrixUtils.transformRect(matrix, node[#rect] as Rect));
-    }
-    for (final child in node[#childrenInTraversalOrder] as Int32List) {
-      visit(child, matrix);
-    }
-  }
-
-  visit(0, Matrix4.identity());
+void _checkField(_Binding binding, WidgetTester tester, {bool focused = false}) {
   final painted = tester.getRect(find.byType(SwiftTextField));
   expect(painted, const Rect.fromLTWH(70, 768, 280, 20));
-  expect(fields, [MatrixUtils.transformRect(Matrix4.diagonal3Values(3, 3, 1), painted)]);
+  final expected = MatrixUtils.transformRect(Matrix4.diagonal3Values(3, 3, 1), painted);
+  for (final hit in [false, true]) {
+    final fields = <Rect>[];
+    // The Android bridge walks two trees, each with its own matrices.
+    // A finger must land inside the field and each of its parents.
+    void visit(int id, Matrix4 parent, Rect clip) {
+      final node = binding.updates[id]!;
+      final transform = node[hit ? #hitTestTransform : #transform] as Float64List;
+      final matrix = parent.multiplied(Matrix4.fromFloat64List(transform));
+      final bounds = MatrixUtils.transformRect(matrix, node[#rect] as Rect);
+      final visible = bounds.intersect(clip);
+      final flags = node[#flags] as ui.SemanticsFlags;
+      if (flags.isTextField) {
+        expect(flags.isHidden, isFalse);
+        expect(flags.isFocused, focused ? ui.Tristate.isTrue : ui.Tristate.isFalse);
+        expect(node[#value], isEmpty);
+        expect([node[#label], node[#hint]], contains('Search titles and notes'));
+        expect(visible.contains(expected.center), isTrue, reason: 'hit=$hit bounds=$bounds clip=$clip');
+        fields.add(visible);
+      }
+      for (final child in node[hit ? #childrenInHitTestOrder : #childrenInTraversalOrder] as Int32List) {
+        visit(child, matrix, visible);
+      }
+    }
+
+    visit(0, Matrix4.identity(), Offset.zero & tester.view.physicalSize);
+    expect(fields, [expected]);
+  }
+  final target = tester.renderObject(find.byType(SwiftTextField));
+  expect(tester.hitTestOnBinding(painted.center).path.any((entry) => entry.target == target), isTrue);
 }
 
 void main() {
@@ -104,6 +114,13 @@ void main() {
         }
         await tester.pumpAndSettle();
         handle ??= tester.ensureSemantics();
+        await tester.pumpAndSettle();
+        _checkField(binding, tester);
+        await tester.tapAt(tester.getCenter(find.byType(SwiftTextField)));
+        await tester.pump();
+        await tester.pump();
+        _checkField(binding, tester, focused: true);
+        FocusManager.instance.primaryFocus?.unfocus();
         await tester.pumpAndSettle();
         _checkField(binding, tester);
       } finally {
