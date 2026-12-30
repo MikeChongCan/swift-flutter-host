@@ -1,5 +1,12 @@
 # Foundation behavior on Android
 
+## Localized arguments
+
+A plural translation may omit a count in the singular form and keep a later
+argument. SwiftUI text and localized strings pass numbered arguments to
+Foundation in the order each form uses them. Repeated arguments, fixed
+precision and escaped percent signs retain their meaning.
+
 ## File coordination and bookmarks
 
 `NSFileCoordinator` serializes coordinated local reads and writes within the app process. A nested call on the same thread can proceed. A waiting accessor can be canceled with `cancel()`. An accessor already running finishes normally. Other processes and file operations outside the coordinator can still change the files. Keep accessors short because they hold the process's coordination lock.

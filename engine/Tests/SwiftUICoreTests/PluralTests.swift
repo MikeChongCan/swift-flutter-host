@@ -78,6 +78,8 @@ struct PluralTests {
         let one = format.resolved { $0 == 0 ? 1 : nil }
         #expect(one == "a file in %2$@")
         #expect(PluralFormat.fill(one, locale: Locale(identifier: "en"), arguments: [1 as Int64, "src"]) == "a file in src")
+        // A skipped position must go through the same formatter as Text.
+        #expect(LocalizedTextResolver.checkedFormat(one, arguments: [Int64(1), "src"]) == "a file in src")
         #expect(String(format: format.resolved { $0 == 0 ? 3 : nil }, 3 as Int64, "src") == "3 files in src")
     }
 
