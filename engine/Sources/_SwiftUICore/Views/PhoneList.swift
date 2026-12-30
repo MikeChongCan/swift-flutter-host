@@ -242,34 +242,45 @@ struct _PhoneListRow: ViewModifier {
         return margin - outer
     }
 
-    private func cell(_ content: Content) -> some View {
+    @ViewBuilder private func cell(_ content: Content) -> some View {
         let insets = row.contentInsets
         let height = minimumHeight ?? row.style.minRowHeight
         let link = row.isNavigationLink ? PhoneListLinkMetrics(insets: insets, minimumHeight: height) : nil
-        return content
+        let cell = content
             .environment(\.phoneListLinkMetrics, link)
             .transformEnvironment(\.tint) { if let tint = row.itemTint { $0 = tint } }
             .padding(link == nil ? insets : EdgeInsets())
             .frame(maxWidth: .infinity, minHeight: height, alignment: .leading)
             .modifier(_PhoneListButtonRow())
-            .overlay(alignment: .leading) {
-                if let disclosure = row.disclosure {
-                    _OutlineDisclosureButton(isExpanded: disclosure).padding(.horizontal, 4)
+        let separators = _PhoneRowSeparators(row: row, insets: insets, rtl: direction == .rightToLeft, striped: stripes == .enabled)
+        let gap = end ? 0 : row.rowSpacing ?? 0
+        if row.plainFormCell {
+            cell
+                .background { card }
+                .modifier(separators)
+                .clipShape(corners)
+                .padding(.bottom, gap)
+        } else {
+            cell
+                .overlay(alignment: .leading) {
+                    if let disclosure = row.disclosure {
+                        _OutlineDisclosureButton(isExpanded: disclosure).padding(.horizontal, 4)
+                    }
                 }
-            }
-            .overlay(alignment: .trailing) {
-                if let badge = row.badge { _ListRowBadge(badge: badge, isSidebar: row.style.isSidebar).padding(.horizontal, 16) }
-            }
-            .background {
-                if let background = row.background, !row.isSelected { background } else { card }
-            }
-            .modifier(_PhoneRowSeparators(row: row, insets: insets, rtl: direction == .rightToLeft, striped: stripes == .enabled))
-            .modifier(_OptionalTap(action: row.select))
-            .modifier(_ListRowInteractions(swipeActions: row.swipeActions, delete: row.delete,
-                                           reorder: row.reorder, target: row.moveTarget, rowDisabled: row.rowDisabled,
-                                           corners: corners))
-            .padding(.bottom, end ? 0 : row.rowSpacing ?? 0)
-            .modifier(_TypeSelectRow(text: row.typeSelect, tag: row.tag))
+                .overlay(alignment: .trailing) {
+                    if let badge = row.badge { _ListRowBadge(badge: badge, isSidebar: row.style.isSidebar).padding(.horizontal, 16) }
+                }
+                .background {
+                    if let background = row.background, !row.isSelected { background } else { card }
+                }
+                .modifier(separators)
+                .modifier(_OptionalTap(action: row.select))
+                .modifier(_ListRowInteractions(swipeActions: row.swipeActions, delete: row.delete,
+                                               reorder: row.reorder, target: row.moveTarget, rowDisabled: row.rowDisabled,
+                                               corners: corners))
+                .padding(.bottom, gap)
+                .modifier(_TypeSelectRow(text: row.typeSelect, tag: row.tag))
+        }
     }
 }
 
