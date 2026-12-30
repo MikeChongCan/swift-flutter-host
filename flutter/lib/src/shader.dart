@@ -17,20 +17,24 @@ class ShaderPrograms {
   bool _disposed = false;
   static const plusDarker = 'shaders/plus_darker.frag';
   static const binaryCoverage = 'shaders/binary_coverage.frag';
+  static const premultipliedColorMatrix = 'shaders/premultiplied_color_matrix.frag';
 
   ui.FragmentProgram? lookup(String key) => _programs[key];
 
   void request(String key) {
     _loads.putIfAbsent(key, () async {
       try {
-        final program = key == plusDarker || key == binaryCoverage
+        final program = key == plusDarker || key == binaryCoverage || key == premultipliedColorMatrix
             ? await _loadPackageShader(key) : await ui.FragmentProgram.fromAsset(key);
         if (_disposed) return;
         _programs[key] = program;
         onLoaded();
       } catch (_) {
-        if (!_disposed) report(key == binaryCoverage ? 'antialiased(false): coverage shader is unavailable'
-            : 'Shader: no compiled Flutter fragment program at $key');
+        if (!_disposed) report(switch (key) {
+          binaryCoverage => 'antialiased(false): coverage shader is unavailable',
+          premultipliedColorMatrix => 'GraphicsContext.colorMatrix: premultiplied shader is unavailable',
+          _ => 'Shader: no compiled Flutter fragment program at $key',
+        });
       }
     });
   }

@@ -439,9 +439,10 @@ public final class FlutterBackend: RenderBackend {
                     case .shaderEffect(let effects):
                         operations.u8(4)
                         operations.shaderEffects(effects)
-                    default:
-                        report("GraphicsContext: filter", node)
-                        operations.u8(3)
+                    case let .colorMatrix(matrix, isPremultiplied, linear):
+                        operations.u8(6)
+                        operations.u8((linear ? 1 : 0) | (isPremultiplied ? 2 : 0))
+                        for value in matrix._rowMajor { operations.f32(CGFloat(value)) }
                     }
                 }
             case let .fill(path, paint):

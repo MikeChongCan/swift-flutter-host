@@ -1237,7 +1237,7 @@ class EffectNodeView: FlippedView, PlatformNodeView {
             isTapTarget = true
         case .mask:
             isMaskContainer = true
-        case .maskSource, .blur, .compositingGroup, .group:
+        case .maskSource, .blur, .compositingGroup, .group, .systemGestureExclusion:
             break
         case .shaderEffect:
             UnsupportedNotes.shared.add("Shader effects require the Flutter renderer")

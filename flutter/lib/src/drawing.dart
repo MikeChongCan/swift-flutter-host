@@ -8,6 +8,8 @@ import 'shader.dart';
 import 'shape.dart';
 import 'text.dart';
 
+part 'color_matrix.dart';
+
 typedef _Draw = void Function(ui.Canvas canvas, ui.Size size, double scale, SymbolFrame? frame);
 
 /// Commands are decoded once. Repainting a different node never calls the Swift renderer
@@ -72,6 +74,9 @@ class Drawing {
       final tag = reader.u8();
       if (tag == 0) {
         state = _State.read(reader, _programs);
+        for (final matrix in state.filters.whereType<_ColorMatrix>()) {
+          _dispose.add(matrix.dispose);
+        }
         continue;
       }
       final current = state;
@@ -288,6 +293,7 @@ abstract class _Filter {
     3 => _Identity(),
     4 => _Shader(WireShaderEffect.readList(reader, programs)),
     5 => _Shadow(DropShadow.read(reader), options: reader.u8(), blend: drawBlendModes[reader.u8()]),
+    6 => _ColorMatrix.read(reader, programs),
     final kind => throw FormatException('unknown drawing filter $kind'),
   };
 

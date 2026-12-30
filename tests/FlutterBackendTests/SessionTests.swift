@@ -94,6 +94,7 @@ struct Batch {
     var children: [Int32: [Int32]] = [:]
     var shapeFills: [Int32: UInt32] = [:]
     var drawingTags: [UInt8] = []
+    var drawingMatrices: [(flags: UInt8, values: [Float])] = []
     var fillRules: [UInt8] = []
     var shapeFlags: [UInt8] = []
     var clipOptions: [UInt8] = []
@@ -226,7 +227,13 @@ struct Batch {
                     for _ in 0..<integer(Int32.self) { _ = path(); at += 3 }
                     for _ in 0..<integer(Int32.self) {
                         let filter = integer(UInt8.self)
-                        if filter == 4 { shaderEffects() } else { at += [5, 16, 36, 0, 0, 18][Int(filter)] }
+                        if filter == 4 {
+                            shaderEffects()
+                        } else if filter == 6 {
+                            drawingMatrices.append((integer(UInt8.self), (0..<20).map { _ in float() }))
+                        } else {
+                            at += [5, 16, 36, 0, 0, 18][Int(filter)]
+                        }
                     }
                 case 1:
                     _ = path(); _ = paint(); fillRules.append(integer(UInt8.self))
@@ -1400,6 +1407,42 @@ struct Batch {
         #expect(first.symbols.count == 1)
         #expect(first.reports.isEmpty)
         #expect(frame(session, 101).drawingTags.isEmpty)
+    }
+
+    @Test func canvasColorMatricesPreserveComponentsAndOptions() {
+        let batch = frame(session(Canvas { context, _ in
+            let path = Path(CGRect(x: 2, y: 4, width: 20, height: 10))
+            context.addFilter(.colorMatrix(ColorMatrix()))
+            context.fill(path, with: .color(.red))
+            var matrix = ColorMatrix()
+            matrix.r2 = 0.5
+            matrix.g5 = -0.25
+            matrix.b1 = 0.75
+            matrix.a3 = 0.25
+            matrix.a4 = 0.5
+            var copy = context
+            copy.addFilter(.colorMatrix(matrix))
+            copy.fill(path, with: .color(.red))
+            context.addFilter(.colorMatrix(matrix, isPremultiplied: true), options: .linearColor)
+            context.stroke(path, with: .color(.blue))
+        }), 100)
+        let expected: [Float] = [1, 0.5, 0, 0, 0, 0, 1, 0, 0, -0.25, 0.75, 0, 1, 0, 0, 0, 0, 0.25, 0.5, 0]
+        #expect(batch.drawingTags == [1, 0, 1, 0, 2])
+        #expect(batch.drawingMatrices.map(\.flags) == [0, 3])
+        #expect(batch.drawingMatrices.map(\.values) == [expected, expected])
+        #expect(batch.reports.isEmpty)
+    }
+
+    @Test func canvasColorMatrixReportsNonFiniteCoefficients() {
+        let batch = frame(session(Canvas { context, _ in
+            var invalid = ColorMatrix()
+            invalid.g4 = .infinity
+            context.addFilter(.colorMatrix(invalid))
+            context.fill(Path(CGRect(x: 2, y: 4, width: 20, height: 10)), with: .color(.red))
+        }), 100)
+        #expect(batch.drawingTags == [1])
+        #expect(batch.drawingMatrices.isEmpty)
+        #expect(batch.reports.contains("GraphicsContext.colorMatrix: matrix components must be finite"))
     }
 
     @Test func canvasStyleGradientsUsePathCoordinates() {

@@ -360,7 +360,7 @@ final class GtkNode {
         case .glassSurface:
             UnsupportedNotes.shared.add("Glass surfaces require the Flutter renderer")
             drawChildren(cr, backend: backend)
-        case .maskSource, .blur, .compositingGroup, .group, .tapTarget, .transform, .projection, .pointer, .contentShape:
+        case .maskSource, .blur, .compositingGroup, .group, .tapTarget, .transform, .projection, .pointer, .contentShape, .systemGestureExclusion:
             drawChildren(cr, backend: backend)
         }
     }

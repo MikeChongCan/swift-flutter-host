@@ -107,6 +107,7 @@ public struct GraphicsContext {
             case shadow(Color, CGFloat, CGSize, BlendMode, ShadowOptions)
             case projection(ProjectionTransform)
             case shader(Shader, ResolvedShaderEffect.Kind, CGSize)
+            case colorMatrix(ColorMatrix, isPremultiplied: Bool)
         }
         let kind: Kind
 
@@ -121,6 +122,14 @@ public struct GraphicsContext {
 
         public static func projectionTransform(_ matrix: ProjectionTransform) -> Filter {
             Filter(kind: .projection(matrix))
+        }
+
+        public static func colorMatrix(_ matrix: ColorMatrix) -> Filter {
+            colorMatrix(matrix, isPremultiplied: false)
+        }
+
+        public static func colorMatrix(_ matrix: ColorMatrix, isPremultiplied: Bool) -> Filter {
+            Filter(kind: .colorMatrix(matrix, isPremultiplied: isPremultiplied))
         }
 
         public static func colorShader(_ shader: Shader) -> Filter { Filter(kind: .shader(shader, .colorShader, .zero)) }
@@ -177,7 +186,11 @@ public struct GraphicsContext {
     }
 
     public mutating func addFilter(_ filter: Filter, options: FilterOptions = []) {
-        if !options.isEmpty { UnsupportedNotes.shared.add("GraphicsContext: linear color filter") }
+        if case .colorMatrix = filter.kind {
+            if !options.subtracting(.linearColor).isEmpty { UnsupportedNotes.shared.add("GraphicsContext.colorMatrix: unknown filter options") }
+        } else if !options.isEmpty {
+            UnsupportedNotes.shared.add("GraphicsContext: linear color filter")
+        }
         switch filter.kind {
         case let .blur(radius, flags):
             if flags.contains(.dithersResult) { UnsupportedNotes.shared.add("GraphicsContext: blur dithering") }
@@ -196,6 +209,13 @@ public struct GraphicsContext {
             if let effect = ResolvedShaderEffect.resolve(shader, kind: kind, offset: offset, in: environment, use: "GraphicsContext.\(kind)") {
                 state.filters.append(.shaderEffect([effect]))
             }
+        case let .colorMatrix(matrix, isPremultiplied):
+            guard matrix != ColorMatrix() else { return }
+            guard matrix._rowMajor.allSatisfy(\.isFinite) else {
+                UnsupportedNotes.shared.add("GraphicsContext.colorMatrix: matrix components must be finite")
+                return
+            }
+            state.filters.append(.colorMatrix(matrix, isPremultiplied: isPremultiplied, linear: options.contains(.linearColor)))
         }
     }
 
@@ -340,11 +360,18 @@ public struct DrawingState: Equatable, Sendable {
         public let inverse: Bool
         public let antialiased: Bool
     }
+    public enum Filter: Equatable, Sendable {
+        case blur(radius: CGFloat, opaque: Bool)
+        case shadow(ResolvedShadow)
+        case projection(ProjectionTransform)
+        case shaderEffect([ResolvedShaderEffect])
+        case colorMatrix(ColorMatrix, isPremultiplied: Bool, linear: Bool)
+    }
     public var transform = CGAffineTransform.identity
     public var opacity: Double = 1
     public var blendMode: BlendMode = .normal
     public var clips: [Clip] = []
-    public var filters: [DisplayEffect] = []
+    public var filters: [Filter] = []
 }
 
 final class DrawingRecorder {
