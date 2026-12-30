@@ -472,9 +472,9 @@ struct _PresentationContent: View {
         var outputs = entry.make(contentInputs)
         if let scheme = entry.preferredScheme {
             let configuration = outputs.preferences.attribute(for: WindowConfigurationKey.self, in: inputs.subgraph)
-            let choice = outputs.preferences.attribute(for: PreferredColorSchemeKey.self, in: inputs.subgraph)
+            let preferences = outputs.preferences
             let preference = Attribute<ColorScheme?>(inputs.subgraph, isEqual: { $0 == $1 }) {
-                choice?.value ?? configuration?.value.preferredColorScheme
+                preferences.value(for: PreferredColorSchemeKey.self) ?? configuration?.value.preferredColorScheme
             }
             preference.onChange = { [weak host = inputs.host] value in
                 host?.enqueueAfterUpdate { scheme.setValue(value) }

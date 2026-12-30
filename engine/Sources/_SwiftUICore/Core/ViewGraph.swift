@@ -201,10 +201,10 @@ public final class ViewGraph: AttributeGraphDelegate {
 
         // Window behavior set by views (`windowResizeBehavior`, `navigationDocument`, ...).
         let windowAttribute = rootOutputs.preferences.attribute(for: WindowConfigurationKey.self, in: rootSubgraph)
-        let schemeAttribute = rootOutputs.preferences.attribute(for: PreferredColorSchemeKey.self, in: rootSubgraph)
+        let preferences = rootOutputs.preferences
         let windowObserver = Attribute<WindowConfiguration>(rootSubgraph, isEqual: { $0 == $1 }) {
             var configuration = windowAttribute?.value ?? WindowConfiguration()
-            if let choice = schemeAttribute?.value { configuration.preferredColorScheme = choice }
+            if let choice = preferences.value(for: PreferredColorSchemeKey.self) { configuration.preferredColorScheme = choice }
             return configuration
         }
         windowObserver.onChange = { [unowned self] configuration in

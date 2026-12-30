@@ -100,6 +100,18 @@ public struct PreferenceOutputs {
 
     var isEmpty: Bool { values.isEmpty && bag == nil }
 
+    /// Read a preference inside an existing graph rule. This records the
+    /// dependency without allocating a forwarding attribute for the key.
+    @MainActor
+    func value<K: PreferenceKey>(for key: K.Type) -> K.Value {
+        if let writer = self[key] { return writer.valueUnlessDestroyed ?? K.defaultValue }
+        let id = ObjectIdentifier(key)
+        guard !replaced.contains(id), let bag = bag?.valueUnlessDestroyed, let value = bag[id] else {
+            return K.defaultValue
+        }
+        return value as! K.Value
+    }
+
     /// The attribute with this view's value for `key`, nil when the view produces none.
     @MainActor
     func attribute<K: PreferenceKey>(for key: K.Type, in subgraph: Subgraph) -> Attribute<K.Value>? {
