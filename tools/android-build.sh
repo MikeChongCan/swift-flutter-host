@@ -11,8 +11,7 @@ android_build_config() {
   tools=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
   . "$tools/android-abi.sh"
   android_configure_abi "$tools/.." || return 1
-  # Interpose the pinned Foundation APIs in the Android link only, including consumer objects.
-  use=(--toolset "$tools/android-foundation-links.json" -Xcc -DSWIFTUI_STATIC_RUNTIME)
+  use=(-Xcc -DSWIFTUI_STATIC_RUNTIME)
   # Each Android app links the framework into one shared object. Let LLD
   # discard unreferenced Swift functions after localizing their symbols.
   # Splitting alone still marks each public function SHF_GNU_RETAIN.
@@ -52,7 +51,11 @@ android_build_config() {
     "$sdk/scripts/setup-android-sdk.sh" >&2 || return 1
     echo "$version" > "$sdk/ndk-sysroot/.version"
   fi
+  # Source, debug and archive consumers all need the same interposition
+  # flags and link-time check, including apps with their own linkerSettings.
+  python3 "$tools/android-link.py" --foundation "$build/foundation" || return 1
   SWIFTUI_CROSS_COMPILE=android swift build --package-path "$package" --scratch-path "$build" -c "$config" --static-swift-stdlib \
+    --toolset "$build/foundation/links.json" \
     --swift-sdks-path "$SWIFT_SDKS" --swift-sdk "$android_arch-unknown-linux-android28" -Xbuild-tools-swiftc -DV57_ANDROID ${use[@]+"${use[@]}"} "$@" || return 1
   case "$config" in
     debug) products=$build/out/Products/Debug-android-$android_arch ;;

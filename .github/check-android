@@ -41,6 +41,9 @@ nm=("$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/*/bin/llvm-nm)
 # Each module can be used
 framework/tools/android-swift consumer/everything consumer/everything-app -v > everything.log 2>&1 || { tail -c 30000 everything.log; exit 1; }
 consumer/check-build framework everything.log Everything
+if [ "$target" = android-arm64 ]; then
+  consumer/check-legacy-link framework/tools
+fi
 # Require the calls in the stripped app, even if both builds were to lose a bridge.
 "${nm[0]}" -D --defined-only --format=just-symbols \
   consumer/everything-app/android/app/src/main/jniLibs/"$android_abi"/libeverything.so > everything-exports.txt

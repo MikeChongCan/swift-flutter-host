@@ -21,6 +21,26 @@ Swift compiles only your files.
 [swift.org](https://www.swift.org/install); on a Mac, Xcode's own Swift does not work. With another version the tools stop with a clear error.
 `manifest.json` in the archive has all versions (Swift, Flutter, NDK, Rust) and the commit.
 
+## Upgrading Android apps to v0.3.0
+
+If you copied the Android linker settings from Todo in v0.2.2 or earlier,
+remove this pair of arguments from the app's `Package.swift` before rebuilding.
+
+```swift
+"-Xlinker", "--defsym=__real_CFURLCreateWithFileSystemPathRelativeToBase=CFURLCreateWithFileSystemPathRelativeToBase",
+```
+
+The framework now wraps that function to save `UserDefaults` in the app's
+private directory. The old alias redirects the wrapper to itself and can
+overflow the stack at launch. The Android linker now rejects that combination
+in debug and release builds. The separate `CFURLSession_multi_setopt_sf`
+setting handles networking and can stay.
+
+Use the Android tools from the same archive or source revision as the
+framework. Rebuild the Swift library before packaging the APK. If
+`android-check` reports an unverified UserDefaults link after you remove the
+line, check for an older copy of the library in `jniLibs`.
+
 ## Use it
 
 Download the archive and `SHA256SUMS` from the same release, check and unpack them:

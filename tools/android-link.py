@@ -10,6 +10,26 @@ import subprocess
 import sys
 
 
+def foundation_toolset(folder):
+    """Check the resolved symbols, including linker settings from app packages."""
+    # With both --wrap and the old --defsym, LLD makes the wrapper call
+    # itself. __real_ is a linker spelling, not a symbol in the stripped
+    # library. Preserve the result of the comparison for android-check.
+    name = "CFURLCreateWithFileSystemPathRelativeToBase"
+    legacy = f"--defsym=__real_{name}={name}"
+    script = f'''__swift_host_cfurl_distinct = DEFINED(__wrap_{name}) ? __real_{name} != __wrap_{name} : 0;
+ASSERT(!DEFINED(__wrap_{name}) || __swift_host_cfurl_distinct,
+       "Remove -Xlinker {legacy} from Package.swift. The framework already wraps this function.")
+'''
+    folder.mkdir(parents=True, exist_ok=True)
+    # A different script must change the link command even in a warm build.
+    guard = folder / ("cfurl-" + hashlib.sha256(script.encode()).hexdigest()[:16] + ".ld")
+    guard.write_text(script)
+    settings = json.loads(Path(__file__).with_name("android-foundation-links.json").read_text())
+    settings["linker"]["extraCLIOptions"].append("--script=" + str(guard.resolve()))
+    (folder / "links.json").write_text(json.dumps(settings))
+
+
 # Resource bundles are slices of the original data. Keep shared pools, Unicode
 # properties, time zone rules, converters, dictionaries and all other non-locale
 # items. Preserve ICU's own ordering, header (including copyright) and alignment.
@@ -131,6 +151,9 @@ def icu_objects(args):
 
 
 if __name__ == "__main__":
+    if len(sys.argv) == 3 and sys.argv[1] == "--foundation":
+        foundation_toolset(Path(sys.argv[2]))
+        sys.exit(0)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("languages")
     parser.add_argument("sdk", type=Path)

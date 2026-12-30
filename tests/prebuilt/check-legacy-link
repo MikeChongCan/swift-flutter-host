@@ -1,0 +1,29 @@
+#!/bin/bash
+# Reproduce the v0.2.2 app linker settings on a copy of the isolated Hello consumer.
+set -euo pipefail
+tools=$(cd "$1" && pwd)
+consumer=$(cd "$(dirname "$0")" && pwd)
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+cp -R "$consumer/hello/Sources" "$consumer/hello/Package.swift" "$work/"
+old=--defsym=__real_CFURLCreateWithFileSystemPathRelativeToBase=CFURLCreateWithFileSystemPathRelativeToBase
+cat >> "$work/Package.swift" <<SWIFT
+
+package.targets[0].linkerSettings = [
+    .unsafeFlags(["-Xlinker", "$old",
+                  "-Xlinker", "--defsym=__real_CFURLSession_multi_setopt_sf=CFURLSession_multi_setopt_sf"],
+                 .when(platforms: [.android]))
+]
+SWIFT
+
+. "$tools/android-build.sh"
+for config in debug release; do
+  if android_build_config "$config" "" "$work" > "$work/build.log" 2>&1; then
+    echo "error: the $config build accepted the recursive UserDefaults alias" >&2
+    exit 1
+  fi
+  if ! grep -F "Remove -Xlinker $old from Package.swift" "$work/build.log"; then
+    tail -c 3000 "$work/build.log" >&2
+    exit 1
+  fi
+done

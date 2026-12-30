@@ -83,6 +83,10 @@ class ProductTests(unittest.TestCase):
             self.assertNotEqual(rust[1][1], compiler[1][1])
             foundation = snapshot("tools/android-foundation-links.json")
             self.assertNotEqual(compiler[0][1], foundation[0][1])
+            guard = snapshot("tools/android-link.py")
+            self.assertEqual(foundation[0][0], guard[0][0])
+            self.assertNotEqual(foundation[0][1], guard[0][1])
+            self.assertEqual(foundation[1], guard[1])
             os.chdir(old)
 
 
