@@ -11,6 +11,7 @@ class ShaderPrograms {
   final void Function(String) report;
   final _loads = <String, Future<void>>{};
   final _programs = <String, ui.FragmentProgram>{};
+  ui.Image? _samplerProbe;
   bool _disposed = false;
   static const plusDarker = 'shaders/plus_darker.frag';
 
@@ -40,10 +41,31 @@ class ShaderPrograms {
 
   Future<void> get pending async { await Future.wait(_loads.values); }
 
+  // Paint validates samplers only in debug mode. Probe through the public
+  // binding method so an invalid application asset cannot reach the rasterizer.
+  bool requiresImageSampler(ui.FragmentShader shader) {
+    if (_samplerProbe == null) {
+      final recorder = ui.PictureRecorder();
+      ui.Canvas(recorder);
+      final picture = recorder.endRecording();
+      _samplerProbe = picture.toImageSync(1, 1);
+      picture.dispose();
+    }
+    try {
+      shader.setImageSampler(0, _samplerProbe!);
+      return true;
+    } on Object catch (error) {
+      if (error == 'Sampler index out of bounds' || error is RangeError) return false;
+      rethrow;
+    }
+  }
+
   void dispose() {
     _disposed = true;
     _programs.clear();
     _loads.clear();
+    _samplerProbe?.dispose();
+    _samplerProbe = null;
   }
 }
 
@@ -63,6 +85,7 @@ class WireShader {
   final List<List<double>> _arguments;
   ui.FragmentShader? _shader;
   int? _floatCount;
+  bool? _requiresImage;
 
   ui.FragmentShader? _bind(ui.Rect bounds, {required bool isFilter}) {
     final shader = _shader ??= _programs.lookup(asset)?.fragmentShader();
@@ -92,6 +115,7 @@ class WireShader {
     try {
       final shader = _bind(bounds, isFilter: false);
       if (shader == null) return false;
+      if (_requiresImage ??= _programs.requiresImageSampler(shader)) throw StateError('A paint shader cannot bind image samplers');
       paint
         ..shader = shader
         ..color = ui.Color.fromRGBO(0, 0, 0, this.opacity * opacity);

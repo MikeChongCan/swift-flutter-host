@@ -209,6 +209,18 @@ void main() {
     scene.dispose();
   });
 
+  test('an unbound sampler in a paint shader is rejected before painting', () async {
+    final scene = canvas.drawing(1, (writer) {
+      writer..u8(1)..rectangle(0, 0, 40, 50)..u8(4);
+      shader(writer, 'shaders/test_filter.frag', [[1, 1], [1]]);
+      writer.u8(0);
+    });
+    await scene.pendingShaders;
+    expect((await pixels(scene))(20, 20), clear);
+    expect(scene.reports, contains('Shader: check uniforms and samplers in shaders/test_filter.frag'));
+    scene.dispose();
+  });
+
   test('plusDarker preserves source and destination outside the overlap in Canvas', () async {
     const back = 0x80cc9966, front = 0x8099ccff;
     final scene = canvas.drawing(3, (writer) {
