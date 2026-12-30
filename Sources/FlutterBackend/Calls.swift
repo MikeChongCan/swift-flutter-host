@@ -66,6 +66,7 @@ enum Calls {
             if session.requestFrame() { result.flags |= UInt32(SF_WANTS_FRAME) }
             if session.graph.canGoBack { result.flags |= UInt32(SF_CAN_GO_BACK) }
             if session.takeBackAnswer() { result.flags |= UInt32(SF_HANDLED_BACK) }
+            if session.transfer.takeAnswer() { result.flags |= UInt32(SF_HANDLED_DRAG) }
             if session.takeKeyAnswer() { result.flags |= UInt32(SF_HANDLED_KEY) }
             if let (field, answer) = session.takeAnswer() {
                 let value: TextFieldValue

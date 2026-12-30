@@ -211,7 +211,13 @@ struct Batch {
                     at += length
                 case .releaseImage: releasedImages.append(id)
                 case .resizeImage: imageResizes.append([Float(integer(UInt8.self)), float(), float(), float(), float()])
-                case .service: services.append(integer(UInt8.self) == 0 ? .haptic(DartService.Haptic(rawValue: integer(UInt8.self))!) : .announcement(string()))
+                case .service:
+                    switch integer(UInt8.self) {
+                    case 0: services.append(.haptic(DartService.Haptic(rawValue: integer(UInt8.self))!))
+                    case 1: services.append(.announcement(string()))
+                    case 2: services.append(.dragOffer(string()))
+                    default: preconditionFailure("Unknown service")
+                    }
                 case .accessibility:
                     func text() -> String? { integer(UInt8.self) == 1 ? string() : nil }
                     var it = Spoken(flags: integer(UInt8.self))
@@ -1529,14 +1535,109 @@ struct Batch {
         #expect(received == CGPoint(x: 10, y: 15))
     }
 
+    @Test func dragTokensCannotCommitAnotherGestureOrReuseAnOldDrop() throws {
+        var loads = 0, drops = 0, targeted = false
+        let host = session(VStack {
+            Text("Source").onDrag {
+                loads += 1
+                return NSItemProvider(object: "Value" as NSString)
+            }
+            Text("Destination").onDrop(of: [.plainText], isTargeted: Binding(get: { targeted }, set: { targeted = $0 })) { items, position in
+                #expect(items.count == 1)
+                #expect(position == CGPoint(x: 12, y: 4))
+                drops += 1
+                return true
+            }
+        })
+        let batch = frame(host, 100)
+        let source = try #require(batch.transfers.first { $0.value == 1 }?.key)
+        let target = try #require(batch.transfers.first { $0.value == 2 }?.key)
+        func event(_ token: String, _ phase: Double) -> Bool {
+            host.transfer.event(session: host, node: phase == 0 ? source : target, phase: phase, x: 12, y: 4, text: token)
+            return host.transfer.takeAnswer()
+        }
+        #expect(event("first", 0))
+        #expect(event("first", 1))
+        #expect(targeted)
+        #expect(event("second", 0))
+        #expect(!targeted)
+        #expect(!event("first", 2))
+        #expect(!event("first", 3))
+        #expect(event("second", 2))
+        #expect(!event("second", 2))
+        #expect(!targeted && loads == 2 && drops == 1)
+    }
+
+    @Test func externalDropsReplaceTheOfferAndValidateAllItemsBeforeDelivery() throws {
+        var received = 0
+        let host = session(Text("Destination").onDrop(of: [.plainText], isTargeted: nil) { items, _ in
+            received += items.count
+            return true
+        })
+        let target = try #require(frame(host, 100).transfers.first { $0.value == 2 }?.key)
+        func event(_ phase: Double, _ json: String) -> Bool {
+            host.transfer.event(session: host, node: target, phase: phase, x: 4, y: 9, text: json)
+            return host.transfer.takeAnswer()
+        }
+        let offer = #"{"token":"foreign","items":[{"mime":"text/plain"}]}"#
+        let pair = #"{"token":"foreign","items":[{"mime":"text/plain","text":"A"},{"mime":"text/plain","text":"B"}]}"#
+        #expect(event(5, offer))
+        #expect(event(1, "foreign"))
+        #expect(!event(6, #"{"token":"foreign","items":[{"mime":"text/plain","text":"A"},{"mime":"text/uri-list","link":"file:///not-a-grant"}]}"#))
+        #expect(!event(6, pair))
+        #expect(received == 0)
+        #expect(event(5, offer))
+        #expect(event(6, pair))
+        #expect(received == 2)
+    }
+
+    @Test func sharesWaitForTheFirstFrameAndPreferTheMatchingActivity() {
+        var messages: [[String]] = []
+        var urls: [URL] = []
+        let host = session(Text("Share here")
+            .onContinueUserActivity("dev.swift_host.share") { activity in
+                #expect(activity.title == "Subject")
+                #expect((activity.userInfo?["items"] as? [NSItemProvider])?.count == 2)
+                #expect(activity.webpageURL?.absoluteString == "https://example.org/test")
+                messages.append(activity.userInfo?["text"] as? [String] ?? [])
+            }
+            .onOpenURL { urls.append($0) })
+        defer { host.tearDown() }
+        let message = #"{"token":"share","subject":"Subject","items":[{"mime":"text/plain","text":"Hello"},{"mime":"text/plain","text":"https://example.org/test"}]}"#
+        func share() {
+            host.transfer.event(session: host, node: 0, phase: 8, x: 0, y: 0, text: message)
+            #expect(host.transfer.takeAnswer())
+        }
+        share()
+        #expect(messages.isEmpty)
+        #expect(frame(host, 101).reports.isEmpty)
+        _ = frame(host, 102)
+        #expect(messages == [["Hello", "https://example.org/test"]])
+        share()
+        _ = frame(host, 103)
+        #expect(messages.count == 2)
+        #expect(urls.isEmpty)
+    }
+
+    @Test func incomingWebLinksFallBackToExistingOpenURLHandlers() {
+        var urls: [URL] = []
+        let host = session(Text("Share here").onOpenURL { urls.append($0) })
+        defer { host.tearDown() }
+        _ = frame(host, 101)
+        let message = #"{"token":"link","items":[{"mime":"text/plain","text":"file:///ignored"},{"mime":"text/plain","text":"https://example.org/item"}]}"#
+        host.transfer.event(session: host, node: 0, phase: 8, x: 0, y: 0, text: message)
+        _ = frame(host, 102)
+        #expect(urls.map(\.absoluteString) == ["https://example.org/item"])
+    }
+
     @Test func whatWaitsForAnEventThatDartDoesNotSendIsReported() {
         let batch = frame(session(VStack {
             Text("a").contextMenu { Button("b") {} }.onHover { _ in }.help("c").onKeyPress(.return) { .handled }
             Text("d").onDrag { NSItemProvider() }.dropDestination(for: String.self) { _, _ in true }
             Button("e") {}.keyboardShortcut("e")
             Button("no shortcut") {}
-        }.onOpenURL { _ in }.refreshable {}), 100)
-        #expect(Set(batch.reports) == ["drag and drop (single item within this view only)", "help", "onHover"])
+        }.onOpenURL { _ in }.onContinueUserActivity("other") { _ in }.refreshable {}), 100)
+        #expect(Set(batch.reports) == ["help", "onHover", "onContinueUserActivity"])
         #expect(batch.keyInterest == true)
     }
 

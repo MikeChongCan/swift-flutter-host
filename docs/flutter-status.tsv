@@ -82,8 +82,8 @@ allowsHitTesting
 contentShape	
 contextMenu	
 onHover	onHover
-onDrag	drag and drop (single item within this view only)
-dropDestination	drag and drop (single item within this view only)
+onDrag	
+dropDestination	
 onKeyPress	
 keyboardShortcut	
 help	help

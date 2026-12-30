@@ -255,6 +255,8 @@ enum {
     SF_HANDLED_KEY = 16,
     /// Report submission of this batch's new entrances.
     SF_REPORT_SUBMISSION = 32,
+    /// The target accepted the current drag event.
+    SF_HANDLED_DRAG = 64,
 };
 
 enum { SF_TEXT_FROM_APP = 1, SF_TEXT_TRANSFORMED = 2 };

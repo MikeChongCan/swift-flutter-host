@@ -12,6 +12,8 @@ class FakeLibrary implements NativeLibrary {
   final events = <String>[];
   bool canGoBack = false;
   bool handlesKeys = true;
+  bool acceptsDrag = true;
+  final refusedDragTargets = <int>{};
   bool reportSubmission = false;
   int sessionID = 0;
   final locales = <(int, String)>[];
@@ -100,6 +102,11 @@ class FakeLibrary implements NativeLibrary {
   };
   @override
   Pointer<NativeRecord> Function(int, int, int, double, double, double, Pointer<Uint8>, int) get event => (session, node, event, a, b, c, data, length) {
+    if (event == -75) {
+      final token = utf8.decode(data.asTypedList(length));
+      events.add('drag ${a.toInt()} $node $b $c $token');
+      return _answer()..ref.flags |= acceptsDrag && !refusedDragTargets.contains(node) && (a != 1 || node != 0) ? 64 : 0;
+    }
     if (event == -74) {
       events.add('preview $a $b $c');
       if (a == 3) canGoBack = false;

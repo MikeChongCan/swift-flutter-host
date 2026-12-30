@@ -14,6 +14,7 @@ import 'native.dart';
 import 'scene.dart';
 import 'services.dart';
 import 'text.dart';
+import 'transfer.dart';
 
 /// What Swift may be told about a node (Session.Event).
 enum HostEvent { primary, submit, focusGained, focusLost, pressed, setBool, setDouble, scrolled, scrollPhase, accessibilityAction, displayCorner, localDrop }
@@ -164,6 +165,7 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
 
   final NativeLibrary native;
   final Scene scene;
+  late final transfers = TransferController(this);
   final fieldWriters = <int, FieldWrite>{};
   int? focusedNode;
   bool _listeningForKeys = false;
@@ -248,6 +250,7 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
     // Only now it is known that the library has this version of the interface.
     SwiftHostBinding.library = native;
     SwiftHostBinding.host = this;
+    transfers.attach();
     binding.addObserver(this);
     didChangeLocales(binding.platformDispatcher.locales);
     final initial = binding.platformDispatcher.defaultRouteName;
@@ -263,6 +266,7 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
       _standaloneViews.clear();
       _advertiseBack();
     }
+    transfers.close();
     native.detach(session);
     if (SwiftHostBinding.host == this) {
       SwiftHostBinding.host = null;
@@ -319,6 +323,7 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
   void updateView(MediaQueryData query, Rect bounds, TextDirection direction) {
     if (_isClosed) return;
     _hasView = true;
+    transfers.origin = bounds.topLeft;
     final next = _readMetrics(query, bounds, direction);
     if (_metrics == next) return;
     _metrics = next;
@@ -433,6 +438,9 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
     return handled ? KeyEventResult.handled : ignored;
   }
 
+  bool transferEvent(int phase, int node, Offset point, String data) =>
+      _textEvent(-75, node, phase.toDouble(), point.dx, point.dy, data);
+
   bool _textEvent(int type, int node, double a, double b, double c, String text) => _call(() {
     final bytes = utf8.encode(text);
     final data = allocate<Uint8>(bytes.length);
@@ -492,8 +500,8 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
     }
     if (record == nullptr) throw SwiftHostException('The Swift library refused to attach: no scene, or another version of the interface');
     _isApplying = true;
-    // The synchronous answers for back (8) and a hardware key (16).
-    final handled = record.ref.flags & (8 | 16) != 0 && record.ref.session == session;
+    // The synchronous answers for back (8), a hardware key (16) and a drag (64).
+    final handled = record.ref.flags & (8 | 16 | 64) != 0 && record.ref.session == session;
     callTime.start();
     applyTime.start();
     try {

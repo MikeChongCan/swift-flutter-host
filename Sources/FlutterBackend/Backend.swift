@@ -89,7 +89,7 @@ public final class FlutterBackend: RenderBackend {
     public func reportUnsupported(_ name: String, path: ViewPath) { report(name, at: "\(path)") }
 
     public func usesHostEvent(_ name: String, path: ViewPath) {
-        if name != "onOpenURL" && name != "refreshable" { report(name, at: "\(path)") }
+        if name != "onOpenURL" && name != "refreshable" && name != "incomingShare" { report(name, at: "\(path)") }
     }
 
     /// Send the window preference and report bars that the scene did not consume.
@@ -163,10 +163,10 @@ public final class FlutterBackend: RenderBackend {
             operations.bool(true)
         }
         if node.actions.keyboardShortcut != nil { changedButtons.append(WeakNode(node: view)) }
-        // Providers stay in this process. Dart only needs the two hit-test roles.
+        // Only the marked preview subtree is lifted into the drag shadow.
         let roles: UInt8 = (node.actions.dragItem != nil ? 1 : 0) | (node.actions.drop != nil ? 2 : 0)
+            | (node.actions.isDragPreview ? 4 : 0)
         if roles != 0 {
-            report("drag and drop (single item within this view only)", node)
             begin(.localTransfer, view.id)
             operations.u8(roles)
         }
@@ -882,6 +882,8 @@ public final class FlutterBackend: RenderBackend {
         }
         if let haptic = DartService.Haptic(feedback, hasNotifications: system.hasNotificationHaptics) { services.append(.haptic(haptic)) }
     }
+
+    func dragOffer(_ json: String) { services.append(.dragOffer(json)) }
 
     func announce(_ text: String) { services.append(.announcement(text)) }
 

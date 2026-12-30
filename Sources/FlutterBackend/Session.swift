@@ -38,7 +38,9 @@ public final class Session {
     private var typeSize = DynamicTypeSize.large
     private var handledBack = false
     private var handledKey = false
+    let transfer = SessionTransfer()
     private var opening: [URL] = []
+    var canDeliverShare: Bool { frameNumber != 0 && !graph.needsUpdate }
     private var lastSequence: Int64 = 0
     var stats = sf_session_stats()
 
@@ -80,9 +82,10 @@ public final class Session {
         // An escaped backend must never measure with a retired isolate's callback.
         (backend.measurer as? DartTextMeasurer)?.close()
         field = nil
+        transfer.cancel()
         graph.tearDown()
         // Dart does not listen any more.
-        if backend.hasServices { HostLog.write("error: haptics or announcements at the end of a session are lost") }
+        if backend.hasServices { HostLog.write("error: service requests at the end of a session are lost") }
     }
 
     // MARK: Steps
@@ -120,6 +123,7 @@ public final class Session {
             }
             #endif
         }
+        transfer.deliverShares()
         if !opening.isEmpty {
             let urls = opening
             opening.removeAll()
@@ -302,12 +306,11 @@ public final class Session {
         let actions = node.actions
         switch event {
         case .localDrop:
+            // Older hosts dispatch a single event at release.
             guard let source = Int32(exactly: a), b.isFinite, c.isFinite,
-                  let origin = backend.node(source), origin.accessibility?.isDisabled != true,
-                  node.accessibility?.isDisabled != true, let drop = actions.drop,
-                  let provider = origin.actions.dragItem?() else { return }
-            let location = CGPoint(x: b, y: c)
-            _ = drop([provider], location)
+                  let origin = backend.node(source),
+                  let interaction = DragInteraction(source: origin, location: .zero) else { return }
+            interaction.drop(node, at: CGPoint(x: b, y: c))
         case .displayCorner: break
         case .primary: actions.primary?()
         case .submit: actions.submit?()

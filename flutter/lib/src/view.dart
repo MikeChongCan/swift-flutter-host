@@ -407,12 +407,12 @@ class _RenderSceneCanvas extends RenderStack {
     _discardUnused(used);
     final drag = scene.localDrag.value;
     if (drag != null) {
-      final (point, target) = drag;
+      final (point, target, source) = drag;
       if (target != null) {
         final box = MatrixUtils.transformRect(target.toScene, Offset.zero & target.frame.size);
         if (box.isFinite) context.canvas.drawRect(box.shift(offset), ui.Paint()..color = const Color(0x330078FF));
       }
-      context.canvas.drawCircle(offset + point, 12, ui.Paint()..color = const Color(0xB30078FF));
+      if (source != null) scene.paintDrag(context.canvas, offset + point, source);
     }
 
     if (slide != null) {

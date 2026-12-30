@@ -48,15 +48,6 @@ class RowGestures extends StatelessWidget {
   }
 }
 
-Offset? _local(SceneNode node, Offset position) {
-  final transform = node.toScene;
-  if (transform.determinant().abs() < 1e-12) return null;
-  final inverse = Matrix4.tryInvert(transform);
-  if (inverse == null) return null;
-  final local = MatrixUtils.transformPoint(inverse, position);
-  return local.isFinite ? local : null;
-}
-
 /// Reserved negative accessibility action indices in Session.Event.
 enum _Phase {
   swipeStart, swipeUpdate, swipeEnd, moveStart, moveUpdate, moveEnd, cancel, menu, close,
@@ -97,7 +88,7 @@ class _RowRecognizer extends OneSequenceGestureRecognizer {
     if (open != null) {
       // An exposed action is a normal button. Tapping the body or elsewhere closes the row.
       if (hits.contains(open)) {
-        final local = _local(open, event.localPosition);
+        final local = open.localPoint(event.localPosition);
         if (local == null || !open.coversActions(local)) return;
       }
       _close = open;
@@ -162,7 +153,7 @@ class _RowRecognizer extends OneSequenceGestureRecognizer {
   void _start() {
     final target = _target;
     if (_phase == _Phase.localDrag) {
-      host.scene.localDrag.value = (_position, null);
+      if (target != null) host.transfers.begin(target, _position);
       return;
     }
     if (target == null || !_isCurrent(target)) return;
@@ -179,7 +170,7 @@ class _RowRecognizer extends OneSequenceGestureRecognizer {
   void _send(SceneNode node, _Phase phase) {
     if (node.gesture!.isSlider) {
       final point = phase == _Phase.sliderStart ? _origin : _position;
-      final local = _local(node, point);
+      final local = node.localPoint(point);
       if (local == null) {
         if (_pointer != null) {
           _finish(cancelled: true);
@@ -209,7 +200,7 @@ class _RowRecognizer extends OneSequenceGestureRecognizer {
       final target = _target;
       if (target != null) {
         if (_phase == _Phase.localDrag) {
-          host.scene.localDrag.value = (_position, host.scene.transferAt(_position, source: false));
+          if (_won) host.transfers.move(_position);
         } else if (!_isCurrent(target)) {
           _finish(cancelled: true);
         } else if (_phase == _Phase.swipeStart) {
@@ -269,9 +260,11 @@ class _RowRecognizer extends OneSequenceGestureRecognizer {
     if (phase == null) resolve(GestureDisposition.rejected);
     stopTrackingPointer(pointer);
     if (phase == _Phase.localDrag && target != null) {
-      host.scene.localDrag.value = null;
-      if (won && !cancelled && identical(host.scene.nodes[target.id], target) && host.scene.canFocus(target)) {
-        _drop(target);
+      final stationary = (_position - _origin).distance <= kTouchSlop;
+      if (won) host.transfers.end(_position, cancelled: cancelled || stationary);
+      if (won && !cancelled && stationary) {
+        final row = _hold;
+        if (row != null && _isCurrent(row) && row.gesture!.hasMenu) _send(row, _Phase.menu);
       }
     } else if (target != null && _hasGesture(target)) {
       // A target that became disabled or hidden still needs to end its active gesture.
@@ -284,18 +277,6 @@ class _RowRecognizer extends OneSequenceGestureRecognizer {
     }
     _slider = _swipe = _hold = _source = _close = _target = _scroll = null;
     _startOffset = 0;
-  }
-
-  void _drop(SceneNode source) {
-    if ((_position - _origin).distance <= kTouchSlop) {
-      final row = _hold;
-      if (row != null && _isCurrent(row) && row.gesture!.hasMenu) _send(row, _Phase.menu);
-      return;
-    }
-    final destination = host.scene.transferAt(_position, source: false);
-    if (destination == null) return;
-    final local = _local(destination, _position);
-    if (local != null) host.send(HostEvent.localDrop, destination.id, source.id.toDouble(), local.dx, local.dy);
   }
 
   @override
@@ -375,7 +356,7 @@ class _TouchRecognizer extends OneSequenceGestureRecognizer {
     timer = Timer(Duration(microseconds: (seconds * 1e6).round()), () {
       target.timers.remove(timer);
       final node = target.node;
-      final local = _local(node, _points.values.first);
+      final local = node.localPoint(_points.values.first);
       if (!_current(node) || local == null) return _cancel(target);
       _claim(target);
       if (extra) {
@@ -402,8 +383,8 @@ class _TouchRecognizer extends OneSequenceGestureRecognizer {
       super.addAllowedPointer(event);
       for (final target in pinches) {
         if (!_targets.contains(target)) continue;
-        final a = _local(target.node, _points.values.first);
-        final b = _local(target.node, point);
+        final a = target.node.localPoint(_points.values.first);
+        final b = target.node.localPoint(point);
         if (a == null || b == null || !_current(target.node)) {
           _cancel(target);
           continue;
@@ -424,7 +405,7 @@ class _TouchRecognizer extends OneSequenceGestureRecognizer {
       ...candidates.reversed.where((n) => n.gesture!.high),
       ...candidates.where((n) => !n.gesture!.high && (!control || n.gesture!.simultaneous)),
     ]) {
-      final local = _local(node, point);
+      final local = node.localPoint(point);
       if (local != null) _targets.add(_Touch(node, local));
     }
     if (_targets.isEmpty) return;
@@ -463,7 +444,7 @@ class _TouchRecognizer extends OneSequenceGestureRecognizer {
     for (final target in _targets.toList()) {
       if (!_targets.contains(target)) continue;
       final node = target.node, gesture = target.gesture;
-      final local = _local(node, position);
+      final local = node.localPoint(position);
       if (!_current(node) || local == null) {
         _cancel(target);
         continue;
@@ -478,7 +459,7 @@ class _TouchRecognizer extends OneSequenceGestureRecognizer {
         });
         final initial = target.span;
         if (initial != null) {
-          final second = _local(node, _points.values.last);
+          final second = node.localPoint(_points.values.last);
           if (second == null) {
             _cancel(target);
           } else if (initial.distance > 0) {
@@ -524,7 +505,7 @@ class _TouchRecognizer extends OneSequenceGestureRecognizer {
     for (final target in _targets.toList()) {
       final node = target.node;
       final position = _points.values.first;
-      final local = _local(node, position);
+      final local = node.localPoint(position);
       if (cancel || !_current(node) || local == null || (_winner != target && !target.gesture.simultaneous)) {
         _cancel(target);
       } else {
@@ -533,7 +514,7 @@ class _TouchRecognizer extends OneSequenceGestureRecognizer {
         if (target.gesture.waitsForMoreTaps) {
           _pendingTaps[node] = Timer(const Duration(milliseconds: 400), () {
             _pendingTaps.remove(node);
-            final end = _local(node, position);
+            final end = node.localPoint(position);
             if (_current(node) && end != null) {
               _send(node, -47, end);
             } else {

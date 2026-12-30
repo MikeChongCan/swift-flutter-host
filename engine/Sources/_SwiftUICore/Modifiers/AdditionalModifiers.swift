@@ -69,7 +69,8 @@ extension View {
 
     /// Handles a user activity of `activityType` continued from another device or Spotlight.
     public func onContinueUserActivity(_ activityType: String, perform action: @escaping (NSUserActivity) -> Void) -> some View {
-        modifier(_ContinueActivityModifier(activityType: activityType, action: action))._needsHostEvent()
+        modifier(_ContinueActivityModifier(activityType: activityType, action: action))
+            ._needsHostEvent(activityType == "dev.swift_host.share" ? "incomingShare" : #function)
     }
     public func hoverEffect(_ effect: HoverEffect = .automatic, isEnabled: Bool = true) -> some View { _unsupported(isEnabled) }
     public func hoverEffectDisabled(_ disabled: Bool = true) -> some View { self }
@@ -323,7 +324,7 @@ struct _UserActivityModifier: ViewModifier {
 
 @MainActor
 final class _ActivityHandler {
-    let activityType: String
+    var activityType: String
     var action: (NSUserActivity) -> Void
     init(activityType: String, action: @escaping (NSUserActivity) -> Void) {
         self.activityType = activityType
@@ -337,6 +338,7 @@ struct _ContinueActivityModifier: ViewModifier {
     @State private var handler: _ActivityHandler?
 
     func body(content: Content) -> some View {
+        handler?.activityType = activityType
         handler?.action = action
         return content
             .onAppear {

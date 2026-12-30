@@ -384,6 +384,16 @@ class SceneNode {
     return result;
   }
 
+  /// The scene position in this node's own coordinates.
+  ui.Offset? localPoint(ui.Offset position) {
+    final transform = toScene;
+    if (transform.determinant().abs() < 1e-12) return null;
+    final inverse = Matrix4.tryInvert(transform);
+    if (inverse == null) return null;
+    final local = MatrixUtils.transformPoint(inverse, position);
+    return local.isFinite ? local : null;
+  }
+
   /// From this node's own coordinates to those of the scene, as _paint does it.
   Matrix4 get toScene => parent == null ? toParent : (parent!.childrenToScene..multiply(toParent));
 
@@ -561,7 +571,10 @@ class Scene {
   final indicatorChanges = ValueNotifier(0);
 
   final _dragSources = <SceneNode>{};
-  final localDrag = ValueNotifier<(ui.Offset, SceneNode?)?>(null);
+  final _dropTargets = <SceneNode>{};
+  bool get hasDropTargets => _dropTargets.isNotEmpty;
+  SceneNode? _dragPreview;
+  final localDrag = ValueNotifier<(ui.Offset, SceneNode?, SceneNode?)?>(null);
   /// The button under the finger.
   final heldButton = ValueNotifier<SceneNode?>(null);
 
@@ -774,6 +787,8 @@ class Scene {
         _scrolls.remove(node);
         _gestures.remove(node);
         _dragSources.remove(node);
+        _dropTargets.remove(node);
+        if (_dragPreview == node) _dragPreview = null;
         _sheets.remove(node);
         _movingRows.remove(node);
         keyHandlers.remove(id);
@@ -829,7 +844,21 @@ class Scene {
         }
       case 0xa2:
         node.transferRoles = reader.u8();
-        if (node.transferRoles & 1 != 0) _dragSources.add(node);
+        if (node.transferRoles & 1 != 0) {
+          _dragSources.add(node);
+        } else {
+          _dragSources.remove(node);
+        }
+        if (node.transferRoles & 2 != 0) {
+          _dropTargets.add(node);
+        } else {
+          _dropTargets.remove(node);
+        }
+        if (node.transferRoles & 4 != 0) {
+          _dragPreview = node;
+        } else if (_dragPreview == node) {
+          _dragPreview = null;
+        }
       case 0xa0:
         node.wantsFocus = reader.flag();
         _focusable.add(node);
@@ -1005,10 +1034,10 @@ class Scene {
     return find(root, position);
   }
 
-  SceneNode? transferAt(ui.Offset position, {required bool source}) {
+  SceneNode? transferAt(ui.Offset position, {required bool source, bool Function(SceneNode)? matches}) {
     final role = source ? 1 : 2;
     for (var node = _hit(root, position); node != null; node = node.parent) {
-      if (node.transferRoles & role != 0 && canFocus(node)) return node;
+      if (node.transferRoles & role != 0 && canFocus(node) && (matches == null || matches(node))) return node;
     }
     return null;
   }
@@ -1047,7 +1076,7 @@ class Scene {
   }
 
   SceneNode? _buttonOrFieldAt(SceneNode node, ui.Offset position) {
-    if (node.isMaskSource || node.totalOpacity <= 0 || node.kind == NodeKind.untouchable) return null;
+    if (node.transferRoles & 4 != 0 || node.isMaskSource || node.totalOpacity <= 0 || node.kind == NodeKind.untouchable) return null;
     final local = node.toLocal(position);
     if (local == null) return null;
     final isInside = node._isInside(local, ui.Offset.zero & node.frame.size);
@@ -1087,7 +1116,7 @@ class Scene {
 
   /// The front-most node at the position, collecting the scroll views and gestures around it.
   SceneNode? _hit(SceneNode node, ui.Offset position, {List<SceneNode>? scrolls, List<SceneNode>? gestures}) {
-    if (node.isMaskSource || node.totalOpacity <= 0 || node.kind == NodeKind.untouchable) return null;
+    if (node.transferRoles & 4 != 0 || node.isMaskSource || node.totalOpacity <= 0 || node.kind == NodeKind.untouchable) return null;
     final local = node.toLocal(position);
     if (local == null) return null;
     final (shift, size) = node.kind == NodeKind.shape ? node._placement : (ui.Offset.zero, node.frame.size);
@@ -1118,6 +1147,44 @@ class Scene {
   }
 
   void paint(ui.Canvas canvas) => _draw(canvas, null);
+
+  // Paint the lifted subtree alone, without the source's parent scroll or clip.
+  // Use the same drawing for the in-app preview and Android's drag shadow.
+  double _dragScale(SceneNode node) => math.min(1, math.min(240 / node.frame.width, 200 / node.frame.height));
+
+  void paintDrag(ui.Canvas canvas, ui.Offset point, SceneNode source) {
+    final node = _dragPreview ?? source;
+    if (node.frame.isEmpty || !node.frame.isFinite || nodes[node.id] != node) return;
+    final scale = _dragScale(node);
+    canvas.save();
+    canvas.translate(point.dx - node.frame.width * scale / 2, point.dy - node.frame.height * scale + 8);
+    canvas.scale(scale);
+    canvas.translate(-node.frame.left - node.offsetX, -node.frame.top - node.offsetY);
+    _paint(canvas, node, 0.9, null, null, null, null, preview: true);
+    canvas.restore();
+  }
+
+  Future<Uint8List?> dragImage(SceneNode source) async {
+    final node = _dragPreview ?? source;
+    if (node.frame.isEmpty || !node.frame.isFinite || nodes[node.id] != node) return null;
+    final size = node.frame.size * _dragScale(node);
+    final ratio = pixelRatio.clamp(1.0, 4.0);
+    final recorder = ui.PictureRecorder();
+    final canvas = ui.Canvas(recorder)..scale(ratio);
+    paintDrag(canvas, ui.Offset(size.width / 2, size.height - 8), source);
+    final picture = recorder.endRecording();
+    try {
+      final image = await picture.toImage((size.width * ratio).ceil(), (size.height * ratio).ceil());
+      try {
+        final data = await image.toByteData(format: ui.ImageByteFormat.png);
+        return data?.buffer.asUint8List();
+      } finally {
+        image.dispose();
+      }
+    } finally {
+      picture.dispose();
+    }
+  }
 
   /// Flutter may finish the current picture to paint a widget or a backdrop.
   /// The caller supplies a fresh scene-local canvas after each such boundary.
@@ -1190,7 +1257,8 @@ class Scene {
   /// `around` is the opacity of everything around the node. Like SwiftUI, an opacity fades each part of what is in it by itself, so
   /// where two of them overlap the lower one shines through the upper one.
   ui.Canvas _paint(ui.Canvas canvas, SceneNode node, double around, ui.Offset? parentOrigin,
-      Map<SceneNode, SceneNode>? lifted, _EmbeddedChildren? embedded, List<Object?>? Function()? inputs) {
+      Map<SceneNode, SceneNode>? lifted, _EmbeddedChildren? embedded, List<Object?>? Function()? inputs, {bool preview = false}) {
+    if (!preview && node.transferRoles & 4 != 0) return canvas;
     final isHeld = node.kind == NodeKind.button && node.dimsWhenHeld && node.isEnabled && identical(node, heldButton.value);
     final inheritedOpacity = around * node.totalOpacity * (isHeld ? node.heldOpacity : 1);
     final isolated = node.layer?.active == true;
