@@ -8,4 +8,8 @@
 
 `transaction(_:body:)` changes the transaction for the modifiers applied inside its body. The placeholder restores the outer transaction for the original content. The shorter preference background and overlay forms center their result. `ignoresSafeArea(_:edges:alignment:)` places fixed-size content at the specified alignment in the expanded safe area on phones. Omitting the alignment or passing `nil` centers it.
 
+`GridLayout` uses the same row and column measurements as `Grid`. It accepts `GridRow` children when used through `AnyLayout`. A nil spacing uses the grid's default gap of eight points on that axis.
+
+`Gesture.updating` returns a `GestureStateGesture`. Ending or cancelling the gesture resets its state with the transaction supplied to `GestureState`. A reset closure can choose the transaction using the last gesture value. Optional gesture states can omit the initial nil.
+
 The `task` modifiers use the supplied task name. The two `executorPreference` forms use Swift's task executor for unisolated work. An actor-isolated operation still runs on the declared actor. Changing an identifier or removing the view cancels the previous task, just as it does for ordinary view tasks.

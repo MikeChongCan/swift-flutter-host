@@ -1753,16 +1753,25 @@ public struct Grid<Content: View>: View {
     }
 
     public var body: some View {
-        _GridLayout(alignment: alignment, horizontalSpacing: horizontalSpacing ?? 8, verticalSpacing: verticalSpacing ?? 8) { content }
+        GridLayout(alignment: alignment, horizontalSpacing: horizontalSpacing, verticalSpacing: verticalSpacing) { content }
     }
 }
 
 /// Lays out cells by `GridRow` membership: column widths are the max of their cells, row heights
 /// the max of the row; views outside a row span all columns.
-struct _GridLayout: Layout, Equatable {
-    let alignment: Alignment
-    let horizontalSpacing: CGFloat
-    let verticalSpacing: CGFloat
+public struct GridLayout: Layout, Equatable {
+    public var alignment: Alignment
+    public var horizontalSpacing: CGFloat?
+    public var verticalSpacing: CGFloat?
+
+    public init(alignment: Alignment = .center, horizontalSpacing: CGFloat? = nil, verticalSpacing: CGFloat? = nil) {
+        self.alignment = alignment
+        self.horizontalSpacing = horizontalSpacing
+        self.verticalSpacing = verticalSpacing
+    }
+
+    private var columnGap: CGFloat { horizontalSpacing ?? 8 }
+    private var rowGap: CGFloat { verticalSpacing ?? 8 }
 
     private struct Row {
         var cells: [(index: Int, span: Int, unsizedWidth: Bool, unsizedHeight: Bool)] = []
@@ -1823,7 +1832,7 @@ struct _GridLayout: Layout, Equatable {
         }
         var widths: [CGFloat]
         if let width = proposal.width, width.isFinite {
-            widths = distribute(columns, available: width - horizontalSpacing * CGFloat(columns - 1), size: columnWidth)
+            widths = distribute(columns, available: width - columnGap * CGFloat(columns - 1), size: columnWidth)
         } else {
             widths = (0..<columns).map { columnWidth($0, nil) }
         }
@@ -1832,7 +1841,7 @@ struct _GridLayout: Layout, Equatable {
             for cell in row.cells {
                 if cell.span > 1, !cell.unsizedWidth, column < columns {
                     let end = min(column + cell.span, columns)
-                    let current = widths[column..<end].reduce(0, +) + horizontalSpacing * CGFloat(end - column - 1)
+                    let current = widths[column..<end].reduce(0, +) + columnGap * CGFloat(end - column - 1)
                     let needed = subviews[cell.index].sizeThatFits(.unspecified).width
                     if needed > current {
                         let extra = (needed - current) / CGFloat(end - column)
@@ -1842,11 +1851,11 @@ struct _GridLayout: Layout, Equatable {
                 column += cell.span
             }
         }
-        let totalWidth = widths.reduce(0, +) + horizontalSpacing * CGFloat(columns - 1)
+        let totalWidth = widths.reduce(0, +) + columnGap * CGFloat(columns - 1)
         func cellWidth(_ row: Row, _ column: Int, _ span: Int) -> CGFloat {
             if row.isFullWidth { return totalWidth }
             let end = min(column + span, columns)
-            return widths[column..<end].reduce(0, +) + horizontalSpacing * CGFloat(max(end - column - 1, 0))
+            return widths[column..<end].reduce(0, +) + columnGap * CGFloat(max(end - column - 1, 0))
         }
         func rowHeight(_ rowIndex: Int, _ height: CGFloat?) -> CGFloat {
             var column = 0
@@ -1862,23 +1871,23 @@ struct _GridLayout: Layout, Equatable {
         }
         let heights: [CGFloat]
         if let height = proposal.height, height.isFinite {
-            heights = distribute(rows.count, available: height - verticalSpacing * CGFloat(max(rows.count - 1, 0)), size: rowHeight)
+            heights = distribute(rows.count, available: height - rowGap * CGFloat(max(rows.count - 1, 0)), size: rowHeight)
         } else {
             heights = rows.indices.map { rowHeight($0, nil) }
         }
         return (rows, widths, heights)
     }
 
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Void) -> CGSize {
+    public func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Void) -> CGSize {
         let (rows, widths, heights) = measure(subviews, proposal: proposal)
-        let width = widths.reduce(0, +) + horizontalSpacing * CGFloat(max(widths.count - 1, 0))
-        let height = heights.reduce(0, +) + verticalSpacing * CGFloat(max(rows.count - 1, 0))
+        let width = widths.reduce(0, +) + columnGap * CGFloat(max(widths.count - 1, 0))
+        let height = heights.reduce(0, +) + rowGap * CGFloat(max(rows.count - 1, 0))
         return CGSize(width: width, height: height)
     }
 
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Void) {
+    public func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Void) {
         let (rows, widths, heights) = measure(subviews, proposal: proposal)
-        let totalWidth = widths.reduce(0, +) + horizontalSpacing * CGFloat(max(widths.count - 1, 0))
+        let totalWidth = widths.reduce(0, +) + columnGap * CGFloat(max(widths.count - 1, 0))
         // A column takes the `gridColumnAlignment` of any of its cells.
         var columnAlignments: [Int: HorizontalAlignment] = [:]
         for row in rows where !row.isFullWidth {
@@ -1900,7 +1909,7 @@ struct _GridLayout: Layout, Equatable {
                     cellWidth = totalWidth
                 } else {
                     let end = min(column + cell.span, widths.count)
-                    cellWidth = widths[column..<end].reduce(0, +) + horizontalSpacing * CGFloat(max(end - column - 1, 0))
+                    cellWidth = widths[column..<end].reduce(0, +) + columnGap * CGFloat(max(end - column - 1, 0))
                 }
                 let proposalSize = ProposedViewSize(width: cellWidth, height: heights[rowIndex])
                 let size = subviews[cell.index].sizeThatFits(proposalSize)
@@ -1916,10 +1925,10 @@ struct _GridLayout: Layout, Equatable {
                     dy = (heights[rowIndex] - size.height) * anchor.y
                 }
                 subviews[cell.index].place(at: CGPoint(x: x + dx, y: y + dy), proposal: proposalSize)
-                x += cellWidth + horizontalSpacing
+                x += cellWidth + columnGap
                 column += cell.span
             }
-            y += heights[rowIndex] + verticalSpacing
+            y += heights[rowIndex] + rowGap
         }
     }
 }

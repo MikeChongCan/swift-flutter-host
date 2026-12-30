@@ -492,10 +492,19 @@ final class _ForwardingRecognizer<Value>: _TypedRecognizer<Value> {
     }
 }
 
-public struct _UpdatingGesture<Base: Gesture, State>: Gesture {
-    let base: Base
-    let state: GestureState<State>
-    let body: @MainActor (Base.Value, inout State, inout Transaction) -> Void
+public typealias _UpdatingGesture<Base: Gesture, State> = GestureStateGesture<Base, State>
+
+public struct GestureStateGesture<Base: Gesture, State>: Gesture {
+    public var base: Base
+    public var state: GestureState<State>
+    public var body: @MainActor (Base.Value, inout State, inout Transaction) -> Void
+
+    public init(base: Base, state: GestureState<State>,
+                body: @escaping @MainActor (Base.Value, inout State, inout Transaction) -> Void) {
+        self.base = base
+        self.state = state
+        self.body = body
+    }
 
     public func _makeRecognizer() -> _TypedRecognizer<Base.Value> {
         let recognizer = base._makeRecognizer()
@@ -678,8 +687,8 @@ extension Gesture {
     public func onChanged(_ action: @escaping @MainActor (Value) -> Void) -> _ChangedGesture<Self> { _ChangedGesture(base: self, action: action) }
     public func onEnded(_ action: @escaping @MainActor (Value) -> Void) -> _EndedGesture<Self> { _EndedGesture(base: self, action: action) }
     public func map<T>(_ body: @escaping @MainActor (Value) -> T) -> _MapGesture<Self, T> { _MapGesture(base: self, transform: body) }
-    public func updating<State>(_ state: GestureState<State>, body: @escaping @MainActor (Value, inout State, inout Transaction) -> Void) -> _UpdatingGesture<Self, State> {
-        _UpdatingGesture(base: self, state: state, body: body)
+    public func updating<State>(_ state: GestureState<State>, body: @escaping @MainActor (Value, inout State, inout Transaction) -> Void) -> GestureStateGesture<Self, State> {
+        GestureStateGesture(base: self, state: state, body: body)
     }
     public func simultaneously<Other: Gesture>(with other: Other) -> SimultaneousGesture<Self, Other> { SimultaneousGesture(first: self, second: other) }
     public func sequenced<Other: Gesture>(before other: Other) -> SequenceGesture<Self, Other> { SequenceGesture(first: self, second: other) }
@@ -693,15 +702,44 @@ public struct GestureState<Value>: DynamicProperty {
     let initial: Value
     var location: StoredLocation<Value>?
 
+    private var prepareReset: ((Value, inout Transaction) -> Void)?
+
     public init(wrappedValue: Value) { initial = wrappedValue }
     public init(initialValue: Value) { initial = initialValue }
-    public init(wrappedValue: Value, resetTransaction: Transaction) { initial = wrappedValue }
+    public init(wrappedValue: Value, resetTransaction: Transaction) {
+        self.init(wrappedValue: wrappedValue) { _, transaction in transaction = resetTransaction }
+    }
+    public init(initialValue: Value, resetTransaction: Transaction) {
+        self.init(wrappedValue: initialValue, resetTransaction: resetTransaction)
+    }
+    public init(wrappedValue: Value, reset: @escaping (Value, inout Transaction) -> Void) {
+        initial = wrappedValue
+        prepareReset = reset
+    }
+    public init(initialValue: Value, reset: @escaping (Value, inout Transaction) -> Void) {
+        self.init(wrappedValue: initialValue, reset: reset)
+    }
 
     public var wrappedValue: Value { location?.get() ?? initial }
     public var projectedValue: GestureState<Value> { self }
 
     func set(_ value: Value) { location?.set(value, transaction: Transaction.current) }
-    func reset() { location?.set(initial, transaction: Transaction.current) }
+    func reset() {
+        guard let location else { return }
+        var transaction = Transaction.current
+        prepareReset?(location.get(), &transaction)
+        location.set(initial, transaction: transaction)
+    }
+}
+
+extension GestureState where Value: ExpressibleByNilLiteral {
+    public init(resetTransaction: Transaction) {
+        self.init(wrappedValue: nil, resetTransaction: resetTransaction)
+    }
+
+    public init(reset: @escaping (Value, inout Transaction) -> Void) {
+        self.init(wrappedValue: nil, reset: reset)
+    }
 }
 
 extension GestureState: _DynamicPropertyInstallable {
