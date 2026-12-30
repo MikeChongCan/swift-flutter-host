@@ -6,31 +6,17 @@ import CoreGraphics
 
 // MARK: - Presentation appearance (from the presented content)
 
-/// How a sheet is sized (`presentationSizing`).
-public struct PresentationSizing: Hashable, Sendable {
-    let minimumSize: CGSize
-    let idealSize: CGSize?
-    public static let automatic = PresentationSizing(minimumSize: CGSize(width: 320, height: 160), idealSize: nil)
-    /// A standard form sheet.
-    public static let form = PresentationSizing(minimumSize: CGSize(width: 500, height: 300), idealSize: CGSize(width: 580, height: 500))
-    /// A large, document-like sheet.
-    public static let page = PresentationSizing(minimumSize: CGSize(width: 600, height: 420), idealSize: CGSize(width: 800, height: 700))
-    /// Exactly the content's size.
-    public static let fitted = PresentationSizing(minimumSize: .zero, idealSize: nil)
-
-    public func fitted(horizontal: Bool, vertical: Bool) -> PresentationSizing {
-        PresentationSizing(minimumSize: CGSize(width: horizontal ? 0 : minimumSize.width, height: vertical ? 0 : minimumSize.height), idealSize: idealSize)
-    }
-    public func sticky(horizontal: Bool = false, vertical: Bool = false) -> PresentationSizing { _noteUnsupported(self) }
-}
-
 /// What a sheet's content asks of its presentation.
 public struct PresentationAppearance: Equatable, @unchecked Sendable {
     public var background: AnyShapeStyle?
     var backgroundView: AnyView?
     var backgroundAlignment: Alignment = .center
     public var cornerRadius: CGFloat?
-    public var sizing = PresentationSizing.automatic
+    var requestedSizing: (any PresentationSizing)?
+    public var sizing: any PresentationSizing {
+        get { requestedSizing ?? AutomaticPresentationSizing() }
+        set { requestedSizing = newValue }
+    }
     public var isInteractiveDismissDisabled = false
     var detents: SheetDetents?
     var indicator: Visibility?
@@ -44,7 +30,8 @@ public struct PresentationAppearance: Equatable, @unchecked Sendable {
     public init() {}
 
     public static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.cornerRadius == rhs.cornerRadius && lhs.sizing == rhs.sizing && lhs.isInteractiveDismissDisabled == rhs.isInteractiveDismissDisabled
+        lhs.cornerRadius == rhs.cornerRadius && GraphComparison.isIdentical(lhs.requestedSizing, rhs.requestedSizing)
+            && lhs.isInteractiveDismissDisabled == rhs.isInteractiveDismissDisabled
             && lhs.detents == rhs.detents && lhs.indicator == rhs.indicator && lhs.interaction == rhs.interaction
             && lhs.contentInteraction == rhs.contentInteraction && lhs.placement == rhs.placement && lhs.compactAdaptation == rhs.compactAdaptation
             && (lhs.dismissConfirmation == nil) == (rhs.dismissConfirmation == nil)
@@ -63,7 +50,7 @@ public struct PresentationAppearanceKey: PreferenceKey {
             value.backgroundAlignment = next.backgroundAlignment
         }
         value.cornerRadius = next.cornerRadius ?? value.cornerRadius
-        if next.sizing != .automatic { value.sizing = next.sizing }
+        value.requestedSizing = next.requestedSizing ?? value.requestedSizing
         value.isInteractiveDismissDisabled = value.isInteractiveDismissDisabled || next.isInteractiveDismissDisabled
         value.detents = next.detents ?? value.detents
         value.indicator = next.indicator ?? value.indicator
@@ -92,7 +79,9 @@ extension View {
     }
 
     public func presentationCornerRadius(_ radius: CGFloat?) -> some View { _presentationAppearance { $0.cornerRadius = radius } }
-    public func presentationSizing(_ sizing: PresentationSizing) -> some View { _presentationAppearance { $0.sizing = sizing } }
+    public nonisolated func presentationSizing(_ sizing: some PresentationSizing) -> some View {
+        modifier(PresentationSizingPreference(sizing: sizing))
+    }
 
     /// Escape and clicks outside don't dismiss the sheet.
     public func interactiveDismissDisabled(_ isDisabled: Bool = true) -> some View {
@@ -127,6 +116,16 @@ extension View {
 
     public func presentationPlacement(_ placement: PresentationPlacement) -> some View {
         _presentationAppearance { $0.placement = placement }
+    }
+}
+
+private struct PresentationSizingPreference {
+    let sizing: any PresentationSizing
+}
+
+extension PresentationSizingPreference: ViewModifier {
+    func body(content: Content) -> some View {
+        content._presentationAppearance { $0.sizing = sizing }
     }
 }
 

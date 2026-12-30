@@ -188,8 +188,9 @@ private struct SheetDragModifier: ViewModifier {
         let bottom = sheet.bottomInset
         let limit = max(0, size.height - top)
         let contentLimit = max(0, limit - bottom)
+        let preferredSize = sheet.entry.phonePreferredSize.value
         maximum = limit
-        width = min(size.width, PhoneSheet.maximumWidth)
+        width = min(size.width, PhoneSheet.maximumWidth, preferredSize?.width ?? size.width)
         inset = min(8, width / 4, limit / 2)
         let margin = inset
         let scale = 1 - 2 * inset / max(1, width)
@@ -197,7 +198,7 @@ private struct SheetDragModifier: ViewModifier {
         func extent(_ height: CGFloat) -> CGFloat {
             height >= contentLimit ? limit : min(limit, margin + (height + bottom) * scale)
         }
-        let values = appearance.detents?.values ?? [.large]
+        let values = appearance.detents?.values ?? [preferredSize?.height.map { .height($0) } ?? .large]
         let available = values.compactMap { detent in
             detent.height(in: context).map { Stop(detent: detent, height: extent($0)) }
         }.sorted { $0.height < $1.height }
@@ -253,6 +254,8 @@ extension PhoneSheet {
         GeometryReader { proxy in
             let appearance = entry.appearance
             let stops = SheetStops(size: proxy.size, sheet: self, appearance: appearance)
+            let sizingLimit = CGSize(width: min(proxy.size.width, Self.maximumWidth),
+                                     height: max(0, proxy.size.height - insets.top - bottomInset))
             let keyboard = insets.bottom > bottomInset
             let start = keyboard ? stops.maximum : stops.current.height
             let minimum = stops.stops[0].height
@@ -296,7 +299,8 @@ extension PhoneSheet {
                         .onTapGesture { entry.interactiveDismiss() }
                         .allowsHitTesting(!stops.backgroundEnabled)
                         .accessibilityHidden(true)
-                    _PhoneNavigationLevel(content: AnyView(_PresentationContent(entry: entry)), pop: nil, inlineByDefault: false)
+                    PhoneSheetSizingContent(entry: entry, content: AnyView(_PhoneNavigationLevel(
+                        content: AnyView(_PresentationContent(entry: entry)), pop: nil, inlineByDefault: false)), limit: sizingLimit)
                         // SheetExtent already sampled the motion. Keep the clip,
                         // scale and hit target in the same geometry on this frame.
                         .animation(nil) { content in

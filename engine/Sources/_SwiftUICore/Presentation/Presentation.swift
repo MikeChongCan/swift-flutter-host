@@ -86,6 +86,8 @@ final class PresentationEntry {
     /// interactive dismissal, sets background, corner radius and sizing.
     let appearanceBox = _PresentationAppearanceBox()
     var appearance: PresentationAppearance { appearanceBox.appearance }
+    let sizingHistory = PresentationSizingHistory()
+    let phonePreferredSize: Attribute<PhoneSheetPreferredSize?>
     /// A sheet's toolbar items (`.toolbar` in its content): shown along the sheet's bottom edge, as on macOS,
     /// rather than in the window's toolbar.
     let toolbar: Attribute<[ToolbarEntry]>
@@ -102,6 +104,7 @@ final class PresentationEntry {
 
     init(id: Int, kind: Kind, subgraph: Subgraph, environment: Attribute<EnvironmentValues>, anchor: Attribute<CGRect>?, dismiss: @escaping @MainActor () -> Void, make: @escaping @MainActor (_ViewInputs) -> _ViewOutputs) {
         toolbar = Attribute(subgraph, value: [], isEqual: { $0 == $1 })
+        phonePreferredSize = Attribute(subgraph, value: nil, isEqual: { $0 == $1 })
         self.id = id
         self.kind = kind
         self.environment = environment
@@ -132,6 +135,8 @@ final class PresentationRegistry {
 
     func present(_ entry: PresentationEntry) {
         guard !(entries.peekValue ?? []).contains(where: { $0.id == entry.id }) else { return }
+        entry.sizingHistory.record(.zero, axes: SizingAxes())
+        entry.phonePreferredSize.setValue(nil)
         let shown = entries.peekValue ?? []
         // At once: what a cover hides must not show through while it comes in.
         if entry.kind == .windowCover { return entries.setValue(shown + [entry]) }
@@ -359,6 +364,7 @@ struct _PresentationLayer: View {
                             let running = placement.safeAreas.value
                             guard entry.activeKind == .sheet else { return running }
                             return PhoneSheet.safeAreas(running, width: inputs.geometry.value.size.width,
+                                                        preferredWidth: entry.phonePreferredSize.value?.width,
                                                         placement: entry.appearance.placement, direction: placement.host.hostLayoutDirection)
                         }
                     }
@@ -536,6 +542,8 @@ struct _PresentationChrome: View {
             ._unsupported(entry.appearance.placement != .automatic && kind != .sheet, "presentationPlacement requires a sheet")
             ._unsupported(entry.appearance.compactAdaptation != nil && entry.adaptedKind == nil,
                           "presentationCompactAdaptation requires compact phone presentation chrome")
+            ._unsupported(entry.appearance.requestedSizing?.takesAutomaticSize == false && kind != .sheet && kind != .popover,
+                          "presentationSizing requires a sheet or popover")
     }
 
     @ViewBuilder private var chrome: some View {
@@ -547,6 +555,7 @@ struct _PresentationChrome: View {
             PhoneSheet(entry: entry, insets: insets, bottomInset: bottomInset)
         case .sheet:
             let actions = entry.toolbar.value.filter { !$0.isSidebarItem && $0.search == nil && $0.placement != .principal }
+            let automatic = appearance.sizing.takesAutomaticSize
             let aligned: Alignment = switch appearance.placement {
             case .leading: direction == .rightToLeft ? .trailing : .leading
             case .trailing: direction == .rightToLeft ? .leading : .trailing
@@ -554,12 +563,14 @@ struct _PresentationChrome: View {
             }
             ZStack(alignment: aligned) {
                 Color.black.opacity(0.25)
-                VStack(spacing: 0) {
-                    _PresentationContent(entry: entry)
-                    if !actions.isEmpty { _SheetActionBar(items: actions) }
+                PresentationSizingLayout(sizing: appearance.requestedSizing, automatic: ProposedViewSize(width: 320, height: 160),
+                                         history: entry.sizingHistory) {
+                    VStack(spacing: 0) {
+                        _PresentationContent(entry: entry)
+                        if !actions.isEmpty { _SheetActionBar(items: actions) }
+                    }
                 }
-                    .frame(minWidth: appearance.sizing.minimumSize.width, idealWidth: appearance.sizing.idealSize?.width,
-                           minHeight: appearance.sizing.minimumSize.height, idealHeight: appearance.sizing.idealSize?.height)
+                    .frame(minWidth: automatic ? 320 : nil, minHeight: automatic ? 160 : nil)
                     .background(RoundedRectangle(cornerRadius: radius).fill(appearance.background ?? AnyShapeStyle(Color.controlBackground)))
                     .clipShape(RoundedRectangle(cornerRadius: radius))
                     .shadow(color: .black.opacity(0.3), radius: 16, y: 6)
@@ -608,7 +619,10 @@ struct _PresentationChrome: View {
                 Color.clear.contentShape(Rectangle()).onTapGesture { entry.interactiveDismiss() }
                     // The way out for who does not see that there is an outside. After the content.
                     .accessibilityLabel("Dismiss").accessibilityAddTraits(.isButton).accessibilitySortPriority(-1)
-                _PresentationContent(entry: entry)
+                PresentationSizingLayout(sizing: kind == .popover ? appearance.requestedSizing : nil, automatic: .unspecified,
+                                         history: entry.sizingHistory) {
+                    _PresentationContent(entry: entry)
+                }
                     .padding(!isCard ? 0 : kind == .menu ? 4 : 12)
                     .background(RoundedRectangle(cornerRadius: 8).fill(appearance.background ?? AnyShapeStyle(Color.controlBackground)))
                     .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(isCard ? Color.separator : .clear))
@@ -624,9 +638,9 @@ struct PhoneSheet: View {
 
     // The card begins below the top exclusion and may already be clear of
     // side cutouts. Descendants may expand only as far as its clipped edges.
-    static func safeAreas(_ host: SafeAreas, width: CGFloat, placement: PresentationPlacement = .automatic,
+    static func safeAreas(_ host: SafeAreas, width: CGFloat, preferredWidth: CGFloat? = nil, placement: PresentationPlacement = .automatic,
                           direction: LayoutDirection = .leftToRight) -> SafeAreas {
-        let outside = max(0, width - maximumWidth)
+        let outside = max(0, width - min(maximumWidth, preferredWidth ?? width))
         let side = placement == .leading || placement == .trailing
         let touchesLeft = (placement == .leading) == (direction == .leftToRight)
         let left = side ? (touchesLeft ? 0 : outside) : outside / 2
