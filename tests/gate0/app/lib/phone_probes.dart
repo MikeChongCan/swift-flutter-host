@@ -10,6 +10,7 @@ import 'package:swift_host/swift_host.dart';
 import 'gate.dart';
 
 final phoneProbes = <String, Future<void> Function()>{
+  'menu-navigation': () => _run('menu-navigation', TestScene.menuNavigation, _menuNavigation),
   'row-actions': () => _run('row-actions', TestScene.rowActions, _rowActions),
   'field-bounds': () => _run('field-bounds', TestScene.fieldBounds, _fields),
   'large-title': () => _run('large-title', TestScene.largeTitle, _largeTitle),
@@ -79,6 +80,47 @@ Map<String, _EditorBounds> _semanticsBounds(RenderView view) {
 Rect _readRect(Object? data) {
   final sides = (data as List).cast<num>();
   return Rect.fromLTRB(sides[0].toDouble(), sides[1].toDouble(), sides[2].toDouble(), sides[3].toDouble());
+}
+
+Future<void> _menuNavigation(SwiftHost host, _Check check) async {
+  Future<void> tap(String title) async {
+    await _tap(gate.button(title));
+    // Allow the 350 ms stack transition and presentation removal to settle.
+    await wait(450);
+    await gate.frame();
+  }
+
+  bool atRoot() => !gate.shows('Page 1') && !gate.shows('Page 2') && !gate.shows('Page 3');
+  String snapshot() {
+    final visible = ['Advance', 'Page 1', 'Page 2', 'Page 3', 'Close callout'].where((s) => gate.shows(s));
+    return 'visible=${visible.toList()}';
+  }
+
+  await tap('Tools');
+  check('open', gate.shows('Advance'), snapshot());
+  // Aim at the link behind the presentation. Only the backdrop should handle it.
+  await tap('Next');
+  check('menu-outside', !gate.shows('Advance') && atRoot(), snapshot());
+  await tap('Next');
+  check('link', gate.shows('Page 1'), snapshot());
+  await tap('Return');
+  await tap('Tools');
+  await tap('Advance');
+  check('push', gate.shows('Page 2') && !gate.shows('Advance'), snapshot());
+  await tap('Return');
+  check('pop', atRoot() && !gate.shows('Advance'), snapshot());
+
+  await tap('Callout');
+  check('popover', gate.shows('Close callout'), snapshot());
+  await tap('Next');
+  check('popover-outside', !gate.shows('Close callout') && atRoot(), snapshot());
+  await tap('Callout');
+  final before = _bounds(gate.button('Change page'));
+  await tap('Change page');
+  final after = gate.shows('Change page') ? _bounds(gate.button('Change page')) : Rect.zero;
+  check('anchor', gate.shows('Page 3') && !before.isEmpty && _matches(before, after), 'before=$before after=$after');
+  await tap('Close callout');
+  check('close', gate.shows('Page 3') && !gate.shows('Close callout'), snapshot());
 }
 
 Future<void> _rowActions(SwiftHost host, _Check check) async {

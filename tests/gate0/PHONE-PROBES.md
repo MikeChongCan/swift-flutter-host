@@ -8,7 +8,13 @@ adb shell am start -S -W -n dev.gate.gate0/.MainActivity --es cold "$probe"
 adb logcat -v brief GATE:I '*:S'
 ```
 
-After `DONE`, stop logcat and repeat with `probe=row-actions`, `probe=large-title`, `probe=lazy-rows` and `probe=lazy-list` in turn. For the speed APK, use `dev.gate.gate0.speed/dev.gate.gate0.MainActivity` as the component.
+After `DONE`, stop logcat and repeat with `probe=menu-navigation`, `probe=row-actions`, `probe=large-title`, `probe=lazy-rows` and `probe=lazy-list` in turn. For the speed APK, use `dev.gate.gate0.speed/dev.gate.gate0.MainActivity` as the component.
+
+## `menu-navigation`
+
+While **Tools** is open, the first tap on **Next** closes the menu. The second opens **Page 1**. After returning, **Advance** pushes **Page 2** and closes the menu even with automatic dismissal disabled. Returning leaves the menu closed.
+
+With **Callout** open, tapping **Next** just closes the popover. Inside the reopened popover, **Change page** pushes **Page 3** without moving the popover. **Close callout** leaves **Page 3** visible. Expect `GATE menu-navigation DONE 9/9`.
 
 ## `row-actions`
 

@@ -159,3 +159,39 @@ struct RowActionsScreen: View {
         .environment(\.locale, Locale(identifier: "en"))
     }
 }
+
+struct MenuNavigationScreen: View {
+    @State private var path: [Int] = []
+    @State private var presented = false
+
+    var body: some View {
+        NavigationStack(path: $path) {
+            VStack(spacing: 24) {
+                Menu("Tools") {
+                    Button("Advance") { path.append(2) }
+                        .menuActionDismissBehavior(.disabled)
+                }
+                Button("Callout") { presented = true }
+                    .popover(isPresented: $presented) {
+                        VStack(spacing: 16) {
+                            Button("Change page") { path.append(3) }
+                            Button("Close callout") { presented = false }
+                        }
+                        .padding()
+                        .presentationCompactAdaptation(.popover)
+                    }
+                Spacer()
+                NavigationLink("Next", value: 1).padding()
+            }
+            .padding()
+            .navigationTitle("Library")
+            .navigationBarTitleDisplayMode(.inline)
+            .navigationDestination(for: Int.self) { level in
+                VStack(spacing: 24) {
+                    Text("Page \(level)")
+                    Button("Return") { path.removeAll() }
+                }
+            }
+        }
+    }
+}
