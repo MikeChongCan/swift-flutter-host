@@ -68,5 +68,6 @@ public struct PreviewableMacro: PeerMacro {
 
 @main
 struct SwiftUIMacrosPlugin: CompilerPlugin {
-    let providingMacros: [Macro.Type] = [EntryMacro.self, PreviewMacro.self, PreviewableMacro.self, ModelMacro.self, ModelMarkerMacro.self, QueryMacro.self]
+    let providingMacros: [Macro.Type] = [EntryMacro.self, PreviewMacro.self, PreviewableMacro.self, ModelMacro.self, ModelMarkerMacro.self,
+                                        QueryMacro.self, AnimatableMacro.self, AnimatableIgnoredMacro.self]
 }
