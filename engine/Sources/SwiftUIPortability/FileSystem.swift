@@ -234,7 +234,14 @@ open class NSFileCoordinator: NSObject, @unchecked Sendable {
         super.init()
     }
 
-    open class func addFilePresenter(_ filePresenter: any NSFilePresenter) { PresenterWatcher.shared.add(filePresenter) }
+    private static let presenterNotice: Void = {
+        NSLog("NSFileCoordinator: file presenter preflight and cross-process coordination are unavailable")
+    }()
+
+    open class func addFilePresenter(_ filePresenter: any NSFilePresenter) {
+        _ = presenterNotice
+        PresenterWatcher.shared.add(filePresenter)
+    }
     open class func removeFilePresenter(_ filePresenter: any NSFilePresenter) { PresenterWatcher.shared.remove(filePresenter) }
     open class var filePresenters: [any NSFilePresenter] { PresenterWatcher.shared.presenters }
 
