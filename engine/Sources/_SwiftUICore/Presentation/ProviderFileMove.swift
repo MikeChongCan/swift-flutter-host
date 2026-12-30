@@ -33,18 +33,6 @@ func moveFilesToProvider(_ sources: [URL], directory: URL, backend: (any RenderB
     }
 }
 
-private enum ProviderMoveError: LocalizedError {
-    case sourceChanged
-    case restoreFailed
-
-    var errorDescription: String? {
-        switch self {
-        case .sourceChanged: "A source file changed while the document provider was writing it. The original files were kept."
-        case .restoreFailed: "A source path was occupied while restoring the move. Its original data is in a hidden folder next to the source."
-        }
-    }
-}
-
 private struct ProviderFileMove: Sendable {
     struct Snapshot: Sendable {
         let original: URL
@@ -102,40 +90,8 @@ private struct ProviderFileMove: Sendable {
         }
         guard files.allSatisfy({ matches($0, at: $0.original) }) else { throw ProviderMoveError.sourceChanged }
 
-        let manager = FileManager.default
-        var backups: [(source: Snapshot, file: URL, folder: URL)] = []
-        do {
-            for file in files {
-                let folder = file.original.deletingLastPathComponent()
-                    .appendingPathComponent(".swiftui-move-" + UUID().uuidString, isDirectory: true)
-                try manager.createDirectory(at: folder, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
-                let backup = folder.appendingPathComponent(file.original.lastPathComponent)
-                do {
-                    try manager.moveItem(at: file.original, to: backup)
-                } catch {
-                    try? manager.removeItem(at: folder)
-                    throw error
-                }
-                backups.append((file, backup, folder))
-            }
-            // Recheck after the atomic renames. A replacement at an old path can never be unlinked.
-            guard backups.allSatisfy({ matches($0.source, at: $0.file) }) else { throw ProviderMoveError.sourceChanged }
-        } catch {
-            var restored = true
-            for backup in backups.reversed() {
-                do {
-                    try manager.linkItem(at: backup.file, to: backup.source.original)
-                    try manager.removeItem(at: backup.file)
-                    try? manager.removeItem(at: backup.folder)
-                } catch { restored = false }
-            }
-            if !restored { throw ProviderMoveError.restoreFailed }
-            throw error
-        }
-
-        for backup in backups {
-            try manager.removeItem(at: backup.file)
-            try? manager.removeItem(at: backup.folder)
+        try commitProviderMove(files.map(\.original)) { backups in
+            guard zip(files, backups).allSatisfy({ matches($0, at: $1) }) else { throw ProviderMoveError.sourceChanged }
         }
         return urls
     }

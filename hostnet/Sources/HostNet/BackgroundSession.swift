@@ -1,7 +1,16 @@
+import Foundation
+
+// The client can edit, move or delete its file before returning. Leave the
+// ready file in the ledger until acknowledgement, even across process death.
+func backgroundDeliveryFile(for file: URL) throws -> URL {
+    let lease = file.deletingPathExtension().appendingPathExtension("delivery-" + UUID().uuidString)
+    try FileManager.default.copyItem(at: file, to: lease)
+    return lease
+}
+
 #if os(Android)
 import CHostNet
 import Dispatch
-import Foundation
 import FoundationNetworking
 
 struct BackgroundSnapshot: Decodable, Sendable {
@@ -354,32 +363,27 @@ final class BackgroundSession: @unchecked Sendable {
             return false
         }
         if let snapshot, let session {
-            entry.transfer.update(snapshot)
-            // Hold a separate name while app code can use or move the file. The
-            // ledger copy remains available for crash recovery until the ack.
             var held: URL?
-            var failure: Error? = snapshot.failure
-            if let path = snapshot.file, failure == nil {
-                let file = URL(fileURLWithPath: path)
-                let lease = file.deletingPathExtension().appendingPathExtension("delivery-" + UUID().uuidString)
-                do {
-                    try FileManager.default.linkItem(at: file, to: lease)
-                    held = lease
-                } catch {
-                    // A sign-out can retire the file between reading its row and
-                    // taking the link. Read the terminal error again.
-                    let current = try? command("snapshot", id: snapshot.id).task
-                    failure = current?.failure ?? error
-                }
-            }
             defer { if let held { try? FileManager.default.removeItem(at: held) } }
-            let latest = try? command("snapshot", id: snapshot.id).task
-            let current = latest ?? snapshot
-            let error = current.failure ?? failure
+            var current = snapshot
+            var copyFailure: Error?
+            if let path = snapshot.file, snapshot.failure == nil {
+                do { held = try backgroundDeliveryFile(for: URL(fileURLWithPath: path)) }
+                catch { copyFailure = error }
+                // A sign-out may retire the result during a large copy. Do not
+                // deliver the old bytes or acknowledge an unreadable row.
+                guard let latest = try? command("snapshot", id: snapshot.id).task else {
+                    queue.async { [self] in scheduled.remove(snapshot.id) }
+                    return false
+                }
+                current = latest
+            }
+            entry.transfer.update(current)
+            let error = current.failure ?? copyFailure
             if error == nil {
                 Self.sendProgress(session, entry, snapshot: current, delta: entry.transfer.takeProgress(current.count))
             }
-            finish(entry, snapshot: current, file: held, error: error)
+            finish(entry, snapshot: current, file: error == nil ? held : nil, error: error)
             return queue.sync {
                 acknowledgements.insert(snapshot.id)
                 do {

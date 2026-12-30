@@ -55,6 +55,10 @@ Future<void> _run() async {
       gate.defaults(defaults[1] == 'write' ? marker : -marker);
       return;
     }
+    if (Platform.isAndroid && kind == 'move-undo') {
+      gate.moveUndo();
+      return;
+    }
     if (Platform.isAndroid && kind == 'background') {
       await backgroundTransfers();
       return;
