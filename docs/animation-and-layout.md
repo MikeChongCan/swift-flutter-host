@@ -2,6 +2,8 @@
 
 `TupleContent` presents its children as siblings in the builder’s order. A stack lays out each child separately and keeps its local state. Menus, toolbars, commands and charts also read their entries in that order. `EmptyContent` is the empty view.
 
+`EnvironmentalModifier` resolves at the point where the modifier is applied. Changes to its arguments or the surrounding environment update the resolved modifier while the underlying view keeps its state. When applied to a group, it preserves the separate children.
+
 `geometryGroup()` gives the view its own render origin. Moving the group animates that origin, including for a child added halfway through a layout change. Each element of a group in a stack retains its layout identity.
 
 `IdentityTransition`, `OpacityTransition`, `ScaleTransition`, `OffsetTransition`, `MoveTransition`, `SlideTransition`, `PushTransition` and `AsymmetricTransition` work in generic transition code and as erased transitions. Moves resolve against the presented view size. Push fades while entering and leaving through opposite edges.

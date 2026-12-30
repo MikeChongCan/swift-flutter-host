@@ -18,6 +18,33 @@ extension ViewModifier where Body == Never {
     public func body(content: Content) -> Never { primitiveBody(Self.self) }
 }
 
+/// A modifier whose concrete value depends on the environment at its site.
+public protocol EnvironmentalModifier: ViewModifier where Body == Never {
+    associatedtype ResolvedModifier: ViewModifier
+    nonisolated func resolve(in environment: EnvironmentValues) -> ResolvedModifier
+}
+
+extension EnvironmentalModifier {
+    private static func resolved(_ modifier: _GraphValue<Self>, in inputs: _ViewListInputs) -> _GraphValue<ResolvedModifier> {
+        let environment = inputs.environment
+        let path = inputs.path.appending(typeName(Self.self))
+        let value = makeBodyAttribute(view: modifier.attribute, inputs: inputs, path: path) {
+            $0.resolve(in: environment.value)
+        }
+        return _GraphValue(value)
+    }
+
+    public static func _makeView(modifier: _GraphValue<Self>, inputs: _ViewInputs,
+                                 body: @escaping @MainActor (_ViewInputs) -> _ViewOutputs) -> _ViewOutputs {
+        ResolvedModifier._makeView(modifier: resolved(modifier, in: inputs.listInputs), inputs: inputs, body: body)
+    }
+
+    public static func _makeViewList(modifier: _GraphValue<Self>, inputs: _ViewListInputs,
+                                     body: @escaping @MainActor (_ViewListInputs) -> _ViewListOutputs) -> _ViewListOutputs {
+        ResolvedModifier._makeViewList(modifier: resolved(modifier, in: inputs), inputs: inputs, body: body)
+    }
+}
+
 extension ViewModifier {
     /// Custom modifiers: evaluate `body(content:)` (with dynamic properties of the modifier) and
     /// route `_ViewModifier_Content` back to the wrapped view.
