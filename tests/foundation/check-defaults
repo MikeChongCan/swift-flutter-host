@@ -4,7 +4,9 @@ cd "$(dirname "$0")/../.."
 probe_dir=$(mktemp -d)
 trap 'rm -rf "$probe_dir"' EXIT
 flags=()
-while read -r flag; do flags+=(-Xlinker "$flag"); done < <(awk -F\" '/UserDefaults/ {print $2}' tools/android-foundation-links.json)
+while read -r flag; do flags+=(-Xlinker "$flag"); done < <(awk -F\" '/UserDefaults|--wrap=_?CF/ {print $2}' tools/android-foundation-links.json)
+clang -Werror -Wall -DFOUNDATION_DEFAULTS_TEST -DSWIFTUI_STATIC_RUNTIME -c \
+    engine/Sources/CAndroidPreferences/preferences.c -o "$probe_dir/preferences.o"
 cat > "$probe_dir/expected" <<'EXPECTED'
 string: 1
 same-string: 1
@@ -15,6 +17,7 @@ typed-double: 1
 typed-url: 1
 nil-set: 1
 nil-missing: 1
+nil-url: 1
 remove: 1
 remove-missing: 1
 domain-write: 1
@@ -33,7 +36,27 @@ writer-thread: true
 EXPECTED
 for optimization in -Onone -O; do
     swiftc -swift-version 6 -DFOUNDATION_DEFAULTS_TEST -static-stdlib -use-ld=lld "$optimization" \
-        tests/foundation/defaults/main.swift Sources/FlutterBackend/AndroidDefaults.swift "${flags[@]}" -o "$probe_dir/probe"
+        tests/foundation/defaults/main.swift Sources/FlutterBackend/AndroidDefaults.swift "$probe_dir/preferences.o" "${flags[@]}" -o "$probe_dir/probe"
     XDG_CONFIG_HOME="$probe_dir" "$probe_dir/probe" > "$probe_dir/actual"
     diff -u "$probe_dir/expected" "$probe_dir/actual"
+    swiftc -parse-as-library -swift-version 6 -DFOUNDATION_DEFAULTS_TEST -static-stdlib -use-ld=lld "$optimization" \
+        tests/foundation/defaults/restart.swift Sources/FlutterBackend/AndroidDefaults.swift "$probe_dir/preferences.o" "${flags[@]}" -o "$probe_dir/restart"
+    mkdir "$probe_dir/$optimization"
+    HOME="$probe_dir/$optimization" XDG_CONFIG_HOME="$probe_dir/$optimization" \
+        SWIFT_HOST_APPLICATION_ID=dev.gate.preferences python3 - "$probe_dir/restart" <<'PY'
+import os, signal, subprocess, sys
+from pathlib import Path
+root = Path(os.environ["HOME"])
+for executable in ("app_process64", "app_process32", "worker"):
+    os.link(sys.argv[1], root / executable)
+for mode in ("paths", "standard", "suite", "domain", "read", "remove", "clear", "reset", "empty"):
+    executable = {"read": "worker", "remove": "app_process32"}.get(mode, "app_process64")
+    status = subprocess.run([root / executable, mode], timeout=10).returncode
+    expected = 0 if mode in ("paths", "read", "empty") else -signal.SIGKILL
+    if status != expected:
+        sys.exit(f"UserDefaults restart {mode}: expected {expected}, got {status}")
+    if mode == "standard" and not (root / "dev.gate.preferences.plist").is_file():
+        sys.exit("UserDefaults used the executable name instead of the application ID")
+PY
+    echo "UserDefaults restart $optimization passed"
 done

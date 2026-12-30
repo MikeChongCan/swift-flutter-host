@@ -35,6 +35,7 @@ def keys(job, revision="HEAD"):
         base.extend(["hostnet/rust", ".github/actions/setup-windows", ".github/windows-run.cmd", "tools/windows_plan.py"])
     else:
         base.extend([".github/actions/setup-android", ".github/actions/setup-swift", "tools/android-build.sh", "tools/android-abi.sh"])
+        upper.append("tools/android-foundation-links.json")  # The cached source app is already linked.
 
     def tree(inputs):
         return subprocess.check_output(["git", "ls-tree", "-r", revision, "--", *inputs])

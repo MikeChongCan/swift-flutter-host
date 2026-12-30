@@ -117,6 +117,7 @@ class SwiftHostPlugin {
   static class Context {
     final ApplicationInfo info = new ApplicationInfo();
     ApplicationInfo getApplicationInfo() { return info; }
+    String getPackageName() { return "dev.gate.preferences"; }
     File getFilesDir() { return new File("."); }
     File getNoBackupFilesDir() { return new File("no-backup"); }
     File getCacheDir() { return new File("cache"); }
@@ -165,13 +166,14 @@ JAVA
     static void prepare(Object context) {}
     static void watch(Object context) {}
   }
-  static String overridePath, environment, loadedLog, localeTag;
+  static String overridePath, environment, loadedLog, localeTag, applicationId;
   static int packagedLoads, overrideLoads;
   static boolean rejectOverride;
   static class ErrnoException extends Exception {}
   static class Os {
     static void setenv(String name, String value, boolean replace) throws ErrnoException {
       if (name.equals("HOME")) folders++;
+      if (name.equals("SWIFT_HOST_APPLICATION_ID")) applicationId = value;
       if (name.equals("SWIFT_HOST_LOCALE")) {
         localeWrites++;
         localeTag = value;
@@ -185,6 +187,7 @@ JAVA
   }
   static class System {
     static void loadLibrary(String name) {
+      if (!"dev.gate.preferences".equals(applicationId)) throw new AssertionError("defaults domain missing at native load");
       if (!"pt-BR".equals(localeTag)) throw new AssertionError("locale missing at native load");
       packagedLoads++;
     }

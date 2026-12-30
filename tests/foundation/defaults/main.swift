@@ -24,6 +24,8 @@ sample("typed-double") { store.set(1.5, forKey: "key") }
 sample("typed-url") { store.set(URL(fileURLWithPath: "/sample"), forKey: "key") }
 sample("nil-set") { store.set(nil as Any?, forKey: "key") }
 sample("nil-missing") { store.set(nil as Any?, forKey: "key") }
+store.set("before-nil", forKey: "key")
+sample("nil-url") { store.set(nil, forKey: "key") }
 store.set("before-remove", forKey: "key")
 sample("remove") { store.removeObject(forKey: "key") }
 sample("remove-missing") { store.removeObject(forKey: "key") }
