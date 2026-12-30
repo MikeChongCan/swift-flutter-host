@@ -5,6 +5,24 @@ enum ArchiveTarget: String, ExpressibleByArgument {
     case android, windows
     var triple: String { self == .android ? "android-arm64" : "windows-x64" }
     var suffix: String { self == .android ? ".tar.gz" : ".zip" }
+
+    func accepts(_ archive: String) -> Bool {
+        self == .android ? AndroidABI.allCases.contains { $0.archive == archive } : archive == triple
+    }
+}
+
+enum AndroidABI: String, CaseIterable, ExpressibleByArgument {
+    case arm64 = "arm64-v8a"
+    case x86_64
+    case armv7 = "armeabi-v7a"
+
+    var archive: String {
+        switch self {
+        case .arm64: "android-arm64"
+        case .x86_64: "android-x86_64"
+        case .armv7: "android-armv7"
+        }
+    }
 }
 
 struct Manifest: Decodable {
@@ -64,6 +82,7 @@ func verifiedDownload(version: String, archive: String, stage: URL, attempts: In
 struct Framework: ParsableCommand {
     static let configuration = CommandConfiguration(abstract: "Verify and install a release in flutter/framework.")
     @Argument var target: ArchiveTarget
+    @Option(help: "Android ABI: arm64-v8a, x86_64 or armeabi-v7a. Defaults to arm64-v8a.") var abi: AndroidABI?
     @Option(help: "Release tag, for example v1.2.3.") var release = "canary"
     @Option(help: "Local directory containing the archive and SHA256SUMS.") var from: String?
     @Flag(help: "Replace the installed framework.") var force = false
@@ -72,6 +91,9 @@ struct Framework: ParsableCommand {
     func run() throws { try install(in: cwd) }
 
     func install(in root: URL) throws {
+        guard abi == nil || target == .android else { throw CLIError("--abi is supported only for Android.") }
+        let selectedTarget = abi?.archive ?? target.triple
+        let retryTarget = target.rawValue + (abi.map { " --abi " + $0.rawValue } ?? "")
         guard release == "canary" || release.wholeMatch(of: /v[0-9][0-9A-Za-z.-]*/) != nil,
               let swift = try versions()["SWIFT_VERSION"] else {
             throw CLIError("Expected a release such as --release v1.2.3 or --release canary.")
@@ -85,10 +107,10 @@ struct Framework: ParsableCommand {
         }
         let existing = fm.fileExists(atPath: destination.path)
         if existing && !force && !dryRun {
-            throw CLIError("flutter/framework exists. To replace it run \(toolName) framework \(target.rawValue) --release \(release) --force.")
+            throw CLIError("flutter/framework exists. To replace it run \(toolName) framework \(retryTarget) --release \(release) --force.")
         }
         let version = release == "canary" ? release : String(release.dropFirst())
-        let base = "swift-flutter-host-\(version)-\(target.triple)-swift\(swift)"
+        let base = "swift-flutter-host-\(version)-\(selectedTarget)-swift\(swift)"
         let archive = base + target.suffix
         let stage = (dryRun ? fm.temporaryDirectory : flutter).appendingPathComponent(UUID().uuidString)
         try fm.createDirectory(at: stage, withIntermediateDirectories: false)
@@ -113,12 +135,12 @@ struct Framework: ParsableCommand {
                                           attempts: release == "canary" && from == nil ? 3 : 1, fetch: fetch)
             _ = try capture(["tar", "-xf", archive], at: stage)
         } catch {
-            throw CLIError("\(error) Check the release files and retry \(toolName) framework \(target.rawValue) --release \(release).")
+            throw CLIError("\(error) Check the release files and retry \(toolName) framework \(retryTarget) --release \(release).")
         }
         let unpacked = stage.appendingPathComponent(base)
         guard let manifest = try? Manifest.read(unpacked), manifest.commit == commit,
-              manifest.version == version, manifest.target == target.triple, manifest.swift == "swift-\(swift)-RELEASE" else {
-            throw CLIError("Manifest disagrees with SHA256SUMS or the target. Retry \(toolName) framework \(target.rawValue).")
+              manifest.version == version, manifest.target == selectedTarget, manifest.swift == "swift-\(swift)-RELEASE" else {
+            throw CLIError("Manifest disagrees with SHA256SUMS or the target. Retry \(toolName) framework \(retryTarget).")
         }
         if dryRun {
             for file in try fm.subpathsOfDirectory(atPath: unpacked.path).sorted() {
@@ -128,7 +150,7 @@ struct Framework: ParsableCommand {
             return
         }
 
-        info["framework"] = ["commit": commit, "target": target.triple, "release": release]
+        info["framework"] = ["commit": commit, "target": selectedTarget, "release": release]
         let data = try JSONSerialization.data(withJSONObject: info, options: [.prettyPrinted, .sortedKeys]) + Data([10])
         if existing { try fm.moveItem(at: destination, to: previous) }
         do {
@@ -144,6 +166,6 @@ struct Framework: ParsableCommand {
             throw error
         }
         if existing { try fm.removeItem(at: previous) }
-        print("Installed \(target.triple) \(release) at \(commit).")
+        print("Installed \(selectedTarget) \(release) at \(commit).")
     }
 }

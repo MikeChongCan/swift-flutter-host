@@ -26,7 +26,7 @@ Both commands print the selected builder. If [super-build](https://github.com/Mi
 
 ### Android and Windows
 
-- On Linux x64 or Apple silicon, follow [Android setup](get-started-android.mdoc). Run `swf doctor android`, `swf framework android`, then `swf build android` for a release APK. The locally signed arm64 APK is in `flutter/app/build/app/outputs/flutter-apk/`. Use `swf run android [--device DEVICE_ID]` to build and launch in debug mode with Dart hot reload; add `--release` to build and launch a release APK.
+- On Linux x64 or Apple silicon, follow [Android setup](get-started-android.mdoc). Run `swf doctor android`, `swf framework android`, then `swf build android` for a release APK. The locally signed APK is in `flutter/app/build/app/outputs/flutter-apk/`. The default ABI is `arm64-v8a`. Use `swf framework android --abi x86_64` or `swf framework android --abi armeabi-v7a` to install the archive for another ABI. Use `swf run android [--device DEVICE_ID]` to build and launch in debug mode with Dart hot reload; add `--release` to build and launch a release APK.
 - Windows x64 is **untested**. In a [Developer Command Prompt](get-started-windows.md) with the CLI on PATH, run `swf doctor windows`, `swf framework windows`, then `swf build windows` or `swf run windows`.
 
 `framework` downloads [canary](prebuilt.md) by default. Use `--release v1.2.3` for a tag or add `--from DIR` for a trusted local archive and its SHA256SUMS. It verifies the checksum and manifest, retries a moving canary and records the commit in `project.json`. One target occupies `flutter/framework` at a time. Preview with `--dry-run` and replace the entire installation with `--force`.

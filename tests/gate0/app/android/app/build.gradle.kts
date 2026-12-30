@@ -10,6 +10,8 @@ val versions = Properties().apply {
     rootDir.resolve("../../../../cli/versions.env").inputStream().use { load(it) }
 }
 
+val swiftHostAbi = providers.gradleProperty("swiftHostAbi").orElse("arm64-v8a")
+
 android {
     namespace = "dev.gate.gate0"
     compileSdk = flutter.compileSdkVersion
@@ -21,11 +23,11 @@ android {
     }
 
     defaultConfig {
-        // Swift ships only arm64. Keep transitive native dependencies on the same ABI.
+        // Keep transitive native dependencies on the Swift library ABI.
         if (providers.gradleProperty("split-per-abi").orNull != "true") {
             ndk {
                 abiFilters.clear()
-                abiFilters.add("arm64-v8a")
+                abiFilters.add(swiftHostAbi.get())
             }
         }
         applicationId = "dev.gate.gate0"

@@ -30,7 +30,7 @@ enum AppTarget: String, ExpressibleByArgument {
         if self != .ios {
             let expected = self == .android ? ArchiveTarget.android : .windows
             guard let manifest = try? Manifest.read(flutter.appendingPathComponent("framework")),
-                  manifest.target == expected.triple else {
+                  expected.accepts(manifest.target) else {
                 throw CLIError("Framework missing or wrong target. Run \(toolName) framework \(rawValue) --force.")
             }
         }

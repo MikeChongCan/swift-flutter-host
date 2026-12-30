@@ -7,15 +7,15 @@ struct FrameworkTests {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     let commit = String(repeating: "a", count: 40)
 
-    @Test func installReleaseAndProtectExistingFiles() throws {
+    @Test(arguments: AndroidABI.allCases) func installReleaseAndProtectExistingFiles(_ abi: AndroidABI) throws {
         defer { try? manager.removeItem(at: root) }
         _ = try New.parse(["Trails", "--directory", root.path]).generate()
         let swift = try #require(versions()["SWIFT_VERSION"])
-        let name = "swift-flutter-host-1.2.3-android-arm64-swift\(swift)"
+        let name = "swift-flutter-host-1.2.3-\(abi.archive)-swift\(swift)"
         let archive = name + ".tar.gz"
         let folder = root.appendingPathComponent(name)
         try manager.createDirectory(at: folder, withIntermediateDirectories: false)
-        let manifest = ["commit": commit, "target": "android-arm64", "version": "1.2.3", "swift": "swift-\(swift)-RELEASE"]
+        let manifest = ["commit": commit, "target": abi.archive, "version": "1.2.3", "swift": "swift-\(swift)-RELEASE"]
         try JSONEncoder().encode(manifest).write(to: folder.appendingPathComponent("manifest.json"))
         _ = try capture(["tar", "-czf", archive, name], at: root)
         #if os(macOS)
@@ -26,11 +26,14 @@ struct FrameworkTests {
         let sums = root.appendingPathComponent("SHA256SUMS")
         try Data("# 1.2.3 \(commit)\n\(hash)".utf8).write(to: sums)
         let args = ["android", "--release", "v1.2.3", "--from", root.path]
+            + (abi == .arm64 ? [] : ["--abi", abi.rawValue])
         let installed = root.appendingPathComponent("flutter/framework")
         try Framework.parse(args + ["--dry-run"]).install(in: root)
         #expect(!manager.fileExists(atPath: installed.path))
         try Framework.parse(args).install(in: root)
         #expect(try Manifest.read(installed).commit == commit)
+        #expect(try Manifest.read(installed).target == abi.archive)
+        #expect(ArchiveTarget.android.accepts(abi.archive))
         let metadata = try projectInfo(root)
         #expect(metadata["name"] as? String == "Trails")
         #expect((metadata["framework"] as? [String: String])?["commit"] == commit)
