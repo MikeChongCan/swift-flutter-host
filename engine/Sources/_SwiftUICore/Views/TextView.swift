@@ -12,21 +12,18 @@ extension Text: View {
         let path = inputs.path
         let backend = inputs.host.renderer.backend
         let supportsCustomPaint = backend.supportsCompositing
-        // Relative dates and timers re-resolve every second while shown.
-        var clock: Attribute<Date>?
-        if AnyAttribute.withoutDependencies({ view.attribute.value.isTimeDependent }) {
-            let now = Attribute<Date>(inputs.subgraph, value: Date(), isEqual: { $0 == $1 })
-            let timer = Timer(fire: Date(timeIntervalSinceNow: 1), interval: 1, repeats: true) { [weak now] _ in
-                MainActor.assumeIsolated { now?.setValue(Date()) }
-            }
-            RunLoop.main.add(timer, forMode: .common)
-            inputs.subgraph.onDestroy { timer.invalidate() }
-            clock = now
-        }
-        let resolved = Attribute<ResolvedText>(inputs.subgraph, isEqual: { $0 == $1 }) {
-            _ = clock?.value
+        var clock: LiveTextClock?
+        let subgraph = inputs.subgraph
+        let resolved = Attribute<ResolvedText>(inputs.subgraph, isEqual: { $0 == $1 }) { [weak subgraph] in
             let env = environment.value
-            let text = view.attribute.value.resolve(in: env)
+            let source = view.attribute.value
+            if clock == nil, source.isTimeDependent, let subgraph {
+                let timer = LiveTextClock()
+                clock = timer
+                subgraph.onDestroy { timer.invalidate() }
+            }
+            let date = subgraph.flatMap { clock?.read(source, locale: env.locale, subgraph: $0) }
+            let text = source.resolve(in: env, at: date)
             if !supportsCustomPaint, text.customPaint != nil || text.runs.contains(where: { $0.customPaint != nil }) {
                 UnsupportedNotes.shared.add("Text: mesh and shader paint require the Flutter renderer")
             }

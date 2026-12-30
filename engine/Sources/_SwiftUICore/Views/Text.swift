@@ -404,6 +404,7 @@ public struct Text: Equatable {
         case timerInterval(ClosedRange<Date>, pauseTime: Date?, countsDown: Bool, showsHours: Bool)
         /// A formatted value, formatted in the environment's locale when resolved.
         case formatted(_FormattedValue)
+        case liveFormat(LiveFormattedText)
     }
 
     enum Modifier: Equatable {
@@ -456,8 +457,10 @@ public struct Text: Equatable {
     var isTimeDependent: Bool {
         switch storage {
         case .date(_, .time), .date(_, .date): return false
-        case .date, .timerInterval: return true
+        case .date, .timerInterval, .liveFormat: return true
         case .concatenated(let parts): return parts.contains(where: \.isTimeDependent)
+        case .localized(let key, _, _):
+            return key.arguments.contains { if case .text(let text) = $0 { text.isTimeDependent } else { false } }
         default: return false
         }
     }
@@ -609,28 +612,39 @@ public struct Text: Equatable {
 
     init(storage: Storage) { self.storage = storage }
 
-    public var plainString: String {
+    public var plainString: String { plainString(at: nil) }
+
+    private func plainString(at date: Date?) -> String {
         switch storage {
         case .verbatim(let string): return string
-        case .concatenated(let parts): return parts.map(\.plainString).joined()
-        case .localized: return expanded.plainString
+        case .concatenated(let parts): return parts.map { $0.plainString(at: date) }.joined()
+        case .localized: return expanded.plainString(at: date)
         case .image: return ""
-        case let .date(date, style): return Text.format(date, style: style, now: Date())
+        case let .date(value, style): return Text.format(value, style: style, now: date ?? Date())
         case .formatted(let value): return value.string(in: _AppLocale.locale ?? .autoupdatingCurrent)
+        case .liveFormat(let value): return value.text(date ?? Date(), _AppLocale.locale ?? .autoupdatingCurrent).plainString
         case let .timerInterval(range, pauseTime, countsDown, showsHours):
-            let now = min(max(pauseTime ?? Date(), range.lowerBound), range.upperBound)
+            let now = min(max(pauseTime ?? date ?? Date(), range.lowerBound), range.upperBound)
             let elapsed = countsDown ? range.upperBound.timeIntervalSince(now) : now.timeIntervalSince(range.lowerBound)
             return Text.timerString(elapsed, showsHours: showsHours)
         }
     }
 
     public func resolve(in environment: EnvironmentValues) -> ResolvedText {
-        if case .localized = storage { return expanded.resolve(in: environment) }
+        resolve(in: environment, at: nil)
+    }
+
+    func resolve(in environment: EnvironmentValues, at date: Date?) -> ResolvedText {
+        if case .localized = storage { return expanded.resolve(in: environment, at: date) }
         if case .formatted(let value) = storage {
-            return Text(verbatim: value.string(in: environment.locale)).withModifiers(modifiers).resolve(in: environment)
+            return Text(verbatim: value.string(in: environment.locale)).withModifiers(modifiers).resolve(in: environment, at: date)
+        }
+        if case .liveFormat(let value) = storage {
+            let formatted = value.text(date ?? Date(), environment.locale)
+            return formatted.withModifiers(modifiers + formatted.modifiers).resolve(in: environment, at: date)
         }
         if case .image(let image) = storage {
-            var result = resolveStyle(in: environment, modifiers: modifiers)
+            var result = resolveStyle(in: environment, modifiers: modifiers, at: date)
             result.string = "\u{FFFC}"
             var run = result.effectiveRuns[0]
             var resolved = image.resolve(in: environment)
@@ -643,12 +657,12 @@ public struct Text: Equatable {
         }
         if case .concatenated(let parts) = storage {
             // Each part keeps its own style; this text's modifiers apply on top.
-            let base = resolveStyle(in: environment, modifiers: modifiers)
+            let base = resolveStyle(in: environment, modifiers: modifiers, at: date)
             var runs: [ResolvedText.Run] = []
             for part in parts {
                 var partText = part
                 partText.modifiers = modifiers + part.modifiers
-                runs.append(contentsOf: partText.resolve(in: environment).effectiveRuns)
+                runs.append(contentsOf: partText.resolve(in: environment, at: date).effectiveRuns)
             }
             var result = base
             result.string = runs.map(\.string).joined()
@@ -656,10 +670,10 @@ public struct Text: Equatable {
             result.resolveParagraphDirections(in: environment)
             return result
         }
-        return resolveStyle(in: environment, modifiers: modifiers)
+        return resolveStyle(in: environment, modifiers: modifiers, at: date)
     }
 
-    private func resolveStyle(in environment: EnvironmentValues, modifiers: [Modifier]) -> ResolvedText {
+    private func resolveStyle(in environment: EnvironmentValues, modifiers: [Modifier], at date: Date?) -> ResolvedText {
         var font = environment.font ?? environment[DefaultTextFontKey.self]
         var color: Color.Resolved? = nil
         var strikethroughStyle = environment.textStrikethrough
@@ -719,7 +733,7 @@ public struct Text: Equatable {
         let underline = underlineStyle != nil
         var resolvedColor = color ?? ForegroundStyle()._resolveColor(in: environment)
         resolvedColor.opacity *= environment.disabledContentOpacity
-        var string = plainString
+        var string = plainString(at: date)
         switch environment.textCase {
         case .uppercase?: string = string.uppercased(with: environment.locale)
         case .lowercase?: string = string.lowercased(with: environment.locale)
