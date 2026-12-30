@@ -459,6 +459,18 @@ public final class Attribute<Value>: AnyAttribute {
         return storage
     }
 
+    /// The caller derives each inline field offset from MemoryLayout.offset(of:).
+    /// Establish the dependency before borrowing storage. No graph work or
+    /// user code runs during the borrow. Only the field is copied.
+    package func readField<Field>(at offset: Int, as type: Field.Type) -> Field {
+        updateIfNeeded()
+        recordRead()
+        guard storage != nil else { readBeforeValue() }
+        return withUnsafePointer(to: &storage!) {
+            UnsafeRawPointer($0).load(fromByteOffset: offset, as: type)
+        }
+    }
+
     @usableFromInline
     func readBeforeValue() -> Never {
         preconditionFailure("SwiftUI: attribute \(label ?? "<unnamed>") read before it had a value")

@@ -140,16 +140,14 @@ extension ModifiedContent: View where Content: View, Modifier: ViewModifier {
     public var body: Never { primitiveBody(Self.self) }
 
     public static func _makeView(view: _GraphValue<Self>, inputs: _ViewInputs) -> _ViewOutputs {
-        let modifier = view.project(inputs) { $0.modifier }
-        let content = view.project(inputs) { $0.content }
+        let (content, modifier) = view.split(inputs.subgraph)
         return Modifier._makeView(modifier: modifier, inputs: inputs) { inputs in
             Content._makeView(view: content, inputs: inputs)
         }
     }
 
     public static func _makeViewList(view: _GraphValue<Self>, inputs: _ViewListInputs) -> _ViewListOutputs {
-        let modifier = view.project(inputs) { $0.modifier }
-        let content = view.project(inputs) { $0.content }
+        let (content, modifier) = view.split(inputs.subgraph)
         return Modifier._makeViewList(modifier: modifier, inputs: inputs) { inputs in
             Content._makeViewList(view: content, inputs: inputs)
         }
@@ -160,16 +158,14 @@ extension ModifiedContent: ViewModifier where Content: ViewModifier, Modifier: V
     public typealias Body = Never
 
     public static func _makeView(modifier: _GraphValue<Self>, inputs: _ViewInputs, body: @escaping @MainActor (_ViewInputs) -> _ViewOutputs) -> _ViewOutputs {
-        let first = modifier.project(inputs) { $0.content }
-        let second = modifier.project(inputs) { $0.modifier }
+        let (first, second) = modifier.split(inputs.subgraph)
         return Content._makeView(modifier: first, inputs: inputs) { inputs in
             Modifier._makeView(modifier: second, inputs: inputs, body: body)
         }
     }
 
     public static func _makeViewList(modifier: _GraphValue<Self>, inputs: _ViewListInputs, body: @escaping @MainActor (_ViewListInputs) -> _ViewListOutputs) -> _ViewListOutputs {
-        let first = modifier.project(inputs) { $0.content }
-        let second = modifier.project(inputs) { $0.modifier }
+        let (first, second) = modifier.split(inputs.subgraph)
         return Content._makeViewList(modifier: first, inputs: inputs) { inputs in
             Modifier._makeViewList(modifier: second, inputs: inputs, body: body)
         }
