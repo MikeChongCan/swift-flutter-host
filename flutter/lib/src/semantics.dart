@@ -63,6 +63,9 @@ class WireAccessibility {
   bool get containsChildren => _children == 2;
   bool get combinesChildren => _children == 3;
 
+  bool get _describesGroup => containsChildren || label != null || value != null || hint != null ||
+      customContent.isNotEmpty || inputLabels.isNotEmpty || identifier != null || sortPriority != 0 || adds(~0);
+
   /// Of a switch that the app draws itself.
   bool? get isOn => _isOn == 0 ? null : _isOn == 2;
 
@@ -301,18 +304,13 @@ extension on SceneNode {
   /// It says something about its children as a group.
   bool get isGroup {
     final said = accessibility;
-    if (kind == NodeKind.scroll) return true;
-    return said != null &&
-        (hasSpokenTransferPoint || said.containsChildren ||
-            said.label != null ||
-            said.value != null ||
-            said.hint != null ||
-            said.customContent.isNotEmpty ||
-            said.inputLabels.isNotEmpty ||
-            said.identifier != null ||
-            said.sortPriority != 0 ||
-            said.adds(~0) ||
-            said.actions.isNotEmpty);
+    return kind == NodeKind.scroll || (said != null && (hasSpokenTransferPoint || said._describesGroup || said.actions.isNotEmpty));
+  }
+
+  bool get sharesRowActions {
+    final row = gesture;
+    if (row == null || !(row.hasMenu || row.canMove || row.canSwipe(1) || row.canSwipe(-1))) return false;
+    return !hasSpokenTransferPoint && accessibility?._describesGroup == false;
   }
 
   bool get hasSpokenTransferPoint => spokenDragPoint != null || spokenDropPoint != null;
@@ -446,11 +444,23 @@ class _Reader {
       _visit(child, surroundings, children);
     }
     if (!isGroup) return;
+    // Menus and swipe actions belong to the existing stops in a row.
+    // Keep each control's identity, bounds and primary action. A child
+    // menu takes precedence over a surrounding one.
+    if (node.sharesRowActions && children.isNotEmpty && children.every((child) => child.node.isOneStop)) {
+      final actions = node.deeds;
+      for (final child in children) {
+        if (child.isEnabled) child.others.addAll(actions);
+      }
+      result.addAll(children);
+      return;
+    }
     final group = element();
     if (group == null) return;
     // A gesture on one label keeps its actions on that label. A form or
     // another control retains its own stops and the gesture surrounds it.
-    if (node.gesture?.touchFlags != null && node.accessibility?.containsChildren != true && children.length == 1 &&
+    if ((node.gesture?.touchFlags != null || node.gesture?.hasMenu == true) &&
+        node.accessibility?.containsChildren != true && children.length == 1 &&
         children.single.node.kind == NodeKind.text && children.single.node.accessibility == null) {
       group.label = node.ownName ?? children.single.label;
       group.labelSpelling = node.ownName == null ? children.single.labelSpelling : node._spelling(group.label);

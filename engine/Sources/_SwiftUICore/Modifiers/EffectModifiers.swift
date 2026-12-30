@@ -116,7 +116,8 @@ extension PlatformEffectModifier {
             let properties = Attribute<AccessibilityProperties>(inputs.subgraph, isEqual: { $0 == $1 }) {
                 var value = inherited?.value ?? AccessibilityProperties()
                 value.isDisabled = value.isDisabled || !environment.value.isEnabled
-                if value.children == nil { value.children = .combine }
+                // A context menu adds an action. The app decides whether its
+                // label and controls should be combined into one element.
                 if !value.isDisabled && !value.actions.contains(where: { $0.kind == .standard(.showMenu) }) {
                     value.actions.append(AccessibilityActionHandler(kind: .standard(.showMenu)) { show(nil) })
                 }

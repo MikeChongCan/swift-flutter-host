@@ -578,6 +578,75 @@ void main() {
     handle.dispose();
   });
 
+  testWidgets('a context menu and swipe actions stay available on the separate row targets', (tester) async {
+    final handle = tester.ensureSemantics();
+    await show(tester, (writer) => writer
+      ..node(1, 13, [0, 0, 240, 52], () => writer.u8(32))
+      ..says(1, actions: [(3, 'Reset')])
+      ..node(2, 13, [0, 0, 240, 52], () => writer.u8(4))
+      ..says(2, actions: [(4, '')])
+      ..button(3, [0, 0, 240, 52], flags: 1)
+      ..button(4, [8, 8, 36, 36])
+      ..says(4, label: 'Finish Oak')
+      ..text(5, [52, 12, 80, 20], 'Oak')
+      ..button(6, [196, 8, 36, 36])
+      ..says(6, label: 'Pin Oak')
+      ..children(3, [4, 5, 6])
+      ..children(2, [3])
+      ..children(1, [2])
+      ..children(0, [1]));
+    expect(labels(tester), ['Finish Oak', 'Oak', 'Pin Oak']);
+    for (final (label, target) in [('Finish Oak', 4), ('Oak', 3), ('Pin Oak', 6)]) {
+      final node = find1(tester, label);
+      final data = node.getSemanticsData();
+      expect(data.flagsCollection.isButton, label != 'Oak');
+      perform(node, SemanticsAction.tap);
+      expect(library.events.last, 'primary $target');
+      expect(data.hasAction(SemanticsAction.longPress), isTrue);
+      perform(node, SemanticsAction.longPress);
+      expect(library.events.last, 'accessibilityAction 2 0.0');
+      final action = data.customSemanticsActionIds!.single;
+      expect(CustomSemanticsAction.getAction(action)!.label, 'Reset');
+      perform(node, SemanticsAction.customAction, action);
+      expect(library.events.last, 'accessibilityAction 1 0.0');
+    }
+    expect(nodes(root(tester)).where((node) => node.getSemanticsData().hasAction(SemanticsAction.longPress)), hasLength(3));
+    handle.dispose();
+  });
+
+  testWidgets('a single menu preserves the label and tap of the button it wraps', (tester) async {
+    final handle = tester.ensureSemantics();
+    await show(tester, (writer) => writer
+      ..node(1, 13, [0, 0, 240, 52], () => writer.u8(4))
+      ..says(1, actions: [(4, '')])
+      ..button(2, [8, 8, 36, 36])
+      ..says(2, label: 'Details', identifier: 'details')
+      ..children(1, [2])
+      ..children(0, [1]));
+    final button = find1(tester, 'Details');
+    expect(button.getSemanticsData().identifier, 'details');
+    expect(button.getSemanticsData().flagsCollection.isButton, isTrue);
+    perform(button, SemanticsAction.tap);
+    expect(library.events.last, 'primary 2');
+    perform(button, SemanticsAction.longPress);
+    expect(library.events.last, 'accessibilityAction 1 0.0');
+    handle.dispose();
+  });
+
+  testWidgets('a menu with an explicit label still names its text once', (tester) async {
+    final handle = tester.ensureSemantics();
+    await show(tester, (writer) => writer
+      ..node(1, 13, [0, 0, 240, 52], () => writer.u8(4))
+      ..says(1, label: 'Actions', actions: [(4, '')])
+      ..text(2, [8, 8, 100, 36], 'Open')
+      ..children(1, [2])
+      ..children(0, [1]));
+    expect(labels(tester), ['Actions']);
+    perform(find1(tester, 'Actions'), SemanticsAction.longPress);
+    expect(library.events.last, 'accessibilityAction 1 0.0');
+    handle.dispose();
+  });
+
   testWidgets('a phone row speaks its label and offers menu, delete and move actions', (tester) async {
     final handle = tester.ensureSemantics();
     await show(tester, (writer) => writer

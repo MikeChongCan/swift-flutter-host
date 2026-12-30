@@ -5,6 +5,33 @@ import Testing
 
 @MainActor @Suite(.serialized)
 struct MenuAccessibilityTests {
+    @Test func aContextMenuDoesNotCombineIndependentRowActions() throws {
+        let host = TestHost(List {
+            HStack {
+                Button("Finish") {}
+                Text("Oak")
+                Button("Pin") {}
+            }
+            .buttonStyle(.plain)
+            .contextMenu { Button("Inspect") {} }
+        }, size: CGSize(width: 320, height: 480), interfaceFamily: .phone)
+        let menu = try #require(host.allViews.first { $0.node?.actions.secondaryClick != nil })
+        let properties = try #require(menu.accessibility)
+        #expect(properties.children == nil)
+        #expect(properties.actions.contains { $0.kind == .standard(.showMenu) })
+        #expect(menu.allDescendants.compactMap(\.text) == ["Finish", "Oak", "Pin"])
+    }
+
+    @Test func aContextMenuRespectsExplicitChildBehavior() throws {
+        for behavior in [AccessibilityChildBehavior.combine, .contain, .ignore] {
+            let host = TestHost(HStack { Text("East"); Text("West") }
+                .contextMenu { Button("Inspect") {} }
+                .accessibilityElement(children: behavior), interfaceFamily: .phone)
+            let menu = try #require(host.allViews.first { $0.node?.actions.secondaryClick != nil })
+            #expect(menu.accessibility?.children == behavior)
+        }
+    }
+
     @Test func namedMenuKeepsItsValueOnTheButtonWhenRebuilt() throws {
         struct Screen: View {
             @State var paper = "A4"
