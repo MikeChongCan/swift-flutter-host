@@ -615,11 +615,11 @@ public struct Toggle<Label: View>: View {
     /// `sources:` toggles: some but not all sources are on.
     var isMixed: (() -> Bool)? = nil
     @Environment(\.customToggleStyle) private var customStyle
+    @Environment(\.self) private var environment
     @Environment(\.toggleStyle) private var kind
     @Environment(\.interfaceFamily) private var family
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.tint) private var tint
-    @Environment(\.layoutDirection) private var direction
     @Environment(\.labelsHidden) private var labelsHidden
     @Environment(\.listContext) private var listContext
     @Environment(\.controlSize) private var controlSize
@@ -649,9 +649,13 @@ public struct Toggle<Label: View>: View {
 
     public var body: some View {
         if let customStyle {
-            customStyle.make(ToggleStyleConfiguration(label: .init(content: AnyView(label)), isOn: isOn, isMixed: isMixed?() ?? false))
-                // A forwarded toggle must not re-enter the style that made it.
-                .environment(\.customToggleStyle, nil)
+            // A style's makeBody runs outside a View. Its environment is the
+            // styled control's, including changes below the style modifier.
+            EnvironmentValues.withAmbient(environment) {
+                customStyle.make(ToggleStyleConfiguration(label: .init(content: AnyView(label)), isOn: isOn, isMixed: isMixed?() ?? false))
+            }
+            // A forwarded toggle must not re-enter the style that made it.
+            .environment(\.customToggleStyle, nil)
         } else if palette {
             Button { isOn.wrappedValue.toggle() } label: {
                 label.modifier(PaletteSelectionAppearance(selected: isOn.wrappedValue))
@@ -697,7 +701,7 @@ public struct Toggle<Label: View>: View {
         let off = Color.dynamic(.init(red: 0.773, green: 0.773, blue: 0.780),
                                 .init(red: 0.353, green: 0.353, blue: 0.369))
         let track = on || mixed ? tint ?? Color.green : off
-        let offset: CGFloat = mixed ? 0 : (on != (direction == .rightToLeft) ? 11 : -11)
+        let offset: CGFloat = mixed ? 0 : (on ? 11 : -11)
         let hitInset = listContext == nil ? 0 : (PhoneMetrics.tapHeight - PhoneMetrics.rowContentHeight) / 2
         return _PhoneControlRow(label: labelsHidden ? nil : label) {
             ZStack {
@@ -706,8 +710,7 @@ public struct Toggle<Label: View>: View {
             }
             .frame(width: 63, height: 28)
             .modifier(PhoneControlTarget(height: PhoneMetrics.rowContentHeight, fixed: true))
-            .padding(direction == .rightToLeft ? .leading : .trailing,
-                     listContext != nil && !labelsHidden ? -PhoneMetrics.switchOverhang : 0)
+            .padding(.trailing, listContext != nil && !labelsHidden ? -PhoneMetrics.switchOverhang : 0)
             .opacity(isEnabled ? 1 : 0.5)
         }
         .padding(.vertical, hitInset)
@@ -753,21 +756,18 @@ struct PhoneControlTarget: ViewModifier {
     }
 }
 
-/// The stack layout places children left to right. Keep the control at the trailing edge.
+/// Keep the control at the trailing edge.
 struct _PhoneControlRow<Label: View, Control: View>: View {
     let label: Label?
     @ViewBuilder let control: Control
-    @Environment(\.layoutDirection) private var direction
 
     var body: some View {
         HStack(spacing: 0) {
-            if direction == .rightToLeft { control }
             if let label {
-                if direction == .rightToLeft { Spacer(minLength: 8) }
                 label
-                if direction == .leftToRight { Spacer(minLength: 8) }
+                Spacer(minLength: 8)
             }
-            if direction == .leftToRight { control }
+            control
         }
     }
 }
@@ -1024,7 +1024,7 @@ struct _TextInput: View {
             let typography = env._textTypography
             var resolved = ResolvedTextField(
                 text: field.text.wrappedValue, placeholder: field.prompt, isEnabled: env.isEnabled,
-                font: typography.font(env.font ?? .body, at: env.dynamicTypeSize), isSecure: field.kind == .secure, isMultiline: field.kind == .editor,
+                font: typography.font(env.font ?? .body, in: env), isSecure: field.kind == .secure, isMultiline: field.kind == .editor,
                 style: field.kind == .editor ? (env.textEditorStyle == .plain ? .plain : .automatic) : fieldStyle(in: env), wantsFocus: env.focusRequest?.isWanted(focus) ?? false,
                 color: ForegroundStyle()._resolveColor(in: env), wraps: field.kind == .verticalField,
                 isFindEnabled: !env.findDisabled, showsFindNavigator: env.findNavigatorPresented?.wrappedValue ?? false,
@@ -1054,6 +1054,7 @@ struct _TextInput: View {
                 if typography.affinity != .automatic { backend.reportUnsupported("textSelectionAffinity", path: path) }
                 if resolved.font.nominalSize != nil { backend.reportUnsupported("textScale: original line metrics", path: path) }
             }
+            resolved.hasUIKitTextInput = env._hasUIKitTextInput
             if env.interfaceFamily == .phone {
                 resolved.strikethroughStyle = env.textStrikethrough.map {
                     ResolvedText.LineStyle(pattern: $0.pattern, color: $0.color?.resolve(in: env))
@@ -1072,7 +1073,9 @@ struct _TextInput: View {
             }
             #endif
             if let styled = field.styledText {
-                resolved.foregroundRuns = foregroundRuns(of: styled.wrappedValue, in: env)
+                let value = styled.wrappedValue
+                resolved.foregroundRuns = foregroundRuns(of: value, in: env)
+                resolved.styleRuns = styles(of: value, in: env)
             } else if field.kind == .editor, let highlighting = env.textEditorHighlighting {
                 let runs = highlighted.runs(of: resolved.text, by: highlighting)
                 resolved.foregroundRuns = foregroundRuns(of: runs.filter { $0.preview == nil }, in: resolved.text, environment: env)
@@ -1150,7 +1153,7 @@ struct _TextInput: View {
                 metrics.contentInsets = EdgeInsets(top: 4, leading: 7, bottom: 4, trailing: 7)
             }
             let typography = env._textTypography
-            let font = typography.font(env.font ?? .body, at: env.dynamicTypeSize)
+            let font = typography.font(env.font ?? .body, in: env)
             let black = Color.Resolved(red: 0, green: 0, blue: 0, opacity: 1)
             var line = ResolvedText(string: "X", font: font, color: black, lineLimit: 1, alignment: .leading, strikethrough: false, underline: false)
             line.typesettingLocale = typography.language.identifier
@@ -1436,8 +1439,10 @@ struct _FormLabeledRow<Label: View, Control: View>: View {
 
     var body: some View {
         _FormRowLayout {
-            label
-            control
+            // A builder may produce zero or several views. Keep each side in its
+            // own column even when an optional value disappears.
+            _UnaryListLayout() { label }
+            _UnaryListLayout() { control }
         }
     }
 }
@@ -1494,8 +1499,7 @@ public struct TextEditor: View {
         self.text = text
         self.selection = selection
     }
-    /// A text editor of an attributed string: its runs' foreground colors are drawn (other attributes aren't). An
-    /// edit keeps the attributes of the text around it; inserted text has none.
+    /// An edit keeps the attributes of the text around it. Inserted text has no attributes.
     public init(text: Binding<AttributedString>) {
         styledText = text
         self.text = Binding(
@@ -1530,17 +1534,15 @@ public struct TextEditor: View {
     /// `old` with its characters replaced by `new`'s: the unchanged start and end keep their attributes.
     static func replacingCharacters(of old: AttributedString, with new: String) -> AttributedString {
         let oldCharacters = old.characters
-        var prefix = 0
         var oldIndex = oldCharacters.startIndex, newIndex = new.startIndex
-        while oldIndex < oldCharacters.endIndex, newIndex < new.endIndex, oldCharacters[oldIndex] == new[newIndex] {
+        while oldIndex < oldCharacters.endIndex, newIndex < new.endIndex, String(oldCharacters[oldIndex]).utf8.elementsEqual(String(new[newIndex]).utf8) {
             oldCharacters.formIndex(after: &oldIndex)
             new.formIndex(after: &newIndex)
-            prefix += 1
         }
         var oldEnd = oldCharacters.endIndex, newEnd = new.endIndex
         while oldEnd > oldIndex, newEnd > newIndex {
             let o = oldCharacters.index(before: oldEnd), n = new.index(before: newEnd)
-            guard oldCharacters[o] == new[n] else { break }
+            guard String(oldCharacters[o]).utf8.elementsEqual(String(new[n]).utf8) else { break }
             oldEnd = o
             newEnd = n
         }
@@ -1655,7 +1657,6 @@ private struct _PhoneSlider: View {
     private var canEdit: Bool { isEnabled && span.isFinite && span > 0 && allowed != nil }
 
     var body: some View {
-        let rtl = direction == .rightToLeft
         // Observe the binding here so the track and accessibility actions update together.
         let current = value.wrappedValue
         let fraction = fraction(of: current)
@@ -1663,12 +1664,12 @@ private struct _PhoneSlider: View {
         return VStack(spacing: 4) {
             if let currentLabel = ticks?.currentLabel { currentLabel }
             HStack(spacing: 8) {
-                if let first = rtl ? maximumLabel : minimumLabel { first }
+                if let minimumLabel { minimumLabel }
                 VStack(spacing: 0) {
                     track(fraction: fraction, marks: marks)
                     if marks.contains(where: { $0.label != nil }) { tickLabels(marks) }
                 }
-                if let last = rtl ? minimumLabel : maximumLabel { last }
+                if let maximumLabel { maximumLabel }
             }
         }
         ._accessibility { properties in
@@ -1685,12 +1686,8 @@ private struct _PhoneSlider: View {
     }
 
     private func tickLabels(_ marks: [SliderTickMark]) -> some View {
-        let marked = marks.filter { $0.label != nil }
-        let ordered = direction == .rightToLeft ? Array(marked.reversed()) : marked
-        let positions = ordered.map { tick -> Double in
-            let point = fraction(of: tick.value)
-            return direction == .rightToLeft ? 1 - point : point
-        }
+        let ordered = marks.filter { $0.label != nil }
+        let positions = ordered.map { fraction(of: $0.value) }
         return SliderTickLabelLayout(positions: positions, showsThumb: thumbVisibility != .hidden) {
             ForEach(ordered) { tick in
                 if let label = tick.label { label.font(.caption).lineLimit(1) }
@@ -1706,7 +1703,6 @@ private struct _PhoneSlider: View {
             let thumb: CGFloat = thumbVisibility == .hidden ? 0 : min(37, width)
             let travel = width - thumb
             let rtl = direction == .rightToLeft
-            let sign: CGFloat = rtl ? -1 : 1
             let position = CGFloat(fraction) * travel
             let end = position + thumb / 2
             let start = ticks?.neutralValue.map { CGFloat(self.fraction(of: $0)) * travel + thumb / 2 } ?? 0
@@ -1714,13 +1710,13 @@ private struct _PhoneSlider: View {
                 Capsule().fill(Color.gray.opacity(0.25)).frame(height: 6)
                 Capsule().fill(Color.accentColor)
                     .frame(width: abs(end - start), height: 6)
-                    .offset(x: sign * ((start + end) / 2 - width / 2))
+                    .offset(x: (start + end) / 2 - width / 2)
                 ForEach(marks) { tick in
                     let point = CGFloat(self.fraction(of: tick.value)) * travel + thumb / 2
                     let onFill = point >= min(start, end) && point <= max(start, end)
                     Capsule().fill(onFill ? Color.white.opacity(0.7) : Color.secondary.opacity(0.65))
                         .frame(width: 2, height: 4)
-                        .offset(x: sign * (point - width / 2))
+                        .offset(x: point - width / 2)
                         .opacity(allowed?.contains(tick.value) == true ? 1 : 0.4)
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
@@ -1728,12 +1724,12 @@ private struct _PhoneSlider: View {
                 if thumb > 0 {
                     Capsule().fill(Color.white)
                         .frame(width: thumb, height: 24)
-                        .offset(x: sign * (position - travel / 2))
+                        .offset(x: position - travel / 2)
                 }
                 // A tap can still adjust the slider on a host that only forwards activations.
                 HStack(spacing: 0) {
-                    Color.clear.onTapGesture { adjust(increment: rtl) }
-                    Color.clear.onTapGesture { adjust(increment: !rtl) }
+                    Color.clear.onTapGesture { adjust(increment: false) }
+                    Color.clear.onTapGesture { adjust(increment: true) }
                 }
             }
             .modifier(_SliderDrag(enabled: canEdit && travel > 0) { event in

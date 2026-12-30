@@ -76,6 +76,7 @@ public final class FlutterBackend: RenderBackend {
     /// Shortcut closures read the current environment after the graph has settled.
     private var changedButtons: [WeakNode] = []
     private var shortcutNodes: Set<Int32> = []
+    private var wantsWindowKeys = false
 
     /// The field whose text Dart and Swift exchange directly: batches do not carry its text (plan, rule 20).
     var focusedField: Int32?
@@ -97,11 +98,16 @@ public final class FlutterBackend: RenderBackend {
     public func reportUnsupported(_ name: String, path: ViewPath) { report(name, at: "\(path)") }
 
     public func usesHostEvent(_ name: String, path: ViewPath) {
-        if name != "onOpenURL" && name != "refreshable" { report(name, at: "\(path)") }
+        if name != "onOpenURL" && name != "refreshable" && name != "incomingShare" && name != "onModifierKeysChanged" { report(name, at: "\(path)") }
     }
 
     /// Send the window preference and report bars that the scene did not consume.
     func reportWindow(of graph: ViewGraph) {
+        if wantsWindowKeys != graph.needsWindowKeys {
+            wantsWindowKeys = graph.needsWindowKeys
+            begin(.keyInterest, 0)
+            operations.bool(wantsWindowKeys)
+        }
         let preferred = graph.windowConfiguration.preferredColorScheme
         if scheme != preferred {
             scheme = preferred
@@ -172,10 +178,10 @@ public final class FlutterBackend: RenderBackend {
             operations.bool(true)
         }
         if node.actions.keyboardShortcut != nil { changedButtons.append(WeakNode(node: view)) }
-        // Providers stay in Swift. Dart only needs the two hit-test roles.
-        let roles: UInt8 = (node.actions.localDrag != nil ? 1 : 0) | (node.actions.localDrop != nil ? 2 : 0)
+        // Only the marked preview subtree is lifted into the drag shadow.
+        let roles: UInt8 = (node.actions.dragItem != nil ? 1 : 0) | (node.actions.drop != nil ? 2 : 0)
+            | (node.actions.isDragPreview ? 4 : 0)
         if roles != 0 {
-            report("drag and drop (outside this host view)", node)
             begin(.localTransfer, view.id)
             operations.u8(roles)
         }
@@ -717,6 +723,10 @@ public final class FlutterBackend: RenderBackend {
                 operations.bool(field.isAutocorrectionDisabled)
                 operations.string(field.autofillHint)
             }
+            if !field.isSecure && (!field.foregroundRuns.isEmpty || !field.styleRuns.isEmpty || field.lineSpacing != 0) {
+                begin(.fieldStyles, view.id)
+                operations.editorStyles(field)
+            }
             if let label = field.submitLabel {
                 switch label {
                 case .join, .route, .continue: report("submitLabel: \(label)", node)
@@ -996,6 +1006,10 @@ public final class FlutterBackend: RenderBackend {
     }
 
     public func presentMediaPicker(_ request: MediaPickerRequest, completion: @escaping @MainActor (PickedMedia?) -> Void) {
+        presentMediaBatch(request) { completion($0?.first) }
+    }
+
+    public func presentMediaBatch(_ request: MediaPickerRequest, completion: @escaping @MainActor ([PickedMedia]?) -> Void) {
         let answer = system.pickMedia(request) { [weak self] media in
             // The scene that asked is gone after a hot restart.
             if self != nil { completion(media) }
@@ -1047,6 +1061,8 @@ public final class FlutterBackend: RenderBackend {
         }
         if let haptic = DartService.Haptic(feedback, hasNotifications: system.hasNotificationHaptics) { services.append(.haptic(haptic)) }
     }
+
+    func dragOffer(_ json: String) { services.append(.dragOffer(json)) }
 
     func announce(_ text: String) { services.append(.announcement(text)) }
 

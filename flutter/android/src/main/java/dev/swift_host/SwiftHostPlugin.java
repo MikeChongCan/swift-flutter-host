@@ -3,6 +3,7 @@ package dev.swift_host;
 import android.content.Context;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
+import android.os.LocaleList;
 import android.os.Looper;
 import android.os.Process;
 import android.system.ErrnoException;
@@ -28,6 +29,13 @@ public final class SwiftHostPlugin implements FlutterPlugin, ActivityAware {
   // Only Swift's selected engine owns the activity listeners and camera.
   private static SwiftHostPlugin selected;
   private Capture capture;
+  private Transfers transfers;
+  private final SceneState sceneState = new SceneState();
+
+  @Nullable static SceneState activeScene() {
+    return selected == null ? null : selected.sceneState;
+  }
+
   @Nullable private Networks startupNetworks;
 
   @Nullable static ActivityPluginBinding activeActivity() {
@@ -38,7 +46,9 @@ public final class SwiftHostPlugin implements FlutterPlugin, ActivityAware {
     if (selected != null) {
       selected.disconnect();
       endRequests();
+      AudioPlayback.endSession();
       selected.capture.endSession();
+      selected.transfers.endSession();
       Shortcuts.listen(0);
     }
     if (next == null) {
@@ -61,19 +71,21 @@ public final class SwiftHostPlugin implements FlutterPlugin, ActivityAware {
     }
     StartupTrace.mark("engine_attach_begin");
     SystemServices.context = binding.getApplicationContext();
-    // Both setFolders and native registration write process-wide home variables.
+    // Both process setup and native registration write process-wide environment values.
     // Leave a failed initialization retryable, but never rewrite them on reattach.
-    if (!libraryReady) setFolders(binding.getApplicationContext());
+    if (!libraryReady) setProcessEnvironment(binding.getApplicationContext());
     SystemTimeZone.prepare(binding.getApplicationContext());
     if (!libraryReady) {
       StartupTrace.enableNative();
       SwiftLibraryLoader.load(binding.getApplicationContext(), libraryName(binding.getApplicationContext()));
+      BackgroundTransfers.attach(binding.getApplicationContext());
       libraryReady = true;
     }
     startupNetworks = Networks.prepare();
     SystemTimeZone.watch(binding.getApplicationContext());
     // Android has forgotten the alarms if the user has stopped the app in the settings.
     capture = new Capture(binding);
+    transfers = new Transfers(binding);
     Notifications.refresh(binding.getApplicationContext());
     if (StartupTrace.enabled) traceFirstPicture(binding.getFlutterEngine().getRenderer());
     StartupTrace.mark("engine_attach_end");
@@ -89,6 +101,7 @@ public final class SwiftHostPlugin implements FlutterPlugin, ActivityAware {
     if (selected == this) select(null);
     if (startupNetworks != null) startupNetworks.endStartup();
     capture.dispose();
+    transfers.dispose();
     TextChannel.engineEnded(binding.getFlutterEngine().getEngineId());
   }
 
@@ -96,6 +109,7 @@ public final class SwiftHostPlugin implements FlutterPlugin, ActivityAware {
   public void onAttachedToActivity(@NonNull ActivityPluginBinding binding) {
     StartupTrace.mark("activity_attach");
     activity = binding;
+    binding.addOnSaveStateListener(sceneState);
     // FlutterActivity attaches plugins before installing its content view.
     // Let Flutter draw focus on individual controls, not the Android surface.
     binding.getActivity().getWindow().getDecorView().post(() -> {
@@ -112,6 +126,7 @@ public final class SwiftHostPlugin implements FlutterPlugin, ActivityAware {
     Networks.attach(binding);
     Notifications.attach(binding);
     capture.attach(binding);
+    transfers.attach(binding);
     SystemTimeZone.attach(binding);
   }
 
@@ -128,12 +143,14 @@ public final class SwiftHostPlugin implements FlutterPlugin, ActivityAware {
         capture.cancelPermission();
       }
     }
+    if (activity != null) activity.removeOnSaveStateListener(sceneState);
     activity = null;
   }
 
   // A configuration change moves the requests to the same engine's new
   // activity. Replacement can also happen while there is no activity.
   private static void endRequests() {
+    DeviceAuthentication.endSession();
     MediaPicker.endWithoutChoice();
     Activities.cancelPending();
     Networks.cancelPermission();
@@ -142,11 +159,13 @@ public final class SwiftHostPlugin implements FlutterPlugin, ActivityAware {
 
   private void disconnect() {
     if (activity != null) {
+      DeviceAuthentication.detach(activity);
       MediaPicker.detach(activity);
       Activities.detach(activity);
       Networks.detach(activity);
       Notifications.detach(activity);
       capture.detach(activity);
+      transfers.detach(activity);
       SystemTimeZone.detach(activity);
     }
   }
@@ -176,14 +195,16 @@ public final class SwiftHostPlugin implements FlutterPlugin, ActivityAware {
     renderer.addIsDisplayingFlutterUiListener(startupDisplay);
   }
 
-  /** Set private directories before the Swift library can cache Foundation search paths. */
-  private static void setFolders(Context context) {
+  /** Set the app's private directories and locale before Swift starts. */
+  private static void setProcessEnvironment(Context context) {
     try {
       String home = context.getFilesDir().getAbsolutePath();
       Os.setenv("SWIFT_HOST_NO_BACKUP", context.getNoBackupFilesDir().getAbsolutePath(), true);
       Os.setenv("HOME", home, true);
       Os.setenv("XDG_DATA_HOME", home + "/.local/share", true);
       Os.setenv("TMPDIR", context.getCacheDir().getAbsolutePath(), false);
+      LocaleList locales = context.getResources().getConfiguration().getLocales();
+      if (!locales.isEmpty()) Os.setenv("SWIFT_HOST_LOCALE", locales.get(0).toLanguageTag(), true);
     } catch (ErrnoException error) {
       throw new IllegalStateException(error);
     }

@@ -218,6 +218,32 @@ extension SessionTests {
         host.settle("shown")
     }
 
+    @Test func predictiveBackRequestsFramesAndDoesNotPopACancelledPage() throws {
+        let host = IdleFrames(session(NavigationStack {
+            NavigationLink("Open", value: 1)
+                .accessibilityLabel("Open")
+                .navigationDestination(for: Int.self) { _ in Text("Details") }
+        }))
+        host.settle("root")
+        let session = host.session
+        session.backPreview(phase: 0, fraction: 0, fromRight: false)
+        #expect(!session.takeBackAnswer())
+        try host.tap("Open")
+        host.settle("detail")
+        for commit in [false, true] {
+            session.backPreview(phase: 0, fraction: 0, fromRight: true)
+            #expect(session.takeBackAnswer())
+            session.backPreview(phase: 1, fraction: 0.4, fromRight: true)
+            #expect(session.requestFrame())
+            let old = host.batches.count
+            _ = host.frame()
+            #expect(host.batches.count > old)
+            session.backPreview(phase: commit ? 3 : 2, fraction: 0, fromRight: true)
+            host.settle("ended")
+            #expect(session.graph.canGoBack != commit)
+        }
+    }
+
     @Test func pushedPageAndPopSettle() throws {
         let host = IdleFrames(session(NavigationStack {
             NavigationLink("Open", value: 1)

@@ -33,8 +33,8 @@ struct TextTypography: Sendable {
         }
     }
 
-    func font(_ font: Font, at size: DynamicTypeSize) -> Font.Resolved {
-        var font = font.resolve(size)
+    func font(_ font: Font, in environment: EnvironmentValues) -> Font.Resolved {
+        var font = font.resolve(in: environment)
         if scale == .secondary, font.design != .monospaced, font.name == nil, font.size.isFinite, font.size > 0 {
             font.nominalSize = font.size
             font.size *= Self.secondaryFactor(font.size)

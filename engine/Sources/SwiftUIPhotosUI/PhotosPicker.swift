@@ -116,12 +116,16 @@ private struct UncheckedSendable<Value>: @unchecked Sendable {
     init(_ value: Value) { self.value = value }
 }
 
-/// A button that lets the user pick a photo or a video.
+/// How the picker shows and returns a selection.
+public enum PhotosPickerSelectionBehavior: Hashable, Sendable {
+    case `default`, ordered
+}
+
+/// A button that lets the user pick photos or videos.
 public struct PhotosPicker<Label: View>: View {
     @State private var isPresented = false
-    @Binding private var selection: PhotosPickerItem?
-    private let filter: PHPickerFilter?
-    private let encoding: PhotosPickerItem.EncodingDisambiguationPolicy
+    private let request: MediaPickerRequest
+    private let updateSelection: @MainActor ([PickedMedia]) -> Void
     private let label: Label
 
     /// `filter`: nil shows both. `preferredItemEncoding`: see `PhotosPickerItem.EncodingDisambiguationPolicy`.
@@ -129,15 +133,24 @@ public struct PhotosPicker<Label: View>: View {
         selection: Binding<PhotosPickerItem?>, matching filter: PHPickerFilter? = nil,
         preferredItemEncoding: PhotosPickerItem.EncodingDisambiguationPolicy = .automatic, @ViewBuilder label: () -> Label
     ) {
-        _selection = selection
-        self.filter = filter
-        encoding = preferredItemEncoding
+        request = filter?.request ?? MediaPickerRequest()
+        updateSelection = { selection.wrappedValue = $0.first.map { PhotosPickerItem($0, encoding: preferredItemEncoding) } }
+        self.label = label()
+    }
+
+    public init(
+        selection: Binding<[PhotosPickerItem]>, maxSelectionCount: Int? = nil, selectionBehavior: PhotosPickerSelectionBehavior = .default,
+        matching filter: PHPickerFilter? = nil, preferredItemEncoding: PhotosPickerItem.EncodingDisambiguationPolicy = .automatic,
+        @ViewBuilder label: () -> Label
+    ) {
+        request = mediaRequest(filter, maxSelectionCount: maxSelectionCount, selectionBehavior: selectionBehavior)
+        updateSelection = { selection.wrappedValue = $0.map { PhotosPickerItem($0, encoding: preferredItemEncoding) } }
         self.label = label()
     }
 
     public var body: some View {
         Button { isPresented = true } label: { label }
-            .photosPicker(isPresented: $isPresented, selection: $selection, matching: filter, preferredItemEncoding: encoding)
+            .modifier(_MediaPickerModifier(isPresented: $isPresented, request: request, selection: updateSelection))
     }
 }
 
@@ -147,8 +160,26 @@ extension View {
         isPresented: Binding<Bool>, selection: Binding<PhotosPickerItem?>, matching filter: PHPickerFilter? = nil,
         preferredItemEncoding: PhotosPickerItem.EncodingDisambiguationPolicy = .automatic
     ) -> some View {
-        modifier(_MediaPickerModifier(isPresented: isPresented, request: filter?.request ?? MediaPickerRequest()) {
+        modifier(_MediaPickerModifier(isPresented: isPresented, request: filter?.request ?? MediaPickerRequest(), completion: {
             selection.wrappedValue = PhotosPickerItem($0, encoding: preferredItemEncoding)
-        })
+        }))
     }
+
+    /// Lets the user pick several photos or videos while `isPresented` is true.
+    public func photosPicker(
+        isPresented: Binding<Bool>, selection: Binding<[PhotosPickerItem]>, maxSelectionCount: Int? = nil,
+        selectionBehavior: PhotosPickerSelectionBehavior = .default, matching filter: PHPickerFilter? = nil,
+        preferredItemEncoding: PhotosPickerItem.EncodingDisambiguationPolicy = .automatic
+    ) -> some View {
+        modifier(_MediaPickerModifier(isPresented: isPresented, request: mediaRequest(filter, maxSelectionCount: maxSelectionCount, selectionBehavior: selectionBehavior), selection: {
+            selection.wrappedValue = $0.map { PhotosPickerItem($0, encoding: preferredItemEncoding) }
+        }))
+    }
+}
+
+private func mediaRequest(_ filter: PHPickerFilter?, maxSelectionCount: Int?, selectionBehavior: PhotosPickerSelectionBehavior) -> MediaPickerRequest {
+    var request = filter?.request ?? MediaPickerRequest()
+    request.maxSelectionCount = maxSelectionCount.map { max(1, $0) }
+    request.ordered = selectionBehavior == .ordered
+    return request
 }

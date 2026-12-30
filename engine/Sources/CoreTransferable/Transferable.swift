@@ -39,6 +39,7 @@ public struct _TransferEntry<Item>: @unchecked Sendable {
     public var exportFile: ((Item) async throws -> SentTransferredFile)?
     public var importData: ((Data) async throws -> Item)?
     public var importFile: ((ReceivedTransferredFile) async throws -> Item)?
+    public var openInPlace = false
     public var suggestedFileName: ((Item) -> String?)?
     public var visibility = TransferRepresentationVisibility.all
     public var isExportable: (Item) -> Bool = { _ in true }
@@ -50,6 +51,7 @@ public struct _TransferEntry<Item>: @unchecked Sendable {
         if let importData { entry.importData = { try await convert(try await importData($0)) } }
         if let importFile { entry.importFile = { try await convert(try await importFile($0)) } }
         entry.visibility = visibility
+        entry.openInPlace = openInPlace
         return entry
     }
 }
@@ -93,6 +95,7 @@ extension Transferable {
             if let importFile = entry.importFile {
                 let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
                 try data.write(to: url)
+                defer { try? FileManager.default.removeItem(at: url) }
                 return try await importFile(ReceivedTransferredFile(file: url, isOriginalFile: false))
             }
         }
@@ -172,13 +175,13 @@ public struct FileRepresentation<Item: Transferable>: _PrimitiveTransferRepresen
     var entry: _TransferEntry<Item>
 
     public init(contentType: UTType, shouldAttemptToOpenInPlace: Bool = false, exporting: @escaping @Sendable (Item) async throws -> SentTransferredFile, importing: @escaping @Sendable (ReceivedTransferredFile) async throws -> Item) {
-        entry = _TransferEntry(contentType: contentType, exportFile: exporting, importFile: importing)
+        entry = _TransferEntry(contentType: contentType, exportFile: exporting, importFile: importing, openInPlace: shouldAttemptToOpenInPlace)
     }
     public init(exportedContentType contentType: UTType, shouldAllowToOpenInPlace: Bool = false, exporting: @escaping @Sendable (Item) async throws -> SentTransferredFile) {
-        entry = _TransferEntry(contentType: contentType, exportFile: exporting)
+        entry = _TransferEntry(contentType: contentType, exportFile: exporting, openInPlace: shouldAllowToOpenInPlace)
     }
     public init(importedContentType contentType: UTType, shouldAttemptToOpenInPlace: Bool = false, importing: @escaping @Sendable (ReceivedTransferredFile) async throws -> Item) {
-        entry = _TransferEntry(contentType: contentType, importFile: importing)
+        entry = _TransferEntry(contentType: contentType, importFile: importing, openInPlace: shouldAttemptToOpenInPlace)
     }
     public func _entries() -> [_TransferEntry<Item>] { [entry] }
 }

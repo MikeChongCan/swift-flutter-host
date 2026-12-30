@@ -11,9 +11,10 @@ class FakeLibrary implements NativeLibrary {
   Uint8List? _next;
   final events = <String>[];
   bool canGoBack = false;
+  bool handlesKeys = true;
+  bool acceptsDrag = true;
+  final refusedDragTargets = <int>{};
   bool reportSubmission = false;
-  bool acceptLocalDrag = true;
-  bool acceptLocalDrop = true;
   int sessionID = 0;
   final locales = <(int, String)>[];
   final edits = <(int, int)>[];
@@ -101,6 +102,16 @@ class FakeLibrary implements NativeLibrary {
   };
   @override
   Pointer<NativeRecord> Function(int, int, int, double, double, double, Pointer<Uint8>, int) get event => (session, node, event, a, b, c, data, length) {
+    if (event == -75) {
+      final token = utf8.decode(data.asTypedList(length));
+      events.add('drag ${a.toInt()} $node $b $c $token');
+      return _answer()..ref.flags |= acceptsDrag && !refusedDragTargets.contains(node) && (a != 1 || node != 0) ? 64 : 0;
+    }
+    if (event == -74) {
+      events.add('preview $a $b $c');
+      if (a == 3) canGoBack = false;
+      return _answer()..ref.flags |= 8;
+    }
     if (event == -73) {
       events.add('submitted $session $a $b');
       return _answer();
@@ -112,23 +123,18 @@ class FakeLibrary implements NativeLibrary {
     if (event == -70 || event == -71) {
       final text = utf8.decode(data.asTypedList(length));
       events.add(event == -70 ? 'key $node $a $b $c $text' : 'link $text');
-      return _answer()..ref.flags |= 16;
+      return _answer()..ref.flags |= handlesKeys ? 16 : 0;
     }
     final kind = HostEvent.values[event - 1];
     events.add(switch (kind) {
       HostEvent.accessibilityAction when a < 0 => 'gesture $node $a $b $c',
       HostEvent.displayCorner || HostEvent.pressed || HostEvent.scrollPhase || HostEvent.accessibilityAction => '${kind.name} $node $a',
       HostEvent.pointerSample || HostEvent.stylusPose ||
-      HostEvent.localDrop || HostEvent.localDragMove || HostEvent.localDragSpring || HostEvent.hover => '${kind.name} $node $a $b $c',
+      HostEvent.localDrop || HostEvent.hover => '${kind.name} $node $a $b $c',
       HostEvent.scrolled => 'scrolled $node $a $b $c',
       _ => '${kind.name} $node',
     });
-    final answer = _answer();
-    if ((kind == HostEvent.localDragStart && acceptLocalDrag) ||
-        (kind == HostEvent.localDragMove && node != 0 && acceptLocalDrop)) {
-      answer.ref.flags |= 64;
-    }
-    return answer;
+    return _answer();
   };
   @override
   Pointer<NativeRecord> Function(int, int, int, Pointer<Uint8>, int, int, int, int) get edit => (session, node, sequence, text, length, start, end, _) {

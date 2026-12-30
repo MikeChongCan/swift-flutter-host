@@ -1,6 +1,9 @@
 import CHost
 import FlutterBackend
 import Foundation
+#if os(Linux)
+import FoundationNetworking
+#endif
 import _SwiftUICore
 @preconcurrency import Combine
 

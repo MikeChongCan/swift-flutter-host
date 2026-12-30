@@ -1,0 +1,15 @@
+#!/bin/bash
+set -eu
+cd "$(dirname "$0")/../.."
+scratch=$(mktemp -d)
+trap 'rm -rf "$scratch"' EXIT
+swiftc -swift-version 6 tests/foundation/file-coordination/main.swift \
+    engine/Sources/SwiftUIPortability/FileSystem.swift \
+    engine/Sources/SwiftUIPortability/UploadSnapshot.swift -o "$scratch/probe"
+"$scratch/probe" > "$scratch/actual"
+diff -u - "$scratch/actual" <<'EXPECTED'
+read-waits: true
+cancel-before-writer-finished: true
+nested-coordination: true
+presenter-move: true
+EXPECTED

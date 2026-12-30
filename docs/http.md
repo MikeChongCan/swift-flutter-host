@@ -2,7 +2,7 @@
 
 On Windows, Foundation's own `URLSession` crashes inside its runtime (0xC000001D) or loses answers when many requests run. The runtime stays the
 official one. `hostnet/` has a stand-in for `URLSession`: Swift on top, a small Rust library with its own threads below. Rust does not use
-libdispatch. On Android and Linux `HostNet` keeps Foundation's transport and adds the APIs below. On Apple's systems it adds nothing.
+libdispatch. On Android and Linux `HostNet` keeps Foundation's transport for foreground HTTP and adds the APIs below. On Apple's systems it adds nothing.
 
 **App files do not change.** They import `Foundation`. The build adds `-Xfrontend -import-module -Xfrontend HostNet`, as in
 `tests/gate0/swift/Package.swift`. On Windows, if another import brings in FoundationNetworking's own `URLSession`, add a file to the app's
@@ -24,6 +24,12 @@ limits; redirects, also refused or changed by a delegate; cookies per session; g
 progress; data, upload and download tasks with a handler, a delegate or `await`; `suspend`; `waitsForConnectivity`; the app's own
 `URLProtocol` classes; file URLs. `hostnet-check` proves each of them. The same checks run on a Mac against Apple's session.
 
+On Android and Linux, importing `SwiftUIPortability` adds `await session.allTasks` to FoundationNetworking.
+It returns the same current-process snapshot as `getAllTasks`. Running uploads and downloads can be
+identified and cancelled individually. FoundationNetworking omits suspended tasks, including requests
+that have yet to start. Keep references to those tasks for cancellation. The async property warns at
+compile time about this difference. See [background transfers](background-transfers.md) for relaunch limits.
+
 ## What is different from Apple's
 - Nothing is cached. `returnCacheDataDontLoad` fails.
 - An upload of a file that does not exist is an error. Apple's sends an empty body.
@@ -44,6 +50,12 @@ Not covered, still Foundation's own session: `Data(contentsOf:)` and `String(con
 and `dataTaskPublisher`.
 
 ## Android and Linux
+
+- Async uploads from Data and files use the native upload task with a delegate. The adapter reports bytes sent from the transport. An uploaded file must exist and be readable. A normal file upload sends `application/octet-stream` unless the request specifies a content type.
+- `streamTask(withHostName:port:)` opens a TCP connection. Queue reads and writes on the task, close either side of the connection, or call `startSecureConnection()` to use system-verified TLS. `captureStreams()` and removing TLS are unavailable.
+- `webSocketTask(with:)` supports text and binary messages, fragmented input, subprotocol negotiation, ping/pong and close frames over `ws` or `wss`. The client verifies the upgrade and enforces `maximumMessageSize`. It rejects redirects, extensions and live authentication. Android enforces the app's cleartext network policy. Stream and WebSocket socket tasks require the Flutter Android host's JNI registration.
+- On Android, [background URLSession](background-transfers.md) uses WorkManager for durable download and file upload tasks.
+
 `HostNet` adapts async `URLSession` delegate policies to the completion callbacks that FoundationNetworking invokes. Apps can use either version of a method. When a delegate implements both, Foundation calls its completion-handler version. On Android, `import SwiftUI` brings in the HostNet delegate protocols. For a target that imports only Foundation, use the HostNet compiler flags above. A file that directly imports `FoundationNetworking` must qualify `HostNet.URLSession` and its HostNet delegate protocols, or alias them in its target. A raw FoundationNetworking session bypasses these safeguards.
 
 - Every HostNet session, including `shared`, checks redirects. A change of scheme, host or effective port strips Authorization from the proposed request and the delegate's replacement. An explicit Authorization default in `httpAdditionalHeaders` is moved onto initial requests so that Foundation cannot restore it on another origin. The transport's configuration omits this field.
@@ -53,7 +65,7 @@ and `dataTaskPublisher`.
 - `bytes(for:)`, `bytes(from:)` and `lines`. Redirect, authentication and response policy go to the delegate of the request, or else to the session's. A response veto throws `URLError.cancelled` before exposing a byte sequence. Turning a byte stream into a download or stream task is reported and cancels the request.
   Different from Apple's: each call has a connection of its own, and a slow reader does not slow the server down. What has come and is not
   read yet waits in memory, so do not read a very large file slowly with it.
-- `waitsForConnectivity`. Requests never wait for a network there: `false` is right, `true` is reported in the log once and changes nothing.
+- In a foreground configuration, setting `waitsForConnectivity` to `true` logs an unsupported-setting diagnostic. Android background transfers wait for WorkManager's network constraints.
 
 ### Server trust
 
@@ -66,9 +78,9 @@ Requests run on a worker with a fresh curl easy handle and an OpenSSL-compatible
 For discovery, permission and TLS on a byte stream see [Network on Android](network-android.md).
 
 ## Checks
-On Android and Linux use `hostnet-check 18080 only=portable-policy,bytes,stream,cancel`. The other checks exercise the Windows transport. `portable-policy` uses a local HTTP 302 from `127.0.0.1` to `localhost`, verifies that the destination is reachable, then checks that neither the vetoed request nor its Authorization header reaches there. It also checks cancellation through a response policy.
+On Linux use `hostnet-check 18080 only=portable-policy,bytes,stream,cancel,upload,upload-completion,streamed-upload`. Run `python3 tests/sockets.py .build/debug/hostnet-check` from `hostnet` to test TCP and the WebSocket protocol against local peers, including verified TLS. The other checks exercise the Windows transport. `portable-policy` uses a local HTTP 302 from `127.0.0.1` to `localhost`, verifies that the destination is reachable, then checks that neither the vetoed request nor its Authorization header reaches there. It also checks cancellation through a response policy.
 
-With Gate 0's Android artifacts built, run `tools/dev-android-phone gate0 <artifact directory>`. The `http-policy` check runs the same redirect cases and byte-stream cancellation from inside the app on the phone, using its bundled FoundationNetworking runtime.
+With Gate 0's Android artifacts built, run `tools/dev-android-phone gate0 <artifact directory>`. The `http-policy` check runs the redirect and byte-stream checks plus uploads, a WebSocket, and WorkManager transfers inside the app on the phone.
 
 `swiftc -typecheck hostnet/tests/unavailable-server-trust.swift` must fail with unavailable diagnostics on Linux. This guards the raw FoundationNetworking boundary. Separately, run `python3 hostnet/tests/pinning.py` on Linux for the pinned client. It creates temporary certificates, checks the accepted request body, rejects two different peers during the handshake, vetoes a cross-host redirect and refuses cleartext.
 

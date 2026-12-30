@@ -1,5 +1,6 @@
 #if !canImport(ObjectiveC)
 import Foundation
+import Synchronization
 import UniformTypeIdentifiers
 @testable import SwiftUIPortability
 import Testing
@@ -9,8 +10,99 @@ import Testing
 struct FoundationTests {
     @Test func awaitingAnItemSelectsTheValueOverload() async throws {
         let provider = NSItemProvider(object: "plain text")
+        #expect(provider.hasItemConformingToTypeIdentifier(UTType.text.identifier))
+        #expect(provider.hasItemConformingToTypeIdentifier(UTType.data.identifier))
+        #expect(!provider.hasItemConformingToTypeIdentifier(UTType.image.identifier))
         let item = try await provider.loadItem(forTypeIdentifier: UTType.text.identifier)
-        #expect(item as? String == "plain text")
+        #expect((item as? NSString).map { $0 as String } == "plain text")
+    }
+
+    @Test func aFileProviderReturnsItsURLAndRemovesItsTemporaryCopy() async throws {
+        let files = FileManager.default
+        let file = files.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".txt")
+        let bytes = Data("upload snapshot bytes".utf8)
+        try bytes.write(to: file)
+        defer { try? files.removeItem(at: file) }
+        let provider = try #require(NSItemProvider(contentsOf: file))
+        let item = try await provider.loadItem(forTypeIdentifier: UTType.url.identifier)
+        #expect((item as? NSURL).map { $0 as URL } == file)
+
+        let result = Mutex((url: Optional<URL>.none, valid: false))
+        provider.loadFileRepresentation(forTypeIdentifier: UTType.text.identifier) { url, error in
+            result.withLock {
+                $0 = (url, error == nil && url?.lastPathComponent == file.lastPathComponent
+                    && url.flatMap { try? Data(contentsOf: $0) } == bytes)
+            }
+        }
+        let copy = result.withLock { $0 }
+        #expect(copy.valid)
+        let copyURL = try #require(copy.url)
+        #expect(!files.fileExists(atPath: copyURL.path))
+    }
+
+    @Test func anItemLoadPropagatesTheProviderError() async {
+        let provider = NSItemProvider()
+        provider.registerDataRepresentation(forTypeIdentifier: UTType.plainText.identifier, visibility: .all) { finish in
+            finish(nil, CocoaError(.fileReadNoPermission))
+            return nil
+        }
+        do {
+            _ = try await provider.loadItem(forTypeIdentifier: UTType.text.identifier)
+            Issue.record("provider did not return its error")
+        } catch {
+            #expect((error as? CocoaError)?.code == .fileReadNoPermission)
+        }
+    }
+
+    @Test func localSnapshotsAndBookmarksKeepTheirFileLifetimes() throws {
+        let files = FileManager.default
+        let root = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let nested = root.appendingPathComponent("nested", isDirectory: true)
+        try files.createDirectory(at: nested, withIntermediateDirectories: true)
+        defer { try? files.removeItem(at: root) }
+        try files.createDirectory(at: root.appendingPathComponent("empty"), withIntermediateDirectories: false)
+        let file = nested.appendingPathComponent("café.txt")
+        let bytes = Data("upload snapshot bytes".utf8)
+        try bytes.write(to: file)
+
+        var error: NSError?
+        var snapshot: URL?
+        var data: Data?
+        NSFileCoordinator().coordinate(readingItemAt: root, options: .forUploading, error: &error) {
+            snapshot = $0
+            data = try? Data(contentsOf: $0)
+        }
+        let archive = try #require(data)
+        #expect(error == nil && archive.starts(with: [0x50, 0x4b, 3, 4]) && archive.suffix(22).starts(with: [0x50, 0x4b, 5, 6]))
+        for entry in [Data("nested/café.txt".utf8), Data("empty/".utf8), bytes] { #expect(archive.range(of: entry) != nil) }
+        let archivePath = try #require(snapshot).path
+        #expect(!files.fileExists(atPath: archivePath))
+
+        let output = root.appendingPathComponent("copy.txt")
+        NSFileCoordinator().coordinate(readingItemAt: file, options: .forUploading, writingItemAt: output, error: &error) {
+            snapshot = $0
+            try? files.copyItem(at: $0, to: $1)
+        }
+        let written = try Data(contentsOf: output)
+        #expect(error == nil && snapshot != file && written == bytes)
+        let snapshotPath = try #require(snapshot).path
+        #expect(!files.fileExists(atPath: snapshotPath))
+
+        let bookmark = try file.bookmarkData(options: .minimalBookmark)
+        var stale = true
+        let restored = try URL(resolvingBookmarkData: bookmark, bookmarkDataIsStale: &stale)
+        #expect(restored == file && !stale)
+        #expect(file.startAccessingSecurityScopedResource())
+        file.stopAccessingSecurityScopedResource()
+        try files.removeItem(at: file)
+        #expect(!file.startAccessingSecurityScopedResource())
+        #expect(throws: CocoaError.self) { try file.bookmarkData(options: .minimalBookmark) }
+        #expect(throws: CocoaError.self) { try URL(resolvingBookmarkData: bookmark, bookmarkDataIsStale: &stale) }
+        #expect(stale)
+        NSFileCoordinator().coordinate(readingItemAt: file, options: .forUploading, error: &error) { _ in
+            Issue.record("coordinated upload called its accessor for a missing item")
+        }
+        #expect(error != nil)
     }
 }
 

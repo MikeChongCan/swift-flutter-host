@@ -21,11 +21,42 @@ struct _DropModifier: PlatformEffectModifier {
     static var pathComponent: String { "onDrop" }
     func effect(size: CGSize) -> DisplayEffect { .opacity(1) }
 
-    func actions(modifier: Attribute<Self>) -> RenderActions {
+    func actions(modifier: Attribute<Self>, inputs: _ViewInputs) -> RenderActions {
         var actions = RenderActions()
+        let environment = inputs.environment
+        let backend = inputs.host.renderer.backend
+        if !backend.supportsLocalTransfer {
+            let values = environment.value
+            if needsSession { backend.reportUnsupported("dropDestination session details", path: inputs.path) }
+            if values._configureDrop != nil { backend.reportUnsupported("dropConfiguration", path: inputs.path) }
+            if values._dropObserver != nil { backend.reportUnsupported("onDropSessionUpdated", path: inputs.path) }
+        }
         actions.dropTypes = types
+        actions.acceptsDrop = { [weak modifier, weak environment] interaction in
+            guard let modifier, !modifier.isDestroyed, let environment, !environment.isDestroyed else { return false }
+            return AnyAttribute.withoutDependencies {
+                let value = modifier.value
+                return value.enabled && environment.value.isEnabled && value.delegate.accepts(interaction, types: value.types)
+            }
+        }
+        actions.dropObserver = { [weak environment] session in
+            guard let environment, !environment.isDestroyed else { return }
+            AnyAttribute.withoutDependencies { environment.value._dropObserver?(session) }
+        }
+        actions.dropConfiguration = { [weak environment] session in
+            guard let environment, !environment.isDestroyed else { return nil }
+            return AnyAttribute.withoutDependencies { environment.value._configureDrop?(session) }
+        }
+        actions.dropValidation = { [weak modifier] point in
+            guard let modifier, !modifier.isDestroyed else { return false }
+            return AnyAttribute.withoutDependencies { modifier.value.delegate.validate(location: point) }
+        }
+        actions.dropProposal = { [weak modifier] point in
+            guard let modifier, !modifier.isDestroyed else { return .cancel }
+            return AnyAttribute.withoutDependencies { modifier.value.delegate.proposal(location: point) }
+        }
         actions.dropTargeted = { [weak modifier] targeted in
-            guard let modifier else { return }
+            guard let modifier, !modifier.isDestroyed else { return }
             AnyAttribute.withoutDependencies {
                 let value = modifier.value
                 guard value.enabled || !targeted else { return }
@@ -36,37 +67,14 @@ struct _DropModifier: PlatformEffectModifier {
             }
         }
         actions.dropUpdated = { [weak modifier] location in
-            guard let modifier else { return }
-            AnyAttribute.withoutDependencies {
-                if modifier.value.enabled { modifier.value.delegate.updated(location: location) }
-            }
+            guard let modifier, !modifier.isDestroyed else { return }
+            AnyAttribute.withoutDependencies { modifier.value.delegate.updated(location: location) }
         }
         actions.drop = { [weak modifier] providers, location in
-            guard let modifier else { return false }
+            guard let modifier, !modifier.isDestroyed else { return false }
             return AnyAttribute.withoutDependencies {
-                let value = modifier.value
-                guard value.enabled else { return false }
-                return value.delegate.perform(providers: providers, location: location, types: value.types)
+                modifier.value.enabled && modifier.value.delegate.perform(providers: providers, location: location, types: modifier.value.types)
             }
-        }
-        return actions
-    }
-
-    func actions(modifier: Attribute<Self>, inputs: _ViewInputs) -> RenderActions {
-        var actions = actions(modifier: modifier)
-        let environment = inputs.environment
-        let backend = inputs.host.renderer.backend
-        if !backend.supportsLocalTransfer {
-            let values = environment.value
-            if needsSession { backend.reportUnsupported("dropDestination session details", path: inputs.path) }
-            if values._configureDrop != nil { backend.reportUnsupported("dropConfiguration", path: inputs.path) }
-            if values._dropObserver != nil { backend.reportUnsupported("onDropSessionUpdated", path: inputs.path) }
-        }
-        actions.localDrop = { [weak modifier, weak environment] in
-            guard let value = modifier?.value, let environment = environment?.value,
-                  value.enabled, environment.isEnabled else { return nil }
-            return LocalDropDestination(handler: value.delegate, types: value.types,
-                                        configure: environment._configureDrop, notify: environment._dropObserver)
         }
         return actions
     }
@@ -74,24 +82,32 @@ struct _DropModifier: PlatformEffectModifier {
 
 @MainActor
 protocol _DropHandler {
+    func accepts(_ interaction: DragInteraction, types: [String]) -> Bool
     func targeted(_ value: Bool)
+    func validate(location: CGPoint) -> Bool
+    func proposal(location: CGPoint) -> DropOperation?
     func updated(location: CGPoint)
     func perform(providers: [AnyObject], location: CGPoint, types: [String]) -> Bool
-    func acceptsLocal(_ payload: LocalDragPayload, types: [String]) -> Bool
-    func performLocal(_ payload: LocalDragPayload, session: DropSession, types: [String],
-                      completion: @escaping @MainActor (Bool) -> Void)
+}
+
+extension _DropHandler {
+    func accepts(_ interaction: DragInteraction, types: [String]) -> Bool {
+        interaction.hasMatchingItem(types)
+    }
+    func validate(location: CGPoint) -> Bool { true }
+    func proposal(location: CGPoint) -> DropOperation? { nil }
 }
 
 struct _DragModifier: PlatformEffectModifier {
     static var hasActions: Bool { true }
-    let makePayload: @MainActor (EnvironmentValues) -> LocalDragPayload?
+    let makePayload: @MainActor (EnvironmentValues) -> _DragPayload?
 
-    init(makePayload: @escaping @MainActor (EnvironmentValues) -> LocalDragPayload?) {
+    init(makePayload: @escaping @MainActor (EnvironmentValues) -> _DragPayload?) {
         self.makePayload = makePayload
     }
 
     init(makeItem: @escaping @MainActor () -> AnyObject?) {
-        makePayload = { _ in makeItem().map { LocalDragPayload(providers: [$0]) } }
+        makePayload = { _ in (makeItem() as? NSItemProvider).map { _DragPayload(providers: [$0]) } }
     }
     static var pathComponent: String { "onDrag" }
     func effect(size: CGSize) -> DisplayEffect { .opacity(1) }
@@ -101,21 +117,22 @@ struct _DragModifier: PlatformEffectModifier {
         let environment = inputs.environment
         let backend = inputs.host.renderer.backend
         let path = inputs.path
-        let read: @MainActor () -> LocalDragPayload? = { [weak modifier, weak environment] in
+        let read: @MainActor () -> _DragPayload? = { [weak modifier, weak environment] in
             AnyAttribute.withoutDependencies {
-                guard let value = modifier?.value, let environment = environment?.value,
-                      environment.isEnabled else { return nil }
-                let configuration = environment._dragConfiguration
-                guard var payload = value.makePayload(environment), payload.itemCount > 0 else { return nil }
+                guard let modifier, !modifier.isDestroyed, let environment, !environment.isDestroyed else { return nil }
+                let value = modifier.value, values = environment.value
+                guard values.isEnabled else { return nil }
+                let configuration = values._dragConfiguration
+                guard var payload = value.makePayload(values), payload.itemCount > 0 else { return nil }
                 if configuration.allowAlias || configuration.allowDelete {
                     backend.reportUnsupported("dragConfiguration alias and delete operations", path: path)
                 }
                 payload.operations = payload.reorderContainer == nil ? configuration.localOperations : .move
-                payload.notify = environment._dragObserver
+                payload.observe = values._dragObserver
                 return payload.operations.isEmpty ? nil : payload
             }
         }
-        actions.localDrag = read
+        actions.dragItems = read
         actions.dragItem = {
             guard let payload = read() else { return nil }
             if payload.providers.count != 1 || !payload.operations.contains(.copy) {
@@ -197,10 +214,12 @@ private struct DelegateDropHandler: _DropHandler {
         let info = info(at: DragSessions.location)
         if value { delegate.dropEntered(info: info) } else { delegate.dropExited(info: info) }
     }
-    func updated(location: CGPoint) { _ = delegate.dropUpdated(info: info(at: location)) }
+    func validate(location: CGPoint) -> Bool { delegate.validateDrop(info: info(at: location)) }
+    func proposal(location: CGPoint) -> DropOperation? { delegate.dropUpdated(info: info(at: location))?.operation }
+    func updated(location: CGPoint) { _ = proposal(location: location) }
     func perform(providers: [AnyObject], location: CGPoint, types: [String]) -> Bool {
         let info = DropInfo(location: location, providers: providers.compactMap { $0 as? NSItemProvider })
-        guard delegate.validateDrop(info: info) else { return false }
+        guard DragSessions.interaction != nil || delegate.validateDrop(info: info) else { return false }
         return delegate.performDrop(info: info)
     }
 }
@@ -224,7 +243,7 @@ extension View {
     }
 
     public func onDrag<V: View>(_ data: @escaping @MainActor () -> NSItemProvider, @ViewBuilder preview: () -> V) -> some View {
-        modifier(_DragModifier(makeItem: data))._unsupported(true, "onDrag custom preview")
+        modifier(_DragSource(preview: AnyView(preview())) { _ in _DragPayload(providers: [data()]) })
     }
 }
 #endif
@@ -255,29 +274,23 @@ public struct DragConfiguration: Sendable {
 
 /// A drag in progress, as `onDragSessionUpdated` reports it.
 public struct DragSession: Identifiable {
-    public struct ID: Hashable, Sendable {
-        let value: UUID
-        init() { value = UUID() }
-    }
-
     public enum Phase: Hashable, Sendable {
         case initial, active
         case ending(DropOperation), ended(DropOperation)
         case dataTransferCompleted
     }
 
-    public let id: ID
-    public var phase: Phase
-    let itemIDs: [AnyHashable]
-
-    init(id: ID = .init(), phase: Phase, itemIDs: [AnyHashable] = []) {
-        self.id = id
-        self.phase = phase
-        self.itemIDs = itemIDs
+    public struct ID: Hashable, Sendable {
+        let value = UUID()
     }
 
+    public var phase: Phase
+    public var id = ID()
+    public var location = CGPoint.zero
+    public var draggedItemIndex = 0
+    var ids: [AnyHashable] = []
     public func draggedItemIDs<ItemID: Hashable>(for type: ItemID.Type) -> [ItemID] {
-        itemIDs.compactMap { $0.base as? ItemID }
+        ids.compactMap { $0.base as? ItemID }
     }
 }
 
@@ -288,6 +301,7 @@ public enum DragSessions {
         var action: @MainActor (DragSession) -> Void = { _ in }
     }
 
+    static var interaction: DragInteraction?
     static var observers: [ObjectIdentifier: Observer] = [:]
 
     /// What the drag over the window carries (platform item providers), and where it is in the target it enters or
@@ -299,7 +313,7 @@ public enum DragSessions {
     public static func update(_ phase: DragSession.Phase) {
         if phase == .initial || nativeID == nil { nativeID = .init() }
         guard let nativeID else { return }
-        let session = DragSession(id: nativeID, phase: phase)
+        let session = DragSession(phase: phase, id: nativeID)
         for observer in Array(observers.values) { observer.action(session) }
         if case .ended = phase { self.nativeID = nil }
     }

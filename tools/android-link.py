@@ -90,11 +90,11 @@ def icu_objects(args):
     # A new selection needs a new linker command even when the app is unchanged.
     policy = "," + ",".join(sorted(languages)) + ","
     source = Path(__file__).resolve().with_name("android-icu.c")
-    key = hashlib.sha256(policy.encode() + source.read_bytes() + Path(__file__).read_bytes())
+    key = hashlib.sha256(policy.encode() + args.arch.encode() + source.read_bytes() + Path(__file__).read_bytes())
     folder = args.output.resolve() / key.hexdigest()[:16]
     folder.mkdir(parents=True, exist_ok=True)
     tools = args.bin.resolve()
-    archive = args.sdk / "swift-resources/usr/lib/swift_static-aarch64/android/lib_FoundationICU.a"
+    archive = args.sdk / f"swift-resources/usr/lib/swift_static-{args.arch}/android/lib_FoundationICU.a"
     raw = subprocess.check_output([tools / "llvm-ar", "p", archive, "icu_packaged_data.cpp.o"])
     obj = folder / "original.o"
     obj.write_bytes(raw)
@@ -119,7 +119,7 @@ def icu_objects(args):
 .incbin "locales.dat"
 .size {symbol}, .-{symbol}
 """)
-    flags = [tools / "clang", "--target=aarch64-linux-android28", "-fPIC", "-Os", "-c"]
+    flags = [tools / "clang", "--target=" + args.target, "-fPIC", "-Os", "-c"]
     subprocess.run([*flags, "data.S", "-o", "data.o"], cwd=folder, check=True)
     subprocess.run([*flags, "-fvisibility=hidden", source,
                     f'-DSF_LANGUAGES="{policy}"', "-o", "locales.o"], cwd=folder, check=True)
@@ -136,6 +136,8 @@ if __name__ == "__main__":
     parser.add_argument("sdk", type=Path)
     parser.add_argument("bin", type=Path)
     parser.add_argument("output", type=Path)
+    parser.add_argument("--arch", default="aarch64", choices=("aarch64", "x86_64", "armv7"))
+    parser.add_argument("--target", default="aarch64-linux-android28")
     try:
         build(parser.parse_args())
     except (ValueError, OSError, struct.error, subprocess.CalledProcessError) as error:

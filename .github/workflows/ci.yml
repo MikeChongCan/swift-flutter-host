@@ -106,6 +106,7 @@ jobs:
       - run: sudo apt-get -qq update && sudo apt-get -qq install -y librsvg2-bin
       - run: python3 tests/tools/apk_size_test.py
       - run: python3 tests/tools/android_link_test.py
+      - run: python3 tests/tools/dev_android_test.py
       - run: python3 tests/tools/image_assets_test.py
       - run: python3 tests/tools/windows_plan_test.py
       - run: python3 tests/tools/share_test.py
@@ -131,7 +132,7 @@ jobs:
       - run: swift test --package-path engine --filter 'CompatTests|SwiftUIUIKitTests|SwiftUIPhotosUITests|SwiftUIUserNotificationsTests'
       - run: swift test --package-path addons/PostHog
       - run: swift test --package-path data
-      # Android has the same Foundation. The other checks of hostnet-check are for the stand-in on Windows (docs/http.md).
+      # Android uses the same FoundationNetworking task APIs. Gate 0 also exercises the Android plugin.
       - name: Web requests
         working-directory: hostnet
         run: |
@@ -139,7 +140,13 @@ jobs:
           swift build
           rust/target/release/examples/server 18080 &
           sleep 1
-          .build/debug/hostnet-check 18080 only=bytes,stream,cancel
+          .build/debug/hostnet-check 18080 only=portable-policy,bytes,stream,cancel,upload,upload-completion,streamed-upload
+          python3 tests/sockets.py .build/debug/hostnet-check
+          scratch=$(mktemp -d)
+          trap 'rm -rf "$scratch"' EXIT
+          curl -fsSL https://repo.maven.apache.org/maven2/org/json/json/20250517/json-20250517.jar -o "$scratch/json.jar"
+          javac -cp "$scratch/json.jar" -d "$scratch" ../flutter/android/src/main/java/dev/swift_host/TransferHTTP.java tests/BackgroundHTTPCheck.java
+          java -cp "$scratch:$scratch/json.jar" dev.swift_host.BackgroundHTTPCheck
       - name: Record Swift Build task times
         if: always() && !cancelled()
         shell: bash
@@ -174,9 +181,9 @@ jobs:
   prebuilt-android:
     needs: [affected]
     if: ${{ contains(fromJSON(needs.affected.outputs.jobs), 'prebuilt-android') }}
-    name: Prebuilt archive (Android)
+    name: Prebuilt archives (Android)
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 90
     env:
       SF_GATE0: '1'
     outputs:
@@ -193,8 +200,6 @@ jobs:
         with: { phase: restore }
       - run: echo "START=$(date +%s)" >> "$GITHUB_ENV"
       - run: tools/prebuilt archive android-arm64 "$RELEASE" "$RUNNER_TEMP/out"
-      - uses: actions/upload-artifact@v6
-        with: { name: linux-android, path: "${{ runner.temp }}/out/*", compression-level: 0, retention-days: 7 }
       - uses: ./.github/actions/compiled
         with: { phase: save }
 
@@ -224,6 +229,16 @@ jobs:
         with: { name: "timings-${{ github.job }}", path: timings.json, retention-days: 7 }
       - uses: actions/upload-artifact@v6
         with: { name: gate-libs-android, path: tests/gate0/app/android/app/src/main/jniLibs/arm64-v8a, if-no-files-found: error, retention-days: 1 }
+      - name: Build x86_64 and ARMv7 archives with the same host tools
+        env:
+          SF_GATE0: '0'
+          SF_COMPILED: ''
+        run: |
+          for target in android-x86_64 android-armv7; do
+            tools/prebuilt archive "$target" "$RELEASE" "$RUNNER_TEMP/out"
+          done
+      - uses: actions/upload-artifact@v6
+        with: { name: linux-android, path: "${{ runner.temp }}/out/*", compression-level: 0, retention-days: 7 }
 
   android:
     name: Gate 0 APK from source
@@ -413,7 +428,7 @@ jobs:
         with: { name: linux-android, path: files }
       - run: |
           mkdir examples/todo/flutter/framework
-          tar xzf files/swift-flutter-host-*.tar.gz --strip-components 1 -C examples/todo/flutter/framework
+          tar xzf files/swift-flutter-host-*-android-arm64-swift*.tar.gz --strip-components 1 -C examples/todo/flutter/framework
       - uses: ./.github/actions/setup-android
       - run: swift test --package-path examples/todo/Packages/TodoCore
       - uses: subosito/flutter-action@v2
@@ -504,6 +519,24 @@ jobs:
           consumer/check-formatting framework/tools consumer/hello/.build-android/link/*/
           framework/tools/android-apk consumer/hello-app release
           consumer/apk-size consumer/hello-app/build/app/outputs/flutter-apk/app-release.apk --baseline-bytes "$(cat consumer/baseline-bytes)"
+      - name: Link and package the x86_64 and ARMv7 archive consumers
+        shell: bash
+        run: |
+          for target in android-x86_64 android-armv7; do
+            case $target in
+              android-x86_64) abi=x86_64 ;;
+              android-armv7) abi=armeabi-v7a ;;
+            esac
+            work="$RUNNER_TEMP/check-$target"
+            mkdir "$work"
+            ln -s "$RUNNER_TEMP/check/files" "$work/files"
+            (
+              cd "$work"
+              bash "$GITHUB_WORKSPACE/.github/check-android" 0 "$target"
+              framework/tools/android-apk consumer/app release
+              unzip -l consumer/app/build/app/outputs/flutter-apk/app-release.apk | grep -F "lib/$abi/libgate0.so"
+            )
+          done
 
   mac:
     name: Swift tests and Android archive (Mac)
@@ -546,10 +579,12 @@ jobs:
         with: { path: .build/macro, key: "${{ steps.key.outputs.key }}" }
       - uses: actions/download-artifact@v7
         with: { pattern: "{linux-android,consumer,exports-android}", merge-multiple: true, path: "${{ runner.temp }}/check/files" }
-      - name: Add the Mac plug-in to the Linux archive
+      - name: Add the Mac plug-in to the Linux archives
         run: |
           mkdir "$RUNNER_TEMP/final"
-          python3 .github/finish-android.py "$RUNNER_TEMP/check/files"/swift-flutter-host-*.tar.gz .build/macro/SwiftUIMacros "$RUNNER_TEMP/final" "$GITHUB_SHA"
+          for archive in "$RUNNER_TEMP/check/files"/swift-flutter-host-*.tar.gz; do
+            python3 .github/finish-android.py "$archive" .build/macro/SwiftUIMacros "$RUNNER_TEMP/final" "$GITHUB_SHA"
+          done
           cp "$RUNNER_TEMP/final/"*.tar.gz "$RUNNER_TEMP/check/files/"
       - name: Build the isolated consumer and compare its exports
         working-directory: ${{ runner.temp }}/check

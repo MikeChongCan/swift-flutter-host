@@ -1,137 +1,100 @@
 import Foundation
-#if !canImport(ObjectiveC)
 import SwiftUIPortability
-#endif
 
-/// The app's locale where Foundation doesn't follow the user: off Apple platforms swift-foundation's `Locale.current`
-/// is always `en_001` and `Locale.preferredLanguages` `["en-001"]`, whatever the system's language. The umbrella
-/// module sets it at launch (`AppLanguage`: the system's language, or the one the user picked in the app); SwiftUI then
-/// formats with it (the environment's default `locale` and `calendar`) and looks texts up in its language's `.lproj`.
-/// Nil on Apple platforms, where Foundation's locale is the user's.
+/// The locale selected by the app or its host on platforms where Foundation does not follow the user.
 public enum _AppLocale {
-    nonisolated(unsafe) public private(set) static var locale: Locale?
-    /// `.lproj` names to look for, best first ("pt-BR", "pt_BR", "pt").
-    nonisolated(unsafe) static var lprojNames: [String] = []
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var selectedLocale: Locale?
+    nonisolated(unsafe) private static var hostLocale: Locale?
+    nonisolated(unsafe) private static var packBundles: [Bundle] = []
 
-    /// Sets the app's locale from an identifier ("de_DE", "zh-Hans-CN"). Call before any view resolves: the
-    /// environment's default locale is read once.
+    public static var locale: Locale? {
+        lock.withLock { selectedLocale }
+    }
+
+    static var lookupLocale: Locale? { lock.withLock { selectedLocale ?? hostLocale } }
+    static var lprojNames: [String] { lookupLocale.map { LocalizedBundle.names(for: $0.identifier) } ?? [] }
+    static var current: Locale { lookupLocale ?? .current }
+
+    /// Sets the default locale. An explicit environment locale can still select a separate view's language.
     public static func set(identifier: String) {
-        locale = Locale(identifier: identifier)
-        #if !canImport(ObjectiveC)
-        // `String(localized:)` (SwiftUIPortability) translates and formats as texts do.
-        _StringLocalization.locale = locale
-        _StringLocalization.lookup = { localizedString($0, key: $1, table: $2, count: $3) }
-        #endif
-        let parts = identifier.split(whereSeparator: { $0 == "-" || $0 == "_" }).map(String.init)
-        guard let language = parts.first?.lowercased(), !language.isEmpty else { return }
-        var names: [String] = []
-        if parts.count > 1 {
-            names.append(([language] + parts.dropFirst()).joined(separator: "-"))
-            names.append("\(language)-\(parts[1])")
-            names.append("\(language)_\(parts[1])")
+        lock.withLock {
+            selectedLocale = Locale(identifier: identifier)
+            configureStringLookup()
         }
-        names.append(language)
-        var seen = Set<String>()
-        lprojNames = names.filter { seen.insert($0).inserted }
+    }
+
+    /// A Flutter host can supply the device language before the app chooses its own.
+    public static func _setHostLocale(_ locale: Locale) {
+        lock.withLock {
+            guard hostLocale != locale else { return }
+            hostLocale = locale
+            configureStringLookup()
+        }
     }
 
     /// Back to Foundation's locale (tests).
     static func clear() {
-        locale = nil
+        lock.withLock {
+            selectedLocale = nil
+            hostLocale = nil
+            configureStringLookup()
+        }
+        LocalizedBundle.forget()
+    }
+
+    /// Called while holding `lock`. The portable lookup invokes this module's resolver outside its own lock.
+    private static func configureStringLookup() {
         #if !canImport(ObjectiveC)
-        _StringLocalization.locale = nil
-        _StringLocalization.lookup = nil
+        if let current = selectedLocale ?? hostLocale {
+            _StringLocalization.configure(locale: current) { bundle, key, table, locale in
+                find(bundle, key: key, table: table, locale: locale)
+            }
+        } else {
+            _StringLocalization.configure(locale: nil, resolve: nil)
+        }
         #endif
-        lprojNames = []
-        lock.lock()
-        bundles.removeAll()
-        lock.unlock()
-        PluralTables.forget()
     }
 
-    /// The locale to format with: the app's, else Foundation's.
-    static var current: Locale { locale ?? .current }
-
-    private static let lock = NSLock()
-    nonisolated(unsafe) private static var bundles: [String: Bundle?] = [:]
-
-    /// The `.lproj` bundle in `bundle` for the app's language, or nil (no app locale, or no such folder: the bundle's
-    /// own lookup then picks the development language).
-    static func localizedBundle(_ bundle: Bundle) -> Bundle? {
-        guard locale != nil, !lprojNames.isEmpty else { return nil }
-        lock.lock()
-        defer { lock.unlock() }
-        if let cached = bundles[bundle.bundlePath] { return cached }
-        let found = lprojNames.lazy.compactMap { bundle.path(forResource: $0, ofType: "lproj") }.first.flatMap(Bundle.init(path:))
-        bundles[bundle.bundlePath] = found
-        return found
-    }
-
-    nonisolated(unsafe) private static var packBundles: [Bundle] = []
-
-    /// Bundles of a downloaded language pack, asked before the main bundle's own tables, best first (PlatformLanguages:
-    /// each holds the app's language's `.lproj`). Texts already shown keep their strings until they're rebuilt.
+    /// The downloaded bundles to ask before the main bundle, in priority order.
     @MainActor public static func _setPackBundles(_ bundles: [Bundle]) {
-        lock.lock()
-        packBundles = bundles
-        lock.unlock()
+        lock.withLock { packBundles = bundles }
+        LocalizedBundle.forget()
         LocalizedTextResolver.forgetTranslations()
     }
 
-    /// A lookup's result: the translated text, or off Apple platforms a `.stringsdict` entry whose form depends on the
-    /// count (Apple's Foundation picks the form itself, from the format its lookup returns).
-    enum Translation: Equatable {
-        case text(String)
-        case plural(PluralFormat)
+    typealias Translation = LocalizedBundle.Translation
 
-        /// The format to fill in, with plural forms picked for the counts (`count(index)`: the argument's number).
-        func format(count: (Int) -> Int64?) -> String {
-            switch self {
-            case .text(let text): return text
-            case .plural(let plural): return plural.resolved(count: count)
+    static func find(_ bundle: Bundle, key: String, table: String?, locale: Locale? = nil) -> Translation? {
+        let appLocale = lookupLocale
+        let selected = locale ?? appLocale
+        if bundle.bundleURL == Bundle.main.bundleURL,
+           locale == nil || appLocale == nil || locale?.language.languageCode == appLocale?.language.languageCode {
+            for pack in lock.withLock({ packBundles }) {
+                if let value = find(in: pack, key: key, table: table, locale: selected, fallbackForMissingKey: false) {
+                    return value
+                }
             }
         }
+        return find(in: bundle, key: key, table: table, locale: selected, fallbackForMissingKey: locale == nil)
     }
 
-    /// `key` translated into the app's language, its plural forms picked for `count(index)`.
-    static func localizedString(
-        _ bundle: Bundle, key: String, table: String?, count: (Int) -> Int64? = { _ in nil }
-    ) -> String {
-        translation(bundle, key: key, table: table).format(count: count)
-    }
-
-    /// `key` translated into the app's language: from a language pack (main bundle only), else from the bundle's
-    /// `.lproj` for that language, else the bundle's own lookup. Off Apple platforms each bundle's `.stringsdict` is
-    /// read first: swift-corelibs-foundation stops the app on a key one holds (`Plurals.swift`).
-    static func translation(_ bundle: Bundle, key: String, table: String?) -> Translation {
-        let missing = "\u{0}missing"
-        if bundle.bundlePath == Bundle.main.bundlePath {
-            lock.lock()
-            let packs = packBundles
-            lock.unlock()
-            for pack in packs {
-                if let plural = plural(in: pack, key: key, table: table) { return .plural(plural) }
-                // By the app's language: Foundation's lookup goes by its own, which off Apple platforms is English whatever
-                // the system's is, and finds nothing in a bundle that holds only another one.
-                let translated = (localizedBundle(pack) ?? pack).localizedString(forKey: key, value: missing, table: table)
-                if translated != missing { return .text(translated) }
-            }
+    private static func find(
+        in bundle: Bundle, key: String, table: String?, locale: Locale?, fallbackForMissingKey: Bool
+    ) -> Translation? {
+        if let translated = LocalizedBundle.translation(
+            in: bundle, key: key, table: table, locale: locale, fallbackForMissingKey: fallbackForMissingKey
+        ) {
+            return translated
         }
-        if let localized = localizedBundle(bundle) {
-            if let plural = plural(in: localized, key: key, table: table) { return .plural(plural) }
-            let translated = localized.localizedString(forKey: key, value: missing, table: table)
-            if translated != missing { return .text(translated) }
-        }
-        if let plural = plural(in: bundle, key: key, table: table) { return .plural(plural) }
-        return .text(bundle.localizedString(forKey: key, value: key, table: table))
-    }
-
-    /// `key`'s `.stringsdict` entry in `bundle`, read by SwiftUI; nil on Apple platforms, where Foundation reads them.
-    private static func plural(in bundle: Bundle, key: String, table: String?) -> PluralFormat? {
         #if canImport(ObjectiveC)
-        return nil
-        #else
-        return PluralTables.format(in: bundle, key: key, table: table, languages: lprojNames)
+        // Apple bundles can also locate resources outside the standard .lproj folders.
+        if locale == nil || fallbackForMissingKey {
+            let missing = "\u{0}missing"
+            let value = bundle.localizedString(forKey: key, value: missing, table: table)
+            if value != missing { return .text(value) }
+        }
         #endif
+        return nil
     }
 }

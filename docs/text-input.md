@@ -1,0 +1,30 @@
+# Text and keyboard input
+
+A phone field uses Flutter's editable text connection. The editor keeps its
+selection and composing range when Swift redraws a parent or changes a style.
+A binding can transform the text. While the keyboard still has a composing
+range, the host waits for its commit before it returns that transformation.
+An independent app assignment replaces the composition immediately.
+
+The wire uses UTF-16 offsets for the caret, selections and attributed runs.
+This also applies to text with emoji and combining marks. An attributed editor
+keeps overlapping foreground, background, bold, italic, underline and strike
+attributes through an edit. Composition adds an underline to the marked range.
+The host does not provide a rich text toolbar.
+
+Tap to position the caret. Long press or drag to select. The Flutter SDK supplies
+selection handles, localized clipboard commands and keyboard editing shortcuts
+also when a SwiftView fills the window. Ctrl+Z undoes a change. Ctrl+Shift+Z
+and Ctrl+Y redo it. A screen reader can focus the same editor by activating
+its label. A disabled field cannot open the keyboard. A secure field disables
+copy and cut, correction, suggestions and personalized learning.
+
+`keyboardType`, `submitLabel`, `textContentType`, capitalization and correction
+are hints to the installed keyboard. Android decides the visible keyboard and
+whether to offer an autofill suggestion. See [system services](system-services.md)
+for the supported submit labels and app key handling.
+
+The Gate 0 typing checks drive the input connection while the surrounding
+view changes. The Flutter tests also send composing updates in Chinese,
+Japanese and Korean, then verify that the final edit arrives exactly once.
+These tests do not establish which candidates a particular keyboard offers.

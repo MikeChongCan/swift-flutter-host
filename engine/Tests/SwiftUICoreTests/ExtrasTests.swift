@@ -211,7 +211,7 @@ struct ExtrasTests {
     }
 
     @Test func appStoragePersistsAndObserves() {
-        let suite = "SwiftUITests.\\(UUID().uuidString)"
+        let suite = "SwiftUITests.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
         struct Screen: View {
             @AppStorage("count", store: UserDefaults(suiteName: ExtrasSuite.name)) var count = 0
@@ -222,6 +222,12 @@ struct ExtrasTests {
         host.tap("count 0")
         #expect(host.texts == ["count 1"])
         #expect(defaults.integer(forKey: "count") == 1)
+        #if canImport(ObjectiveC)
+        // The mounted view and writer use different objects for the same suite.
+        defaults.set(9, forKey: "count")
+        host.flush()
+        #expect(host.texts == ["count 9"])
+        #endif
         defaults.removePersistentDomain(forName: suite)
     }
 

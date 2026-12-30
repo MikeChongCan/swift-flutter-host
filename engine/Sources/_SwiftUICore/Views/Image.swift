@@ -170,7 +170,7 @@ public struct Image: Equatable {
     }
 
     func resolve(in environment: EnvironmentValues) -> ResolvedImage {
-        let font = (environment.font ?? .defaultFont).resolve(environment.dynamicTypeSize)
+        let font = (environment.font ?? .defaultFont).resolve(in: environment)
         var tint: Color.Resolved? = isTemplate ? ForegroundStyle()._resolveColor(in: environment) : nil
         if environment.highlightsPaletteImage && !usesCustomPaletteColor(in: environment) {
             tint = Color.accentColor.resolve(in: environment)

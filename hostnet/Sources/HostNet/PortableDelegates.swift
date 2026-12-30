@@ -5,6 +5,7 @@ import FoundationNetworking
 // Declare both styles on the same protocol. A concrete completion witness wins,
 // otherwise the default witness asks the async requirement.
 public protocol URLSessionDelegate: FoundationNetworking.URLSessionDelegate {
+    func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession)
     func urlSession(_ session: URLSession, didBecomeInvalidWithError error: Error?)
     func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge,
                            completionHandler: @escaping @Sendable (URLSession.AuthChallengeDisposition, URLCredential?) -> Void)
@@ -13,6 +14,7 @@ public protocol URLSessionDelegate: FoundationNetworking.URLSessionDelegate {
 }
 
 extension URLSessionDelegate {
+    public func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession) {}
     public func urlSession(_ session: URLSession, didBecomeInvalidWithError error: Error?) {}
     public func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge) async
         -> (URLSession.AuthChallengeDisposition, URLCredential?) { (.performDefaultHandling, nil) }
@@ -141,6 +143,10 @@ public protocol URLSessionWebSocketDelegate: URLSessionTaskDelegate {
     func urlSession(_ session: URLSession, webSocketTask: URLSessionWebSocketTask, didCloseWith closeCode: URLSessionWebSocketTask.CloseCode, reason: Data?)
 }
 
+extension URLSessionWebSocketDelegate {
+    public func urlSession(_ session: URLSession, webSocketTask: URLSessionWebSocketTask, didOpenWithProtocol protocolName: String?) {}
+    public func urlSession(_ session: URLSession, webSocketTask: URLSessionWebSocketTask, didCloseWith closeCode: URLSessionWebSocketTask.CloseCode, reason: Data?) {}
+}
 
 func portableResponseDisposition(_ disposition: URLSession.ResponseDisposition) -> URLSession.ResponseDisposition {
     switch disposition {

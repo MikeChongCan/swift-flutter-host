@@ -8,6 +8,7 @@ for variant in debug packaged; do
 {
   cat <<'JAVA'
 import java.io.File;
+import java.util.Locale;
 
 class SwiftHostPlugin {
   @interface NonNull {}
@@ -25,7 +26,31 @@ class SwiftHostPlugin {
     void post(Runnable task) { posted = task; }
     FlutterView findViewById(int id) { return id == FLUTTER_VIEW_ID ? view : null; }
   }
+  static class Bundle {
+    boolean share;
+    boolean getBoolean(String key) { return share; }
+    void putBoolean(String key, boolean value) { share = value; }
+    int scene;
+    byte[] bytes;
+    int getInt(String key) { return scene; }
+    byte[] getByteArray(String key) { return bytes; }
+    void putInt(String key, int value) { scene = value; }
+    void putByteArray(String key, byte[] value) { bytes = value; }
+  }
   static class ActivityPluginBinding {
+    interface OnSaveInstanceStateListener {
+      void onSaveInstanceState(Bundle state);
+      void onRestoreInstanceState(Bundle state);
+    }
+    OnSaveInstanceStateListener listener;
+    void addOnSaveStateListener(OnSaveInstanceStateListener value) {
+      if (listener != null) throw new AssertionError("duplicate save listener");
+      listener = value;
+    }
+    void removeOnSaveStateListener(OnSaveInstanceStateListener value) {
+      if (value != listener) throw new AssertionError("wrong save listener");
+      listener = null;
+    }
     final FlutterActivity owner = new FlutterActivity();
     FlutterActivity getActivity() { return owner; }
     void createView() {
@@ -70,6 +95,12 @@ class SwiftHostPlugin {
     void addIsDisplayingFlutterUiListener(FlutterUiDisplayListener listener) {}
     void removeIsDisplayingFlutterUiListener(FlutterUiDisplayListener listener) {}
   }
+  static class AudioPlayback { static void endSession() {} }
+  static class DeviceAuthentication {
+    static void endSession() {}
+    static void detach(ActivityPluginBinding binding) {}
+  }
+  static class Transfers extends Capture { Transfers(FlutterPluginBinding binding) { super(binding); } }
   static class Capture {
     Capture(FlutterPluginBinding binding) {}
     void attach(ActivityPluginBinding binding) {}
@@ -87,6 +118,19 @@ class SwiftHostPlugin {
     final ApplicationInfo info = new ApplicationInfo();
     ApplicationInfo getApplicationInfo() { return info; }
     File getFilesDir() { return new File("."); }
+    File getNoBackupFilesDir() { return new File("no-backup"); }
+    File getCacheDir() { return new File("cache"); }
+    Resources getResources() { return new Resources(); }
+  }
+  static class Resources {
+    Configuration getConfiguration() { return new Configuration(); }
+  }
+  static class Configuration {
+    LocaleList getLocales() { return new LocaleList(); }
+  }
+  static class LocaleList {
+    boolean isEmpty() { return false; }
+    Locale get(int index) { return Locale.forLanguageTag("pt-BR"); }
   }
   static class FlutterPluginBinding extends Context {
     FlutterPluginBinding getFlutterEngine() { return this; }
@@ -102,6 +146,17 @@ class SwiftHostPlugin {
     static int myTid() { return 1; }
     static int myPid() { return 1; }
   }
+  static class BackgroundTransfers {
+    static int count;
+    static void attach(Context context) {
+      if (packagedLoads == 0) throw new AssertionError("transfers attached before native load");
+      count++;
+    }
+  }
+JAVA
+  sed -n '/^@Keep final class SceneState /,$p' flutter/android/src/main/java/dev/swift_host/SceneState.java |
+    sed 's/@Keep final class SceneState /static final class SceneState /; s/@Keep //g'
+  cat <<'JAVA'
   static class SystemServices { static Object context; }
   static class SystemTimeZone {
     static void detach(ActivityPluginBinding binding) {}
@@ -109,13 +164,18 @@ class SwiftHostPlugin {
     static void prepare(Object context) {}
     static void watch(Object context) {}
   }
-  static String overridePath, environment, loadedLog;
+  static String overridePath, environment, loadedLog, localeTag;
   static int packagedLoads, overrideLoads;
   static boolean rejectOverride;
   static class ErrnoException extends Exception {}
   static class Os {
     static void setenv(String name, String value, boolean replace) throws ErrnoException {
-      environment = name + "=" + value;
+      if (name.equals("HOME")) folders++;
+      if (name.equals("SWIFT_HOST_LOCALE")) {
+        localeWrites++;
+        localeTag = value;
+      }
+      if (name.startsWith("SWIFT_HOST_DEBUG_LIBRARY_")) environment = name + "=" + value;
     }
   }
   static class Log {
@@ -123,7 +183,10 @@ class SwiftHostPlugin {
     static void e(String tag, String message, Throwable error) {}
   }
   static class System {
-    static void loadLibrary(String name) { packagedLoads++; }
+    static void loadLibrary(String name) {
+      if (!"pt-BR".equals(localeTag)) throw new AssertionError("locale missing at native load");
+      packagedLoads++;
+    }
     static void load(String path) {
       overrideLoads++;
       if (rejectOverride) throw new UnsatisfiedLinkError(path);
@@ -132,14 +195,13 @@ class SwiftHostPlugin {
     static String mapLibraryName(String name) { return "lib" + name + ".so"; }
   }
   static String libraryName(Object context) { return "test"; }
-  static int folders, registrations, refreshes;
-  static void setFolders(Object context) { folders++; }
+  static int folders, registrations, refreshes, localeWrites;
   static class TextChannel { static void engineEnded(long id) {} static void register() { registrations++; } }
   static class Notifications extends Activities { static void attach(ActivityPluginBinding binding) {} static void refresh(Object context) { refreshes++; } }
 JAVA
-  sed -n '/^public final class SwiftHostPlugin /,/^  private static void setFolders(/ {
+  sed -n '/^public final class SwiftHostPlugin /,/^  private static String libraryName(/ {
     /^public final class/d
-    /^  private static void setFolders(/d
+    /^  private static String libraryName(/d
     /@Override/d
     p
   }' flutter/android/src/main/java/dev/swift_host/SwiftHostPlugin.java
@@ -149,9 +211,11 @@ JAVA
   cat <<'JAVA'
   public static void main(String[] args) throws Exception {
     var activity = new ActivityPluginBinding();
-    new SwiftHostPlugin().onAttachedToActivity(activity);
+    var initial = new SwiftHostPlugin();
+    initial.onAttachedToActivity(activity);
     activity.createView();
     if (activity.owner.view.highlighted) throw new AssertionError("Flutter view still highlights focus");
+    initial.onDetachedFromActivity();
     var first = new FlutterPluginBinding();
     var second = new FlutterPluginBinding();
     var a = new SwiftHostPlugin();
@@ -159,21 +223,35 @@ JAVA
     a.onAttachedToEngine(first);
     a.onAttachedToActivity(activity);
     select(a);
+    if (SceneState.restore(12) != null) throw new AssertionError("fresh scene reused state");
+    SceneState.update(new byte[] {7});
+    activeScene().receivedShare = true;
+    Bundle saved = new Bundle();
+    activity.listener.onSaveInstanceState(saved);
     b.onAttachedToEngine(second);
     var next = new ActivityPluginBinding();
     b.onAttachedToActivity(next);
+    next.listener.onRestoreInstanceState(saved);
     if (connected != activity) throw new AssertionError("plugin stole services before Swift attached");
     select(b);
+    if (!activeScene().receivedShare) throw new AssertionError("would replay a delivered share");
+    if (SceneState.restore(12)[0] != 7) throw new AssertionError("lost scene during process recreation");
+    SceneState.update(new byte[] {8});
     a.onDetachedFromActivity();
     a.onDetachedFromEngine(first);
     if (connected != next) throw new AssertionError("late detach lost the new owner");
     b.onDetachedFromActivityForConfigChanges();
+    if (next.listener != null) throw new AssertionError("old listener survived rotation");
     b.onReattachedToActivityForConfigChanges(activity);
+    activity.listener.onRestoreInstanceState(saved);
+    if (SceneState.restore(12)[0] != 8) throw new AssertionError("rotation overwrote newer state");
+    if (SceneState.restore(13) != null) throw new AssertionError("another scene reused state");
     if (connected != activity) throw new AssertionError("missing owner after rotation");
     select(null);
     if (connected != null) throw new AssertionError("owner after close");
-    if (folders != 1 || registrations != 1)
-      throw new AssertionError("folder setup " + folders + ", native registration " + registrations);
+    if (BackgroundTransfers.count != 1) throw new AssertionError("transfer bridge must attach once per process");
+    if (folders != 1 || localeWrites != 1 || registrations != 1)
+      throw new AssertionError("folder setup " + folders + ", locale setup " + localeWrites + ", native registration " + registrations);
     if (SystemServices.context != second || refreshes != 2)
       throw new AssertionError("second engine did not attach");
     if (packagedLoads != 1 || overrideLoads != 0) throw new AssertionError("missing override did not use the packaged library");

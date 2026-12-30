@@ -42,13 +42,12 @@ extension _ViewInputs {
 struct KeyboardBar: View {
     static let height: CGFloat = 48
     let items: Attribute<[ToolbarEntry]>
-    @Environment(\.layoutDirection) private var direction
 
     var body: some View {
         let entries = items.value
         if !entries.isEmpty {
             HStack(spacing: 8) {
-                ForEach(direction == .rightToLeft ? Array(entries.reversed()) : entries, id: \.id) { entry in
+                ForEach(entries, id: \.id) { entry in
                     entry.content
                         .buttonStyle(KeyboardButtonStyle())
                         .environment(\.self, entry.environment)

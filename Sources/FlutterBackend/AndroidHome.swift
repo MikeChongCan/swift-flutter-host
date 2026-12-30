@@ -1,6 +1,7 @@
 #if os(Android)
 import Android
 import Foundation
+import _SwiftUICore
 
 /// Called by the plugin after loading the library, before Dart starts the app.
 /// As in AndroidAppRunner.prepareProcess, load the main bundle before setting
@@ -12,6 +13,9 @@ public func prepareAndroidHome() {
     let home = String(cString: value)
     guard home.hasPrefix("/"), home != "/", setenv("CFFIXED_USER_HOME", value, 1) == 0 else {
         fatalError("Cannot set the app's private Foundation home")
+    }
+    if let tag = getenv("SWIFT_HOST_LOCALE") {
+        _AppLocale._setHostLocale(Locale(identifier: String(cString: tag)))
     }
     // The plugin supplies Context.filesDir. Keep Documents available on a fresh install,
     // as it is in the Android engine host.

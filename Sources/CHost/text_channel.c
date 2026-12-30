@@ -9,7 +9,8 @@
 
 // The plugin's class dev.swift_host.TextChannel registers itself from the main thread. Everything here runs there.
 static JavaVM *vm;
-static jclass channel_class;
+static jclass channel_class, scene_class;
+static jmethodID restore_method, save_method;
 static jmethodID send_method, flush_method, session_method;
 static uint8_t *reply_bytes;
 static jsize reply_capacity;
@@ -27,6 +28,15 @@ JNIEXPORT void JNICALL Java_dev_swift_1host_TextChannel_register(JNIEnv *env, jc
     jmethodID session = flush ? (*env)->GetStaticMethodID(env, class, "session", "(J)V") : NULL;
     // Java has the exception: the plugin's class and this library do not fit.
     if (!session || (cns_register && !cns_register(env)) || !sf_android_media_register(env) || !sf_keychain_register(env) || !sf_services_register(env) || !sf_media_register(env) || !sf_activity_register(env) || !sf_notifications_register(env) || !sf_time_zone_register(env)) return;
+    jclass scene = (*env)->FindClass(env, "dev/swift_host/SceneState");
+    if (!scene) return;
+    if (!scene_class) scene_class = (*env)->NewGlobalRef(env, scene);
+    (*env)->DeleteLocalRef(env, scene);
+    if (!scene_class) return;
+    restore_method = (*env)->GetStaticMethodID(env, scene_class, "restore", "(I)[B");
+    if (!restore_method) return;
+    save_method = (*env)->GetStaticMethodID(env, scene_class, "update", "([B)V");
+    if (!save_method) return;
     if (!channel_class) channel_class = (*env)->NewGlobalRef(env, class);
     send_method = method;
     flush_method = flush;
@@ -40,6 +50,32 @@ bool sf_select_engine(int64_t engine) {
     (*env)->CallStaticVoidMethod(env, channel_class, session_method, (jlong)engine);
     if (!(*env)->ExceptionCheck(env)) return true;
     (*env)->ExceptionDescribe(env);
+    (*env)->ExceptionClear(env);
+    return false;
+}
+
+int32_t sf_restore_scene(int32_t scene, uint8_t *bytes, int32_t capacity) {
+    JNIEnv *env = NULL;
+    if (!vm || (*vm)->GetEnv(vm, (void **)&env, JNI_VERSION_1_6) != JNI_OK) return -1;
+    jbyteArray state = (*env)->CallStaticObjectMethod(env, scene_class, restore_method, (jint)scene);
+    if ((*env)->ExceptionCheck(env)) { (*env)->ExceptionClear(env); return -1; }
+    if (!state) return 0;
+    jsize length = (*env)->GetArrayLength(env, state);
+    if (length > 0 && length <= capacity) (*env)->GetByteArrayRegion(env, state, 0, length, (jbyte *)bytes);
+    (*env)->DeleteLocalRef(env, state);
+    if ((*env)->ExceptionCheck(env)) { (*env)->ExceptionClear(env); return -1; }
+    return length <= capacity ? length : -1;
+}
+
+bool sf_save_scene(const uint8_t *bytes, int32_t length) {
+    JNIEnv *env = NULL;
+    if (!vm || (*vm)->GetEnv(vm, (void **)&env, JNI_VERSION_1_6) != JNI_OK) return false;
+    jbyteArray state = (*env)->NewByteArray(env, length);
+    if (!state) { (*env)->ExceptionClear(env); return false; }
+    if (length > 0) (*env)->SetByteArrayRegion(env, state, 0, length, (const jbyte *)bytes);
+    if (!(*env)->ExceptionCheck(env)) (*env)->CallStaticVoidMethod(env, scene_class, save_method, state);
+    (*env)->DeleteLocalRef(env, state);
+    if (!(*env)->ExceptionCheck(env)) return true;
     (*env)->ExceptionClear(env);
     return false;
 }

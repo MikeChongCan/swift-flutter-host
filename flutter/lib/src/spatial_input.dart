@@ -64,7 +64,7 @@ class _SpatialRecognizer extends OneSequenceGestureRecognizer {
     ]) {
       final gesture = node.gesture!;
       if (!gesture.simultaneous && (claimed || (!gesture.high && control))) continue;
-      final local = _local(node, point);
+      final local = node.localPoint(point);
       if (local == null) continue;
       route.add(_SpatialTarget(node, kind, local));
       if (!gesture.simultaneous) claimed = true;
@@ -93,7 +93,7 @@ class _SpatialRecognizer extends OneSequenceGestureRecognizer {
     if (phase == 0) return;
     route.removeWhere((target) {
       final node = target.node;
-      final local = _current(node) && phase != 3 ? _local(node, event.localPosition) : null;
+      final local = _current(node) && phase != 3 ? node.localPoint(event.localPosition) : null;
       if (local != null) target.local = local;
       _sample(host, node, event.pointer, target.kind, local == null ? 3 : phase,
           target.local, local == null ? null : event);

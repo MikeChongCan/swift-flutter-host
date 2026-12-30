@@ -6,8 +6,14 @@ import _SwiftUICore
 
 @MainActor
 open class UIResponder: NSObject {
+    public nonisolated static let keyboardWillChangeFrameNotification = Notification.Name("UIKeyboardWillChangeFrameNotification")
+    public nonisolated static let keyboardFrameBeginUserInfoKey = "UIKeyboardFrameBeginUserInfoKey"
+    public nonisolated static let keyboardFrameEndUserInfoKey = "UIKeyboardFrameEndUserInfoKey"
+
     public override init() { super.init() }
     open var canBecomeFirstResponder: Bool { false }
+
+    /// True for the host's active text input.
     open var isFirstResponder: Bool { false }
 
     @discardableResult

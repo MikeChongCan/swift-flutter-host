@@ -88,10 +88,95 @@ public final class UIApplication: NSObject {
         public var errorDescription: String? { "Remote notifications are not supported on this system." }
     }
 
-    /// Reported, and the delegate hears that it failed.
+    /// The app supplies its native notification transport and calls the reply with its token.
+    public struct RemoteNotificationRegistration {
+        public let register: @MainActor (@escaping @Sendable (Result<Data, any Error>) -> Void) -> Void
+        public let unregister: @MainActor () -> Void
+
+        public init(register: @escaping @MainActor (@escaping @Sendable (Result<Data, any Error>) -> Void) -> Void,
+                    unregister: @escaping @MainActor () -> Void) {
+            self.register = register
+            self.unregister = unregister
+        }
+    }
+
+    public var remoteNotificationRegistration: RemoteNotificationRegistration? {
+        didSet {
+            cancelRemoteNotificationRegistration()
+            oldValue?.unregister()
+        }
+    }
+    public private(set) var isRegisteredForRemoteNotifications = false
+    private var requestingRemoteToken = false
+    private var remoteNotificationRequest = 0
+
     public func registerForRemoteNotifications() {
-        note("UIApplication.registerForRemoteNotifications")
-        DispatchQueue.main.async { [self] in delegate?.application(self, didFailToRegisterForRemoteNotificationsWithError: NoRemoteNotifications()) }
+        guard !requestingRemoteToken else { return }
+        requestingRemoteToken = true
+        remoteNotificationRequest += 1
+        let request = remoteNotificationRequest
+        let reply: @Sendable (Result<Data, any Error>) -> Void = { [weak self] result in
+            DispatchQueue.main.async { self?.finishRemoteRegistration(request, result) }
+        }
+        if let provider = remoteNotificationRegistration {
+            provider.register(reply)
+        } else {
+            note("UIApplication.registerForRemoteNotifications")
+            reply(.failure(NoRemoteNotifications()))
+        }
+    }
+
+    private struct EmptyRemoteNotificationToken: LocalizedError {
+        var errorDescription: String? { "The notification provider returned an empty device token." }
+    }
+
+    private func finishRemoteRegistration(_ request: Int, _ result: Result<Data, any Error>) {
+        guard request == remoteNotificationRequest, requestingRemoteToken else { return }
+        requestingRemoteToken = false
+        switch result {
+        case .success(let token) where !token.isEmpty:
+            isRegisteredForRemoteNotifications = true
+            delegate?.application(self, didRegisterForRemoteNotificationsWithDeviceToken: token)
+        case .success:
+            isRegisteredForRemoteNotifications = false
+            delegate?.application(self, didFailToRegisterForRemoteNotificationsWithError: EmptyRemoteNotificationToken())
+        case .failure(let error):
+            isRegisteredForRemoteNotifications = false
+            delegate?.application(self, didFailToRegisterForRemoteNotificationsWithError: error)
+        }
+    }
+
+    public func unregisterForRemoteNotifications() {
+        cancelRemoteNotificationRegistration()
+        remoteNotificationRegistration?.unregister()
+    }
+
+    private func cancelRemoteNotificationRegistration() {
+        remoteNotificationRequest += 1
+        requestingRemoteToken = false
+        isRegisteredForRemoteNotifications = false
+    }
+
+    @MainActor private final class NotificationFetchCompletion {
+        var action: ((UIBackgroundFetchResult) -> Void)?
+        init(_ action: @escaping (UIBackgroundFetchResult) -> Void) { self.action = action }
+
+        func finish(_ result: UIBackgroundFetchResult) {
+            let action = self.action
+            self.action = nil
+            action?(result)
+        }
+    }
+
+    /// Called by the app's transport when it receives a remote notification.
+    public func receiveRemoteNotification(_ userInfo: [AnyHashable: Any],
+                                          completionHandler: @escaping (UIBackgroundFetchResult) -> Void) {
+        guard let delegate else { completionHandler(.noData); return }
+        let reply = NotificationFetchCompletion(completionHandler)
+        let complete: @Sendable (UIBackgroundFetchResult) -> Void = { result in
+            DispatchQueue.main.async { reply.finish(result) }
+        }
+        delegate.application(self, didReceiveRemoteNotification: userInfo, fetchCompletionHandler: complete)
     }
 
     #if os(Android)

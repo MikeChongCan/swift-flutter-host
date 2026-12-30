@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUIPortability
 #if canImport(CoreGraphics)
 import CoreGraphics
 #endif
@@ -45,12 +46,12 @@ public struct LocalizedStringKey: Equatable, @unchecked Sendable, ExpressibleByS
             }
         }
 
-        /// The number a plural form is picked for: a whole number's value, else nil ("other").
-        var count: Int64? {
+        /// The numeric argument used to select a plural form.
+        var count: PluralNumber? {
             switch self {
-            case .int(let value): return value
-            case .uint(let value): return Int64(exactly: value)
-            case .double(let value): return value.rounded() == value ? Int64(exactly: value) : nil
+            case .int(let value): return .signed(value)
+            case .uint(let value): return .unsigned(value)
+            case .double(let value): return .decimal(value)
             default: return nil
             }
         }
@@ -221,17 +222,21 @@ enum LocalizedTextResolver {
 
     /// Translates the key (bundle lookup; the key itself when there is no translation) and
     /// formats the arguments into it.
-    static func pieces(for key: LocalizedStringKey, tableName: String?, bundle: Bundle?) -> [Piece] {
-        let translated = translation(of: key.key, tableName: tableName, bundle: bundle ?? .main)
+    static func pieces(for key: LocalizedStringKey, tableName: String?, bundle: Bundle?, locale: Locale?) -> [Piece] {
+        let translated = translation(of: key.key, tableName: tableName, bundle: bundle ?? .main, locale: locale)
         let arguments = key.arguments
-        let format = translated.format { index in arguments.indices.contains(index) ? arguments[index].count : nil }
-        return pieces(format: format, arguments: arguments, hasFormatting: key.hasFormatting)
+        let format = translated.format(locale: locale ?? _AppLocale.lookupLocale) { index in
+            arguments.indices.contains(index) ? arguments[index].count : nil
+        }
+        return pieces(format: format, arguments: arguments, hasFormatting: key.hasFormatting, locale: locale)
     }
 
     private struct TranslationKey: Hashable {
-        let bundle: ObjectIdentifier
+        let bundle: URL
         let table: String?
         let key: String
+        let appLocale: Locale?
+        let locale: Locale?
     }
 
     /// Bundle lookups, remembered (every text resolved looked its key up in the bundle again).
@@ -240,12 +245,15 @@ enum LocalizedTextResolver {
     /// Forgets the remembered lookups (a language pack came or went).
     @MainActor static func forgetTranslations() { translations.removeAll() }
 
-    private static func translation(of key: String, tableName: String?, bundle: Bundle) -> _AppLocale.Translation {
-        guard isOnMainQueue else { return _AppLocale.translation(bundle, key: key, table: tableName) }
+    private static func translation(of key: String, tableName: String?, bundle: Bundle, locale: Locale?) -> _AppLocale.Translation {
+        func lookup() -> _AppLocale.Translation {
+            _AppLocale.find(bundle, key: key, table: tableName, locale: locale) ?? .text(key)
+        }
+        guard isOnMainQueue else { return lookup() }
         return _onMainActor {
-            let cacheKey = TranslationKey(bundle: ObjectIdentifier(bundle), table: tableName, key: key)
+            let cacheKey = TranslationKey(bundle: bundle.bundleURL, table: tableName, key: key, appLocale: _AppLocale.lookupLocale, locale: locale)
             if let cached = translations[cacheKey] { return cached }
-            let translated = _AppLocale.translation(bundle, key: key, table: tableName)
+            let translated = lookup()
             if translations.count >= 4096 { translations.removeAll(keepingCapacity: true) }
             translations[cacheKey] = translated
             return translated
@@ -334,7 +342,7 @@ enum LocalizedTextResolver {
     /// `String(format:)`, unless the format's conversions don't match the arguments (a translation with another
     /// specifier than its key, a count passed where text goes): Foundation off Apple platforms crashes on an `%@` given
     /// a number. Then each conversion is filled with its argument as text, and the mismatch is logged once.
-    static func checkedFormat(_ format: String, arguments: [CVarArg]) -> String {
+    static func checkedFormat(_ format: String, arguments: [CVarArg], locale: Locale = _AppLocale.current) -> String {
         if let conversions = conversions(in: format), conversions.allSatisfy({ conversion in
             guard arguments.indices.contains(conversion.index) else { return false }
             // Exact types: on Apple platforms `is` bridges a number to NSNumber, which `%@` can't read from an integer.
@@ -346,7 +354,7 @@ enum LocalizedTextResolver {
             case .other: return false
             }
         }) {
-            return String(format: format, locale: _AppLocale.current, arguments: arguments)
+            return PluralFormat.fill(format, locale: locale, arguments: arguments)
         }
         reportMismatch(format, arguments)
         // Each conversion as its argument's text, in order (positions honored).
@@ -381,7 +389,7 @@ enum LocalizedTextResolver {
         FileHandle.standardError.write(Data("SwiftUI: the format \"\(format)\" doesn't match its arguments (\(kinds)); filled in as text\n".utf8))
     }
 
-    static func pieces(format: String, arguments: [LocalizedStringKey.FormatArgument], hasFormatting: Bool) -> [Piece] {
+    static func pieces(format: String, arguments: [LocalizedStringKey.FormatArgument], hasFormatting: Bool, locale: Locale? = nil) -> [Piece] {
         guard hasFormatting else { return [.string(format)] }
         // Text/Image arguments are formatted as markers, then split back out.
         var embedded: [Piece] = []
@@ -400,7 +408,7 @@ enum LocalizedTextResolver {
         // Foundation applies stringsdict plural rules to translated formats; keys made by plain
         // interpolation (`%@`, `%lld`, `%llu`, `%%` only) are filled in directly.
         let formatted = simpleFormat(format, arguments: cArguments)
-            ?? checkedFormat(format, arguments: cArguments)
+            ?? checkedFormat(format, arguments: cArguments, locale: locale ?? _AppLocale.current)
         guard !embedded.isEmpty else { return [.string(formatted)] }
         var result: [Piece] = []
         let parts = formatted.split(separator: marker, omittingEmptySubsequences: false)
@@ -417,22 +425,28 @@ enum LocalizedTextResolver {
 
 extension Text {
     /// The text with localized keys translated, formatted and parsed as inline Markdown.
-    var expanded: Text {
+    var expanded: Text { expanded(locale: nil) }
+
+    func expanded(locale: Locale?) -> Text {
+        let parts: [Text]
         switch storage {
         case .localized(let key, let tableName, let bundle):
-            let parts = LocalizedTextResolver.pieces(for: key, tableName: tableName, bundle: bundle).flatMap { piece -> [Text] in
+            parts = LocalizedTextResolver.pieces(for: key, tableName: tableName, bundle: bundle, locale: locale).flatMap { piece -> [Text] in
                 switch piece {
                 case .string(let string): return Text.markdown(string)
                 case .text(let text): return [text]
                 case .image(let image): return [Text(image)]
                 }
             }
-            var result = parts.count == 1 ? parts[0] : Text(storage: .concatenated(parts))
-            result.modifiers = result.modifiers + modifiers
-            return result
+        case .localizedResource(var resource):
+            resource.locale = locale ?? _AppLocale.current
+            parts = Text.markdown(String(localized: resource))
         default:
             return self
         }
+        var result = parts.count == 1 ? parts[0] : Text(storage: .concatenated(parts))
+        result.modifiers += modifiers
+        return result
     }
 
     /// Inline Markdown (`**bold**`, `*italic*`, `` `code` ``, `~~strike~~`, `[link](url)`), as

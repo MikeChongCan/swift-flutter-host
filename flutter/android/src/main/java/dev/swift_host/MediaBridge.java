@@ -18,6 +18,8 @@ final class MediaBridge {
       if (action.startsWith("image.")) return PictureCodec.call(action, options, data);
       if (action.startsWith("pdf.")) return PdfPages.call(action, options, data);
       if (action.startsWith("ocr.")) return recognize(action, options, data);
+      if (action.startsWith("audio.") || action.startsWith("sound.")) return AudioPlayback.call(action, options, data);
+      if (action.startsWith("auth.")) return DeviceAuthentication.call(action, options);
       throw new IllegalArgumentException();
     } catch (Exception | OutOfMemoryError error) {
       // Content, paths and OCR results must not reach logcat.

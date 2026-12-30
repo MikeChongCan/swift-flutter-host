@@ -87,8 +87,8 @@ allowsHitTesting
 contentShape	
 contextMenu	
 onHover	
-onDrag	drag and drop (outside this host view)
-dropDestination	drag and drop (outside this host view)
+onDrag	
+dropDestination	
 onKeyPress	
 keyboardShortcut	
 help	

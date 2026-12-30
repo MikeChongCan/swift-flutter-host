@@ -10,7 +10,6 @@ import android.net.Uri;
 import android.util.Base64;
 import java.io.File;
 import java.io.IOException;
-import java.nio.file.Files;
 import java.util.ArrayList;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -33,25 +32,21 @@ public final class ShareTarget extends BroadcastReceiver {
   static void prepare(int id, JSONObject options) {
     try {
       Context context = SystemServices.context;
+      File cache = context.getCacheDir();
+      ShareFiles.prune(cache);
       ArrayList<File> files = new ArrayList<>();
       JSONArray paths = options.optJSONArray("files");
       for (int i = 0; paths != null && i < paths.length(); i++) {
         File file = new File(paths.getString(i));
         if (!file.isFile() || !file.canRead()) throw new IOException();
-        files.add(file);
+        files.add(ShareFiles.copy(cache, file));
       }
       JSONArray images = options.optJSONArray("images");
       for (int i = 0; images != null && i < images.length(); i++) {
         byte[] bytes = Base64.decode(images.getString(i), Base64.DEFAULT);
+        if (bytes.length == 0) throw new IOException();
         String suffix = bytes[0] == -1 ? ".jpg" : bytes[0] == 'G' ? ".gif" : bytes[0] == 'R' ? ".webp" : ".png";
-        File directory = new File(context.getCacheDir(), "swift-share");
-        directory.mkdirs();
-        File[] old = directory.listFiles();
-        if (old != null) for (File entry : old)
-          if (entry.lastModified() < System.currentTimeMillis() - 86400000L) entry.delete();
-        File file = File.createTempFile("shared-", suffix, directory);
-        Files.write(file.toPath(), bytes);
-        files.add(file);
+        files.add(ShareFiles.image(cache, suffix, bytes));
       }
       Intent send = new Intent(files.size() > 1 ? Intent.ACTION_SEND_MULTIPLE : Intent.ACTION_SEND);
       JSONArray texts = options.optJSONArray("text");
@@ -69,7 +64,7 @@ public final class ShareTarget extends BroadcastReceiver {
         String mime = OpenedFiles.type(file.getName());
         if (type == null) type = mime;
         else if (!type.equals(mime)) type = mime.startsWith("image/") && type.startsWith("image/") ? "image/*" : "*/*";
-        Uri uri = OpenedFiles.add(context, file);
+        Uri uri = OpenedFiles.share(context, file);
         streams.add(uri);
         if (clip == null) clip = ClipData.newRawUri("file", uri);
         else clip.addItem(new ClipData.Item(uri));

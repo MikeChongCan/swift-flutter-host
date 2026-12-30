@@ -23,15 +23,15 @@ struct PhoneBarAnimationTests {
                     .toolbar { ToolbarItem(placement: .bottomBar) { Button("Apply") {} } }
             }
         }, interfaceFamily: .phone)
-        // The large title takes 106 points and the bottom toolbar takes 44.
-        #expect(host.texts.contains("Height 450"))
+        // The large title takes 106 points. The toolbar takes 44 plus 10 points of clearance.
+        #expect(host.texts.contains("Height 440"))
         #expect(!host.graph.hasActiveAnimations)
         withAnimation(.linear(duration: 1)) { host.resize(to: CGSize(width: 400, height: 700)) }
-        #expect(host.texts.contains("Height 450"))
+        #expect(host.texts.contains("Height 440"))
         host.advance(by: 0.5)
-        #expect(host.texts.contains("Height 500"))
+        #expect(host.texts.contains("Height 490"))
         host.finishAnimations()
-        #expect(host.texts.contains("Height 550"))
+        #expect(host.texts.contains("Height 540"))
     }
 
     @Test func provisionalCancellationPreservesAnExistingAnimation() {

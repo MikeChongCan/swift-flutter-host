@@ -1,4 +1,4 @@
-# For tools/android-swift and tools/prebuilt: builds a Swift package for Android arm64. Source it, then call: android_build <package> [arguments]
+# For tools/android-swift and tools/prebuilt: builds a Swift package for one Android ABI. Source it, then call: android_build <package> [arguments]
 # Leaves the folder of the results in $products. In an unpacked archive (docs/prebuilt.md) the package gets the ready modules of the archive.
 # needs: SWIFT_SDKS (folder with the Android SDK bundle), ANDROID_NDK_HOME (the NDK from versions.env)
 android_build() {
@@ -9,6 +9,8 @@ android_build_config() {
   local config=$1 scratch=$2; shift 2
   local tools version sdk clang package=$1 build use=(); shift
   tools=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+  . "$tools/android-abi.sh"
+  android_configure_abi "$tools/.." || return 1
   # Interpose the pinned Foundation APIs in the Android link only, including consumer objects.
   use=(--toolset "$tools/android-foundation-links.json")
   # One NDK for the headers, the linker and the packed C++ library, and the same one that built Swift's own libraries: they use its C++ library.
@@ -45,9 +47,9 @@ android_build_config() {
     echo "$version" > "$sdk/ndk-sysroot/.version"
   fi
   SWIFTUI_CROSS_COMPILE=android swift build --package-path "$package" --scratch-path "$build" -c "$config" --static-swift-stdlib \
-    --swift-sdks-path "$SWIFT_SDKS" --swift-sdk aarch64-unknown-linux-android28 -Xbuild-tools-swiftc -DV57_ANDROID ${use[@]+"${use[@]}"} "$@" || return 1
+    --swift-sdks-path "$SWIFT_SDKS" --swift-sdk "$android_arch-unknown-linux-android28" -Xbuild-tools-swiftc -DV57_ANDROID ${use[@]+"${use[@]}"} "$@" || return 1
   case "$config" in
-    debug) products=$build/out/Products/Debug-android-aarch64 ;;
-    release) products=$build/out/Products/Release-android-aarch64 ;;
+    debug) products=$build/out/Products/Debug-android-$android_arch ;;
+    release) products=$build/out/Products/Release-android-$android_arch ;;
   esac
 }

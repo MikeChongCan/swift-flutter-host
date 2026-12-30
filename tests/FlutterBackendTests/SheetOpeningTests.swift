@@ -6,6 +6,8 @@ import Testing
 // Keep the fields, sections, footer and toolbar in sync with the Todo
 // example's TaskEditorView, using the values from DemoSeed.
 private struct BreadEditor: View {
+    var rows = 0
+    var includesDate = true
     @Environment(\.dismiss) private var dismiss
     @State private var title = "Bake bread"
     @State private var notes = "Start the dough tonight"
@@ -31,9 +33,16 @@ private struct BreadEditor: View {
                 }
                 Section {
                     Toggle("Due date", isOn: $hasDueDate)
-                    if hasDueDate { DatePicker("Due", selection: $dueDate) }
+                    if includesDate && hasDueDate { DatePicker("Due", selection: $dueDate) }
                 } footer: {
                     Text("Allow notifications in Settings to receive a reminder when a task is due.")
+                }
+                if rows > 0 {
+                    Section("Options") {
+                        ForEach(0..<rows) { row in
+                            Text("Option \(row)").frame(height: CGFloat(30 + 14 * (row % 4)))
+                        }
+                    }
                 }
             }
             .navigationTitle("Edit Task")
@@ -50,6 +59,8 @@ private struct BreadEditor: View {
 
 private struct HomePage: View {
     let half: Bool
+    var rows = 0
+    var includesDate = true
     @State private var editing = false
     var body: some View {
         NavigationStack {
@@ -60,14 +71,53 @@ private struct HomePage: View {
             }
             .navigationTitle("Home")
             .sheet(isPresented: $editing) {
-                if half { BreadEditor().presentationDetents([.medium, .large]) }
-                else { BreadEditor() }
+                let editor = BreadEditor(rows: rows, includesDate: includesDate)
+                if half { editor.presentationDetents([.medium, .large]) }
+                else { editor }
             }
         }
     }
 }
 
 extension SessionTests {
+    @Test(arguments: [false, true])
+    func largeFormMountsOnlyVisibleRows(includesDate: Bool) throws {
+        let size = CGSize(width: 402, height: 874)
+        let meter = FixedText()
+        let profiling = ProcessInfo.processInfo.environment["GATE3_PROFILE"] == "1"
+        for run in 1...(profiling ? 6 : 1) {
+            let host = Session(id: 1, measurer: meter, size: size, pixelRatio: 3, time: 100, phase: .active) {
+                ViewGraph(rootView: HomePage(half: false, rows: 512, includesDate: includesDate), backend: $0)
+            }
+            defer { host.tearDown() }
+            host.frame(time: 100, size: size, pixelRatio: 3)
+            let open = try #require(Batch(host.takeBatch() ?? []).buttons.first)
+            meter.count = 0
+            host.graph.tracer.resetCounters()
+            let sequence = host.graph.updateSequence
+            host.handle(.primary, node: open, a: 0)
+            let start = ContinuousClock.now
+            host.frame(time: 101, size: size, pixelRatio: 3)
+            let elapsed = start.duration(to: .now)
+            let bytes = host.takeBatch() ?? []
+            let batch = Batch(bytes)
+            let passes = host.graph.updateSequence - sequence
+            let counts = host.graph.tracer.counters
+            if profiling {
+                print("GATE G3 info form date=\(includesDate) run=\(run) native=\(elapsed) passes=\(passes) bodies=\(counts[.body]) placements=\(counts[.placement]) text=\(meter.count) bytes=\(bytes.count)")
+            }
+            #expect(batch.fields.count == 2)
+            #expect(batch.sheetExpansion.keys.count == 1)
+            // The discarded initial rows caused 37 text measurements and
+            // over 300 placements in the form with the date picker.
+            #expect(meter.count <= (includesDate ? 33 : 27))
+            #expect(counts[.placement] < 270)
+            let options = Set(batch.texts.values.filter { $0.hasPrefix("Option ") })
+            #expect(options.contains("Option 0"))
+            #expect(options.count < 25)
+        }
+    }
+
     @Test(arguments: [false, true])
     func sheetOpeningFrames(half: Bool) throws {
         let size = CGSize(width: 402, height: 874)

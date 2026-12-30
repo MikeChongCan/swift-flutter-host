@@ -1,8 +1,8 @@
 import Foundation
 import Testing
-@testable import _SwiftUICore
+@testable import SwiftUIPortability
 
-/// `.stringsdict` plurals read by SwiftUI off Apple platforms (`Plurals.swift`): the rules against ICU, the forms
+/// `.stringsdict` plurals read by SwiftUI: the rules against ICU, the forms
 /// picked and filled in, and tables found in bundles.
 struct PluralTests {
     /// Every language v57 translates into (v57/Localizations' manifest), as its `.lproj` folders are named.
@@ -77,7 +77,7 @@ struct PluralTests {
             variables: ["files": ["one": "a file", "other": "%lld files"]], language: "en")
         let one = format.resolved { $0 == 0 ? 1 : nil }
         #expect(one == "a file in %2$@")
-        #expect(String(format: one, 1 as Int64, "src") == "a file in src")
+        #expect(PluralFormat.fill(one, locale: Locale(identifier: "en"), arguments: [1 as Int64, "src"]) == "a file in src")
         #expect(String(format: format.resolved { $0 == 0 ? 3 : nil }, 3 as Int64, "src") == "3 files in src")
     }
 
@@ -106,6 +106,30 @@ struct PluralTests {
         #expect(String(format: format.resolved { $0 == 0 ? 5 : nil }, 5 as Int64, "Cart") == "Cart: 5 items")
     }
 
+    @Test func catalogPluralUsesItsNumericArgument() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("plural-\(UUID().uuidString).bundle")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let catalog = """
+            {"sourceLanguage":"fr","version":"1.0","strings":{
+                "Catalog %1$@ %2$lld":{"localizations":{"fr":{"variations":{"plural":{
+                    "one":{"stringUnit":{"value":"One %1$@ %2$lld"}},
+                    "other":{"stringUnit":{"value":"Many %1$@ %2$lld"}}
+                }}}}}
+            }}
+            """
+        try catalog.write(to: root.appendingPathComponent("Localizable.xcstrings"), atomically: true, encoding: .utf8)
+        let bundle = try #require(Bundle(url: root))
+        #expect(bundle.infoDictionary?["CFBundleDevelopmentRegion"] == nil)
+        // A matching language reads the catalog directly. An unavailable one uses its declared source language.
+        for locale in [Locale(identifier: "fr_CA"), Locale(identifier: "ja")] {
+            let translation = try #require(LocalizedBundle.translation(
+                in: bundle, key: "Catalog %1$@ %2$lld", table: nil, locale: locale, fallbackForMissingKey: false))
+            let format = translation.format { $0 == 1 ? 1 : nil }
+            #expect(String(format: format, "Depot", 1 as Int64) == "One Depot 1")
+        }
+    }
+
     @Test func readsTablesInBundles() throws {
         let root = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("plurals-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: root) }
@@ -122,14 +146,18 @@ struct PluralTests {
         try FileManager.default.createDirectory(at: english, withIntermediateDirectories: true)
         try PropertyListSerialization.data(fromPropertyList: table, format: .xml, options: 0)
             .write(to: english.appendingPathComponent("Localizable.stringsdict"))
-        PluralTables.forget()
         let bundle = try #require(Bundle(url: root))
-        let found = PluralTables.format(in: bundle, key: "%lld servers", table: nil, languages: ["de"])
-        #expect(found?.language == "en")
-        #expect(found?.resolved { _ in 1 } == "%lld server")
-        #expect(PluralTables.format(in: bundle, key: "%lld clients", table: nil, languages: ["de"]) == nil)
+        #expect(bundle.infoDictionary?["CFBundleDevelopmentRegion"] == nil)
+        let german = Locale(identifier: "de")
+        let found = LocalizedBundle.translation(
+            in: bundle, key: "%lld servers", table: nil, locale: german, fallbackForMissingKey: true)
+        #expect(found?.format { _ in 1 } == "%lld server")
+        #expect(LocalizedBundle.translation(
+            in: bundle, key: "%lld clients", table: nil, locale: german, fallbackForMissingKey: true) == nil)
         // An `.lproj` bundle (the app's own language folder) answers for its language.
         let lproj = try #require(Bundle(url: english))
-        #expect(PluralTables.format(in: lproj, key: "%lld servers", table: nil, languages: [])?.language == "en")
+        let direct = LocalizedBundle.translation(
+            in: lproj, key: "%lld servers", table: nil, locale: nil, fallbackForMissingKey: true)
+        #expect(direct?.format { _ in 1 } == "%lld server")
     }
 }

@@ -1,16 +1,19 @@
 #!/bin/bash
-# Builds the arm64 APK of a Flutter app. Run tools/android-swift first.
+# Builds the APK for the selected Android ABI of a Flutter app. Run tools/android-swift first.
 # Usage: tools/android-apk <flutter app> [release|debug] [flutter build apk options...]
 set -euo pipefail
 tools=$(cd "$(dirname "$0")" && pwd)
+. "$tools/android-abi.sh"
+android_configure_abi "$tools/.."
+export ORG_GRADLE_PROJECT_swiftHostAbi=$android_abi
 cd "$1"; shift
 mode=${1:-release}
 if [ "$#" -gt 0 ]; then shift; fi
 flutter pub get
 apk=app-$mode.apk
 for option in "$@"; do
-  if [ "$option" = --split-per-abi ]; then apk=app-arm64-v8a-$mode.apk; fi
+  if [ "$option" = --split-per-abi ]; then apk=app-$android_abi-$mode.apk; fi
 done
-flutter build apk "--$mode" --target-platform android-arm64 "$@"
+flutter build apk "--$mode" --target-platform "$android_flutter" "$@"
 ls -l build/app/outputs/flutter-apk/
-"$tools/android-check" "build/app/outputs/flutter-apk/$apk"
+SWF_ANDROID_ABI=$android_abi "$tools/android-check" "build/app/outputs/flutter-apk/$apk"

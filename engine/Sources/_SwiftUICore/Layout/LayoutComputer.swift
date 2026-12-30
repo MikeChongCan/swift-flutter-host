@@ -128,6 +128,11 @@ class UnaryLayoutComputer: LayoutComputer {
 }
 
 extension ViewGeometry {
+    /// Converts a child placed in leading-to-trailing coordinates to a physical RTL frame.
+    mutating func reflectHorizontally(in parent: ViewGeometry) {
+        origin.x = parent.frame.maxX - (origin.x - parent.origin.x) - size.width
+    }
+
     /// Places a child of `childSize` inside `self` using `alignment` (alignment guides of both).
     @MainActor
     func aligning(childSize: CGSize, child: LayoutComputer, container: ViewDimensions, alignment: Alignment, proposal: ProposedViewSize) -> ViewGeometry {
@@ -145,6 +150,7 @@ extension _ViewInputs {
     func makeUnaryLayout(
         component: String,
         separatePlacement: Bool = true,
+        reflectsHorizontally: Bool = false,
         body: (_ViewInputs) -> _ViewOutputs,
         computer makeComputer: @escaping @MainActor (LayoutComputer, ViewPath) -> UnaryLayoutComputer
     ) -> _ViewOutputs {
@@ -170,11 +176,17 @@ extension _ViewInputs {
             layout = current
         }
         let geometry = self.geometry
+        let environment = self.environment
         let tracer = self.tracer
         childGeometry.setRule {
             let computer = current.value as! UnaryLayoutComputer
             tracer.record(.placement, modifierPath)
-            return computer.placeChild(in: geometry.value, child: childLayout.value)
+            let parent = geometry.value
+            var placed = computer.placeChild(in: parent, child: childLayout.value)
+            if reflectsHorizontally, environment.value.layoutDirection == .rightToLeft {
+                placed.reflectHorizontally(in: parent)
+            }
+            return placed
         }
         let childPath = path
         childGeometry.onChange = { _ in tracer.record(.geometry, childPath) }

@@ -17,7 +17,7 @@ import _SwiftUICore
     /// A session with a system that only remembers.
     @MainActor private final class Host {
         var text: String?, opened: [String] = [], answer = SystemServices.Answer.done, unsupported: [String] = []
-        var pickers: [(request: MediaPickerRequest, done: @MainActor (PickedMedia?) -> Void)] = []
+        var pickers: [(request: MediaPickerRequest, done: @MainActor ([PickedMedia]?) -> Void)] = []
         private(set) var session: Session!
         var backend: FlutterBackend { session.backend }
 
@@ -157,6 +157,7 @@ import _SwiftUICore
     @MainActor @Observable fileprivate final class Photos {
         var isPresented = false
         var item: PhotosPickerItem?
+        var items: [PhotosPickerItem] = []
     }
 
     private struct Picking: View {
@@ -172,7 +173,7 @@ import _SwiftUICore
         }
         open()
         #expect(host.pickers.map(\.request) == [MediaPickerRequest(images: true, videos: false)] && photos.isPresented)
-        host.pickers[0].done(PickedMedia(contentTypes: [.jpeg]) { throw CocoaError(.fileReadUnknown) })
+        host.pickers[0].done([PickedMedia(contentTypes: [.jpeg]) { throw CocoaError(.fileReadUnknown) }])
         #expect(!photos.isPresented && photos.item?.supportedContentTypes == [.jpeg])
         let first = photos.item
         _ = host.frame()
@@ -183,6 +184,31 @@ import _SwiftUICore
         host.answer = .failed
         open()
         #expect(!photos.isPresented && host.pickers.count == 2 && host.unsupported.isEmpty)
+    }
+
+    private struct PickingSeveral: View {
+        @Bindable var photos: Photos
+        var body: some View {
+            Text("a").photosPicker(isPresented: $photos.isPresented, selection: $photos.items, maxSelectionCount: 2, selectionBehavior: .ordered, matching: .videos)
+        }
+    }
+
+    @Test func aPhotoBatchKeepsResultOrderAndCancellationKeepsSelection() {
+        let photos = Photos(), host = Host(PickingSeveral(photos: photos))
+        func open() {
+            photos.isPresented = true
+            _ = host.frame()
+        }
+        open()
+        #expect(host.pickers.map(\.request) == [MediaPickerRequest(images: false, videos: true, maxSelectionCount: 2, ordered: true)])
+        host.pickers[0].done([PickedMedia(file: URL(fileURLWithPath: "/first.mp4")), PickedMedia(file: URL(fileURLWithPath: "/second.mov"))])
+        #expect(!photos.isPresented)
+        #expect(photos.items.map(\.supportedContentTypes) == [[.mpeg4Movie], [.quickTimeMovie]])
+        let selection = photos.items
+        _ = host.frame()
+        open()
+        host.pickers[1].done(nil)
+        #expect(!photos.isPresented && photos.items == selection)
     }
 
     @Test func aPreviewOpensFilesOnly() {
@@ -219,12 +245,12 @@ import _SwiftUICore
 
     /// The system answers on a thread of its own.
     @Test func aPickerMayAnswerOnAnyThread() async {
-        let path = Array("/a/b.png".utf8)
+        let payload = Array(#"[{"url":"content://photos/1","type":"image/png","name":"a.png"},{"url":"content://photos/2","type":"video/mp4"}]"#.utf8)
         let media = await withCheckedContinuation { waiting in
             let id = MediaPicks.add { waiting.resume(returning: $0) }
-            Thread.detachNewThread { mediaPicked(id, path, Int32(path.count), nil, 0, nil, 0) }
+            Thread.detachNewThread { mediaBatchPicked(id, payload, Int32(payload.count)) }
         }
-        #expect(media?.contentTypes == [.png])
+        #expect(media?.map(\.contentTypes) == [[.png], [.mpeg4Movie]])
     }
 
     @Test func whatAndroidSaysAboutAFileIsUsedWithCare() async throws {

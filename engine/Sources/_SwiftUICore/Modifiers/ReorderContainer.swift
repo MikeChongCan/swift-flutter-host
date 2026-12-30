@@ -106,21 +106,19 @@ private struct ReorderDropHandler: _DropHandler {
     let next: AnyHashable?
     let following: @MainActor () -> [AnyHashable]
 
-    func acceptsLocal(_ payload: LocalDragPayload, types: [String]) -> Bool {
+    func accepts(_ interaction: DragInteraction, types: [String]) -> Bool {
         guard let scope, let key else { return false }
-        return payload.reorderContainer === scope.identity && payload.itemIDs != [key.item]
+        return interaction.reorderContainer === scope.identity && interaction.localIDs != [key.item]
     }
 
     func targeted(_ value: Bool) {}
     func updated(location: CGPoint) {}
-    func perform(providers: [AnyObject], location: CGPoint, types: [String]) -> Bool { false }
-
-    func performLocal(_ payload: LocalDragPayload, session: DropSession, types: [String],
-                      completion: @escaping @MainActor (Bool) -> Void) {
-        guard let scope, let key, let relation = relation(in: session) else { completion(false); return }
-        let dragged = Set(payload.itemIDs)
+    func perform(providers: [AnyObject], location: CGPoint, types: [String]) -> Bool {
+        guard let scope, let key, let drag = DragSessions.interaction,
+              let relation = relation(in: drag.dropped) else { return false }
+        let dragged = Set(drag.localIDs)
         let before = relation.before && !dragged.contains(key.item) ? key.item : following().first { !dragged.contains($0) }
-        completion(scope.move(payload.itemIDs, before, key.collection))
+        return scope.move(drag.localIDs, before, key.collection)
     }
 
     func relation(in session: DropSession) -> (before: Bool, edge: ReorderEdge)? {
@@ -193,7 +191,11 @@ private struct ReorderRow<Item, CollectionID: Hashable & Sendable, Content: View
             .modifier(_DragModifier(makePayload: { environment in
                 guard let scope, let key else { return nil }
                 let ids = selectedDragItemIDs(startingWith: key.item, idType: scope.itemIDType, namespace: nil, in: environment)
-                return LocalDragPayload(providers: [], itemIDs: ids, reorderContainer: scope.identity)
+                var payload = _DragPayload(providers: [])
+                payload.ids = ids
+                payload.index = ids.firstIndex(of: key.item) ?? 0
+                payload.reorderContainer = scope.identity
+                return payload
             }))
             .modifier(_DropModifier(types: [], isTargeted: nil, delegate: handler, enabled: key != nil))
             .transformEnvironment(\._dropObserver) { observer in

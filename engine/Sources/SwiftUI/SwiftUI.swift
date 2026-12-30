@@ -3,6 +3,9 @@
 @_exported import Foundation
 @_exported import _SwiftUICore
 @_exported import Observation
+#if !canImport(ObjectiveC)
+@_exported import SwiftUIPortability
+#endif
 #if canImport(CoreTransferable)
 @_exported import CoreTransferable
 #endif

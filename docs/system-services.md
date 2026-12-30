@@ -14,6 +14,16 @@ These system services work through Flutter and the native host code in `Sources/
 | File preview | `.quickLookPreview(_:)` | External app via read-only `ContentProvider` | External app via ShellExecute (programs blocked) |
 | Screen reader announcements | `AccessibilityNotification.Announcement`, `UIAccessibility.post` | Via Flutter `SemanticsService` | Via Flutter `SemanticsService` |
 
+## Keyboard frame on Android
+
+Before laying out a changed bottom keyboard inset, the Flutter host posts
+`UIResponder.keyboardWillChangeFrameNotification` on the main actor. The object
+is the window’s `UIScreen`. The begin and end frame keys hold rectangles in the
+same logical points as `screen.bounds`. A hidden keyboard has zero height at the
+bottom edge. The frame excludes any extra toolbar added by the app. It describes
+the bottom overlap that Flutter reports for this surface. Floating keyboard
+geometry and the platform animation curve are unavailable from those insets.
+
 ## Time zone
 
 On Android, Foundation uses the phone's time zone. On Android 10 and later it also uses the phone's zone rules. On Android 9, or if the rules cannot be read, the host logs a warning and uses the rules that came with Swift.
@@ -65,7 +75,11 @@ On Windows, register the application's protocol in the package manifest or insta
 
 `submitLabel` selects the IME action for a single-line field. Flutter maps Done, Go, Send, Search, Return and Next. The IME decides the displayed text. Join, Route, Continue and multiline labels are reported. The existing `onSubmit` action still handles submission.
 
-Hardware keys go to the focused view's `onKeyPress` handlers first. An unhandled key down can activate a button's `keyboardShortcut` in the front presentation. Control maps to Command and Meta maps to Control on Android and Windows. Plain typing stays with the focused editor. Shortcut localization and focus rings are reported where requested.
+Hardware keys go to the focused view's `onKeyPress` handlers first. An unhandled key down can activate a button's `keyboardShortcut` in the front presentation. Flutter then checks enabled buttons and toggles in scene `commands`, including nested menus. These commands read the focused view's current values. A sheet permits scene shortcuts with Command, Control or Option. Alerts, menus and full-screen presentations block them. Plain typing stays with the focused editor. Shortcut localization and focus rings are reported where requested.
+
+On Android and Windows, Control maps to Command and Meta maps to Control. Holding and releasing modifiers also drives `onModifierKeysChanged` without a focused control. The host clears held modifiers when the scene becomes inactive. On the wire, key interest on node zero covers the window. A hardware key event with scalar −1 carries only the modifier flags.
+
+Focus events from SwiftUI text fields and editors drive the UIKit begin/end editing notifications. During editing, the window contains a `UITextField` (including secure fields) or `UITextView` (editors) with `isFirstResponder` set. The ending notification still identifies that input and its window. The host retains responsibility for rendering, editing and focus requests. The notifications carry no text.
 
 ## Accessibility details
 
@@ -83,15 +97,13 @@ Flutter receives `accessibilityInputLabels` as spoken hints. It has no separate 
 
 ## Photo picker
 
-- **API:** `PhotosPicker` and `.photosPicker(isPresented:selection:matching:preferredItemEncoding:)`, plus `PhotosPickerItem.loadTransferable(type:)`.
-- **Android:** opens Android's system photo picker (`ACTION_PICK_IMAGES`, which needs no permission) on Android 13+ and on Android 11–12 with SDK extension R >= 2. On older devices (Android 9–10), it falls back to `ACTION_OPEN_DOCUMENT`. When `loadTransferable` runs, a picked `content:` URI is copied to a temporary file on a background queue and deleted after the closure returns.
-- **Windows:** opens a native `IFileOpenDialog` on its own thread filtered to common image and/or video file extensions. The app window does not accept input while the dialog is open.
-- **Limits:**
-  - Single selection only (`PhotosPickerItem?`).
-  - `PHPickerFilter` supports `.images`, `.videos`, and `.any(of:)`.
-  - `preferredItemEncoding` does not convert files; you always receive the original file as-is.
-  - `PHPhotoLibrary.authorizationStatus(for:)` always returns `.notDetermined` (the photo library itself cannot be read directly).
-  - For camera pictures see below. Library sources of `UIImagePickerController` report and cancel.
+Use `PhotosPicker` or `.photosPicker(...)` with a `PhotosPickerItem?` for one item, or bind an array and set `maxSelectionCount` for several. `nil` uses the picker limit. Cancel leaves the selected items in the binding. See [PhotosUI and Photos](../engine/docs/PhotosUI.md) for filters and file formats.
+
+Android uses the system photo picker on Android 13+ and on Android 11–12 with SDK extension R 2 or newer. It falls back to the system document picker where needed. The photo picker applies the requested maximum up to its system limit. The document picker can allow several selections but has no count setting. The host reports and rejects a selection above the requested count. Ordered selection requires Android 15 or SDK extension R 12. Where the system cannot number the picks, the host reports it and returns the picker order. Windows opens a native file dialog for one image or video and reports multiple selection requests.
+
+Android grants temporary read access to the selected files. The picker requires no camera or shared library permission, including on Android 13+. Load the item with `loadTransferable(type:)` while the app can access it. It copies the content URI to a temporary file on a worker and deletes the copy when the transfer finishes. Store a copy in app-owned storage if you need it after restart. This choice does not change `PHPhotoLibrary.authorizationStatus(for:)`.
+
+On Android 13+ open `cold=services`, tap **Pick two photos**, and confirm two different small PNG or JPEG images. Confirm the picker does not let you select a third. Tap **Open and cancel** and press Back. The log ends with `GATE photos DONE 2/2`. Run with camera permission denied to verify the two operations are independent. The test app declares no library permissions.
 
 ## File preview
 
@@ -117,8 +129,13 @@ These compile and report themselves when used:
 
 - `revealFile`
 - `UIApplication.beginBackgroundTask` (returns an identifier, grants no background time, never calls the expiration handler)
-- `UIApplication.registerForRemoteNotifications` (reports and calls `didFailToRegisterForRemoteNotificationsWithError`)
 - Calling a `UIKit` service before the first window is attached reports `<API> before the first window`.
+
+## Remote notification registration
+
+An app supplies its native transport through `UIApplication.shared.remoteNotificationRegistration`. Its registration callback returns the provider's opaque token as `Data` or a registration error. UIKit forwards the result to the application's registration delegate. Unregistering invalidates outstanding replies and tells the native transport to unregister.
+
+For a received payload, the app enters Swift on the main thread and calls `UIApplication.receiveRemoteNotification(_:completionHandler:)`. It forwards the existing fetch completion result to the transport. The app supplies its own sender, delivery service, and native background entry point. Without a registration provider, `registerForRemoteNotifications` reports the missing provider and calls the failure delegate.
 
 ## HTTP request policies
 
@@ -152,7 +169,9 @@ Named background URL sessions remain unavailable. [The Android transfer design](
 
 ## Android sharing
 
-`ShareLink` and `UIActivityViewController` open the system chooser. Present the controller directly or in a representable. Strings, links and the message form newline-separated text. The subject goes to EXTRA_SUBJECT. Receiving apps decide which fields to show. File URLs and encoded images go through the same read-only provider as preview. Keep files available after selection. The callback identifies the selected Android component. It cannot prove delivery. Back returns false without an error. Chooser actions without a component (such as Copy on some versions) are indistinguishable from cancellation. Custom activities, preview customization and exclusions are reported.
+See [drag and drop and incoming Android shares](drag-and-drop.md) for receiving files, text and links.
+
+`ShareLink` and `UIActivityViewController` open the system chooser. Present the controller directly or in a representable. Strings, links and the message form newline-separated text. The subject goes to EXTRA_SUBJECT. Receiving apps decide which fields to show. File URLs and encoded images go through the same read-only provider as preview. Keep the source files until the chooser completes. Android streams a snapshot in the app cache, so the recipient can start reading after the completion handler removes a temporary file. Each snapshot has its own read grant and original filename. It expires after 24 hours, may be evicted earlier under storage pressure and is cleaned up on the next share. The callback identifies the selected Android component. It cannot prove delivery. Back returns false without an error. Chooser actions without a component (such as Copy on some versions) are indistinguishable from cancellation. Custom activities, preview customization and exclusions are reported.
 
 On an installed gate0 build run `adb shell am start -S -n dev.gate.gate0/.MainActivity --es cold activities`. Follow the button labels and check `GATE activities` in logcat. Inspect subject, text and both attachments in the receiver without sending anything.
 
@@ -164,7 +183,7 @@ On an installed gate0 build run `adb shell am start -S -n dev.gate.gate0/.MainAc
 
 ## Browser sign-in on Android
 
-Add the engine product `AuthenticationServices` for non-Apple builds. `ASWebAuthenticationSession` starts one HTTP or HTTPS address in a browser that supports Custom Tabs. Back and `cancel()` give `canceledLogin`. A second session, invalid start address or missing browser returns false. The system picks the window. The host reports requests for an ephemeral session because the browser may keep its cookies. Sign in with Apple itself stays with the app.
+Add the engine product `AuthenticationServices` for non-Apple builds. `ASWebAuthenticationSession` starts one HTTP or HTTPS address in a browser that supports Custom Tabs. Back and `cancel()` give `canceledLogin`. Returning through the launcher also cancels once if the existing activity clears the tab with `singleTask` or `CLEAR_TOP`. A matching callback already in progress keeps its result. Configuration changes preserve a pending request. A second session, invalid start address or missing browser returns false. The system picks the window. The host reports requests for an ephemeral session because the browser may keep its cookies. Sign in with Apple itself stays with the app.
 
 Put the following activity inside the app manifest's application element. Replace the scheme with the app's own scheme. Do not duplicate the filter on the Flutter activity.
 
@@ -185,6 +204,8 @@ For `.https(host:path:)`, put `android:autoVerify="true"` on the filter and spec
 
 `UIImagePickerController` with `.camera` uses the system camera app. If the app declares CAMERA, the host requests it when necessary. Denial reports the reason and calls the cancel delegate. Without that declaration, Android delegates capture without giving the host camera access. The camera receives a temporary writable URI. The host revokes it on return and deletes the file after reading it. The full image retains JPEG orientation. Editing and other media types are reported.
 
+`AVCaptureDevice` uses the camera directly. Declare `android.permission.CAMERA` in the app manifest. Without it, authorization is `.restricted` and a request returns false with a diagnostic. A user denial gives `.denied`. The photo picker uses its own URI grants.
+
 On the activities page try denial, grant and Back. Take both portrait and landscape pictures. Check the preview, dimensions and orientation, then inspect the share preview.
 
 ## Large content and launcher actions
@@ -193,4 +214,32 @@ At accessibility text sizes, hold a control with `accessibilityShowsLargeContent
 
 On Android, setting `UIApplication.shared.shortcutItems` publishes dynamic shortcuts. Clearing it removes this bridge's actions. Titles and subtitles go to Android. System image icons are reported. Launcher limits and rate limits can reject an update. A tap goes to the window scene delegate or, without one, the application delegate. A cold launch also delivers through `performActionFor` after the window opens. It does not populate connection options.
 
-On the activities page hold the label, compare the two taps and add Sample. Go Home, hold the app icon and tap Sample. Check the shortcut result and remove Sample. The complete log ends with `GATE activities DONE 12/12`. Visual checks and vibration still need a person.
+On the activities page hold the label, compare the two taps and add Sample. Go Home, hold the app icon and tap Sample. Check the shortcut result and remove Sample. Visual checks and vibration still need a person.
+
+Check incoming links both at cold start and with the activities page open. Use the first command for cold start and the second while the page is open and in front. Each delivery logs `GATE activities incoming-link PASS`. After completing the other steps on the same page, the log ends with `GATE activities DONE 13/13`.
+
+```bash
+adb shell am start -S -a android.intent.action.VIEW -d "'gate-view://resume?step=17#next'" -p dev.gate.gate0 --es cold activities
+adb shell am start --activity-single-top -a android.intent.action.VIEW -d "'gate-view://resume?step=17#next'" -p dev.gate.gate0
+```
+
+## Restoring a scene
+
+Use `@SceneStorage` for a short draft, a selected tab, or a navigation path made
+of Codable values. Keys are shared within one view graph. On Android the host
+copies changed values to the activity at the end of each call from Dart. Android
+saves the snapshot with the task. Reopening that task from Recents after process
+death restores it before the first frame. A retained engine keeps its more recent
+state across rotation. A fresh task starts with the declared defaults.
+
+The activity snapshot is limited to 128 KiB, including keys and encoding overhead.
+A larger snapshot clears the previous one and reports the size limit. Unsupported
+values and unreadable snapshots are reported. Store large documents separately.
+Do not put passwords or credentials in activity state. Ordinary `@State` is
+transient. Removing the task, clearing storage or force-stopping the app can
+discard saved state.
+
+For the Android `restore` scene, tap Prepare restoration and check Item 42. Go
+Home, let Android kill the background process, and reopen the task from Recents.
+Check for Item 42, Saved draft and `GATE restore DONE 1/1`. Rotation in the
+same process cannot pass this check.

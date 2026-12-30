@@ -1,6 +1,9 @@
 import CHost
 import Foundation
 @_spi(FlutterBackend) import _SwiftUICore
+#if os(Android)
+@_spi(Host) import SwiftUIUIKit
+#endif
 #if canImport(CoreGraphics)
 import CoreGraphics
 #endif
@@ -21,6 +24,7 @@ public final class Session {
     let backend: FlutterBackend
     let graph: ViewGraph
     private(set) var field: FocusedField?
+    private var focusedNode: Int32?
     private var answer: (field: Int32, answer: FocusedField.Answer)?
     /// Changes for Dart, in order. They stay here until a call hands them over, also from a hidden step.
     private var batch: [UInt8]?
@@ -38,8 +42,9 @@ public final class Session {
     private var typeSize = DynamicTypeSize.large
     private var handledBack = false
     private var handledKey = false
-    private let localTransfer = FlutterLocalTransfer()
+    let transfer = SessionTransfer()
     private var opening: [URL] = []
+    var canDeliverShare: Bool { frameNumber != 0 && !graph.needsUpdate }
     private var lastSequence: Int64 = 0
     var stats = sf_session_stats()
 
@@ -61,9 +66,12 @@ public final class Session {
         sf_startup_mark("swift_graph_create_end")
         #endif
         graph.setProposedSize(ProposedViewSize(size))
+        let classes = Self.sizeClasses(for: size)
         graph.setEnvironment {
             $0.scenePhase = phase.value
             $0.displayScale = pixelRatio
+            $0.horizontalSizeClass = classes.horizontal
+            $0.verticalSizeClass = classes.vertical
         }
         // Weak: the app may keep something of the graph after the session has ended.
         graph.clock = { [weak self] in self?.clock ?? sf_monotonic_time() }
@@ -78,10 +86,10 @@ public final class Session {
         // An escaped backend must never measure with a retired isolate's callback.
         (backend.measurer as? DartTextMeasurer)?.close()
         field = nil
-        graph.graph.handlingEvent { localTransfer.cancel() }
+        graph.graph.handlingEvent { transfer.cancel() }
         graph.tearDown()
         // Dart does not listen any more.
-        if backend.hasServices { HostLog.write("error: haptics or announcements at the end of a session are lost") }
+        if backend.hasServices { HostLog.write("error: service requests at the end of a session are lost") }
     }
 
     // MARK: Steps
@@ -119,6 +127,7 @@ public final class Session {
             }
             #endif
         }
+        transfer.deliverShares()
         if !opening.isEmpty {
             let urls = opening
             opening.removeAll()
@@ -127,6 +136,10 @@ public final class Session {
         if graph.hasActiveAnimations { graph.renderAnimationFrame() }
         backend.stepReplacements()
         backend.reportWindow(of: graph)
+        if let removed = focusedNode, backend.node(removed) == nil {
+            focusedNode = nil
+            graph.setFocusedNode(nil)
+        }
         if let removed = field?.id, backend.node(removed) == nil {
             field = nil
             backend.focusedField = nil
@@ -164,6 +177,19 @@ public final class Session {
         }
     }
 
+    func backPreview(phase: Double, fraction: Double, fromRight: Bool) {
+        graph.graph.handlingEvent {
+            switch phase {
+            case 0:
+                handledBack = graph.beginBackPreview(fromRight: fromRight)
+                if handledBack { graph.updateBackPreview(fraction) }
+            case 1: graph.updateBackPreview(fraction)
+            case 2, 3: graph.endBackPreview(commit: phase == 3)
+            default: HostLog.write("error: invalid back gesture phase")
+            }
+        }
+    }
+
     func handleBack() {
         handledBack = graph.graph.handlingEvent { graph.handleBack() }
     }
@@ -176,11 +202,6 @@ public final class Session {
     func takeKeyAnswer() -> Bool {
         defer { handledKey = false }
         return handledKey
-    }
-
-    func takeLocalTransferAnswer() -> Bool {
-        defer { localTransfer.answered = false }
-        return localTransfer.answered
     }
 
     func openLink(_ text: String) {
@@ -196,34 +217,61 @@ public final class Session {
     }
 
     func key(node: Int32, scalar: Double, modifiers: Double, phase: Double, characters: String) {
-        guard let value = UInt32(exactly: scalar), let symbol = Unicode.Scalar(value),
-              let bits = Int(exactly: modifiers), (0...15).contains(bits),
+        guard let bits = Int(exactly: modifiers), (0...15).contains(bits),
               let action = Int(exactly: phase), [1, 2, 4].contains(action) else { return }
+        let flags = EventModifiers(rawValue: bits)
+        // A physical modifier can change on its own, without a KeyEquivalent or any focused view.
+        if scalar == -1 {
+            graph.graph.handlingEvent { graph.receiveModifierFlags(flags) }
+            return
+        }
+        guard let value = UInt32(exactly: scalar), let symbol = Unicode.Scalar(value) else { return }
         let focus = backend.node(node)
         guard node == 0 || focus != nil else { return }
         let press = KeyPress(key: KeyEquivalent(Character(symbol)), characters: characters,
-                             modifiers: EventModifiers(rawValue: bits), phase: KeyPress.Phases(rawValue: action))
-        handledKey = graph.graph.handlingEvent { graph.handleHardwareKey(press, focused: focus) }
+                             modifiers: flags, phase: KeyPress.Phases(rawValue: action))
+        handledKey = graph.graph.handlingEvent {
+            graph.receiveModifierFlags(flags)
+            return graph.handleHardwareKey(press, focused: focus)
+        }
     }
 
     func frame(time: Double, size: CGSize, pixelRatio: CGFloat) {
         isFrameRequested = false
+        let previousClasses = Self.sizeClasses(for: self.size)
+        let classes = Self.sizeClasses(for: size)
         if size != self.size {
             self.size = size
             graph.setProposedSize(ProposedViewSize(size))
         }
-        if backend.textEnvironment.pixelRatio != pixelRatio {
+        let scaleChanged = backend.textEnvironment.pixelRatio != pixelRatio
+        if scaleChanged {
             backend.textEnvironment.pixelRatio = pixelRatio
-            // Every size may change with it.
-            graph.setEnvironment { $0.displayScale = pixelRatio }
         }
+        if classes != previousClasses || scaleChanged {
+            graph.setEnvironment {
+                $0.horizontalSizeClass = classes.horizontal
+                $0.verticalSizeClass = classes.vertical
+                $0.displayScale = pixelRatio
+            }
+        }
+        #if os(Android)
+        UIWindow.updateKeyboard(in: graph, bottom: keyboard.bottom)
+        #endif
         step(at: time)
     }
 
+    private static func sizeClasses(for size: CGSize) -> (horizontal: UserInterfaceSizeClass, vertical: UserInterfaceSizeClass) {
+        // Match the native Android host and classify the hosted viewport, including split windows.
+        (size.width < 600 ? .compact : .regular, size.height < 480 ? .compact : .regular)
+    }
+
     func setLocale(_ tag: String) {
-        // Respect an explicit application language. A Flutter root does not
-        // necessarily run App.main, and Android Foundation defaults to en_001.
-        let locale = _AppLocale.locale ?? Locale(identifier: tag)
+        let deviceLocale = Locale(identifier: tag)
+        #if !canImport(ObjectiveC)
+        _AppLocale._setHostLocale(deviceLocale)
+        #endif
+        let locale = _AppLocale.locale ?? deviceLocale
         graph.setEnvironment {
             $0.locale = locale
             $0.calendar.locale = locale
@@ -244,12 +292,13 @@ public final class Session {
     /// frame follows: apps save in `onChange(of: scenePhase)`.
     func setPhase(_ phase: Phase) {
         if isPhaseUnseen { step(at: sf_monotonic_time()) }
+        if phase != .active { graph.graph.handlingEvent { graph.receiveModifierFlags([]) } }
         isPhaseUnseen = true
         graph.setEnvironment { $0.scenePhase = phase.value }
         let wasVisible = isVisible
         isVisible = phase != .background
         if wasVisible && !isVisible {
-            graph.graph.handlingEvent { localTransfer.cancel() }
+            graph.graph.handlingEvent { transfer.cancel() }
             step(at: sf_monotonic_time())
         }
         if phase != .active { UserDefaults.standard.synchronize() }
@@ -267,7 +316,6 @@ public final class Session {
     enum Event: Int32 {
         case primary = 1, submit, focusGained, focusLost, pressed, setBool, setDouble, scrolled, scrollPhase, accessibilityAction, displayCorner, localDrop, hover
         case pointerSample, stylusPose
-        case localDragStart, localDragMove, localDragCancel, localDragSpring
     }
 
     /// The views' handlers read the graph, also of a view that such a read destroys.
@@ -281,27 +329,6 @@ public final class Session {
             graph.setEnvironment { $0.phoneDisplayCornerRadius = a < 0 ? nil : a }
             return
         }
-        switch event {
-        case .localDragStart:
-            localTransfer.answered = localTransfer.start(id, backend: backend)
-            return
-        case .localDragMove:
-            guard a.isFinite, b.isFinite, let source = Int32(exactly: c) else { return }
-            localTransfer.answered = localTransfer.move(from: source, to: id, location: CGPoint(x: a, y: b), backend: backend)
-            return
-        case .localDrop:
-            guard let source = Int32(exactly: a), b.isFinite, c.isFinite else { return }
-            localTransfer.answered = localTransfer.drop(from: source, onto: id, location: CGPoint(x: b, y: c), backend: backend)
-            return
-        case .localDragCancel:
-            localTransfer.cancel(source: id)
-            return
-        case .localDragSpring:
-            guard let source = Int32(exactly: a) else { return }
-            localTransfer.springLoad(id, from: source, backend: backend)
-            return
-        default: break
-        }
         guard let node = backend.node(id) else { return }
         if event == .pointerSample || event == .stylusPose {
             deliverPointer(event, to: node, header: a, x: b, y: c)
@@ -311,6 +338,12 @@ public final class Session {
         guard !node.isParkedByLayout || event == .focusLost || (event == .accessibilityAction && a == -43) else { return }
         let actions = node.actions
         switch event {
+        case .localDrop:
+            // Older hosts dispatch a single event at release.
+            guard let source = Int32(exactly: a), b.isFinite, c.isFinite,
+                  let origin = backend.node(source),
+                  let interaction = DragInteraction(source: origin, location: .zero) else { return }
+            interaction.drop(node, at: CGPoint(x: b, y: c))
         case .pointerSample, .stylusPose: break // Handled above, including cancellation on a parked page.
         case .hover:
             guard b.isFinite, c.isFinite else { return }
@@ -323,7 +356,7 @@ public final class Session {
                 actions.hoverLocation?(CGPoint(x: b, y: c))
             default: break
             }
-        case .displayCorner, .localDrop, .localDragStart, .localDragMove, .localDragCancel, .localDragSpring: break
+        case .displayCorner: break
         case .primary: actions.primary?()
         case .submit: actions.submit?()
         case .pressed: actions.pressed?(a != 0)
@@ -405,6 +438,8 @@ public final class Session {
             let handlers = node.accessibility?.actions ?? []
             if a >= 0, a < Double(handlers.count) { handlers[Int(a)].perform() }
         case .focusGained:
+            focusedNode = id
+            graph.setFocusedNode(node)
             guard case .textField = node.content else { actions.focusChanged?(true); return }
             field = FocusedField(id: id, node: node)
             backend.focusedField = field?.id
@@ -412,6 +447,10 @@ public final class Session {
             if let field { answer = (id, .write(field.observed)) }
             actions.focusChanged?(true)
         case .focusLost:
+            if focusedNode == id {
+                focusedNode = nil
+                graph.setFocusedNode(nil)
+            }
             guard case .textField = node.content else { actions.focusChanged?(false); return }
             if field?.id == id {
                 field = nil

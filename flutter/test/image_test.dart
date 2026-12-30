@@ -102,7 +102,7 @@ void main() {
     });
 
     void transition(Scene scene, int id, int motion, double visibility, {int grouping = 0}) {
-      final writer = Writer()..op(0xb0, id)..u8(motion);
+      final writer = Writer()..op(0xb2, id)..u8(motion);
       if (motion != 0) writer..u8(grouping)..f32(visibility);
       scene.apply(writer.batch(minor: 12));
     }

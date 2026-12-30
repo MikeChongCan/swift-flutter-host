@@ -2,6 +2,7 @@ package dev.swift_host;
 
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
+import android.content.ClipData;
 import android.content.ContentResolver;
 import android.content.Intent;
 import android.database.Cursor;
@@ -19,8 +20,13 @@ import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.LinkedHashSet;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
 
 /**
  * Android's own picker for photos and videos, which needs no permission. Where there is none, the picker for documents. Main thread only,
@@ -37,6 +43,7 @@ final class MediaPicker implements PluginRegistry.ActivityResultListener {
 
   /** The request whose picker is open, 0 without one. */
   private static int open;
+  private static int openLimit;
 
   private static final ExecutorService worker = Executors.newSingleThreadExecutor();
 
@@ -53,26 +60,31 @@ final class MediaPicker implements PluginRegistry.ActivityResultListener {
   static void endWithoutChoice() {
     int id = open;
     open = 0;
-    if (id != 0) picked(id, null, null, null);
+    if (id != 0) picked(id, null);
   }
 
-  /** Any thread. {@code url} null: nothing was chosen. */
+  /** Any thread. A null payload means nothing was chosen. */
   @Keep
-  private static native void picked(int id, byte[] url, byte[] type, byte[] name);
+  private static native void picked(int id, byte[] data);
 
   /** Returns whether a picker is shown. Its answer comes through {@code picked}. */
   @Keep
-  static boolean pick(int id, boolean images, boolean videos) {
+  static boolean pick(int id, boolean images, boolean videos, int limit, boolean ordered) {
     ActivityPluginBinding activity = SwiftHostPlugin.activeActivity();
     if (activity == null) return false;
     // Android shows one picker at a time. The one before gets no answer any more, for example when the system has ended it.
     endWithoutChoice();
     int code = FIRST_CODE + id % CODES;
-    if ((hasPicker() && show(activity, photoPicker(images, videos), code)) || show(activity, documentPicker(images, videos), code)) {
+    if (hasPicker() && show(activity, photoPicker(images, videos, limit, ordered), code)) {
       open = id;
+      openLimit = limit;
       return true;
     }
-    return false;
+    if (!show(activity, documentPicker(images, videos, limit), code)) return false;
+    if (ordered && limit != 1) Log.w("swift_host", "photosPicker: this document picker does not provide selection order");
+    open = id;
+    openLimit = limit;
+    return true;
   }
 
   /** From Android 13 on it is part of Android, on 11 and 12 it comes with an update of the system. */
@@ -80,15 +92,27 @@ final class MediaPicker implements PluginRegistry.ActivityResultListener {
     return Build.VERSION.SDK_INT >= 33 || (Build.VERSION.SDK_INT >= 30 && SdkExtensions.getExtensionVersion(Build.VERSION_CODES.R) >= 2);
   }
 
-  private static Intent photoPicker(boolean images, boolean videos) {
+  private static Intent photoPicker(boolean images, boolean videos, int limit, boolean ordered) {
     Intent intent = new Intent(MediaStore.ACTION_PICK_IMAGES);
     // Without a type it shows both.
     if (images != videos) intent.setType(images ? "image/*" : "video/*");
+    if (limit != 1) {
+      int maximum = MediaStore.getPickImagesMaxLimit();
+      intent.putExtra(MediaStore.EXTRA_PICK_IMAGES_MAX, limit == 0 ? maximum : Math.min(limit, maximum));
+      if (ordered) {
+        if (Build.VERSION.SDK_INT >= 35 || SdkExtensions.getExtensionVersion(Build.VERSION_CODES.R) >= 12) {
+          intent.putExtra(MediaStore.EXTRA_PICK_IMAGES_IN_ORDER, true);
+        } else {
+          Log.w("swift_host", "photosPicker: this Android version does not provide selection order");
+        }
+      }
+    }
     return intent;
   }
 
-  private static Intent documentPicker(boolean images, boolean videos) {
+  private static Intent documentPicker(boolean images, boolean videos, int limit) {
     Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE);
+    if (limit != 1) intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
     if (images != videos) return intent.setType(images ? "image/*" : "video/*");
     return intent.setType("*/*").putExtra(Intent.EXTRA_MIME_TYPES, new String[] {"image/*", "video/*"});
   }
@@ -108,21 +132,45 @@ final class MediaPicker implements PluginRegistry.ActivityResultListener {
     // Of a request before this process, or before this engine.
     if (open == 0 || code != FIRST_CODE + open % CODES) return true;
     int id = open;
+    int limit = openLimit;
     open = 0;
-    Uri uri = result == Activity.RESULT_OK && data != null ? data.getData() : null;
-    if (uri == null) {
-      picked(id, null, null, null);
+    if (result != Activity.RESULT_OK || data == null) {
+      picked(id, null);
+      return true;
+    }
+    Set<Uri> uris = new LinkedHashSet<>();
+    ClipData clip = data.getClipData();
+    if (clip != null) {
+      for (int i = 0; i < clip.getItemCount(); i++) add(uris, clip.getItemAt(i).getUri());
+    }
+    add(uris, data.getData());
+    if (uris.isEmpty() || (limit > 0 && uris.size() > limit)) {
+      Log.w("swift_host", uris.isEmpty() ? "photosPicker: no readable content URI returned" : "photosPicker: too many selected items");
+      picked(id, null);
       return true;
     }
     ContentResolver resolver = SystemServices.context.getContentResolver();
-    // Both questions go to another process.
-    worker.execute(() -> picked(id, bytes(uri.toString()), bytes(type(resolver, uri)), bytes(name(resolver, uri))));
+    // The queries go to the system or the document provider.
+    worker.execute(() -> finish(id, resolver, uris));
     return true;
   }
 
-  @Nullable
-  private static byte[] bytes(@Nullable String text) {
-    return text == null ? null : text.getBytes(StandardCharsets.UTF_8);
+  private static void add(Set<Uri> uris, @Nullable Uri uri) {
+    if (uri != null && ContentResolver.SCHEME_CONTENT.equals(uri.getScheme())) uris.add(uri);
+  }
+
+  private static void finish(int id, ContentResolver resolver, Set<Uri> uris) {
+    byte[] result = null;
+    try {
+      JSONArray entries = new JSONArray();
+      for (Uri uri : uris) {
+        entries.put(new JSONObject().put("url", uri.toString()).put("type", type(resolver, uri)).put("name", name(resolver, uri)));
+      }
+      result = entries.toString().getBytes(StandardCharsets.UTF_8);
+    } catch (JSONException error) {
+      Log.w("swift_host", "photosPicker: could not encode selection");
+    }
+    picked(id, result);
   }
 
   @Nullable

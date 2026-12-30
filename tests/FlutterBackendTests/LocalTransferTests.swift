@@ -17,6 +17,12 @@ private struct DragRecord: Identifiable, Transferable {
 private struct ReorderRecord: Identifiable { let id: Int }
 
 extension SessionTests {
+    private func dragEvent(_ session: Session, _ phase: Double, _ node: Int32, x: Double = 0, y: Double = 0) {
+        session.graph.graph.handlingEvent {
+            session.transfer.event(session: session, node: node, phase: phase, x: x, y: y, text: "selection")
+        }
+    }
+
     @Test func aContainerDragsItsSelectedItemsOnceAndReportsTheNegotiatedMove() throws {
         let namespace = Namespace.ID(value: 1)
         var selection = [1]
@@ -54,20 +60,23 @@ extension SessionTests {
         let target = try #require(batch.transfers.first { $0.value == 2 }?.key)
         #expect(requested.isEmpty)
         selection = [2, 1, 2]
-        host.handle(.localDragStart, node: source, a: 0)
-        let started = host.takeLocalTransferAnswer()
+        dragEvent(host, 0, source)
+        let started = host.transfer.takeAnswer()
         #expect(started)
         selection = [1]
-        host.handle(.localDragMove, node: target, a: 4, b: 5, c: Double(source))
-        let entered = host.takeLocalTransferAnswer()
+        dragEvent(host, 7, source, x: 4, y: 5)
+        dragEvent(host, 1, target, x: 4, y: 5)
+        let entered = host.transfer.takeAnswer()
         #expect(entered)
-        host.handle(.localDragMove, node: 0, a: 0, b: 0, c: Double(source))
-        let outside = host.takeLocalTransferAnswer()
+        dragEvent(host, 7, source, x: 0, y: 0)
+        dragEvent(host, 1, 0, x: 0, y: 0)
+        let outside = host.transfer.takeAnswer()
         #expect(!outside)
-        host.handle(.localDragMove, node: target, a: 6, b: 7, c: Double(source))
-        let reentered = host.takeLocalTransferAnswer()
+        dragEvent(host, 7, source, x: 6, y: 7)
+        dragEvent(host, 1, target, x: 6, y: 7)
+        let reentered = host.transfer.takeAnswer()
         #expect(reentered)
-        host.handle(.localDrop, node: target, a: Double(source), b: 8, c: 9)
+        dragEvent(host, 2, target, x: 8, y: 9)
 
         #expect(requested == [[2, 1]])
         #expect(received == [2])
@@ -102,14 +111,15 @@ extension SessionTests {
         let targets = batch.transfers.filter { $0.value == 2 }.keys
         #expect(targets.count == 2)
         for target in targets {
-            host.handle(.localDragStart, node: source, a: 0)
-            let started = host.takeLocalTransferAnswer()
+            dragEvent(host, 0, source)
+            let started = host.transfer.takeAnswer()
             #expect(started)
-            host.handle(.localDragMove, node: target, a: 1, b: 2, c: Double(source))
-            let acceptedLocation = host.takeLocalTransferAnswer()
+            dragEvent(host, 7, source, x: 1, y: 2)
+            dragEvent(host, 1, target, x: 1, y: 2)
+            let acceptedLocation = host.transfer.takeAnswer()
             #expect(!acceptedLocation)
-            host.handle(.localDrop, node: target, a: Double(source), b: 1, c: 2)
-            let acceptedDrop = host.takeLocalTransferAnswer()
+            dragEvent(host, 2, target, x: 1, y: 2)
+            let acceptedDrop = host.transfer.takeAnswer()
             #expect(!acceptedDrop)
         }
         #expect(started == 2)
@@ -136,14 +146,14 @@ extension SessionTests {
         #expect(batch.dropPoints.values.first?.0 == CGPoint(x: 1, y: 1))
         #expect(batch.dropPoints.values.first?.1 == "Folder")
         for button in batch.buttons {
-            host.handle(.localDragSpring, node: button, a: Double(source))
+            dragEvent(host, 10, button)
         }
         #expect(activated.isEmpty)
-        host.handle(.localDragStart, node: source, a: 0)
-        let started = host.takeLocalTransferAnswer()
+        dragEvent(host, 0, source)
+        let started = host.transfer.takeAnswer()
         #expect(started)
         for button in batch.buttons {
-            host.handle(.localDragSpring, node: button, a: Double(source))
+            dragEvent(host, 10, button)
         }
         #expect(activated == ["open"])
     }
@@ -174,17 +184,18 @@ extension SessionTests {
         let source = try #require(transfer(around: "1", withRole: 1))
         #expect(batch.transfers.values.filter { $0 == 2 }.count == 4)
         let target = try #require(transfer(around: "3", withRole: 2))
-        host.handle(.localDragStart, node: source, a: 0)
-        let started = host.takeLocalTransferAnswer()
+        dragEvent(host, 0, source)
+        let started = host.transfer.takeAnswer()
         #expect(started)
-        host.handle(.localDragMove, node: target, a: 20, b: 30, c: Double(source))
-        let acceptedLocation = host.takeLocalTransferAnswer()
+        dragEvent(host, 7, source, x: 20, y: 30)
+        dragEvent(host, 1, target, x: 20, y: 30)
+        let acceptedLocation = host.transfer.takeAnswer()
         #expect(acceptedLocation)
         let marker = frame(host, 101)
         #expect(marker.frames.values.contains { $0.width == 100 && $0.height == 2 })
         #expect(changes.isEmpty)
-        host.handle(.localDrop, node: target, a: Double(source), b: 20, c: 30)
-        let acceptedDrop = host.takeLocalTransferAnswer()
+        dragEvent(host, 2, target, x: 20, y: 30)
+        let acceptedDrop = host.transfer.takeAnswer()
         #expect(acceptedDrop)
         #expect(changes.map(\.sources) == [[2, 1]])
         #expect(changes.map(\.destination) == [.init(position: .before(4), collectionID: "Second")])

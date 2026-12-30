@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUIPortability
 #if canImport(CoreGraphics)
 import CoreGraphics
 #endif
@@ -213,18 +214,38 @@ public struct Font: Hashable, Sendable {
 
     /// Resolves the font; text styles (and custom fonts relative to one) scale with `dynamicType`.
     public func resolve(_ dynamicType: DynamicTypeSize = .large) -> Resolved {
+        resolve(dynamicType, usesPhoneScale: false)
+    }
+
+    func resolve(in environment: EnvironmentValues) -> Resolved {
+        resolve(environment.dynamicTypeSize, usesPhoneScale: environment.interfaceFamily == .phone)
+    }
+
+    private func resolve(_ dynamicType: DynamicTypeSize, usesPhoneScale: Bool) -> Resolved {
         var size: CGFloat
         var resolvedWeight: Weight
         var style: TextStyle?
         var scales = true
+        let phoneIndex = usesPhoneScale && dynamicType != .large ? DynamicTypeSize.allCases.firstIndex(of: dynamicType) : nil
         switch base {
         case .style(let textStyle):
             (size, resolvedWeight) = Font.metrics(textStyle)
             style = textStyle
+            if let phoneIndex {
+                let preferredSizes = FontScale.forStyle(textStyle).points
+                size = (size * preferredSizes[phoneIndex] / preferredSizes[3]).rounded()
+                scales = false
+            }
         case .system(let pointSize): (size, resolvedWeight) = (pointSize, .regular); scales = false
         case .scaledSystem(let pointSize): (size, resolvedWeight) = (pointSize, .regular)
         case .defaultBody: (size, resolvedWeight) = Font.metrics(.body)
-        case .custom(_, let pointSize, let relativeTo): (size, resolvedWeight) = (pointSize, .regular); scales = relativeTo != nil
+        case .custom(_, let pointSize, let relativeTo):
+            (size, resolvedWeight) = (pointSize, .regular)
+            scales = relativeTo != nil
+            if let relativeTo, let phoneIndex {
+                size = FontScale.forStyle(relativeTo).scaled(size, index: phoneIndex)
+                scales = false
+            }
         }
         if scales, dynamicType != .large { size = (size * dynamicType._scale).rounded() }
         if let weight { resolvedWeight = weight }
@@ -397,6 +418,7 @@ public struct Text: Equatable {
         case concatenated([Text])
         /// Translated, formatted and Markdown-parsed when resolved (`expanded`).
         case localized(LocalizedStringKey, tableName: String?, bundle: Bundle?)
+        case localizedResource(LocalizedStringResource)
         /// An inline image (`Text(Image)`, `"\(Image(...))"` interpolation).
         case image(Image)
         /// Format when resolved so even a fixed date follows a change of time zone.
@@ -436,6 +458,7 @@ public struct Text: Equatable {
     public init(_ key: LocalizedStringKey, tableName: String? = nil, bundle: Bundle? = nil, comment: StaticString? = nil) {
         storage = .localized(key, tableName: tableName, bundle: bundle)
     }
+    @_disfavoredOverload public init(_ resource: LocalizedStringResource) { storage = .localizedResource(resource) }
 
     public init(_ image: Image) { storage = .image(image) }
     public init<F: FormatStyle>(_ input: F.FormatInput, format: F) where F.FormatOutput == String {
@@ -618,11 +641,11 @@ public struct Text: Equatable {
         switch storage {
         case .verbatim(let string): return string
         case .concatenated(let parts): return parts.map { $0.plainString(at: date) }.joined()
-        case .localized: return expanded.plainString(at: date)
+        case .localized, .localizedResource: return expanded.plainString(at: date)
         case .image: return ""
         case let .date(value, style): return Text.format(value, style: style, now: date ?? Date())
-        case .formatted(let value): return value.string(in: _AppLocale.locale ?? .autoupdatingCurrent)
-        case .liveFormat(let value): return value.text(date ?? Date(), _AppLocale.locale ?? .autoupdatingCurrent).plainString
+        case .formatted(let value): return value.string(in: _AppLocale.lookupLocale ?? .autoupdatingCurrent)
+        case .liveFormat(let value): return value.text(date ?? Date(), _AppLocale.lookupLocale ?? .autoupdatingCurrent).plainString
         case let .timerInterval(range, pauseTime, countsDown, showsHours):
             let now = min(max(pauseTime ?? date ?? Date(), range.lowerBound), range.upperBound)
             let elapsed = countsDown ? range.upperBound.timeIntervalSince(now) : now.timeIntervalSince(range.lowerBound)
@@ -635,7 +658,11 @@ public struct Text: Equatable {
     }
 
     func resolve(in environment: EnvironmentValues, at date: Date?) -> ResolvedText {
-        if case .localized = storage { return expanded.resolve(in: environment, at: date) }
+        switch storage {
+        case .localized, .localizedResource:
+            return expanded(locale: environment.localeOverride).resolve(in: environment, at: date)
+        default: break
+        }
         if case .formatted(let value) = storage {
             return Text(verbatim: value.string(in: environment.locale)).withModifiers(modifiers).resolve(in: environment, at: date)
         }
@@ -741,7 +768,7 @@ public struct Text: Equatable {
         }
         var resolved = ResolvedText(
             string: string,
-            font: typography.font(font, at: environment.dynamicTypeSize),
+            font: typography.font(font, in: environment),
             color: resolvedColor,
             lineLimit: environment.lineLimit,
             alignment: environment.multilineTextAlignment,

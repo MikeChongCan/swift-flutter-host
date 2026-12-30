@@ -87,7 +87,18 @@ public struct ResolvedToggle: Equatable, Sendable {
     public var controlSize: ControlSize = .regular
 }
 
+private enum UIKitTextInputKey: EnvironmentKey { static let defaultValue = false }
+
+extension EnvironmentValues {
+    /// A represented control already posts its own UIKit editing notifications.
+    @_spi(UIKit) public var _hasUIKitTextInput: Bool {
+        get { self[UIKitTextInputKey.self] }
+        set { self[UIKitTextInputKey.self] = newValue }
+    }
+}
+
 public struct ResolvedTextField: Equatable, Sendable {
+    @_spi(UIKit) public var hasUIKitTextInput = false
     public var submitLabel: SubmitLabel?
     public var keyboardScheme: ColorScheme?
     public var text: String
@@ -152,6 +163,9 @@ public struct ResolvedTextField: Equatable, Sendable {
         public var shows: TextEditorRun.Phase
         /// Where the caret turns the preview into the source
         public var block: Range<Int>?
+        public var font: Font.Resolved? = nil
+        public var isUnderlined = false
+        public var tracking: CGFloat? = nil
     }
 
     /// A range of the text drawn in one color.
@@ -198,6 +212,8 @@ public struct ResolvedScrollView: Equatable, Sendable {
     public var isRefreshing = false
     public var refreshTitleHeight: CGFloat = 0
     public var animatesScrollRequest = false
+    /// Layout moved the viewport to keep the same row under the pointer.
+    public var correctsScrollLayout = false
     /// Whether dragging the content puts the on-screen keyboard away (`scrollDismissesKeyboard`)
     public var dismissesKeyboard = false
     public var indicatorInsets = EdgeInsets()
@@ -334,10 +350,15 @@ public struct RenderActions {
     /// Items dropped (platform item providers, e.g. `NSItemProvider`) at a local location.
     /// Returns whether the drop was accepted.
     public var drop: (@MainActor (_ providers: [AnyObject], _ location: CGPoint) -> Bool)?
+    var acceptsDrop: (@MainActor (DragInteraction) -> Bool)?
+    var dropConfiguration: (@MainActor (DropSession) -> DropConfiguration?)?
+    var dropValidation: (@MainActor (CGPoint) -> Bool)?
+    var dropProposal: (@MainActor (CGPoint) -> DropOperation?)?
+    var dropObserver: (@MainActor (DropSession) -> Void)?
+    var dragItems: (@MainActor () -> _DragPayload?)?
+    @_spi(FlutterBackend) public var isDragPreview = false
     /// Drag source: makes the item provider (`NSItemProvider` on Apple platforms) for a drag.
     public var dragItem: (@MainActor () -> AnyObject?)?
-    @_spi(FlutterBackend) public var localDrag: (@MainActor () -> LocalDragPayload?)?
-    @_spi(FlutterBackend) public var localDrop: (@MainActor () -> LocalDropDestination?)?
     @_spi(FlutterBackend) public var canSpringLoad: (@MainActor () -> Bool)?
     /// Tooltip (`.help`).
     public var toolTip: String?
@@ -533,8 +554,10 @@ public protocol RenderBackend: PlatformServices {
     /// Shows a file in the system's viewer or in the app that the user has for it (`quickLookPreview`). `completion`: whether it was opened.
     func previewFile(_ file: URL, completion: @escaping @MainActor (Bool) -> Void)
     #if canImport(UniformTypeIdentifiers)
-    /// Lets the user pick a photo or a video (`PhotosPicker`); `completion` gets nil when cancelled.
+    /// Lets the user pick one photo or video (`PhotosPicker`); `completion` gets nil when cancelled.
     func presentMediaPicker(_ request: MediaPickerRequest, completion: @escaping @MainActor (PickedMedia?) -> Void)
+    /// Lets the user pick photos or videos; `completion` gets nil when cancelled.
+    func presentMediaBatch(_ request: MediaPickerRequest, completion: @escaping @MainActor ([PickedMedia]?) -> Void)
     #endif
     /// Shows the platform share sheet (`ShareLink`) for URLs, strings or other platform items.
     func share(_ items: [Any])

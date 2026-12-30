@@ -10,6 +10,23 @@ private func receive(_ id: Int64, _ kind: Int32, _ bytes: UnsafePointer<UInt8>?,
 public enum AndroidMedia {
     @MainActor public static var listeners: [Int64: @MainActor (Int32, Data?) -> Void] = [:]
 
+    private final class ListenerSequence: @unchecked Sendable {
+        private let lock = NSLock()
+        private var next = Int64.min
+
+        func allocate() -> Int64 {
+            lock.withLock {
+                defer { next += 1 }
+                return next
+            }
+        }
+    }
+
+    private static let listenerSequence = ListenerSequence()
+
+    /// Negative ids below the camera's reserved permission id and its positive texture ids.
+    public static func allocateListenerID() -> Int64 { listenerSequence.allocate() }
+
     public static func call(_ action: String, _ options: [String: Any] = [:], data: Data = Data()) -> Data? {
         var args = options
         args["action"] = action

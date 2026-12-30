@@ -4,11 +4,16 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart' show defaultTargetPlatform, kDebugMode, listEquals;
 import 'package:flutter/gestures.dart';
+// Use the controls bundled with the pinned Flutter SDK.
+// ignore: deprecated_member_use
+import 'package:flutter/material.dart' show AdaptiveTextSelectionToolbar, MaterialLocalizations, materialTextSelectionHandleControls;
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter/rendering.dart' show BackdropFilterLayer, BoxParentData, LayerHandle, OffsetLayer, PipelineOwner, RenderProxyBox, RenderShiftedBox, RenderStack;
-import 'package:flutter/services.dart' show SystemUiOverlayStyle, TextCapitalization, TextInputAction;
+import 'package:flutter/services.dart' show LogicalKeyboardKey, SystemUiOverlayStyle, TextCapitalization, TextInputAction;
 import 'package:flutter/widgets.dart';
 
 import 'capture.dart';
+import 'editor.dart';
 import 'glass.dart';
 import 'host.dart';
 import 'hover.dart';
@@ -64,6 +69,19 @@ class _SwiftViewState extends State<SwiftView> {
     );
   }
 
+  /// Navigation keeps previous levels mounted, excluding their subtrees from
+  /// both interaction and accessibility. Either modifier alone is also used
+  /// by live editors, including during their entrance transition.
+  static bool _inInactivePage(SceneNode field) {
+    var hidden = false, untouchable = false;
+    for (SceneNode? node = field; node != null; node = node.parent) {
+      if (node.accessibility?.isHidden == true) hidden = true;
+      if (node.kind == NodeKind.untouchable) untouchable = true;
+      if (hidden && untouchable) return true;
+    }
+    return false;
+  }
+
   Widget _buildScene(BuildContext context, MediaQueryData query) {
     final host = widget.host;
     final direction = Directionality.maybeOf(context) ?? host.platformDirection;
@@ -105,7 +123,7 @@ class _SwiftViewState extends State<SwiftView> {
                     child: IgnorePointer(
                       ignoring: !node.isTouchable,
                       child: ExcludeFocus(
-                        excluding: host.scene.isCoveredByModal(node),
+                        excluding: _inInactivePage(node) || host.scene.isCoveredByModal(node),
                         child: FieldSemantics(host, node, child: SwiftTextField(host, node, node.field!)),
                       ),
                     ),
@@ -139,6 +157,16 @@ class _SwiftViewState extends State<SwiftView> {
           );
         },
       );
+    }
+    // In a bare runApp there is no WidgetsApp to provide editing shortcuts,
+    // localized clipboard commands or a place for the selection handles.
+    if (Overlay.maybeOf(context) == null) content = Overlay.wrap(child: content);
+    if (Localizations.of<MaterialLocalizations>(context, MaterialLocalizations) == null) {
+      final requested = Localizations.maybeLocaleOf(context) ?? View.of(context).platformDispatcher.locale;
+      // ignore: deprecated_member_use
+      final locale = GlobalMaterialLocalizations.delegate.isSupported(requested) ? requested : const Locale('en');
+      // ignore: deprecated_member_use
+      content = Localizations(locale: locale, delegates: GlobalMaterialLocalizations.delegates, child: content);
     }
     return _ViewBounds(host, query, direction, child: content);
   }
@@ -407,12 +435,12 @@ class _RenderSceneCanvas extends RenderStack {
     _discardUnused(used);
     final drag = scene.localDrag.value;
     if (drag != null) {
-      final (point, target) = drag;
+      final (point, target, source) = drag;
       if (target != null) {
         final box = MatrixUtils.transformRect(target.toScene, Offset.zero & target.frame.size);
         if (box.isFinite) context.canvas.drawRect(box.shift(offset), ui.Paint()..color = const Color(0x330078FF));
       }
-      context.canvas.drawCircle(offset + point, 12, ui.Paint()..color = const Color(0xB30078FF));
+      if (source != null) scene.paintDrag(context.canvas, offset + point, source);
     }
 
     if (slide != null) {
@@ -833,8 +861,23 @@ class SwiftTextField extends StatefulWidget {
   State<SwiftTextField> createState() => SwiftTextFieldState();
 }
 
-class SwiftTextFieldState extends State<SwiftTextField> {
-  late final controller = TextEditingController.fromValue(TextEditingValue(
+class SwiftTextFieldState extends State<SwiftTextField> implements TextSelectionGestureDetectorBuilderDelegate {
+  @override
+  final editableTextKey = GlobalKey<EditableTextState>();
+  @override
+  bool get forcePressEnabled => false;
+  @override
+  bool get selectionEnabled => widget.content.isEnabled;
+  late final _gestures = TextSelectionGestureDetectorBuilder(delegate: this);
+  bool _showHandles = false;
+
+  void _selectionChanged(TextSelection selection, SelectionChangedCause? cause) {
+    final show = cause != null && cause != SelectionChangedCause.keyboard &&
+        (cause == SelectionChangedCause.longPress || cause == SelectionChangedCause.drag || !selection.isCollapsed);
+    if (show != _showHandles && mounted) setState(() => _showHandles = show);
+  }
+
+  late final controller = EditorController(TextEditingValue(
     text: widget.content.text,
     selection: widget.content.selectionStart < 0
         ? const TextSelection.collapsed(offset: -1)
@@ -931,7 +974,7 @@ class SwiftTextFieldState extends State<SwiftTextField> {
 
   void _write(String text, int start, int end, {required bool fromApp}) {
     final current = controller.value;
-    final hasSelection = start >= 0 && end <= text.length;
+    final hasSelection = start >= 0 && end >= start && end <= text.length;
     final composes = current.isComposingRangeValid && !current.composing.isCollapsed;
     // An equal value never touches the input method, except that a value of the app ends a composition.
     final isEqual = current.text == text && (!hasSelection || (current.selection.start == start && current.selection.end == end));
@@ -966,7 +1009,8 @@ class SwiftTextFieldState extends State<SwiftTextField> {
   @override
   Widget build(BuildContext context) {
     final content = widget.content, font = content.font;
-    final lines = font.lines(nominalSize: content.nominalSize);
+    controller.apply(content.isSecure ? null : content.styles, font);
+    final lines = font.lines(nominalSize: content.nominalSize, spacing: content.styles?.spacing ?? 0);
     final ratio = widget.host.scene.pixelRatio;
     // Swift resolves Dynamic Type before laying out both the text and the field.
     final scaler = content.hasResolvedType ? TextScaler.noScaling : MediaQuery.textScalerOf(context);
@@ -994,6 +1038,8 @@ class SwiftTextFieldState extends State<SwiftTextField> {
         ? (dark ? const Color(0xFF6D6D6D) : const Color(0xFF909094))
         : (dark ? const Color(0x4DEBEBF5) : const Color(0x4D3C3C43));
     final editor = EditableText(
+      key: editableTextKey,
+      rendererIgnoresPointer: true,
       controller: controller,
       focusNode: focus,
       readOnly: !content.isEnabled,
@@ -1019,9 +1065,16 @@ class SwiftTextFieldState extends State<SwiftTextField> {
       },
       onSubmitted: (_) => widget.host.send(HostEvent.submit, _id),
       onEditingComplete: () {},
-      selectionControls: null,
+      selectionColor: const Color(0x403387ff),
+      selectionControls: content.isEnabled ? materialTextSelectionHandleControls : null,
+      contextMenuBuilder: content.isEnabled
+          ? (context, state) => AdaptiveTextSelectionToolbar.editableText(editableTextState: state)
+          : null,
+      showSelectionHandles: _showHandles,
+      onSelectionChanged: _selectionChanged,
       autocorrect: !content.disableCorrection && !content.isSecure,
       enableSuggestions: !content.disableCorrection && !content.isSecure,
+      enableIMEPersonalizedLearning: !content.isSecure,
       autofillHints: content.autofillHint.isEmpty ? null : [content.autofillHint],
       textCapitalization: switch (content.capitalization) {
         1 => TextCapitalization.words,
@@ -1110,10 +1163,24 @@ class SwiftTextFieldState extends State<SwiftTextField> {
     return FieldStop(
       widget.host,
       widget.node,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: content.isEnabled ? focus.requestFocus : null,
-        child: input,
+      child: DefaultTextEditingShortcuts(
+        child: Shortcuts(
+          shortcuts: const {
+            SingleActivator(LogicalKeyboardKey.keyY, control: true): RedoTextIntent(SelectionChangedCause.keyboard),
+          },
+          child: content.isEnabled
+              ? Semantics(
+                  // The selection detector handles pointer taps. An accessibility
+                  // activation has no tap position and must open the editor too.
+                  onTap: () {
+                    if (_isInScene && widget.host.scene.canFocus(widget.node)) {
+                      editableTextKey.currentState?.requestKeyboard();
+                    }
+                  },
+                  child: _gestures.buildGestureDetector(behavior: HitTestBehavior.opaque, child: input),
+                )
+              : IgnorePointer(child: input),
+        ),
       ),
     );
   }

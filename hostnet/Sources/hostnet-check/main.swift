@@ -35,8 +35,10 @@ final class Recorder: NSObject, URLSessionDataDelegate, URLSessionDownloadDelega
     let calls = Box<[String]>([])
     let data = Box(Data())
     let done = Box(false)
+    let totalSent = Box<Int64>(0)
     var follow: @Sendable (URLRequest) -> URLRequest? = { $0 }
     var onRedirect: @Sendable (URLSessionTask) -> Void = { _ in }
+    var newBody: @Sendable () -> InputStream? = { nil }
     var disposition = URLSession.ResponseDisposition.allow
     var onData: @Sendable (URLSessionDataTask) -> Void = { _ in }
     func note(_ text: String) { calls.with { $0.append(text) } }
@@ -48,7 +50,11 @@ final class Recorder: NSObject, URLSessionDataDelegate, URLSessionDownloadDelega
         completionHandler(follow(request))
     }
     func urlSession(_ session: URLSession, taskIsWaitingForConnectivity task: URLSessionTask) { note("waiting") }
+    func urlSession(_ session: URLSession, task: URLSessionTask, needNewBodyStream completionHandler: @escaping @Sendable (InputStream?) -> Void) {
+        completionHandler(newBody())
+    }
     func urlSession(_ session: URLSession, task: URLSessionTask, didSendBodyData bytesSent: Int64, totalBytesSent: Int64, totalBytesExpectedToSend: Int64) {
+        totalSent.with { $0 = totalBytesSent }
         if totalBytesSent == totalBytesExpectedToSend { note("sent \(totalBytesSent)") }
     }
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
@@ -206,6 +212,49 @@ check("upload") {
     try await expect(answer.hasSuffix("from a stream"), answer)
     return "data, file, stream, progress"
 }
+
+#if os(Android) || os(Linux)
+check("upload-completion") {
+    let source = Data(repeating: UInt8(ascii: "x"), count: 300_000)
+    let recorder = Recorder()
+    let session = fresh({ $0.timeoutIntervalForRequest = 3 }, recorder)
+    var request = URLRequest(url: url("/echo"))
+    request.httpMethod = "PUT"
+    let (data, response): (Data, URLResponse) = try await withCheckedThrowingContinuation { next in
+        session.uploadTask(with: request, from: source) { bytes, response, error in
+            if let error { next.resume(throwing: error) }
+            else if let bytes, let response { next.resume(returning: (bytes, response)) }
+            else { next.resume(throwing: URLError(.badServerResponse)) }
+        }.resume()
+    }
+    try await recorder.end(session)
+    try await expect((response as? HTTPURLResponse)?.statusCode == 200 &&
+                     text(data).hasSuffix("300000 bytes, sum 36000000"), text(data))
+    try await expect(recorder.calls.now.contains("sent 300000"), "\(recorder.calls.now)")
+    return "completion-handler upload preserves response and progress"
+}
+
+check("streamed-upload") {
+    let source = Data((0..<1_000_000).map { UInt8(truncatingIfNeeded: $0) })
+    let sum = source.reduce(0) { $0 + UInt64($1) }
+    let recorder = Recorder()
+    recorder.newBody = { InputStream(data: source) }
+    let session = fresh({ $0.timeoutIntervalForRequest = 3 }, recorder)
+    let address = url("/echo")
+    var request = URLRequest(url: address)
+    request.httpMethod = "POST"
+    request.httpBodyStream = InputStream(data: source)
+    request.setValue(String(source.count), forHTTPHeaderField: "Content-Length")
+    let task = session.uploadTask(withStreamedRequest: request)
+    task.resume()
+    try await recorder.end(session)
+    try await expect(text(recorder.data.now).hasSuffix("1000000 bytes, sum \(sum)"),
+                     "body=\(text(recorder.data.now)) events=\(recorder.calls.now) error=\(String(describing: task.error))")
+    try await expect(recorder.totalSent.now == 1_000_000, "sent=\(recorder.totalSent.now) events=\(recorder.calls.now)")
+    return "the peer receives stream bytes and the upload delegate receives progress"
+}
+#endif
+
 check("status") {
     let (data, response) = try await URLSession.shared.data(from: url("/status?code=503"))
     let answer = response as! HTTPURLResponse
@@ -707,6 +756,9 @@ if let place = CommandLine.arguments.firstIndex(of: "bursts") {
 func pause(_ burst: Int) { Thread.sleep(forTimeInterval: 0.001 * Double(burst % 20 + 5)) }
 #endif
 
+#if os(Linux)
+checkSocketTransports()
+#endif
 var failed = 0
 let only = CommandLine.arguments.first { $0.hasPrefix("only=") }?.dropFirst(5).split(separator: ",")
 let chosen = checks.filter { check in only?.contains { $0 == check.name } ?? true }

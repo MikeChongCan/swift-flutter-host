@@ -314,12 +314,15 @@ private struct _PhoneNavigationBar: View {
         let principal = items.filter { $0.phonePlacement == .principal }
         let back = options.hidden ? nil : pop
         let large = principal.isEmpty && title != nil && (options.mode == .large || (options.mode == .automatic && !titleLeads && (isSheet || !inlineByDefault)))
-        let background = _PhoneNavigationLevel.pageBackground(grouped: source.grouped?.value == true, sheet: isSheet,
-                                                               custom: customBackground, glass: glass)
         let height = PhoneMetrics.Bar.largeTitleHeight(typeSize)
         // A refresh reserves space above the large title, while a normal
         // bounce leaves the navigation bar where it is.
         let offset = source.offset?.value?.y ?? 0
+        // A floating sheet blurs the page beneath the sheet. Its own rows still
+        // move in front of that blur. Cover them as they enter the bar's gap.
+        let ground = _PhoneNavigationLevel.pageBackground(grouped: source.grouped?.value == true, sheet: isSheet,
+                                                          custom: customBackground)
+        let background = glass ? ground.opacity(Double(min(1, max(0, offset / PhoneMetrics.inlineBarGap)))) : ground
         // Retain inline clearance when the title scrolls away. The
         // viewport keeps the expanded origin so scrolling does not jump.
         let travel = height - PhoneMetrics.inlineBarGap
@@ -328,7 +331,6 @@ private struct _PhoneNavigationBar: View {
           if title != nil || back != nil || !leading.isEmpty || !trailing.isEmpty || !principal.isEmpty {
             let dimmed = source.dimmed.value
             VStack(spacing: 0) {
-                let rtl = direction == .rightToLeft
                 let leadingTitle = titleLeads && !principal.isEmpty ? title : nil
                 let center = HStack(spacing: 8) {
                     if !principal.isEmpty {
@@ -339,20 +341,13 @@ private struct _PhoneNavigationBar: View {
                 }
                 Group {
                     if prioritizesActions {
-                        AnyLayout(PhoneToolbarOverflowLayout(rtl: rtl, titleLeads: titleLeads && principal.isEmpty,
+                        AnyLayout(PhoneToolbarOverflowLayout(titleLeads: titleLeads && principal.isEmpty,
                                                              hasSuppliedMenu: !suppliedOverflow.isEmpty, selection: overflow)) {
-                            if rtl, let leadingTitle {
-                                titleLabel(leadingTitle, menu: titleMenu, size: 17, weight: .semibold)
-                                    .layoutValue(key: PhoneToolbarSlot.self, value: .leading(nil))
-                            }
-                            if !rtl, let back {
+                            if let back {
                                 backButton(back, dimmed: dimmed).layoutValue(key: PhoneToolbarSlot.self, value: .leading(nil))
                             }
                             PhoneBarItems(items: leading, dimmed: dimmed, adaptiveSide: .leading)
-                            if rtl, let back {
-                                backButton(back, dimmed: dimmed).layoutValue(key: PhoneToolbarSlot.self, value: .leading(nil))
-                            }
-                            if !rtl, let leadingTitle {
+                            if let leadingTitle {
                                 titleLabel(leadingTitle, menu: titleMenu, size: 17, weight: .semibold)
                                     .layoutValue(key: PhoneToolbarSlot.self, value: .leading(nil))
                             }
@@ -360,13 +355,11 @@ private struct _PhoneNavigationBar: View {
                             PhoneBarItems(items: trailing, dimmed: dimmed, adaptiveSide: .trailing)
                         }
                     } else {
-                        PhoneBarLayout(rtl: rtl, titleLeads: titleLeads && principal.isEmpty) {
+                        PhoneBarLayout(titleLeads: titleLeads && principal.isEmpty) {
                             HStack(spacing: 8) {
-                                if rtl, let leadingTitle { titleLabel(leadingTitle, menu: titleMenu, size: 17, weight: .semibold) }
-                                if rtl { PhoneBarItems(items: leading, dimmed: dimmed) }
                                 if let back { backButton(back, dimmed: dimmed) }
-                                if !rtl { PhoneBarItems(items: leading, dimmed: dimmed) }
-                                if !rtl, let leadingTitle { titleLabel(leadingTitle, menu: titleMenu, size: 17, weight: .semibold) }
+                                PhoneBarItems(items: leading, dimmed: dimmed)
+                                if let leadingTitle { titleLabel(leadingTitle, menu: titleMenu, size: 17, weight: .semibold) }
                             }
                             .frame(minHeight: 44)
                             center
@@ -386,7 +379,7 @@ private struct _PhoneNavigationBar: View {
                         .accessibilityHidden(collapsed)
                         .padding(.top, 14)
                         .padding(.bottom, 7)
-                        .frame(maxWidth: .infinity, minHeight: height, alignment: direction == .rightToLeft ? .trailing : .leading)
+                        .frame(maxWidth: .infinity, minHeight: height, alignment: .leading)
                         .padding(.horizontal, 16)
                         .background(background, ignoresSafeAreaEdges: [.leading, .trailing])
                         .preference(key: TitleOffsetKey.self, value: max(0, min(offset, travel)))
@@ -466,7 +459,6 @@ private struct _PhoneNavigationBar: View {
 /// Keep the title centered in the full bar where possible, narrowing it
 /// between the two action groups when either side needs more room.
 private struct PhoneBarLayout: Layout {
-    let rtl: Bool
     let titleLeads: Bool
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Void) -> CGSize {
@@ -477,8 +469,8 @@ private struct PhoneBarLayout: Layout {
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Void) {
         guard subviews.count == 3 else { return }
-        let left = subviews[rtl ? 2 : 0]
-        let right = subviews[rtl ? 0 : 2]
+        let left = subviews[0]
+        let right = subviews[2]
         let idealLeft = left.sizeThatFits(.unspecified).width
         let idealRight = right.sizeThatFits(.unspecified).width
         let leftWidth = min(idealLeft, max(bounds.width / 2, bounds.width - idealRight))
@@ -486,19 +478,19 @@ private struct PhoneBarLayout: Layout {
         left.place(at: CGPoint(x: bounds.minX, y: bounds.midY), anchor: .leading, proposal: ProposedViewSize(width: leftWidth, height: bounds.height))
         right.place(at: CGPoint(x: bounds.maxX, y: bounds.midY), anchor: .trailing, proposal: ProposedViewSize(width: rightWidth, height: bounds.height))
         placePhoneBarCenter(subviews[1], in: bounds, leftWidth: leftWidth, rightWidth: rightWidth,
-                            rtl: rtl, titleLeads: titleLeads)
+                            titleLeads: titleLeads)
     }
 }
 
 @MainActor
 func placePhoneBarCenter(_ center: LayoutSubview, in bounds: CGRect, leftWidth: CGFloat, rightWidth: CGFloat,
-                         rtl: Bool, titleLeads: Bool) {
+                         titleLeads: Bool) {
     let start = bounds.minX + leftWidth
     let end = bounds.maxX - rightWidth
     guard end > start else { center.hide(); return }
     let available = ProposedViewSize(width: end - start, height: bounds.height)
     let half = center.sizeThatFits(available).width / 2
-    let x = titleLeads ? (rtl ? end - half : start + half) : min(max(bounds.midX, start + half), end - half)
+    let x = titleLeads ? start + half : min(max(bounds.midX, start + half), end - half)
     center.place(at: CGPoint(x: x, y: bounds.midY), anchor: .center, proposal: available)
 }
 
@@ -516,6 +508,7 @@ private struct _PhoneBottomBar: View {
             }
             .padding(.horizontal, 16)
             .frame(minHeight: 44)
+            .padding(.bottom, PhoneMetrics.inlineBarGap)
         }
         forUnsupportedItems()
     }
@@ -531,11 +524,10 @@ private struct PhoneBarItems: View {
     let items: [ToolbarEntry]
     let dimmed: Bool
     var adaptiveSide: PhoneToolbarSide? = nil
-    @Environment(\.layoutDirection) private var direction
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        ForEach(direction == .rightToLeft ? Array(items.reversed()) : items, id: \.id) { item in
+        ForEach(items, id: \.id) { item in
             let labelStyle = item.environment.toolbarLabelStyle
             let icon = labelStyle?.showsTitle != true && (item.isOverflowMenu || item.button?.systemImage != nil)
             item.content

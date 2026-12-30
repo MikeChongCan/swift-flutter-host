@@ -3,6 +3,7 @@ import 'package:flutter/semantics.dart' show SemanticsService;
 import 'package:flutter/services.dart' show HapticFeedback;
 import 'package:flutter/widgets.dart';
 
+import 'host.dart';
 import 'text.dart';
 
 /// Something that Swift asks for once and Flutter can do (DartService in Services.swift).
@@ -12,6 +13,7 @@ sealed class ServiceRequest {
   factory ServiceRequest.read(WireReader reader) => switch (reader.u8()) {
     0 => HapticRequest(reader.u8()),
     1 => AnnouncementRequest(reader.string()),
+    2 => DragOfferRequest(reader.string()),
     final kind => throw FormatException('unknown service $kind'),
   };
 
@@ -62,4 +64,15 @@ class AnnouncementRequest extends ServiceRequest {
     await SemanticsService.sendAnnouncement(view, message, TextDirection.ltr);
     return true;
   }
+}
+
+class DragOfferRequest extends ServiceRequest {
+  const DragOfferRequest(this.encoded);
+  final String encoded;
+
+  @override
+  String get name => 'drag and drop across apps';
+
+  @override
+  Future<bool> perform() async => await SwiftHostBinding.host?.transfers.offer(encoded) ?? false;
 }

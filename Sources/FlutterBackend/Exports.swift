@@ -60,6 +60,9 @@ public func sf_attach(_ info: UnsafePointer<sf_attach_info>) -> UnsafePointer<sf
             id: nextSession, measurer: dart, images: images,
             size: CGSize(width: info.metrics.width, height: info.metrics.height), pixelRatio: info.metrics.pixel_ratio,
             time: info.time, phase: Session.Phase(rawValue: info.phase) ?? .active) { Session.makeScene!(info.scene, $0) }
+        #if os(Android)
+        Session.current?.restoreScene(info.scene)
+        #endif
         Session.current?.setMetrics(info.metrics)
         // What the app started just now. Only then may the pump's thread wait again.
         Calls.drain(isAnswer: false)
@@ -98,18 +101,27 @@ public func sf_timers(_ session: Int32) -> UnsafePointer<sf_record> { callFromDa
 
 @_cdecl("sf_event")
 public func sf_event(_ session: Int32, _ node: Int32, _ type: Int32, _ a: Double, _ b: Double, _ c: Double, _ text: UnsafePointer<UInt8>?, _ length: Int32) -> UnsafePointer<sf_record> {
+    if type == -74 {
+        return callFromDart(session: session) {
+            Session.current?.backPreview(phase: a, fraction: b, fromRight: c == 1)
+        }
+    }
     if type == -73 {
         return callFromDart(session: session) {
             Session.current?.graph.renderer.submittedEntrances(at: a, interval: b)
         }
     }
-    if type == -70 || type == -71 || type == -72 {
+    if type == -70 || type == -71 || type == -72 || type == -75 {
         guard length >= 0, text != nil || length == 0 else {
             return callFromDart(session: session) { HostLog.write("error: invalid event text") }
         }
         let string = String(decoding: UnsafeBufferPointer(start: text, count: Int(length)), as: UTF8.self)
         return callFromDart(session: session) {
-            if type == -70 {
+            if type == -75, let current = Session.current {
+                current.graph.graph.handlingEvent {
+                    current.transfer.event(session: current, node: node, phase: a, x: b, y: c, text: string)
+                }
+            } else if type == -70 {
                 Session.current?.key(node: node, scalar: a, modifiers: b, phase: c, characters: string)
             } else if type == -72 {
                 Session.current?.setLocale(string)

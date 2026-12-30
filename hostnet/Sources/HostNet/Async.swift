@@ -3,7 +3,7 @@
 import FoundationNetworking
 
 /// One value that comes later, before or after somebody waits for it.
-private final class Later<Value: Sendable>: @unchecked Sendable {
+final class Later<Value: Sendable>: @unchecked Sendable {
     private let lock = NSLock()
     private var result: Result<Value, Error>?
     private var waiter: CheckedContinuation<Value, Error>?
@@ -95,30 +95,37 @@ extension URLSession {
 /// Corelibs may deliver data and even finish the task before a response
 /// decision returns. Keep these events private until the policy allows them.
 final class Forwarder: NSObject, FoundationNetworking.URLSessionDataDelegate,
-                               FoundationNetworking.URLSessionDownloadDelegate, FoundationNetworking.URLSessionWebSocketDelegate, @unchecked Sendable {
+                               FoundationNetworking.URLSessionDownloadDelegate, @unchecked Sendable {
     let stream: ByteStream?
     let delegate: URLSessionDelegate?
+    private let reportsInvalidation: Bool
     private var taskDelegate: URLSessionTaskDelegate? { delegate as? URLSessionTaskDelegate }
     private var dataDelegate: URLSessionDataDelegate? { delegate as? URLSessionDataDelegate }
-    func urlSession(_ session: FoundationNetworking.URLSession, webSocketTask: URLSessionWebSocketTask, didOpenWithProtocol protocolName: String?) {
-        (delegate as? URLSessionWebSocketDelegate)?.urlSession(session as! URLSession, webSocketTask: webSocketTask, didOpenWithProtocol: protocolName)
-    }
-
-    func urlSession(_ session: FoundationNetworking.URLSession, webSocketTask: URLSessionWebSocketTask, didCloseWith closeCode: URLSessionWebSocketTask.CloseCode, reason: Data?) {
-        (delegate as? URLSessionWebSocketDelegate)?.urlSession(session as! URLSession, webSocketTask: webSocketTask, didCloseWith: closeCode, reason: reason)
-    }
-
     private var downloads: URLSessionDownloadDelegate? { delegate as? URLSessionDownloadDelegate }
     private struct Pending {
         var pieces: [Data] = []
         var finished = false
         var error: Error?
     }
+    private struct Upload {
+        let answer: @Sendable (Data?, URLResponse?, Error?) -> Void
+        let expected: Int64
+        var sent: Int64 = 0
+        var body = Data()
+    }
     private let lock = NSLock()
     private var pending: [Int: Pending] = [:]
     private var rejected: Set<Int> = []
+    private var uploads: [Int: Upload] = [:]
     private var hasAnswer = false
-    init(stream: ByteStream?, delegate: URLSessionDelegate?) { (self.stream, self.delegate) = (stream, delegate) }
+    init(stream: ByteStream?, delegate: URLSessionDelegate?, reportsInvalidation: Bool) {
+        (self.stream, self.delegate, self.reportsInvalidation) = (stream, delegate, reportsInvalidation)
+    }
+
+    func completeUpload(_ task: URLSessionUploadTask, expected: Int64,
+                        completion: @escaping @Sendable (Data?, URLResponse?, Error?) -> Void) {
+        lock.withLock { uploads[task.taskIdentifier] = Upload(answer: completion, expected: expected) }
+    }
 
     func urlSession(_ transport: FoundationNetworking.URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse, completionHandler: @escaping @Sendable (URLSession.ResponseDisposition) -> Void) {
         let session = transport as! URLSession
@@ -144,6 +151,7 @@ final class Forwarder: NSObject, FoundationNetworking.URLSessionDataDelegate,
                 if held.finished { finish(session, dataTask, decision == .allow ? held.error : URLError(.cancelled)) }
             }
         }
+        if lock.withLock({ uploads[id] != nil }) { return decide(.allow) }
         guard let dataDelegate else { return decide(.allow) }
         dataDelegate.urlSession(session, dataTask: dataTask, didReceive: response, completionHandler: decide)
     }
@@ -159,6 +167,14 @@ final class Forwarder: NSObject, FoundationNetworking.URLSessionDataDelegate,
     }
 
     private func deliver(_ session: URLSession, _ task: URLSessionDataTask, _ data: Data) {
+        let upload = lock.withLock {
+            if uploads[task.taskIdentifier] != nil {
+                uploads[task.taskIdentifier]?.body.append(data)
+                return true
+            }
+            return false
+        }
+        if upload { return }
         if let stream { stream.push(data) }
         else { dataDelegate?.urlSession(session, dataTask: task, didReceive: data) }
     }
@@ -179,17 +195,37 @@ final class Forwarder: NSObject, FoundationNetworking.URLSessionDataDelegate,
 
     private func finish(_ session: URLSession, _ task: URLSessionTask, _ error: Error?) {
         if let stream { stream.end(error ?? (lock.withLock { hasAnswer } ? nil : URLError(.badServerResponse))) }
+        else if lock.withLock({ uploads[task.taskIdentifier] != nil }) {
+            notifyUploadProgress(session, task, count: 0, sent: task.countOfBytesSent, expected: task.countOfBytesExpectedToSend)
+            if let result = lock.withLock({ uploads.removeValue(forKey: task.taskIdentifier) }) {
+                let failure = error ?? (task.response == nil ? URLError(.badServerResponse) : nil)
+                result.answer(failure == nil ? result.body : nil, task.response, failure)
+            }
+        }
         else { taskDelegate?.urlSession(session, task: task, didCompleteWithError: error) }
     }
 
     func urlSession(_ transport: FoundationNetworking.URLSession, didBecomeInvalidWithError error: Error?) {
         let session = transport as! URLSession
-        if stream == nil { delegate?.urlSession(session, didBecomeInvalidWithError: error) }
+        if stream == nil && reportsInvalidation { session.transportInvalidated(error) }
     }
 
     func urlSession(_ transport: FoundationNetworking.URLSession, task: URLSessionTask, didSendBodyData count: Int64, totalBytesSent sent: Int64, totalBytesExpectedToSend expected: Int64) {
         let session = transport as! URLSession
-        taskDelegate?.urlSession(session, task: task, didSendBodyData: count, totalBytesSent: sent, totalBytesExpectedToSend: expected)
+        notifyUploadProgress(session, task, count: count, sent: sent, expected: expected)
+    }
+
+    private func notifyUploadProgress(_ session: URLSession, _ task: URLSessionTask, count: Int64, sent: Int64, expected: Int64) {
+        let progress: (Int64, Int64) = lock.withLock {
+            guard let upload = uploads[task.taskIdentifier] else { return (count, expected) }
+            let delta = max(0, sent - upload.sent)
+            if delta > 0 { uploads[task.taskIdentifier]?.sent = sent }
+            return (delta, expected > 0 ? expected : upload.expected)
+        }
+        guard progress.0 > 0 else { return }
+        let observer = (task.delegate as? URLSessionTaskDelegate) ?? taskDelegate
+        observer?.urlSession(session, task: task, didSendBodyData: progress.0,
+                             totalBytesSent: sent, totalBytesExpectedToSend: progress.1)
     }
 
     func urlSession(_ transport: FoundationNetworking.URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
@@ -255,6 +291,12 @@ final class Forwarder: NSObject, FoundationNetworking.URLSessionDataDelegate,
 extension URLSession {
     /// Uses a connection of its own. What has come and is not read yet waits in memory: Foundation cannot hold the server back here.
     public func bytes(for request: URLRequest, delegate: URLSessionTaskDelegate? = nil) async throws -> (AsyncBytes, URLResponse) {
+#if os(Android)
+        if background != nil {
+            NSLog("Background URLSession does not support bytes(for:)")
+            throw URLError(.unsupportedURL)
+        }
+#endif
         let answer = Later<URLResponse>()
         let stream = ByteStream { answer.set($0) }
         let session = URLSession(configuration: configuration, delegate: delegate ?? policy, delegateQueue: nil, stream: stream)

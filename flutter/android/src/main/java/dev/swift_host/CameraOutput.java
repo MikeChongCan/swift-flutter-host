@@ -44,11 +44,19 @@ public final class CameraOutput extends ContentProvider {
         new Intent(MediaStore.ACTION_IMAGE_CAPTURE).resolveActivity(pm) != null;
   }
 
+  static boolean declaresCamera(Context context) {
+    try {
+      String[] permissions = context.getPackageManager().getPackageInfo(context.getPackageName(),
+          PackageManager.GET_PERMISSIONS).requestedPermissions;
+      return permissions != null && Arrays.asList(permissions).contains(Manifest.permission.CAMERA);
+    } catch (PackageManager.NameNotFoundException error) {
+      return false;
+    }
+  }
+
   static void begin(Activity activity, int id) throws Exception {
     if (!available(activity)) throw new IllegalStateException();
-    String[] permissions = activity.getPackageManager().getPackageInfo(activity.getPackageName(),
-        PackageManager.GET_PERMISSIONS).requestedPermissions;
-    if (permissions != null && Arrays.asList(permissions).contains(Manifest.permission.CAMERA) &&
+    if (declaresCamera(activity) &&
         activity.checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
       activity.requestPermissions(new String[]{Manifest.permission.CAMERA}, Activities.code(id));
     } else capture(id);

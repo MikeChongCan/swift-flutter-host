@@ -80,6 +80,7 @@ class MainActivity : FlutterActivity() {
     /** The page that the start asks for. A tap on a notification starts the app as its icon does, so after the page `notify` the icon opens that page again. */
     private fun page(): String? {
         val pages = getSharedPreferences("pages", MODE_PRIVATE)
+        if (intent.action == Intent.ACTION_SEND || intent.action == Intent.ACTION_SEND_MULTIPLE) return "transfers"
         val page = intent.getStringExtra("cold")
         if (page == null && intent.hasCategory(Intent.CATEGORY_LAUNCHER)) {
             val last = pages.getString("last", null)

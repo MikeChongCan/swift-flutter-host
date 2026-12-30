@@ -1,13 +1,13 @@
 import Foundation
 import SwiftUISymbols
-@_spi(FlutterBackend) import _SwiftUICore
+@_spi(FlutterBackend) @_spi(UIKit) import _SwiftUICore
 
 /// Wire format version 2, little-endian, no padding. A batch is a header and operations; see `Op` and `NodeKind`.
 /// Another major version refuses to start; a minor version only adds operations.
 enum Wire {
     static let magic: UInt32 = 0x3142_4653 // "SFB1"
     static let major: UInt16 = 2
-    static let minor: UInt16 = 13
+    static let minor: UInt16 = 14
 
     /// The byte before a text's spacing. Each feature has its own bit; `_TextFlag` in text.dart has the same list.
     enum TextFlag {
@@ -64,9 +64,11 @@ enum Wire {
         case fieldTypography = 0xad
         case spokenSpelling = 0xae
         case fieldBorderShape = 0xaf
-        /// Per-symbol motion on a subtree. Zero restores the normal painting.
-        case symbolTransition = 0xb0
+        /// Optional editor attributes follow text field content. All offsets are UTF-16.
+        case fieldStyles = 0xb0
         case clipOptions = 0xb1
+        /// Per-symbol motion on a subtree. Zero restores the normal painting.
+        case symbolTransition = 0xb2
     }
 
     /// What Dart can do for a screen reader. It asks for it by the place in the list (Session.Event.accessibilityAction).
@@ -379,6 +381,7 @@ struct ByteWriter {
         if scroll.snaps { behavior |= 16 }
         if scroll.animatesScrollRequest { behavior |= 32 }
         if scroll.refreshTitleHeight > 0 { behavior |= 64 }
+        if scroll.correctsScrollLayout { behavior |= 128 }
         u8(behavior)
         // From the origin of the scroll view: the margins before the content are in it.
         f32(scroll.contentOrigin.x + scroll.contentSize.width)
@@ -455,7 +458,11 @@ struct ByteWriter {
             flags |= 2
         } else if let style = font.textStyle {
             let metrics = TypeScale.metrics(style)
-            let extra = ((font.nominalSize ?? font.size) * (metrics.pitch - metrics.size) / metrics.size).rounded()
+            let size = font.nominalSize ?? font.size
+            let scale = FontScale.forStyle(style)
+            let pitch = scale.points.firstIndex(of: size).map { scale.scaled(metrics.pitch, index: $0) }
+                ?? size * metrics.pitch / metrics.size
+            let extra = (pitch - size).rounded()
             flags |= UInt8(min(63, max(1, extra))) << 2
         }
         u8(flags)
@@ -763,7 +770,8 @@ extension ResolvedTextField {
         switch contentType {
         case "URL": "url"
         case "emailAddress": "email"
-        case "username", "password", "newPassword", "oneTimeCode", "telephoneNumber": contentType ?? ""
+        case "addressCity", "addressState", "countryName", "name", "givenName", "familyName", "nickname", "organizationName", "jobTitle", "fullStreetAddress",
+             "postalCode", "creditCardNumber", "username", "password", "newPassword", "oneTimeCode", "telephoneNumber": contentType ?? ""
         default: ""
         }
     }
@@ -772,8 +780,8 @@ extension ResolvedTextField {
         var parts = font.unsupportedParts
         if keyboardType != 0 && inputKeyboard == 0 { parts.append("keyboardType") }
         if contentType != nil && autofillHint.isEmpty { parts.append("textContentType") }
-        if lineSpacing != 0 { parts.append("lineSpacing") }
-        if !foregroundRuns.isEmpty || !styleRuns.isEmpty { parts.append("styled runs") }
+        if styleRuns.contains(where: { $0.preview != nil || $0.shows != .always }) { parts.append("live editor previews") }
+        for run in styleRuns { if let font = run.font { parts += font.unsupportedParts } }
         if showsLineNumbers { parts.append("line numbers") }
         if showsFindNavigator { parts.append("findNavigator") }
         if showsFormattingControls { parts.append("formatting controls") }

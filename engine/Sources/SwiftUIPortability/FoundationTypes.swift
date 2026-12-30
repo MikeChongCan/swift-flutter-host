@@ -17,6 +17,7 @@ open class NSItemProvider: NSObject, @unchecked Sendable {
 
     private struct Representation {
         let type: String
+        var visibility: RepresentationVisibility
         let fileOptions: FileOptions
         let loadData: LoadHandler
         let loadFile: FileLoadHandler?
@@ -41,7 +42,7 @@ open class NSItemProvider: NSObject, @unchecked Sendable {
         case let url as URL: registerURL(url)
         case let url as NSURL: registerURL(url as URL)
         case let data as Data: registerData(data, type: "public.data")
-        default: registerString(String(describing: object))
+        default: NSLog("NSItemProvider: unsupported object type. Register a data or file representation.")
         }
     }
 
@@ -105,9 +106,19 @@ open class NSItemProvider: NSObject, @unchecked Sendable {
         return concrete.conforms(to: requested)
     }
 
+    public func registerDataRepresentation(for contentType: UTType, visibility: RepresentationVisibility = .all, loadHandler: @escaping LoadHandler) {
+        registerDataRepresentation(forTypeIdentifier: contentType.identifier, visibility: visibility, loadHandler: loadHandler)
+    }
+
+    public func registerFileRepresentation(for contentType: UTType, visibility: RepresentationVisibility = .all, openInPlace: Bool = false,
+                                           loadHandler: @escaping (@escaping @Sendable (URL?, Bool, (any Error)?) -> Void) -> Progress?) {
+        registerFileRepresentation(forTypeIdentifier: contentType.identifier, fileOptions: openInPlace ? .openInPlace : [],
+                                   visibility: visibility, loadHandler: loadHandler)
+    }
+
     public func registerDataRepresentation(forTypeIdentifier typeIdentifier: String, visibility: RepresentationVisibility, loadHandler: @escaping LoadHandler) {
         lock.lock(); defer { lock.unlock() }
-        representations.append(Representation(type: typeIdentifier, fileOptions: [], loadData: loadHandler, loadFile: nil))
+        representations.append(Representation(type: typeIdentifier, visibility: visibility, fileOptions: [], loadData: loadHandler, loadFile: nil))
     }
 
     public func registerFileRepresentation(forTypeIdentifier typeIdentifier: String, fileOptions: FileOptions = [], visibility: RepresentationVisibility,
@@ -121,14 +132,36 @@ open class NSItemProvider: NSObject, @unchecked Sendable {
             }
         }
         lock.withLock {
-            representations.append(Representation(type: typeIdentifier, fileOptions: fileOptions, loadData: loadData, loadFile: loadHandler))
+            representations.append(Representation(type: typeIdentifier, visibility: visibility, fileOptions: fileOptions, loadData: loadData, loadFile: loadHandler))
         }
     }
 
     public func registerObject(_ object: Any, visibility: RepresentationVisibility) {
         let other = NSItemProvider(object: object)
         lock.lock(); defer { lock.unlock() }
-        representations += other.representations
+        representations += other.representations.map { entry in
+            var copy = entry
+            copy.visibility = visibility
+            return copy
+        }
+    }
+
+    /// Keep registration order, but strip nonpublic loaders before matching.
+    /// A public representation can have the same type as a private one.
+    @_spi(FlutterBackend) public func publicRepresentations() -> NSItemProvider? {
+        lock.withLock {
+            let visible = representations.filter { $0.visibility == .all }
+            guard !visible.isEmpty else { return nil }
+            let copy = NSItemProvider()
+            copy.name = name
+            copy.representations = visible
+            return copy
+        }
+    }
+
+    @discardableResult
+    public func loadDataRepresentation(for contentType: UTType, completionHandler: @escaping @Sendable (Data?, (any Error)?) -> Void) -> Progress {
+        loadDataRepresentation(forTypeIdentifier: contentType.identifier, completionHandler: completionHandler)
     }
 
     @discardableResult
@@ -142,8 +175,26 @@ open class NSItemProvider: NSObject, @unchecked Sendable {
 
     @discardableResult
     public func loadFileRepresentation(forTypeIdentifier typeIdentifier: String, completionHandler: @escaping @Sendable (URL?, (any Error)?) -> Void) -> Progress {
-        guard let representation = representation(for: typeIdentifier) else {
-            completionHandler(nil, CocoaError(.fileReadUnknown))
+        loadFile(typeIdentifier, openInPlace: false) { url, _, error in completionHandler(url, error) }
+    }
+
+    @discardableResult
+    public func loadFileRepresentation(for contentType: UTType, openInPlace: Bool = false,
+                                       completionHandler: @escaping @Sendable (URL?, Bool, (any Error)?) -> Void) -> Progress {
+        loadFile(contentType.identifier, openInPlace: openInPlace, completionHandler: completionHandler)
+    }
+
+    @discardableResult
+    public func loadInPlaceFileRepresentation(forTypeIdentifier typeIdentifier: String,
+                                              completionHandler: @escaping @Sendable (URL?, Bool, (any Error)?) -> Void) -> Progress {
+        loadFile(typeIdentifier, openInPlace: true, completionHandler: completionHandler)
+    }
+
+    private func loadFile(_ typeIdentifier: String, openInPlace: Bool,
+                          completionHandler: @escaping @Sendable (URL?, Bool, (any Error)?) -> Void) -> Progress {
+        let original = openInPlace ? representation(for: typeIdentifier, fileOptions: .openInPlace) : nil
+        guard let representation = original ?? representation(for: typeIdentifier) else {
+            completionHandler(nil, false, CocoaError(.fileReadUnknown))
             return Progress(totalUnitCount: 0)
         }
         let suffix = UTType(representation.type)?.preferredFilenameExtension
@@ -157,27 +208,30 @@ open class NSItemProvider: NSObject, @unchecked Sendable {
                 try files.createDirectory(at: directory, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
                 defer { try? files.removeItem(at: directory) }
                 try write(url)
-                completionHandler(url, nil)
+                completionHandler(url, false, nil)
             } catch {
-                completionHandler(nil, error)
+                completionHandler(nil, false, error)
             }
         }
         if let loadFile = representation.loadFile {
-            return loadFile { url, _, error in
-                if let error { return completionHandler(nil, error) }
-                guard let url else { return completionHandler(nil, CocoaError(.fileReadUnknown)) }
-                deliver {
-                    let source = url.resolvingSymlinksInPath()
-                    guard source.isFileURL, try source.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
-                        throw CocoaError(.fileReadUnknown)
-                    }
-                    try FileManager.default.copyItem(at: source, to: $0)
+            let allowOriginal = openInPlace && representation.fileOptions.contains(.openInPlace)
+            return loadFile { url, grant, error in
+                if let error { return completionHandler(nil, false, error) }
+                guard let url else { return completionHandler(nil, false, CocoaError(.fileReadUnknown)) }
+                let source = url.resolvingSymlinksInPath()
+                guard source.isFileURL, (try? source.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else {
+                    return completionHandler(nil, false, CocoaError(.fileReadUnknown))
+                }
+                if grant && allowOriginal {
+                    completionHandler(source, true, nil)
+                } else {
+                    deliver { try FileManager.default.copyItem(at: source, to: $0) }
                 }
             } ?? Progress(totalUnitCount: 1)
         }
         return representation.loadData { data, error in
-            if let error { return completionHandler(nil, error) }
-            guard let data else { return completionHandler(nil, CocoaError(.fileReadUnknown)) }
+            if let error { return completionHandler(nil, false, error) }
+            guard let data else { return completionHandler(nil, false, CocoaError(.fileReadUnknown)) }
             deliver { try data.write(to: $0) }
         } ?? Progress(totalUnitCount: 1)
     }
@@ -269,6 +323,9 @@ open class NSItemProvider: NSObject, @unchecked Sendable {
         } ?? Progress(totalUnitCount: 1)
     }
 }
+
+public typealias NSItemProviderRepresentationVisibility = NSItemProvider.RepresentationVisibility
+public typealias NSItemProviderFileOptions = NSItemProvider.FileOptions
 
 /// Activity state for handoff / state restoration (`userActivity`, `onContinueUserActivity`).
 open class NSUserActivity: NSObject, @unchecked Sendable {

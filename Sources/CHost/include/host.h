@@ -135,6 +135,11 @@ SF_FOR_DART int32_t sf_text_channel_send(int64_t engine, const uint8_t *message,
 SF_FOR_DART void sf_text_channel_flush(void);
 /// Main thread. Bind activity services to this graph's engine, or -1 to unbind.
 bool sf_select_engine(int64_t engine);
+#ifdef __ANDROID__
+/// The saved state of the selected Flutter activity. Called only during a Dart call.
+int32_t sf_restore_scene(int32_t scene, uint8_t *bytes, int32_t capacity);
+bool sf_save_scene(const uint8_t *bytes, int32_t length);
+#endif
 
 // MARK: Services of the system
 //
@@ -167,14 +172,19 @@ int32_t sf_read_clipboard(const uint8_t **text, int32_t *length);
 /// Flutter plays nothing for success, warning and error before Android 11.
 bool sf_has_notification_haptics(void);
 
-/// Shows the system's picker for photos and videos and returns at once; main thread only. `done` is called once if this returns DONE, on any
-/// thread: UTF-8, valid during the call. `url` NULL: nothing was chosen. It is a content: address on Android and a path on Windows. The MIME
-/// type and the name can be NULL.
 typedef void (*sf_picked_fn)(int32_t id, const uint8_t *url, int32_t url_length, const uint8_t *type, int32_t type_length, const uint8_t *name, int32_t name_length);
 typedef void (*sf_activity_fn)(int32_t, const uint8_t *, int32_t);
 bool sf_activity(int32_t id, const uint8_t *data, int32_t size, sf_activity_fn done);
 bool sf_activity_register(void *java);
+/// Presents on the main thread and returns at once. On DONE, `done` is called once on any thread.
+#ifdef __ANDROID__
+/// UTF-8 JSON entries (url, type, name), or NULL on cancellation. A zero limit uses the system maximum.
+typedef void (*sf_picked_batch_fn)(int32_t id, const uint8_t *data, int32_t length);
+int32_t sf_pick_media_batch(int32_t id, bool images, bool videos, int32_t limit, bool ordered, sf_picked_batch_fn done);
+#else
+/// The UTF-8 path is valid during the call. NULL means cancellation.
 int32_t sf_pick_media(int32_t id, bool images, bool videos, sf_picked_fn done);
+#endif
 /// Android: writes what a content: address stands for to a file. Not on the main thread, it can take long.
 int32_t sf_copy_media(const uint8_t *url, int32_t url_length, const uint8_t *path, int32_t path_length);
 
@@ -246,8 +256,8 @@ enum {
     SF_HANDLED_KEY = 16,
     /// Report submission of this batch's new entrances.
     SF_REPORT_SUBMISSION = 32,
-    /// The local drag started, or the drop target accepted its latest location.
-    SF_HANDLED_LOCAL_TRANSFER = 64,
+    /// The target accepted the current drag event.
+    SF_HANDLED_DRAG = 64,
 };
 
 enum { SF_TEXT_FROM_APP = 1, SF_TEXT_TRANSFORMED = 2 };

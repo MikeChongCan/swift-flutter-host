@@ -132,5 +132,26 @@ private enum Media: Transferable, Equatable {
         #expect(chosen.map { $0?.supportedContentTypes } == [[.jpeg], [.jpeg]], "the same photo again is a new choice")
         #expect(host.backend.fileDialogs.count == 3)
     }
+
+    private struct Several: View {
+        @State var items: [PhotosPickerItem] = []
+        let changed: ([PhotosPickerItem]) -> Void
+        var body: some View {
+            PhotosPicker(selection: $items, maxSelectionCount: 2) { Text("pick") }
+                .onChange(of: items) { changed($1) }
+        }
+    }
+
+    @Test func aFileDialogReceivesTheMultiSelectionRequestAndEnforcesTheLimit() {
+        var chosen: [[UTType]] = []
+        let host = TestHost(Several { chosen = $0.map(\.supportedContentTypes) })
+        let files = ["/a.png", "/b.jpeg", "/c.gif"].map { URL(fileURLWithPath: $0) }
+        host.backend.pickedFiles = files
+        host.tap("pick")
+        #expect(host.backend.fileDialogs.last?.allowsMultipleSelection == true && chosen.isEmpty)
+        host.backend.pickedFiles = Array(files.prefix(2))
+        host.tap("pick")
+        #expect(chosen == [[.png], [.jpeg]])
+    }
 }
 #endif

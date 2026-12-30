@@ -31,118 +31,11 @@ public struct DropConfiguration {
     }
 }
 
-public struct DropSession: Identifiable, CustomDebugStringConvertible {
-    public struct ID: Hashable, Sendable {
-        let value: UUID
-    }
-
-    public enum Phase: Hashable, Sendable {
-        case entering, active, exiting
-        case ended(DropOperation)
-        case dataTransferCompleted
-    }
-
-    public struct LocalSession {
-        let itemIDs: [AnyHashable]
-
-        public func draggedItemIDs<ItemID: Hashable>(for type: ItemID.Type) -> [ItemID] {
-            itemIDs.compactMap { $0.base as? ItemID }
-        }
-    }
-
-    public let id: ID
-    public let localSession: LocalSession?
-    public let suggestedOperations: DropOperation.Set
-    public var location: CGPoint
-    public var size: CGSize
-    public var phase: Phase
-    public var itemsCount: Int
-    public var debugDescription: String { "DropSession(\(phase), \(itemsCount) items at \(location))" }
-}
-
-/// In-process drag data. The providers remain available for representations and legacy drop handlers.
-@_spi(FlutterBackend) public struct LocalDragPayload {
-    public let providers: [AnyObject]
-    let values: [Any]
-    let itemIDs: [AnyHashable]
-    let reorderContainer: ReorderContainerIdentity?
-    let id: DragSession.ID
-    public internal(set) var operations: DropOperation.Set = .copy
-    var notify: (@MainActor (DragSession) -> Void)?
-
-    init(providers: [AnyObject], values: [Any] = [], itemIDs: [AnyHashable] = [],
-         reorderContainer: ReorderContainerIdentity? = nil, id: DragSession.ID = .init()) {
-        self.providers = providers
-        self.values = values
-        self.itemIDs = itemIDs
-        self.reorderContainer = reorderContainer
-        self.id = id
-    }
-
-    var itemCount: Int { reorderContainer == nil ? providers.count : itemIDs.count }
-
-    @MainActor public func report(_ phase: DragSession.Phase) {
-        notify?(DragSession(id: id, phase: phase, itemIDs: itemIDs))
-    }
-
-    public func session(at location: CGPoint, in size: CGSize, phase: DropSession.Phase) -> DropSession {
-        DropSession(id: .init(value: id.value), localSession: .init(itemIDs: itemIDs), suggestedOperations: operations,
-                    location: location, size: size, phase: phase, itemsCount: itemCount)
-    }
-
-    public func accepted(by configuration: DropConfiguration) -> Self {
-        guard let limit = configuration.acceptedItemCount else { return self }
-        let count = max(0, limit)
-        // An identifier associated with a provider exists only for typed, identified payloads.
-        var accepted = Self(providers: Array(providers.prefix(count)), values: Array(values.prefix(count)),
-                            itemIDs: Array(itemIDs.prefix(count)), reorderContainer: reorderContainer, id: id)
-        accepted.operations = operations
-        accepted.notify = notify
-        return accepted
-    }
-}
-
-extension _DropHandler {
-    func acceptsLocal(_ payload: LocalDragPayload, types: [String]) -> Bool {
-        payload.providers.contains { item in
-            guard let provider = item as? NSItemProvider else { return false }
-            return types.contains { provider.hasItemConformingToTypeIdentifier($0) }
-        }
-    }
-
-    func performLocal(_ payload: LocalDragPayload, session: DropSession, types: [String],
-                      completion: @escaping @MainActor (Bool) -> Void) {
-        completion(perform(providers: payload.providers, location: session.location, types: types))
-    }
-}
-
-@_spi(FlutterBackend) @MainActor public struct LocalDropDestination {
-    let handler: any _DropHandler
-    let types: [String]
-    let configure: (@MainActor (DropSession) -> DropConfiguration)?
-    let notify: (@MainActor (DropSession) -> Void)?
-
-    public func accepts(_ payload: LocalDragPayload) -> Bool { handler.acceptsLocal(payload, types: types) }
-
-    public func configuration(for session: DropSession, payload: LocalDragPayload) -> DropConfiguration {
-        let defaultOperation: DropOperation = payload.operations.contains(.copy) ? .copy : .move
-        return configure?(session) ?? .init(operation: defaultOperation)
-    }
-
-    public func report(_ session: DropSession) { notify?(session) }
-
-    public func perform(payload: LocalDragPayload, session: DropSession,
-                        completion: @escaping @MainActor (Bool) -> Void) {
-        guard handler.acceptsLocal(payload, types: types) else { completion(false); return }
-        handler.performLocal(payload, session: session, types: types, completion: completion)
-    }
-}
-
 private struct DragContainerEntry {
     let itemType: ObjectIdentifier
     let idType: ObjectIdentifier
     let namespace: Namespace.ID?
-    let payload: @MainActor ([AnyHashable]) -> LocalDragPayload?
+    let payload: @MainActor ([AnyHashable]) -> _DragPayload?
 }
 
 private struct DragSelectionEntry {
@@ -211,17 +104,6 @@ extension EnvironmentValues {
 }
 
 @MainActor
-func transferableDragPayload<T: Transferable>(_ items: [T], itemIDs: [AnyHashable] = []) -> LocalDragPayload {
-    let providers = items.map { item in
-        let provider = NSItemProvider()
-        let value = UncheckedSendable(item)
-        provider.register(value.value)
-        return provider
-    }
-    return LocalDragPayload(providers: providers, values: items, itemIDs: itemIDs)
-}
-
-@MainActor
 func selectedDragItemIDs(startingWith id: AnyHashable, idType: ObjectIdentifier, namespace: Namespace.ID?, in environment: EnvironmentValues) -> [AnyHashable] {
     let selection = environment.dragSelection.last { $0.idType == idType && $0.namespace == namespace }?.selection() ?? []
     var seen: Set<AnyHashable> = []
@@ -230,15 +112,32 @@ func selectedDragItemIDs(startingWith id: AnyHashable, idType: ObjectIdentifier,
 
 @MainActor
 private func containerPayload<ItemID: Hashable>(for id: ItemID, itemType: ObjectIdentifier?,
-                                               namespace: Namespace.ID?, in environment: EnvironmentValues) -> (() -> LocalDragPayload?)? {
+                                               namespace: Namespace.ID?, in environment: EnvironmentValues) -> (() -> _DragPayload?)? {
     let idType = ObjectIdentifier(ItemID.self)
     guard let container = environment.dragContainers.last(where: {
         $0.idType == idType && $0.namespace == namespace && (itemType == nil || itemType == $0.itemType)
     }) else { return nil }
     return {
         let ids = selectedDragItemIDs(startingWith: AnyHashable(id), idType: idType, namespace: namespace, in: environment)
-        return container.payload(ids)
+        guard var payload = container.payload(ids) else { return nil }
+        payload.index = payload.ids.firstIndex(of: id) ?? 0
+        return payload
     }
+}
+
+@MainActor
+func identifiedDragPayload<Item: Transferable, ItemID: Hashable>(
+    _ item: Item?, id: KeyPath<Item, ItemID>, namespace: Namespace.ID?, in environment: EnvironmentValues
+) -> _DragPayload? {
+    guard let item else { return nil }
+    let identifier = item[keyPath: id]
+    if let container = containerPayload(for: identifier, itemType: ObjectIdentifier(Item.self),
+                                        namespace: namespace, in: environment) {
+        return container()
+    }
+    var result = _DragPayload(items: [item])
+    result.ids = [AnyHashable(identifier)]
+    return result
 }
 
 extension View {
@@ -277,7 +176,9 @@ extension View {
                                        namespace: namespace) { ids in
             let items = Array(payload(ids.compactMap { $0.base as? ItemID }))
             guard !items.isEmpty else { return nil }
-            return transferableDragPayload(items, itemIDs: items.map { AnyHashable($0[keyPath: itemID]) })
+            var result = _DragPayload(items: items)
+            result.ids = items.map { AnyHashable($0[keyPath: itemID]) }
+            return result
         }
         return transformEnvironment(\.dragContainers) { $0.append(entry) }
     }
@@ -295,7 +196,11 @@ extension View {
         containerItemID: ItemID, containerNamespace: Namespace.ID? = nil
     ) -> some View {
         modifier(_DragModifier(makePayload: { environment in
-            containerPayload(for: containerItemID, itemType: nil, namespace: containerNamespace, in: environment)?()
+            guard let payload = containerPayload(for: containerItemID, itemType: nil, namespace: containerNamespace, in: environment) else {
+                UnsupportedNotes.shared.add("draggable: no matching drag container")
+                return nil
+            }
+            return payload()
         }))
     }
 
@@ -304,13 +209,7 @@ extension View {
         _ payload: @escaping @MainActor () -> Item?
     ) -> some View {
         modifier(_DragModifier(makePayload: { environment in
-            guard let item = payload() else { return nil }
-            let identifier = item[keyPath: id]
-            if let container = containerPayload(for: identifier, itemType: ObjectIdentifier(itemType),
-                                                namespace: containerNamespace, in: environment) {
-                return container()
-            }
-            return transferableDragPayload([item], itemIDs: [AnyHashable(identifier)])
+            identifiedDragPayload(payload(), id: id, namespace: containerNamespace, in: environment)
         }))
     }
 

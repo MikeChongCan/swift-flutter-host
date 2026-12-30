@@ -11,15 +11,18 @@ protocol UnaryLayoutModifier: ViewModifier where Body == Never {
     /// differently (an offset, a position, a fixed frame's alignment): then placement follows the
     /// current parameters through an attribute of its own.
     static var placesIndependently: Bool { get }
+    static var reflectsHorizontally: Bool { get }
     func makeComputer(child: LayoutComputer, path: ViewPath, tracer: UpdateTracer) -> UnaryLayoutComputer
 }
 
 extension UnaryLayoutModifier {
     static var placesIndependently: Bool { false }
+    static var reflectsHorizontally: Bool { false }
 
     public static func _makeView(modifier: _GraphValue<Self>, inputs: _ViewInputs, body: @escaping @MainActor (_ViewInputs) -> _ViewOutputs) -> _ViewOutputs {
         let tracer = inputs.tracer
-        return inputs.makeUnaryLayout(component: pathComponent, separatePlacement: placesIndependently, body: body) { child, path in
+        return inputs.makeUnaryLayout(component: pathComponent, separatePlacement: placesIndependently,
+                                      reflectsHorizontally: reflectsHorizontally, body: body) { child, path in
             // Read through the projection: the layout's own cut-off (same placement) is enough.
             modifier.value.makeComputer(child: child, path: path, tracer: tracer)
         }
@@ -50,6 +53,7 @@ public struct _PaddingLayout: UnaryLayoutModifier, Equatable {
     public var edges: Edge.Set
     public var insets: EdgeInsets?
     static var pathComponent: String { "padding" }
+    static var reflectsHorizontally: Bool { true }
 
     func makeComputer(child: LayoutComputer, path: ViewPath, tracer: UpdateTracer) -> UnaryLayoutComputer {
         PaddingComputer(insets: insets ?? EdgeInsets(edges, 16), child: child, path: path, tracer: tracer)
@@ -145,6 +149,7 @@ public struct _FrameLayout: UnaryLayoutModifier, Equatable {
     let alignment: Alignment
     static var pathComponent: String { "frame" }
     static var placesIndependently: Bool { true }
+    static var reflectsHorizontally: Bool { true }
 
     func makeComputer(child: LayoutComputer, path: ViewPath, tracer: UpdateTracer) -> UnaryLayoutComputer {
         FrameComputer(width: width, height: height, alignment: alignment, child: child, path: path, tracer: tracer)
@@ -200,6 +205,7 @@ public struct _FlexFrameLayout: UnaryLayoutModifier, Equatable {
     let minHeight, idealHeight, maxHeight: CGFloat?
     let alignment: Alignment
     static var pathComponent: String { "frame" }
+    static var reflectsHorizontally: Bool { true }
 
     func makeComputer(child: LayoutComputer, path: ViewPath, tracer: UpdateTracer) -> UnaryLayoutComputer {
         FlexFrameComputer(layout: self, child: child, path: path, tracer: tracer)
@@ -394,6 +400,7 @@ public struct _OffsetEffect: UnaryLayoutModifier, Equatable {
     let offset: CGSize
     static var pathComponent: String { "offset" }
     static var placesIndependently: Bool { true }
+    static var reflectsHorizontally: Bool { true }
 
     func makeComputer(child: LayoutComputer, path: ViewPath, tracer: UpdateTracer) -> UnaryLayoutComputer {
         OffsetComputer(offset: offset, child: child, path: path, tracer: tracer)

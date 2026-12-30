@@ -10,10 +10,12 @@ Swift compiles only your files.
 
 | File | For apps on | Your computer |
 |---|---|---|
-| `swift-flutter-host-<version>-android-arm64-swift6.4.4.tar.gz` | Android arm64, from Android 9 | Linux x64, Mac with Apple chip |
+| `swift-flutter-host-<version>-android-arm64-swift6.4.4.tar.gz` | Android `arm64-v8a`, from Android 9 | Linux x64, Mac with Apple chip |
+| `swift-flutter-host-<version>-android-x86_64-swift6.4.4.tar.gz` | Android `x86_64`, from Android 9 | Linux x64, Mac with Apple chip |
+| `swift-flutter-host-<version>-android-armv7-swift6.4.4.tar.gz` | Android `armeabi-v7a`, from Android 9 | Linux x64, Mac with Apple chip |
 | `swift-flutter-host-<version>-windows-x64-swift6.4.4.zip` | Windows x64 | Windows x64 |
 | `todo-example-<version>-android-arm64.apk` | [Todo](../examples/todo/README.md#install-on-android) for Android arm64, from Android 9 | Install directly on the phone |
-| `SHA256SUMS` | Checksums for both archives and the APK | Any |
+| `SHA256SUMS` | Checksums for the archives and the APK | Any |
 
 **The Swift version must match exactly.** Swift modules can be read only by the compiler that made them. Take Swift 6.4.4 from
 [swift.org](https://www.swift.org/install); on a Mac, Xcode's own Swift does not work. With another version the tools stop with a clear error.
@@ -43,6 +45,10 @@ The first line of `SHA256SUMS` names the commit. If a check of canary fails, it 
 flutter build windows
 ```
 
+The Android build tools select the ABI from the archive manifest. For a source build, set `SWF_ANDROID_ABI=x86_64` or
+`SWF_ANDROID_ABI=armeabi-v7a` for both commands. Source builds default to `arm64-v8a`. Each command builds one ABI.
+For a CLI project, select the archive with `swf framework android --abi x86_64` or `swf framework android --abi armeabi-v7a`, then run `swf build android`.
+
 `tools/image-assets` copies the pictures of Xcode asset catalogs into the Flutter app (needs Python; see its first lines).
 
 On Windows the app's `CMakeLists.txt` must install the folder `windows/swift-libraries`. See `tests/gate0/app` for a complete app, and
@@ -60,7 +66,7 @@ repository's `LICENSE`. SwiftPM's Git URL dependency reads the manifest at the r
 - On Windows, a module that not every app needs (`Network`, `CryptoKit`, `SwiftData`, `Charts`, …) is linked in parts: only what your code names. If
   a cast such as `value as? any SomeProtocol` fails there but not in a build from the source, link the module as a whole: add
   `-Xlinker /WHOLEARCHIVE:<archive>/lib/<module>.lib` to the command.
-- On Android, use the Flutter plugin from the same archive. It registers the Keychain and media bridges when loading the library.
+- On Android, use the Flutter plugin from the same archive. It registers the Keychain, media and URLSession bridges when loading the library.
   Their C objects are linked directly so the SDK's static-library visibility rules preserve the exports of a source build.
   See [Network](https://github.com/MikeChongCan/swift-flutter-host/blob/main/docs/network-android.md) for TLS and local network permissions.
   `SecureEnclave` still needs the engine's own Java backend.
@@ -87,10 +93,10 @@ The app library keeps its C and JNI exports. Swift implementation symbols are lo
 The linker discards unused sections and folds identical code where addresses are safe to share.
 Use `-Xswiftc -Osize` with a prebuilt archive to optimize just the app for size. Measure frame times before using it on a large scene.
 
-The sample apps limit native dependencies to arm64, matching the Swift target. In existing projects, see
-`defaultConfig.ndk` in Gate 0. Setting only Flutter's target platform can still package other ABIs from dependencies.
-To request an explicit split, append `--split-per-abi` to the APK command. Flutter changes the version code and writes
-`app-arm64-v8a-release.apk`. The usual single APK keeps the original version code and name.
+The sample apps use Gradle's `swiftHostAbi` property for their native dependencies. The APK tool sets it to the same ABI as the Swift library.
+Use the same filter in existing projects. See `defaultConfig.ndk` in Gate 0.
+Append `--split-per-abi` to request an ABI-specific APK name. Flutter changes the version code and writes `app-<abi>-release.apk`.
+The usual single APK keeps the original version code and name.
 Keep R8 enabled for release builds. Uncompressed, aligned native libraries load directly from the APK on Android 9 and later.
 
 ## Android launch trace
@@ -112,7 +118,7 @@ part of the framework is compiled there. It also builds Todo with the Android ar
 On pushes, CI signs the APK with the examples key and checks its certificate. The CI run number is the Android version code.
 Pull requests use a debug key and never publish.
 
-CI checks the version and commit in both archives. The APK has no `manifest.json`, so CI takes it from the same run and includes its checksum in `SHA256SUMS`.
+CI checks the version and commit in the archives. The APK has no `manifest.json`, so CI takes it from the same run and includes its checksum in `SHA256SUMS`.
 Once all checks pass, `tools/publish-release` uploads everything to one hidden draft and checks the uploaded files against the local checksums.
 
 - A push to `main` replaces `canary` with the draft. For a moment there is no

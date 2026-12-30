@@ -2,9 +2,14 @@ import Foundation
 #if canImport(CoreGraphics)
 import CoreGraphics
 #endif
-import _SwiftUICore
+@_spi(UIKit) import _SwiftUICore
 
 @MainActor public protocol UITextInput: AnyObject {}
+
+private func editingName(_ name: String) -> Notification.Name {
+    _ = UIWindow.observeFocus
+    return Notification.Name(name)
+}
 
 public enum UIReturnKeyType: Int, Sendable {
     case `default`, go, google, join, next, route, search, send, yahoo, done, emergencyCall, `continue`
@@ -46,8 +51,8 @@ extension UITextFieldDelegate {
 open class UITextField: UIControl, UITextInput {
     public enum BorderStyle: Int, Sendable { case none, line, bezel, roundedRect }
 
-    public nonisolated static let textDidBeginEditingNotification = Notification.Name("UITextFieldTextDidBeginEditingNotification")
-    public nonisolated static let textDidEndEditingNotification = Notification.Name("UITextFieldTextDidEndEditingNotification")
+    public nonisolated static let textDidBeginEditingNotification = editingName("UITextFieldTextDidBeginEditingNotification")
+    public nonisolated static let textDidEndEditingNotification = editingName("UITextFieldTextDidEndEditingNotification")
     public nonisolated static let textDidChangeNotification = Notification.Name("UITextFieldTextDidChangeNotification")
 
     open weak var delegate: (any UITextFieldDelegate)?
@@ -146,8 +151,8 @@ extension UITextViewDelegate {
 }
 
 open class UITextView: UIScrollView, UITextInput {
-    public nonisolated static let textDidBeginEditingNotification = Notification.Name("UITextViewTextDidBeginEditingNotification")
-    public nonisolated static let textDidEndEditingNotification = Notification.Name("UITextViewTextDidEndEditingNotification")
+    public nonisolated static let textDidBeginEditingNotification = editingName("UITextViewTextDidBeginEditingNotification")
+    public nonisolated static let textDidEndEditingNotification = editingName("UITextViewTextDidEndEditingNotification")
     public nonisolated static let textDidChangeNotification = Notification.Name("UITextViewTextDidChangeNotification")
 
     open var text: String! = "" { didSet { if oldValue != text { invalidateIntrinsicContentSize() } } }
@@ -265,6 +270,7 @@ struct UIKitTextFieldContent: View {
         #endif
         .disabled(!field.isEnabled)
         .accessibilityLabel(Text(verbatim: field.accessibilityLabel ?? ""), isEnabled: field.accessibilityLabel != nil)
+        .environment(\._hasUIKitTextInput, true)
         .focused($focused)
         .onChange(of: field.isFirstResponder, initial: true) { focused = field.isFirstResponder }
         .onChange(of: focused) { _, value in
@@ -300,6 +306,7 @@ struct UIKitTextViewContent: View {
         Group {
             if view.isEditable {
                 TextEditor(text: binding)
+                    .environment(\._hasUIKitTextInput, true)
                     .focused($focused)
                     .onChange(of: view.isFirstResponder, initial: true) { focused = view.isFirstResponder }
                     .onChange(of: focused) { _, value in

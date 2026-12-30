@@ -13,8 +13,38 @@ struct SymbolMetrics {
     let ink: CGRect
     let mirror: Bool
 
+    /// Some actions have a dedicated Material glyph but no entry in the UIKit
+    /// sweep. Use the same glyph's measured counterpart or its symbol family
+    /// for layout only. Regenerating the table can supersede any of these.
+    private static func lookup(_ name: String, _ variant: Int32, _ rtl: Bool, _ size: Double,
+                               _ output: UnsafeMutablePointer<Double>?) -> Int32 {
+        let exact = sf_symbol_metrics(name, variant, rtl, size, output)
+        guard exact < 0 else { return exact }
+        let filled = name.hasSuffix(".fill")
+        let base = filled ? String(name.dropLast(5)) : name
+        let reference: String
+        switch base {
+        case "person.crop.circle.badge.minus": reference = "person.badge.minus"
+        case "pencil.tip.crop.circle": reference = "hand.draw"
+        case "rectangle.stack.badge.plus": reference = "plus.rectangle.on.rectangle"
+        case "rectangle.stack.badge.minus": reference = "rectangle.stack"
+        case "calendar.badge.clock": reference = "calendar.badge.plus"
+        case "link.badge.plus": reference = "link"
+        case "person.2.badge.key": reference = "person.badge.key"
+        case "person.2.slash": reference = "person.2"
+        case "star.slash": reference = "star"
+        case "sun.max.trianglebadge.exclamationmark": reference = "sun.max"
+        default: return -1
+        }
+        if filled {
+            let result = sf_symbol_metrics(reference + ".fill", variant, rtl, size, output)
+            if result >= 0 { return result }
+        }
+        return sf_symbol_metrics(reference, variant, rtl, size, output)
+    }
+
     static func contains(_ name: String) -> Bool {
-        sf_symbol_metrics(name, 0, false, 17, nil) >= 0
+        lookup(name, 0, false, 17, nil) >= 0
     }
 
     init?(image: ResolvedImage) {
@@ -27,8 +57,8 @@ struct SymbolMetrics {
         let variant = scale * 9 + Int32(image.weight.cssValue) / 100 - 1
         var values = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
         let result = withUnsafeMutableBytes(of: &values) { bytes in
-            sf_symbol_metrics(name, variant, image.layoutDirection == .rightToLeft,
-                              Double(image.pointSize), bytes.bindMemory(to: Double.self).baseAddress)
+            Self.lookup(name, variant, image.layoutDirection == .rightToLeft,
+                        Double(image.pointSize), bytes.bindMemory(to: Double.self).baseAddress)
         }
         guard result >= 0 else { return nil }
         mirror = result == 1

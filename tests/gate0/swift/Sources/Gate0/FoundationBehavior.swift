@@ -22,6 +22,17 @@ struct FoundationBehavior: View {
     }
 
     private static func run() async -> String {
+        let samples = FoundationComparison.samples()
+        let reference = FoundationComparison.reference
+        var matches = 0
+        for name in Set(samples.keys).union(reference.keys).sorted() {
+            let ok = samples[name] == reference[name]
+            if ok { matches += 1 }
+            sf_log("GATE foundation-comparison \(name) \(ok ? "PASS" : "FAIL") \(samples[name] ?? "missing") expected=\(reference[name] ?? "missing")")
+        }
+        sf_log("GATE foundation-comparison DONE \(matches)/\(Set(samples.keys).union(reference.keys).count)")
+        checkLocalizationComparison()
+
         var passed = 0, total = 0
         func check(_ name: String, _ test: () throws -> Bool) {
             total += 1
@@ -176,10 +187,26 @@ struct FoundationBehavior: View {
             defer { NotificationCenter.default.removeObserver(token) }
             defaults.set(17, forKey: "value")
             let number = defaults.integer(forKey: "value")
+            defaults.set(17, forKey: "value")
+            defaults.set(true, forKey: "flag")
+            defaults.set(Float(1.25), forKey: "float")
+            defaults.set(1.5, forKey: "double")
+            let numeric = defaults.bool(forKey: "flag") && defaults.float(forKey: "float") == 1.25 && defaults.double(forKey: "double") == 1.5
             defaults.set(file, forKey: "file")
             let url = defaults.url(forKey: "file")
             defaults.removeObject(forKey: "value")
-            return number == 17 && url == file && received.withLock { $0.count == 3 && $0.correctThread }
+            defaults.removeObject(forKey: "value")
+            defaults.setPersistentDomain(["value": 42], forName: suite)
+            let restored = defaults.integer(forKey: "value")
+            defaults.removePersistentDomain(forName: suite)
+            let otherSuite = suite + ".independent"
+            guard let other = UserDefaults(suiteName: otherSuite) else { return false }
+            defer { other.removePersistentDomain(forName: otherSuite) }
+            other.set(23, forKey: key)
+            other.set(true, forKey: "flag")
+            let independent = other.integer(forKey: key) == 23 && other.bool(forKey: "flag") && defaults.object(forKey: key) == nil
+            return number == 17 && numeric && url == file && restored == 42 && independent
+                && received.withLock { $0.count == 10 && $0.correctThread }
         }
 
         let textProvider = NSItemProvider(object: "plain text")
@@ -189,10 +216,10 @@ struct FoundationBehavior: View {
                 && !textProvider.hasItemConformingToTypeIdentifier(UTType.image.identifier)
         }
         let text = try? await textProvider.loadItem(forTypeIdentifier: UTType.text.identifier)
-        check("item-async-text") { text as? String == "plain text" }
+        check("item-async-text") { (text as? NSString).map { $0 as String } == "plain text" }
         let fileProvider = NSItemProvider(contentsOf: file)
         let item = try? await fileProvider?.loadItem(forTypeIdentifier: UTType.url.identifier)
-        check("item-async-url") { item as? URL == file }
+        check("item-async-url") { (item as? NSURL).map { $0 as URL } == file }
         let failing = NSItemProvider()
         failing.registerDataRepresentation(forTypeIdentifier: UTType.plainText.identifier, visibility: .all) { finish in
             finish(nil, CocoaError(.fileReadNoPermission))
@@ -220,6 +247,27 @@ struct FoundationBehavior: View {
 
         sf_log("GATE foundation DONE \(passed)/\(total)")
         return "Foundation \(passed)/\(total)"
+    }
+
+    private static func checkLocalizationComparison() {
+        let expected = LocalizationComparison.reference
+        do {
+            let root = try LocalizationComparison.makeBundle()
+            defer { try? FileManager.default.removeItem(at: root) }
+            guard let bundle = Bundle(url: root) else { throw CocoaError(.fileReadCorruptFile) }
+            let values = LocalizationComparison.samples(in: bundle)
+            let names = Set(values.keys).union(expected.keys).sorted()
+            var passed = 0
+            for name in names {
+                let ok = values[name] == expected[name]
+                if ok { passed += 1 }
+                sf_log("GATE foundation-localization \(name) \(ok ? "PASS" : "FAIL") \(values[name] ?? "missing") expected=\(expected[name] ?? "missing")")
+            }
+            sf_log("GATE foundation-localization DONE \(passed)/\(names.count)")
+        } catch {
+            sf_log("GATE foundation-localization fixture FAIL unable to load localization fixture")
+            sf_log("GATE foundation-localization DONE 0/\(expected.count)")
+        }
     }
 }
 

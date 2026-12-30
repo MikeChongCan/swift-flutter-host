@@ -50,6 +50,7 @@ let package = Package(
         .library(name: "SwiftUIPhotosUI", targets: ["SwiftUIPhotosUI"]),
         .library(name: "SwiftUIQuickLook", targets: ["SwiftUIQuickLook"]),
         .library(name: "SwiftUIAuthenticationServices", targets: ["SwiftUIAuthenticationServices"]),
+        .library(name: "SwiftUIBackgroundTasks", targets: ["SwiftUIBackgroundTasks"]),
         .library(name: "SwiftUIUserNotifications", targets: ["SwiftUIUserNotifications"]),
         .executable(name: "Demo", targets: ["Demo"]),
         .executable(name: "ReferenceApp2", targets: ["ReferenceApp2"]),
@@ -71,15 +72,16 @@ let package = Package(
                 .product(name: "SwiftCompilerPlugin", package: "swift-syntax"),
             ]
         ),
-        // Foundation/CoreGraphics types missing from swift-corelibs-foundation (empty on Apple).
+        .target(name: "CPluralRules", linkerSettings: [.linkedLibrary("_FoundationICU", .when(platforms: [.android, .linux]))]),
+        // Foundation/CoreGraphics types missing from swift-corelibs-foundation, and shared localization parsing.
         .target(
-            name: "SwiftUIPortability", dependencies: standIns("CoreGraphics", "CoreTransferable", "UniformTypeIdentifiers"),
+            name: "SwiftUIPortability", dependencies: [.target(name: "CPluralRules", condition: .when(platforms: [.android, .linux]))]
+                + standIns("CoreGraphics", "CoreTransferable", "UniformTypeIdentifiers"),
             linkerSettings: [.linkedLibrary("shell32", .when(platforms: [.windows]))]),
         .target(
             name: "_SwiftUICore",
             dependencies: [
-                "SwiftUIGraph", "SwiftUIMacros",
-                .target(name: "SwiftUIPortability", condition: .when(platforms: nonApple)),
+                "SwiftUIGraph", "SwiftUIMacros", "SwiftUIPortability",
             ] + standIns("UniformTypeIdentifiers", "Combine")
         ),
         .target(name: "SwiftUIHeadless", dependencies: ["_SwiftUICore"]),
@@ -111,6 +113,7 @@ let package = Package(
         // quickLookPreview (`import QuickLook` off Apple platforms, see the target of that name).
         .target(name: "SwiftUIQuickLook", dependencies: ["_SwiftUICore"]),
         .target(name: "SwiftUIAuthenticationServices", dependencies: ["SwiftUIUIKit"]),
+        .target(name: "SwiftUIBackgroundTasks"),
         // Local notifications (`import UserNotifications` off Apple platforms, see the target of that name).
         .target(name: "SwiftUIUserNotifications", dependencies: ["_SwiftUICore"]),
         // A Swift Charts subset (import SwiftUICharts instead of Charts).
@@ -121,6 +124,7 @@ let package = Package(
             name: "SwiftUI",
             dependencies: [
                 "_SwiftUICore",
+                .target(name: "SwiftUIPortability", condition: .when(platforms: nonApple)),
                 .product(name: "HostNet", package: "hostnet", condition: .when(platforms: [.android])),
                 .target(name: "SwiftUIAppKit", condition: .when(platforms: [.macOS])),
                 .target(name: "SwiftUIAndroid", condition: .when(platforms: [.android])),
@@ -144,10 +148,11 @@ let package = Package(
         .executableTarget(name: "Demo", dependencies: ["SwiftUI"]),
 
         .testTarget(name: "SwiftUIGraphTests", dependencies: ["SwiftUIGraph"]),
-        .testTarget(name: "SwiftUICoreTests", dependencies: ["_SwiftUICore", "SwiftUISymbols", "SwiftUICharts", "SwiftUIHeadless"]),
+        .testTarget(name: "SwiftUICoreTests", dependencies: ["_SwiftUICore", "SwiftUISymbols", "SwiftUICharts", "SwiftUIHeadless", "SwiftUIPortability"]),
         .testTarget(name: "SwiftUIUIKitTests", dependencies: ["SwiftUIUIKit", "_SwiftUICore", "SwiftUIHeadless"]),
         .testTarget(name: "SwiftUIPhotosUITests", dependencies: ["SwiftUIPhotosUI", "_SwiftUICore", "SwiftUIHeadless"]),
         .testTarget(name: "SwiftUIQuickLookTests", dependencies: ["SwiftUIQuickLook", "_SwiftUICore", "SwiftUIHeadless"]),
+        .testTarget(name: "SwiftUIBackgroundTasksTests", dependencies: ["SwiftUIBackgroundTasks"]),
         .testTarget(name: "SwiftUIUserNotificationsTests", dependencies: ["SwiftUIUserNotifications", "_SwiftUICore"]),
         .testTarget(
             name: "ParityTests",
@@ -177,6 +182,7 @@ if standIns {
         .library(name: "PhotosUI", targets: ["PhotosUI"]),
         .library(name: "QuickLook", targets: ["QuickLook"]),
         .library(name: "AuthenticationServices", targets: ["AuthenticationServices"]),
+        .library(name: "BackgroundTasks", targets: ["BackgroundTasks"]),
         .library(name: "UserNotifications", targets: ["UserNotifications"]),
         // Foundation APIs swift-corelibs-foundation lacks (trash, bookmarks, file coordination, Markdown
         // attributed strings, …), for libraries that don't import SwiftUI.
@@ -226,6 +232,7 @@ if standIns {
         // QuickLook: SwiftUIQuickLook under Apple's module name.
         .target(name: "QuickLook", dependencies: ["SwiftUIQuickLook"]),
         .target(name: "AuthenticationServices", dependencies: ["SwiftUIAuthenticationServices"]),
+        .target(name: "BackgroundTasks", dependencies: ["SwiftUIBackgroundTasks"]),
         // UserNotifications: SwiftUIUserNotifications under Apple's module name.
         .target(name: "UserNotifications", dependencies: ["SwiftUIUserNotifications"]),
         .target(name: "COpenCombineHelpers"),
@@ -309,11 +316,13 @@ if !crossCompiling {
         .testTarget(name: "SwiftUIAppKitTests", dependencies: ["SwiftUI"]),
     ]
 } else {
+    package.products += [.library(name: "dnssd", targets: ["dnssd"])]
+    package.targets += [.target(name: "dnssd")]
     package.products += [.library(name: "Security", targets: ["Security"])]
     package.targets += [.target(name: "Security", dependencies: [
         "CSecurityAndroid", "_SwiftUICore", .product(name: "ServerTrust", package: "hostnet"),
     ])]
-    package.targets.first { $0.name == "Network" }?.dependencies.append("Security")
+    package.targets.first { $0.name == "Network" }?.dependencies.append(contentsOf: ["Security", "dnssd"])
     // SecretService on Android: the same API over the bridge's store (CSwiftUIAndroid's secrets.c), which the Android
     // Keystore encrypts.
     package.targets += [
@@ -339,7 +348,17 @@ if !crossCompiling {
 if Context.environment["SWIFTUI_CROSS_COMPILE"] == "android" {
     package.targets += [.target(name: "AndroidMedia", dependencies: ["CAndroidMedia"])]
     for target in package.targets where target.name == "CoreGraphics" { target.dependencies += ["AndroidMedia"] }
-    package.targets += [.target(name: "AVFoundation", dependencies: ["SwiftUIUIKit", "_SwiftUICore", "AndroidMedia"])]
+    package.targets += [
+        .target(name: "AVFAudio", dependencies: ["AndroidMedia"]),
+        .target(name: "AudioToolbox", dependencies: ["AndroidMedia"]),
+        .target(name: "LocalAuthentication", dependencies: ["AndroidMedia"]),
+    ]
+    package.products += [
+        .library(name: "AVFAudio", targets: ["AVFAudio"]),
+        .library(name: "AudioToolbox", targets: ["AudioToolbox"]),
+        .library(name: "LocalAuthentication", targets: ["LocalAuthentication"]),
+    ]
+    package.targets += [.target(name: "AVFoundation", dependencies: ["SwiftUIUIKit", "_SwiftUICore", "AndroidMedia", "AVFAudio"])]
     package.products += [.library(name: "AVFoundation", targets: ["AVFoundation"])]
     package.targets += [.target(name: "ImageIO", dependencies: ["CoreGraphics", "AndroidMedia", "_SwiftUICore"])]
     package.products += [.library(name: "ImageIO", targets: ["ImageIO"])]

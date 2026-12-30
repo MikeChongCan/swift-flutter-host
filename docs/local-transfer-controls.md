@@ -10,4 +10,7 @@ A held drag can open an enabled button after a pause. Tab buttons spring load wi
 
 `ForEach.reorderable` registers rows in a `reorderContainer`. A line marks the insertion edge while the pointer moves. A successful release reports the dragged identifiers, destination collection, and the next identifier or end of that collection. The app applies the change to its model. Stack and list reordering use mounted neighbor positions to determine which edge precedes a row. Empty collections have no row to target. This implementation has no drag-driven autoscroll, lifted-row placeholder, or general grid insertion policy.
 
-The Flutter transfer takes place within one host view. The backend reports the boundary when it sees a drag source or drop destination. System-level alias and delete operations, inter-app transfer, and native drag previews require additional host integration. The existing native drag routes retain their provider handling. New session negotiation and spoken points require the Flutter host and report that limitation on other backends.
+Pointer, screen reader and Android drags use the same session. The Flutter
+host can also [exchange items with other apps on Android](drag-and-drop.md).
+Reordering stays inside the original container. Native backends without
+session negotiation report that limitation when the view requests it.

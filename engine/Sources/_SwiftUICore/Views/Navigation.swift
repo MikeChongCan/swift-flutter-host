@@ -86,6 +86,8 @@ public struct NavigationPath: Equatable {
 @Observable
 @MainActor
 final class NavigationDestinations {
+    // Signed in screen coordinates. Android accepts a drag from either edge.
+    var backOffset: CGFloat = 0
     private struct TransitionRecord: Equatable {
         let value: AnyHashable
         let style: NavigationTransitionStyle
@@ -203,9 +205,34 @@ public struct NavigationStack<Root: View>: View {
         self.externalPath = Binding(get: { path.wrappedValue.elements }, set: { path.wrappedValue.elements = $0 })
     }
 
-    private var path: Binding<[AnyHashable]> { externalPath ?? $internalPath }
+    /// A bound path contains the app's data. Direct links also need entries in the visible
+    /// stack, but their private identifiers cannot be written into a typed collection.
+    private var path: Binding<[AnyHashable]> {
+        guard let externalPath else { return $internalPath }
+        let pages = $internalPath
+        return Binding(get: {
+            let values = externalPath.wrappedValue
+            let mixed = pages.wrappedValue
+            guard !mixed.isEmpty, mixed.filter({ !($0.base is _DirectDestinationID) }) == values else { return values }
+            return mixed
+        }, set: { next, transaction in
+            let values = next.filter { !($0.base is _DirectDestinationID) }
+            let mixed = next.count == values.count ? [] : next
+            if pages.wrappedValue != mixed { pages.transaction(transaction).wrappedValue = mixed }
+            if externalPath.wrappedValue != values { externalPath.transaction(transaction).wrappedValue = values }
+        })
+    }
 
-    @ViewBuilder public var body: some View {
+    public var body: some View {
+        stack.onChange(of: path.wrappedValue) { _, active in
+            // An external replacement invalidates the old direct pages, even if the same
+            // data path is subsequently restored. Release their destination builders too.
+            if externalPath != nil, !internalPath.isEmpty, internalPath != active { internalPath = [] }
+            if !destinations.direct.isEmpty { destinations.direct = destinations.direct.filter { active.contains($0.key) } }
+        }
+    }
+
+    @ViewBuilder private var stack: some View {
         let path = self.path
         let depth = path.wrappedValue.count
         let destinations = self.destinations
@@ -257,7 +284,7 @@ public struct NavigationStack<Root: View>: View {
             .modifier(PhoneNavigationClip())
             .background(_PhoneNavigationLevel.pageBackground(grouped: false, sheet: isSheet, custom: customBackground, glass: glass))
             .transformPreference(NavigationBackKey.self) { nested in
-                if depth > 0 { nested.append(.path(path)) }
+                if depth > 0 { nested.append(.path(path, destinations)) }
             }
             .environment(\.navigationContext, context)
         } else {
@@ -307,7 +334,9 @@ public struct NavigationStack<Root: View>: View {
             guard path.wrappedValue.count == index else { return }
             path.wrappedValue.removeLast()
         }
-        let offset = active || covering?.retainsSourcePosition == true ? 0 : width * (direction == .rightToLeft ? 0.3 : -0.3)
+        let progress = reduceMotion ? 0 : destinations.backOffset * (direction == .rightToLeft ? -1 : 1)
+        let revealed = index == depth - 1 ? abs(progress) : 0
+        let offset = active ? width * progress : (covering?.retainsSourcePosition == true ? 0 : -width * 0.3 * (1 - revealed))
         let slide = AnyTransition.move(edge: direction == .rightToLeft ? .leading : .trailing)
         let transition = zoom ?? (style.retainsSourcePosition ? .opacity : slide)
         return _PhoneNavigationLevel(content: content, pop: index == 0 ? nil : pop, inlineByDefault: isPresented)
@@ -321,7 +350,7 @@ public struct NavigationStack<Root: View>: View {
             }
             .transformPreference(PhoneGroupedListKey.self) { $0 = false }
             // A transparent destination leaves the previous page visible through it.
-            .opacity(glass && !active ? 0 : 1)
+            .opacity(glass && !active ? revealed : 1)
             .allowsHitTesting(active)
             .modifier(EdgePop(index: index, width: width, direction: direction, pop: pop))
             .accessibilityHidden(!active)
@@ -417,12 +446,11 @@ public struct NavigationLink<Label: View, Destination: View>: View {
 
     public var body: some View {
         if listContext?.style.isPhone == true {
-            let rtl = direction == .rightToLeft
             Button { activate() } label: {
                 label
-                    .frame(maxWidth: .infinity, alignment: rtl ? .trailing : .leading)
-                    .padding(rtl ? .leading : .trailing, indicator == .hidden ? 0 : 22)
-                    .overlay(alignment: rtl ? .leading : .trailing) {
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.trailing, indicator == .hidden ? 0 : 22)
+                    .overlay(alignment: .trailing) {
                         if indicator != .hidden { disclosureIndicator.frame(width: PhoneMetrics.linkAccessoryWidth) }
                     }
                     .padding(rowMetrics?.insets ?? EdgeInsets())
@@ -446,9 +474,8 @@ public struct NavigationLink<Label: View, Destination: View>: View {
             Button { activate() } label: {
                 if indicator == .visible {
                     HStack {
-                        if direction == .rightToLeft { disclosureIndicator }
                         label
-                        if direction != .rightToLeft { disclosureIndicator }
+                        disclosureIndicator
                     }
                 } else { label }
             }
@@ -611,7 +638,6 @@ public struct NavigationSplitView<Sidebar: View, Content: View, Detail: View>: V
     @Environment(\._controlDesign) private var design
     @Environment(\.horizontalSizeClass) private var widthClass
     @Environment(\.interfaceFamily) private var family
-    @Environment(\.layoutDirection) private var direction
 
     public var body: some View {
         let configuration = NavigationSplitViewStyleConfiguration { style in
@@ -623,7 +649,14 @@ public struct NavigationSplitView<Sidebar: View, Content: View, Detail: View>: V
     }
 
     @ViewBuilder private func builtInBody(style: NavigationSplitViewStyleKind) -> some View {
-        if widthClass == .compact { collapsed } else { columns(style: style) }
+        if widthClass == .compact {
+            collapsed
+        } else if family == .phone {
+            PhoneSplitColumns(sidebar: sidebar, content: content, detail: detail, visibility: visibility.wrappedValue,
+                              prominentDetail: style == .prominentDetail)
+        } else {
+            columns
+        }
     }
 
     /// One column at a time, as in a stack: the sidebar, over it the content (with three columns) and the detail, each
@@ -657,26 +690,17 @@ public struct NavigationSplitView<Sidebar: View, Content: View, Detail: View>: V
             .transition(.move(edge: .trailing))
     }
 
-    private func columns(style: NavigationSplitViewStyleKind) -> some View {
+    private var columns: some View {
         let visibility = self.visibility
         let visible = visibility.wrappedValue
         let showsSidebar = visible != .detailOnly && (content == nil || visible != .doubleColumn)
         let showsContent = content != nil && visible != .detailOnly
-        let overlaid = family == .phone && style == .prominentDetail
         let detailColumn = ZStack { detail }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .transformPreference(NavigationTitleKey.self) { if showsContent { $0 = nil } }
-        return Group {
-            if overlaid {
-                detailColumn.overlay(alignment: direction == .rightToLeft ? .trailing : .leading) {
-                    HStack(spacing: 0) { leadingColumns(sidebar: showsSidebar, content: showsContent, overlaid: true) }
-                }
-            } else {
-                HStack(spacing: 0) {
-                    leadingColumns(sidebar: showsSidebar, content: showsContent, overlaid: false)
-                    detailColumn
-                }
-            }
+        return HStack(spacing: 0) {
+            leadingColumns(sidebar: showsSidebar, content: showsContent)
+            detailColumn
         }
         .transformPreference(NavigationChromeKey.self) { chrome in
             chrome.hasSidebar = true
@@ -691,7 +715,7 @@ public struct NavigationSplitView<Sidebar: View, Content: View, Detail: View>: V
         }
     }
 
-    @ViewBuilder private func leadingColumns(sidebar showsSidebar: Bool, content showsContent: Bool, overlaid: Bool) -> some View {
+    @ViewBuilder private func leadingColumns(sidebar showsSidebar: Bool, content showsContent: Bool) -> some View {
         if showsSidebar {
             sidebar
                 .environment(\.isSidebarColumn, true)
@@ -710,7 +734,6 @@ public struct NavigationSplitView<Sidebar: View, Content: View, Detail: View>: V
             content
                 .frame(width: contentWidth)
                 .frame(maxHeight: .infinity)
-                .background { if overlaid { Rectangle().fill(.background) } }
                 .onPreferenceChange(ColumnWidthKey.self) { if let width = $0 { contentWidth = width } }
             _SplitDivider()
         }
@@ -826,7 +849,7 @@ private struct EdgePop: ViewModifier {
                 let inset = rtl ? width - drag.startLocation.x : drag.startLocation.x
                 let distance = rtl ? -drag.translation.width : drag.translation.width
                 guard inset >= 0, inset <= 24, distance >= 60, distance > abs(drag.translation.height),
-                      gate.recognizer?._shouldBegin() == true else { return }
+                      gate.recognizer?._shouldBegin() != false else { return }
                 pop()
             }, isEnabled: index > 0)
     }

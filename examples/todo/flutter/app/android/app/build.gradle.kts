@@ -20,6 +20,8 @@ require(keystorePath == null || (!keystorePath.isNullOrBlank() && !keystorePassw
     "EXAMPLES_KEYSTORE_PATH and EXAMPLES_KEYSTORE_PASSWORD must not be empty."
 }
 
+val swiftHostAbi = providers.gradleProperty("swiftHostAbi").orElse("arm64-v8a")
+
 android {
     namespace = "dev.swifthost.examples.todo"
     compileSdk = flutter.compileSdkVersion
@@ -32,11 +34,11 @@ android {
     }
 
     defaultConfig {
-        // Swift ships only arm64. Keep transitive native dependencies on the same ABI.
+        // Keep transitive native dependencies on the Swift library ABI.
         if (providers.gradleProperty("split-per-abi").orNull != "true") {
             ndk {
                 abiFilters.clear()
-                abiFilters.add("arm64-v8a")
+                abiFilters.add(swiftHostAbi.get())
             }
         }
         applicationId = "dev.swifthost.examples.todo"

@@ -13,13 +13,13 @@ Made by `tools/api-status.sh`; do not edit by hand. Compared with the public, no
 | View modifiers, each form (`padding(_:_:)`) | 542 of 556 (97%) |
 | Views (types that conform to `View`) | **108 of 120 (90%)** |
 | All types and protocols | 631 of 726 (87%) |
-| Their members: functions, properties, initializers | 2957 of 4645 (64%) |
+| Their members: functions, properties, initializers | 2959 of 4645 (64%) |
 
 A form counts when its name and argument labels are the same. Two forms that differ only in types count as one. Members that the engine gives in another way (for example from a protocol) count as missing, so the last row is a lower limit. The engine is read as built for macOS, plus the UIKit bridge re-exported on Android, Linux and Windows and the types and modifiers specific to other systems.
 
 ## 2. Drawn by Flutter: does it show?
 
-**131 of 135** often used views and modifiers are taken without a report. This is a sample that we chose, not a share of the whole API. `StatusTests` measures it: it shows each one and collects what the Flutter backend reports as missing. No report does not prove that the picture is right.
+**133 of 135** often used views and modifiers are taken without a report. This is a sample that we chose, not a share of the whole API. `StatusTests` measures it: it shows each one and collects what the Flutter backend reports as missing. No report does not prove that the picture is right.
 
 | View or modifier | Flutter backend |
 |---|---|
@@ -111,8 +111,8 @@ A form counts when its name and argument labels are the same. Two forms that dif
 | contentShape | no report |
 | contextMenu | no report |
 | onHover | no report |
-| onDrag | missing: drag and drop (outside this host view) |
-| dropDestination | missing: drag and drop (outside this host view) |
+| onDrag | no report |
+| dropDestination | no report |
 | onKeyPress | no report |
 | keyboardShortcut | no report |
 | help | no report |

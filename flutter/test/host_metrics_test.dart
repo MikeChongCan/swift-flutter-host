@@ -145,6 +145,32 @@ void main() {
     expect(library.events, ['back 1']);
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
+  testWidgets('predictive back follows each edge, cancels, commits once and yields at root', (tester) async {
+    attach();
+    await tester.pumpWidget(SwiftView(host));
+    PredictiveBackEvent swipe(int edge, double value) => PredictiveBackEvent.fromMap({
+      'touchOffset': [edge == 0 ? 1.0 : 399.0, 75.0], 'swipeEdge': edge, 'progress': value,
+    });
+    expect(host.handleStartBackGesture(swipe(0, 0)), isFalse);
+    library.canGoBack = true;
+    host.drain();
+    expect(host.handleStartBackGesture(PredictiveBackEvent.fromMap({'swipeEdge': 0, 'progress': 0})), isFalse);
+    expect(host.handleStartBackGesture(swipe(1, 0)), isTrue);
+    host.handleUpdateBackGestureProgress(swipe(1, 0.3));
+    host.handleCancelBackGesture();
+    host.handleCommitBackGesture();
+    expect(host.canGoBack, isTrue);
+    expect(host.handleStartBackGesture(swipe(0, 0.1)), isTrue);
+    host.handleCommitBackGesture();
+    host.handleCommitBackGesture();
+    expect(host.canGoBack, isFalse);
+    expect(library.events, [
+      'preview 0.0 0.0 1.0', 'preview 1.0 0.3 1.0', 'preview 2.0 0.0 0.0',
+      'preview 0.0 0.1 0.0', 'preview 3.0 0.0 0.0',
+    ]);
+    expect(advertised, [false, true, false]);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
   testWidgets('replacing a bare SwiftView keeps Back with the live view', (tester) async {
     attach();
     await tester.pumpWidget(SwiftView(host, key: const ValueKey(1)));

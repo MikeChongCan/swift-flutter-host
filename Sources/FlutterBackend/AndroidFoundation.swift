@@ -80,31 +80,4 @@ extension URL {
     }
 }
 
-extension UserDefaults {
-    // The numeric, Boolean, and URL setters use the object setter in the
-    // pinned Android SDK. Foundation handles domain-wide writes itself.
-    @_silgen_name("__real_$s10Foundation12UserDefaultsC3set_6forKeyyypSg_SStF")
-    private func foundationSet(_ value: Any?, forKey key: String)
-
-    @_silgen_name("__wrap_$s10Foundation12UserDefaultsC3set_6forKeyyypSg_SStF")
-    func androidSet(_ value: Any?, forKey key: String) {
-        postChange(for: key) { foundationSet(value, forKey: key) }
-    }
-
-    @_silgen_name("__real_$s10Foundation12UserDefaultsC12removeObject6forKeyySS_tF")
-    private func foundationRemoveObject(forKey key: String)
-
-    @_silgen_name("__wrap_$s10Foundation12UserDefaultsC12removeObject6forKeyySS_tF")
-    func androidRemoveObject(forKey key: String) {
-        postChange(for: key) { foundationRemoveObject(forKey: key) }
-    }
-
-    private func postChange(for key: String, _ write: () -> Void) {
-        let previous = object(forKey: key).map { $0 as AnyObject }
-        write()
-        let current = object(forKey: key).map { $0 as AnyObject }
-        let unchanged = (previous as? NSObject)?.isEqual(current) ?? (previous == nil && current == nil)
-        if !unchanged { NotificationCenter.default.post(name: UserDefaults.didChangeNotification, object: self) }
-    }
-}
 #endif

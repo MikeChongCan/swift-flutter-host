@@ -17,6 +17,7 @@ import UserNotifications
 
 #if os(Android)
 import AVFoundation
+import BackgroundTasks
 #endif
 
 #if os(Android)

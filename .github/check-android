@@ -1,8 +1,11 @@
 #!/bin/bash
 # Run outside the source checkout, with only the consumer, exports and archive.
 set -euo pipefail
+target=${2:-android-arm64}
 mkdir framework
-tar xzf files/swift-flutter-host-*.tar.gz --strip-components 1 -C framework
+tar xzf files/swift-flutter-host-*-"$target"-swift*.tar.gz --strip-components 1 -C framework
+. framework/tools/android-abi.sh
+android_configure_abi framework
 tar xzf files/consumer.tar.gz
 cat framework/manifest.json
 du -sh files/*.tar.gz framework
@@ -22,7 +25,9 @@ framework/tools/android-swift consumer/swift consumer/app -v > log.txt 2>&1 || {
 seconds=$SECONDS
 tail -5 log.txt
 consumer/check-build framework log.txt Gate0
-echo "Swift library for Android on $RUNNER_OS: $seconds s with the archive, $1 s from the source (Linux)" | tee -a "$GITHUB_STEP_SUMMARY"
+comparison=""
+if [ "$target" = android-arm64 ]; then comparison=", $1 s from the source on Linux"; fi
+echo "Swift library for $android_abi on $RUNNER_OS: $seconds s with the archive$comparison" | tee -a "$GITHUB_STEP_SUMMARY"
 
 # It was built with the right NDK
 grep -oE 'ndk/[0-9.]+' log.txt | sort | uniq -c
@@ -31,15 +36,16 @@ grep -oE 'ndk/[0-9.]+' log.txt | sort | uniq -c
 # It offers the same to Dart and Java as a build from the source
 nm=("$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/*/bin/llvm-nm)
 "${nm[0]}" -D --defined-only --format=just-symbols \
-  consumer/app/android/app/src/main/jniLibs/arm64-v8a/libgate0.so | grep -E '^(sf|gate0|Java)_|^JNI_' | LC_ALL=C sort | grep -vx gate0_umbrella | diff files/exports.txt -
+  consumer/app/android/app/src/main/jniLibs/"$android_abi"/libgate0.so | grep -E '^(sf|gate0|Java)_|^JNI_' | LC_ALL=C sort | grep -vx gate0_umbrella | diff files/exports.txt -
 
 # Each module can be used
 framework/tools/android-swift consumer/everything consumer/everything-app -v > everything.log 2>&1 || { tail -c 30000 everything.log; exit 1; }
 consumer/check-build framework everything.log Everything
 # Require the calls in the stripped app, even if both builds were to lose a bridge.
 "${nm[0]}" -D --defined-only --format=just-symbols \
-  consumer/everything-app/android/app/src/main/jniLibs/arm64-v8a/libeverything.so > everything-exports.txt
+  consumer/everything-app/android/app/src/main/jniLibs/"$android_abi"/libeverything.so > everything-exports.txt
 for symbol in everything_keychain everything_camera everything_pdf everything_recognize everything_network everything_pinned \
-              sf_keychain_register sf_security_call sf_security_random sf_android_media_register sf_android_media; do
+              sf_keychain_register sf_security_call sf_security_random sf_android_media_register sf_android_media \
+              Java_dev_swift_1host_BackgroundTransfers_register; do
   grep -Fxq "$symbol" everything-exports.txt || { echo "error: missing $symbol in libeverything.so"; exit 1; }
 done

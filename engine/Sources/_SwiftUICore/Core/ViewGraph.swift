@@ -14,6 +14,7 @@ public final class ViewGraph: AttributeGraphDelegate {
     /// Hover for every backend: hosts feed it the pointer (see `HoverTracker`).
     public private(set) var hoverTracker: HoverTracker!
     let rootSubgraph: Subgraph
+    let sceneValues = SceneValues()
     let safeAreas: Attribute<SafeAreas>
     private var systemAreas = SafeAreas()
     private var hasKeyboardBar = false
@@ -122,7 +123,7 @@ public final class ViewGraph: AttributeGraphDelegate {
         }
         #if canImport(UniformTypeIdentifiers)
         rootEnvironment._mediaPicker = MediaPickerPresenter { [weak backend] request, completion in
-            if let backend { backend.presentMediaPicker(request, completion: completion) } else { completion(nil) }
+            if let backend { backend.presentMediaBatch(request, completion: completion) } else { completion(nil) }
         }
         #endif
         rootEnvironment._fileDialogs = FileDialogPresenter(backend: backend) { [weak backend] request, completion in
@@ -522,7 +523,12 @@ public final class ViewGraph: AttributeGraphDelegate {
                press.key != .escape { return false }
         }
         guard press.phase == .down else { return false }
-        return performShortcut(KeyboardShortcut(press.key, modifiers: press.modifiers), in: scope)
+        let shortcut = KeyboardShortcut(press.key, modifiers: press.modifiers)
+        if performShortcut(shortcut, in: scope) { return true }
+        // A sheet can offer scene commands, but keeps plain keys (including Escape) for its own controls.
+        if let top = presentations.top,
+           top.kind != .sheet || press.modifiers.intersection([.command, .control, .option]).isEmpty { return false }
+        return performCommandShortcut(shortcut)
     }
 
     /// Routes a key press to `onKeyPress` handlers, innermost (last in tree order) first. Returns
@@ -568,6 +574,8 @@ public final class ViewGraph: AttributeGraphDelegate {
     /// Destroys the hierarchy (runs onDisappear, removes platform views).
     public func tearDown() {
         guard !isTornDown else { return }
+        notifyFocusObserver(nil)
+        sceneValues.close()
         rootSubgraph.destroy()
         renderer.commit()
         isTornDown = true

@@ -62,8 +62,8 @@ flags off Apple platforms: `-Xfrontend -import-module -Xfrontend SwiftUIPortabil
   sandbox to carry access across launches), so a moved file is not found.
 - `URL.startAccessingSecurityScopedResource()` (always true) and `stopAccessingSecurityScopedResource()`.
 - `NSString.abbreviatingWithTildeInPath`.
-- `NSFileCoordinator` and `NSFilePresenter`: reads and writes run at once (no other process coordinates), and
-  presenters hear about changes from a watcher that compares the item's files once a second.
+- `NSFileCoordinator` and `NSFilePresenter`: coordinated local reads and writes run one at a time within the process.
+  Registered presenters receive callbacks for coordinated writes and moves. A watcher compares the item's file metadata once a second.
 - `FileManager.ubiquityIdentityToken` and `url(forUbiquityContainerIdentifier:)`: always nil (no iCloud).
 - `NSItemProvider` (with `register(_:)` and `loadTransferable(type:completionHandler:)` for `Transferable` types),
   `NSUserActivity`, `FileWrapper`, `InlinePresentationIntent` and the `inlinePresentationIntent` attributed-string

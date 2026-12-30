@@ -55,6 +55,20 @@ private final class PermitRedirect: NSObject, URLSessionTaskDelegate, Sendable {
     }
 }
 
+private final class UploadProgress: NSObject, URLSessionTaskDelegate, Sendable {
+    let bytes = PolicyResult()
+    func urlSession(_ session: URLSession, task: URLSessionTask, didSendBodyData count: Int64,
+                    totalBytesSent: Int64, totalBytesExpectedToSend: Int64) {
+        if totalBytesSent == totalBytesExpectedToSend { bytes.set(Int32(clamping: totalBytesSent)) }
+    }
+}
+
+private func taskIDs(_ session: URLSession) async -> [Int] {
+    await withCheckedContinuation { next in
+        session.getAllTasks { next.resume(returning: $0.map(\.taskIdentifier)) }
+    }
+}
+
 private func checkHTTPPolicy(_ port: Int32) async -> Int32 {
     let base = "http://127.0.0.1:\(port)"
     let configuration = URLSessionConfiguration.ephemeral
@@ -116,6 +130,63 @@ private func checkHTTPPolicy(_ port: Int32) async -> Int32 {
         return try await status(session.data(for: request("configured", header: false))) == 200
     }
     await check(10) { try await status(plain.data(for: request("same"))) == 200 }
+    let body = Data(repeating: UInt8(ascii: "u"), count: 524_288)
+    func uploadRequest(_ name: String) -> URLRequest {
+        var request = URLRequest(url: URL(string: "\(base)/policy-upload?case=\(name)")!)
+        request.httpMethod = "POST"
+        return request
+    }
+
+    await check(11) {
+        let progress = UploadProgress()
+        let (data, response) = try await plain.upload(for: uploadRequest("upload"), from: body, delegate: progress)
+        return (response as? HTTPURLResponse)?.statusCode == 200 &&
+            String(decoding: data, as: UTF8.self) == String(body.count) && progress.bytes.get() == body.count
+    }
+
+    await check(12) {
+        let socket = plain.webSocketTask(with: URL(string: "ws://127.0.0.1:\(port)/policy-socket?case=websocket")!)
+        let _: URLSessionWebSocketTask = socket
+        socket.resume()
+        defer { socket.cancel(with: .normalClosure, reason: nil) }
+        try await socket.send(.string("stream 你"))
+        guard case .string("stream 你") = try await socket.receive() else { return false }
+        return true
+    }
+
+    await check(13) {
+        let settings = URLSessionConfiguration.background(withIdentifier: "gate0-download-" + UUID().uuidString)
+        let address = URL(string: "\(base)/policy-download?case=background-download")!
+        let first = URLSession(configuration: settings)
+        let task = first.downloadTask(with: address)
+        let id = task.taskIdentifier
+        let listed = await taskIDs(first)
+        guard id > 0 && task.state == .suspended && listed == [id] else {
+            first.invalidateAndCancel()
+            return false
+        }
+        task.cancel()
+        let (saved, response) = try await first.download(from: address)
+        defer {
+            try? FileManager.default.removeItem(at: saved)
+            first.finishTasksAndInvalidate()
+        }
+        let data = try Data(contentsOf: saved)
+        return (response as? HTTPURLResponse)?.statusCode == 200 && data == Data("downloaded by WorkManager".utf8)
+    }
+
+    await check(14) {
+        let settings = URLSessionConfiguration.background(withIdentifier: "gate0-upload-" + UUID().uuidString)
+        let session = URLSession(configuration: settings)
+        defer { session.finishTasksAndInvalidate() }
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try body.write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let progress = UploadProgress()
+        let (data, response) = try await session.upload(for: uploadRequest("background-upload"), fromFile: file, delegate: progress)
+        return (response as? HTTPURLResponse)?.statusCode == 200 &&
+            String(decoding: data, as: UTF8.self) == String(body.count) && progress.bytes.get() == body.count
+    }
     return mask == 0 ? 1 : -mask
 }
 

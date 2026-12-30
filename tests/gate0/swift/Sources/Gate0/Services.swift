@@ -29,6 +29,9 @@ struct Services: View {
                 PhotosPicker(selection: $photo, matching: .images) { Text("Pick a photo") }
                 Button("Pick a photo or video") { picksAny = true }
             }
+            #if os(Android)
+            PhotoSelectionChecks()
+            #endif
             HStack(spacing: 20) {
                 Button("Open a text file") { show("\u{E9} note.txt") }
                 Button("Open a file of no kind") { show("a.nobodyknows") }
@@ -104,6 +107,45 @@ struct Services: View {
 }
 
 #if os(Android)
+private struct PhotoSelectionChecks: View {
+    @State private var selection: [PhotosPickerItem] = []
+    @State private var beforeCancel: [PhotosPickerItem] = []
+    @State private var cancelling = false
+    @State private var results: [String: Bool] = [:]
+
+    var body: some View {
+        HStack(spacing: 20) {
+            PhotosPicker(selection: $selection, maxSelectionCount: 2, matching: .images) { Text("Pick two photos") }
+            Button("Open and cancel") {
+                beforeCancel = selection
+                cancelling = true
+            }
+            .disabled(selection.count != 2)
+        }
+        .photosPicker(isPresented: $cancelling, selection: $selection, maxSelectionCount: 2, matching: .images)
+        .onChange(of: selection) { _, items in
+            Task {
+                var photos: [Data] = []
+                for item in items {
+                    if let data = try? await item.loadTransferable(type: Data.self), UIImage(data: data) != nil {
+                        photos.append(data)
+                    }
+                }
+                check("two-images", photos.count == 2 && photos[0] != photos[1])
+            }
+        }
+        .onChange(of: cancelling) { _, presented in
+            if !presented { check("cancel-preserves", selection == beforeCancel) }
+        }
+    }
+
+    private func check(_ name: String, _ passed: Bool) {
+        results[name] = passed
+        sf_log("GATE photos \(name) \(passed ? "PASS" : "FAIL")")
+        if results.count == 2 { sf_log("GATE photos DONE \(results.values.filter { $0 }.count)/2") }
+    }
+}
+
 /// Run the services scene twice, restarting the process between runs.
 private func checkPrivateFolders() {
     let files = FileManager.default

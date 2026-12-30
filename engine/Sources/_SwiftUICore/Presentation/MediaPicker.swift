@@ -5,7 +5,12 @@ import UniformTypeIdentifiers
 /// What `PhotosPicker` lets the user choose from.
 public struct MediaPickerRequest: Hashable, Sendable {
     public var images: Bool, videos: Bool
-    public init(images: Bool = true, videos: Bool = true) { (self.images, self.videos) = (images, videos) }
+    /// Nil means the maximum supported by the system.
+    public var maxSelectionCount: Int?
+    public var ordered: Bool
+    public init(images: Bool = true, videos: Bool = true, maxSelectionCount: Int? = 1, ordered: Bool = false) {
+        (self.images, self.videos, self.maxSelectionCount, self.ordered) = (images, videos, maxSelectionCount, ordered)
+    }
 }
 
 /// A photo or a video that the user has picked. Nothing is read before `load`.
@@ -30,7 +35,7 @@ public struct PickedMedia: Sendable {
 
 /// Environment hook to the backend's picker.
 public struct MediaPickerPresenter: @unchecked Sendable {
-    let present: @MainActor (MediaPickerRequest, @escaping @MainActor (PickedMedia?) -> Void) -> Void
+    let present: @MainActor (MediaPickerRequest, @escaping @MainActor ([PickedMedia]?) -> Void) -> Void
 }
 
 private struct MediaPickerKey: EnvironmentKey {
@@ -48,13 +53,17 @@ extension EnvironmentValues {
 public struct _MediaPickerModifier: ViewModifier {
     @Binding var isPresented: Bool
     let request: MediaPickerRequest
-    let completion: @MainActor (PickedMedia) -> Void
+    let completion: @MainActor ([PickedMedia]) -> Void
     @Environment(\._mediaPicker) private var picker
 
     public init(isPresented: Binding<Bool>, request: MediaPickerRequest, completion: @escaping @MainActor (PickedMedia) -> Void) {
+        self.init(isPresented: isPresented, request: request, selection: { if let media = $0.first { completion(media) } })
+    }
+
+    public init(isPresented: Binding<Bool>, request: MediaPickerRequest, selection: @escaping @MainActor ([PickedMedia]) -> Void) {
         _isPresented = isPresented
         self.request = request
-        self.completion = completion
+        completion = selection
     }
 
     public func body(content: Content) -> some View {
@@ -76,6 +85,24 @@ extension RenderBackend {
         let types: [UTType] = (request.images ? [.image] : []) + (request.videos ? [.movie] : [])
         presentFileDialog(FileDialogRequest(kind: .open, contentTypes: types.map(\.identifier))) { urls in
             completion(urls?.first.map { PickedMedia(file: $0) })
+        }
+    }
+
+    public func presentMediaBatch(_ request: MediaPickerRequest, completion: @escaping @MainActor ([PickedMedia]?) -> Void) {
+        guard request.maxSelectionCount != 1 else {
+            presentMediaPicker(request) { media in completion(media.map { [$0] }) }
+            return
+        }
+        let types: [UTType] = (request.images ? [.image] : []) + (request.videos ? [.movie] : [])
+        if request.ordered { UnsupportedNotes.shared.add("photosPicker: ordered selection") }
+        presentFileDialog(FileDialogRequest(kind: .open, contentTypes: types.map(\.identifier), allowsMultipleSelection: true)) { urls in
+            guard let urls, !urls.isEmpty else { return completion(nil) }
+            if let limit = request.maxSelectionCount, urls.count > limit {
+                UnsupportedNotes.shared.add("photosPicker: too many selected items")
+                completion(nil)
+                return
+            }
+            completion(urls.map { PickedMedia(file: $0) })
         }
     }
 }

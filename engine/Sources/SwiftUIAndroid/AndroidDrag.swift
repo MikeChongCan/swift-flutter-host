@@ -1,7 +1,7 @@
 #if os(Android)
 import Foundation
 import CSwiftUIAndroid
-import SwiftUIPortability
+@_spi(FlutterBackend) import SwiftUIPortability
 import UniformTypeIdentifiers
 import _SwiftUICore
 
@@ -98,6 +98,7 @@ extension AndroidHost {
 
     /// What another app can take of a drag from this one: its files, links or text.
     private static func shared(_ provider: NSItemProvider) -> [String] {
+        guard let provider = provider.publicRepresentations() else { return [] }
         final class Box: @unchecked Sendable { var data: Data? }
         for type in [UTType.fileURL, .url, .utf8PlainText] where provider.hasItemConformingToTypeIdentifier(type.identifier) {
             let box = Box()

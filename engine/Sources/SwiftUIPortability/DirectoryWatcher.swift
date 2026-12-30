@@ -99,7 +99,11 @@ public final class DirectoryWatcher: @unchecked Sendable {
                 let child = folder == "/" ? "/" + name : folder + "/" + name
                 var info = stat()
                 // lstat: a link to a folder isn't followed, as FSEvents doesn't.
-                if lstat(child, &info) == 0, info.st_mode & S_IFMT == S_IFDIR { stack.append(child) }
+                // On 32-bit Android, st_mode can be wider than mode_t.
+                if lstat(child, &info) == 0,
+                   UInt32(info.st_mode) & UInt32(S_IFMT) == UInt32(S_IFDIR) {
+                    stack.append(child)
+                }
             }
         }
     }

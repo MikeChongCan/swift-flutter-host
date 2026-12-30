@@ -1,3 +1,4 @@
+import groovy.json.JsonSlurper
 import java.util.Properties
 
 plugins {
@@ -9,6 +10,15 @@ plugins {
 val versions = Properties().apply {
     rootDir.resolve("../../framework/tools/versions.env").takeIf { it.isFile }?.inputStream()?.use { load(it) }
 }
+
+val archive = rootDir.resolve("../../framework/manifest.json").takeIf { it.isFile }
+val archiveTarget = archive?.let { (JsonSlurper().parse(it) as Map<*, *>)["target"] }
+val archiveAbi = when (archiveTarget) {
+    "android-x86_64" -> "x86_64"
+    "android-armv7" -> "armeabi-v7a"
+    else -> "arm64-v8a"
+}
+val swiftHostAbi = providers.gradleProperty("swiftHostAbi").orElse(archiveAbi)
 
 android {
     namespace = "__ID__"
@@ -22,11 +32,11 @@ android {
     }
 
     defaultConfig {
-        // Swift ships only arm64. Keep transitive native dependencies on the same ABI.
+        // Keep transitive native dependencies on the Swift library ABI.
         if (providers.gradleProperty("split-per-abi").orNull != "true") {
             ndk {
                 abiFilters.clear()
-                abiFilters.add("arm64-v8a")
+                abiFilters.add(swiftHostAbi.get())
             }
         }
         applicationId = "__ID__"

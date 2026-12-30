@@ -39,14 +39,16 @@ struct _PhoneListScroll<Content: View>: View {
     @Environment(\.hasCustomSheetBackground) var customBackground
     @Environment(\.phoneSheetGlass) private var glass
     @Environment(\.listSectionIndexVisibility) private var indexVisibility
-    @Environment(\.layoutDirection) private var direction
+
+    // The sidebar shares the grouped page color with its navigation bar.
+    // Its unselected rows show the page directly, without grouped cards.
+    private var groupedGround: Bool { style == .phoneGrouped || style == .phoneSidebar }
 
     private var ground: Color {
         if background == .hidden { return .clear }
-        let grouped = style == .phoneGrouped
         // A visible grouped scroll background covers a custom presentation background.
-        return _PhoneNavigationLevel.pageBackground(grouped: grouped, sheet: isSheet,
-                                                    custom: customBackground && !grouped, glass: glass)
+        return _PhoneNavigationLevel.pageBackground(grouped: groupedGround, sheet: isSheet,
+                                                    custom: customBackground && !groupedGround, glass: glass)
     }
 
     @ViewBuilder
@@ -71,8 +73,8 @@ struct _PhoneListScroll<Content: View>: View {
                 .frame(maxWidth: .infinity)
         }
         .modifier(_BackgroundModifier(background: groundLayer, alignment: .center, ignoresSafeAreaEdges: .all))
-        .preference(key: PhoneGroupedListKey.self, value: style == .phoneGrouped && background != .hidden && !customBackground)
-        .overlayPreferenceValue(ListSectionIndexKey.self, alignment: direction == .rightToLeft ? .leading : .trailing) { entries in
+        .preference(key: PhoneGroupedListKey.self, value: groupedGround && background != .hidden && !customBackground)
+        .overlayPreferenceValue(ListSectionIndexKey.self, alignment: .trailing) { entries in
             if indexVisibility != .hidden && !entries.isEmpty { ListSectionIndexRail(entries: entries) }
         }
         .transformPreference(ListSectionIndexKey.self) { $0 = [] }
@@ -166,14 +168,13 @@ struct _PhoneListRow: ViewModifier {
     }
 
     private var grouped: Bool { row.style == .phoneGrouped }
-    private var leading: Alignment { direction == .rightToLeft ? .trailing : .leading }
-    private var trailing: Alignment { direction == .rightToLeft ? .leading : .trailing }
     private var start: Bool { row.position.previous != .row }
     private var end: Bool { row.position.next != .row }
 
     private var card: Color {
         if row.isSelected { return .listSelection }
         if stripes == .enabled, row.position.index % 2 == 1 { return .tableStripe }
+        if row.style == .phoneSidebar { return .clear }
         if !grouped { return _PhoneNavigationLevel.systemBackground }
         let standard = isSheet ? PhoneListColors.sheetCard : PhoneListColors.card
         return glass ? PhoneListColors.glassCard : standard
@@ -189,13 +190,10 @@ struct _PhoneListRow: ViewModifier {
     @ViewBuilder func body(content: Content) -> some View {
         let margins = row.sectionMargins
         if margins.leading != nil || margins.trailing != nil {
-            let physical = EdgeInsets(leading: margins.leading ?? 0, trailing: margins.trailing ?? 0).physical(direction)
-            let overridesLeft = direction == .rightToLeft ? margins.trailing != nil : margins.leading != nil
-            let overridesRight = direction == .rightToLeft ? margins.leading != nil : margins.trailing != nil
             let defaults = row.outerMargins
             sectionElement(content)
-                .padding(EdgeInsets(leading: overridesLeft ? physical.leading - defaults.leading : 0,
-                                    trailing: overridesRight ? physical.trailing - defaults.trailing : 0))
+                .padding(EdgeInsets(leading: margins.leading.map { $0 - defaults.leading } ?? 0,
+                                    trailing: margins.trailing.map { $0 - defaults.trailing } ?? 0))
         } else {
             sectionElement(content)
         }
@@ -208,8 +206,8 @@ struct _PhoneListRow: ViewModifier {
                 .accessibilityAddTraits(.isHeader)
                 .padding(.horizontal, row.style.rowInsets.leading)
                 .padding(.vertical, 8)
-                .frame(maxWidth: .infinity, minHeight: headerHeight ?? PhoneMetrics.headerHeight, alignment: leading)
-                .overlay(alignment: trailing) {
+                .frame(maxWidth: .infinity, minHeight: headerHeight ?? PhoneMetrics.headerHeight, alignment: .leading)
+                .overlay(alignment: .trailing) {
                     if let actions = row.sectionActions {
                         actions.buttonStyle(.borderless).labelStyle(.iconOnly).padding(.horizontal, row.style.rowInsets.trailing)
                     }
@@ -222,7 +220,7 @@ struct _PhoneListRow: ViewModifier {
                 .padding(.horizontal, row.style.rowInsets.leading)
                 .padding(.top, grouped ? PhoneMetrics.footerTop : 4)
                 .padding(.bottom, sectionBottom(default: grouped ? PhoneMetrics.footerBottom : 0))
-                .frame(maxWidth: .infinity, alignment: leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
         case .sectionGap:
             Color.clear.frame(height: row.sectionMargins.top ?? sectionGap)
         case .accessory:
@@ -245,22 +243,22 @@ struct _PhoneListRow: ViewModifier {
     }
 
     private func cell(_ content: Content) -> some View {
-        let insets = row.contentInsets.physical(direction)
+        let insets = row.contentInsets
         let height = minimumHeight ?? row.style.minRowHeight
         let link = row.isNavigationLink ? PhoneListLinkMetrics(insets: insets, minimumHeight: height) : nil
         return content
             .environment(\.phoneListLinkMetrics, link)
             .transformEnvironment(\.tint) { if let tint = row.itemTint { $0 = tint } }
             .padding(link == nil ? insets : EdgeInsets())
-            .frame(maxWidth: .infinity, minHeight: height, alignment: leading)
+            .frame(maxWidth: .infinity, minHeight: height, alignment: .leading)
             .modifier(_PhoneListButtonRow())
-            .overlay(alignment: leading) {
+            .overlay(alignment: .leading) {
                 if let disclosure = row.disclosure {
                     _OutlineDisclosureButton(isExpanded: disclosure).padding(.horizontal, 4)
                 }
             }
-            .overlay(alignment: trailing) {
-                if let badge = row.badge { _ListRowBadge(badge: badge, isSidebar: false).padding(.horizontal, 16) }
+            .overlay(alignment: .trailing) {
+                if let badge = row.badge { _ListRowBadge(badge: badge, isSidebar: row.style.isSidebar).padding(.horizontal, 16) }
             }
             .background {
                 if let background = row.background, !row.isSelected { background } else { card }
@@ -308,12 +306,11 @@ private struct _PhoneRowSeparators: ViewModifier {
                 let visibility = top ? value.row.separator.topVisibility : value.row.separator.bottomVisibility
                 let isBoundary = top ? value.row.position.previous != .row : value.row.position.next != .row
                 let sectionVisibility = top ? value.row.sectionSeparator.topVisibility : value.row.sectionSeparator.bottomVisibility
-                let automatic = isBoundary ? sectionVisibility == .visible : !top && !value.striped
+                let automatic = isBoundary ? sectionVisibility == .visible : !top && !value.striped && value.row.style.showsSeparators
                 guard visibility == .visible || (visibility == .automatic && automatic) else { return .zero }
-                let leadingInset = value.rtl ? value.insets.trailing : value.insets.leading
-                let trailingInset = value.row.style == .phonePlain ? 0 : (value.rtl ? value.insets.leading : value.insets.trailing)
+                let trailingInset = value.row.style == .phonePlain ? 0 : value.insets.trailing
                 let guide = layout.value.explicitAlignment(HorizontalAlignment.listRowSeparatorLeading.key, in: size)
-                let leading = guide.map { value.rtl ? size.width - $0 : $0 } ?? leadingInset
+                let leading = guide ?? value.insets.leading
                 let left = value.rtl ? trailingInset : leading
                 let right = value.rtl ? leading : trailingInset
                 let scale = max(1, inputs.environment.value.displayScale)

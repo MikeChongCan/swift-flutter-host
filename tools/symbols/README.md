@@ -13,7 +13,11 @@ through black. It records the image width, height, baseline from the top,
 and left, top, right and bottom insets to pixels with alpha above 8/255.
 All seven values are in pixels. The layout center is half the size. The
 bitmap stays in memory only. UIKit can return nil even for names in the map.
-Those names are omitted so the backend can report the fallback.
+Those names are omitted. For a small set of action badges, Flutter uses
+the layout of a measured name with the same Material glyph or a related
+shape. These are approximate measurements. The action keeps its own glyph.
+`SymbolMetrics.lookup` prefers a direct measurement whenever one becomes
+available. Other missing measurements report a square fallback.
 
 `Direction.swift` compares RTL and LTR at 40 points. It chooses a mirror
 when reflection has less alpha error than leaving the image alone or

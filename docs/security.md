@@ -14,6 +14,8 @@ The store is private to an app and Android user. Android Keystore holds a non-ex
 
 `kSecAttrAccessGroup` is ignored with a report. All calls in an app share one namespace, so use distinct service and account pairs for items that had distinct access groups on Apple platforms. `kSecUseDataProtectionKeychain` accepts either Boolean value. `kSecAttrSynchronizable` accepts `false`. Requests for synchronization or object references report themselves and return `errSecUnimplemented`. Unknown query options are refused before accessing the store.
 
+The Android module exposes `kCFBooleanTrue` and `kCFBooleanFalse` as implicitly unwrapped Swift Booleans. Queries accept both typed values and explicit unwraps such as `kCFBooleanFalse!`.
+
 The Android module gives `CFDictionary`, `CFString`, `CFData` and `CFTypeRef` Swift representations so existing `as CFDictionary`, `as CFString` and `as CFData` casts work in files that import Foundation and Security. Code that also imports CoreFoundation should qualify overlapping types, for example `Security.CFDictionary` for a Security query.
 
 ## Randomness and public keys

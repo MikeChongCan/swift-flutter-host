@@ -589,11 +589,16 @@ extension AppStorage: _DynamicPropertyInstallable {
         let box = AppStorageBox(location: StoredLocation(attribute: attribute))
         box.store = store
         let captured = UncheckedSendable((store: store, key: key, read: read, defaultValue: defaultValue))
-        box.observer = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: store, queue: .main) { [weak attribute] _ in
+        let refresh: @Sendable () -> Void = { [weak attribute] in
             MainActor.assumeIsolated {
                 let c = captured.value
                 attribute?.setValue(c.read(c.store, c.key) ?? c.defaultValue)
             }
+        }
+        // Another instance for the same suite can write this key.
+        box.observer = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: nil) { _ in
+            if Thread.isMainThread { refresh() }
+            else { DispatchQueue.main.async(execute: refresh) }
         }
         let observer = box.observer
         context.subgraph.onDestroy { if let observer { NotificationCenter.default.removeObserver(observer) } }
@@ -606,68 +611,16 @@ extension AppStorage: _GraphComparable {
     public nonisolated static func _isIdentical(_ lhs: AppStorage, _ rhs: AppStorage) -> Bool { lhs.key == rhs.key }
 }
 
-/// `@SceneStorage`: per-scene state restoration; kept in memory for the process lifetime.
-@propertyWrapper
-public struct SceneStorage<Value>: DynamicProperty {
-    let key: String
-    let defaultValue: Value
-    var location: StoredLocation<Value>?
-
-    public init(wrappedValue: Value, _ key: String) {
-        self.key = key
-        self.defaultValue = wrappedValue
-    }
-
-    /// An optional value that starts as `nil`.
-    public init(_ key: String) where Value: ExpressibleByNilLiteral {
-        self.key = key
-        self.defaultValue = nil
-    }
-
-    public var wrappedValue: Value {
-        get { location?.get() ?? (SceneStorageValues.values[key] as? Value) ?? defaultValue }
-        nonmutating set {
-            SceneStorageValues.values[key] = newValue
-            location?.set(newValue, transaction: Transaction.current)
-        }
-    }
-
-    public var projectedValue: Binding<Value> {
-        let current = self
-        return Binding(get: { current.wrappedValue }, set: { current.wrappedValue = $0 })
-    }
-}
-
-enum SceneStorageValues {
-    nonisolated(unsafe) static var values: [String: Any] = [:]
-}
-
-extension SceneStorage: _DynamicPropertyInstallable {
-    mutating func _install(slot: inout AnyObject?, context: DynamicPropertyContext) {
-        if let existing = slot as? StoredLocation<Value> {
-            location = existing
-            return
-        }
-        let created = StoredLocation(attribute: Attribute(context.subgraph, value: (SceneStorageValues.values[key] as? Value) ?? defaultValue))
-        slot = created
-        location = created
-    }
-}
-
-extension SceneStorage: _GraphComparable {
-    public nonisolated static func _isIdentical(_ lhs: SceneStorage, _ rhs: SceneStorage) -> Bool { lhs.key == rhs.key }
-}
-
 // MARK: - More environment values
 
 public enum UserInterfaceSizeClass: Hashable, Sendable { case compact, regular }
 public enum ScenePhase: Hashable, Sendable { case background, inactive, active }
 
-struct LocaleKey: EnvironmentKey { static let defaultValue = _AppLocale.current }
+struct LocaleKey: EnvironmentKey { static var defaultValue: Locale { _AppLocale.current } }
 // The user can change the time zone while the app runs. Both defaults must follow it.
 struct CalendarKey: EnvironmentKey {
     static var defaultValue: Calendar {
-        guard let locale = _AppLocale.locale else { return .current }
+        guard let locale = _AppLocale.lookupLocale else { return .current }
         var calendar = Calendar.current
         calendar.locale = locale
         return calendar
@@ -679,6 +632,8 @@ struct VerticalSizeClassKey: EnvironmentKey { static let defaultValue: UserInter
 struct ScenePhaseKey: EnvironmentKey { static let defaultValue = ScenePhase.active }
 
 extension EnvironmentValues {
+    var localeOverride: Locale? { lookup(ObjectIdentifier(LocaleKey.self)) as? Locale }
+
     public var locale: Locale {
         get { self[LocaleKey.self] }
         set { self[LocaleKey.self] = newValue }

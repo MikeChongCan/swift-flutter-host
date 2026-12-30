@@ -8,16 +8,58 @@ import Foundation
 /// How `String(localized:)` looks a key up and which locale formats it. SwiftUI's `_AppLocale` sets both at launch
 /// (the app's language, its `.lproj` and language packs); until then a key is looked up in the bundle as it is.
 public enum _StringLocalization {
-    /// The translated format for `key`, its plural forms picked for `count(index)` (an argument's number, or nil).
-    nonisolated(unsafe) public static var lookup: (
-        (_ bundle: Bundle, _ key: String, _ table: String?, _ count: (Int) -> Int64?) -> String
-    )?
-    nonisolated(unsafe) public static var locale: Locale?
+    private typealias Lookup = (Bundle, String, String?, (Int) -> Int64?) -> String
+    package typealias Resolver = (Bundle, String, String?, Locale?) -> LocalizedBundle.Translation?
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var customLookup: Lookup?
+    nonisolated(unsafe) private static var selectedLocale: Locale?
+    nonisolated(unsafe) private static var resolver: Resolver?
 
-    static func string(key: String, table: String?, bundle: Bundle?, count: (Int) -> Int64? = { _ in nil }) -> String {
+    /// The translated format for `key`, its plural forms picked for `count(index)` (an argument's number, or nil).
+    public static var lookup: (
+        (_ bundle: Bundle, _ key: String, _ table: String?, _ count: (Int) -> Int64?) -> String
+    )? {
+        get { lock.withLock { customLookup } }
+        set { lock.withLock { customLookup = newValue } }
+    }
+    public static var locale: Locale? {
+        get { lock.withLock { selectedLocale } }
+        set { lock.withLock { selectedLocale = newValue } }
+    }
+
+    package static func configure(locale: Locale?, resolve: Resolver?) {
+        lock.withLock {
+            selectedLocale = locale
+            resolver = resolve
+        }
+    }
+
+    static func string(
+        key: String, table: String?, bundle: Bundle?, translationLocale: Locale? = nil, formattingLocale: Locale?,
+        count: (Int) -> PluralNumber?
+    ) -> String? {
         let bundle = bundle ?? .main
-        if let lookup { return lookup(bundle, key, table, count) }
-        return bundle.localizedString(forKey: key, value: key, table: table)
+        let (lookup, resolve, locale) = lock.withLock { (customLookup, resolver, selectedLocale) }
+        if let lookup {
+            let value = lookup(bundle, key, table) { index in
+                switch count(index) {
+                case .signed(let value): return value
+                case .unsigned(let value): return Int64(exactly: value)
+                case .decimal(let value): return Int64(exactly: value)
+                case nil: return nil
+                }
+            }
+            return value == key ? nil : value
+        }
+        let translated: LocalizedBundle.Translation?
+        if let resolve {
+            translated = resolve(bundle, key, table, translationLocale)
+        } else {
+            translated = LocalizedBundle.translation(
+                in: bundle, key: key, table: table, locale: translationLocale ?? locale,
+                fallbackForMissingKey: translationLocale == nil)
+        }
+        return translated?.format(locale: formattingLocale, count: count)
     }
 }
 
@@ -41,13 +83,12 @@ extension String {
                 }
             }
 
-            /// The number a plural form is picked for: a whole number's value, else nil ("other").
-            var count: Int64? {
+            var count: PluralNumber? {
                 switch self {
-                case .int(let value): return value
-                case .uint(let value): return Int64(exactly: value)
-                case .double(let value): return value.rounded() == value ? Int64(exactly: value) : nil
-                case .float(let value): return value.rounded() == value ? Int64(exactly: value) : nil
+                case .int(let value): return .signed(value)
+                case .uint(let value): return .unsigned(value)
+                case .double(let value): return .decimal(value)
+                case .float(let value): return .decimal(Double(value))
                 case .string: return nil
                 }
             }
@@ -141,12 +182,12 @@ extension String {
         comment: StaticString? = nil
     ) {
         let arguments = keyAndValue.arguments
-        let translated = _StringLocalization.string(key: keyAndValue.key, table: table, bundle: bundle) { index in
+        let locale = locale ?? _StringLocalization.locale
+        let translated = _StringLocalization.string(key: keyAndValue.key, table: table, bundle: bundle, formattingLocale: locale) { index in
             arguments.indices.contains(index) ? arguments[index].count : nil
         }
         self = String.format(
-            translated, arguments: keyAndValue.arguments, hasFormatting: keyAndValue.hasFormatting,
-            locale: locale ?? _StringLocalization.locale)
+            translated ?? keyAndValue.key, arguments: arguments, hasFormatting: keyAndValue.hasFormatting, locale: locale)
     }
 
     /// `key` translated into the app's language, else `defaultValue`, formatted with `defaultValue`'s interpolations.
@@ -156,20 +197,19 @@ extension String {
     ) {
         let key = "\(key)"
         let arguments = defaultValue.arguments
-        let found = _StringLocalization.string(key: key, table: table, bundle: bundle) { index in
+        let locale = locale ?? _StringLocalization.locale
+        let translated = _StringLocalization.string(key: key, table: table, bundle: bundle, formattingLocale: locale) { index in
             arguments.indices.contains(index) ? arguments[index].count : nil
         }
-        let translated = found == key ? defaultValue.key : found
         self = String.format(
-            translated, arguments: defaultValue.arguments, hasFormatting: defaultValue.hasFormatting,
-            locale: locale ?? _StringLocalization.locale)
+            translated ?? defaultValue.key, arguments: arguments, hasFormatting: defaultValue.hasFormatting, locale: locale)
     }
 
     fileprivate static func format(
         _ format: String, arguments: [LocalizationValue.Argument], hasFormatting: Bool, locale: Locale?
     ) -> String {
         guard hasFormatting else { return format }
-        return String(format: format, locale: locale, arguments: arguments.map(\.cVarArg))
+        return PluralFormat.fill(format, locale: locale, arguments: arguments.map(\.cVarArg))
     }
 }
 
@@ -196,8 +236,6 @@ public struct LocalizedStringResource: Equatable, Hashable, Sendable, Expressibl
     public let bundle: BundleDescription
     /// Nil: the language of the app when the string is shown.
     private var ownLocale: Locale?
-    /// The key is the text itself, not a name for it.
-    private let isKeyText: Bool
 
     public var locale: Locale {
         get { ownLocale ?? _StringLocalization.locale ?? .current }
@@ -207,12 +245,12 @@ public struct LocalizedStringResource: Equatable, Hashable, Sendable, Expressibl
     public var localizedStringResource: LocalizedStringResource { self }
 
     public init(_ keyAndValue: String.LocalizationValue, table: String? = nil, locale: Locale? = nil, bundle: BundleDescription = .main, comment: StaticString? = nil) {
-        (key, defaultValue, self.table, ownLocale, self.bundle, isKeyText) = (keyAndValue.key, keyAndValue, table, locale, bundle, true)
+        (key, defaultValue, self.table, ownLocale, self.bundle) = (keyAndValue.key, keyAndValue, table, locale, bundle)
     }
 
     public init(_ key: StaticString, defaultValue: String.LocalizationValue, table: String? = nil, locale: Locale? = nil, bundle: BundleDescription = .main,
                 comment: StaticString? = nil) {
-        (self.key, self.defaultValue, self.table, ownLocale, self.bundle, isKeyText) = ("\(key)", defaultValue, table, locale, bundle, false)
+        (self.key, self.defaultValue, self.table, ownLocale, self.bundle) = ("\(key)", defaultValue, table, locale, bundle)
     }
 
     public init(stringLiteral value: String) { self.init(String.LocalizationValue(value)) }
@@ -220,14 +258,12 @@ public struct LocalizedStringResource: Equatable, Hashable, Sendable, Expressibl
 
     fileprivate var string: String {
         let arguments = defaultValue.arguments
-        let translated: String
-        if case .atURL = bundle, bundle.bundle == nil {
-            translated = defaultValue.key
-        } else {
-            let found = _StringLocalization.string(key: key, table: table, bundle: bundle.bundle) { arguments.indices.contains($0) ? arguments[$0].count : nil }
-            translated = found == key && !isKeyText ? defaultValue.key : found
+        let translated = bundle.bundle.flatMap { bundle in
+            _StringLocalization.string(
+                key: key, table: table, bundle: bundle, translationLocale: ownLocale, formattingLocale: locale
+            ) { arguments.indices.contains($0) ? arguments[$0].count : nil }
         }
-        return .format(translated, arguments: arguments, hasFormatting: defaultValue.hasFormatting, locale: ownLocale ?? _StringLocalization.locale)
+        return .format(translated ?? defaultValue.key, arguments: arguments, hasFormatting: defaultValue.hasFormatting, locale: locale)
     }
 }
 

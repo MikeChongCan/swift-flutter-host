@@ -1,0 +1,19 @@
+#!/bin/bash
+# Compare the portable implementation with the iOS reference. An optional bundle tests compiled tables too.
+set -euo pipefail
+cd "$(dirname "$0")/../../.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+sources=$PWD/engine/Sources
+cat > "$work/module.modulemap" <<EOF
+module CPluralRules {
+    header "$sources/CPluralRules/include/PluralRules.h"
+    export *
+}
+EOF
+cc -I "$sources/CPluralRules/include" -c "$sources/CPluralRules/PluralRules.c" -o "$work/plural.o"
+swiftc -package-name LocalizationProbe -I "$work" -l_FoundationICU "$work/plural.o" \
+    "$sources/SwiftUIPortability/"{LocalizedString,LocalizedBundle,PluralFormat}.swift \
+    tests/foundation/localization/main.swift tests/gate0/swift/Sources/Gate0/LocalizationComparison.swift -o "$work/localize"
+"$work/localize" "$@" > "$work/actual"
+diff -u tests/gate0/swift/Sources/Gate0/LocalizationReference.swift "$work/actual"

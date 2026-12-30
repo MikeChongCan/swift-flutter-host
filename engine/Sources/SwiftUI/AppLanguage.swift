@@ -9,8 +9,9 @@ import _SwiftUICore
 /// language (Windows: the first preferred UI language; Linux: LANGUAGE, LC_ALL, LC_MESSAGES, LANG) with the region of
 /// the user's formats, or the language the user picked in the app (`chosen`, kept across launches). `App.main()` sets
 /// it before anything runs; SwiftUI formats with it (the environment's `locale` and `calendar`) and shows the app's
-/// texts from its `.lproj`. Code that calls Foundation directly (`Date.formatted()`, `String(localized:)`) still gets
-/// `en_001`: read `\.locale` instead. A choice applies from the next launch, like the system's own language.
+/// texts from its localization tables. The portable `String(localized:)` uses the app's language too.
+/// For direct Foundation formatting such as `Date.formatted()`, use the environment's `\.locale`.
+/// A choice takes effect on the next launch.
 @MainActor
 public enum AppLanguage {
     private static let chosenKey = "SwiftUIAppLanguage"

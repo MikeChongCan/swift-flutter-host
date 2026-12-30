@@ -1,24 +1,33 @@
 #!/bin/bash
-# Fails if a library for Android arm64 could not be loaded: each symbol it needs must come from a library that it names, and each of
+# Fails if a library for the selected Android ABI could not be loaded: each symbol it needs must come from a library that it names, and each of
 # those must be packed or be a system library of Android 9 (API 28). usage: tools/android-check <apk | folder with .so files>
 # needs: ANDROID_NDK_HOME, or the NDK from versions.env in ANDROID_HOME
 set -euo pipefail
 tools=$(cd "$(dirname "$0")" && pwd)
+. "$tools/android-abi.sh"
+android_configure_abi "$tools/.."
 pins=$tools/versions.env
 if [ ! -f "$pins" ]; then pins=$tools/../cli/versions.env; fi
 . "$pins"
 ndk=${ANDROID_NDK_HOME:-$ANDROID_HOME/ndk/$NDK_VERSION}
-bin=$(ls -d "$ndk"/toolchains/llvm/prebuilt/*/bin) system=$(ls -d "$ndk"/toolchains/llvm/prebuilt/*/sysroot/usr/lib/aarch64-linux-android/28)
+bin=$(ls -d "$ndk"/toolchains/llvm/prebuilt/*/bin) system=$(ls -d "$ndk"/toolchains/llvm/prebuilt/*/sysroot/usr/lib/"$android_ndk_triple"/28)
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 libs=$1
-if [ -f "$1" ]; then unzip -q "$1" 'lib/arm64-v8a/*' -d "$work"; libs=$work/lib/arm64-v8a; fi
+if [ -f "$1" ]; then unzip -q "$1" "lib/$android_abi/*" -d "$work"; libs=$work/lib/$android_abi; fi
 
 needed() { "$bin/llvm-readelf" -d "$1" | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p'; }
 exported() { "$bin/llvm-nm" -D --defined-only --format=just-symbols "$1" | sed 's/@.*//'; }
 
 failed=0 count=0
 for lib in "$libs"/*.so; do
+  [ -f "$lib" ] || continue
   name=$(basename "$lib") count=$((count + 1))
+  machine=$("$bin/llvm-readelf" -h "$lib" | sed -n 's/^[[:space:]]*Machine:[[:space:]]*//p')
+  if [ "$machine" != "$android_machine" ]; then
+    echo "error: $name has ELF machine $machine, expected $android_machine for $android_abi"
+    failed=1
+    continue
+  fi
   : > "$work/have"
   while read -r other; do
     if [ -e "$libs/$other" ]; then exported "$libs/$other" >> "$work/have"
@@ -32,5 +41,5 @@ for lib in "$libs"/*.so; do
   if [ -n "$missing" ]; then failed=1; sed "s/^/error: $name needs the symbol /" <<<"$missing"; fi
 done
 [ $count -gt 0 ] || { echo "error: no libraries in $1"; exit 1; }
-[ $failed = 0 ] && echo "android-check: $count libraries, every symbol is there"
+[ $failed = 0 ] && echo "android-check: $count libraries for $android_abi, every symbol is there"
 exit $failed

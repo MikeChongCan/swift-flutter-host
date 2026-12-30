@@ -94,7 +94,6 @@ enum PhoneToolbarSlot: LayoutValueKey {
 /// Fits the two action groups as a unit so the lower-priority item can move
 /// from either side of the bar. The controls stay mounted when space changes.
 struct PhoneToolbarOverflowLayout: Layout {
-    let rtl: Bool
     let titleLeads: Bool
     let hasSuppliedMenu: Bool
     let selection: PhoneToolbarOverflowSelection
@@ -123,8 +122,8 @@ struct PhoneToolbarOverflowLayout: Layout {
         for index in groups.hidden { subviews[index].hide() }
         selection.update(groups.moved)
 
-        let left = LayoutSubviews(elements: (rtl ? groups.trailing : groups.leading).map { subviews[$0] })
-        let right = LayoutSubviews(elements: (rtl ? groups.leading : groups.trailing).map { subviews[$0] })
+        let left = LayoutSubviews(elements: groups.leading.map { subviews[$0] }, layoutDirection: subviews.layoutDirection)
+        let right = LayoutSubviews(elements: groups.trailing.map { subviews[$0] }, layoutDirection: subviews.layoutDirection)
         var leftCache = stack.makeCache(subviews: left)
         var rightCache = stack.makeCache(subviews: right)
         let idealLeft = stack.sizeThatFits(proposal: .unspecified, subviews: left, cache: &leftCache).width
@@ -135,7 +134,7 @@ struct PhoneToolbarOverflowLayout: Layout {
         let rightSize = placeGroup(right, limit: rightWidth, bounds: bounds, alignedRight: true, cache: &rightCache)
         if let center = groups.center {
             placePhoneBarCenter(subviews[center], in: bounds, leftWidth: leftSize.width, rightWidth: rightSize.width,
-                                rtl: rtl, titleLeads: titleLeads)
+                                titleLeads: titleLeads)
         }
     }
 
@@ -165,7 +164,7 @@ struct PhoneToolbarOverflowLayout: Layout {
         guard let overflow else { return result }
 
         func showOverflow() {
-            if rtl { result.trailing.insert(overflow, at: 0) } else { result.trailing.append(overflow) }
+            result.trailing.append(overflow)
         }
         if hasSuppliedMenu { showOverflow() }
         else { result.hidden.insert(overflow) }
@@ -176,8 +175,7 @@ struct PhoneToolbarOverflowLayout: Layout {
         guard naturalWidth > width else { return result }
 
         // Equal priorities move from the logical trailing edge first.
-        let order = result.leading + result.trailing
-        let logicalOrder = rtl ? Array(result.leading.reversed()) + Array(result.trailing.reversed()) : order
+        let logicalOrder = result.leading + result.trailing
         let ranks = Dictionary(uniqueKeysWithValues: logicalOrder.enumerated().map { ($0.element, $0.offset) })
         candidates.sort {
             if $0.action.priority != $1.action.priority { return $0.action.priority < $1.action.priority }

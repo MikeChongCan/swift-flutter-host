@@ -14,12 +14,12 @@ import 'native.dart';
 import 'scene.dart';
 import 'services.dart';
 import 'text.dart';
+import 'transfer.dart';
 
 /// What Swift may be told about a node (Session.Event).
 enum HostEvent {
   primary, submit, focusGained, focusLost, pressed, setBool, setDouble, scrolled, scrollPhase, accessibilityAction, displayCorner, localDrop, hover,
   pointerSample, stylusPose,
-  localDragStart, localDragMove, localDragCancel, localDragSpring,
 }
 
 /// Flutter's binding, with two changes: Swift's step runs in the frame before widgets are built, and messages for the input method go
@@ -168,6 +168,7 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
 
   final NativeLibrary native;
   final Scene scene;
+  late final transfers = TransferController(this);
   final fieldWriters = <int, FieldWrite>{};
   int? focusedNode;
   bool _listeningForKeys = false;
@@ -182,6 +183,7 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
   late _Metrics _metrics;
   double? _sentDisplayCorner;
   bool _hasView = false, _canGoBack = false;
+  bool _previewingBack = false;
   final _standaloneViews = <Object>{};
   bool get _standalone => _standaloneViews.isNotEmpty;
   bool get canGoBack => _canGoBack;
@@ -251,6 +253,7 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
     // Only now it is known that the library has this version of the interface.
     SwiftHostBinding.library = native;
     SwiftHostBinding.host = this;
+    transfers.attach();
     binding.addObserver(this);
     didChangeLocales(binding.platformDispatcher.locales);
     final initial = binding.platformDispatcher.defaultRouteName;
@@ -266,6 +269,7 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
       _standaloneViews.clear();
       _advertiseBack();
     }
+    transfers.close();
     native.detach(session);
     if (SwiftHostBinding.host == this) {
       SwiftHostBinding.host = null;
@@ -322,6 +326,7 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
   void updateView(MediaQueryData query, Rect bounds, TextDirection direction) {
     if (_isClosed) return;
     _hasView = true;
+    transfers.origin = bounds.topLeft;
     final next = _readMetrics(query, bounds, direction);
     if (_metrics == next) return;
     _metrics = next;
@@ -339,7 +344,19 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
     } else {
       _standaloneViews.remove(view);
     }
-    if (_standalone != wasStandalone) _advertiseBack();
+    if (!_standalone) handleCancelBackGesture();
+    if (_standalone != wasStandalone) {
+      _advertiseBack();
+      _ensureKeyFocus();
+    }
+  }
+
+  // FocusManager discards even early key events without a primary focus.
+  // A bare SwiftView can have window commands and no focusable controls.
+  void _ensureKeyFocus() {
+    if (_standalone && _listeningForKeys && FocusManager.instance.primaryFocus == null) {
+      FocusManager.instance.rootScope.requestFocus();
+    }
   }
 
   void _advertiseBack() {
@@ -348,7 +365,42 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
-  bool handleBack() => _canGoBack && _call(() => native.back(session));
+  bool handleBack() {
+    handleCancelBackGesture();
+    return _canGoBack && _call(() => native.back(session));
+  }
+
+  // Route-owned views stay with Navigator and PopScope. Buttons, modals and
+  // actions without a live preview use the ordinary didPopRoute callback.
+  bool _preview(int phase, [PredictiveBackEvent? event]) => _call(() => native.event(
+    session, 0, -74, phase.toDouble(), event?.progress ?? 0,
+    event?.swipeEdge == SwipeEdge.right ? 1 : 0, nullptr, 0,
+  ));
+
+  @override
+  bool handleStartBackGesture(PredictiveBackEvent backEvent) {
+    if (!_standalone || !_canGoBack || backEvent.isButtonEvent || _isCalling || _isApplying) return false;
+    return _previewingBack = _preview(0, backEvent);
+  }
+
+  @override
+  void handleUpdateBackGestureProgress(PredictiveBackEvent backEvent) {
+    if (_previewingBack) _preview(1, backEvent);
+  }
+
+  @override
+  void handleCancelBackGesture() {
+    if (!_previewingBack) return;
+    _previewingBack = false;
+    _preview(2);
+  }
+
+  @override
+  void handleCommitBackGesture() {
+    if (!_previewingBack) return;
+    _previewingBack = false;
+    _preview(3);
+  }
 
   @override
   Future<bool> didPopRoute() async => _standalone && handleBack();
@@ -395,15 +447,22 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
 
   KeyEventResult _key(KeyEvent event) {
     const ignored = KeyEventResult.ignored;
-    if (_isClosed || event.synthesized || (!_standalone && focusedNode == null)) return ignored;
+    if (_isClosed || (!_standalone && focusedNode == null)) return ignored;
     final key = event.logicalKey;
     final scalar = _specialKeys[key] ?? (key.keyLabel.runes.length == 1 ? key.keyLabel.toLowerCase().runes.first : null);
-    if (scalar == null) return ignored;
     final modifiers = eventModifiers;
     final phase = event is KeyUpEvent ? 4 : event is KeyRepeatEvent ? 2 : 1;
+    // Standalone modifiers (including synthetic releases on a focus change) carry flags only.
+    if (scalar == null || event.synthesized) {
+      _textEvent(-70, 0, -1, modifiers.toDouble(), phase.toDouble(), '');
+      return ignored;
+    }
     final handled = _textEvent(-70, focusedNode ?? 0, scalar.toDouble(), modifiers.toDouble(), phase.toDouble(), event.character ?? '');
     return handled ? KeyEventResult.handled : ignored;
   }
+
+  bool transferEvent(int phase, int node, Offset point, String data) =>
+      _textEvent(-75, node, phase.toDouble(), point.dx, point.dy, data);
 
   bool _textEvent(int type, int node, double a, double b, double c, String text) => _call(() {
     final bytes = utf8.encode(text);
@@ -464,7 +523,7 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
     }
     if (record == nullptr) throw SwiftHostException('The Swift library refused to attach: no scene, or another version of the interface');
     _isApplying = true;
-    // Synchronous answers for back, a hardware key, and local transfer negotiation.
+    // The synchronous answers for back (8), a hardware key (16) and a drag (64).
     final handled = record.ref.flags & (8 | 16 | 64) != 0 && record.ref.session == session;
     callTime.start();
     applyTime.start();
@@ -506,6 +565,7 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
         _listeningForKeys = scene.keyHandlers.isNotEmpty;
         if (_listeningForKeys) {
           FocusManager.instance.addEarlyKeyEventHandler(_key);
+          _ensureKeyFocus();
         } else {
           FocusManager.instance.removeEarlyKeyEventHandler(_key);
         }
@@ -715,7 +775,7 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
     final phase = _phaseOf(state);
     if (phase == _phase) return;
     _phase = phase;
-    if (phase == 2) setSpokenDragSource(null);
+    if (phase == 2) transfers.hide();
     _call(() => native.phase(session, phase));
   }
 }

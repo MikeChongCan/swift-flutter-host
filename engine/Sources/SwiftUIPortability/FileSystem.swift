@@ -202,8 +202,7 @@ extension NSFilePresenter {
     public func savePresentedItemChanges(completionHandler: @escaping @Sendable ((any Error)?) -> Void) { completionHandler(nil) }
 }
 
-/// Coordinated file access. Off Apple platforms reads and writes run at once (no other process coordinates), and
-/// presenters hear about changes from a watcher that compares the item's files once a second.
+/// Coordinated file access within this process. Presenters also hear about changes from a local watcher.
 open class NSFileCoordinator: NSObject, @unchecked Sendable {
     public struct ReadingOptions: OptionSet, Sendable {
         public let rawValue: UInt
@@ -225,13 +224,24 @@ open class NSFileCoordinator: NSObject, @unchecked Sendable {
     }
 
     private weak var filePresenter: (any NSFilePresenter)?
+    private static let access = NSCondition()
+    /// Protected by access. A nested call on the owning thread can use the same lease.
+    private nonisolated(unsafe) static var owner: Thread?
+    private var cancellation: UInt64 = 0
 
     public init(filePresenter: (any NSFilePresenter)? = nil) {
         self.filePresenter = filePresenter
         super.init()
     }
 
-    open class func addFilePresenter(_ filePresenter: any NSFilePresenter) { PresenterWatcher.shared.add(filePresenter) }
+    private static let presenterNotice: Void = {
+        NSLog("NSFileCoordinator: file presenter preflight and cross-process coordination are unavailable")
+    }()
+
+    open class func addFilePresenter(_ filePresenter: any NSFilePresenter) {
+        _ = presenterNotice
+        PresenterWatcher.shared.add(filePresenter)
+    }
     open class func removeFilePresenter(_ filePresenter: any NSFilePresenter) { PresenterWatcher.shared.remove(filePresenter) }
     open class var filePresenters: [any NSFilePresenter] { PresenterWatcher.shared.presenters }
 
@@ -239,15 +249,21 @@ open class NSFileCoordinator: NSObject, @unchecked Sendable {
         readingItemAt url: URL, options: ReadingOptions = [], error outError: UnsafeMutablePointer<NSError?>?,
         byAccessor reader: (URL) -> Void
     ) {
-        withReadURL(url, options: options, error: outError, reader)
+        coordinated([url], error: outError) { generation in
+            withReadURL(url, options: options, error: outError) { url in
+                if canAccess(generation, error: outError) { reader(url) }
+            }
+        }
     }
 
     open func coordinate(
         writingItemAt url: URL, options: WritingOptions = [], error outError: UnsafeMutablePointer<NSError?>?,
         byAccessor writer: (URL) -> Void
     ) {
-        writer(url)
-        wrote([url])
+        coordinated([url], error: outError) { _ in
+            writer(url)
+            wrote([url])
+        }
     }
 
     open func coordinate(
@@ -255,9 +271,13 @@ open class NSFileCoordinator: NSObject, @unchecked Sendable {
         options writingOptions: WritingOptions = [], error outError: UnsafeMutablePointer<NSError?>?,
         byAccessor readerWriter: (URL, URL) -> Void
     ) {
-        withReadURL(readingURL, options: readingOptions, error: outError) { url in
-            readerWriter(url, writingURL)
-            wrote([writingURL])
+        coordinated([readingURL, writingURL], error: outError) { generation in
+            withReadURL(readingURL, options: readingOptions, error: outError) { url in
+                if canAccess(generation, error: outError) {
+                    readerWriter(url, writingURL)
+                    wrote([writingURL])
+                }
+            }
         }
     }
 
@@ -266,19 +286,70 @@ open class NSFileCoordinator: NSObject, @unchecked Sendable {
         options options2: WritingOptions = [], error outError: UnsafeMutablePointer<NSError?>?,
         byAccessor writer: (URL, URL) -> Void
     ) {
-        writer(url1, url2)
-        wrote([url1, url2])
+        coordinated([url1, url2], error: outError) { _ in
+            writer(url1, url2)
+            wrote([url1, url2])
+        }
     }
 
-    open func item(at oldURL: URL, willMoveTo newURL: URL) {}
-    open func item(at oldURL: URL, didMoveTo newURL: URL) {}
-    open func cancel() {}
+    open func item(at oldURL: URL, willMoveTo newURL: URL) {
+        NSLog("NSFileCoordinator: advance move notices are unavailable")
+    }
+
+    open func item(at oldURL: URL, didMoveTo newURL: URL) {
+        PresenterWatcher.shared.moved(from: oldURL, to: newURL, by: filePresenter)
+    }
+
+    open func cancel() {
+        Self.access.withLock {
+            cancellation &+= 1
+            Self.access.broadcast()
+        }
+    }
+
+    private func coordinated(_ urls: [URL], error outError: UnsafeMutablePointer<NSError?>?, _ perform: (UInt64) -> Void) {
+        guard urls.allSatisfy(\.isFileURL) else {
+            return report(CocoaError(.fileReadUnsupportedScheme), to: outError)
+        }
+        let thread = Thread.current
+        let lease: (generation: UInt64, ownsAccess: Bool)? = Self.access.withLock {
+            let generation = cancellation
+            while cancellation == generation, Self.owner != nil, Self.owner !== thread { Self.access.wait() }
+            guard cancellation == generation else { return nil }
+            let first = Self.owner == nil
+            Self.owner = thread
+            return (generation, first)
+        }
+        guard let lease else { return report(CocoaError(.userCancelled), to: outError) }
+        defer {
+            if lease.ownsAccess {
+                Self.access.withLock {
+                    Self.owner = nil
+                    Self.access.broadcast()
+                }
+            }
+        }
+        perform(lease.generation)
+    }
+
+    /// Uploading prepares a snapshot before it calls the app's accessor. That part can take time.
+    private func canAccess(_ generation: UInt64, error outError: UnsafeMutablePointer<NSError?>?) -> Bool {
+        if Self.access.withLock({ cancellation == generation }) { return true }
+        report(CocoaError(.userCancelled), to: outError)
+        return false
+    }
+
+    private func report(_ error: any Error, to outError: UnsafeMutablePointer<NSError?>?) {
+        if let outError { outError.pointee = error as NSError }
+        else { NSLog("NSFileCoordinator: %@", error.localizedDescription) }
+    }
 
     private func withReadURL(
         _ url: URL, options: ReadingOptions, error outError: UnsafeMutablePointer<NSError?>?,
         _ reader: (URL) -> Void
     ) {
-        guard options.contains(.forUploading) else { return reader(url) }
+        let source = options.contains(.resolvesSymbolicLink) ? url.resolvingSymlinksInPath() : url
+        guard options.contains(.forUploading) else { return reader(source) }
         do {
             let supported: ReadingOptions = [.forUploading, .withoutChanges, .resolvesSymbolicLink]
             guard options.isSubset(of: supported) else {
@@ -286,10 +357,9 @@ open class NSFileCoordinator: NSObject, @unchecked Sendable {
                     NSLocalizedDescriptionKey: "NSFileCoordinator.forUploading requires file contents"
                 ])
             }
-            try UploadSnapshot.withURL(options.contains(.resolvesSymbolicLink) ? url.resolvingSymlinksInPath() : url, reader)
+            try UploadSnapshot.withURL(source, reader)
         } catch {
-            if let outError { outError.pointee = error as NSError }
-            else { NSLog("NSFileCoordinator.forUploading: %@", error.localizedDescription) }
+            report(error, to: outError)
         }
     }
 
@@ -330,7 +400,31 @@ final class PresenterWatcher: @unchecked Sendable {
     }
 
     func remove(_ presenter: any NSFilePresenter) {
-        lock.withLock { _ = watched.removeValue(forKey: ObjectIdentifier(presenter)) }
+        lock.withLock {
+            watched.removeValue(forKey: ObjectIdentifier(presenter))
+            stopIfIdle()
+        }
+    }
+
+    private func stopIfIdle() {
+        if watched.isEmpty {
+            timer?.cancel()
+            timer = nil
+        }
+    }
+
+    func moved(from oldURL: URL, to newURL: URL, by writer: (any NSFilePresenter)?) {
+        let source = oldURL.standardizedFileURL.path
+        for presenter in presenters where presenter !== writer {
+            guard let root = presenter.presentedItemURL?.standardizedFileURL.path else { continue }
+            let prefix = root.hasSuffix("/") ? root : root + "/"
+            guard source == root || source.hasPrefix(prefix) else { continue }
+            nonisolated(unsafe) let target = presenter
+            presenter.presentedItemOperationQueue.addOperation {
+                if source == root { target.presentedItemDidMove(to: newURL) }
+                else { target.presentedSubitem(at: oldURL, didMoveTo: newURL) }
+            }
+        }
     }
 
     /// A coordinated write in this process: presenters of the items (but `writer`) are told now, and every presenter's
@@ -339,15 +433,18 @@ final class PresenterWatcher: @unchecked Sendable {
         let paths = urls.map { $0.standardizedFileURL.path }
         let entries = lock.withLock { watched }
         for (key, entry) in entries {
-            guard let presenter = entry.presenter else { continue }
+            guard let presenter = entry.presenter, let root = presenter.presentedItemURL?.standardizedFileURL.path else { continue }
+            let prefix = root.hasSuffix("/") ? root : root + "/"
+            let touched = paths.filter { $0 == root || $0.hasPrefix(prefix) || root.hasPrefix($0.hasSuffix("/") ? $0 : $0 + "/") }
+            guard !touched.isEmpty else { continue }
             let snapshot = Self.snapshot(presenter.presentedItemURL)
             lock.withLock { watched[key]?.snapshot = snapshot }
-            guard presenter !== writer, let root = presenter.presentedItemURL?.standardizedFileURL.path else { continue }
-            let touched = paths.filter { $0 == root || $0.hasPrefix(root.hasSuffix("/") ? root : root + "/") }
-            guard !touched.isEmpty else { continue }
+            guard presenter !== writer else { continue }
             nonisolated(unsafe) let target = presenter
             presenter.presentedItemOperationQueue.addOperation {
-                for path in touched where path != root { target.presentedSubitemDidChange(at: URL(fileURLWithPath: path)) }
+                for path in touched where path != root && path.hasPrefix(prefix) {
+                    target.presentedSubitemDidChange(at: URL(fileURLWithPath: path))
+                }
                 target.presentedItemDidChange()
             }
         }
@@ -357,7 +454,10 @@ final class PresenterWatcher: @unchecked Sendable {
         let entries = lock.withLock { watched }
         for (key, entry) in entries {
             guard let presenter = entry.presenter else {
-                lock.withLock { _ = watched.removeValue(forKey: key) }
+                lock.withLock {
+                    _ = watched.removeValue(forKey: key)
+                    stopIfIdle()
+                }
                 continue
             }
             let current = Self.snapshot(presenter.presentedItemURL)

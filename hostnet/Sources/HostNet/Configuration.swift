@@ -63,13 +63,24 @@ open class URLSessionConfiguration: NSObject, NSCopying, @unchecked Sendable {
 #elseif canImport(FoundationNetworking)
 import FoundationNetworking
 
-extension URLSessionConfiguration {
-    /// Always false: without a network a request fails at once. Setting true is written to the log, once.
+extension FoundationNetworking.URLSessionConfiguration {
+    /// Foreground requests cannot wait: without a network a request fails at once. Setting true is written to the log, once.
     public var waitsForConnectivity: Bool {
-        get { false }
-        set { if newValue { _ = Self.sayThatNothingWaits } }
+        get { identifier != nil }
+        set { if newValue && identifier == nil { _ = Self.sayThatNothingWaits } }
     }
 
     private static let sayThatNothingWaits: Void = NSLog("not supported here: URLSessionConfiguration.waitsForConnectivity = true")
+}
+#endif
+
+#if os(Android)
+extension FoundationNetworking.URLSessionConfiguration {
+    /// The Flutter Android host routes these tasks to WorkManager.
+    public static func background(withIdentifier identifier: String) -> FoundationNetworking.URLSessionConfiguration {
+        let configuration = Self.default
+        configuration.identifier = identifier
+        return configuration
+    }
 }
 #endif

@@ -6,7 +6,6 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 
 import 'host.dart';
-import 'local_transfer.dart';
 import 'scene.dart';
 import 'services.dart';
 import 'text.dart';
@@ -710,5 +709,47 @@ class _RenderSceneSemantics extends RenderProxyBox {
   void clearSemantics() {
     super.clearSemantics();
     _nodes = {};
+  }
+}
+
+void addSpokenTransferActions(SwiftHost host, SceneNode node, Map<CustomSemanticsAction, VoidCallback> actions) {
+  final scene = host.scene;
+  final source = scene.spokenDragSource;
+  if (!scene.canFocus(node)) return;
+
+  void add((Offset, String)? point, {required bool pick}) {
+    if (point == null) return;
+    final (unit, description) = point;
+    Offset anchor() {
+      final size = node.frame.size;
+      return MatrixUtils.transformPoint(node.toScene, Offset(unit.dx * size.width, unit.dy * size.height));
+    }
+    final position = anchor();
+    if (!position.isFinite) return;
+    final destination = scene.transferAt(position, source: pick);
+    if (destination == null) return;
+    final operation = pick ? 'Drag' : 'Drop';
+    final label = description.isEmpty ? operation : '$operation $description';
+    actions.putIfAbsent(CustomSemanticsAction(label: label), () => () {
+      final position = anchor();
+      if (!position.isFinite) return;
+      if (!scene.canFocus(node) || !identical(scene.transferAt(position, source: pick), destination)) return;
+      if (pick) {
+        host.transfers.begin(destination, position, spoken: true);
+      } else if (source != null && scene.spokenDragSource == source) {
+        host.transfers.end(position, cancelled: false);
+      }
+    });
+  }
+
+  if (source == null) {
+    add(node.spokenDragPoint, pick: true);
+  } else {
+    add(node.spokenDropPoint, pick: false);
+    if (node.spokenDragPoint != null || node.spokenDropPoint != null) {
+      actions.putIfAbsent(const CustomSemanticsAction(label: 'Cancel drag'), () => () {
+        if (scene.spokenDragSource == source) host.transfers.end(Offset.zero, cancelled: true);
+      });
+    }
   }
 }

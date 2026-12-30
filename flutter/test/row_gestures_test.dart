@@ -1,3 +1,6 @@
+import 'dart:ui' as ui;
+
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:swift_host/swift_host.dart';
@@ -14,7 +17,7 @@ void main() {
   const hold = Duration(milliseconds: 500);
   List<String> events() => library.events.where((event) => event.startsWith('gesture') || event.startsWith('primary')).toList();
 
-  testWidgets('local drag reports destination coordinates only on release', (tester) async {
+  testWidgets('local drag lifts once and sends hover, cancellation and one drop in local coordinates', (tester) async {
     final writer = Writer();
     writer
       ..node(1, 2, [0, 0, 80, 80], () => writer.u32(red))
@@ -38,9 +41,47 @@ void main() {
         await finger.up();
       }
     }
-    expect(library.events.where((e) => e.startsWith('localDrop')), ['localDrop 2 1.0 15.0 28.0']);
-    expect(library.events.where((e) => e.startsWith('localDragStart')), ['localDragStart 1', 'localDragStart 1']);
-    expect(library.events.where((e) => e.startsWith('localDragCancel')), ['localDragCancel 1']);
+    expect(library.events.where((e) => e.startsWith('drag ')), [
+      'drag 0 1 20.0 20.0 1-1', 'drag 7 1 115.0 28.0 1-1',
+      'drag 9 2 0.0 0.0 1-1', 'drag 1 2 15.0 28.0 1-1', 'drag 3 0 0.0 0.0 1-1',
+      'drag 0 1 20.0 20.0 1-2', 'drag 7 1 115.0 28.0 1-2',
+      'drag 9 2 0.0 0.0 1-2', 'drag 1 2 15.0 28.0 1-2',
+      'drag 9 2 0.0 0.0 1-2', 'drag 2 2 15.0 28.0 1-2',
+    ]);
+    expect(host.scene.localDrag.value, isNull);
+  });
+
+  testWidgets('local drag reports destination coordinates only on release', (tester) async {
+    final writer = Writer();
+    writer
+      ..node(1, 2, [0, 0, 80, 80], () => writer.u32(red))
+      ..op(0xa2, 1)
+      ..u8(1)
+      ..node(2, 2, [100, 0, 80, 80], () => writer.u32(red))
+      ..op(0xa2, 2)
+      ..u8(2)
+      ..children(0, [1, 2]);
+    library = FakeLibrary(writer.batch());
+    host = SwiftHost.attach(library);
+    addTearDown(host.close);
+    await tester.pumpWidget(Directionality(textDirection: TextDirection.ltr, child: SwiftView(host)));
+    for (final cancel in [true, false]) {
+      final finger = await tester.startGesture(const Offset(20, 20));
+      await tester.pump(hold);
+      await finger.moveTo(const Offset(115, 28));
+      expect(library.events.where((e) => e.startsWith('drag 2 ')), isEmpty);
+      if (cancel) {
+        await finger.cancel();
+      } else {
+        // A frame may move the target after hover. Release uses the new bounds.
+        library.batch((Writer()..op(3, 2)..f32s([105, 10, 80, 80])).batch());
+        host.frame();
+        await finger.up();
+      }
+    }
+    expect(library.events.where((e) => e.startsWith('drag 2 ')), ['drag 2 2 10.0 18.0 1-2']);
+    expect(library.events.where((e) => e.startsWith('drag 0 1 ')), hasLength(2));
+    expect(library.events.where((e) => e.startsWith('drag 3 ')), ['drag 3 0 0.0 0.0 1-1']);
     expect(host.scene.localDrag.value, isNull);
   });
 
@@ -55,7 +96,7 @@ void main() {
       ..u8(2)
       ..node(3, 4, [200, 0, 80, 80], () => writer.u8(3))
       ..children(0, [1, 2, 3]);
-    library = FakeLibrary(writer.batch())..acceptLocalDrag = false;
+    library = FakeLibrary(writer.batch())..acceptsDrag = false;
     host = SwiftHost.attach(library);
     addTearDown(host.close);
     await tester.pumpWidget(Directionality(textDirection: TextDirection.ltr, child: SwiftView(host)));
@@ -65,27 +106,114 @@ void main() {
     await finger.moveTo(const Offset(120, 20));
     expect(host.scene.localDrag.value, isNull);
     await finger.up();
-    expect(library.events.where((e) => e.startsWith('localDrop')), isEmpty);
+    expect(library.events.where((e) => e.startsWith('drag 2 ')), isEmpty);
 
-    library.acceptLocalDrag = true;
-    library.acceptLocalDrop = false;
+    library.acceptsDrag = true;
+    library.refusedDragTargets.add(2);
     finger = await tester.startGesture(const Offset(20, 20));
     await tester.pump(hold);
     await finger.moveTo(const Offset(120, 20));
     expect(host.scene.localDrag.value!.$2, isNull);
-    library.acceptLocalDrop = true;
+    library.refusedDragTargets.remove(2);
     await finger.moveTo(const Offset(125, 20));
     expect(host.scene.localDrag.value!.$2?.id, 2);
 
     await finger.moveTo(const Offset(220, 20));
     await tester.pump(const Duration(milliseconds: 600));
-    expect(library.events.where((e) => e.startsWith('localDragSpring')), isEmpty);
+    expect(library.events.where((e) => e.startsWith('drag 10 ')), isEmpty);
     await tester.pump(const Duration(milliseconds: 60));
     await finger.moveTo(const Offset(225, 20));
     await tester.pump(const Duration(milliseconds: 750));
-    expect(library.events.where((e) => e.startsWith('localDragSpring')), ['localDragSpring 3 1.0 0.0 0.0']);
+    expect(library.events.where((e) => e.startsWith('drag 10 ')), ['drag 10 3 0.0 0.0 1-2']);
     await finger.cancel();
     expect(host.scene.localDrag.value, isNull);
+  });
+
+  testWidgets('external drag converts pixels, highlights accepted targets and ignores late callbacks', (tester) async {
+    final writer = Writer();
+    writer
+      ..node(2, 2, [100, 0, 80, 80], () => writer.u32(red))
+      ..op(0xa2, 2)
+      ..u8(2)
+      ..children(0, [2]);
+    library = FakeLibrary(writer.batch());
+    host = SwiftHost.attach(library);
+    addTearDown(host.close);
+    host.scene.pixelRatio = 2;
+    host.transfers.origin = const Offset(10, 30);
+    final args = {
+      'token': 'outside', 'x': 250.0, 'y': 116.0,
+      'items': [{'mime': 'text/plain', 'text': 'one'}, {'mime': 'text/plain', 'text': 'two'}],
+    };
+    Future<bool> event(String method) => host.transfers.receive(MethodCall(method, args));
+    expect(await event('start'), isTrue);
+    library.acceptsDrag = false;
+    expect(await event('hover'), isFalse);
+    expect(host.scene.localDrag.value?.$2, isNull);
+    library.acceptsDrag = true;
+    expect(await event('hover'), isTrue);
+    expect(host.scene.localDrag.value?.$2?.id, 2);
+    expect(await event('leave'), isTrue);
+    expect(host.scene.localDrag.value, isNull);
+    expect(await event('hover'), isTrue);
+    expect(await event('drop'), isTrue);
+    expect(await event('end'), isFalse);
+    expect(await event('drop'), isFalse);
+    expect(library.events.where((e) => e.startsWith('drag 6 2 15.0 28.0 ')), hasLength(1));
+    expect(host.scene.localDrag.value, isNull);
+  });
+
+  testWidgets('a nested target that declines this type leaves its parent reachable', (tester) async {
+    final writer = Writer();
+    writer
+      ..node(2, 0, [20, 20, 70, 70], () {})
+      ..op(0xa2, 2)
+      ..u8(2)
+      ..node(3, 2, [0, 0, 60, 60], () => writer.u32(red))
+      ..op(0xa2, 3)
+      ..u8(2)
+      ..children(2, [3])
+      ..children(0, [2]);
+    library = FakeLibrary(writer.batch())..refusedDragTargets.add(3);
+    host = SwiftHost.attach(library);
+    addTearDown(host.close);
+    host.scene.pixelRatio = 1;
+    final args = {'token': 'a', 'x': 50, 'y': 24, 'items': [{'mime': 'text/plain'}]};
+    Future<bool> event(String method) => host.transfers.receive(MethodCall(method, args));
+    expect(await event('start'), isTrue);
+    expect(await event('hover'), isTrue);
+    expect(host.scene.localDrag.value?.$2?.id, 2);
+    expect(await event('pending'), isTrue);
+    library.refusedDragTargets.clear();
+    expect(await event('drop'), isFalse, reason: 'a different view took over during the file copy');
+    expect(library.events.where((e) => e.startsWith('drag 6 ')), isEmpty);
+  });
+
+  test('custom preview stays out of the scene and is painted in the Android shadow', () async {
+    final writer = Writer();
+    writer
+      ..node(1, 2, [0, 0, 20, 20], () => writer.u32(red))
+      ..op(0xa2, 1)
+      ..u8(1)
+      ..node(2, 2, [30, 0, 40, 30], () => writer.u32(blue))
+      ..op(0xa2, 2)
+      ..u8(4)
+      ..children(0, [1, 2]);
+    final scene = Scene()..apply(writer.batch());
+    addTearDown(scene.dispose);
+    final pixel = await pixels(scene);
+    expect(pixel(12, 10), red);
+    expect(pixel(45, 10), clear);
+    final png = await scene.dragImage(scene.nodes[1]!);
+    final decoder = await ui.instantiateImageCodec(png!);
+    final image = (await decoder.getNextFrame()).image;
+    expect(image.width, 40);
+    expect(image.height, 30);
+    final data = await image.toByteData(format: ui.ImageByteFormat.rawStraightRgba);
+    expect(data!.getUint8(2), 255);
+    expect(data.getUint8(0), 0);
+    image.dispose();
+    decoder.dispose();
   });
 
   void disable(Writer writer, int id) {

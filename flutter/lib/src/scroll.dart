@@ -169,8 +169,8 @@ class _ScrollerState extends State<_Scroller> {
   }
 
   /// Swift has moved the content.
-  void _adopt() {
-    if (_controller.hasClients) (_controller.position as _Position).adopt(_offset);
+  void _adopt(bool correctsLayout) {
+    if (_controller.hasClients) (_controller.position as _Position).adopt(_offset, correctsLayout: correctsLayout);
   }
 
   /// For a screen reader.
@@ -335,9 +335,11 @@ class _Position extends ScrollPositionWithSingleContext {
   }
 
   /// Without a word to the listeners: Swift knows it. The layout of this frame brings the bounds that belong to it.
-  void adopt(double offset) {
-    goIdle();
+  void adopt(double offset, {required bool correctsLayout}) {
+    if (!correctsLayout) goIdle();
+    final moving = activity;
     correctPixels(offset);
+    if (correctsLayout && moving is BallisticScrollActivity) goBallistic(moving.velocity);
   }
 }
 

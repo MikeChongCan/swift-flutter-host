@@ -14,7 +14,6 @@ struct _PhoneDatePicker<Label: View>: View {
     @Environment(\.datePickerStyle) private var style
     @Environment(\.labelsHidden) private var labelsHidden
     @Environment(\.isInForm) private var isInForm
-    @Environment(\.layoutDirection) private var direction
     @Environment(\.dynamicTypeSize) private var size
     @Environment(\.isEnabled) private var enabled
     @State private var showCalendar = false
@@ -32,7 +31,7 @@ struct _PhoneDatePicker<Label: View>: View {
                     if components.contains(.hourAndMinute) { timeChip(picker, title: title) }
                 }
             } else if size.isAccessibilitySize {
-                VStack(alignment: direction == .rightToLeft ? .trailing : .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: 8) {
                     if !labelsHidden { label }
                     chips(picker, title: title)
                 }
@@ -42,9 +41,8 @@ struct _PhoneDatePicker<Label: View>: View {
                 }
             } else {
                 HStack(spacing: 8) {
-                    if direction == .rightToLeft { chips(picker, title: title) }
                     if !labelsHidden { label }
-                    if direction == .leftToRight { chips(picker, title: title) }
+                    chips(picker, title: title)
                 }
             }
         }
@@ -60,15 +58,14 @@ struct _PhoneDatePicker<Label: View>: View {
 
     @ViewBuilder private func chips(_ picker: _PhoneDateSelection, title: String) -> some View {
         if size.isAccessibilitySize {
-            VStack(alignment: direction == .rightToLeft ? .trailing : .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 8) {
                 if components.contains(.date) { dateChip(picker, title: title) }
                 if components.contains(.hourAndMinute) { timeChip(picker, title: title) }
             }
         } else {
             HStack(spacing: 4) {
-                if direction == .rightToLeft && components.contains(.hourAndMinute) { timeChip(picker, title: title) }
                 if components.contains(.date) { dateChip(picker, title: title) }
-                if direction == .leftToRight && components.contains(.hourAndMinute) { timeChip(picker, title: title) }
+                if components.contains(.hourAndMinute) { timeChip(picker, title: title) }
             }
         }
     }
@@ -165,15 +162,14 @@ struct PhoneCalendar<Selection: PhoneCalendarSelection>: View {
     }
 
     private func monthHeader(_ month: DateInterval) -> some View {
-        let rtl = direction == .rightToLeft
         return HStack(spacing: 0) {
-            monthButton(month, step: rtl ? 1 : -1)
+            monthButton(month, step: -1)
             Text(verbatim: picker.format("yMMMM").string(from: month.start))
                 .font(.headline)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: .infinity)
                 .accessibilityAddTraits(.isHeader)
-            monthButton(month, step: rtl ? -1 : 1)
+            monthButton(month, step: 1)
         }
     }
 
@@ -200,10 +196,9 @@ struct PhoneCalendar<Selection: PhoneCalendarSelection>: View {
         let leading = (calendar.component(.weekday, from: month.start) - first + 7) % 7
         let count = calendar.range(of: .day, in: .month, for: month.start)?.count ?? 0
         let cells = ((leading + count + 6) / 7) * 7
-        let rtl = direction == .rightToLeft
         return LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 0), spacing: 0), count: 7), spacing: 0) {
             ForEach(0..<7) { column in
-                let index = (first - 1 + (rtl ? 6 - column : column)) % 7
+                let index = (first - 1 + column) % 7
                 if weekdays.indices.contains(index) {
                     Text(verbatim: weekdays[index])
                         .font(.caption)
@@ -213,7 +208,7 @@ struct PhoneCalendar<Selection: PhoneCalendarSelection>: View {
                 }
             }
             ForEach(0..<cells, id: \.self) { cell in
-                let offset = (rtl ? cell / 7 * 7 + 6 - cell % 7 : cell) - leading
+                let offset = cell - leading
                 if offset >= 0 && offset < count,
                    let day = calendar.date(byAdding: .day, value: offset, to: month.start) {
                     dayButton(day, number: dayNumber.string(from: day), label: dayLabel.string(from: day))
@@ -246,7 +241,6 @@ struct PhoneCalendar<Selection: PhoneCalendarSelection>: View {
 
 private struct PhoneTimeChooser: View {
     let picker: _PhoneDateSelection
-    @Environment(\.layoutDirection) private var direction
     @Environment(\.dismiss) private var dismiss
     @ScaledMetric private var rowHeight: CGFloat = 44
 
@@ -264,9 +258,8 @@ private struct PhoneTimeChooser: View {
                 .dateButton(label: "Done")
             }
             HStack(spacing: 8) {
-                if direction == .rightToLeft { column(minutes: true) }
                 column(minutes: false)
-                if direction == .leftToRight { column(minutes: true) }
+                column(minutes: true)
             }
             .frame(idealHeight: rowHeight * 5, maxHeight: rowHeight * 5)
         }

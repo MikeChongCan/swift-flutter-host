@@ -147,14 +147,14 @@ enum ResolvedListStyle: Equatable {
     /// The default style: inset rows with separators.
     case automatic
     case inset, plain, bordered, sidebar
-    case phoneGrouped, phonePlain
+    case phoneGrouped, phonePlain, phoneSidebar
     /// The sidebar style inside a split view's sidebar column (no top inset: the column starts
     /// below the toolbar).
     case sidebarColumn
 
-    var hasBackground: Bool { self != .sidebar && self != .sidebarColumn }
-    var isSidebar: Bool { self == .sidebar || self == .sidebarColumn }
-    var isPhone: Bool { self == .phoneGrouped || self == .phonePlain }
+    var hasBackground: Bool { !isSidebar }
+    var isSidebar: Bool { self == .sidebar || self == .sidebarColumn || self == .phoneSidebar }
+    var isPhone: Bool { self == .phoneGrouped || self == .phonePlain || self == .phoneSidebar }
     /// Rows are at least this tall (content is centered).
     var minRowHeight: CGFloat {
         if isPhone { return PhoneMetrics.rowContentHeight + 2 * PhoneMetrics.rowInset }
@@ -167,7 +167,7 @@ enum ResolvedListStyle: Equatable {
         switch self {
         case .automatic, .inset, .sidebar: EdgeInsets(top: 10, leading: 10, bottom: 10, trailing: 10)
         case .sidebarColumn: EdgeInsets(top: 0, leading: 10, bottom: 10, trailing: 10)
-        case .plain, .phoneGrouped, .phonePlain: EdgeInsets()
+        case .plain, .phoneGrouped, .phonePlain, .phoneSidebar: EdgeInsets()
         case .bordered: EdgeInsets(top: 1, leading: 1, bottom: 1, trailing: 1)
         }
     }
@@ -177,7 +177,7 @@ enum ResolvedListStyle: Equatable {
         case .automatic, .inset, .bordered: EdgeInsets(top: 4, leading: 6, bottom: 4, trailing: 6)
         case .plain: EdgeInsets(top: 4, leading: 8, bottom: 4, trailing: 8)
         case .phoneGrouped: EdgeInsets(top: PhoneMetrics.rowInset, leading: 20, bottom: PhoneMetrics.rowInset, trailing: 20)
-        case .phonePlain: EdgeInsets(top: PhoneMetrics.rowInset, leading: 16, bottom: PhoneMetrics.rowInset, trailing: 16)
+        case .phonePlain, .phoneSidebar: EdgeInsets(top: PhoneMetrics.rowInset, leading: 16, bottom: PhoneMetrics.rowInset, trailing: 16)
         case .sidebar, .sidebarColumn: EdgeInsets(top: 4, leading: 6, bottom: 4, trailing: 6)
         }
     }
@@ -655,7 +655,8 @@ public struct List<SelectionValue: Hashable, Content: View>: View {
             switch styleKind {
             case .plain, .inset: return .phonePlain
             case .automatic, .insetGrouped, .grouped: return .phoneGrouped
-            case .sidebar, .bordered: break
+            case .sidebar: return .phoneSidebar
+            case .bordered: break
             }
         }
         return switch styleKind {
@@ -801,10 +802,20 @@ struct _ListRows<Content: View>: View {
             pinned = nil
         }
         let leading = HorizontalAlignment.leading
+        // The phone row chrome supplies a useful starting height. Build the
+        // first window together instead of measuring one row to seed it.
+        let rowEstimate: CGFloat? = phone ? AnyAttribute.withoutDependencies {
+            let environment = inputs.environment.value
+            let standard = environment.listContext?.style.minRowHeight ?? ResolvedListStyle.phonePlain.minRowHeight
+            if let custom = environment._defaultMinListRowHeight {
+                return custom.isFinite && custom >= standard ? custom : nil
+            }
+            return standard
+        } : nil
         // Only section boundaries round phone cards. The viewport can cut any other row in half.
         var outputs = inputs.makeLazyStack(axis: .vertical, crossGuide: (leading.key, leading.id), spacing: 0, list: chromed,
                                     eagerLayout: inputs.constant(_VStackLayout(alignment: .leading, spacing: 0)), pinned: pinned,
-                                    usesFullListPositions: phone)
+                                    usesFullListPositions: phone, rowEstimate: rowEstimate)
         if indexes != nil { outputs.preferences[ListSectionIndexKey.self] = metadata.map(inputs.subgraph, isEqual: { $0 == $1 }) { $0.index } }
         return outputs
     }
@@ -896,7 +907,7 @@ public struct _DeletableForEach<Data: RandomAccessCollection, ID: Hashable, Cont
     }
 
     public static func _makeViewList(view: _GraphValue<Self>, inputs: _ViewListInputs) -> _ViewListOutputs {
-        let base = ForEach<Data, ID, Content>._makeViewList(view: view.project(inputs) { $0.base }, inputs: inputs).list
+        let base = ForEach<Data, ID, Content>.makeViewList(view: view.project(inputs) { $0.base }, inputs: inputs, recordsOffsets: true).list
         let action = Attribute<(@MainActor (IndexSet) -> Void)?>(inputs.subgraph) {
             guard let action = view.attribute.value.action else { return nil }
             return { action($0) }
@@ -914,14 +925,6 @@ public struct _DeletableForEach<Data: RandomAccessCollection, ID: Hashable, Cont
             copy.traits[MoveActionTraitKey.self] = moveAction
             copy.traits[MoveTokenTraitKey.self] = token
             copy.traits[_MoveCountTraitKey.self] = count
-            if let tag = element.traits[TagTraitKey.self] {
-                copy.traits[DeleteIndexTraitKey.self] = Attribute<Int?>(inputs.subgraph) {
-                    let current = forEach.attribute.value
-                    let target = tag.value
-                    return current.data.indices.firstIndex { AnyHashable(current.identify(current.data[$0])) == target }
-                        .map { current.data.distance(from: current.data.startIndex, to: current.data.indices[$0]) }
-                }
-            }
             return copy
         }
         return _ViewListOutputs(list: list)
@@ -1002,7 +1005,19 @@ public struct Section<Parent: View, Content: View, Footer: View>: View {
         var nodes: [ViewList.Node] = []
         func element<V: View>(_ role: ListElementRole, _ project: @escaping (Self) -> V) -> ViewList.Node {
             var traits = ViewTraits()
-            traits[ListElementRoleKey.self] = Attribute(inputs.subgraph, value: role)
+            if role == .header, inputs.host.renderer.backend.interfaceFamily == .phone, !inputs.rawSectionHeaders,
+               Parent.self is any _OptionalView.Type || Parent.self == EmptyView.self {
+                // An empty conditional builder still has an outer header slot. Track the
+                // inner optional so changing the heading updates the same section in place.
+                traits[ListElementRoleKey.self] = Attribute<ListElementRole>(inputs.subgraph, isEqual: { $0 == $1 }) {
+                    let section = view.value
+                    if section.isExpanded != nil { return .header } // Keep the disclosure control.
+                    guard let header = section.header, !_isEmptyContent(header) else { return .sectionGap }
+                    return .header
+                }
+            } else {
+                traits[ListElementRoleKey.self] = Attribute(inputs.subgraph, value: role)
+            }
             return .element(ViewListElement(traits: traits) { placement in
                 var child = inputs.instantiate(placement)
                 // Headers and footers use the surrounding ground's label colors.
@@ -1258,7 +1273,6 @@ public struct Picker<Label: View, SelectionValue: Hashable, Content: View>: View
     @Environment(\.labelsHidden) private var labelsHidden
     @Environment(\.isInForm) private var isInForm
     @Environment(\.interfaceFamily) private var interfaceFamily
-    @Environment(\.layoutDirection) private var direction
     @Environment(\._horizontalRadioGroup) private var horizontalRadioGroup
     @Environment(\._controlDesign) private var design
     @Environment(\.navigationContext) private var navigation
@@ -1330,7 +1344,7 @@ public struct Picker<Label: View, SelectionValue: Hashable, Content: View>: View
                     return _SegmentModifier(isSelected: context.isSelected(tag), isTab: style == .tabs, select: { context.select(tag) })
                 }
             }
-        }, layout: AnyLayout(_SegmentedLayout(rightToLeft: interfaceFamily == .phone && direction == .rightToLeft, fitsWidth: interfaceFamily == .phone)))
+        }, layout: AnyLayout(_SegmentedLayout(fitsWidth: interfaceFamily == .phone)))
             .background(RoundedRectangle(cornerRadius: interfaceFamily == .phone ? 16 : 6)
                 .fill(interfaceFamily == .phone ? Color.secondaryBackground : style == .tabs ? Color.clear : Color.segmentedTrack))
             .accessibilityAddTraits(style == .tabs ? .isTabBar : [])
@@ -2195,7 +2209,6 @@ enum GridRowCounter {
 
 /// Segmented control layout: equal-width segments filling the offered width (ideal: widest × n).
 struct _SegmentedLayout: Layout, Equatable {
-    var rightToLeft = false
     var fitsWidth = false
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Void) -> CGSize {
@@ -2215,8 +2228,7 @@ struct _SegmentedLayout: Layout, Equatable {
         guard !subviews.isEmpty else { return }
         let width = bounds.width / CGFloat(subviews.count)
         for (index, subview) in subviews.enumerated() {
-            let column = rightToLeft ? subviews.count - index - 1 : index
-            subview.place(at: CGPoint(x: bounds.minX + CGFloat(column) * width, y: bounds.minY), proposal: ProposedViewSize(width: width, height: bounds.height))
+            subview.place(at: CGPoint(x: bounds.minX + CGFloat(index) * width, y: bounds.minY), proposal: ProposedViewSize(width: width, height: bounds.height))
         }
     }
 }

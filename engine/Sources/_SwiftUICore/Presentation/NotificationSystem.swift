@@ -12,12 +12,28 @@ public struct NotificationRecord: Codable, Equatable, Sendable {
     public var at: Int64?
     /// The same as "2027-01-05T09:00:00" on the clock of the user, if it moves with the time zone.
     public var local: String?
+    /// Interval in milliseconds, measured from the first scheduled time.
+    public var repeatInterval: Int64?
+    public var repeatDate: NotificationCalendarRepeat?
     /// The system only keeps it: what else the app must get back.
     public var extra: String
 
-    public init(id: String, title: String, body: String, hasSound: Bool, category: String, at: Int64?, local: String?, extra: String) {
+    public init(id: String, title: String, body: String, hasSound: Bool, category: String, at: Int64?, local: String?, extra: String,
+                repeatInterval: Int64? = nil, repeatDate: NotificationCalendarRepeat? = nil) {
         (self.id, self.title, self.body, self.hasSound) = (id, title, body, hasSound)
         (self.category, self.at, self.local, self.extra) = (category, at, local, extra)
+        (self.repeatInterval, self.repeatDate) = (repeatInterval, repeatDate)
+    }
+}
+
+public struct NotificationCalendarRepeat: Codable, Equatable, Sendable {
+    public var fields: [String: Int]
+    /// Nil uses the phone's current time zone.
+    public var zone: String?
+
+    public init(fields: [String: Int], zone: String?) {
+        self.fields = fields
+        self.zone = zone
     }
 }
 

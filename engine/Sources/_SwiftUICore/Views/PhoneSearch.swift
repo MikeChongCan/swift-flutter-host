@@ -18,7 +18,6 @@ struct _PhoneSearchable<Content: View>: View {
     @Environment(\.searchToolbarBehavior) private var toolbarBehavior
     @Environment(\.searchPresentationToolbarBehavior) private var presentationToolbarBehavior
     @Environment(\.isEnabled) private var enabled
-    @Environment(\.layoutDirection) private var direction
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var focused = false
     @State private var searching = false
@@ -28,7 +27,6 @@ struct _PhoneSearchable<Content: View>: View {
 
     private var bottom: Bool { placement == .automatic || placement == .toolbar }
     private var active: Bool { presented?.wrappedValue ?? searching }
-    private var rtl: Bool { direction == .rightToLeft }
     private var expanded: Bool { active || focused || externalFocus?.isFocused() == true }
     private var usesPrincipalSlot: Bool {
         placement == .toolbarPrincipal && (environment.navigationContext != nil || environment.isPhoneSheet || environment.isPhoneCover)
@@ -124,7 +122,7 @@ struct _PhoneSearchable<Content: View>: View {
     private var bar: some View {
         HStack(spacing: 12) {
             if bottom && toolbarBehavior == .minimize && !expanded {
-                if !rtl { Spacer(minLength: 0) }
+                Spacer(minLength: 0)
                 Button {
                     setActive(true)
                     focused = true
@@ -137,16 +135,12 @@ struct _PhoneSearchable<Content: View>: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(prompt)
-                if rtl { Spacer(minLength: 0) }
             } else {
-                if active && rtl { cancel }
                 HStack(spacing: PhoneMetrics.Bar.promptGap) {
-                    if !rtl { glass }
-                    if rtl && !text.wrappedValue.isEmpty { clear }
+                    glass
                     if let tokens { tokens.chips().frame(maxWidth: 110) }
                     editor
-                    if !rtl && !text.wrappedValue.isEmpty { clear }
-                    if rtl { glass }
+                    if !text.wrappedValue.isEmpty { clear }
                 }
                 .padding(.horizontal, PhoneMetrics.Bar.searchInset)
                 .frame(maxWidth: .infinity, minHeight: max(PhoneMetrics.Bar.searchHeight, 22 * typeSize._scale + 16))
@@ -154,7 +148,7 @@ struct _PhoneSearchable<Content: View>: View {
                 .background { searchChrome }
                 .contentShape(searchHitShape)
                 .onTapGesture { if enabled { focused = true } }
-                if active && !rtl { cancel }
+                if active { cancel }
             }
         }
         .padding(.horizontal, bottom && !focused ? PhoneMetrics.Bar.searchMargin : PhoneMetrics.Bar.searchGap)

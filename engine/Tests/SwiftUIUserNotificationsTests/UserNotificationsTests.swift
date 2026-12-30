@@ -197,7 +197,26 @@ private final class EmptyDelegate: UNUserNotificationCenterDelegate {}
         #expect(system[\.categories] == ["task": [NotificationButton(id: "open", title: "Open"), NotificationButton(id: "snooze", title: "Snooze")]])
         try await center.setBadgeCount(3)
         try await center.add(request("a", UNCalendarNotificationTrigger(dateMatching: DateComponents(hour: 9), repeats: true)))
-        #expect(UnsupportedNotes.shared.take() == ["UNCalendarNotificationTrigger.repeats", "UNNotificationAction without .foreground", "UNUserNotificationCenter.setBadgeCount"])
+        #expect(UnsupportedNotes.shared.take() == ["UNNotificationAction without .foreground", "UNUserNotificationCenter.setBadgeCount"])
+    }
+
+    @Test func repeatingCalendarAndIntervalSurviveTheNotificationRecord() throws {
+        let now = Date(timeIntervalSince1970: 1_767_225_600)
+        let zone = try #require(TimeZone(identifier: "America/New_York"))
+        let date = DateComponents(timeZone: zone, hour: 9, minute: 30, weekday: 3)
+        let calendar = try request("calendar", UNCalendarNotificationTrigger(dateMatching: date, repeats: true)).record(now: now)
+        #expect(calendar.repeatDate == NotificationCalendarRepeat(fields: ["hour": 9, "minute": 30, "weekday": 3], zone: zone.identifier))
+        #expect(calendar.local == nil && calendar.repeatInterval == nil)
+        let again = try #require(UNNotificationRequest(calendar)?.trigger as? UNCalendarNotificationTrigger)
+        #expect(again.dateComponents == date && again.repeats)
+
+        let interval = try request("interval", UNTimeIntervalNotificationTrigger(timeInterval: 60, repeats: true)).record(now: now)
+        #expect(interval.at == 1_767_225_660_000 && interval.repeatInterval == 60_000)
+        let later = try #require(UNNotificationRequest(interval)?.trigger as? UNTimeIntervalNotificationTrigger)
+        #expect(later.timeInterval == 60 && later.repeats && later.nextTriggerDate() == now.addingTimeInterval(60))
+        #expect(throws: UNError(.notificationInvalidNoDate)) {
+            _ = try request("short", UNTimeIntervalNotificationTrigger(timeInterval: 59, repeats: true)).record(now: now)
+        }
     }
 
     @Test func theDelegateDecidesInFront() async throws {
