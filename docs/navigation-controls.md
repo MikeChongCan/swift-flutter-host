@@ -42,6 +42,8 @@ With a shared `searchable`, the first tab with the search role owns the search U
 
 ## Menus
 
+Changing a `NavigationStack` path closes its menus and submenus, including when code replaces the current destination at the same depth. Returning to an earlier page leaves its menus closed. A sheet or a menu in a separate stack stays open. Back closes one submenu level at a time.
+
 `menuActionDismissBehavior` can apply to a menu or an individual action. Buttons and picker options normally dismiss the menu. Stepper buttons keep an automatic menu open. `.enabled` and `.disabled` explicitly select the behavior. A context menu on a phone can display a custom preview above its actions. The desktop context menu displays its actions. [Menu action dismissal](https://developer.apple.com/documentation/swiftui/view/menuactiondismissbehavior(_:)) [Context menu previews](https://developer.apple.com/documentation/swiftui/view/contextmenu(menuitems:preview:))
 
 `paletteSelectionEffect` controls selected palette picker options and toggles in a palette control group. The default tints template icons, and adds an outline around icons with their own colors. `.custom` leaves the selection appearance to the label. `.symbolVariant` applies the requested variant to the selected icon. [Palette selection effects](https://developer.apple.com/documentation/swiftui/paletteselectioneffect)

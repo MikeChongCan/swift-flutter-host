@@ -414,6 +414,11 @@ struct _PresentationContent: View {
         // Only the content inherits the presenter. Reading that environment to
         // construct the chrome would depend on the layer currently being built.
         contentInputs.environment = entry.environment
+        if kind == .menu {
+            // Only a presented menu needs a link to its stack's host.
+            let owner = AnyAttribute.withoutDependencies { entry.environment.value.navigationContext?.destinations }
+            owner?.menuRegistry = inputs.host.presentations
+        }
         if kind == .menu, inputs.host.renderer.backend.interfaceFamily == .phone {
             contentInputs.environment = entry.environment.map(inputs.subgraph) { environment in
                 var menu = environment

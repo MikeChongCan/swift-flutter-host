@@ -88,6 +88,19 @@ public struct NavigationPath: Equatable {
 final class NavigationDestinations {
     // Signed in screen coordinates. Android accepts a drag from either edge.
     var backOffset: CGFloat = 0
+    @ObservationIgnored weak var menuRegistry: PresentationRegistry?
+
+    func dismissMenus() {
+        // Covered pages stay mounted. Reset their menu bindings from the
+        // innermost submenu out so popping cannot reveal a stale menu.
+        guard let shown = menuRegistry?.entries.peekValue else { return }
+        for entry in shown.reversed() where entry.kind == .menu {
+            guard entry.environment.peekValue?.navigationContext?.destinations === self,
+                  entry.isPresented?() == true else { continue }
+            entry.dismiss()
+        }
+    }
+
     private struct TransitionRecord: Equatable {
         let value: AnyHashable
         let style: NavigationTransitionStyle
@@ -225,6 +238,7 @@ public struct NavigationStack<Root: View>: View {
 
     public var body: some View {
         stack.onChange(of: path.wrappedValue) { _, active in
+            destinations.dismissMenus()
             // An external replacement invalidates the old direct pages, even if the same
             // data path is subsequently restored. Release their destination builders too.
             if externalPath != nil, !internalPath.isEmpty, internalPath != active { internalPath = [] }
