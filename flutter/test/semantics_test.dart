@@ -622,6 +622,44 @@ void main() {
     expect(scene.fieldAt(field, const Offset(100, 60)), isTrue);
   });
 
+  testWidgets('submitting keeps the editor active until navigation retires its page', (tester) async {
+    await show(tester, (writer) => writer
+      ..node(1, 0, [0, 0, 300, 500], () {})
+      ..node(2, 0, [0, 0, 300, 500], () {})
+      ..field(3, [25, 400, 250, 44], '', 'Title')
+      ..children(2, [3])
+      ..children(1, [2])
+      ..children(0, [1]));
+    perform(fields(tester).single, SemanticsAction.tap);
+    await tester.pump();
+    await tester.pump();
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await change(tester, (writer) => writer
+      ..text(4, [25, 50, 250, 44], 'Result')
+      ..children(2, [4, 3]));
+    expect(library.events, contains('submit 3'));
+    expect(tester.testTextInput.isVisible, isTrue);
+    expect(host.focusedNode, 3);
+    // Swift sends no update to the editor. Its enclosing level is now inactive.
+    await change(tester, (writer) => writer
+      ..says(1, flags: 1)
+      ..op(2, 2)..u8(11)
+      ..text(5, [25, 50, 250, 44], 'Details')
+      ..children(0, [1, 5]));
+    await tester.pump();
+    expect(labels(tester), ['Details']);
+    expect(host.focusedNode, isNull);
+    expect(tester.testTextInput.isVisible, isFalse);
+    expect(library.events.where((e) => e == 'focusLost 3'), hasLength(1));
+    await change(tester, (writer) => writer
+      ..says(1)
+      ..op(2, 2)..u8(0)
+      ..children(0, [1]));
+    await tester.pump();
+    expect(fields(tester).single.label, 'Title');
+    expect(tester.testTextInput.isVisible, isFalse);
+  });
+
   testWidgets('behind a modal view and in a view without opacity nothing is read', (tester) async {
     final handle = tester.ensureSemantics();
     await show(tester, (writer) => writer
