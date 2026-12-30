@@ -20,7 +20,7 @@ lib=lib$name.so
 
 compile() {
   local scratch=$1 dest=$2
-  android_build_config debug "$scratch" "$base/swift" -Xcc -DSWIFTUI_STATIC_RUNTIME -j 6
+  android_build_config debug "$scratch" "$base/swift" -j 6
   mkdir -p "$dest"
   "$bin/llvm-strip" --strip-unneeded "$products/$lib" -o "$dest/$lib"
   if [ "$dest" != "$out" ]; then cp "$out/libc++_shared.so" "$dest/"; fi

@@ -43,6 +43,12 @@ Future<void> main() async {
 Future<void> _run() async {
   try {
     final kind = await Gate.cold();
+    final defaults = RegExp(r'^defaults-(write|read)-([1-9][0-9]{0,7})$').firstMatch(kind ?? '');
+    if (Platform.isAndroid && defaults != null) {
+      final marker = int.parse(defaults[2]!);
+      gate.defaults(defaults[1] == 'write' ? marker : -marker);
+      return;
+    }
     if (Platform.isAndroid && kind == 'transfers') {
       await gate.show(TestScene.transfers);
       gate.result.value = '';

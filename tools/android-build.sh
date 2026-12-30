@@ -12,7 +12,7 @@ android_build_config() {
   . "$tools/android-abi.sh"
   android_configure_abi "$tools/.." || return 1
   # Interpose the pinned Foundation APIs in the Android link only, including consumer objects.
-  use=(--toolset "$tools/android-foundation-links.json")
+  use=(--toolset "$tools/android-foundation-links.json" -Xcc -DSWIFTUI_STATIC_RUNTIME)
   # One NDK for the headers, the linker and the packed C++ library, and the same one that built Swift's own libraries: they use its C++ library.
   local pins=$tools/versions.env
   if [ ! -f "$pins" ]; then pins=$tools/../cli/versions.env; fi

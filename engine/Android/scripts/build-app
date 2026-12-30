@@ -72,6 +72,17 @@ fi
 # A shared library links with symbols missing (a module imported without its target as a dependency), and then the app
 # can't start: Swift symbols nothing staged defines.
 NM="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/darwin-x86_64/bin/llvm-nm"
+if [ "$CONFIG" = release ] && [ -z "$SWIFTUI_FULL_RUNTIME" ]; then
+  hooks=(__wrap_CFURLCreateWithFileSystemPathRelativeToBase __wrap_CFPreferencesSetAppValue __wrap__CFProcessNameString)
+  nm_flags=()
+else
+  hooks=(CFURLCreateWithFileSystemPathRelativeToBase CFPreferencesSetAppValue)
+  nm_flags=(-D)
+fi
+for symbol in "${hooks[@]}"; do
+  "$NM" "${nm_flags[@]}" --defined-only --format=just-symbols "$LIB" | grep -Fx "$symbol" >/dev/null \
+    || { echo "error: lib$PRODUCT.so lacks the UserDefaults hook $symbol" >&2; exit 1; }
+done
 MISSING="$(comm -23 <("$NM" -D --undefined-only -P "$LIB" | awk '$2 == "U" && $1 ~ /^\$s/ {sub(/@.*/, "", $1); print $1}' | sort -u) \
   <("$NM" -D --defined-only -P "$JNI"/*.so 2>/dev/null | awk '{sub(/@.*/, "", $1); print $1}' | sort -u) | head -20)"
 [ -z "$MISSING" ] || { echo "lib$PRODUCT.so misses symbols: $MISSING" >&2; exit 1; }

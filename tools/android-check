@@ -28,6 +28,17 @@ for lib in "$libs"/*.so; do
     failed=1
     continue
   fi
+  # The Flutter host sets HOME and the application ID before Swift starts. Without these hooks
+  # Foundation accepts writes that disappear when the process ends.
+  exported "$lib" > "$work/exports"
+  if grep -Fxq sf_prepare_home "$work/exports"; then
+    for hook in __wrap_CFURLCreateWithFileSystemPathRelativeToBase __wrap_CFPreferencesSetAppValue __wrap__CFProcessNameString; do
+      if ! grep -Fxq "$hook" "$work/exports"; then
+        echo "error: $name lacks the UserDefaults hook $hook"
+        failed=1
+      fi
+    done
+  fi
   : > "$work/have"
   while read -r other; do
     if [ -e "$libs/$other" ]; then exported "$libs/$other" >> "$work/have"

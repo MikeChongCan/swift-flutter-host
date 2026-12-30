@@ -3,8 +3,8 @@ import CoreFoundation
 import Foundation
 
 extension UserDefaults {
-    // The static Foundation vtable refers to these bodies. Each typed setter
-    // delegates to the object setter, so wrap just this setter and key removal.
+    // The static Foundation vtable refers to these bodies. Typed setters
+    // delegate to the object setter, except for a nil URL in the pinned SDK.
     @_silgen_name("__real_$s10Foundation12UserDefaultsC3set_6forKeyyypSg_SStF")
     private func foundationSet(_ value: Any?, forKey key: String)
 
@@ -21,6 +21,17 @@ extension UserDefaults {
     func androidRemoveObject(forKey key: String) {
         foundationRemoveObject(forKey: key)
         postChange()
+    }
+
+    @_silgen_name("__real_$s10Foundation12UserDefaultsC3set_6forKeyy0A10Essentials3URLVSg_SStF")
+    private func foundationSetURL(_ value: URL?, forKey key: String)
+
+    @_silgen_name("__wrap_$s10Foundation12UserDefaultsC3set_6forKeyy0A10Essentials3URLVSg_SStF")
+    func androidSetURL(_ value: URL?, forKey key: String) {
+        // An untyped set(nil, forKey:) selects this overload too. Foundation
+        // calls the same overload again on nil and never reaches the store.
+        guard let value else { return removeObject(forKey: key) }
+        foundationSetURL(value, forKey: key)
     }
 
     // The static SDK can box Swift arrays as __SwiftValue, which its

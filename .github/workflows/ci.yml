@@ -132,6 +132,7 @@ jobs:
       - run: swift test --package-path engine --filter 'CompatTests|SwiftUIUIKitTests|SwiftUIPhotosUITests|SwiftUIUserNotificationsTests'
       - run: swift test --package-path addons/PostHog
       - run: swift test --package-path data
+      - run: tests/foundation/check-defaults
       # Android uses the same FoundationNetworking task APIs. Gate 0 also exercises the Android plugin.
       - name: Web requests
         working-directory: hostnet

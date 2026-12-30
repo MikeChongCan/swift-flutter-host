@@ -3,7 +3,7 @@
 // connected socket can always be written, so the watch fired without a pause and every open connection that waits for its
 // answer (a stream of events, a slow download) kept two or three cores busy. libcurl says what it wants of a socket
 // through one callback, which Foundation hands over in one call; this puts a callback of our own in between that takes
-// the socket off the watch before it's watched for less. How the call gets here: preferences.c.
+// the socket off the watch before it's watched for less. See CAndroidPreferences/preferences.c for the two link modes.
 #include <dlfcn.h>
 #include <stdatomic.h>
 

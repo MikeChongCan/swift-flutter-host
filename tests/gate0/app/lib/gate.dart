@@ -85,6 +85,7 @@ class Gate {
   late final nothing = library.lookupFunction<SessionCallNative, SessionCall>('gate0_nothing');
   late final disturb = library.lookupFunction<SessionCallNative, SessionCall>('gate0_disturb');
   late final clearFields = library.lookupFunction<SessionCallNative, SessionCall>('gate0_clear_fields');
+  late final defaults = library.lookupFunction<Void Function(Int32), void Function(int)>('gate0_defaults');
   late final _startSources = library.lookupFunction<StartSourcesNative, StartSources>('gate0_start_sources');
   late final _wakeLater = library
       .lookupFunction<Pointer<NativeRecord> Function(Int32, Double), Pointer<NativeRecord> Function(int, double)>('gate0_wake_later');

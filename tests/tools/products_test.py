@@ -81,6 +81,8 @@ class ProductTests(unittest.TestCase):
             self.assertEqual(rust[0], compiler[0])
             self.assertNotEqual(rust[1][0], compiler[1][0])
             self.assertNotEqual(rust[1][1], compiler[1][1])
+            foundation = snapshot("tools/android-foundation-links.json")
+            self.assertNotEqual(compiler[0][1], foundation[0][1])
             os.chdir(old)
 
 

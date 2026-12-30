@@ -72,11 +72,14 @@ let package = Package(
                 .product(name: "SwiftCompilerPlugin", package: "swift-syntax"),
             ]
         ),
+        .target(name: "CAndroidPreferences", linkerSettings: [.linkedLibrary("log", .when(platforms: [.android]))]),
         .target(name: "CPluralRules", linkerSettings: [.linkedLibrary("_FoundationICU", .when(platforms: [.android, .linux]))]),
         // Foundation/CoreGraphics types missing from swift-corelibs-foundation, and shared localization parsing.
         .target(
-            name: "SwiftUIPortability", dependencies: [.target(name: "CPluralRules", condition: .when(platforms: [.android, .linux]))]
-                + standIns("CoreGraphics", "CoreTransferable", "UniformTypeIdentifiers"),
+            name: "SwiftUIPortability", dependencies: [
+                .target(name: "CPluralRules", condition: .when(platforms: [.android, .linux])),
+                .target(name: "CAndroidPreferences", condition: .when(platforms: [.android])),
+            ] + standIns("CoreGraphics", "CoreTransferable", "UniformTypeIdentifiers"),
             linkerSettings: [.linkedLibrary("shell32", .when(platforms: [.windows]))]),
         .target(
             name: "_SwiftUICore",
