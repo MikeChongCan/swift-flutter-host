@@ -33,6 +33,10 @@ keyboard changes the safe area and leaves these classes alone.
 Pushing a destination in a mobile navigation stack releases the previous page’s editor and its keyboard.
 A field may keep editing across submission and ordinary changes to other views on the same page.
 
+`ScrollViewReader` can locate a target in the outer list even when a row contains its own horizontal
+scroll view. Each request uses the first registered scroll view that knows the identifier. If rows
+arrive asynchronously, request the scroll after the matching rows enter the list.
+
 In regular-width mobile windows, each visible column of a `NavigationSplitView` draws its own title
 and top and bottom toolbar items. The sidebar uses its requested width up to an equal share of the
 window. The other two columns split the remaining space evenly unless the content sets a preferred width.
