@@ -12,13 +12,8 @@ APIs that the engine does not declare fail to compile. The same is true for `URL
 
 When an app runs in debug mode (`kDebugMode` is true):
 
-- **Red banner in the bottom-right corner (`UnsupportedBanner`):** shows `<N> not supported`. Tap it to expand the list of reported API names (each name appears once). This includes:
-  - Modifiers that the engine accepts without carrying out (such as `geometryGroup`, `onHover`, `searchable`, `toolbar`)
-  - Backend features not yet implemented (such as `file dialog`, `share`, inline image data in `Text`)
-  - Missing asset images or unmapped/fallback system symbols
-  - Dart services unavailable on the current platform (such as `sensoryFeedback` on Windows)
-  - Custom notes added with `UnsupportedNotes.shared.add(...)`
-- **Red placeholder box in place of the view:** unsupported render nodes (for example `Toggle`, `Slider`, `DatePicker`, missing images, or a `UIViewRepresentable` that draws content) are drawn as a red-bordered rectangle with the node's name in red text.
+- **Red banner in the bottom-right corner.** `UnsupportedBanner` shows `<N> not supported`. Tap it to expand the list. Each name appears once. Reports include missing assets and symbols, unavailable platform services, unsupported modifier options such as `speechAdjustedPitch`, and custom notes from `UnsupportedNotes.shared.add(...)`.
+- **Red placeholder box.** If the backend cannot draw a node, for example an image missing from the asset catalog, it draws a red outline and the missing item's name. [Representable views](uikit-bridge.md) mount supported UIKit content directly in the SwiftUI graph.
 
 ## 3. In release builds (log only)
 
@@ -33,19 +28,19 @@ In release builds (`kDebugMode` is false):
 
 ## Reporting from your own code
 
-When you write a stand-in module for a third-party SDK (see [SDKs of other companies](other-sdks.md)), report every unimplemented call instead of leaving an empty function:
+Use a note when an app-owned bridge cannot perform an operation on the current platform. See [SDKs of other companies](other-sdks.md).
 
 ```swift
 import SwiftUI
 
-UnsupportedNotes.shared.add("TheirSDK.track")
+UnsupportedNotes.shared.add("Print preview requires a printer service")
 ```
 
 The Flutter backend collects `UnsupportedNotes.shared` on the next batch, shows each name once in the debug banner, and logs it once in release builds.
 
-## Current gaps in reporting
+## Modifiers that report without changing the view
 
-As measured in [API status](API-STATUS.md), 44 declared view modifiers compile and do nothing; 42 of them report to the app, and 2 do not yet.
+[API status](API-STATUS.md) lists the current results. A requested exception to system color inversion reports because Android applies inversion to the whole display. Flutter semantics cannot set a screen reader’s pitch, force punctuation or control the announcement queue. The engine reports these requests through `speechAdjustedPitch`, `speechAlwaysIncludesPunctuation` and `speechAnnouncementsQueued`.
 
 ## Drawing limits
 

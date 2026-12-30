@@ -44,13 +44,14 @@ The tool writes the image files and an `index.json` with each picture's size in 
 - Bitmap pictures support `resizable(capInsets:resizingMode:)`. Insets are in points. The corners stay fixed, the edges and center stretch or repeat, and the last tile is cropped. If the frame is too small, opposing caps shrink proportionally. Symbols still report `resizable capInsets or tile`.
 - A picture marked with template rendering intent in the asset catalog without a tint is reported (`Image: template intent of the asset catalog`).
 - An image name not in the loaded catalog is reported (`image <name>`).
-- Redacted images are never drawn and are reported (`Image: redacted`).
+- A redacted image view draws a placeholder at 20% of the foreground opacity. The image content stays out of the drawing commands.
+- [ImagePaint](image-paint.md) repeats a bitmap or a cropped region inside shapes, text and Canvas paths.
 
 ## System symbols (`Image(systemName:)`)
 
 SF Symbols may only be used on Apple platforms. On Android and Windows, `Image(systemName:)` draws the nearest glyph from Google's **Material Symbols Outlined** font (Apache 2.0), bundled inside the `swift_host` Dart package (`flutter/fonts/MaterialSymbolsOutlined.ttf`). No extra setup is needed in your app.
 
-- The engine's lookup table (`engine/Sources/SwiftUISymbols/SymbolNames.swift`) maps **617** SF Symbol names to Material Symbols ligatures.
+- The engine’s [lookup table](../engine/Sources/SwiftUISymbols/SymbolNames.swift) maps symbol names to Material Symbols ligatures. [System symbol rendering](symbol-rendering.md) covers foreground styles, layered symbols, variable values and transitions.
 - `.fill` variants use the font's `FILL` axis (`1`), and font weights map to the `wght` axis (clamped to `100`–`700`).
 - **Fallback:** if the full symbol name is not in the table, trailing dot-separated parts are dropped until a shorter name matches (for example, `person.crop.circle.badge.plus` falls back to `person.crop.circle`). When a fallback is used, the backend reports `image <name>, a simpler one is shown`.
 - If no shorter name matches either, the backend reports `image <name>` (and draws a red placeholder box in debug builds).

@@ -52,9 +52,9 @@ Porting an app? Read [An existing iOS app](docs/existing-ios-app.md), [System se
 
 > **Early experiment, not ready for apps.** The test app proves the runtime foundation: Swift and Flutter in one process, threads, text input,
 > timers, web requests, hot restart. On Android its checks pass on a real phone (Pixel 3 XL); on Windows it runs, but not all release checks
-> pass yet ([ROADMAP.md](ROADMAP.md)). Unchanged SwiftUI view files of real apps compile now (348 of 403 view modifier names and 91 of 120
-> views declared in the engine; 119 of 129 tested items drawn without a report in Flutter — see [docs/API-STATUS.md](docs/API-STATUS.md)),
-> though no complete existing app has been shown end to end yet. A small
+> pass yet ([ROADMAP.md](ROADMAP.md)). Unchanged SwiftUI view files of real apps compile now. The generated
+> [API status](docs/API-STATUS.md) tracks declarations, Flutter sample reports and known gaps. Check the appearance and behavior of
+> your app on its target platforms. A small
 > [to-do app](examples/todo/README.md), written for iOS, runs on a phone with Android from the same Swift packages. Interfaces change without notice, and nothing is on pub.dev.
 
 <img src="https://github.com/MikeChongCan/swift-flutter-host/releases/download/media/compare-todo.webp" width="720" alt="The to-do example on an iPhone and on an Android phone, side by side: open a list, complete a task, edit another, swipe a row">
