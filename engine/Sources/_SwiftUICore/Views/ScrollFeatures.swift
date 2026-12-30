@@ -27,6 +27,7 @@ public struct ScrollTarget: Hashable, Sendable {
     }
 }
 
+@dynamicMemberLookup
 public struct ScrollTargetBehaviorContext {
     public let axes: Axis.Set
     public let containerSize: CGSize
@@ -35,11 +36,50 @@ public struct ScrollTargetBehaviorContext {
     public let velocity: CGVector
     var frames: [CGRect] = []
     var compact = false
+    var environment = EnvironmentValues()
+
+    public subscript<T>(dynamicMember keyPath: KeyPath<EnvironmentValues, T>) -> T {
+        environment[keyPath: keyPath]
+    }
+}
+
+public struct ScrollTargetBehaviorProperties: Equatable, Sendable {
+    public var limitsScrolls = false
+    public init() {}
+}
+
+public struct ScrollTargetBehaviorPropertiesContext {
+    public let axes: Axis.Set
+    public let environment: EnvironmentValues
 }
 
 public protocol ScrollTargetBehavior {
     typealias TargetContext = ScrollTargetBehaviorContext
+    typealias Properties = ScrollTargetBehaviorProperties
+    typealias PropertiesContext = ScrollTargetBehaviorPropertiesContext
+
+    func properties(context: PropertiesContext) -> Properties
     func updateTarget(_ target: inout ScrollTarget, context: TargetContext)
+}
+
+extension ScrollTargetBehavior {
+    public func properties(context: PropertiesContext) -> Properties { Properties() }
+}
+
+public struct AnyScrollTargetBehavior: ScrollTargetBehavior {
+    public let base: any ScrollTargetBehavior
+
+    public init<B: ScrollTargetBehavior>(_ behavior: B) {
+        base = (behavior as? Self)?.base ?? behavior
+    }
+
+    public func properties(context: PropertiesContext) -> Properties {
+        base.properties(context: context)
+    }
+
+    public func updateTarget(_ target: inout ScrollTarget, context: TargetContext) {
+        base.updateTarget(&target, context: context)
+    }
 }
 
 public struct PagingScrollTargetBehavior: ScrollTargetBehavior {
@@ -100,7 +140,10 @@ extension ScrollTargetBehavior where Self == ViewAlignedScrollTargetBehavior {
 
 final class ScrollTargetAdjustment: @unchecked Sendable, Equatable {
     let behavior: any ScrollTargetBehavior
-    init(_ behavior: any ScrollTargetBehavior) { self.behavior = behavior }
+    init(_ behavior: any ScrollTargetBehavior) {
+        // View-aligned snapping needs the layout frames even through erasure.
+        self.behavior = (behavior as? AnyScrollTargetBehavior)?.base ?? behavior
+    }
     static func == (lhs: ScrollTargetAdjustment, rhs: ScrollTargetAdjustment) -> Bool {
         if lhs === rhs { return true }
         switch (lhs.behavior, rhs.behavior) {
@@ -123,6 +166,13 @@ struct ScrollConfiguration: Equatable, Sendable {
     var clipDisabled = false
     var contentMargins = EdgeInsets()
     var defaultAnchor: UnitPoint?
+    var anchorOverrides: [ScrollAnchorRole: UnitPoint?] = [:]
+
+    func anchor(for role: ScrollAnchorRole) -> UnitPoint? {
+        // An explicit nil opts out of the general anchor for this role.
+        anchorOverrides[role] ?? defaultAnchor
+    }
+
     var targetBehavior: ScrollTargetAdjustment?
     var dismissesKeyboard = false
     var flashCount = 0
@@ -197,14 +247,14 @@ extension View {
         contentMargins(.all, length, for: placement)
     }
 
-    /// Where scroll views start (e.g. `.bottom` for chat transcripts).
+    /// Where scroll views start, align short content and track size changes.
     public func defaultScrollAnchor(_ anchor: UnitPoint?) -> some View {
         transformEnvironment(\.scrollConfiguration) { $0.defaultAnchor = anchor }
     }
 
     public func defaultScrollAnchor(_ anchor: UnitPoint?, for role: ScrollAnchorRole) -> some View {
         transformEnvironment(\.scrollConfiguration) { configuration in
-            if role == .initialOffset { configuration.defaultAnchor = anchor }
+            configuration.anchorOverrides.updateValue(anchor, forKey: role)
         }
     }
 

@@ -403,6 +403,7 @@ struct _ScrollTargetLayoutModifier: ViewModifier {
 struct _ScrollPositionModifier<ID: Hashable>: ViewModifier {
     @Binding var id: ID?
     let anchor: UnitPoint?
+    private var transactionAnchor = ScrollTransactionAnchor()
     @State private var box = ScrollProxyBox()
     @State private var reported: ID?
 
@@ -413,7 +414,7 @@ struct _ScrollPositionModifier<ID: Hashable>: ViewModifier {
                 // Ids reported from user scrolling don't scroll back.
                 guard let newValue else { reported = nil; return }
                 if newValue == reported { reported = nil; return }
-                box.targets?.position(AnyHashable(newValue), anchor: anchor)
+                box.targets?.position(AnyHashable(newValue), anchor: transactionAnchor.value ?? anchor)
             }
             .onScrollGeometryChange(for: CGRect.self, of: \.visibleRect) { _, _ in
                 guard let targets = box.targets, targets.userMoved else { return }
@@ -490,6 +491,7 @@ public struct ScrollPosition: Equatable {
 struct _ScrollPositionBindingModifier: ViewModifier {
     @Binding var position: ScrollPosition
     let anchor: UnitPoint?
+    private var transactionAnchor = ScrollTransactionAnchor()
     @State private var box = ScrollProxyBox()
     @State private var geometry: ScrollGeometry?
     @State private var lastRequest = -1
@@ -521,7 +523,7 @@ struct _ScrollPositionBindingModifier: ViewModifier {
         case .edge(.leading): point.x = 0
         case .edge(.trailing): point.x = geometry.contentSize.width + geometry.contentInsets.horizontal
         case .id(let id, let anchor):
-            targets.position(id, anchor: anchor ?? self.anchor)
+            targets.position(id, anchor: anchor ?? transactionAnchor.value ?? self.anchor)
             return
         case .point(let requested): point = requested
         case .x(let x): point.x = x

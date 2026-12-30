@@ -168,7 +168,7 @@ public struct ScrollViewProxy {
 
     @MainActor
     public func scrollTo<ID: Hashable>(_ id: ID, anchor: UnitPoint? = nil) {
-        box.scrollTo(AnyHashable(id), anchor: anchor)
+        box.scrollTo(AnyHashable(id), anchor: anchor ?? Transaction.current.scrollTargetAnchor)
     }
 }
 
@@ -514,7 +514,7 @@ extension _ViewInputs {
             let result = engine.place(in: geometry.value)
             if let anchor, let targets {
                 let delta = state.offset(at: anchor.position) - anchor.offset
-                if abs(delta) >= 0.0001 {
+                if abs(delta) >= 0.0001, self.transaction.scrollContentOffsetAdjustmentBehavior != .disabled {
                     host.enqueueAfterUpdate { targets.correctLayoutOffset?(axis, delta) }
                 }
             }

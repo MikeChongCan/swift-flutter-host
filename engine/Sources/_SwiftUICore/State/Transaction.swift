@@ -213,7 +213,9 @@ public struct Transaction: @unchecked Sendable {
     }
     public init(animation: Animation?) { self.animation = animation }
 
-    var isEmpty: Bool { animation == nil && !disablesAnimations && completions.isEmpty }
+    var isEmpty: Bool {
+        animation == nil && !disablesAnimations && !isContinuous && completions.isEmpty && values.isEmpty
+    }
 
     public mutating func addAnimationCompletion(criteria: AnimationCompletionCriteria = .logicallyComplete, _ completion: @escaping @MainActor () -> Void) {
         completions.append(completion)
@@ -226,6 +228,8 @@ public struct Transaction: @unchecked Sendable {
     mutating func merge(_ other: Transaction) {
         if other.animation != nil { animation = other.animation }
         if other.disablesAnimations { disablesAnimations = true }
+        if other.isContinuous { isContinuous = true }
+        if !other.values.isEmpty { values.merge(other.values) { _, latest in latest } }
         completions.append(contentsOf: other.completions)
     }
 }

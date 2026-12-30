@@ -57,7 +57,7 @@ public struct ScrollView<Content: View>: View {
             let configuration = env.scrollConfiguration
             let margins = margins.value
             let scrollAxes = axes.value
-            var anchor = configuration.defaultAnchor
+            var anchor = configuration.anchor(for: .initialOffset)
             if scrollAxes.contains(.horizontal), env.layoutDirection == .rightToLeft {
                 let logical = anchor ?? .topLeading
                 anchor = UnitPoint(x: 1 - logical.x, y: logical.y)
@@ -154,7 +154,7 @@ public struct ScrollView<Content: View>: View {
                 let start = original.value ?? offset.value
                 let origin = ScrollTarget(rect: CGRect(origin: start, size: size))
                 var context = ScrollTargetBehaviorContext(axes: scrollAxes, containerSize: size,
-                    contentSize: contentGeometry.value.size, originalTarget: origin, velocity: velocity)
+                    contentSize: contentGeometry.value.size, originalTarget: origin, velocity: velocity, environment: env)
                 if behavior is ViewAlignedScrollTargetBehavior {
                     guard let targets = targetsRef.targets else { return nil }
                     let inset = safeInsets.value
@@ -164,7 +164,18 @@ public struct ScrollView<Content: View>: View {
                     guard !context.frames.isEmpty else { return nil }
                     context.compact = (scrollAxes.contains(.vertical) ? env.verticalSizeClass : env.horizontalSizeClass) == .compact
                 }
-                var target = ScrollTarget(rect: CGRect(origin: point, size: size))
+                var projected = point
+                if behavior.properties(context: .init(axes: scrollAxes, environment: env)).limitsScrolls {
+                    // Limit the fling beyond the finger's release, not the drag itself.
+                    let release = offset.value
+                    if scrollAxes.contains(.horizontal) {
+                        projected.x = min(release.x + size.width, max(release.x - size.width, projected.x))
+                    }
+                    if scrollAxes.contains(.vertical) {
+                        projected.y = min(release.y + size.height, max(release.y - size.height, projected.y))
+                    }
+                }
+                var target = ScrollTarget(rect: CGRect(origin: projected, size: size))
                 behavior.updateTarget(&target, context: context)
                 let anchor = target.anchor ?? .topLeading
                 let x = target.rect.minX - (size.width - target.rect.width) * anchor.x
@@ -258,6 +269,34 @@ public struct ScrollView<Content: View>: View {
             }
         }
         targetsRef.targets = targets
+        var previousLimit: CGPoint?
+        maxOffset.onChange = { [unowned host] limit in
+            defer { previousLimit = limit }
+            guard let old = previousLimit, targetsRef.targets?.hasDestination != true,
+                  let previous = offset.peekValue else { return }
+            let env = environment.value
+            guard let anchor = env.scrollConfiguration.anchor(for: .sizeChanges),
+                  inputs.transaction.scrollContentOffsetAdjustmentBehavior != .disabled else { return }
+            // Keep an already anchored edge (or center) attached as the view resizes.
+            // Never pull a reader away from a different place in the transcript.
+            let x = env.layoutDirection == .rightToLeft ? 1 - anchor.x : anchor.x
+            var proposed = previous
+            if axes.value.contains(.horizontal), abs(previous.x - old.x * x) < 0.5 {
+                proposed.x = limit.x * x
+            }
+            if axes.value.contains(.vertical), abs(previous.y - old.y * anchor.y) < 0.5 {
+                proposed.y = limit.y * anchor.y
+            }
+            guard proposed != previous else { return }
+            let sequence = request.peekValue?.id
+            host.enqueueAfterUpdate {
+                guard targetsRef.targets?.hasDestination != true, !offset.isDestroyed,
+                      offset.peekValue == previous, request.peekValue?.id == sequence,
+                      maxOffset.peekValue == limit else { return }
+                move(to: proposed, refining: true)
+            }
+        }
+        maxOffset.isEager = true
         if let box = AnyAttribute.withoutDependencies({ environment.value.scrollProxyBox }) {
             box.register(targets)
         }
@@ -279,15 +318,13 @@ public struct ScrollView<Content: View>: View {
             )
             let size = contentLayout.value.sizeThatFits(proposal)
             tracer.record(.placement, path)
-            // A horizontal scroll starts at leading, even when its content does not fill the viewport.
+            let env = environment.value
+            let alignment = env.scrollConfiguration.anchor(for: .alignment) ?? .topLeading
+            let fraction = env.layoutDirection == .rightToLeft ? 1 - alignment.x : alignment.x
             let freeWidth = viewport.width - margins.horizontal - size.width
-            let x: CGFloat
-            if scrollAxes.contains(.horizontal) {
-                x = margins.leading + (environment.value.layoutDirection == .rightToLeft ? max(0, freeWidth) : 0)
-            } else {
-                x = margins.leading + freeWidth / 2
-            }
-            let y = scrollAxes.contains(.vertical) ? margins.top : margins.top + (viewport.height - margins.vertical - size.height) / 2
+            let freeHeight = viewport.height - margins.vertical - size.height
+            let x = margins.leading + (scrollAxes.contains(.horizontal) ? max(0, freeWidth) * fraction : freeWidth / 2)
+            let y = margins.top + (scrollAxes.contains(.vertical) ? max(0, freeHeight) * alignment.y : freeHeight / 2)
             return ViewGeometry(origin: CGPoint(x: x, y: y), size: size, proposal: proposal)
         }
         let layout = inputs.makeLayoutAttribute {

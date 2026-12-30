@@ -23,3 +23,11 @@ Start the release app with `cold=sheet` to record three openings of the same for
 Match the first frame with a numeric `y` to the Flutter frame number. The timing fields are in microseconds. `native` includes the time spent in text callbacks. `apply` measures the Dart work to update the scene. Both occur inside `build` when the button action runs from the frame callback. `span` also includes waiting and raster time. Report the first opening separately from reopens. Repeating the test in fresh processes distinguishes the cost of loading types and date formats from the cost of rebuilding the form.
 
 On a phone, the first form window uses the estimated row height until it has measured rows. Rows without interaction traits skip their gesture wrappers. Date labels reuse formatters while the locale and calendar stay the same. The graph reads stored modifier fields directly when their offsets are available. It prepares comparison functions from type metadata in the background. Comparing view values, running view code and updating the graph still happen on the UI thread. Include the first edit when checking changes to initial setup.
+
+## Scroll position
+
+For a transcript that opens at the latest message, set `.defaultScrollAnchor(.bottom)`. If the user is reading earlier messages, an append keeps that position. A user already at the bottom follows new messages. To center a short transcript instead, add `.defaultScrollAnchor(.center, for: .alignment)`. The roles `.initialOffset`, `.alignment` and `.sizeChanges` are independent. Passing `nil` for a role turns off the general anchor for that role.
+
+Set `Transaction.scrollContentOffsetAdjustmentBehavior` to `.disabled` to skip automatic adjustments for a size change or for newly measured rows above the viewport. The offset still has to fit inside the content. A transaction's `scrollTargetAnchor` overrides the anchor on a bound scroll position. An explicit anchor on a reader's `scrollTo` takes precedence.
+
+A custom `ScrollTargetBehavior` can use the axes and environment in `properties(context:)`. Setting `limitsScrolls` caps the projected motion after release at one viewport per axis before `updateTarget` runs. The drag itself stays unrestricted. Use `AnyScrollTargetBehavior` to switch between behaviors at runtime. An erased view-aligned behavior still uses the frames of its target views.
