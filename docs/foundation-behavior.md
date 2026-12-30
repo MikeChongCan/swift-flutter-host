@@ -2,7 +2,7 @@
 
 ## File coordination and bookmarks
 
-`NSFileCoordinator.ReadingOptions.forUploading` gives the accessor a temporary copy of a file or a ZIP containing a directory's contents. ZIP entries include nested and empty directories and UTF-8 filenames. The ZIP uses the Stored method and supports up to 65,534 entries and just under 4 GiB. Symlinks inside the directory, special files and unsupported reading options produce an error. Copy or move the snapshot inside the accessor to keep it beyond the callback. File coordination still runs in the current process, with the same concurrency limits as ordinary filesystem reads.
+`NSFileCoordinator.ReadingOptions.forUploading` gives the accessor a temporary copy of a file or a ZIP containing a directory's contents. ZIP entries include nested and empty directories and UTF-8 filenames. Each local header includes the CRC and byte counts so a sequential reader such as Java’s `ZipInputStream` can open the archive. The ZIP uses the Stored method and supports up to 65,534 entries and just under 4 GiB. Symlinks inside the directory, special files and unsupported reading options produce an error. Copy or move the snapshot inside the accessor to keep it beyond the callback. File coordination still runs in the current process, with the same concurrency limits as ordinary filesystem reads.
 
 `startAccessingSecurityScopedResource()` checks a local path's existing read permissions and returns `false` for a missing file. Android document providers manage access to their own URIs. Local bookmarks store an absolute path and require the item to exist at creation and resolution. A missing bookmarked item sets the stale flag and throws. Security-scoped, relative and resource-enriched bookmarks throw `CocoaError.featureUnsupported`.
 
