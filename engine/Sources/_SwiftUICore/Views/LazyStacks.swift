@@ -214,6 +214,8 @@ extension ViewListID {
 struct PrefixSums {
     private var tree: [CGFloat]
 
+    init(zeros count: Int) { tree = Array(repeating: 0, count: count + 1) }
+
     init(_ values: [CGFloat]) {
         tree = [0] + values
         for index in 1..<max(tree.count, 1) {
@@ -253,7 +255,7 @@ final class LazyStackState {
     /// Explicit spacing; nil uses the views' own spacing (measured between built neighbours).
     let fixedSpacing: CGFloat?
     private(set) var ids: [ViewListID] = []
-    private(set) var index: [ViewListID: Int] = [:]
+    private(set) var index = ViewListPositions([])
     /// Measured sizes by identity (kept while a row is still in the data).
     private(set) var sizes: [ViewListID: CGFloat] = [:]
     /// Spacing before an element (from its previous neighbour), once both were built.
@@ -296,6 +298,17 @@ final class LazyStackState {
         ids = newIDs
         index = newIndex
         explicitIndex = nil
+        if sizes.isEmpty && gaps.isEmpty {
+            // No measurements to transfer on the first pass. The first gap
+            // is always known to be zero, even for automatic spacing.
+            let empty = PrefixSums(zeros: newIDs.count)
+            sizeSums = empty
+            sizeCounts = empty
+            gapSums = empty
+            gapCounts = empty
+            gapCounts.add(1, at: 0)
+            return
+        }
         var sizeValues = [CGFloat](repeating: 0, count: newIDs.count)
         var sizeKnown = [CGFloat](repeating: 0, count: newIDs.count)
         var gapValues = [CGFloat](repeating: 0, count: newIDs.count)

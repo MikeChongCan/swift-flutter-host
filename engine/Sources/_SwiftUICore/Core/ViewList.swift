@@ -306,16 +306,40 @@ public struct ViewList {
     }
 }
 
+/// A lazy stack normally asks only for the first screen of positions. Keep
+/// the reverse index with this order, including while a transition still
+/// refers to the previous order. Each ID enters the index at most once.
+@MainActor
+final class ViewListPositions {
+    private let ids: [ViewListID]
+    private var positions: [ViewListID: Int] = [:]
+    private var end = 0
+
+    init(_ ids: [ViewListID]) { self.ids = ids }
+
+    subscript(id: ViewListID) -> Int? {
+        while true {
+            if let found = positions[id] { return found }
+            guard end < ids.count else { return nil }
+            // Grow geometrically so even a distant lookup needs few misses.
+            let next = min(ids.count, max(16, end * 2))
+            positions.merge((end..<next).lazy.map { [ids] in (ids[$0], $0) }, uniquingKeysWith: { first, _ in first })
+            end = next
+        }
+    }
+}
+
 /// A flattened view list: identities and element factories in order (lazy containers keep it
 /// while only the visible part changes).
 @MainActor
 final class FlatViewList {
     let ids: [ViewListID]
     let elements: [ViewListElement]
-    private(set) lazy var indexByID = Dictionary(ids.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
+    let indexByID: ViewListPositions
 
     init(_ flat: [(ViewListID, ViewListElement)]) {
         ids = flat.map(\.0)
+        indexByID = ViewListPositions(ids)
         elements = flat.map(\.1)
     }
 
