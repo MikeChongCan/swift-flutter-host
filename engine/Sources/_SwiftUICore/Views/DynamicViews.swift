@@ -66,19 +66,21 @@ extension _ConditionalContent: View where TrueContent: View, FalseContent: View 
             if case .trueContent = view.attribute.value.storage { return true }
             return false
         }
-        let list = makeKeyedList(inputs: inputs, key: isTrue, component: { .branch($0 ? 0 : 1) }) { isTrue, inputs in
-            if isTrue {
-                let last = LastValue<TrueContent>()
+        let list = makeKeyedList(inputs: inputs, key: isTrue, component: { .branch($0 ? 0 : 1) }) { _, inputs in
+            // A lazy child can be read for the first time *after* a branch
+            // change, while the parent is reconciling the old list. Keep the
+            // selected value from the start, then refresh it on active reads.
+            switch view.attribute.value.storage {
+            case .trueContent(var last):
                 let content = view.project(inputs) { conditional -> TrueContent in
-                    if case .trueContent(let value) = conditional.storage { last.value = value }
-                    return last.value!
+                    if case .trueContent(let value) = conditional.storage { last = value }
+                    return last
                 }
                 return TrueContent._makeViewList(view: content, inputs: inputs).list
-            } else {
-                let last = LastValue<FalseContent>()
+            case .falseContent(var last):
                 let content = view.project(inputs) { conditional -> FalseContent in
-                    if case .falseContent(let value) = conditional.storage { last.value = value }
-                    return last.value!
+                    if case .falseContent(let value) = conditional.storage { last = value }
+                    return last
                 }
                 return FalseContent._makeViewList(view: content, inputs: inputs).list
             }
@@ -99,11 +101,10 @@ extension Optional: View where Wrapped: View {
     public static func _makeViewList(view: _GraphValue<Self>, inputs: _ViewListInputs) -> _ViewListOutputs {
         let isSome = Attribute<Bool>(inputs.subgraph, isEqual: { $0 == $1 }) { view.attribute.value != nil }
         let list = makeKeyedList(inputs: inputs, key: isSome, component: { _ in .branch(0) }) { isSome, inputs in
-            guard isSome else { return ViewList(nodes: []) }
-            let last = LastValue<Wrapped>()
+            guard isSome, var last = view.attribute.value else { return ViewList(nodes: []) }
             let content = view.project(inputs) { optional -> Wrapped in
-                if let value = optional { last.value = value }
-                return last.value!
+                if let value = optional { last = value }
+                return last
             }
             return Wrapped._makeViewList(view: content, inputs: inputs).list
         }
@@ -163,10 +164,10 @@ final class AnyViewStorage<V: View>: AnyViewStorageBase {
     override var anyView: any View { view }
 
     override func makeViewList(view: _GraphValue<AnyView>, inputs: _ViewListInputs) -> ViewList {
-        let last = LastValue<V>()
+        var last = self.view
         let content = view.project(inputs) { any -> V in
-            if let storage = any.storage as? AnyViewStorage<V> { last.value = storage.view }
-            return last.value!
+            if let storage = any.storage as? AnyViewStorage<V> { last = storage.view }
+            return last
         }
         return V._makeViewList(view: content, inputs: inputs).list
     }
