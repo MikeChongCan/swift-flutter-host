@@ -88,6 +88,7 @@ public struct ScrollView<Content: View>: View {
             scrollNode.node?.contentOffset = point
             host?.hoverTracker.contentScrolled()
             targetsRef.targets?.userMoved = true
+            targetsRef.targets?.relinquishDestination()
             offset.setValue(point)
         }
         actions.newestScrollRequest = { request.peekValue?.id ?? 0 }
@@ -165,6 +166,7 @@ public struct ScrollView<Content: View>: View {
             actions.settleScroll = { point, velocity in
                 defer { original.value = nil }
                 guard let target = snap(point, velocity: velocity) else { return }
+                targetsRef.targets?.relinquishDestination()
                 request.setValue(ScrollRequest(id: (request.peekValue?.id ?? 0) + 1, offset: target, animated: true))
             }
         }
@@ -196,19 +198,27 @@ public struct ScrollView<Content: View>: View {
         contentInputs.insideTargetLayout = false
         targets.visibleRect = { visibleRect.value }
         contentInputs.spaceOrigin = nil
-        targets.scrollToOffset = { [weak targets] proposed in
+        func move(to proposed: CGPoint, refining: Bool) {
+            let point = CGPoint(
+                x: axes.value.contains(.horizontal) ? max(0, min(proposed.x, maxOffset.value.x)) : 0,
+                y: axes.value.contains(.vertical) ? max(0, min(proposed.y, maxOffset.value.y)) : 0
+            )
+            if refining, let previous = offset.peekValue,
+               abs(previous.x - point.x) < 0.0001, abs(previous.y - point.y) < 0.0001 {
+                return
+            }
+            targetsRef.targets?.userMoved = false
+            let current = request.peekValue ?? ScrollRequest(id: 0, offset: nil)
+            request.setValue(ScrollRequest(id: current.id + 1, offset: point))
+            offset.setValue(point)
+        }
+        targets.scrollToOffset = { proposed in
             AnyAttribute.withoutDependencies {
-                let point = CGPoint(
-                    x: axes.value.contains(.horizontal) ? max(0, min(proposed.x, maxOffset.value.x)) : 0,
-                    y: axes.value.contains(.vertical) ? max(0, min(proposed.y, maxOffset.value.y)) : 0
-                )
-                targets?.userMoved = false
-                let current = request.peekValue ?? ScrollRequest(id: 0, offset: nil)
-                request.setValue(ScrollRequest(id: current.id + 1, offset: point))
-                offset.setValue(point)
+                targetsRef.targets?.relinquishDestination()
+                move(to: proposed, refining: false)
             }
         }
-        targets.scroll = { [weak targets] target, anchor in
+        targets.scroll = { target, anchor, refining in
             AnyAttribute.withoutDependencies {
                 let viewport = geometry.value.size
                 let inset = safeInsets.value
@@ -217,7 +227,7 @@ public struct ScrollView<Content: View>: View {
                     x: target.minX - inset.leading - (viewport.width - target.width) * unit.x,
                     y: target.minY - inset.top - (viewport.height - target.height) * unit.y
                 )
-                targets?.scrollToOffset?(point)
+                move(to: point, refining: refining)
             }
         }
         targetsRef.targets = targets

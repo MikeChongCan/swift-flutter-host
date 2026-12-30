@@ -76,13 +76,17 @@ public struct ViewListElement {
         set { storage = .made(newValue, made.1) }
     }
 
+    /// A section contributes several elements, whose roles are set when it flattens.
+    /// A deferred element is a single row. Looking at its neighbours must not build it.
+    @MainActor var listRole: ListElementRole {
+        deferred == nil ? traits.value(ListElementRoleKey.self) : .row
+    }
+
     /// The element with `wrap` around it; a deferred one stays deferred.
     @MainActor
-    func mapped(_ wrap: @escaping @MainActor (ViewListElement) -> ViewListElement) -> ViewListElement {
-        guard let deferred else { return wrap(self) }
-        // What wraps it may keep what it made: it can't be made again from the start.
-        deferred.isKept = true
-        return ViewListElement(WrappedViewListElement(deferred, wrap))
+    func mapped(in subgraph: Subgraph, _ wrap: @escaping @MainActor (ViewListElement, Subgraph) -> ViewListElement) -> ViewListElement {
+        guard let deferred else { return wrap(self, subgraph) }
+        return ViewListElement(WrappedViewListElement(deferred, subgraph, wrap))
     }
 }
 
@@ -91,8 +95,6 @@ public struct ViewListElement {
 @MainActor
 class DeferredViewListElement {
     private var built: ViewListElement?
-    /// Never let go once made.
-    final var isKept = false
     private var uses: Int32 = 0
 
     final var isInUse: Bool { uses > 0 }
@@ -111,11 +113,17 @@ class DeferredViewListElement {
     }
 
     fileprivate final func use(until subgraph: Subgraph) {
+        beginUse()
+        subgraph.onDestroy { [self] in endUse() }
+    }
+
+    fileprivate final func beginUse() {
         uses += 1
-        subgraph.onDestroy { [self] in
-            uses -= 1
-            if uses == 0 { rest() }
-        }
+    }
+
+    fileprivate final func endUse() {
+        uses -= 1
+        if uses == 0 { rest() }
     }
 
     /// Made anew when next asked for.
@@ -124,14 +132,30 @@ class DeferredViewListElement {
 
 private final class WrappedViewListElement: DeferredViewListElement {
     private let base: DeferredViewListElement
-    private let wrap: @MainActor (ViewListElement) -> ViewListElement
+    private let parent: Subgraph
+    private let wrap: @MainActor (ViewListElement, Subgraph) -> ViewListElement
+    private var scope: Subgraph?
 
-    init(_ base: DeferredViewListElement, _ wrap: @escaping @MainActor (ViewListElement) -> ViewListElement) {
+    init(_ base: DeferredViewListElement, _ parent: Subgraph, _ wrap: @escaping @MainActor (ViewListElement, Subgraph) -> ViewListElement) {
         self.base = base
+        self.parent = parent
         self.wrap = wrap
     }
 
-    override func build() -> ViewListElement { wrap(base.element) }
+    override func build() -> ViewListElement {
+        base.beginUse()
+        let scope = parent.makeChild()
+        self.scope = scope
+        return wrap(base.element, scope)
+    }
+
+    override func rest() {
+        guard let scope else { return }
+        self.scope = nil
+        scope.destroy()
+        letGo()
+        base.endUse()
+    }
 }
 
 /// Type-keyed trait values (each an attribute so they can change without restructuring).
@@ -214,10 +238,15 @@ public struct ViewList {
     /// a mapping attribute created once, here.
     @MainActor
     func mapElements(in subgraph: Subgraph, _ wrap: @escaping @MainActor (ViewListElement) -> ViewListElement) -> ViewList {
+        mapElements(in: subgraph) { element, _ in wrap(element) }
+    }
+
+    @MainActor
+    func mapElements(in subgraph: Subgraph, _ wrap: @escaping @MainActor (ViewListElement, Subgraph) -> ViewListElement) -> ViewList {
         var mapped = ViewList(nodes: nodes.map { node in
             switch node {
             case .element(let element):
-                return .element(element.mapped(wrap))
+                return .element(element.mapped(in: subgraph, wrap))
             case .nested(let component, let list):
                 return .nested(component, list.mapElements(in: subgraph, wrap))
             case .dynamic(let component, let attribute):
@@ -593,7 +622,7 @@ final class ViewListContainer {
         if let flat = fullList?.value {
             guard let index = flat.indexByID[id] else { return ListItemPosition() }
             func role(_ i: Int) -> ListElementRole? {
-                flat.elements.indices.contains(i) ? flat.elements[i].traits.value(ListElementRoleKey.self) : nil
+                flat.elements.indices.contains(i) ? flat.elements[i].listRole : nil
             }
             return ListItemPosition(index: index, count: flat.count, previous: role(index - 1), next: role(index + 1), first: role(0))
         }

@@ -57,11 +57,28 @@ final class ScrollTargets {
         return closest
     }
     /// Scrolls so that a content-space rect is visible (anchor: where it ends up in the viewport).
-    var scroll: ((CGRect, UnitPoint?) -> Void)?
+    var scroll: ((CGRect, UnitPoint?, Bool) -> Void)?
+    private var destination: (id: AnyHashable, anchor: UnitPoint?)?
+    var hasDestination: Bool { destination != nil }
+
+    func jump(to id: AnyHashable, anchor: UnitPoint?) -> Bool {
+        guard let frame = frame(for: id) else { return false }
+        destination = (id, anchor)
+        scroll?(frame, anchor, false)
+        return true
+    }
+
+    func refineDestination() {
+        guard let destination, let frame = frame(for: destination.id) else { return }
+        scroll?(frame, destination.anchor, true)
+    }
+
+    func relinquishDestination() { destination = nil }
     func position(_ id: AnyHashable, anchor: UnitPoint?) {
+        relinquishDestination()
         guard let frame = frame(for: id), let visible = visibleRect?() else { return }
         if let anchor {
-            scroll?(frame, anchor)
+            scroll?(frame, anchor, false)
             return
         }
         // With no anchor, move just enough to reveal the target.
@@ -74,7 +91,7 @@ final class ScrollTargets {
             if frame.minY < visible.minY { origin.y = frame.minY }
             else if frame.maxY > visible.maxY { origin.y += frame.maxY - visible.maxY }
         }
-        if origin != visible.origin { scroll?(CGRect(origin: origin, size: visible.size), .topLeading) }
+        if origin != visible.origin { scroll?(CGRect(origin: origin, size: visible.size), .topLeading, false) }
     }
     private var frames: [AnyHashable: () -> CGRect?] = [:]
     private var resolvers: [ObjectIdentifier: (AnyHashable) -> CGRect?] = [:]
@@ -130,11 +147,10 @@ public struct ScrollViewProxy {
 
     @MainActor
     public func scrollTo<ID: Hashable>(_ id: ID, anchor: UnitPoint? = nil) {
-        guard let targets = box.targets, let frame = targets.frame(for: AnyHashable(id)) else {
+        guard box.targets?.jump(to: AnyHashable(id), anchor: anchor) == true else {
             UnsupportedNotes.shared.add("scrollTo: no scroll view here knows the id")
             return
         }
-        targets.scroll?(frame, anchor)
     }
 }
 
@@ -212,9 +228,7 @@ struct PrefixSums {
 }
 
 /// Sizes measured so far and estimates for the rest; shared by a lazy stack's layout computers.
-/// Offsets come from prefix sums of the measured sizes (and gaps) plus the estimate for the
-/// unmeasured ones, so placing what shows, the stack's length and the visible range cost
-/// O(log n), whatever the number of rows.
+/// Estimates stay fixed so measuring a window of rows cannot move every unmeasured row above it.
 @MainActor
 final class LazyStackState {
     let axis: Axis
@@ -222,13 +236,12 @@ final class LazyStackState {
     let fixedSpacing: CGFloat?
     private(set) var ids: [ViewListID] = []
     private(set) var index: [ViewListID: Int] = [:]
-    /// Measured sizes by identity (kept for rows that leave the list or scroll away).
+    /// Measured sizes by identity (kept while a row is still in the data).
     private(set) var sizes: [ViewListID: CGFloat] = [:]
     /// Spacing before an element (from its previous neighbour), once both were built.
     private(set) var gaps: [ViewListID: CGFloat] = [:]
-    /// Running totals over `sizes` and `gaps` (the estimates are their averages).
-    private var sizeTotal: CGFloat = 0
-    private var gapTotal: CGFloat = 0
+    private var estimatedSize: CGFloat?
+    private var estimatedGap: CGFloat?
     /// Per position: measured sizes and how many are measured, measured gaps and their count.
     private var sizeSums = PrefixSums([])
     private var sizeCounts = PrefixSums([])
@@ -252,8 +265,16 @@ final class LazyStackState {
         flatList = flat
         let newIDs = flat.ids
         guard newIDs != ids else { return }
+        let newIndex = flat.indexByID
+        sizes = sizes.filter { newIndex[$0.key] != nil }
+        gaps = gaps.filter { id, _ in
+            guard let previous = index[id], let next = newIndex[id], previous > 0, next > 0 else { return false }
+            return ids[previous - 1] == newIDs[next - 1]
+        }
+        if sizes.isEmpty { estimatedSize = nil }
+        if gaps.isEmpty { estimatedGap = nil }
         ids = newIDs
-        index = flat.indexByID
+        index = newIndex
         explicitIndex = nil
         var sizeValues = [CGFloat](repeating: 0, count: newIDs.count)
         var sizeKnown = [CGFloat](repeating: 0, count: newIDs.count)
@@ -273,7 +294,7 @@ final class LazyStackState {
         let old = sizes[id]
         guard old != size else { return }
         sizes[id] = size
-        sizeTotal += size - (old ?? 0)
+        if estimatedSize == nil, size > 0 { estimatedSize = size }
         guard let position = index[id] else { return }
         sizeSums.add(size - (old ?? 0), at: position)
         if old == nil { sizeCounts.add(1, at: position) }
@@ -283,23 +304,13 @@ final class LazyStackState {
         let old = gaps[id]
         guard old != gap else { return }
         gaps[id] = gap
-        gapTotal += gap - (old ?? 0)
+        if estimatedGap == nil { estimatedGap = gap }
         guard let position = index[id], position > 0 else { return }
         gapSums.add(gap - (old ?? 0), at: position)
         if old == nil { gapCounts.add(1, at: position) }
     }
 
-    private var estimatedGap: CGFloat {
-        guard !gaps.isEmpty else { return 8 }
-        return gapTotal / CGFloat(gaps.count)
-    }
-
-    var estimate: CGFloat {
-        // A zero-height first row (such as a headerless section gap) gives no
-        // estimate for unseen rows. Otherwise the entire stack disappears.
-        guard sizeTotal > 0 else { return 28 }
-        return sizeTotal / CGFloat(sizes.count)
-    }
+    var estimate: CGFloat { estimatedSize ?? 28 }
 
     func size(at position: Int) -> CGFloat { sizes[ids[position]] ?? estimate }
 
@@ -310,7 +321,7 @@ final class LazyStackState {
         if let fixedSpacing {
             gapsThrough = CGFloat(position) * fixedSpacing
         } else {
-            gapsThrough = gapSums.prefix(position + 1) + (CGFloat(position + 1) - gapCounts.prefix(position + 1)) * estimatedGap
+            gapsThrough = gapSums.prefix(position + 1) + (CGFloat(position + 1) - gapCounts.prefix(position + 1)) * (estimatedGap ?? 8)
         }
         return sizesBefore + gapsThrough
     }
@@ -462,6 +473,7 @@ extension _ViewInputs {
         originObserver.isEager = true
         let path = self.path
         let tracer = self.tracer
+        let targets = scrollTargets
         let computer = Attribute<LayoutComputer>(subgraph, isEqual: LayoutComputer.equivalence) {
             let children = items.value.map { item in (index: state.index[item.id] ?? 0, id: item.id, computer: item.outputs.layout.value) }
             return LazyStackComputer(state: state, children: children, crossGuide: crossGuide, path: path, tracer: tracer)
@@ -475,13 +487,16 @@ extension _ViewInputs {
             if wanted.count != engine.children.count || zip(wanted, engine.children).contains(where: { $0 != $1.index }) {
                 host.enqueueAfterUpdate { items.invalidate() }
             }
+            if let targets, targets.hasDestination {
+                host.enqueueAfterUpdate { targets.refineDestination() }
+            }
             return result
         }
         container.placement = { index in
             let all = placements.value.geometries
             return index < all.count ? all[index] : .zero
         }
-        if let targets = scrollTargets {
+        if let targets {
             let spaceOrigin = self.spaceOrigin
             func frame(at index: Int) -> CGRect {
                 let space = spaceOrigin?.peekValue ?? .zero

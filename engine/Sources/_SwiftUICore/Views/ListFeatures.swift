@@ -221,10 +221,10 @@ public struct _TraitTransformModifier<Key: _ViewTraitKey>: ViewModifier {
 
     public static func _makeViewList(modifier: _GraphValue<Self>, inputs: _ViewListInputs, body: @escaping @MainActor (_ViewListInputs) -> _ViewListOutputs) -> _ViewListOutputs {
         let content = body(inputs)
-        let list = content.list.mapElements(in: inputs.subgraph) { element in
+        let list = content.list.mapElements(in: inputs.subgraph) { element, scope in
             var copy = element
             let previous = element.traits[Key.self]
-            copy.traits[Key.self] = Attribute<Key.Value>(inputs.subgraph) {
+            copy.traits[Key.self] = Attribute<Key.Value>(scope) {
                 var value = previous?.value ?? Key.defaultValue
                 modifier.attribute.value.transform(&value)
                 return value

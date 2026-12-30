@@ -274,6 +274,10 @@ extension ForEach: View where Content: View {
     public var body: Never { primitiveBody(Self.self) }
 
     public static func _makeViewList(view: _GraphValue<Self>, inputs: _ViewListInputs) -> _ViewListOutputs {
+        makeViewList(view: view, inputs: inputs, recordsOffsets: false)
+    }
+
+    @MainActor static func makeViewList(view: _GraphValue<Self>, inputs: _ViewListInputs, recordsOffsets: Bool) -> _ViewListOutputs {
         // ForEach(subviews:) / ForEach(sections:): the graph resolves the data itself.
         if Data.self is _GraphResolvedForEachData.Type {
             let make = AnyAttribute.withoutDependencies { (view.attribute.value.data as! _GraphResolvedForEachData)._make }
@@ -282,6 +286,7 @@ extension ForEach: View where Content: View {
         let state = ForEachState<Data, ID>()
         let parent = inputs.subgraph
         let inputs = inputs.with(path: "ForEach")
+        let offsets = recordsOffsets ? Attribute<[ID: Int]>(parent, value: [:], isEqual: { $0 == $1 }) : nil
         /// An element's list, its attributes in `subgraph`.
         func build(_ id: ID, _ subgraph: Subgraph) -> ViewList {
             let item = Attribute<Content>(subgraph)
@@ -301,10 +306,13 @@ extension ForEach: View where Content: View {
             let content = Content._makeViewList(view: _GraphValue(item), inputs: inputs.with(subgraph: subgraph).with(path: "#\(id)")).list
             // ForEach tags its elements with their id unless they carry an explicit tag.
             let tag = Attribute<AnyHashable?>(subgraph, value: AnyHashable(id))
+            let offset = offsets.map { offsets in
+                Attribute<Int?>(subgraph, isEqual: { $0 == $1 }) { offsets.value[id] }
+            }
             return content.mapElements(in: subgraph) { element in
-                guard element.traits[TagTraitKey.self] == nil else { return element }
                 var copy = element
-                copy.traits[TagTraitKey.self] = tag
+                if copy.traits[TagTraitKey.self] == nil { copy.traits[TagTraitKey.self] = tag }
+                if let offset { copy.traits[DeleteIndexTraitKey.self] = offset }
                 return copy
             }
         }
@@ -315,17 +323,22 @@ extension ForEach: View where Content: View {
             let forEach = view.attribute.value
             var ids: [ID] = []
             var index: [ID: Data.Index] = [:]
+            var newOffsets: [ID: Int] = [:]
             ids.reserveCapacity(forEach.data.count)
-            for position in forEach.data.indices {
+            index.reserveCapacity(forEach.data.count)
+            if offsets != nil { newOffsets.reserveCapacity(forEach.data.count) }
+            for (offset, position) in forEach.data.indices.enumerated() {
                 let id = forEach.identify(forEach.data[position])
                 guard index[id] == nil else {
                     runtimeWarning("ForEach: the ID \(id) occurs multiple times within the collection, this will give undefined results!")
                     continue
                 }
                 index[id] = position
+                if offsets != nil { newOffsets[id] = offset }
                 ids.append(id)
             }
             state.index = index
+            offsets?.setSourceValueDuringUpdate(newOffsets)
             AnyAttribute.withoutDependencies {
                 for id in ids where state.elements[id] == nil {
                     // Every element's content has the same type, and with it the same static list: once one is known to
@@ -443,7 +456,7 @@ private final class ForEachElement<Data: RandomAccessCollection, ID: Hashable>: 
 
     var list: ViewList { made ?? ViewList(element: ViewListElement(self)) }
 
-    var mayLetGo: Bool { !isRemoved && !isInUse && !isKept }
+    var mayLetGo: Bool { !isRemoved && !isInUse }
 
     override func build() -> ViewListElement {
         let subgraph = source.parent.makeChild()

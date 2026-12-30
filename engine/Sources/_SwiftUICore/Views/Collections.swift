@@ -869,7 +869,7 @@ public struct _DeletableForEach<Data: RandomAccessCollection, ID: Hashable, Cont
     }
 
     public static func _makeViewList(view: _GraphValue<Self>, inputs: _ViewListInputs) -> _ViewListOutputs {
-        let base = ForEach<Data, ID, Content>._makeViewList(view: view.project(inputs) { $0.base }, inputs: inputs).list
+        let base = ForEach<Data, ID, Content>.makeViewList(view: view.project(inputs) { $0.base }, inputs: inputs, recordsOffsets: true).list
         let action = Attribute<(@MainActor (IndexSet) -> Void)?>(inputs.subgraph) {
             guard let action = view.attribute.value.action else { return nil }
             return { action($0) }
@@ -887,14 +887,6 @@ public struct _DeletableForEach<Data: RandomAccessCollection, ID: Hashable, Cont
             copy.traits[MoveActionTraitKey.self] = moveAction
             copy.traits[MoveTokenTraitKey.self] = token
             copy.traits[_MoveCountTraitKey.self] = count
-            if let tag = element.traits[TagTraitKey.self] {
-                copy.traits[DeleteIndexTraitKey.self] = Attribute<Int?>(inputs.subgraph) {
-                    let current = forEach.attribute.value
-                    let target = tag.value
-                    return current.data.indices.firstIndex { AnyHashable(current.identify(current.data[$0])) == target }
-                        .map { current.data.distance(from: current.data.startIndex, to: current.data.indices[$0]) }
-                }
-            }
             return copy
         }
         return _ViewListOutputs(list: list)
