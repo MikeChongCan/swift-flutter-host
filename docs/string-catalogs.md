@@ -4,7 +4,7 @@ On Android and Linux, the framework reads the `.strings` and `.stringsdict` tabl
 
 On Linux, a Swift package can declare `.copy("Localizable.xcstrings")` and pass `.module` as the bundle. The Android Swift build copies native libraries into the app. To use separate catalog files on Android, the app must ship the bundle, make it available on disk and pass its URL or `Bundle` to the localized string API.
 
-The portable reader accepts strings, cardinal plurals, plural substitutions and the `other` device variant. An unrecognized catalog version or a variation with no supported default writes a diagnostic. Android and Linux use the Foundation ICU data for decimal plural forms. Whole numbers keep their full precision. An explicit `zero` form applies to an integer zero.
+The portable reader accepts strings, cardinal plurals, plural substitutions and the `other` device variant. An unrecognized catalog version or a variation with no supported default writes a diagnostic. Android and Linux use the Foundation ICU data for decimal plural forms. Plural selection keeps the full precision of whole numbers. An explicit `zero` form applies to an integer zero.
 
 `String(localized:…, locale:)` selects the app's language and uses the supplied locale for numbers and plural forms. `String(localized: resource)` also uses the resource's locale to select a translation. A region can fall back to its language and an unavailable language can fall back to the bundle's development language. When the selected localization lacks the key, the resource uses its default value. `Text(resource)` takes its locale from the view environment.
 
@@ -15,7 +15,7 @@ The Android host supplies the app configuration locale before Swift attaches its
 With a booted iOS simulator, run the recorder from the repository root.
 
 ```sh
-tests/foundation/localization/record-ios "$SIMULATOR_ID" > "$TMPDIR/LocalizationReference.swift"
+super-build slot -- tests/foundation/localization/record-ios "$SIMULATOR_ID" > "$TMPDIR/LocalizationReference.swift"
 diff -u tests/gate0/swift/Sources/Gate0/LocalizationReference.swift "$TMPDIR/LocalizationReference.swift"
 ```
 
