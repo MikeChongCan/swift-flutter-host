@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUIPortability
 #if canImport(CoreGraphics)
 import CoreGraphics
 #endif
@@ -380,6 +381,7 @@ public struct Text: Equatable {
         case concatenated([Text])
         /// Translated, formatted and Markdown-parsed when resolved (`expanded`).
         case localized(LocalizedStringKey, tableName: String?, bundle: Bundle?)
+        case localizedResource(LocalizedStringResource)
         /// An inline image (`Text(Image)`, `"\(Image(...))"` interpolation).
         case image(Image)
         /// Format when resolved so even a fixed date follows a change of time zone.
@@ -414,6 +416,7 @@ public struct Text: Equatable {
     public init(_ key: LocalizedStringKey, tableName: String? = nil, bundle: Bundle? = nil, comment: StaticString? = nil) {
         storage = .localized(key, tableName: tableName, bundle: bundle)
     }
+    @_disfavoredOverload public init(_ resource: LocalizedStringResource) { storage = .localizedResource(resource) }
 
     public init(_ image: Image) { storage = .image(image) }
     public init<F: FormatStyle>(_ input: F.FormatInput, format: F) where F.FormatOutput == String {
@@ -592,7 +595,7 @@ public struct Text: Equatable {
         switch storage {
         case .verbatim(let string): return string
         case .concatenated(let parts): return parts.map(\.plainString).joined()
-        case .localized: return expanded.plainString
+        case .localized, .localizedResource: return expanded.plainString
         case .image: return ""
         case let .date(date, style): return Text.format(date, style: style, now: Date())
         case .formatted(let value): return value.string(in: _AppLocale.locale ?? .autoupdatingCurrent)
@@ -604,7 +607,11 @@ public struct Text: Equatable {
     }
 
     public func resolve(in environment: EnvironmentValues) -> ResolvedText {
-        if case .localized = storage { return expanded.resolve(in: environment) }
+        switch storage {
+        case .localized, .localizedResource:
+            return expanded(locale: environment.localeOverride).resolve(in: environment)
+        default: break
+        }
         if case .formatted(let value) = storage {
             return Text(verbatim: value.string(in: environment.locale)).withModifiers(modifiers).resolve(in: environment)
         }

@@ -611,7 +611,7 @@ extension AppStorage: _GraphComparable {
 public enum UserInterfaceSizeClass: Hashable, Sendable { case compact, regular }
 public enum ScenePhase: Hashable, Sendable { case background, inactive, active }
 
-struct LocaleKey: EnvironmentKey { static let defaultValue = _AppLocale.current }
+struct LocaleKey: EnvironmentKey { static var defaultValue: Locale { _AppLocale.current } }
 // The user can change the time zone while the app runs. Both defaults must follow it.
 struct CalendarKey: EnvironmentKey {
     static var defaultValue: Calendar {
@@ -627,6 +627,8 @@ struct VerticalSizeClassKey: EnvironmentKey { static let defaultValue: UserInter
 struct ScenePhaseKey: EnvironmentKey { static let defaultValue = ScenePhase.active }
 
 extension EnvironmentValues {
+    var localeOverride: Locale? { lookup(ObjectIdentifier(LocaleKey.self)) as? Locale }
+
     public var locale: Locale {
         get { self[LocaleKey.self] }
         set { self[LocaleKey.self] = newValue }

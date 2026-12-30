@@ -1,18 +1,53 @@
 import Foundation
+#if canImport(CPluralRules)
+import CPluralRules
+#endif
 
-// Plural forms off Apple platforms. swift-corelibs-foundation stops the app on any `Bundle.localizedString` lookup of
-// a key that a `.stringsdict` holds (Windows and Linux, Swift 6.4: an access violation while bridging the plural
-// format), so SwiftUI reads `.stringsdict` files itself and picks the form for the count, as Apple's Foundation does.
-// Foundation-only and built everywhere, so the rules are checked against ICU on macOS (`PluralTests`); only non-Apple
-// platforms look strings up through it (`_AppLocale`).
+// swift-corelibs-foundation can stop the app if Bundle.localizedString retrieves a .stringsdict entry
+// as a plain string. Read the dictionary and select its form before calling String(format:).
 
 /// CLDR's cardinal plural rules for whole numbers: "zero", "one", "two", "few", "many" or "other".
-enum PluralRules {
+package enum PluralNumber: ExpressibleByIntegerLiteral {
+    case signed(Int64)
+    case unsigned(UInt64)
+    case decimal(Double)
+
+    package init(integerLiteral value: Int64) { self = .signed(value) }
+
+    var wholeMagnitude: UInt64? {
+        switch self {
+        case .signed(let value): return value.magnitude
+        case .unsigned(let value): return value
+        case .decimal: return nil
+        }
+    }
+
+    var spelling: String {
+        switch self {
+        case .signed(let value): return String(value)
+        case .unsigned(let value): return String(value)
+        case .decimal(let value): return String(value)
+        }
+    }
+}
+
+package enum PluralRules {
     /// The category of `count` in `language` ("ru", "pt-BR", "pt_PT", "zh-Hans"); "other" for a language without rules.
-    static func category(_ count: Int64, language: String) -> String {
-        let n = count.magnitude
-        let rule = rules[code(language)] ?? .other
-        return rule.category(n)
+    package static func category(_ count: Int64, language: String) -> String {
+        category(.signed(count), language: language)
+    }
+
+    static func category(_ count: PluralNumber, language: String) -> String {
+        if let whole = count.wholeMagnitude, let rule = rules[code(language)] { return rule.category(whole) }
+        #if canImport(CPluralRules)
+        var result = [UInt16](repeating: 0, count: 8)
+        let length = sf_plural_category(language, count.spelling, &result, Int32(result.count))
+        if length > 0 { return String(decoding: result.prefix(Int(length)), as: UTF16.self) }
+        #endif
+        if case .decimal(let value) = count, let whole = Int64(exactly: value) {
+            return (rules[code(language)] ?? .other).category(whole.magnitude)
+        }
+        return "other"
     }
 
     /// The code the rules are listed under: the language, plus the region where it changes them (Portugal).
@@ -179,11 +214,11 @@ enum PluralRules {
 }
 
 /// A `.stringsdict` entry: its format with `%#@name@` variables, and each variable's forms by plural category.
-struct PluralFormat: Equatable {
+package struct PluralFormat: Equatable {
     var format: String
     var variables: [String: [String: String]]
     /// The language whose rules pick the forms (the `.lproj` the entry came from).
-    var language: String
+    let language: String
 
     init?(entry: [String: Any], language: String) {
         guard let format = entry["NSStringLocalizedFormatKey"] as? String else { return nil }
@@ -198,7 +233,7 @@ struct PluralFormat: Equatable {
         self.language = language
     }
 
-    init(format: String, variables: [String: [String: String]], language: String) {
+    package init(format: String, variables: [String: [String: String]], language: String) {
         self.format = format
         self.variables = variables
         self.language = language
@@ -207,7 +242,7 @@ struct PluralFormat: Equatable {
     /// The format with each variable replaced by its form for the count in its argument (`count(index)`, nil: "other").
     /// Forms that use their number once keep the arguments in order; otherwise every specifier is numbered (`%2$@`),
     /// so a form without its number ("a server") doesn't shift the arguments after it.
-    func resolved(count: (Int) -> Int64?) -> String {
+    package func resolved(locale: Locale? = nil, count: (Int) -> PluralNumber?) -> String {
         let outer = Spec.parse(format)
         var pieces: [(String, Int?, String)] = []  // (literal, argument, conversion)
         var keepsOrder = true
@@ -219,7 +254,7 @@ struct PluralFormat: Equatable {
                 pieces.append(("", index, conversion))
             case .variable(let index, let name, let positional):
                 if positional { keepsOrder = false }
-                let form = self.form(name, count: count(index))
+                let form = self.form(name, count: count(index), language: locale?.identifier ?? language)
                 let inner = Spec.parse(form)
                 if inner.filter(\.isSpec).count != 1 { keepsOrder = false }
                 // A form's first specifier is its variable's argument; the ones after it read the arguments that follow,
@@ -229,6 +264,7 @@ struct PluralFormat: Equatable {
                     switch part {
                     case .literal(let text): pieces.append((text, nil, ""))
                     case .spec(let own, let conversion, let positional):
+                        if positional { keepsOrder = false }
                         pieces.append(("", positional ? own : index + following, conversion))
                         if !positional { following += 1 }
                     // A variable inside a form isn't supported: its number stands there.
@@ -247,11 +283,11 @@ struct PluralFormat: Equatable {
         return result
     }
 
-    private func form(_ name: String, count: Int64?) -> String {
+    private func form(_ name: String, count: PluralNumber?, language: String) -> String {
         guard let forms = variables[name] else { return "" }
         guard let count else { return forms["other"] ?? "" }
         // As Apple's Foundation: a "zero" form is used for 0 in every language.
-        if count == 0, let zero = forms["zero"] { return zero }
+        if count.wholeMagnitude == 0, let zero = forms["zero"] { return zero }
         return forms[PluralRules.category(count, language: language)] ?? forms["other"] ?? ""
     }
 
@@ -334,27 +370,7 @@ enum PluralTables {
     private static let lock = NSLock()
     nonisolated(unsafe) private static var tables: [String: [String: Any]?] = [:]
 
-    /// `key`'s plural entry in `bundle`: in the bundle itself when it is an `.lproj`, else in its `.lproj` for the
-    /// first of `languages` that has the table, then English's.
-    static func format(in bundle: Bundle, key: String, table: String?, languages: [String]) -> PluralFormat? {
-        let name = "\(table ?? "Localizable").stringsdict"
-        let root = bundle.bundleURL
-        if root.pathExtension == "lproj" {
-            let language = root.deletingPathExtension().lastPathComponent
-            return entry(root.appendingPathComponent(name), key: key, language: language)
-        }
-        var seen = Set<String>()
-        for language in languages + ["en"] where seen.insert(language).inserted {
-            let url = root.appendingPathComponent("\(language).lproj").appendingPathComponent(name)
-            guard let dictionary = load(url) else { continue }
-            // English's table too: Foundation's own lookup would read it next, and stop the app on a key it holds.
-            guard let entry = dictionary[key] as? [String: Any] else { continue }
-            return PluralFormat(entry: entry, language: language)
-        }
-        return nil
-    }
-
-    private static func entry(_ url: URL, key: String, language: String) -> PluralFormat? {
+    static func entry(_ url: URL, key: String, language: String) -> PluralFormat? {
         guard let entry = load(url)?[key] as? [String: Any] else { return nil }
         return PluralFormat(entry: entry, language: language)
     }

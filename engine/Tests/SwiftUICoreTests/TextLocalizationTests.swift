@@ -2,6 +2,7 @@ import Foundation
 import Testing
 @testable import _SwiftUICore
 import SwiftUIHeadless
+import SwiftUIPortability
 
 @MainActor
 @Suite(.serialized)
@@ -106,13 +107,35 @@ struct TextLocalizationTests {
         // A key its language lacks comes from the development language.
         #expect(Text("Only English", bundle: german).plainString == "English")
         #expect(_AppLocale.current.identifier == "de_AT")
-        // Texts are looked up once per bundle (the app's language is set once, at launch): another copy.
-        let copy = root.deletingPathExtension().appendingPathExtension("copy.bundle")
-        try FileManager.default.copyItem(at: root, to: copy)
-        defer { try? FileManager.default.removeItem(at: copy) }
         _AppLocale.set(identifier: "pt-BR")
-        let portuguese = try #require(Bundle(path: copy.path))
-        #expect(Text("Plain", bundle: portuguese).plainString == "Simples")
+        #expect(Text("Plain", bundle: german).plainString == "Simples")
+        #expect(EnvironmentValues().locale.identifier == "pt-BR")
+    }
+
+    @Test func textUsesTheEnvironmentLanguage() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("localization-\(UUID().uuidString).bundle")
+        defer { try? FileManager.default.removeItem(at: root) }
+        for (language, contents) in [("en", "\"Topic\" = \"English\";"), ("de", "\"Topic\" = \"Deutsch\";"),
+                                     ("fr", "\"Another key\" = \"Français\";")] {
+            let folder = root.appendingPathComponent("\(language).lproj")
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try contents.write(to: folder.appendingPathComponent("Localizable.strings"), atomically: true, encoding: .utf8)
+        }
+        let bundle = try #require(Bundle(url: root))
+        let resource = LocalizedStringResource("Topic", defaultValue: "Fallback", locale: Locale(identifier: "de"), bundle: .atURL(root))
+        let key = Text("Topic", bundle: bundle)
+        let text = Text(resource).bold()
+        var environment = EnvironmentValues()
+        environment.locale = Locale(identifier: "en")
+        #expect(key.resolve(in: environment).string == "English")
+        #expect(text.resolve(in: environment).string == "English")
+        environment.locale = Locale(identifier: "de")
+        #expect(key.resolve(in: environment).string == "Deutsch")
+        #expect(text.resolve(in: environment).string == "Deutsch")
+        #expect(text.resolve(in: environment).font.weight == .bold)
+        environment.locale = Locale(identifier: "fr")
+        #expect(key.resolve(in: environment).string == "Topic")
+        #expect(text.resolve(in: environment).string == "Fallback")
     }
 
     @Test func languagePacksAnswerTheMainBundleFirst() throws {

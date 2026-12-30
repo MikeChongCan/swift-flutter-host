@@ -70,15 +70,16 @@ let package = Package(
                 .product(name: "SwiftCompilerPlugin", package: "swift-syntax"),
             ]
         ),
-        // Foundation/CoreGraphics types missing from swift-corelibs-foundation (empty on Apple).
+        .target(name: "CPluralRules", linkerSettings: [.linkedLibrary("_FoundationICU", .when(platforms: [.android, .linux]))]),
+        // Foundation/CoreGraphics types missing from swift-corelibs-foundation, and shared localization parsing.
         .target(
-            name: "SwiftUIPortability", dependencies: standIns("CoreGraphics", "CoreTransferable", "UniformTypeIdentifiers"),
+            name: "SwiftUIPortability", dependencies: [.target(name: "CPluralRules", condition: .when(platforms: [.android, .linux]))]
+                + standIns("CoreGraphics", "CoreTransferable", "UniformTypeIdentifiers"),
             linkerSettings: [.linkedLibrary("shell32", .when(platforms: [.windows]))]),
         .target(
             name: "_SwiftUICore",
             dependencies: [
-                "SwiftUIGraph", "SwiftUIMacros",
-                .target(name: "SwiftUIPortability", condition: .when(platforms: nonApple)),
+                "SwiftUIGraph", "SwiftUIMacros", "SwiftUIPortability",
             ] + standIns("UniformTypeIdentifiers", "Combine")
         ),
         .target(name: "SwiftUIHeadless", dependencies: ["_SwiftUICore"]),
@@ -120,6 +121,7 @@ let package = Package(
             name: "SwiftUI",
             dependencies: [
                 "_SwiftUICore",
+                .target(name: "SwiftUIPortability", condition: .when(platforms: nonApple)),
                 .product(name: "HostNet", package: "hostnet", condition: .when(platforms: [.android])),
                 .target(name: "SwiftUIAppKit", condition: .when(platforms: [.macOS])),
                 .target(name: "SwiftUIAndroid", condition: .when(platforms: [.android])),
@@ -143,7 +145,7 @@ let package = Package(
         .executableTarget(name: "Demo", dependencies: ["SwiftUI"]),
 
         .testTarget(name: "SwiftUIGraphTests", dependencies: ["SwiftUIGraph"]),
-        .testTarget(name: "SwiftUICoreTests", dependencies: ["_SwiftUICore", "SwiftUISymbols", "SwiftUICharts", "SwiftUIHeadless"]),
+        .testTarget(name: "SwiftUICoreTests", dependencies: ["_SwiftUICore", "SwiftUISymbols", "SwiftUICharts", "SwiftUIHeadless", "SwiftUIPortability"]),
         .testTarget(name: "SwiftUIUIKitTests", dependencies: ["SwiftUIUIKit", "_SwiftUICore", "SwiftUIHeadless"]),
         .testTarget(name: "SwiftUIPhotosUITests", dependencies: ["SwiftUIPhotosUI", "_SwiftUICore", "SwiftUIHeadless"]),
         .testTarget(name: "SwiftUIQuickLookTests", dependencies: ["SwiftUIQuickLook", "_SwiftUICore", "SwiftUIHeadless"]),
