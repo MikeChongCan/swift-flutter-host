@@ -990,7 +990,7 @@ struct _TextInput: View {
             let field = view.attribute.value
             var resolved = ResolvedTextField(
                 text: field.text.wrappedValue, placeholder: field.prompt, isEnabled: env.isEnabled,
-                font: (env.font ?? .body).resolve(env.dynamicTypeSize), isSecure: field.kind == .secure, isMultiline: field.kind == .editor,
+                font: (env.font ?? .body).resolve(in: env), isSecure: field.kind == .secure, isMultiline: field.kind == .editor,
                 style: field.kind == .editor ? (env.textEditorStyle == .plain ? .plain : .automatic) : fieldStyle(in: env), wantsFocus: env.focusRequest?.isWanted(focus) ?? false,
                 color: ForegroundStyle()._resolveColor(in: env), wraps: field.kind == .verticalField,
                 isFindEnabled: !env.findDisabled, showsFindNavigator: env.findNavigatorPresented?.wrappedValue ?? false,
@@ -1096,7 +1096,7 @@ struct _TextInput: View {
                 metrics.minSize.height = 34
                 metrics.contentInsets = EdgeInsets(top: 4, leading: 7, bottom: 4, trailing: 7)
             }
-            let font = (env.font ?? .body).resolve(env.dynamicTypeSize)
+            let font = (env.font ?? .body).resolve(in: env)
             let black = Color.Resolved(red: 0, green: 0, blue: 0, opacity: 1)
             let line = ResolvedText(string: "X", font: font, color: black, lineLimit: 1, alignment: .leading, strikethrough: false, underline: false)
             var lineHeight = services.measureText(line, proposal: .unspecified).height

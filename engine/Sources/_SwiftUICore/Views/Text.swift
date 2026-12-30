@@ -211,18 +211,38 @@ public struct Font: Hashable, Sendable {
 
     /// Resolves the font; text styles (and custom fonts relative to one) scale with `dynamicType`.
     public func resolve(_ dynamicType: DynamicTypeSize = .large) -> Resolved {
+        resolve(dynamicType, usesPhoneScale: false)
+    }
+
+    func resolve(in environment: EnvironmentValues) -> Resolved {
+        resolve(environment.dynamicTypeSize, usesPhoneScale: environment.interfaceFamily == .phone)
+    }
+
+    private func resolve(_ dynamicType: DynamicTypeSize, usesPhoneScale: Bool) -> Resolved {
         var size: CGFloat
         var resolvedWeight: Weight
         var style: TextStyle?
         var scales = true
+        let phoneIndex = usesPhoneScale && dynamicType != .large ? DynamicTypeSize.allCases.firstIndex(of: dynamicType) : nil
         switch base {
         case .style(let textStyle):
             (size, resolvedWeight) = Font.metrics(textStyle)
             style = textStyle
+            if let phoneIndex {
+                let preferredSizes = FontScale.forStyle(textStyle).points
+                size = (size * preferredSizes[phoneIndex] / preferredSizes[3]).rounded()
+                scales = false
+            }
         case .system(let pointSize): (size, resolvedWeight) = (pointSize, .regular); scales = false
         case .scaledSystem(let pointSize): (size, resolvedWeight) = (pointSize, .regular)
         case .defaultBody: (size, resolvedWeight) = Font.metrics(.body)
-        case .custom(_, let pointSize, let relativeTo): (size, resolvedWeight) = (pointSize, .regular); scales = relativeTo != nil
+        case .custom(_, let pointSize, let relativeTo):
+            (size, resolvedWeight) = (pointSize, .regular)
+            scales = relativeTo != nil
+            if let relativeTo, let phoneIndex {
+                size = FontScale.forStyle(relativeTo).scaled(size, index: phoneIndex)
+                scales = false
+            }
         }
         if scales, dynamicType != .large { size = (size * dynamicType._scale).rounded() }
         if let weight { resolvedWeight = weight }
@@ -664,7 +684,7 @@ public struct Text: Equatable {
         }
         var resolved = ResolvedText(
             string: string,
-            font: font.resolve(environment.dynamicTypeSize),
+            font: font.resolve(in: environment),
             color: resolvedColor,
             lineLimit: environment.lineLimit,
             alignment: environment.multilineTextAlignment,

@@ -1,6 +1,6 @@
 import Foundation
 import SwiftUISymbols
-import _SwiftUICore
+@_spi(UIKit) import _SwiftUICore
 
 /// Wire format version 2, little-endian, no padding. A batch is a header and operations; see `Op` and `NodeKind`.
 /// Another major version refuses to start; a minor version only adds operations.
@@ -350,7 +350,10 @@ struct ByteWriter {
             flags |= 2
         } else if let style = font.textStyle {
             let metrics = TypeScale.metrics(style)
-            let extra = (font.size * (metrics.pitch - metrics.size) / metrics.size).rounded()
+            let scale = FontScale.forStyle(style)
+            let pitch = scale.points.firstIndex(of: font.size).map { scale.scaled(metrics.pitch, index: $0) }
+                ?? font.size * metrics.pitch / metrics.size
+            let extra = (pitch - font.size).rounded()
             flags |= UInt8(min(63, max(1, extra))) << 2
         }
         u8(flags)

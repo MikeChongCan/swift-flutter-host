@@ -9,7 +9,7 @@ extension _TextInput {
         for run in text.runs {
             let start = offset
             for scalar in text.unicodeScalars[run.range] { offset += scalar.utf16.count }
-            let font = run[TextAttributes.FontAttribute.self]?.resolve(environment.dynamicTypeSize)
+            let font = run[TextAttributes.FontAttribute.self]?.resolve(in: environment)
             let background = run[TextAttributes.BackgroundColorAttribute.self]?.resolve(in: environment)
             let intent = run.inlinePresentationIntent
             let bold = intent?.contains(.stronglyEmphasized) == true
