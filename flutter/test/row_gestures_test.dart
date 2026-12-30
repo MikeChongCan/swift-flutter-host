@@ -51,6 +51,40 @@ void main() {
     expect(host.scene.localDrag.value, isNull);
   });
 
+  testWidgets('local drag reports destination coordinates only on release', (tester) async {
+    final writer = Writer();
+    writer
+      ..node(1, 2, [0, 0, 80, 80], () => writer.u32(red))
+      ..op(0xa2, 1)
+      ..u8(1)
+      ..node(2, 2, [100, 0, 80, 80], () => writer.u32(red))
+      ..op(0xa2, 2)
+      ..u8(2)
+      ..children(0, [1, 2]);
+    library = FakeLibrary(writer.batch());
+    host = SwiftHost.attach(library);
+    addTearDown(host.close);
+    await tester.pumpWidget(Directionality(textDirection: TextDirection.ltr, child: SwiftView(host)));
+    for (final cancel in [true, false]) {
+      final finger = await tester.startGesture(const Offset(20, 20));
+      await tester.pump(hold);
+      await finger.moveTo(const Offset(115, 28));
+      expect(library.events.where((e) => e.startsWith('drag 2 ')), isEmpty);
+      if (cancel) {
+        await finger.cancel();
+      } else {
+        // A frame may move the target after hover. Release uses the new bounds.
+        library.batch((Writer()..op(3, 2)..f32s([105, 10, 80, 80])).batch());
+        host.frame();
+        await finger.up();
+      }
+    }
+    expect(library.events.where((e) => e.startsWith('drag 2 ')), ['drag 2 2 10.0 18.0 1-2']);
+    expect(library.events.where((e) => e.startsWith('drag 0 1 ')), hasLength(2));
+    expect(library.events.where((e) => e.startsWith('drag 3 ')), ['drag 3 0 0.0 0.0 1-1']);
+    expect(host.scene.localDrag.value, isNull);
+  });
+
   testWidgets('an accepted drag highlights an accepted destination and spring loads once per visit', (tester) async {
     final writer = Writer();
     writer
