@@ -20,7 +20,6 @@ private struct WheelDatePicker: View {
     @Environment(\.timeZone) private var zone
     @Environment(\.locale) private var locale
     @Environment(\.labelsHidden) private var labelsHidden
-    @Environment(\.layoutDirection) private var direction
 
     var body: some View {
         let picker = _PhoneDateSelection(selection: configuration.$selection, range: configuration.range,
@@ -39,9 +38,8 @@ private struct WheelDatePicker: View {
             }
             if time {
                 HStack(spacing: 4) {
-                    if direction == .rightToLeft { column(.minute, picker: picker) }
                     column(.hour, picker: picker)
-                    if direction == .leftToRight { column(.minute, picker: picker) }
+                    column(.minute, picker: picker)
                 }
             }
         }
@@ -66,8 +64,7 @@ private struct WheelDatePicker: View {
             }
             if let component, !found.contains(component) { found.append(component) }
         }
-        let result: [Calendar.Component] = found.count == 3 ? found : [.month, .day, .year]
-        return direction == .rightToLeft ? Array(result.reversed()) : result
+        return found.count == 3 ? found : [.month, .day, .year]
     }
 
     private func column(_ component: Calendar.Component, picker: _PhoneDateSelection) -> some View {
@@ -143,7 +140,6 @@ private struct WheelDateColumn: View {
         let anchor = UnitPoint(x: 0.5, y: CGFloat(index) / CGFloat(max(1, options.count - 1)))
         ScrollView(showsIndicators: false) {
             LazyVStack(spacing: 0) {
-                Color.clear.frame(height: rowHeight * 2)
                 ForEach(options.indices, id: \.self) { index in
                     let option = options[index]
                     let selected = option.value == current
@@ -163,8 +159,10 @@ private struct WheelDateColumn: View {
                     .accessibilityLabel("\(title), \(option.name)")
                     .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
                 }
-                Color.clear.frame(height: rowHeight * 2)
             }
+            // Every lazy row is one step. A double-height spacer as the
+            // first row would also double the estimate for unseen dates.
+            .padding(.vertical, rowHeight * 2)
         }
         .frame(height: rowHeight * 5)
         .defaultScrollAnchor(anchor)

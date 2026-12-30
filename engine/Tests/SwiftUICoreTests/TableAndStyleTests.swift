@@ -111,7 +111,8 @@ struct TableAndStyleTests {
         #expect(host.allViews.contains { $0.accessibility?.traits.contains(.isTabBar) == true })
     }
 
-    @Test func wheelPickerUpdatesItsDateWithinTheRange() throws {
+    @Test(arguments: [LayoutDirection.leftToRight, .rightToLeft])
+    func wheelPickerUpdatesItsDateWithinTheRange(direction: LayoutDirection) throws {
         var calendar = Calendar(identifier: .gregorian)
         let zone = TimeZone(secondsFromGMT: 0)!
         calendar.timeZone = zone
@@ -122,9 +123,23 @@ struct TableAndStyleTests {
         let selection = Binding(get: { selected }, set: { selected = $0 })
         let host = TestHost(DatePicker("Date", selection: selection, in: day(11)...day(14), displayedComponents: .date)
             .datePickerStyle(.wheel)
+            .environment(\.layoutDirection, direction)
             .environment(\.calendar, calendar)
             .environment(\.locale, Locale(identifier: "en_US"))
             .environment(\.timeZone, zone), interfaceFamily: .phone)
+        var centers = [CGFloat]()
+        for label in ["Month, Apr", "Day, 12", "Year, 2024"] {
+            let selectedRow = try #require(host.allViews.first { $0.accessibility?.label == label })
+            #expect(selectedRow.accessibility?.traits.contains(.isSelected) == true)
+            let column = try #require(host.allViews.first { view in
+                guard case .scrollView = view.content else { return false }
+                return view.allDescendants.contains { $0 === selectedRow }
+            })
+            let center = selectedRow.absoluteFrame.midY - column.contentOffset.y
+            #expect(abs(center - column.absoluteFrame.midY) < 0.01)
+            centers.append(selectedRow.absoluteFrame.midX)
+        }
+        #expect((centers[0] < centers[2]) == (direction == .leftToRight))
         let day13 = try #require(host.allViews.first { $0.accessibility?.label == "Day, 13" },
                                  "Expected day 13 among \(host.allViews.compactMap { $0.accessibility?.label })")
         let choose = try #require(day13.node?.actions.primary)
