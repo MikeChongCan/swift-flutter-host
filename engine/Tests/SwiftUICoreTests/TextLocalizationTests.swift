@@ -246,6 +246,8 @@ struct TextLocalizationTests {
         // Matching: Foundation formats it.
         #expect(LocalizedTextResolver.checkedFormat("%.0f%%", arguments: [42.0]) == "42%")
         #expect(LocalizedTextResolver.checkedFormat("%2$@ %1$d", arguments: [Int64(3), "x"]) == "x 3")
+        // The singular form omits the count but still refers to the second argument.
+        #expect(LocalizedTextResolver.checkedFormat("a file in %2$@", arguments: [Int64(1), "src"]) == "a file in src")
         let padded = String(format: "%04lld", locale: _AppLocale.current, Int64(2))
         #expect(LocalizedTextResolver.checkedFormat("%%2$@ %3$@ %2$04lld %3$@", arguments: [Int64(5), Int64(2), "ok"]) == "%2$@ ok \(padded) ok")
         // A number where an object goes (Foundation off Apple platforms crashes on it), a missing argument, `%s`.
