@@ -20,7 +20,7 @@ An app with a custom agent must resolve any manifest conflict in its own applica
 
 ## Defaults and clocks
 
-`UserDefaults.didChangeNotification` posts for changes made by `set(_:forKey:)` and `removeObject(forKey:)` to standard or suite defaults. The notification uses the mutated instance as its object and is posted on the thread that performed the change. It covers writes in the running process. The host's Android link tools wrap the four Foundation entry points used for this and backup exclusion in the pinned Swift SDK. Run the Foundation gate when upgrading the SDK.
+`UserDefaults.didChangeNotification` posts for changes made by `set(_:forKey:)` and `removeObject(forKey:)` to standard or suite defaults. The notification uses the mutated instance as its object and is posted on the thread that performed the change. It covers writes in the running process. The host's Android link tools wrap the Foundation entry points used for this, length conversion and backup exclusion in the pinned Swift SDK. Run the Foundation gate when upgrading the SDK.
 
 Android clock, time zone and day changes reach Swift through the Flutter host's main-queue drain. `UIApplication.significantTimeChangeNotification` uses `UIApplication.shared` as its object. A local date change also posts `.NSCalendarDayChanged`. The host checks the current date when an activity returns to the foreground, covering an app that was asleep at midnight.
 
@@ -83,6 +83,10 @@ The Foundation scene also runs the same 20 probes as the reference program in
 formatting in six locales, binary and decimal kilobytes, distance and temperature. The
 tests use fixed instants and a Gregorian calendar. The byte check reads the number in
 the device locale so that its units can be compared independently of the label.
+
+The Android link supplies the exact international mile of 1,609.344 metres for
+`UnitLength.miles`. The pinned open source Foundation rounds it to 1,609.34 metres.
+The distance probe compares millimetres so this difference stays visible.
 
 With a booted iOS simulator, run the following from the repository root to check the reference.
 

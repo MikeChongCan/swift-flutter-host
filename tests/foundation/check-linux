@@ -1,0 +1,11 @@
+#!/bin/bash
+# Exercise the same consumer-side linker substitution against open source Foundation.
+set -eu
+cd "$(dirname "$0")/../.."
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+swiftc tests/foundation/main.swift tests/gate0/swift/Sources/Gate0/FoundationComparison.swift \
+    Sources/FlutterBackend/AndroidMeasurement.swift \
+    -Xlinker '--wrap=$s10Foundation10UnitLengthC5milesACvgZ' -o "$tmp/probe"
+"$tmp/probe" >"$tmp/actual"
+diff -u tests/gate0/swift/Sources/Gate0/FoundationReference.swift "$tmp/actual"
