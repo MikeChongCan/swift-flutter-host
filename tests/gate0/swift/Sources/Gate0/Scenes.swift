@@ -5,10 +5,11 @@ import Foundation
 import Observation
 import _SwiftUICore
 
-enum SceneNumber: Int32 { case texts = 0, life, deep, fields, look, services, notify, foundation, activities, media, session2, sheet, sheetNoDate, sheetPlain, longList, audioAuthentication, restoration }
+enum SceneNumber: Int32 { case texts = 0, life, deep, fields, look, services, notify, foundation, activities, media, session2, sheet, sheetNoDate, sheetPlain, longList, audioAuthentication, restoration, transfers }
 
 @MainActor func makeScene(_ number: Int32, _ backend: any RenderBackend) -> ViewGraph {
     switch SceneNumber(rawValue: number) {
+    case .transfers: return ViewGraph(rootView: TransferChecks(), backend: backend)
     case .restoration: return ViewGraph(rootView: RestorationCheck(), backend: backend)
     case .audioAuthentication:
         #if os(Android)

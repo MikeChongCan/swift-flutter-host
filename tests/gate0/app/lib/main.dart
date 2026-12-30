@@ -43,6 +43,11 @@ Future<void> main() async {
 Future<void> _run() async {
   try {
     final kind = await Gate.cold();
+    if (Platform.isAndroid && kind == 'transfers') {
+      await gate.show(TestScene.transfers);
+      gate.result.value = '';
+      return;
+    }
     if (Platform.isAndroid && kind == 'restore') {
       await gate.show(TestScene.restoration);
       gate.result.value = '';
