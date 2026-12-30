@@ -18,6 +18,47 @@ struct PhoneGroupedListKey: PreferenceKey {
     static func reduce(value: inout Bool, nextValue: () -> Bool) { value = value || nextValue() }
 }
 
+/// Read only builder structure. Custom views and modifiers keep their header
+/// layout, and nothing needs to evaluate their bodies to classify a section.
+@MainActor
+protocol PhoneSectionHeaderContent {
+    var hasPhoneSectionHeaderContent: Bool { get }
+}
+
+@MainActor
+private func hasHeaderContent(_ view: any View) -> Bool {
+    (view as? any PhoneSectionHeaderContent)?.hasPhoneSectionHeaderContent ?? true
+}
+
+extension EmptyView: PhoneSectionHeaderContent {
+    var hasPhoneSectionHeaderContent: Bool { false }
+}
+
+extension Optional: PhoneSectionHeaderContent where Wrapped: View {
+    var hasPhoneSectionHeaderContent: Bool { map { hasHeaderContent($0) } ?? false }
+}
+
+extension Group: PhoneSectionHeaderContent where Content: View {
+    var hasPhoneSectionHeaderContent: Bool { hasHeaderContent(content) }
+}
+
+extension _ConditionalContent: PhoneSectionHeaderContent where TrueContent: View, FalseContent: View {
+    var hasPhoneSectionHeaderContent: Bool {
+        switch storage {
+        case .trueContent(let view): hasHeaderContent(view)
+        case .falseContent(let view): hasHeaderContent(view)
+        }
+    }
+}
+
+extension TupleView: PhoneSectionHeaderContent {
+    var hasPhoneSectionHeaderContent: Bool { _children.contains { hasHeaderContent($0) } }
+}
+
+extension AnyView: PhoneSectionHeaderContent {
+    var hasPhoneSectionHeaderContent: Bool { hasHeaderContent(storage.anyView) }
+}
+
 private enum PhoneListColors {
     static let card = Color.dynamic(Color.rgb(1, 1, 1), Color.rgb(28 / 255, 28 / 255, 30 / 255))
     static let sheetCard = Color.dynamic(Color.rgb(1, 1, 1), Color.rgb(44 / 255, 44 / 255, 46 / 255))

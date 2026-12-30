@@ -1014,20 +1014,20 @@ public struct Section<Parent: View, Content: View, Footer: View>: View {
         var nodes: [ViewList.Node] = []
         func element<V: View>(_ role: ListElementRole, _ project: @escaping (Self) -> V) -> ViewList.Node {
             var traits = ViewTraits()
-            if role == .header, inputs.host.renderer.backend.interfaceFamily == .phone, !inputs.rawSectionHeaders,
-               Parent.self is any _OptionalView.Type || Parent.self == EmptyView.self {
-                // An empty conditional builder still has an outer header slot. Track the
-                // inner optional so changing the heading updates the same section in place.
-                traits[ListElementRoleKey.self] = Attribute<ListElementRole>(inputs.subgraph, isEqual: { $0 == $1 }) {
+            let tracksHeader = role == .header && inputs.host.renderer.backend.interfaceFamily == .phone
+                && !inputs.rawSectionHeaders && Parent.self is any PhoneSectionHeaderContent.Type
+            let resolvedRole: Attribute<ListElementRole>
+            if tracksHeader {
+                resolvedRole = Attribute(inputs.subgraph, isEqual: { $0 == $1 }) {
                     let section = view.value
                     if section.isExpanded != nil { return .header } // Keep the disclosure control.
-                    guard let header = section.header, !_isEmptyContent(header) else { return .sectionGap }
-                    return .header
+                    return section.header.hasPhoneSectionHeaderContent ? .header : .sectionGap
                 }
             } else {
-                traits[ListElementRoleKey.self] = Attribute(inputs.subgraph, value: role)
+                resolvedRole = Attribute(inputs.subgraph, value: role)
             }
-            return .element(ViewListElement(traits: traits) { placement in
+            traits[ListElementRoleKey.self] = resolvedRole
+            let item = ViewListElement(traits: traits) { placement in
                 var child = inputs.instantiate(placement)
                 // Headers and footers use the surrounding ground's label colors.
                 if placement.host.renderer.backend.interfaceFamily == .phone {
@@ -1042,7 +1042,15 @@ public struct Section<Parent: View, Content: View, Footer: View>: View {
                     }
                 }
                 return V._makeView(view: view.project(inputs) { project($0) }, inputs: child)
-            })
+            }
+            guard tracksHeader else { return .element(item) }
+            // A lazy stack can retire an empty spacing slot at the viewport edge.
+            // A newly visible header needs its own identity and measurement.
+            let header = Attribute<ViewList>(inputs.subgraph, isEqual: ViewList.isStructurallyEqual) {
+                let branch = resolvedRole.value == .header ? 0 : 1
+                return ViewList(nodes: [.nested(.branch(branch), ViewList(element: item))])
+            }
+            return .dynamic(nil, header)
         }
         // Sections without a header are still separated (an empty spacer element).
         if hasHeader {
