@@ -11,6 +11,7 @@ struct LongListScreen: View {
                 HStack {
                     Button("Top") { proxy.scrollTo(0, anchor: .top) }
                     Button("Center") { proxy.scrollTo(7_841, anchor: .center) }
+                    Button("Anchor") { proxy.scrollTo(7_841, anchor: .top) }
                     Button("End") { proxy.scrollTo(9_999, anchor: .bottom) }
                 }.frame(height: 52)
                 Text(result).frame(height: 26)
