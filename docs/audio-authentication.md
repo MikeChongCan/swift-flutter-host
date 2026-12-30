@@ -6,7 +6,7 @@ Android packages can import `AVFoundation` or `AVFAudio` and use `AVAudioPlayer`
 
 The Android decoder supplies the supported audio formats. `fileTypeHint` is advisory on Android and emits a diagnostic. `play(atTime:)` and `deviceCurrentTime` report a compiler error because Android's media player cannot schedule against its output sample clock. Level metering and audio session configuration are outside this API.
 
-`AudioToolbox` supports creating, playing, and disposing of local system sounds up to 30 seconds, playback completion, and `kSystemSoundID_Vibrate`. Android uses its system volume for these sounds. An alert follows Android's silent or vibrate mode. The package includes the vibration permission.
+`AudioToolbox` supports creating, playing, and disposing of local system sounds up to 30 seconds, playback completion, and `kSystemSoundID_Vibrate`. Use the sound IDs returned by `AudioServicesCreateSystemSoundID` or the vibration ID. Other IDs log an unavailable sound. Android uses its system volume for these sounds. An alert follows Android's silent or vibrate mode. The package includes the vibration permission.
 
 ## Device authentication
 
