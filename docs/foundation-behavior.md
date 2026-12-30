@@ -46,7 +46,7 @@ With the Gate 0 APK installed on a phone, launch the Foundation scene.
 adb shell am start -S -n dev.gate.gate0/.MainActivity --es cold foundation
 ```
 
-Look for `GATE foundation DONE 16/16` and the `textSelection` report. While the scene is open, change the system clock and move across midnight, then return to the app. Look for `GATE foundation-clock DONE 2/2`. The device gate exercises Foundation calls from the app module. Verify a real system backup and restore separately to confirm the platform excludes the no-backup directory.
+Look for `GATE foundation DONE 17/17` and the `textSelection` report. While the scene is open, change the system clock and move across midnight, then return to the app. Look for `GATE foundation-clock DONE 2/2`. The device gate exercises Foundation calls from the app module. Verify a real system backup and restore separately to confirm the platform excludes the no-backup directory.
 
 ### Backup and restore check
 
@@ -62,7 +62,7 @@ adb shell bmgr enable true
 adb shell am start -S -W -n "$pkg/dev.gate.gate0.MainActivity" --es cold foundation
 ```
 
-Wait for `GATE foundation backup-private-folder PASS` and `GATE foundation DONE 16/16`. Repeat the launch and verify both lines again. The second run reads the renamed directory's mark before writing. The sibling receives and then clears its mark.
+Wait for `GATE foundation backup-private-folder PASS` and `GATE foundation DONE 17/17`. Repeat the launch and verify both lines again. The second run reads the renamed directory's mark before writing. The sibling receives and then clears its mark.
 
 ```sh
 adb shell run-as "$pkg" ls -l files/backup-check/included files/backup-check/excluded/child
