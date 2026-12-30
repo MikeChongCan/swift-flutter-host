@@ -72,7 +72,7 @@ class MainActivity : FlutterActivity() {
                 // The last two: did the old engine end before the new one's session was there?
                 "engines" -> result.success(events.takeLast(2).joinToString())
                 "script" -> run(call.arguments as List<Map<String, Any>>, result)
-                "fieldAccessibility" -> result.success(fieldAccessibility(call.arguments<List<Int>>()))
+                "fieldAccessibility" -> result.success(fieldAccessibility(call.arguments<List<Int>>().orEmpty()))
                 "fieldKeyboard" -> {
                     window.clearFlags(WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM)
                     result.success(null)
