@@ -1,8 +1,7 @@
 import Foundation
 import _SwiftUICore
 
-/// Of these, `didFinishLaunching`, `configurationForConnecting` and `didFailToRegister` are called here. The others wait for events that do not come:
-/// `UIApplication` reports what an app does to get them.
+/// Application events forwarded by the Swift host and by the app's remote notification transport.
 public protocol UIApplicationDelegate: AnyObject {
     /// `UIApplicationDelegateAdaptor` makes the delegate. Off Apple platforms `NSObject` does not promise this for its subclasses, so the class
     /// must be `final` or have a `required init()`. And so only the methods are on the main actor, not the whole class as with Apple's: a class

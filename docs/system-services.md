@@ -117,8 +117,13 @@ These compile and report themselves when used:
 
 - `revealFile`
 - `UIApplication.beginBackgroundTask` (returns an identifier, grants no background time, never calls the expiration handler)
-- `UIApplication.registerForRemoteNotifications` (reports and calls `didFailToRegisterForRemoteNotificationsWithError`)
 - Calling a `UIKit` service before the first window is attached reports `<API> before the first window`.
+
+## Remote notification registration
+
+An app supplies its native transport through `UIApplication.shared.remoteNotificationRegistration`. Its registration callback returns the provider's opaque token as `Data` or a registration error. UIKit forwards the result to the application's registration delegate. Unregistering invalidates outstanding replies and tells the native transport to unregister.
+
+For a received payload, the app enters Swift on the main thread and calls `UIApplication.receiveRemoteNotification(_:completionHandler:)`. It forwards the existing fetch completion result to the transport. The app supplies its own sender, delivery service, and native background entry point. Without a registration provider, `registerForRemoteNotifications` reports the missing provider and calls the failure delegate.
 
 ## HTTP request policies
 
