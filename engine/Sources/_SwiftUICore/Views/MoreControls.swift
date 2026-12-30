@@ -335,6 +335,7 @@ public struct FocusState<Value: Hashable>: DynamicProperty {
     @propertyWrapper
     public struct Binding {
         let location: AnyLocation<Value>
+        let unfocusedValue: Value
         @MainActor public var wrappedValue: Value {
             get { location.get() }
             nonmutating set { location.set(newValue, transaction: Transaction()) }
@@ -351,7 +352,7 @@ public struct FocusState<Value: Hashable>: DynamicProperty {
     }
 
     public var projectedValue: Binding {
-        Binding(location: location ?? StoredLocation(attribute: MainActor.assumeIsolated { _orphanAttribute(initial) }))
+        Binding(location: location ?? StoredLocation(attribute: MainActor.assumeIsolated { _orphanAttribute(initial) }), unfocusedValue: initial)
     }
 }
 
@@ -737,6 +738,7 @@ public struct Stepper<Label: View>: View {
             .opacity(enabled ? 1 : 0.3)
         }
         .buttonStyle(.plain)
+        .transformEnvironment(\.menuActionDismissBehavior) { if $0 == .automatic { $0 = .disabled } }
         .disabled(!enabled)
         .accessibilityLabel(title.isEmpty ? action : "\(title), \(action)")
     }
@@ -761,6 +763,7 @@ public struct Stepper<Label: View>: View {
                 .accessibilityLabel("Decrement")
         }
         .background(RoundedRectangle(cornerRadius: 4).fill(Color.gray.opacity(0.2)))
+        .transformEnvironment(\.menuActionDismissBehavior) { if $0 == .automatic { $0 = .disabled } }
     }
 }
 
@@ -1572,10 +1575,11 @@ struct _SearchFieldInput: View {
     let prompt: String
     let text: Binding<String>
     @Environment(\.searchFocusRequest) private var focus
+    @Environment(\.searchSelectionBinding) private var selection
 
     var body: some View {
-        TextField(prompt, text: text).textFieldStyle(.plain)
-            .environment(\.focusRequest, focus)
+        _TextInput(text: text, prompt: prompt, kind: .field, selection: selection).textFieldStyle(.plain)
+            .transformEnvironment(\.focusRequest) { $0 = focus?.inside($0) ?? $0 }
             .environment(\.submitTrigger, .search)
     }
 }

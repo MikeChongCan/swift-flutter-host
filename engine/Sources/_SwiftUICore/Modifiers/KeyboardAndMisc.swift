@@ -378,7 +378,6 @@ extension View {
         modifier(_ScrollTargetLayoutModifier(enabled: isEnabled))
     }
 
-    public func matchedTransitionSource<ID: Hashable>(id: ID, in namespace: Namespace.ID) -> some View { _unsupported() }
 }
 
 struct _ScrollTargetLayoutModifier: ViewModifier {

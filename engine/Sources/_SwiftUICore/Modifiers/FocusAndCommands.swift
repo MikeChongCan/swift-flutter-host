@@ -540,16 +540,23 @@ extension EnvironmentValues {
 }
 
 public enum MenuOrder: Hashable, Sendable { case automatic, priority, fixed }
-public struct MenuActionDismissBehavior: Hashable, Sendable {
-    let dismisses: Bool
-    public static let automatic = MenuActionDismissBehavior(dismisses: true)
-    public static let enabled = MenuActionDismissBehavior(dismisses: true)
-    public static let disabled = MenuActionDismissBehavior(dismisses: false)
+public enum MenuActionDismissBehavior: Hashable, Sendable { case automatic, enabled, disabled }
+
+private enum MenuActionDismissBehaviorKey: EnvironmentKey {
+    static let defaultValue = MenuActionDismissBehavior.automatic
+}
+
+extension EnvironmentValues {
+    var menuActionDismissBehavior: MenuActionDismissBehavior {
+        get { self[MenuActionDismissBehaviorKey.self] }
+        set { self[MenuActionDismissBehaviorKey.self] = newValue }
+    }
 }
 
 extension View {
     /// macOS menus always list items in declaration order (priority ordering is an iOS layout).
     public func menuOrder(_ order: MenuOrder) -> some View { environment(\.menuOrder, order) }
-    /// NSMenu closes after an action; menus that stay open are an iOS/visionOS behavior.
-    public func menuActionDismissBehavior(_ behavior: MenuActionDismissBehavior) -> some View { _unsupported(behavior != .automatic) }
+    public func menuActionDismissBehavior(_ behavior: MenuActionDismissBehavior) -> some View {
+        environment(\.menuActionDismissBehavior, behavior)
+    }
 }

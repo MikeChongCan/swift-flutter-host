@@ -17,7 +17,11 @@ public struct ToolbarPlacement: Hashable, Sendable {
     public static let automatic = ToolbarPlacement(id: 0)
     public static let windowToolbar = ToolbarPlacement(id: 1)
     public static let navigationBar = ToolbarPlacement(id: 2)
+    public static let bottomBar = ToolbarPlacement(id: 3)
+    public static let tabBar = ToolbarPlacement(id: 4)
 }
+
+public enum ContentToolbarPlacement: Hashable, Sendable { case tabViewSidebar }
 
 /// A native toolbar button description (title and/or SF Symbol, action).
 public struct ToolbarButton {
@@ -45,12 +49,16 @@ public struct ToolbarEntry {
     public var search: ToolbarSearchField?
     /// Marks a sidebar-placed search field as hosted by a list (never reaches the window).
     var hostedSearch: ObjectIdentifier?
+    var isOverflowMenu = false
+    var overflowItems: ToolbarMenuContent?
+    var isPhoneSearchPrincipal = false
 }
 
 extension ToolbarEntry {
     enum PhonePlacement { case leading, principal, trailing, bottom, unsupported }
 
     var phonePlacement: PhonePlacement {
+        if isPhoneSearchPrincipal { return .principal }
         if search != nil { return .unsupported }
         switch placement {
         case .navigation, .topBarLeading, .cancellationAction: return .leading
@@ -78,6 +86,8 @@ extension ToolbarEntry: Equatable {
             && (lhs.button == nil) == (rhs.button == nil)
             && lhs.search?.text == rhs.search?.text && lhs.search?.prompt == rhs.search?.prompt
             && lhs.hostedSearch == rhs.hostedSearch
+            && lhs.isOverflowMenu == rhs.isOverflowMenu
+            && lhs.isPhoneSearchPrincipal == rhs.isPhoneSearchPrincipal
     }
 }
 
@@ -207,6 +217,91 @@ public struct ToolbarSpacer: ToolbarContent {
     public init(_ sizing: Sizing = .fixed, placement: ToolbarItemPlacement = .automatic) {}
     public var body: Never { fatalError("ToolbarSpacer has no body") }
     public func _toolbarItems(into items: inout [(ToolbarItemPlacement, any View)]) {}
+}
+
+public struct ToolbarTitleMenu<Content: View>: ToolbarContent {
+    let content: Content
+    var usesCommands = false
+
+    public init(@ViewBuilder content: () -> Content) { self.content = content() }
+
+    public init() where Content == EmptyView {
+        content = EmptyView()
+        usesCommands = true
+    }
+
+    public var body: Never { fatalError("ToolbarTitleMenu is primitive toolbar content") }
+
+    public func _toolbarItems(into items: inout [(ToolbarItemPlacement, any View)]) {
+        let resolved: AnyView
+        if usesCommands {
+            let commands = AppRuntime.commandEntries().flatMap { entry -> [MenuItem] in
+                if case .group(let placement, _, let items) = entry, placement == .saveItem || placement == .printItem { return items() }
+                return []
+            }
+            guard !commands.isEmpty else { return }
+            resolved = AnyView(ToolbarCommandMenuItems(items: commands))
+        } else {
+            resolved = AnyView(content)
+        }
+        items.append((.principal, ToolbarSpecialMenu(kind: .title, content: resolved)))
+    }
+}
+
+public struct ToolbarOverflowMenu<Content: View>: ToolbarContent {
+    let content: Content
+
+    public init(@ViewBuilder content: () -> Content) { self.content = content() }
+
+    public var body: Never { fatalError("ToolbarOverflowMenu is primitive toolbar content") }
+
+    public func _toolbarItems(into items: inout [(ToolbarItemPlacement, any View)]) {
+        if Content.self != EmptyView.self {
+            items.append((.topBarTrailing, ToolbarSpecialMenu(kind: .overflow, content: AnyView(content))))
+        }
+    }
+}
+
+private struct ToolbarSpecialMenu: View {
+    enum Kind { case title, overflow }
+    let kind: Kind
+    let content: AnyView
+
+    var body: some View { content }
+}
+
+private struct ToolbarCommandMenuItems: View {
+    let items: [MenuItem]
+
+    var body: some View {
+        ForEach(Array(items.enumerated()), id: \.offset) { _, item in
+            switch item {
+            case .button(let title, let image, _, let enabled, let destructive, let action):
+                Button(role: destructive ? .destructive : nil, action: action) {
+                    if let image { Label(title, systemImage: image) } else { Text(title) }
+                }
+                .disabled(!enabled)
+            case .toggle(let title, let on, _, let enabled, let set):
+                Toggle(title, isOn: Binding(get: { on }, set: set)).disabled(!enabled)
+            case .submenu(let title, _, let children):
+                Menu(title) { ToolbarCommandMenuItems(items: children) }
+            case .section(let title, let children):
+                Section { ToolbarCommandMenuItems(items: children) } header: { if let title { Text(title) } }
+            case .label(let text): Text(text)
+            case .divider: Divider()
+            }
+        }
+    }
+}
+
+struct ToolbarOverflowButton<Items: View>: View {
+    let items: Items
+
+    var body: some View {
+        Menu { items } label: { Label("More", systemImage: "ellipsis") }
+            .labelStyle(.iconOnly)
+            .accessibilityLabel("More")
+    }
 }
 
 public struct _TupleToolbarContent: ToolbarContent {
@@ -404,15 +499,27 @@ private struct _ToolbarModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         var entries: [ToolbarEntry] = []
+        var titleMenu: ToolbarMenuContent?
         for (slot, collect) in parts.enumerated() {
             var collected: [(ToolbarItemPlacement, any View)] = []
             collect(&collected)
             for (index, item) in collected.enumerated() {
                 let id = environment.interfaceFamily == .phone ? "\(phoneSite).\(slot).\(index)" : "\(site).\(entries.count)"
-                entries.append(ToolbarEntry(
-                    id: id, placement: item.0, content: AnyView(erasing: item.1), environment: environment,
-                    button: _toolbarButton(for: item.1, environment: environment)
-                ))
+                if let menu = item.1 as? ToolbarSpecialMenu {
+                    let payload = ToolbarMenuContent(content: menu.content, environment: environment)
+                    if menu.kind == .title {
+                        titleMenu = titleMenu ?? payload
+                    } else {
+                        var entry = ToolbarEntry(id: id, placement: item.0, content: AnyView(ToolbarOverflowButton(items: menu.content)),
+                                                 environment: environment, button: nil)
+                        entry.isOverflowMenu = true
+                        entry.overflowItems = payload
+                        entries.append(entry)
+                    }
+                } else {
+                    entries.append(ToolbarEntry(id: id, placement: item.0, content: AnyView(erasing: item.1), environment: environment,
+                                                button: _toolbarButton(for: item.1, environment: environment)))
+                }
             }
         }
         // Items of this `.toolbar` come before those of `.toolbar`s inside the content.
@@ -421,6 +528,7 @@ private struct _ToolbarModifier: ViewModifier {
         return content
             .transformEnvironment(\.keyboardItems) { $0 += keyboard }
             .transformPreference(ToolbarItemsKey.self) { items in items = entries + items }
+            .transformPreference(PhoneToolbarConfigurationKey.self) { $0.titleMenu = $0.titleMenu ?? titleMenu }
     }
 }
 
@@ -441,7 +549,37 @@ extension View {
         toolbar(content: content)
     }
 
-    public func toolbarRole(_ role: ToolbarRole) -> some View { _unsupported(role != .automatic) }
+    public func contentToolbar<C: View>(for placement: ContentToolbarPlacement, @ViewBuilder content: () -> C) -> some View {
+        var items: [(ToolbarItemPlacement, any View)] = []
+        _collectToolbarItems(content(), placement: .automatic, into: &items)
+        return sidebarContentToolbar(items)
+    }
+
+    public func contentToolbar<C: ToolbarContent>(for placement: ContentToolbarPlacement, @ToolbarContentBuilder content: () -> C) -> some View {
+        var items: [(ToolbarItemPlacement, any View)] = []
+        content()._toolbarItems(into: &items)
+        return sidebarContentToolbar(items)
+    }
+
+    private func sidebarContentToolbar(_ items: [(ToolbarItemPlacement, any View)]) -> some View {
+        let unsupported = items.contains { $0.0 == .keyboard || $0.0 == .bottomBar }
+        let supported = items.filter { $0.0 != .keyboard && $0.0 != .bottomBar }
+        func erase<V: View>(_ view: V) -> AnyView { AnyView(erasing: view) }
+        var sidebarItems: [(ToolbarItemPlacement, AnyView)] = []
+        for (placement, view) in supported { sidebarItems.append((placement, erase(view))) }
+        let content = AnyView(SidebarToolbarContent(items: sidebarItems))
+        return transformEnvironment(\._tabSidebarExtras) { $0.toolbar = content }
+            ._unsupported(unsupported, "contentToolbar placement inside a tab sidebar")
+    }
+
+    public func toolbarRole(_ role: ToolbarRole) -> some View {
+        modifier(PhoneToolbarConfigurationModifier(configuration: .init(role: role), supported: true,
+                                                    api: "toolbarRole", reportsOnDesktop: role != .automatic))
+    }
+
+    public func toolbarOverflowMenu<C: View>(@ViewBuilder content: () -> C) -> some View {
+        toolbar { ToolbarOverflowMenu(content: content) }
+    }
     public func toolbarTitleDisplayMode(_ mode: ToolbarTitleDisplayMode) -> some View {
         let display: NavigationBarItem.TitleDisplayMode = mode == .inline ? .inline : mode == .large ? .large : .automatic
         return modifier(_NavigationBarOptions(mode: display, api: "toolbarTitleDisplayMode"))
@@ -449,7 +587,24 @@ extension View {
     }
 }
 
-public enum ToolbarRole: Sendable { case automatic, navigationStack, browser, editor }
+private struct SidebarToolbarContent: View {
+    let items: [(ToolbarItemPlacement, AnyView)]
+
+    var body: some View {
+        let trailing = items.filter { $0.0 == .topBarTrailing || $0.0 == .primaryAction }
+        let leading = items.filter { $0.0 != .topBarTrailing && $0.0 != .primaryAction }
+        if !items.isEmpty {
+            HStack(spacing: 8) {
+                ForEach(Array(leading.enumerated()), id: \.offset) { $0.element.1 }
+                if !trailing.isEmpty { Spacer(minLength: 0) }
+                ForEach(Array(trailing.enumerated()), id: \.offset) { $0.element.1 }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}
+
+public enum ToolbarRole: Equatable, Sendable { case automatic, navigationStack, browser, editor }
 public enum ToolbarTitleDisplayMode: Sendable { case automatic, large, inline, inlineLarge }
 
 // MARK: - help

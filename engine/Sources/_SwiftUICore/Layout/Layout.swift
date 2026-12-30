@@ -320,7 +320,11 @@ extension _ViewInputs {
             let membership = Attribute<[ObjectIdentifier]>(inputs.subgraph, isEqual: { $0 == $1 }) {
                 let currentItems = items.value
                 let hidden = placements.value.hidden
-                let visible = currentItems.indices.filter { $0 >= hidden.count || !hidden[$0] }.map { currentItems[$0].group }
+                let visible = currentItems.indices.compactMap { index -> RenderNode? in
+                    let item = currentItems[index].group
+                    item.isExcludedByLayout = index < hidden.count && hidden[index]
+                    return item.isExcludedByLayout ? nil : item
+                }
                 renderer.setChildren(of: group, visible)
                 return visible.map { ObjectIdentifier($0) }
             }

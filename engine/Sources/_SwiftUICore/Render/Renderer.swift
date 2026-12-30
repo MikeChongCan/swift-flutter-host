@@ -98,6 +98,19 @@ public final class RenderNode {
         set { if rare != nil || newValue != nil { rareValues.removedInnerMatchKey = newValue } }
     }
     var isRemoved = false
+    var isExcludedByLayout: Bool {
+        get { rare?.isExcludedByLayout ?? false }
+        set { if rare != nil || newValue { rareValues.isExcludedByLayout = newValue } }
+    }
+    /// Layouts can park a subtree while keeping its view state and platform handles.
+    @_spi(FlutterBackend) public var isParkedByLayout: Bool {
+        var ancestor: RenderNode? = self
+        while let node = ancestor {
+            if node.isExcludedByLayout { return true }
+            ancestor = node.parent
+        }
+        return false
+    }
     var needsContent = false
     var needsFrame = false
     var isPending = false
@@ -115,6 +128,7 @@ public final class RenderNode {
 
     /// What few nodes have, together most of a node's size: apart, so the thousands of layout-only nodes stay small.
     private final class Rare {
+        var isExcludedByLayout = false
         var actions = RenderActions()
         var outerPointer: (@MainActor (PointerEvent) -> Void)?
         var accessibility: AccessibilityProperties?
@@ -424,6 +438,7 @@ struct TransitionAnimation {
     var firstInterval: Double?
     var clip: TransitionClip?
     var blurRadius: CGFloat = 0
+    var reversesClip = false
     var initialPresentation: (@MainActor () -> RenderPresentation)?
     /// Replacing a surface animation cancels the previous destination and its callback.
     var onArrival: (@MainActor () -> Void)?
@@ -831,14 +846,17 @@ public final class Renderer {
 
     /// Move a mounted surface without changing the presentation of its container.
     func animateSurface(_ node: RenderNode, animation: Animation, to target: RenderPresentation = .identity,
+                        clip: TransitionClip? = nil, reversesClip: Bool = false,
                         onArrival: (@MainActor () -> Void)? = nil, from initial: @escaping @MainActor () -> RenderPresentation) {
         guard !node.isRemoved, let handle = node.handle else { return }
         let start = initial()
         node.presentation = start
         backend.setPresentation(of: handle, node: node)
+        if let clip { updateClip(clip, of: node, progress: reversesClip ? 1 : 0) }
         node.transitionAnimation = TransitionAnimation(
             from: start, to: target, animation: animation,
-            start: clock(), isRemoval: false, awaitingSubmission: target.isIdentity, initialPresentation: initial, onArrival: onArrival, group: nil)
+            start: clock(), isRemoval: false, awaitingSubmission: target.isIdentity, clip: clip, reversesClip: reversesClip,
+            initialPresentation: initial, onArrival: onArrival, group: nil)
         animating[ObjectIdentifier(node)] = node
     }
 
@@ -933,7 +951,7 @@ public final class Renderer {
                     updateBlur(finished ? 0 : transition.blurRadius * max(0, fraction), of: node)
                 }
                 if let clip = transition.clip {
-                    let fraction = transition.isRemoval ? 1 - progress : progress
+                    let fraction = transition.isRemoval || transition.reversesClip ? 1 - progress : progress
                     updateClip(clip, of: node, progress: finished ? nil : fraction)
                 }
                 if finished {

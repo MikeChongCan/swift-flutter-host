@@ -91,4 +91,36 @@ struct SectionAndPresentationTests {
         host.flush()
         #expect(log.changes.last == "Second false")
     }
+
+    @Test func compactPresentationUsesVerticalPreferenceWhenBothAxesAreCompact() {
+        struct Mode: View {
+            @Environment(\.isPhoneSheet) var sheet
+            @Environment(\.isPhoneCover) var cover
+            var body: some View { Text(sheet ? "Sheet" : cover ? "Cover" : "Popover") }
+        }
+        let presenter = Text("Presenter").popover(isPresented: .constant(true)) {
+            Mode().presentationCompactAdaptation(horizontal: .sheet, vertical: .fullScreenCover)
+        }
+        let host = TestHost(presenter, size: CGSize(width: 390, height: 780), interfaceFamily: .phone)
+        host.finishAnimations()
+        #expect(host.texts.contains("Sheet"))
+        host.graph.setProposedSize(ProposedViewSize(CGSize(width: 390, height: 440)))
+        host.flush()
+        host.finishAnimations()
+        #expect(host.texts.contains("Cover"))
+        #expect(!host.texts.contains("Sheet"))
+    }
+
+    @Test func phoneSheetCanChooseCenteredPlacementAndScrollFirst() throws {
+        let host = TestHost(Text("Base").sheet(isPresented: .constant(true)) {
+            Text("Sheet contents").frame(maxWidth: .infinity, maxHeight: .infinity)
+                .presentationDetents([.medium, .large])
+                .presentationPlacement(.center)
+                .presentationContentInteraction(.scrolls)
+        }, size: CGSize(width: 400, height: 800), interfaceFamily: .phone)
+        host.finishAnimations()
+        let card = try #require(host.allViews.first { $0.node?.actions.sheetDrag != nil })
+        #expect(abs(card.absoluteFrame.midY - 400) < 10)
+        #expect(card.node?.actions.sheetDrag?.scrollsFirst == true)
+    }
 }

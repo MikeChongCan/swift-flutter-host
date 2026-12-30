@@ -508,7 +508,10 @@ public struct NavigationControlGroupStyle: ControlGroupStyle {
 public struct PaletteControlGroupStyle: ControlGroupStyle {
     public init() {}
     public func makeBody(configuration: Configuration) -> some View {
-        HStack(spacing: 8) { configuration.content }.buttonStyle(.borderless).labelStyle(.iconOnly)
+        HStack(spacing: 8) { configuration.content }
+            .buttonStyle(.borderless)
+            .labelStyle(.iconOnly)
+            .environment(\.isInPaletteGroup, true)
     }
 }
 
@@ -720,29 +723,74 @@ extension EnvironmentValues {
 
 // MARK: - TabView
 
-public enum TabViewStyleKind: Hashable, Sendable { case automatic, grouped, tabBarOnly, sidebarAdaptable }
+public enum TabViewStyleKind: Hashable, Sendable { case automatic, grouped, tabBarOnly, sidebarAdaptable, page }
 
 public protocol TabViewStyle { var _kind: TabViewStyleKind { get } }
 public struct DefaultTabViewStyle: TabViewStyle { public init() {}; public var _kind: TabViewStyleKind { .automatic } }
 public struct GroupedTabViewStyle: TabViewStyle { public init() {}; public var _kind: TabViewStyleKind { .grouped } }
 public struct TabBarOnlyTabViewStyle: TabViewStyle { public init() {}; public var _kind: TabViewStyleKind { .tabBarOnly } }
 public struct SidebarAdaptableTabViewStyle: TabViewStyle { public init() {}; public var _kind: TabViewStyleKind { .sidebarAdaptable } }
+public struct PageTabViewStyle: TabViewStyle {
+    public enum IndexDisplayMode: Hashable, Sendable { case automatic, always, never }
+    let indexDisplayMode: IndexDisplayMode
+    public var _kind: TabViewStyleKind { .page }
+
+    public init(indexDisplayMode: IndexDisplayMode = .automatic) { self.indexDisplayMode = indexDisplayMode }
+}
 extension TabViewStyle where Self == DefaultTabViewStyle { public static var automatic: DefaultTabViewStyle { .init() } }
 extension TabViewStyle where Self == GroupedTabViewStyle { public static var grouped: GroupedTabViewStyle { .init() } }
 extension TabViewStyle where Self == TabBarOnlyTabViewStyle { public static var tabBarOnly: TabBarOnlyTabViewStyle { .init() } }
 extension TabViewStyle where Self == SidebarAdaptableTabViewStyle { public static var sidebarAdaptable: SidebarAdaptableTabViewStyle { .init() } }
+extension TabViewStyle where Self == PageTabViewStyle {
+    public static var page: Self { Self() }
+    public static func page(indexDisplayMode: PageTabViewStyle.IndexDisplayMode) -> Self { Self(indexDisplayMode: indexDisplayMode) }
+}
 
 struct TabViewStyleKey: EnvironmentKey { static let defaultValue = TabViewStyleKind.automatic }
+struct PageTabIndexModeKey: EnvironmentKey { static let defaultValue = PageTabViewStyle.IndexDisplayMode.automatic }
+struct PageIndexBackgroundModeKey: EnvironmentKey { static let defaultValue = PageIndexViewStyle.BackgroundDisplayMode.automatic }
 extension EnvironmentValues {
     var tabViewStyle: TabViewStyleKind {
         get { self[TabViewStyleKey.self] }
         set { self[TabViewStyleKey.self] = newValue }
     }
+    var pageTabIndexMode: PageTabViewStyle.IndexDisplayMode {
+        get { self[PageTabIndexModeKey.self] }
+        set { self[PageTabIndexModeKey.self] = newValue }
+    }
+    var pageIndexBackgroundMode: PageIndexViewStyle.BackgroundDisplayMode {
+        get { self[PageIndexBackgroundModeKey.self] }
+        set { self[PageIndexBackgroundModeKey.self] = newValue }
+    }
 }
 
 extension View {
     /// `.sidebarAdaptable` lists the tabs in a sidebar; `.grouped` centers the tab bar.
-    public func tabViewStyle<S: TabViewStyle>(_ style: S) -> some View { environment(\.tabViewStyle, style._kind) }
+    public func tabViewStyle<S: TabViewStyle>(_ style: S) -> some View {
+        environment(\.tabViewStyle, style._kind)
+            .environment(\.pageTabIndexMode, (style as? PageTabViewStyle)?.indexDisplayMode ?? .automatic)
+    }
+
+    public func indexViewStyle<S: IndexViewStyle>(_ style: S) -> some View {
+        environment(\.pageIndexBackgroundMode, (style as? PageIndexViewStyle)?.backgroundDisplayMode ?? .automatic)
+            ._unsupported(!(style is PageIndexViewStyle), "indexViewStyle custom style")
+    }
+}
+
+public protocol IndexViewStyle {}
+
+public struct PageIndexViewStyle: IndexViewStyle {
+    public enum BackgroundDisplayMode: Hashable, Sendable { case automatic, always, interactive, never }
+    let backgroundDisplayMode: BackgroundDisplayMode
+
+    public init(backgroundDisplayMode: BackgroundDisplayMode = .automatic) { self.backgroundDisplayMode = backgroundDisplayMode }
+}
+
+extension IndexViewStyle where Self == PageIndexViewStyle {
+    public static var page: Self { Self() }
+    public static func page(backgroundDisplayMode: PageIndexViewStyle.BackgroundDisplayMode) -> Self {
+        Self(backgroundDisplayMode: backgroundDisplayMode)
+    }
 }
 
 // MARK: - NavigationSplitView

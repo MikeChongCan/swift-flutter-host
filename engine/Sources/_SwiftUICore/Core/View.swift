@@ -209,6 +209,8 @@ public struct _ViewInputs {
     var accessibility: AccessibilityAttachment?
     /// The nearest `simultaneousGesture` around this view: it hears the touches the views inside it take.
     var simultaneousGesture: _RenderNodeRef?
+    /// A palette picker wraps a list element after that element captured its environment.
+    var paletteLabelEffect: Attribute<PaletteSelectionEffect>?
 
     var listInputs: _ViewListInputs {
         _ViewListInputs(host: host, subgraph: subgraph, environment: environment, depth: depth, path: path, modifierContent: modifierContent, animationScope: animationScope)
@@ -277,7 +279,15 @@ public struct _ViewListInputs {
     /// Combines the list-level context captured by an element with placement from the container.
     func instantiate(_ placement: _ViewInputs) -> _ViewInputs {
         var inputs = placement
-        inputs.environment = environment
+        if let palette = placement.paletteLabelEffect {
+            inputs.environment = environment.map(placement.subgraph) { captured in
+                var values = captured
+                palette.value.applyToPaletteLabel(&values)
+                return values
+            }
+        } else {
+            inputs.environment = environment
+        }
         inputs.path = path
         inputs.modifierContent = modifierContent
         // animationScope: keep the placement's (container or per-element modifier wrapper).

@@ -149,7 +149,7 @@ struct _PressableButton<S: ButtonStyle>: View {
     let role: ButtonRole?
     @State private var isPressed = false
     @Environment(\.isEnabled) private var isEnabled
-    @Environment(\.buttonDismissAction) private var dismissAfterAction
+    @Environment(\.resolvedButtonDismissAction) private var dismissAfterAction
     @Environment(\.keyboardShortcut) private var keyboardShortcut
 
     var body: some View {
@@ -287,7 +287,7 @@ public struct _PlatformButton<Label: View>: View {
             let env = AnyAttribute.withoutDependencies { environment.value }
             guard env.isEnabled, env.allowsHitTesting else { return }
             AnyAttribute.withoutDependencies { viewAttribute.value.action() }
-            env.buttonDismissAction?()
+            env.resolvedButtonDismissAction?()
         }
         actions.keyboardShortcut = {
             let env = AnyAttribute.withoutDependencies { environment.value }
@@ -624,6 +624,8 @@ public struct Toggle<Label: View>: View {
     @Environment(\.listContext) private var listContext
     @Environment(\.controlSize) private var controlSize
     @Environment(\.font) private var font
+    @Environment(\.menuActionDismissal) private var dismissMenu
+    @Environment(\.isInPaletteGroup) private var palette
 
     public init(isOn: Binding<Bool>, @ViewBuilder label: () -> Label) {
         self.isOn = isOn
@@ -650,6 +652,15 @@ public struct Toggle<Label: View>: View {
             customStyle.make(ToggleStyleConfiguration(label: .init(content: AnyView(label)), isOn: isOn, isMixed: isMixed?() ?? false))
                 // A forwarded toggle must not re-enter the style that made it.
                 .environment(\.customToggleStyle, nil)
+        } else if palette {
+            Button { isOn.wrappedValue.toggle() } label: {
+                label.modifier(PaletteSelectionAppearance(selected: isOn.wrappedValue))
+            }
+            .buttonStyle(.plain)
+            ._accessibility { properties in
+                properties.addedTraits.insert(.isToggle)
+                properties.isOn = isOn.wrappedValue
+            }
         } else if kind == .button {
             // A bordered button drawn selected while on (measured: a darker bezel, not the accent).
             Button { isOn.wrappedValue.toggle() } label: { label }
@@ -700,7 +711,12 @@ public struct Toggle<Label: View>: View {
             .opacity(isEnabled ? 1 : 0.5)
         }
         .padding(.vertical, hitInset)
-        .onTapGesture { if isEnabled { isOn.wrappedValue.toggle() } }
+        .onTapGesture {
+            if isEnabled {
+                isOn.wrappedValue.toggle()
+                dismissMenu?()
+            }
+        }
         .padding(.vertical, -hitInset)
         ._accessibility { properties in
             properties.children = .combine
@@ -712,6 +728,7 @@ public struct Toggle<Label: View>: View {
             if isEnabled && !properties.actions.contains(where: { $0.kind == .standard(.default) }) {
                 properties.actions.append(AccessibilityActionHandler(kind: .standard(.default)) {
                     isOn.wrappedValue.toggle()
+                    dismissMenu?()
                 })
             }
         }
@@ -798,7 +815,10 @@ public struct _ToggleControl: View {
         var actions = RenderActions()
         actions.setBool = { [weak viewAttribute] value in
             guard let viewAttribute else { return }
-            AnyAttribute.withoutDependencies { viewAttribute.value.isOn.wrappedValue = value }
+            AnyAttribute.withoutDependencies {
+                viewAttribute.value.isOn.wrappedValue = value
+                environment.value.menuActionDismissal?()
+            }
         }
         inputs.makePlatformNode(content: content, actions: actions)
         let services = inputs.services

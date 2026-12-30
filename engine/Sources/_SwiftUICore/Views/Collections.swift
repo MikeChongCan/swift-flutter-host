@@ -1237,7 +1237,8 @@ extension View {
         let kind: PickerStyleKind
         switch style {
         case is MenuPickerStyle: kind = .menu
-        case is SegmentedPickerStyle, is PalettePickerStyle: kind = .segmented
+        case is SegmentedPickerStyle: kind = .segmented
+        case is PalettePickerStyle: kind = .palette
         case is TabsPickerStyle: kind = .tabs
         case is RadioGroupPickerStyle: kind = .radioGroup
         case is InlinePickerStyle: kind = .inline
@@ -1335,6 +1336,18 @@ public struct Picker<Label: View, SelectionValue: Hashable, Content: View>: View
             .accessibilityAddTraits(style == .tabs ? .isTabBar : [])
     }
 
+    private var paletteOptions: some View {
+        let context = SelectionContext.single(selection)
+        return _ListTransformView(content: content, transform: { list, inputs in
+            list.wrapped(in: inputs.subgraph) { traits, subgraph in
+                makeObservedAttribute(subgraph, of: PaletteOptionModifier.self) {
+                    let tag = traits.value(TagTraitKey.self)
+                    return PaletteOptionModifier(selected: context.isSelected(tag), select: { context.select(tag) })
+                }
+            }
+        }, layout: AnyLayout(_HStackLayout(spacing: 6)))
+    }
+
     private var menuOptions: some View {
         let context = SelectionContext.single(selection)
         return _ListTransformView(content: content, transform: { list, inputs in
@@ -1408,6 +1421,8 @@ public struct Picker<Label: View, SelectionValue: Hashable, Content: View>: View
                 } else {
                     segmentedOptions
                 }
+            case .palette:
+                paletteOptions
             case .radioGroup, .inline:
                 let context = SelectionContext.single(selection)
                 _ListTransformView(content: content, transform: { list, inputs in
@@ -1560,7 +1575,7 @@ struct _PickerPageRow: ViewModifier {
 struct _MenuOptionModifier: ViewModifier {
     let isSelected: Bool
     let select: @MainActor () -> Void
-    @Environment(\.buttonDismissAction) private var dismiss
+    @Environment(\.resolvedButtonDismissAction) private var dismiss
     @Environment(\.interfaceFamily) private var interfaceFamily
     func body(content: Content) -> some View {
         let isPhone = interfaceFamily == .phone
@@ -1600,75 +1615,33 @@ struct _MenuOptionModifier: ViewModifier {
 // MARK: - TabView
 
 public struct TabView<SelectionValue: Hashable, Content: View>: View {
-    @Environment(\._tabSidebarExtras) private var sidebarExtras
     let selection: Binding<SelectionValue>?
     let content: Content
-    @State private var internalSelection: AnyHashable?
-    @Environment(\.tabViewStyle) private var style
 
     public init(selection: Binding<SelectionValue>, @ViewBuilder content: () -> Content) {
         self.selection = selection
         self.content = content()
     }
 
+    public init<T: TabContent>(selection: Binding<SelectionValue>, @TabContentBuilder<SelectionValue> content: () -> T)
+    where Content == TabContentBuilder<SelectionValue>.Content<T>, T.TabValue == SelectionValue {
+        self.selection = selection
+        self.content = TabContentBuilder<SelectionValue>.Content(content: content())
+    }
+
     public var body: some View {
-        let context: SelectionContext
-        if let selection {
-            context = .single(selection)
+        let selection = selection.map(SelectionContext.single)
+        if let modern = content as? any TabViewContentProvider {
+            _TabPresentation(nodes: modern.tabNodes(), selection: selection)
         } else {
-            let binding = $internalSelection
-            context = SelectionContext(isSelected: { tag in
-                guard let current = binding.wrappedValue else { return false }
-                return selectionMatches(current, tag)
-            }, select: { binding.wrappedValue = $0 }, id: nil)
-        }
-        let current: @MainActor () -> AnyHashable? = {
-            if let selection { return AnyHashable(selection.wrappedValue) }
-            return internalSelection
-        }
-        let binding = $internalSelection
-        let sidebar = style == .sidebarAdaptable
-        let items = _ListTransformView(content: content, transform: { list, inputs in
-            list.wrapped(in: inputs.subgraph) { traits, subgraph in
-                makeObservedAttribute(subgraph, of: _TabItemModifier.self) {
-                    let tag = traits.value(TagTraitKey.self)
-                    return _TabItemModifier(label: traits.value(TabItemTraitKey.self), isSelected: context.isSelected(tag), select: { context.select(tag) }, adoptIfUnset: {
-                        if selection == nil, binding.wrappedValue == nil, let tag { binding.wrappedValue = tag }
-                    }, isSidebarRow: sidebar)
+            Group(subviews: content) { subviews in
+                let nodes = subviews.enumerated().map { index, child in
+                    let traits = child.element.traits
+                    return TabNode.tab(TabEntry(id: .legacy(child.id), value: traits.value(TagTraitKey.self) ?? AnyHashable(index),
+                                                role: nil, content: AnyView(child),
+                                                label: traits.value(TabItemTraitKey.self) ?? AnyView(Text("Tab"))))
                 }
-            }
-        }, layout: sidebar ? AnyLayout(_VStackLayout(alignment: .leading, spacing: 2)) : AnyLayout(_HStackLayout(spacing: 4)))
-        let pages = _ListTransformView(content: content, transform: { list, inputs in
-            list.filtered(in: inputs.subgraph, selection: current)
-        }, layout: AnyLayout(_ZStackLayout(alignment: .topLeading)))
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        return Group {
-            if sidebar {
-                // macOS 15 sidebar-adaptable tab views list their tabs in a sidebar.
-                HStack(spacing: 0) {
-                    VStack(alignment: .leading, spacing: 8) {
-                        if let header = sidebarExtras.header { header }
-                        items
-                        if let footer = sidebarExtras.footer { footer }
-                        Spacer(minLength: 0)
-                        if let bottomBar = sidebarExtras.bottomBar { bottomBar }
-                    }
-                    .padding(10)
-                    .frame(width: 180, alignment: .topLeading)
-                    .frame(maxHeight: .infinity, alignment: .top)
-                    Divider()
-                    pages
-                }
-            } else {
-                VStack(spacing: 0) {
-                    items
-                        .padding(.vertical, 6)
-                        .padding(.horizontal, style == .grouped ? 4 : 0)
-                        .background(style == .grouped ? RoundedRectangle(cornerRadius: 8).fill(Color.gray.opacity(0.12)) : nil)
-                        .padding(.top, style == .grouped ? 6 : 0)
-                    if style != .grouped { Divider() }
-                    pages
-                }
+                _TabPresentation(nodes: nodes, selection: selection)
             }
         }
     }
@@ -1681,130 +1654,11 @@ extension TabView where SelectionValue == Int {
     }
 }
 
-/// Renders an element's `.tabItem` label as a tab bar button (the element's content itself is not
-/// shown in the tab bar).
-struct _TabItemModifier: ViewModifier {
-    let label: AnyView?
-    let isSelected: Bool
-    let select: @MainActor () -> Void
-    let adoptIfUnset: @MainActor () -> Void
-    var isSidebarRow = false
-
-    func body(content: Content) -> some View {
-        (label ?? AnyView(Text("Tab")))
-            .labelStyle(TitleAndIconLabelStyle())
-            .padding(.horizontal, isSidebarRow ? 8 : 10)
-            .padding(.vertical, 4)
-            .frame(maxWidth: isSidebarRow ? .infinity : nil, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 6).fill(isSelected ? (isSidebarRow ? Color.listSelection : Color.accentColor.opacity(0.2)) : Color.clear))
-            .foregroundStyle(isSelected && !isSidebarRow ? Color.accentColor : Color.primary)
-            .onTapGesture(perform: select)
-            .onAppear(perform: adoptIfUnset)
-    }
-}
-
-/// iOS 18 style `Tab("Title", systemImage:, value:) { content }`.
-/// What a tab is for (`.search` tabs hold the search UI).
-public struct TabRole: Hashable, Sendable {
-    let value: Int
-    public static let search = TabRole(value: 0)
-}
-
-public struct Tab<Value: Hashable, Content: View>: View {
-    let title: Text?
-    let systemImage: String?
-    let image: String?
-    let value: Value?
-    let role: TabRole?
-    let content: Content
-
-    init(title: Text?, systemImage: String?, image: String? = nil, value: Value?, role: TabRole?, content: Content) {
-        self.title = title
-        self.systemImage = systemImage
-        self.image = image
-        self.value = value
-        self.role = role
-        self.content = content
-    }
-
-    public init(_ titleKey: LocalizedStringKey, systemImage: String, value: Value, role: TabRole? = nil, @ViewBuilder content: () -> Content) {
-        self.init(title: Text(titleKey), systemImage: systemImage, value: value, role: role, content: content())
-    }
-
-    @_disfavoredOverload public init<S: StringProtocol>(_ title: S, systemImage: String, value: Value, role: TabRole? = nil, @ViewBuilder content: () -> Content) {
-        self.init(title: Text(title), systemImage: systemImage, value: value, role: role, content: content())
-    }
-
-    public init(_ titleKey: LocalizedStringKey, image: String, value: Value, role: TabRole? = nil, @ViewBuilder content: () -> Content) {
-        self.init(title: Text(titleKey), systemImage: nil, image: image, value: value, role: role, content: content())
-    }
-
-    public init(value: Value, role: TabRole? = nil, @ViewBuilder content: () -> Content) {
-        self.init(title: nil, systemImage: role == .search ? "magnifyingglass" : nil, value: value, role: role, content: content())
-    }
-
-    public var body: some View {
-        content
-            .tabItem {
-                if let systemImage, let title { Label { title } icon: { Image(systemName: systemImage) } }
-                else if let image, let title { Label { title } icon: { Image(image) } }
-                else if let title { title }
-                else if let systemImage { Image(systemName: systemImage) }
-            }
-            .modifier(_OptionalTag(value: value))
-    }
-}
-
-/// Tabs of a TabView without a selection (identified by position).
-extension Tab where Value == Never {
-    public init(_ titleKey: LocalizedStringKey, systemImage: String, role: TabRole? = nil, @ViewBuilder content: () -> Content) {
-        self.init(title: Text(titleKey), systemImage: systemImage, value: nil, role: role, content: content())
-    }
-
-    @_disfavoredOverload public init<S: StringProtocol>(_ title: S, systemImage: String, role: TabRole? = nil, @ViewBuilder content: () -> Content) {
-        self.init(title: Text(title), systemImage: systemImage, value: nil, role: role, content: content())
-    }
-
-    public init(role: TabRole?, @ViewBuilder content: () -> Content) {
-        self.init(title: nil, systemImage: role == .search ? "magnifyingglass" : nil, value: nil, role: role, content: content())
-    }
-}
-
-struct _OptionalTag<Value: Hashable>: ViewModifier {
-    let value: Value?
-    func body(content: Content) -> some View {
-        if let value { content.tag(value) } else { content }
-    }
-}
-
-/// Groups tabs (sidebar-adaptable tab views show them under a header; others flatten them).
-public struct TabSection<Header: View, Content: View, Footer: View>: View {
-    let header: Header
-    let content: Content
-    let footer: Footer
-
-    public init(@ViewBuilder content: () -> Content, @ViewBuilder header: () -> Header, @ViewBuilder footer: () -> Footer) {
-        self.header = header()
-        self.content = content()
-        self.footer = footer()
-    }
-
-    public var body: some View { content }
-}
-
-extension TabSection where Footer == EmptyView {
-    public init(@ViewBuilder content: () -> Content, @ViewBuilder header: () -> Header) {
-        self.init(content: content, header: header, footer: { EmptyView() })
-    }
-}
-
-extension TabSection where Header == Text, Footer == EmptyView {
-    public init(_ titleKey: LocalizedStringKey, @ViewBuilder content: () -> Content) {
-        self.init(content: content, header: { Text(titleKey) }, footer: { EmptyView() })
-    }
-
-    @_disfavoredOverload public init<S: StringProtocol>(_ title: S, @ViewBuilder content: () -> Content) {
-        self.init(content: content, header: { Text(title) }, footer: { EmptyView() })
+extension TabView where SelectionValue == Never {
+    public init<T: TabContent>(@TabContentBuilder<Never> content: () -> T)
+    where Content == TabContentBuilder<Never>.Content<T>, T.TabValue == Never {
+        self.selection = nil
+        self.content = TabContentBuilder<Never>.Content(content: content())
     }
 }
 
@@ -2322,13 +2176,16 @@ extension View {
 public struct SearchFieldPlacement: Hashable, Sendable {
     enum Kind: Hashable, Sendable { case automatic, toolbar, toolbarPrincipal, sidebar, navigationBarDrawer }
     let kind: Kind
+    var drawerDisplayMode: NavigationBarDrawerDisplayMode = .automatic
     public static let automatic = SearchFieldPlacement(kind: .automatic)
     public static let toolbar = SearchFieldPlacement(kind: .toolbar)
     public static let toolbarPrincipal = SearchFieldPlacement(kind: .toolbarPrincipal)
     public static let sidebar = SearchFieldPlacement(kind: .sidebar)
     public static let navigationBarDrawer = SearchFieldPlacement(kind: .navigationBarDrawer)
-    public enum NavigationBarDrawerDisplayMode: Sendable { case automatic, always }
-    public static func navigationBarDrawer(displayMode: NavigationBarDrawerDisplayMode) -> SearchFieldPlacement { .navigationBarDrawer }
+    public enum NavigationBarDrawerDisplayMode: Hashable, Sendable { case automatic, always }
+    public static func navigationBarDrawer(displayMode: NavigationBarDrawerDisplayMode) -> SearchFieldPlacement {
+        SearchFieldPlacement(kind: .navigationBarDrawer, drawerDisplayMode: displayMode)
+    }
 }
 
 @MainActor
@@ -2369,6 +2226,7 @@ struct TabSidebarExtras {
     var header: AnyView?
     var footer: AnyView?
     var bottomBar: AnyView?
+    var toolbar: AnyView?
 }
 
 struct TabSidebarExtrasKey: EnvironmentKey { static let defaultValue = TabSidebarExtras() }

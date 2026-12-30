@@ -1,4 +1,4 @@
-# List sections and swipe actions
+# List sections, swipe actions, and sheet controls
 
 ## List sections
 
@@ -9,3 +9,11 @@ Use `listSectionMargins` on a section in a phone list. It replaces the chosen ou
 ## Swipe actions
 
 `swipeActionsContainer()` gives phone rows in a scroll view the same shared swipe state as list rows. Start a swipe on another row to close the previous one. The open actions also close when the container scrolls or receives an outside tap. Leading and trailing actions follow layout direction. `onPresentationChanged` reports when an action group settles open or closes, including when the row leaves the lazy viewport. The desktop fallback exposes swipe actions through the row’s context menu and reports requests for a swipe presentation callback. [Swipe action coordination](https://developer.apple.com/documentation/swiftui/view/swipeactionscontainer())
+
+## Sheets and popovers
+
+`presentationCompactAdaptation` chooses phone sheet, popover, or cover chrome in a compact window. The vertical preference takes precedence when both dimensions are compact. For explicitly configured adaptation, `.automatic` follows the standard compact conversions and `.none` keeps the original presentation. Switching to different chrome rebuilds the presented view. Keep state that must persist across that change in the presenting view or in a shared model. [Compact adaptation](https://developer.apple.com/documentation/swiftui/view/presentationcompactadaptation(horizontal:vertical:))
+
+`presentationPlacement` can center the sheet or place it along its leading or trailing edge. Directional placement follows right-to-left layout. The phone retains its detent heights and drag indicator in the chosen placement. [Presentation placement](https://developer.apple.com/documentation/swiftui/presentationplacement)
+
+`presentationContentInteraction(.scrolls)` lets the scroll view use the available vertical distance first, then hands the remainder of the same drag to the phone sheet. A drag outside the scroll viewport can resize the sheet directly. `.resizes` and `.automatic` use the default sheet priority when starting at the top of the scroll view. The desktop presentation reports a request for explicit scroll and resize priority. [Presentation content interaction](https://developer.apple.com/documentation/swiftui/view/presentationcontentinteraction(_:))

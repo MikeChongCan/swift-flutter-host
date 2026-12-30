@@ -53,7 +53,6 @@ public enum InspectorPlacement: Sendable { case automatic }
 
 extension View {
     public func typesettingLanguage(_ language: Locale.Language, isEnabled: Bool = true) -> some View { _unsupported(isEnabled) }
-    public func toolbarTitleMenu<C: View>(@ViewBuilder content: () -> C) -> some View { _unsupported() }
     public func labelsVisibility(_ visibility: Visibility) -> some View { environment(\.labelsHidden, visibility == .hidden) }
     public func allowsTightening(_ flag: Bool) -> some View { environment(\.allowsTightening, flag) }
     public func invalidatableContent(_ invalidatable: Bool = true) -> some View { _unsupported(invalidatable) }
@@ -78,7 +77,6 @@ extension View {
     public func onContinueUserActivity(_ activityType: String, perform action: @escaping (NSUserActivity) -> Void) -> some View {
         modifier(_ContinueActivityModifier(activityType: activityType, action: action))._needsHostEvent()
     }
-    public func indexViewStyle<S>(_ style: S) -> some View { _unsupported() }
     public func buttonBorderShape(_ shape: ButtonBorderShape) -> some View { environment(\.buttonBorderShape, shape) }
     public func buttonSizing(_ sizing: ButtonSizing) -> some View { environment(\._buttonSizing, sizing) }
     /// Held buttons repeat their action (`.enabled`).

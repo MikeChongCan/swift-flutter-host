@@ -1,6 +1,6 @@
 import CHost
 import Foundation
-import _SwiftUICore
+@_spi(FlutterBackend) import _SwiftUICore
 #if canImport(CoreGraphics)
 import CoreGraphics
 #endif
@@ -268,6 +268,8 @@ public final class Session {
             return
         }
         guard let node = backend.node(id) else { return }
+        // A parked page has no host widget, but blur and cancellation can finish a live interaction.
+        guard !node.isParkedByLayout || event == .focusLost || (event == .accessibilityAction && a == -43) else { return }
         let actions = node.actions
         switch event {
         case .hover:
@@ -394,7 +396,7 @@ public final class Session {
         if !isNext || !isFocused { stats.order_errors += 1 }
         if isOld { return }
         lastSequence = sequence
-        guard isFocused else { return }
+        guard isFocused, backend.node(id)?.isParkedByLayout == false else { return }
         var refused = false, suppressed = false
         let result = graph.graph.handlingEvent { field?.apply(edit, refused: &refused, suppressed: &suppressed) }
         if let result { answer = (id, result) }

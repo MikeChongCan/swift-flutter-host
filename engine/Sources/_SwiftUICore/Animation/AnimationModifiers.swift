@@ -292,6 +292,7 @@ extension AnyTransition: _GraphComparable {
 
 public struct _TransitionModifier: ViewModifier {
     let transition: AnyTransition
+    var followsTransitionUpdates = false
     public typealias Body = Never
 
     public static func _makeView(modifier: _GraphValue<Self>, inputs: _ViewInputs, body: @escaping @MainActor (_ViewInputs) -> _ViewOutputs) -> _ViewOutputs {
@@ -306,13 +307,21 @@ public struct _TransitionModifier: ViewModifier {
                 transition.removal.blurRadius = 0
             }
         }
+        let followsUpdates = AnyAttribute.withoutDependencies { modifier.value.followsTransitionUpdates }
         group.transition = transition
         renderer.append(group, to: inputs.render.parent)
         inputs.subgraph.onDestroy { renderer.remove(group) }
+        if followsUpdates {
+            let current = Attribute<AnyTransition>(inputs.subgraph, isEqual: { AnyTransition._isIdentical($0, $1) }) {
+                modifier.value.transition
+            }
+            current.onChange = { group.transition = $0 }
+            current.isEager = true
+        }
         var childInputs = inputs
         childInputs.render = _RenderInputs(parent: group, origin: inputs.render.origin)
         // Clip all descendants together, even for a layout with several roots.
-        if transition.insertion.clip != nil || transition.removal.clip != nil
+        if followsUpdates || transition.insertion.clip != nil || transition.removal.clip != nil
             || transition.insertion.blurRadius > 0 || transition.removal.blurRadius > 0 {
             childInputs.render = childInputs.makePlatformNode(content: inputs.constant(.effect(.group)))
         }

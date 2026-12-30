@@ -514,7 +514,8 @@ public final class FlutterBackend: RenderBackend {
         }
         operations.u8(view.kind.rawValue)
         if let drag = node.actions.sheetDrag {
-            operations.f32(drag.expansion)
+            // Negative values carry the scroll-first policy without adding payload to the old node kinds.
+            operations.f32(drag.scrollsFirst ? -(drag.expansion + 1) : drag.expansion)
             if let radius = drag.glassRadius {
                 operations.f32(radius)
                 operations.f32(drag.glassBottomRadius)
