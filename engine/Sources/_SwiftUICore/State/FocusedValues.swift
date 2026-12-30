@@ -104,10 +104,24 @@ final class FocusedValueRegistry {
 }
 
 extension ViewGraph {
+    // A notification name may be read off the main actor, before any window exists.
+    private nonisolated static let focusLock = NSLock()
+    nonisolated(unsafe) private static var focusObserver: (@MainActor @Sendable (ViewGraph, RenderNode?) -> Void)?
+
+    @_spi(UIKit) public nonisolated static func observeFocus(_ observer: @escaping @MainActor @Sendable (ViewGraph, RenderNode?) -> Void) {
+        focusLock.withLock { focusObserver = observer }
+    }
+
     /// The platform view with keyboard focus changed (backends report its node).
     public func setFocusedNode(_ node: RenderNode?) {
         focusedValueRegistry.focusedPath = node?.path
         publishFocusedValues()
+        notifyFocusObserver(node)
+    }
+
+    func notifyFocusObserver(_ node: RenderNode?) {
+        let observer = Self.focusLock.withLock { Self.focusObserver }
+        observer?(self, node)
     }
 
     func publishFocusedValues() {

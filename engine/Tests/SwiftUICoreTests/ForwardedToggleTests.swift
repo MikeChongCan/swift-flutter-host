@@ -17,6 +17,25 @@ struct ForwardedToggleTests {
         }
     }
 
+    private struct ReadSize: ToggleStyle {
+        @Environment(\.dynamicTypeSize) private var size
+
+        func makeBody(configuration: Configuration) -> some View {
+            Text(size.isAccessibilitySize ? "Large" : "Regular")
+        }
+    }
+
+    @Test func styleReadsTheControlsCurrentEnvironment() {
+        let host = TestHost(VStack {
+            Toggle("One", isOn: .constant(false))
+            Toggle("Two", isOn: .constant(false)).dynamicTypeSize(.large)
+        }.toggleStyle(ReadSize()), interfaceFamily: .phone)
+        #expect(host.texts == ["Regular", "Regular"])
+        host.graph.setEnvironment { $0.dynamicTypeSize = .accessibility2 }
+        host.flush()
+        #expect(host.texts == ["Large", "Regular"])
+    }
+
     @MainActor @Observable final class Selection {
         var selected = false
         var binding: Binding<Bool> {

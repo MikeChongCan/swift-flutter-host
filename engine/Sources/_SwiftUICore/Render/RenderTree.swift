@@ -87,7 +87,18 @@ public struct ResolvedToggle: Equatable, Sendable {
     public var controlSize: ControlSize = .regular
 }
 
+private enum UIKitTextInputKey: EnvironmentKey { static let defaultValue = false }
+
+extension EnvironmentValues {
+    /// A represented control already posts its own UIKit editing notifications.
+    @_spi(UIKit) public var _hasUIKitTextInput: Bool {
+        get { self[UIKitTextInputKey.self] }
+        set { self[UIKitTextInputKey.self] = newValue }
+    }
+}
+
 public struct ResolvedTextField: Equatable, Sendable {
+    @_spi(UIKit) public var hasUIKitTextInput = false
     public var submitLabel: SubmitLabel?
     public var keyboardScheme: ColorScheme?
     public var text: String

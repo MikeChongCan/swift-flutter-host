@@ -147,14 +147,14 @@ enum ResolvedListStyle: Equatable {
     /// The default style: inset rows with separators.
     case automatic
     case inset, plain, bordered, sidebar
-    case phoneGrouped, phonePlain
+    case phoneGrouped, phonePlain, phoneSidebar
     /// The sidebar style inside a split view's sidebar column (no top inset: the column starts
     /// below the toolbar).
     case sidebarColumn
 
-    var hasBackground: Bool { self != .sidebar && self != .sidebarColumn }
-    var isSidebar: Bool { self == .sidebar || self == .sidebarColumn }
-    var isPhone: Bool { self == .phoneGrouped || self == .phonePlain }
+    var hasBackground: Bool { !isSidebar }
+    var isSidebar: Bool { self == .sidebar || self == .sidebarColumn || self == .phoneSidebar }
+    var isPhone: Bool { self == .phoneGrouped || self == .phonePlain || self == .phoneSidebar }
     /// Rows are at least this tall (content is centered).
     var minRowHeight: CGFloat {
         if isPhone { return PhoneMetrics.rowContentHeight + 2 * PhoneMetrics.rowInset }
@@ -167,7 +167,7 @@ enum ResolvedListStyle: Equatable {
         switch self {
         case .automatic, .inset, .sidebar: EdgeInsets(top: 10, leading: 10, bottom: 10, trailing: 10)
         case .sidebarColumn: EdgeInsets(top: 0, leading: 10, bottom: 10, trailing: 10)
-        case .plain, .phoneGrouped, .phonePlain: EdgeInsets()
+        case .plain, .phoneGrouped, .phonePlain, .phoneSidebar: EdgeInsets()
         case .bordered: EdgeInsets(top: 1, leading: 1, bottom: 1, trailing: 1)
         }
     }
@@ -177,7 +177,7 @@ enum ResolvedListStyle: Equatable {
         case .automatic, .inset, .bordered: EdgeInsets(top: 4, leading: 6, bottom: 4, trailing: 6)
         case .plain: EdgeInsets(top: 4, leading: 8, bottom: 4, trailing: 8)
         case .phoneGrouped: EdgeInsets(top: PhoneMetrics.rowInset, leading: 20, bottom: PhoneMetrics.rowInset, trailing: 20)
-        case .phonePlain: EdgeInsets(top: PhoneMetrics.rowInset, leading: 16, bottom: PhoneMetrics.rowInset, trailing: 16)
+        case .phonePlain, .phoneSidebar: EdgeInsets(top: PhoneMetrics.rowInset, leading: 16, bottom: PhoneMetrics.rowInset, trailing: 16)
         case .sidebar, .sidebarColumn: EdgeInsets(top: 4, leading: 6, bottom: 4, trailing: 6)
         }
     }
@@ -655,7 +655,8 @@ public struct List<SelectionValue: Hashable, Content: View>: View {
             switch styleKind {
             case .plain, .inset: return .phonePlain
             case .automatic, .insetGrouped, .grouped: return .phoneGrouped
-            case .sidebar, .bordered: break
+            case .sidebar: return .phoneSidebar
+            case .bordered: break
             }
         }
         return switch styleKind {
@@ -1004,7 +1005,19 @@ public struct Section<Parent: View, Content: View, Footer: View>: View {
         var nodes: [ViewList.Node] = []
         func element<V: View>(_ role: ListElementRole, _ project: @escaping (Self) -> V) -> ViewList.Node {
             var traits = ViewTraits()
-            traits[ListElementRoleKey.self] = Attribute(inputs.subgraph, value: role)
+            if role == .header, inputs.host.renderer.backend.interfaceFamily == .phone, !inputs.rawSectionHeaders,
+               Parent.self is any _OptionalView.Type || Parent.self == EmptyView.self {
+                // An empty conditional builder still has an outer header slot. Track the
+                // inner optional so changing the heading updates the same section in place.
+                traits[ListElementRoleKey.self] = Attribute<ListElementRole>(inputs.subgraph, isEqual: { $0 == $1 }) {
+                    let section = view.value
+                    if section.isExpanded != nil { return .header } // Keep the disclosure control.
+                    guard let header = section.header, !_isEmptyContent(header) else { return .sectionGap }
+                    return .header
+                }
+            } else {
+                traits[ListElementRoleKey.self] = Attribute(inputs.subgraph, value: role)
+            }
             return .element(ViewListElement(traits: traits) { placement in
                 var child = inputs.instantiate(placement)
                 // Headers and footers use the surrounding ground's label colors.

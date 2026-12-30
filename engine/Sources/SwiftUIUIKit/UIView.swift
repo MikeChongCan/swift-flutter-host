@@ -8,6 +8,8 @@ import _SwiftUICore
 open class UIResponder: NSObject {
     public override init() { super.init() }
     open var canBecomeFirstResponder: Bool { false }
+
+    /// True for the host's active text input.
     open var isFirstResponder: Bool { false }
 
     @discardableResult

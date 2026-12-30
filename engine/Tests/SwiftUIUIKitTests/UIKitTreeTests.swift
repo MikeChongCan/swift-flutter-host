@@ -193,6 +193,34 @@ extension Shared {
             #expect(!editor.isFirstResponder)
         }
 
+        @Test func representedFieldsDoNotAnnounceAnExtraWindowInput() throws {
+            let field = UITextField(frame: CGRect(x: 0, y: 0, width: 160, height: 40))
+            let host = TestHost(ExistingView(view: field), interfaceFamily: .phone)
+            let node = try #require(host.allViews.first { if case .textField = $0.content { true } else { false } }?.node)
+            let window = try #require(field.window)
+            let events = TextEvents()
+            let names = [UITextField.textDidBeginEditingNotification, UITextField.textDidEndEditingNotification]
+            let observers = names.map { name in
+                NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { notification in
+                    guard let input = notification.object as? UITextField else { return }
+                    MainActor.assumeIsolated {
+                        guard input.window === window else { return }
+                        #expect(input === field)
+                        events.received.append(input.isFirstResponder ? "begin" : "end")
+                    }
+                }
+            }
+            defer { for token in observers { NotificationCenter.default.removeObserver(token) } }
+            #expect(field.becomeFirstResponder())
+            host.graph.setFocusedNode(node)
+            host.flush()
+            #expect(field.isFirstResponder)
+            host.graph.setFocusedNode(nil)
+            #expect(field.resignFirstResponder())
+            host.graph.tearDown()
+            #expect(events.received == ["begin", "end"])
+        }
+
         @Test func recognizersGetEventsAndAStableCoordinator() throws {
             @MainActor final class Probe {
                 var makes = 0

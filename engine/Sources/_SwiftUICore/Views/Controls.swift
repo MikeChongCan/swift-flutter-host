@@ -615,6 +615,7 @@ public struct Toggle<Label: View>: View {
     /// `sources:` toggles: some but not all sources are on.
     var isMixed: (() -> Bool)? = nil
     @Environment(\.customToggleStyle) private var customStyle
+    @Environment(\.self) private var environment
     @Environment(\.toggleStyle) private var kind
     @Environment(\.interfaceFamily) private var family
     @Environment(\.isEnabled) private var isEnabled
@@ -648,9 +649,13 @@ public struct Toggle<Label: View>: View {
 
     public var body: some View {
         if let customStyle {
-            customStyle.make(ToggleStyleConfiguration(label: .init(content: AnyView(label)), isOn: isOn, isMixed: isMixed?() ?? false))
-                // A forwarded toggle must not re-enter the style that made it.
-                .environment(\.customToggleStyle, nil)
+            // A style's makeBody runs outside a View. Its environment is the
+            // styled control's, including changes below the style modifier.
+            EnvironmentValues.withAmbient(environment) {
+                customStyle.make(ToggleStyleConfiguration(label: .init(content: AnyView(label)), isOn: isOn, isMixed: isMixed?() ?? false))
+            }
+            // A forwarded toggle must not re-enter the style that made it.
+            .environment(\.customToggleStyle, nil)
         } else if palette {
             Button { isOn.wrappedValue.toggle() } label: {
                 label.modifier(PaletteSelectionAppearance(selected: isOn.wrappedValue))
@@ -1018,6 +1023,7 @@ struct _TextInput: View {
                 writingTools: env.writingToolsBehavior, showsFormattingControls: env.textInputFormattingControlVisibility == .visible,
                 alignment: env.multilineTextAlignment, layoutDirection: env.layoutDirection
             )
+            resolved.hasUIKitTextInput = env._hasUIKitTextInput
             if env.interfaceFamily == .phone {
                 resolved.strikethroughStyle = env.textStrikethrough.map {
                     ResolvedText.LineStyle(pattern: $0.pattern, color: $0.color?.resolve(in: env))
@@ -1398,8 +1404,10 @@ struct _FormLabeledRow<Label: View, Control: View>: View {
 
     var body: some View {
         _FormRowLayout {
-            label
-            control
+            // A builder may produce zero or several views. Keep each side in its
+            // own column even when an optional value disappears.
+            _UnaryListLayout() { label }
+            _UnaryListLayout() { control }
         }
     }
 }

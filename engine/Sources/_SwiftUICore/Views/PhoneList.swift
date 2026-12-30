@@ -39,14 +39,16 @@ struct _PhoneListScroll<Content: View>: View {
     @Environment(\.hasCustomSheetBackground) var customBackground
     @Environment(\.phoneSheetGlass) private var glass
     @Environment(\.listSectionIndexVisibility) private var indexVisibility
-    @Environment(\.layoutDirection) private var direction
+
+    // The sidebar shares the grouped page color with its navigation bar.
+    // Its unselected rows show the page directly, without grouped cards.
+    private var groupedGround: Bool { style == .phoneGrouped || style == .phoneSidebar }
 
     private var ground: Color {
         if background == .hidden { return .clear }
-        let grouped = style == .phoneGrouped
         // A visible grouped scroll background covers a custom presentation background.
-        return _PhoneNavigationLevel.pageBackground(grouped: grouped, sheet: isSheet,
-                                                    custom: customBackground && !grouped, glass: glass)
+        return _PhoneNavigationLevel.pageBackground(grouped: groupedGround, sheet: isSheet,
+                                                    custom: customBackground && !groupedGround, glass: glass)
     }
 
     @ViewBuilder
@@ -71,7 +73,7 @@ struct _PhoneListScroll<Content: View>: View {
                 .frame(maxWidth: .infinity)
         }
         .modifier(_BackgroundModifier(background: groundLayer, alignment: .center, ignoresSafeAreaEdges: .all))
-        .preference(key: PhoneGroupedListKey.self, value: style == .phoneGrouped && background != .hidden && !customBackground)
+        .preference(key: PhoneGroupedListKey.self, value: groupedGround && background != .hidden && !customBackground)
         .overlayPreferenceValue(ListSectionIndexKey.self, alignment: .trailing) { entries in
             if indexVisibility != .hidden && !entries.isEmpty { ListSectionIndexRail(entries: entries) }
         }
@@ -172,6 +174,7 @@ struct _PhoneListRow: ViewModifier {
     private var card: Color {
         if row.isSelected { return .listSelection }
         if stripes == .enabled, row.position.index % 2 == 1 { return .tableStripe }
+        if row.style == .phoneSidebar { return .clear }
         if !grouped { return _PhoneNavigationLevel.systemBackground }
         let standard = isSheet ? PhoneListColors.sheetCard : PhoneListColors.card
         return glass ? PhoneListColors.glassCard : standard
@@ -255,7 +258,7 @@ struct _PhoneListRow: ViewModifier {
                 }
             }
             .overlay(alignment: .trailing) {
-                if let badge = row.badge { _ListRowBadge(badge: badge, isSidebar: false).padding(.horizontal, 16) }
+                if let badge = row.badge { _ListRowBadge(badge: badge, isSidebar: row.style.isSidebar).padding(.horizontal, 16) }
             }
             .background {
                 if let background = row.background, !row.isSelected { background } else { card }
@@ -303,7 +306,7 @@ private struct _PhoneRowSeparators: ViewModifier {
                 let visibility = top ? value.row.separator.topVisibility : value.row.separator.bottomVisibility
                 let isBoundary = top ? value.row.position.previous != .row : value.row.position.next != .row
                 let sectionVisibility = top ? value.row.sectionSeparator.topVisibility : value.row.sectionSeparator.bottomVisibility
-                let automatic = isBoundary ? sectionVisibility == .visible : !top && !value.striped
+                let automatic = isBoundary ? sectionVisibility == .visible : !top && !value.striped && value.row.style.showsSeparators
                 guard visibility == .visible || (visibility == .automatic && automatic) else { return .zero }
                 let trailingInset = value.row.style == .phonePlain ? 0 : value.insets.trailing
                 let guide = layout.value.explicitAlignment(HorizontalAlignment.listRowSeparatorLeading.key, in: size)

@@ -268,8 +268,20 @@ final class ModifierKeysObserver {
 }
 
 extension ViewGraph {
+    /// Interest outside the render tree. The Flutter host registers on the window while this is true.
+    @_spi(FlutterBackend) public var needsWindowKeys: Bool {
+        !modifierKeysObservers.isEmpty || !AppRuntime.commands.isEmpty
+    }
+
     /// The pressed modifier keys changed (backends forward flag changes).
     public func handleModifierFlags(_ modifiers: EventModifiers) {
+        receiveModifierFlags(modifiers)
+        update()
+    }
+
+    /// Like handleModifierFlags, leaving the update for the next frame.
+    @_spi(FlutterBackend) public func receiveModifierFlags(_ modifiers: EventModifiers) {
+        guard currentModifierFlags != modifiers else { return }
         currentModifierFlags = modifiers
         for observer in modifierKeysObservers.values {
             let masked = modifiers.intersection(observer.mask)
@@ -278,7 +290,6 @@ extension ViewGraph {
             observer.last = masked
             observer.action?(old, masked)
         }
-        update()
     }
 }
 

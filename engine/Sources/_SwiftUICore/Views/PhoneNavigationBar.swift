@@ -310,12 +310,15 @@ private struct _PhoneNavigationBar: View {
         let principal = items.filter { $0.phonePlacement == .principal }
         let back = options.hidden ? nil : pop
         let large = principal.isEmpty && title != nil && (options.mode == .large || (options.mode == .automatic && !titleLeads && (isSheet || !inlineByDefault)))
-        let background = _PhoneNavigationLevel.pageBackground(grouped: source.grouped?.value == true, sheet: isSheet,
-                                                               custom: customBackground, glass: glass)
         let height = PhoneMetrics.Bar.largeTitleHeight(typeSize)
         // A refresh reserves space above the large title, while a normal
         // bounce leaves the navigation bar where it is.
         let offset = source.offset?.value?.y ?? 0
+        // A floating sheet blurs the page beneath the sheet. Its own rows still
+        // move in front of that blur. Cover them as they enter the bar's gap.
+        let ground = _PhoneNavigationLevel.pageBackground(grouped: source.grouped?.value == true, sheet: isSheet,
+                                                          custom: customBackground)
+        let background = glass ? ground.opacity(Double(min(1, max(0, offset / PhoneMetrics.inlineBarGap)))) : ground
         // Retain inline clearance when the title scrolls away. The
         // viewport keeps the expanded origin so scrolling does not jump.
         let travel = height - PhoneMetrics.inlineBarGap
@@ -472,6 +475,7 @@ private struct _PhoneBottomBar: View {
             }
             .padding(.horizontal, 16)
             .frame(minHeight: 44)
+            .padding(.bottom, PhoneMetrics.inlineBarGap)
         }
         forUnsupportedItems()
     }

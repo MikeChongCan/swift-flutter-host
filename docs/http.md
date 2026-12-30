@@ -24,6 +24,12 @@ limits; redirects, also refused or changed by a delegate; cookies per session; g
 progress; data, upload and download tasks with a handler, a delegate or `await`; `suspend`; `waitsForConnectivity`; the app's own
 `URLProtocol` classes; file URLs. `hostnet-check` proves each of them. The same checks run on a Mac against Apple's session.
 
+On Android and Linux, importing `SwiftUIPortability` adds `await session.allTasks` to FoundationNetworking.
+It returns the same current-process snapshot as `getAllTasks`. Running uploads and downloads can be
+identified and cancelled individually. FoundationNetworking omits suspended tasks, including requests
+that have yet to start. Keep references to those tasks for cancellation. The async property warns at
+compile time about this difference. See [background transfers](background-transfers.md) for relaunch limits.
+
 ## What is different from Apple's
 - Nothing is cached. `returnCacheDataDontLoad` fails.
 - An upload of a file that does not exist is an error. Apple's sends an empty body.

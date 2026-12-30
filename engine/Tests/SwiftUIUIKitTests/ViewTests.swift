@@ -213,6 +213,43 @@ extension Shared {
             #expect(Shared.notes { _ = UITextField.textDidBeginEditingNotification } == [])
         }
 
+        @Test func editingReportsTheCurrentResponderInItsOwnWindow() throws {
+            let log = Log()
+            let host = host(VStack {
+                TextField("Title", text: .constant(""))
+                TextEditor(text: .constant(""))
+            })
+            host.graph.update()
+            let window = UIWindow.of(host.graph)
+            let names: [Notification.Name] = [
+                UITextField.textDidBeginEditingNotification, UITextField.textDidEndEditingNotification,
+                UITextView.textDidBeginEditingNotification, UITextView.textDidEndEditingNotification,
+            ]
+            let tokens = names.map { name in
+                NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { info in
+                    guard let input = info.object as? UIView else { return }
+                    MainActor.assumeIsolated {
+                        guard input.window === window else { return }
+                        let kind = input is UITextView ? "editor" : "field"
+                        log.lines.append(kind + (input.isFirstResponder ? " begin" : " end"))
+                    }
+                }
+            }
+            defer { for token in tokens { NotificationCenter.default.removeObserver(token) } }
+            let inputs = host.allViews.compactMap { view -> RenderNode? in
+                if case .textField = view.content { return view.node }
+                return nil
+            }
+            try #require(inputs.count == 2)
+            host.graph.setFocusedNode(inputs[0])
+            host.graph.setFocusedNode(inputs[0])
+            #expect(window.subviews.filter { $0.isFirstResponder }.count == 1)
+            host.graph.setFocusedNode(inputs[1])
+            host.graph.tearDown()
+            #expect(window.subviews.isEmpty)
+            #expect(log.lines == ["field begin", "field end", "editor begin", "editor end"])
+        }
+
         @Test func subviewsMove() {
             let log = Log(), host = host(Text("a")), parent = UIView(), child = Probe(log)
             parent.addSubview(child)

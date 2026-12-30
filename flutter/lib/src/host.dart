@@ -345,7 +345,18 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
       _standaloneViews.remove(view);
     }
     if (!_standalone) handleCancelBackGesture();
-    if (_standalone != wasStandalone) _advertiseBack();
+    if (_standalone != wasStandalone) {
+      _advertiseBack();
+      _ensureKeyFocus();
+    }
+  }
+
+  // FocusManager discards even early key events without a primary focus.
+  // A bare SwiftView can have window commands and no focusable controls.
+  void _ensureKeyFocus() {
+    if (_standalone && _listeningForKeys && FocusManager.instance.primaryFocus == null) {
+      FocusManager.instance.rootScope.requestFocus();
+    }
   }
 
   void _advertiseBack() {
@@ -436,12 +447,16 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
 
   KeyEventResult _key(KeyEvent event) {
     const ignored = KeyEventResult.ignored;
-    if (_isClosed || event.synthesized || (!_standalone && focusedNode == null)) return ignored;
+    if (_isClosed || (!_standalone && focusedNode == null)) return ignored;
     final key = event.logicalKey;
     final scalar = _specialKeys[key] ?? (key.keyLabel.runes.length == 1 ? key.keyLabel.toLowerCase().runes.first : null);
-    if (scalar == null) return ignored;
     final modifiers = eventModifiers;
     final phase = event is KeyUpEvent ? 4 : event is KeyRepeatEvent ? 2 : 1;
+    // Standalone modifiers (including synthetic releases on a focus change) carry flags only.
+    if (scalar == null || event.synthesized) {
+      _textEvent(-70, 0, -1, modifiers.toDouble(), phase.toDouble(), '');
+      return ignored;
+    }
     final handled = _textEvent(-70, focusedNode ?? 0, scalar.toDouble(), modifiers.toDouble(), phase.toDouble(), event.character ?? '');
     return handled ? KeyEventResult.handled : ignored;
   }
@@ -550,6 +565,7 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
         _listeningForKeys = scene.keyHandlers.isNotEmpty;
         if (_listeningForKeys) {
           FocusManager.instance.addEarlyKeyEventHandler(_key);
+          _ensureKeyFocus();
         } else {
           FocusManager.instance.removeEarlyKeyEventHandler(_key);
         }

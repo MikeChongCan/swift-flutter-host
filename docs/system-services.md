@@ -65,7 +65,11 @@ On Windows, register the application's protocol in the package manifest or insta
 
 `submitLabel` selects the IME action for a single-line field. Flutter maps Done, Go, Send, Search, Return and Next. The IME decides the displayed text. Join, Route, Continue and multiline labels are reported. The existing `onSubmit` action still handles submission.
 
-Hardware keys go to the focused view's `onKeyPress` handlers first. An unhandled key down can activate a button's `keyboardShortcut` in the front presentation. Control maps to Command and Meta maps to Control on Android and Windows. Plain typing stays with the focused editor. Shortcut localization and focus rings are reported where requested.
+Hardware keys go to the focused view's `onKeyPress` handlers first. An unhandled key down can activate a button's `keyboardShortcut` in the front presentation. Flutter then checks enabled buttons and toggles in scene `commands`, including nested menus. These commands read the focused view's current values. A sheet permits scene shortcuts with Command, Control or Option. Alerts, menus and full-screen presentations block them. Plain typing stays with the focused editor. Shortcut localization and focus rings are reported where requested.
+
+On Android and Windows, Control maps to Command and Meta maps to Control. Holding and releasing modifiers also drives `onModifierKeysChanged` without a focused control. The host clears held modifiers when the scene becomes inactive. On the wire, key interest on node zero covers the window. A hardware key event with scalar −1 carries only the modifier flags.
+
+Focus events from SwiftUI text fields and editors drive the UIKit begin/end editing notifications. During editing, the window contains a `UITextField` (including secure fields) or `UITextView` (editors) with `isFirstResponder` set. The ending notification still identifies that input and its window. The host retains responsibility for rendering, editing and focus requests. The notifications carry no text.
 
 ## Accessibility details
 
@@ -169,7 +173,7 @@ On an installed gate0 build run `adb shell am start -S -n dev.gate.gate0/.MainAc
 
 ## Browser sign-in on Android
 
-Add the engine product `AuthenticationServices` for non-Apple builds. `ASWebAuthenticationSession` starts one HTTP or HTTPS address in a browser that supports Custom Tabs. Back and `cancel()` give `canceledLogin`. A second session, invalid start address or missing browser returns false. The system picks the window. The host reports requests for an ephemeral session because the browser may keep its cookies. Sign in with Apple itself stays with the app.
+Add the engine product `AuthenticationServices` for non-Apple builds. `ASWebAuthenticationSession` starts one HTTP or HTTPS address in a browser that supports Custom Tabs. Back and `cancel()` give `canceledLogin`. Returning through the launcher also cancels once if the existing activity clears the tab with `singleTask` or `CLEAR_TOP`. A matching callback already in progress keeps its result. Configuration changes preserve a pending request. A second session, invalid start address or missing browser returns false. The system picks the window. The host reports requests for an ephemeral session because the browser may keep its cookies. Sign in with Apple itself stays with the app.
 
 Put the following activity inside the app manifest's application element. Replace the scheme with the app's own scheme. Do not duplicate the filter on the Flutter activity.
 

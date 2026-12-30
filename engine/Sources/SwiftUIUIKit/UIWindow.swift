@@ -19,6 +19,7 @@ open class UIWindow: UIView {
     private var scene: UIWindowScene?
 
     static func of(_ graph: ViewGraph) -> UIWindow {
+        _ = observeFocus
         if let window = graph._window as? UIWindow { return window }
         let window = UIWindow(frame: .zero)
         window.graph = graph
@@ -27,6 +28,44 @@ open class UIWindow: UIView {
         (window.scene, window.windowScene) = (scene, scene)
         if graph._isWindow { scene.connect() }
         return window
+    }
+
+    // The host still draws and edits the text. UIKit identifies the input for the duration
+    // of editing, including while observers handle the end notification.
+    private weak var editingNode: RenderNode?
+    private weak var editingInput: UIView?
+    nonisolated static let observeFocus: Void = ViewGraph.observeFocus { graph, node in
+        guard let node, case .textField(let field) = node.content, field.isEnabled, !field.hasUIKitTextInput else {
+            (graph._window as? UIWindow)?.finishEditing()
+            return
+        }
+        let window = UIWindow.of(graph)
+        guard window.editingNode !== node else { return }
+        window.finishEditing()
+        let input: UIView
+        if field.isMultiline {
+            let editor = UITextView()
+            editor.text = field.text
+            input = editor
+        } else {
+            let control = UITextField()
+            control.text = field.text
+            control.isSecureTextEntry = field.isSecure
+            input = control
+        }
+        window.editingNode = node
+        window.editingInput = input
+        window.addSubview(input)
+        if !input.becomeFirstResponder() { window.finishEditing() }
+    }
+
+    private func finishEditing() {
+        guard let input = editingInput else { return }
+        editingNode = nil
+        editingInput = nil
+        if let field = input as? UITextField { field.changeFocus(false, force: true) }
+        if let editor = input as? UITextView { editor.changeFocus(false, force: true) }
+        input.removeFromSuperview()
     }
 
     open override var window: UIWindow? { self }

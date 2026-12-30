@@ -69,6 +69,19 @@ class _SwiftViewState extends State<SwiftView> {
     );
   }
 
+  /// Navigation keeps previous levels mounted, excluding their subtrees from
+  /// both interaction and accessibility. Either modifier alone is also used
+  /// by live editors, including during their entrance transition.
+  static bool _inInactivePage(SceneNode field) {
+    var hidden = false, untouchable = false;
+    for (SceneNode? node = field; node != null; node = node.parent) {
+      if (node.accessibility?.isHidden == true) hidden = true;
+      if (node.kind == NodeKind.untouchable) untouchable = true;
+      if (hidden && untouchable) return true;
+    }
+    return false;
+  }
+
   Widget _buildScene(BuildContext context, MediaQueryData query) {
     final host = widget.host;
     final direction = Directionality.maybeOf(context) ?? host.platformDirection;
@@ -110,7 +123,7 @@ class _SwiftViewState extends State<SwiftView> {
                     child: IgnorePointer(
                       ignoring: !node.isTouchable,
                       child: ExcludeFocus(
-                        excluding: host.scene.isCoveredByModal(node),
+                        excluding: _inInactivePage(node) || host.scene.isCoveredByModal(node),
                         child: FieldSemantics(host, node, child: SwiftTextField(host, node, node.field!)),
                       ),
                     ),
