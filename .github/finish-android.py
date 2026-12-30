@@ -13,10 +13,19 @@ def finish(source, plugin, destination, commit):
     linux = root + "/macros/linux-x64/SwiftUIMacros"
     with tarfile.open(source, "r:gz") as src, tarfile.open(destination, "w:gz") as out:
         info = json.load(src.extractfile(manifest))
-        if (info["commit"] != commit or info["target"] not in {"android-arm64", "android-x86_64", "android-armv7"}
-                or info["hosts"] != ["linux-x64"] or not src.getmember(linux).size
-                or mac in src.getnames() or not plugin.stat().st_size):
-            raise ValueError("Expected this commit's Linux Android archive and a Mac plug-in")
+        if info["commit"] != commit:
+            raise ValueError(f"{source.name}: commit {info['commit']}, expected {commit}")
+        if info["target"] not in {"android-arm64", "android-x86_64", "android-armv7"}:
+            raise ValueError(f"{source.name}: unexpected Android target {info['target']}")
+        if info["hosts"] != ["linux-x64"]:
+            raise ValueError(f"{source.name}: hosts {info['hosts']}, expected ['linux-x64']")
+        names = src.getnames()
+        if linux not in names or not src.getmember(linux).size:
+            raise ValueError(f"{source.name}: missing or empty Linux plug-in")
+        if mac in names:
+            raise ValueError(f"{source.name}: already contains a Mac plug-in")
+        if not plugin.is_file() or not plugin.stat().st_size:
+            raise ValueError(f"{source.name}: missing or empty Mac plug-in at {plugin}")
         info["hosts"].append("macos-arm64")
         for entry in src:
             if entry.name == manifest:

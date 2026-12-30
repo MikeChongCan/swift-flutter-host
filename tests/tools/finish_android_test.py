@@ -23,11 +23,15 @@ class FinishAndroidTest(unittest.TestCase):
             "commit": "current", "target": "android-arm64", "hosts": ["linux-x64"], "modules": ["SwiftUI"]
         }))
         self.source = work / "framework.tar.gz"
-        with tarfile.open(self.source, "w:gz") as pack:
-            pack.add(root, root.name)
+        self.root = root
+        self.pack()
         self.plugin = work / "SwiftUIMacros"
         self.plugin.write_bytes(b"mac")
         self.result = work / "final.tar.gz"
+
+    def pack(self):
+        with tarfile.open(self.source, "w:gz") as pack:
+            pack.add(self.root, self.root.name)
 
     def test_only_hosts_and_plugin_change(self):
         finish(self.source, self.plugin, self.result, "current")
@@ -45,11 +49,40 @@ class FinishAndroidTest(unittest.TestCase):
                 elif entry.isfile():
                     self.assertEqual(after.extractfile(entry.name).read(), before.extractfile(entry).read())
 
-    def test_wrong_commit_or_empty_plugin_cannot_ship(self):
-        with self.assertRaises(ValueError):
-            finish(self.source, self.plugin, self.result, "other")
+    def test_names_the_archive_and_the_failed_check(self):
+        manifest = self.root / "manifest.json"
+        original = json.loads(manifest.read_text())
+        for field, value, error in [
+            ("commit", "current-changed", "commit.*current-changed.*expected current"),
+            ("target", "other", "target.*other"),
+            ("hosts", ["macos-arm64"], "hosts.*macos-arm64"),
+        ]:
+            with self.subTest(field=field):
+                manifest.write_text(json.dumps({**original, field: value}))
+                self.pack()
+                with self.assertRaisesRegex(ValueError, "framework.tar.gz.*" + error):
+                    finish(self.source, self.plugin, self.result, "current")
+
+    def test_requires_both_plugins_and_will_not_overwrite_one(self):
         self.plugin.write_bytes(b"")
-        with self.assertRaises(ValueError):
+        with self.assertRaisesRegex(ValueError, "Mac plug-in"):
+            finish(self.source, self.plugin, self.result, "current")
+        self.plugin.write_bytes(b"mac")
+        mac = self.root / "macros/macos-arm64/SwiftUIMacros"
+        mac.parent.mkdir()
+        mac.write_bytes(b"previous")
+        self.pack()
+        with self.assertRaisesRegex(ValueError, "already.*Mac plug-in"):
+            finish(self.source, self.plugin, self.result, "current")
+        mac.unlink()
+        linux = self.root / "macros/linux-x64/SwiftUIMacros"
+        linux.write_bytes(b"")
+        self.pack()
+        with self.assertRaisesRegex(ValueError, "Linux plug-in"):
+            finish(self.source, self.plugin, self.result, "current")
+        linux.unlink()
+        self.pack()
+        with self.assertRaisesRegex(ValueError, "Linux plug-in"):
             finish(self.source, self.plugin, self.result, "current")
 
 

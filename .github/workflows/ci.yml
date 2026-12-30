@@ -217,16 +217,16 @@ jobs:
         run: |
           nm=("$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/*/bin/llvm-nm)
           "${nm[0]}" -D --defined-only --format=just-symbols \
-            tests/gate0/app/android/app/src/main/jniLibs/arm64-v8a/libgate0.so | grep -E '^(sf|gate0|Java)_|^JNI_' | LC_ALL=C sort | tee exports.txt
+            tests/gate0/app/android/app/src/main/jniLibs/arm64-v8a/libgate0.so | grep -E '^(sf|gate0|Java)_|^JNI_' | LC_ALL=C sort | tee "$RUNNER_TEMP/exports.txt"
       - uses: actions/upload-artifact@v6
-        with: { name: exports-android, path: exports.txt, retention-days: 3 }
+        with: { name: exports-android, path: "${{ runner.temp }}/exports.txt", retention-days: 3 }
       - name: Record Swift Build task times
         if: always() && !cancelled()
         shell: bash
-        run: python .github/build-times.py tools/prebuilt-modules timings.json | tee -a "$GITHUB_STEP_SUMMARY"
+        run: python .github/build-times.py tools/prebuilt-modules "$RUNNER_TEMP/timings.json" | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v6
         if: always() && !cancelled()
-        with: { name: "timings-${{ github.job }}", path: timings.json, retention-days: 7 }
+        with: { name: "timings-${{ github.job }}", path: "${{ runner.temp }}/timings.json", retention-days: 7 }
       - uses: actions/upload-artifact@v6
         with: { name: gate-libs-android, path: tests/gate0/app/android/app/src/main/jniLibs/arm64-v8a, if-no-files-found: error, retention-days: 1 }
       - name: Build x86_64 and ARMv7 archives with the same host tools
