@@ -496,10 +496,12 @@ private struct PhoneBarItems: View {
 
     var body: some View {
         ForEach(direction == .rightToLeft ? Array(items.reversed()) : items, id: \.id) { item in
+            let labelStyle = item.environment.toolbarLabelStyle
+            let icon = labelStyle?.showsTitle != true && (item.isOverflowMenu || item.button?.systemImage != nil)
             item.content
-                .buttonStyle(PhoneBarButtonStyle(icon: item.isOverflowMenu || item.button?.systemImage != nil, dimmed: dimmed,
+                .buttonStyle(PhoneBarButtonStyle(icon: icon, dimmed: dimmed,
                                                  confirmation: item.placement == .confirmationAction))
-                .labelStyle(.iconOnly)
+                .modifier(ToolbarItemLabelAppearance(style: labelStyle, automatic: .iconOnly))
                 // An item captures its content environment at the toolbar site. Appearance
                 // follows the live bar even when the item itself has not changed.
                 .environment(\.colorScheme, scheme)

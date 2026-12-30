@@ -792,29 +792,3 @@ extension IndexViewStyle where Self == PageIndexViewStyle {
         Self(backgroundDisplayMode: backgroundDisplayMode)
     }
 }
-
-// MARK: - NavigationSplitView
-
-public enum NavigationSplitViewStyleKind: Hashable, Sendable { case automatic, balanced, prominentDetail }
-
-/// How split view columns share space. On macOS columns sit side by side for every style
-/// (overlaying columns are an iPad behavior), so the style is recorded only.
-public protocol NavigationSplitViewStyle { var _kind: NavigationSplitViewStyleKind { get } }
-public struct AutomaticNavigationSplitViewStyle: NavigationSplitViewStyle { public init() {}; public var _kind: NavigationSplitViewStyleKind { .automatic } }
-public struct BalancedNavigationSplitViewStyle: NavigationSplitViewStyle { public init() {}; public var _kind: NavigationSplitViewStyleKind { .balanced } }
-public struct ProminentDetailNavigationSplitViewStyle: NavigationSplitViewStyle { public init() {}; public var _kind: NavigationSplitViewStyleKind { .prominentDetail } }
-extension NavigationSplitViewStyle where Self == AutomaticNavigationSplitViewStyle { public static var automatic: AutomaticNavigationSplitViewStyle { .init() } }
-extension NavigationSplitViewStyle where Self == BalancedNavigationSplitViewStyle { public static var balanced: BalancedNavigationSplitViewStyle { .init() } }
-extension NavigationSplitViewStyle where Self == ProminentDetailNavigationSplitViewStyle { public static var prominentDetail: ProminentDetailNavigationSplitViewStyle { .init() } }
-
-struct NavigationSplitViewStyleKey: EnvironmentKey { static let defaultValue = NavigationSplitViewStyleKind.automatic }
-extension EnvironmentValues {
-    var navigationSplitViewStyle: NavigationSplitViewStyleKind {
-        get { self[NavigationSplitViewStyleKey.self] }
-        set { self[NavigationSplitViewStyleKey.self] = newValue }
-    }
-}
-
-extension View {
-    public func navigationSplitViewStyle<S: NavigationSplitViewStyle>(_ style: S) -> some View { environment(\.navigationSplitViewStyle, style._kind) }
-}

@@ -88,6 +88,8 @@ extension ToolbarEntry: Equatable {
             && lhs.hostedSearch == rhs.hostedSearch
             && lhs.isOverflowMenu == rhs.isOverflowMenu
             && lhs.isPhoneSearchPrincipal == rhs.isPhoneSearchPrincipal
+            && lhs.environment.toolbarLabelStyle == rhs.environment.toolbarLabelStyle
+            && (lhs.environment.windowToolbarLabelSource?.binding == nil) == (rhs.environment.windowToolbarLabelSource?.binding == nil)
     }
 }
 
@@ -144,6 +146,12 @@ public struct WindowToolbar: Equatable {
     public var items: [ToolbarEntry] = []
     public var chrome = NavigationChrome()
     public var isEmpty: Bool { items.isEmpty && !chrome.wantsToolbar && !chrome.hasSidebar }
+    public var labelStyle: ToolbarLabelStyle? {
+        items.first { $0.environment.windowToolbarLabelSource != nil }?.environment.toolbarLabelStyle
+    }
+    public var labelStyleSelection: Binding<ToolbarLabelStyle>? {
+        items.first { $0.environment.windowToolbarLabelSource != nil }?.environment.windowToolbarLabelSource?.binding
+    }
     public init(items: [ToolbarEntry] = [], chrome: NavigationChrome = NavigationChrome()) {
         self.items = items
         self.chrome = chrome
@@ -296,10 +304,11 @@ private struct ToolbarCommandMenuItems: View {
 
 struct ToolbarOverflowButton<Items: View>: View {
     let items: Items
+    @Environment(\.toolbarLabelStyle) private var labelStyle
 
     var body: some View {
         Menu { items } label: { Label("More", systemImage: "ellipsis") }
-            .labelStyle(.iconOnly)
+            .modifier(ToolbarItemLabelAppearance(style: labelStyle, automatic: .iconOnly))
             .accessibilityLabel("More")
     }
 }
@@ -500,24 +509,35 @@ private struct _ToolbarModifier: ViewModifier {
     func body(content: Content) -> some View {
         var entries: [ToolbarEntry] = []
         var titleMenu: ToolbarMenuContent?
+        let labelSource = environment.windowToolbarLabelSource
+        var toolbarEnvironment = environment
+        toolbarEnvironment.toolbarLabelStyle = labelSource?.style ?? .automatic
         for (slot, collect) in parts.enumerated() {
             var collected: [(ToolbarItemPlacement, any View)] = []
             collect(&collected)
             for (index, item) in collected.enumerated() {
                 let id = environment.interfaceFamily == .phone ? "\(phoneSite).\(slot).\(index)" : "\(site).\(entries.count)"
+                var itemEnvironment = toolbarEnvironment
+                if item.0 == .keyboard {
+                    itemEnvironment.toolbarLabelStyle = nil
+                    itemEnvironment.windowToolbarLabelSource = nil
+                }
                 if let menu = item.1 as? ToolbarSpecialMenu {
                     let payload = ToolbarMenuContent(content: menu.content, environment: environment)
                     if menu.kind == .title {
                         titleMenu = titleMenu ?? payload
                     } else {
                         var entry = ToolbarEntry(id: id, placement: item.0, content: AnyView(ToolbarOverflowButton(items: menu.content)),
-                                                 environment: environment, button: nil)
+                                                 environment: itemEnvironment, button: nil)
                         entry.isOverflowMenu = true
                         entry.overflowItems = payload
                         entries.append(entry)
                     }
                 } else {
-                    entries.append(ToolbarEntry(id: id, placement: item.0, content: AnyView(erasing: item.1), environment: environment,
+                    let itemContent = AnyView(erasing: item.1)
+                    let displayed = environment.interfaceFamily == .desktop && itemEnvironment.windowToolbarLabelSource != nil
+                        ? AnyView(itemContent.modifier(ToolbarItemLabelAppearance(style: itemEnvironment.toolbarLabelStyle))) : itemContent
+                    entries.append(ToolbarEntry(id: id, placement: item.0, content: displayed, environment: itemEnvironment,
                                                 button: _toolbarButton(for: item.1, environment: environment)))
                 }
             }
@@ -529,6 +549,8 @@ private struct _ToolbarModifier: ViewModifier {
             .transformEnvironment(\.keyboardItems) { $0 += keyboard }
             .transformPreference(ToolbarItemsKey.self) { items in items = entries + items }
             .transformPreference(PhoneToolbarConfigurationKey.self) { $0.titleMenu = $0.titleMenu ?? titleMenu }
+            ._unsupported(environment.interfaceFamily == .phone && labelSource?.binding != nil && !entries.isEmpty,
+                          "windowToolbarLabelStyle system customization")
     }
 }
 

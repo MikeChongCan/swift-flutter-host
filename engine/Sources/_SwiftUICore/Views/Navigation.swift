@@ -610,9 +610,20 @@ public struct NavigationSplitView<Sidebar: View, Content: View, Detail: View>: V
     private var visibility: Binding<NavigationSplitViewVisibility> { columnVisibility ?? $internalVisibility }
     @Environment(\._controlDesign) private var design
     @Environment(\.horizontalSizeClass) private var widthClass
+    @Environment(\.interfaceFamily) private var family
+    @Environment(\.layoutDirection) private var direction
 
     public var body: some View {
-        if widthClass == .compact { collapsed } else { columns }
+        let configuration = NavigationSplitViewStyleConfiguration { style in
+            AnyView(builtInBody(style: style))
+        }
+        return _StyledView(configuration: configuration) { configuration in
+            AutomaticNavigationSplitViewStyle().makeBody(configuration: configuration)
+        }
+    }
+
+    @ViewBuilder private func builtInBody(style: NavigationSplitViewStyleKind) -> some View {
+        if widthClass == .compact { collapsed } else { columns(style: style) }
     }
 
     /// One column at a time, as in a stack: the sidebar, over it the content (with three columns) and the detail, each
@@ -646,38 +657,26 @@ public struct NavigationSplitView<Sidebar: View, Content: View, Detail: View>: V
             .transition(.move(edge: .trailing))
     }
 
-    private var columns: some View {
+    private func columns(style: NavigationSplitViewStyleKind) -> some View {
         let visibility = self.visibility
-        let showsSidebar = visibility.wrappedValue != .detailOnly
-        return HStack(spacing: 0) {
-            if showsSidebar {
-                sidebar
-                    .environment(\.isSidebarColumn, true)
-                    .frame(width: sidebarWidth)
-                    .frame(maxHeight: .infinity)
-                    .background(design == .classic ? Color.classicSidebar : Color.sidebarBackground)
-                    .onPreferenceChange(ColumnWidthKey.self) { if let width = $0 { sidebarWidth = width } }
-                    // The sidebar's title is not the window's; its toolbar items sit over the sidebar.
-                    .transformPreference(NavigationTitleKey.self) { $0 = nil }
-                    .transformPreference(ToolbarItemsKey.self) { items in
-                        for index in items.indices { items[index].isSidebarItem = true }
-                    }
-                    .transition(.move(edge: .leading))
-                _SplitDivider()
+        let visible = visibility.wrappedValue
+        let showsSidebar = visible != .detailOnly && (content == nil || visible != .doubleColumn)
+        let showsContent = content != nil && visible != .detailOnly
+        let overlaid = family == .phone && style == .prominentDetail
+        let detailColumn = ZStack { detail }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .transformPreference(NavigationTitleKey.self) { if showsContent { $0 = nil } }
+        return Group {
+            if overlaid {
+                detailColumn.overlay(alignment: direction == .rightToLeft ? .trailing : .leading) {
+                    HStack(spacing: 0) { leadingColumns(sidebar: showsSidebar, content: showsContent, overlaid: true) }
+                }
+            } else {
+                HStack(spacing: 0) {
+                    leadingColumns(sidebar: showsSidebar, content: showsContent, overlaid: false)
+                    detailColumn
+                }
             }
-            if let content {
-                // Like SwiftUI, column content is centered in its column.
-                // With three columns, the window title is the content column's (else the scene's).
-                content
-                    .frame(width: contentWidth)
-                    .frame(maxHeight: .infinity)
-                    .onPreferenceChange(ColumnWidthKey.self) { if let width = $0 { contentWidth = width } }
-                _SplitDivider()
-            }
-            // The column stays when its content is empty.
-            ZStack { detail }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .transformPreference(NavigationTitleKey.self) { if content != nil { $0 = nil } }
         }
         .transformPreference(NavigationChromeKey.self) { chrome in
             chrome.hasSidebar = true
@@ -686,9 +685,34 @@ public struct NavigationSplitView<Sidebar: View, Content: View, Detail: View>: V
             chrome.isSidebarVisible = showsSidebar
             chrome.toggleSidebar = {
                 withAnimation(.default) {
-                    visibility.wrappedValue = visibility.wrappedValue == .detailOnly ? .all : .detailOnly
+                    visibility.wrappedValue = showsSidebar ? (content == nil ? .detailOnly : .doubleColumn) : .all
                 }
             }
+        }
+    }
+
+    @ViewBuilder private func leadingColumns(sidebar showsSidebar: Bool, content showsContent: Bool, overlaid: Bool) -> some View {
+        if showsSidebar {
+            sidebar
+                .environment(\.isSidebarColumn, true)
+                .frame(width: sidebarWidth)
+                .frame(maxHeight: .infinity)
+                .background(design == .classic ? Color.classicSidebar : Color.sidebarBackground)
+                .onPreferenceChange(ColumnWidthKey.self) { if let width = $0 { sidebarWidth = width } }
+                .transformPreference(NavigationTitleKey.self) { $0 = nil }
+                .transformPreference(ToolbarItemsKey.self) { items in
+                    for index in items.indices { items[index].isSidebarItem = true }
+                }
+                .transition(.move(edge: .leading))
+            _SplitDivider()
+        }
+        if showsContent, let content {
+            content
+                .frame(width: contentWidth)
+                .frame(maxHeight: .infinity)
+                .background { if overlaid { Rectangle().fill(.background) } }
+                .onPreferenceChange(ColumnWidthKey.self) { if let width = $0 { contentWidth = width } }
+            _SplitDivider()
         }
     }
 }

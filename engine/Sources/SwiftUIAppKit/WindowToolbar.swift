@@ -2,6 +2,21 @@
 import AppKit
 import _SwiftUICore
 
+@MainActor
+private final class WindowNativeToolbar: NSToolbar {
+    var onDisplayModeChange: ((DisplayMode) -> Void)?
+
+    override var displayMode: DisplayMode {
+        get { super.displayMode }
+        set {
+            let previous = super.displayMode
+            super.displayMode = newValue
+            let applied = super.displayMode
+            if applied != previous { onDisplayModeChange?(applied) }
+        }
+    }
+}
+
 /// Mirrors a root's `WindowToolbar` into the window's `NSToolbar` (unified style, like SwiftUI on
 /// macOS): a sidebar toggle for split views, the title aligned past the sidebar, plain buttons as
 /// native toolbar items, other content as hosted views.
@@ -17,29 +32,54 @@ final class WindowToolbarController: NSObject, NSToolbarDelegate {
     static let toggleSidebar = NSToolbarItem.Identifier("SwiftUI.toggleSidebar")
     static let sidebarSpacer = NSToolbarItem.Identifier("SwiftUI.sidebarSpacer")
     static let title = NSToolbarItem.Identifier("SwiftUI.title")
+    private static let alignedTitle = NSToolbarItem.Identifier("SwiftUI.alignedTitle")
 
     /// The window title, drawn as an item so it can follow the sidebar like SwiftUI's.
     private let titleLabel = NSTextField(labelWithString: "")
     /// Pushes the title (and navigation items) past the sidebar column.
     private let spacerView = NSView()
     private var spacerWidth: NSLayoutConstraint?
+    private let alignedTitleLabel = NSTextField(labelWithString: "")
+    private var alignedTitleInset: NSLayoutConstraint?
+    private lazy var alignedTitleView: NSStackView = {
+        let inset = NSView()
+        inset.translatesAutoresizingMaskIntoConstraints = false
+        let width = inset.widthAnchor.constraint(equalToConstant: 1)
+        width.isActive = true
+        inset.heightAnchor.constraint(equalToConstant: 1).isActive = true
+        alignedTitleInset = width
+        let view = NSStackView(views: [inset, alignedTitleLabel])
+        view.orientation = .horizontal
+        view.alignment = .centerY
+        view.spacing = 0
+        return view
+    }()
     private var observations: [NSKeyValueObservation] = []
     private var notificationTokens: [NSObjectProtocol] = []
+    private var setsDisplayMode = false
 
     init(window: NSWindow, host: GraphHostingView) {
         self.window = window
         self.host = host
         super.init()
-        titleLabel.font = .systemFont(ofSize: 15, weight: .bold)
-        titleLabel.lineBreakMode = .byTruncatingTail
-        titleLabel.stringValue = window.title
+        for label in [titleLabel, alignedTitleLabel] {
+            label.font = .systemFont(ofSize: 15, weight: .bold)
+            label.lineBreakMode = .byTruncatingTail
+            label.stringValue = window.title
+        }
         spacerView.translatesAutoresizingMaskIntoConstraints = false
         let width = spacerView.widthAnchor.constraint(equalToConstant: 1)
         width.isActive = true
         spacerView.heightAnchor.constraint(equalToConstant: 1).isActive = true
         spacerWidth = width
         observations.append(window.observe(\.title, options: [.new]) { [weak self] window, _ in
-            MainActor.assumeIsolated { self?.titleLabel.stringValue = window.title }
+            MainActor.assumeIsolated {
+                self?.titleLabel.stringValue = window.title
+                self?.alignedTitleLabel.stringValue = window.title
+                window.toolbar?.items.first {
+                    $0.itemIdentifier == Self.title || $0.itemIdentifier == Self.alignedTitle
+                }?.menuFormRepresentation?.title = window.title
+            }
         })
         for name in [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification, NSWindow.didResizeNotification] {
             notificationTokens.append(NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
@@ -53,7 +93,9 @@ final class WindowToolbarController: NSObject, NSToolbarDelegate {
     }
 
     private func updateTitleColor() {
-        titleLabel.textColor = window?.isKeyWindow == true ? .labelColor : .tertiaryLabelColor
+        let color: NSColor = window?.isKeyWindow == true ? .labelColor : .tertiaryLabelColor
+        titleLabel.textColor = color
+        alignedTitleLabel.textColor = color
     }
 
     private var alignmentScheduled = false
@@ -71,15 +113,16 @@ final class WindowToolbarController: NSObject, NSToolbarDelegate {
 
     /// SwiftUI places the title (after navigation items) 10pt past the sidebar column.
     private func alignToSidebar() {
-        guard current.chrome.hasSidebar, let spacerWidth, spacerView.window != nil else { return }
+        guard current.chrome.hasSidebar else { return }
         window?.contentView?.superview?.layoutSubtreeIfNeeded()
-        let next = titleLabel.window != nil ? titleLabel : nil
-        guard let next else { return }
+        let label = current.labelStyle == nil ? titleLabel : alignedTitleLabel
+        let inset = current.labelStyle == nil ? spacerWidth : alignedTitleInset
+        guard label.window != nil, let inset else { return }
         let target = current.chrome.isSidebarVisible ? current.chrome.sidebarWidth + 10 : 0
-        let actual = next.convert(next.bounds, to: nil).minX
-        let width = max(0, spacerWidth.constant + target - actual)
-        if abs(width - spacerWidth.constant) > 0.5 {
-            spacerWidth.constant = width
+        let actual = label.convert(label.bounds, to: nil).minX
+        let width = max(0, inset.constant + target - actual)
+        if abs(width - inset.constant) > 0.5 {
+            inset.constant = width
             scheduleAlignment()
         }
     }
@@ -95,13 +138,14 @@ final class WindowToolbarController: NSObject, NSToolbarDelegate {
             return
         }
         if window.toolbar == nil {
-            let nsToolbar = NSToolbar(identifier: "SwiftUI.WindowToolbar")
+            let nsToolbar = WindowNativeToolbar(identifier: "SwiftUI.WindowToolbar")
             nsToolbar.delegate = self
             nsToolbar.displayMode = .iconOnly
             nsToolbar.allowsUserCustomization = false
             window.toolbarStyle = .unified
             window.titleVisibility = .hidden
             window.toolbar = nsToolbar
+            nsToolbar.onDisplayModeChange = { [weak self] mode in self?.displayModeChanged(mode) }
         }
 
         var newEntries: [NSToolbarItem.Identifier: ToolbarEntry] = [:]
@@ -118,14 +162,17 @@ final class WindowToolbarController: NSObject, NSToolbarDelegate {
             newEntries[id] = entry
             ids.append(id)
         }
+        let embedsSidebarInset = toolbar.chrome.hasSidebar && toolbar.labelStyle != nil
         if toolbar.chrome.hasSidebar {
             if !toolbar.chrome.removesSidebarToggle { ids.append(Self.toggleSidebar) }
             items.filter(\.isSidebarItem).forEach(add)
-            ids.append(Self.sidebarSpacer)
+            // Put padding inside the actionable title item when users can pick
+            // a label style. A separate custom spacer prevents Text Only mode.
+            if !embedsSidebarInset { ids.append(Self.sidebarSpacer) }
         }
         let main = items.filter { !$0.isSidebarItem }
         main.filter { $0.placement == .navigation || $0.placement == .cancellationAction || $0.placement == .topBarLeading }.forEach(add)
-        ids.append(Self.title)
+        ids.append(embedsSidebarInset ? Self.alignedTitle : Self.title)
         let principal = main.filter { $0.placement == .principal }
         if !principal.isEmpty {
             ids.append(.flexibleSpace)
@@ -135,6 +182,8 @@ final class WindowToolbarController: NSObject, NSToolbarDelegate {
         if !trailing.isEmpty || !principal.isEmpty { ids.append(.flexibleSpace) }
         trailing.forEach(add)
 
+        setsDisplayMode = true
+        defer { setsDisplayMode = false }
         entries = newEntries
         if ids != identifiers {
             identifiers = ids
@@ -143,7 +192,37 @@ final class WindowToolbarController: NSObject, NSToolbarDelegate {
         } else {
             refreshItems()
         }
+        if let native = window.toolbar {
+            let allowsDisplayModeChanges = toolbar.labelStyleSelection != nil
+            if #available(macOS 15, *) {
+                native.allowsDisplayModeCustomization = allowsDisplayModeChanges
+            } else {
+                native.allowsUserCustomization = allowsDisplayModeChanges
+            }
+            let mode = toolbar.labelStyle.map { Self.displayMode($0) } ?? .iconOnly
+            if native.displayMode != mode { native.displayMode = mode }
+        }
         scheduleAlignment()
+    }
+
+    private static func displayMode(_ style: ToolbarLabelStyle) -> NSToolbar.DisplayMode {
+        switch style {
+        case .iconOnly: .iconOnly
+        case .titleAndIcon: .iconAndLabel
+        case .titleOnly: .labelOnly
+        default: .default
+        }
+    }
+
+    private func displayModeChanged(_ mode: NSToolbar.DisplayMode) {
+        guard !setsDisplayMode, let selection = current.labelStyleSelection else { return }
+        let style: ToolbarLabelStyle = switch mode {
+        case .iconOnly: .iconOnly
+        case .iconAndLabel: .titleAndIcon
+        case .labelOnly: .titleOnly
+        default: .automatic
+        }
+        if selection.wrappedValue != style { selection.wrappedValue = style }
     }
 
     // Replaces all items (identifier lists changed).
@@ -167,10 +246,15 @@ final class WindowToolbarController: NSObject, NSToolbarDelegate {
 
     func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier id: NSToolbarItem.Identifier, willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
         let item = NSToolbarItem(itemIdentifier: id)
-        if id == Self.title {
-            item.view = titleLabel
+        if id == Self.title || id == Self.alignedTitle {
+            item.view = id == Self.title ? titleLabel : alignedTitleView
             item.label = "Title"
             item.isBordered = false
+            // AppKit uses the menu representation for a custom view in Text Only mode.
+            let titleEntry = NSMenuItem(title: titleLabel.stringValue,
+                                        action: #selector(NSWindow.makeKeyAndOrderFront(_:)), keyEquivalent: "")
+            titleEntry.target = window
+            item.menuFormRepresentation = titleEntry
             return item
         }
         if id == Self.sidebarSpacer {
