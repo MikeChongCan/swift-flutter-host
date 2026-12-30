@@ -94,6 +94,24 @@ void main() {
     expect(state.endedCompositions, 0);
   });
 
+  testWidgets('styled editors add spacing to the nominal height of scaled text', (tester) async {
+    final writer = Writer();
+    _write(writer, text: 'Sample', styled: true, create: true);
+    writer
+      ..op(0xad, 1)
+      ..u8(0)
+      ..u8(0)
+      ..string('en')
+      ..f32(24);
+    library = FakeLibrary(writer.batch(minor: 14));
+    host = SwiftHost.attach(library);
+    addTearDown(host.close);
+    await tester.pumpWidget(SwiftView(host));
+    final editor = tester.widget<EditableText>(find.byType(EditableText));
+    expect(editor.style.fontSize, 17);
+    expect(editor.style.height! * 17, closeTo(24 * 2444 / 2048 + 3, .001));
+  });
+
   testWidgets('secure input prevents learning, correction, suggestions and copying', (tester) async {
     await show(tester, 'sample', secure: true);
     final editor = tester.widget<EditableText>(find.byType(EditableText));

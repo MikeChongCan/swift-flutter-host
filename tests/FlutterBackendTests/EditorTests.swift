@@ -44,6 +44,20 @@ extension SessionTests {
         #expect(String(value.characters).utf8.elementsEqual(typed.utf8))
     }
 
+    @Test func styledEditorUsesPhoneDynamicTypeBeforeSecondaryScaling() throws {
+        let host = session(TextEditor(text: .constant("A note"))
+            .lineSpacing(3)
+            .font(.title2)
+            .dynamicTypeSize(.accessibility2)
+            .textScale(.secondary))
+        defer { host.tearDown() }
+        let batch = frame(host, 100)
+        let id = try #require(batch.fields.first)
+        #expect(batch.fieldTypography[id]?.nominal == 39)
+        #expect(batch.editorRuns[id]?.isEmpty == true)
+        #expect(batch.reports.isEmpty)
+    }
+
     @Test func highlightingAndTextInputTraits() throws {
         let host = session(TextEditor(text: .constant("let word")).textEditorHighlighting("theme") { _ in
             [.init(range: 0..<3, color: .red, isBold: true, isMonospaced: true, scale: 1.25)]

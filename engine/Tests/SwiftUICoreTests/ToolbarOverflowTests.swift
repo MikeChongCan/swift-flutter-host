@@ -52,6 +52,12 @@ struct ToolbarOverflowTests {
 
         let wide = availableActions(in: host)
         #expect(Set(["Archive", "Rename", "Share", "Done", "More"]).isSubset(of: wide))
+        func center(_ label: String) throws -> CGFloat {
+            let button = try #require(host.allViews.first { $0.accessibility?.label == label && $0.node?.actions.primary != nil })
+            return button.absoluteFrame.midX
+        }
+        let leading = try center("Archive"), trailing = try center("More")
+        #expect(direction == .leftToRight ? leading < trailing : leading > trailing)
         host.resize(to: CGSize(width: 284, height: 640))
         let narrow = availableActions(in: host)
         #expect(!narrow.contains("Archive"))
