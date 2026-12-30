@@ -403,22 +403,38 @@ final class Notifications implements PluginRegistry.RequestPermissionsResultList
 
   // Permission
 
-  /** 0: the user has not been asked, 1: not allowed, 2: allowed. */
-  private static synchronized int status(Context context) {
+  private static final String POST = Manifest.permission.POST_NOTIFICATIONS;
+
+  private enum Permission {
+    NOT_DETERMINED(0), DENIED(1), AUTHORIZED(2), MISSING_MANIFEST(1), LEGACY_TARGET(1);
+
+    final int status;
+    Permission(int status) { this.status = status; }
+  }
+
+  private static int status(Context context) { return authorization(context).status; }
+
+  private static synchronized Permission authorization(Context context) {
     boolean isOn = context.getSystemService(NotificationManager.class).areNotificationsEnabled();
-    if (Build.VERSION.SDK_INT < 33 || context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) return isOn ? 2 : 1;
-    return Store.read(context).hasAsked ? 1 : 0;
+    if (Build.VERSION.SDK_INT < 33 || context.checkSelfPermission(POST) == PackageManager.PERMISSION_GRANTED) {
+      return isOn ? Permission.AUTHORIZED : Permission.DENIED;
+    }
+    if (!isDeclared(context, POST)) return Permission.MISSING_MANIFEST;
+    if (context.getApplicationInfo().targetSdkVersion < 33) return Permission.LEGACY_TARGET;
+    if (context.getPackageManager().isPermissionRevokedByPolicy(POST, context.getPackageName())) return Permission.DENIED;
+    return Store.read(context).hasAsked ? Permission.DENIED : Permission.NOT_DETERMINED;
   }
 
   /** The user is asked once, as on iOS. Main thread. The answer comes as an event. */
   private static void ask(Context context) {
-    if (status(context) != 0) {
-      end(status(context) == 2);
-      return;
-    }
-    if (!isDeclared(context, Manifest.permission.POST_NOTIFICATIONS)) {
+    Permission permission = authorization(context);
+    if (permission == Permission.MISSING_MANIFEST) {
       Log.e(TAG, "The app's manifest has no POST_NOTIFICATIONS: Android does not let it ask for notifications");
-      end(false);
+    } else if (permission == Permission.LEGACY_TARGET) {
+      Log.e(TAG, "Requesting POST_NOTIFICATIONS from the app requires targetSdkVersion 33 or higher");
+    }
+    if (permission != Permission.NOT_DETERMINED) {
+      end(permission == Permission.AUTHORIZED);
       return;
     }
     ActivityPluginBinding binding = SwiftHostPlugin.activeActivity();
@@ -428,7 +444,12 @@ final class Notifications implements PluginRegistry.RequestPermissionsResultList
     }
     if (asking) return;
     asking = true;
-    binding.getActivity().requestPermissions(new String[] {Manifest.permission.POST_NOTIFICATIONS}, PERMISSION_CODE);
+    try {
+      binding.getActivity().requestPermissions(new String[] {POST}, PERMISSION_CODE);
+    } catch (RuntimeException error) {
+      Log.e(TAG, "Could not start the notification permission prompt", error);
+      end(false);
+    }
   }
 
   private static void end(boolean isAllowed) {
@@ -441,8 +462,11 @@ final class Notifications implements PluginRegistry.RequestPermissionsResultList
     if (code != PERMISSION_CODE) return false;
     boolean isAllowed = results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED;
     Context context = SystemServices.context;
-    // Without a result Android has broken the question off, and it may be asked again.
-    if (results.length > 0 && context != null) {
+    ActivityPluginBinding binding = SwiftHostPlugin.activeActivity();
+    // A dismissed dialog can return PERMISSION_DENIED without changing any permission flags.
+    boolean wasDenied = !isAllowed && results.length > 0 && binding != null
+        && binding.getActivity().shouldShowRequestPermissionRationale(POST);
+    if (context != null && (isAllowed || wasDenied)) {
       synchronized (Notifications.class) {
         Store store = Store.read(context);
         store.hasAsked = true;
