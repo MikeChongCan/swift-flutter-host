@@ -586,7 +586,6 @@ public struct Stepper<Label: View>: View {
     private var canDecrement: (() -> Bool)?
     private var valueDescription: (() -> String)?
     @Environment(\.interfaceFamily) private var family
-    @Environment(\.layoutDirection) private var direction
     @Environment(\.isEnabled) private var isEnabled
     /// `format:` steppers show the value in an editable field.
     var valueField: AnyView?
@@ -673,11 +672,10 @@ public struct Stepper<Label: View>: View {
     private var phoneButtons: some View {
         let increase = isEnabled && onIncrement != nil && (canIncrement?() ?? true)
         let decrease = isEnabled && onDecrement != nil && (canDecrement?() ?? true)
-        let rtl = direction == .rightToLeft
         return HStack(spacing: 0) {
-            stepButton(increment: rtl, enabled: rtl ? increase : decrease)
+            stepButton(increment: false, enabled: decrease)
             Rectangle().fill(Color.separator).frame(width: 1, height: 18)
-            stepButton(increment: !rtl, enabled: rtl ? decrease : increase)
+            stepButton(increment: true, enabled: increase)
         }
         .background(Capsule().fill(Color.gray.opacity(0.15)).frame(height: PhoneMetrics.stepperHeight))
         .modifier(PhoneControlTarget(height: PhoneMetrics.rowContentHeight, fixed: true))
@@ -879,14 +877,12 @@ struct _LinearProgressBar: View {
     let fraction: Double
     var height: CGFloat = 18
     @Environment(\.interfaceFamily) private var family
-    @Environment(\.layoutDirection) private var direction
 
     var body: some View {
         // macOS: an 18pt tall control with a 6pt bar (small/mini: 12pt, 4pt bar), no ideal width.
         let controlHeight = family == .phone ? 24 : height
-        let alignment: Alignment = family == .phone && direction == .rightToLeft ? .trailing : .leading
         return GeometryReader { proxy in
-            ZStack(alignment: alignment) {
+            ZStack(alignment: .leading) {
                 Capsule().fill(Color.gray.opacity(0.25))
                 Capsule().fill(Color.accentColor)
                     .frame(width: proxy.size.width * CGFloat(min(max(fraction, 0), 1)))

@@ -159,12 +159,13 @@ public struct LayoutSubview: Equatable {
 
 public struct LayoutSubviews: RandomAccessCollection, Equatable {
     let elements: [LayoutSubview]
+    public let layoutDirection: LayoutDirection
     public var startIndex: Int { elements.startIndex }
     public var endIndex: Int { elements.endIndex }
     public subscript(index: Int) -> LayoutSubview { elements[index] }
-    public subscript(bounds: Range<Int>) -> LayoutSubviews { LayoutSubviews(elements: Array(elements[bounds])) }
-
-    public var layoutDirection: LayoutDirection { .leftToRight }
+    public subscript(bounds: Range<Int>) -> LayoutSubviews {
+        LayoutSubviews(elements: Array(elements[bounds]), layoutDirection: layoutDirection)
+    }
 }
 
 // MARK: - Engine
@@ -175,13 +176,16 @@ final class LayoutEngineComputer<L: Layout>: LayoutComputer {
     let layout: L
     let children: [LayoutComputer]
     let traits: [ViewTraits]
+    let direction: LayoutDirection
     let cacheBox: LayoutCacheBox<L.Cache>
     let forwardsSingleChild: Bool
 
-    init(layout: L, children: [LayoutComputer], traits: [ViewTraits], cacheBox: LayoutCacheBox<L.Cache>, path: ViewPath, tracer: UpdateTracer) {
+    init(layout: L, children: [LayoutComputer], traits: [ViewTraits], direction: LayoutDirection,
+         cacheBox: LayoutCacheBox<L.Cache>, path: ViewPath, tracer: UpdateTracer) {
         self.layout = layout
         self.children = children
         self.traits = traits
+        self.direction = direction
         self.cacheBox = cacheBox
         self.forwardsSingleChild = (layout as? _UnaryListLayout) != nil && children.count == 1
         super.init(path: path, tracer: tracer)
@@ -195,7 +199,7 @@ final class LayoutEngineComputer<L: Layout>: LayoutComputer {
         for index in children.indices {
             elements.append(LayoutSubview(computer: children[index], index: index, recorder: recorder, traits: traits[index]))
         }
-        return LayoutSubviews(elements: elements)
+        return LayoutSubviews(elements: elements, layoutDirection: direction)
     }
 
     /// The proposal of the layout's latest `sizeThatFits` call (sizes are memoized per proposal).
@@ -218,6 +222,11 @@ final class LayoutEngineComputer<L: Layout>: LayoutComputer {
         let recordingSubviews = makeSubviews(recorder: recorder)
         // SwiftUI places with the proposal the view was given; stacks re-derive from bounds.
         layout.placeSubviews(in: geometry.frame, proposal: geometry.proposal, subviews: recordingSubviews, cache: &cacheBox.cache!)
+        if direction == .rightToLeft {
+            for index in recorder.geometries.indices where !recorder.hidden[index] {
+                recorder.geometries[index].reflectHorizontally(in: geometry)
+            }
+        }
         return Placements(geometries: recorder.geometries, hidden: recorder.hidden)
     }
 
@@ -247,7 +256,7 @@ final class LayoutEngineComputer<L: Layout>: LayoutComputer {
 
     override func isEquivalent(to other: LayoutComputer) -> Bool {
         guard let other = other as? LayoutEngineComputer<L> else { return false }
-        guard other.children.count == children.count else { return false }
+        guard other.direction == direction, other.children.count == children.count else { return false }
         for (a, b) in zip(other.children, children) where a !== b { return false }
         return GraphComparison.isIdentical(other.layout, layout)
     }
@@ -276,6 +285,8 @@ extension _ViewInputs {
         let tracer = inputs.tracer
         let cacheBox = LayoutCacheBox<L.Cache>()
         let items = container.items!
+        let environment = inputs.environment
+        let direction = Attribute<LayoutDirection>(inputs.subgraph, isEqual: { $0 == $1 }) { environment.value.layoutDirection }
         let computer = Attribute<LayoutComputer>(inputs.subgraph, isEqual: LayoutComputer.equivalence) {
             let currentItems = items.value
             var children: [LayoutComputer] = []
@@ -292,13 +303,15 @@ extension _ViewInputs {
             for index in children.indices {
                 elements.append(LayoutSubview(computer: children[index], index: index, recorder: nil, traits: traits[index]))
             }
-            let subviews = LayoutSubviews(elements: elements)
+            let layoutDirection = direction.value
+            let subviews = LayoutSubviews(elements: elements, layoutDirection: layoutDirection)
             if cacheBox.cache == nil {
                 cacheBox.cache = layout.makeCache(subviews: subviews)
             } else {
                 layout.updateCache(&cacheBox.cache!, subviews: subviews)
             }
-            return LayoutEngineComputer(layout: layout, children: children, traits: traits, cacheBox: cacheBox, path: path, tracer: tracer)
+            return LayoutEngineComputer(layout: layout, children: children, traits: traits, direction: layoutDirection,
+                                        cacheBox: cacheBox, path: path, tracer: tracer)
         }
         computer.setLabel("layout \(path)")
         let geometry = inputs.geometry

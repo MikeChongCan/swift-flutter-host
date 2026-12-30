@@ -936,7 +936,7 @@ private struct MenuColumn: Layout, Equatable {
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Void) {
-        let rows = reverse ? LayoutSubviews(elements: subviews.elements.reversed()) : subviews
+        let rows = reverse ? LayoutSubviews(elements: subviews.elements.reversed(), layoutDirection: subviews.layoutDirection) : subviews
         var stackCache = stack.makeCache(subviews: rows)
         stack.placeSubviews(in: bounds, proposal: proposal, subviews: rows, cache: &stackCache)
     }

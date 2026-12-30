@@ -64,13 +64,15 @@ func makeSecondaryLayer<Secondary: View>(
         let content = secondaryLayout.value
         let size = content.sizeThatFits(proposal)
         tracer.record(.placement, secondaryPath)
-        return placed.aligning(
+        var result = placed.aligning(
             childSize: size,
             child: content,
             container: primaryLayout.value.dimensions(size: placed.size),
             alignment: alignment.value,
             proposal: proposal
         )
+        if inputs.environment.value.layoutDirection == .rightToLeft { result.reflectHorizontally(in: placed) }
+        return result
     }
     secondaryGeometry.onChange = { _ in tracer.record(.geometry, secondaryPath) }
     if secondaryOutputs.preferences.isEmpty { return primary }

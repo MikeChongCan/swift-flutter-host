@@ -153,8 +153,6 @@ struct _PhoneListRow: ViewModifier {
     }
 
     private var grouped: Bool { row.style == .phoneGrouped }
-    private var leading: Alignment { direction == .rightToLeft ? .trailing : .leading }
-    private var trailing: Alignment { direction == .rightToLeft ? .leading : .trailing }
     private var start: Bool { row.position.previous != .row }
     private var end: Bool { row.position.next != .row }
 
@@ -180,8 +178,8 @@ struct _PhoneListRow: ViewModifier {
                 .accessibilityAddTraits(.isHeader)
                 .padding(.horizontal, row.style.rowInsets.leading)
                 .padding(.vertical, 8)
-                .frame(maxWidth: .infinity, minHeight: headerHeight ?? PhoneMetrics.headerHeight, alignment: leading)
-                .overlay(alignment: trailing) {
+                .frame(maxWidth: .infinity, minHeight: headerHeight ?? PhoneMetrics.headerHeight, alignment: .leading)
+                .overlay(alignment: .trailing) {
                     if let actions = row.sectionActions {
                         actions.buttonStyle(.borderless).labelStyle(.iconOnly).padding(.horizontal, row.style.rowInsets.trailing)
                     }
@@ -194,7 +192,7 @@ struct _PhoneListRow: ViewModifier {
                 .padding(.horizontal, row.style.rowInsets.leading)
                 .padding(.top, grouped ? PhoneMetrics.footerTop : 4)
                 .padding(.bottom, grouped ? PhoneMetrics.footerBottom : 0)
-                .frame(maxWidth: .infinity, alignment: leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
         case .sectionGap:
             Color.clear.frame(height: sectionGap)
         case .accessory:
@@ -205,21 +203,21 @@ struct _PhoneListRow: ViewModifier {
     }
 
     private func cell(_ content: Content) -> some View {
-        let insets = row.contentInsets.physical(direction)
+        let insets = row.contentInsets
         let height = minimumHeight ?? row.style.minRowHeight
         let link = row.isNavigationLink ? PhoneListLinkMetrics(insets: insets, minimumHeight: height) : nil
         return content
             .environment(\.phoneListLinkMetrics, link)
             .transformEnvironment(\.tint) { if let tint = row.itemTint { $0 = tint } }
             .padding(link == nil ? insets : EdgeInsets())
-            .frame(maxWidth: .infinity, minHeight: height, alignment: leading)
+            .frame(maxWidth: .infinity, minHeight: height, alignment: .leading)
             .modifier(_PhoneListButtonRow())
-            .overlay(alignment: leading) {
+            .overlay(alignment: .leading) {
                 if let disclosure = row.disclosure {
                     _OutlineDisclosureButton(isExpanded: disclosure).padding(.horizontal, 4)
                 }
             }
-            .overlay(alignment: trailing) {
+            .overlay(alignment: .trailing) {
                 if let badge = row.badge { _ListRowBadge(badge: badge, isSidebar: false).padding(.horizontal, 16) }
             }
             .background {
@@ -270,10 +268,9 @@ private struct _PhoneRowSeparators: ViewModifier {
                 let sectionVisibility = top ? value.row.sectionSeparator.topVisibility : value.row.sectionSeparator.bottomVisibility
                 let automatic = isBoundary ? sectionVisibility == .visible : !top && !value.striped
                 guard visibility == .visible || (visibility == .automatic && automatic) else { return .zero }
-                let leadingInset = value.rtl ? value.insets.trailing : value.insets.leading
-                let trailingInset = value.row.style == .phonePlain ? 0 : (value.rtl ? value.insets.leading : value.insets.trailing)
+                let trailingInset = value.row.style == .phonePlain ? 0 : value.insets.trailing
                 let guide = layout.value.explicitAlignment(HorizontalAlignment.listRowSeparatorLeading.key, in: size)
-                let leading = guide.map { value.rtl ? size.width - $0 : $0 } ?? leadingInset
+                let leading = guide ?? value.insets.leading
                 let left = value.rtl ? trailingInset : leading
                 let right = value.rtl ? leading : trailingInset
                 let scale = max(1, inputs.environment.value.displayScale)

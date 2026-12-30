@@ -55,8 +55,14 @@ public struct ScrollView<Content: View>: View {
             let env = environment.value
             let configuration = env.scrollConfiguration
             let margins = margins.value
+            let scrollAxes = axes.value
+            var anchor = configuration.defaultAnchor
+            if scrollAxes.contains(.horizontal), env.layoutDirection == .rightToLeft {
+                let logical = anchor ?? .topLeading
+                anchor = UnitPoint(x: 1 - logical.x, y: logical.y)
+            }
             return .scrollView(ResolvedScrollView(
-                axes: axes.value,
+                axes: scrollAxes,
                 contentSize: CGSize(width: placed.size.width + margins.trailing, height: placed.size.height + margins.bottom),
                 contentOrigin: placed.origin,
                 showsIndicators: view.attribute.value.showsIndicators,
@@ -68,7 +74,7 @@ public struct ScrollView<Content: View>: View {
                 verticalBounce: configuration.verticalBounce,
                 horizontalBounce: configuration.horizontalBounce,
                 clipsContent: !configuration.clipDisabled,
-                initialAnchor: configuration.defaultAnchor,
+                initialAnchor: anchor,
                 flashCount: configuration.flashCount,
                 snaps: configuration.targetBehavior != .none,
                 canRefresh: phone && axes.value.contains(.vertical) && env.refresh != nil && env.isEnabled && !env.scrollDisabled,
@@ -265,8 +271,14 @@ public struct ScrollView<Content: View>: View {
             )
             let size = contentLayout.value.sizeThatFits(proposal)
             tracer.record(.placement, path)
-            // Content smaller than the viewport is centered along non-scrolling axes.
-            let x = scrollAxes.contains(.horizontal) ? margins.leading : margins.leading + (viewport.width - margins.horizontal - size.width) / 2
+            // A horizontal scroll starts at leading, even when its content does not fill the viewport.
+            let freeWidth = viewport.width - margins.horizontal - size.width
+            let x: CGFloat
+            if scrollAxes.contains(.horizontal) {
+                x = margins.leading + (environment.value.layoutDirection == .rightToLeft ? max(0, freeWidth) : 0)
+            } else {
+                x = margins.leading + freeWidth / 2
+            }
             let y = scrollAxes.contains(.vertical) ? margins.top : margins.top + (viewport.height - margins.vertical - size.height) / 2
             return ViewGeometry(origin: CGPoint(x: x, y: y), size: size, proposal: proposal)
         }

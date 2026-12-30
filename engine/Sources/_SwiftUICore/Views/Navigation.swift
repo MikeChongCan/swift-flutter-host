@@ -241,7 +241,7 @@ public struct NavigationStack<Root: View>: View {
             guard path.wrappedValue.count == index else { return }
             path.wrappedValue.removeLast()
         }
-        let offset = active ? 0 : width * (direction == .rightToLeft ? 0.3 : -0.3)
+        let offset = active ? 0 : -width * 0.3
         return _PhoneNavigationLevel(content: content, pop: index == 0 ? nil : pop, inlineByDefault: isPresented)
             .frame(maxWidth: maxWidth, maxHeight: .infinity)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -320,9 +320,9 @@ public struct NavigationLink<Label: View, Destination: View>: View {
             let rtl = direction == .rightToLeft
             Button { activate() } label: {
                 label
-                    .frame(maxWidth: .infinity, alignment: rtl ? .trailing : .leading)
-                    .padding(rtl ? .leading : .trailing, 22)
-                    .overlay(alignment: rtl ? .leading : .trailing) {
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.trailing, 22)
+                    .overlay(alignment: .trailing) {
                         PhoneLinkChevron(rtl: rtl)
                             .stroke(Color.secondary.opacity(0.5), style: StrokeStyle(
                                 lineWidth: PhoneMetrics.linkStroke, lineCap: .round, lineJoin: .round))

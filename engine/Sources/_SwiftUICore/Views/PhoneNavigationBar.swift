@@ -298,9 +298,8 @@ private struct _PhoneNavigationBar: View {
         if title != nil || back != nil || !leading.isEmpty || !trailing.isEmpty || !principal.isEmpty {
             let dimmed = source.dimmed.value
             VStack(spacing: 0) {
-                PhoneBarLayout(rtl: direction == .rightToLeft) {
+                PhoneBarLayout {
                     HStack(spacing: 8) {
-                        if direction == .rightToLeft { PhoneBarItems(items: leading, dimmed: dimmed) }
                         if let back {
                             Button("Back", systemImage: direction == .rightToLeft ? "chevron.right" : "chevron.left", action: back)
                                 .buttonStyle(PhoneBarButtonStyle(icon: true, dimmed: dimmed))
@@ -308,7 +307,7 @@ private struct _PhoneNavigationBar: View {
                                 .accessibilityLabel("Back")
                                 .accessibilityAddTraits(.isButton)
                         }
-                        if direction == .leftToRight { PhoneBarItems(items: leading, dimmed: dimmed) }
+                        PhoneBarItems(items: leading, dimmed: dimmed)
                     }
                     .frame(minHeight: 44)
                     HStack(spacing: 8) {
@@ -336,7 +335,7 @@ private struct _PhoneNavigationBar: View {
                         .accessibilityHidden(collapsed)
                         .padding(.top, 14)
                         .padding(.bottom, 7)
-                        .frame(maxWidth: .infinity, minHeight: height, alignment: direction == .rightToLeft ? .trailing : .leading)
+                        .frame(maxWidth: .infinity, minHeight: height, alignment: .leading)
                         .padding(.horizontal, 16)
                         .background(background, ignoresSafeAreaEdges: [.leading, .trailing])
                         .preference(key: TitleOffsetKey.self, value: max(0, min(offset, travel)))
@@ -353,8 +352,6 @@ private struct _PhoneNavigationBar: View {
 /// Keep the title centered in the full bar where possible, narrowing it
 /// between the two action groups when either side needs more room.
 private struct PhoneBarLayout: Layout {
-    let rtl: Bool
-
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Void) -> CGSize {
         let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
         return CGSize(width: proposal.width ?? sizes.reduce(0) { $0 + $1.width },
@@ -363,8 +360,8 @@ private struct PhoneBarLayout: Layout {
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Void) {
         guard subviews.count == 3 else { return }
-        let left = subviews[rtl ? 2 : 0]
-        let right = subviews[rtl ? 0 : 2]
+        let left = subviews[0]
+        let right = subviews[2]
         let idealLeft = left.sizeThatFits(.unspecified).width
         let idealRight = right.sizeThatFits(.unspecified).width
         let leftWidth = min(idealLeft, max(bounds.width / 2, bounds.width - idealRight))
@@ -409,11 +406,10 @@ private struct _PhoneBottomBar: View {
 private struct PhoneBarItems: View {
     let items: [ToolbarEntry]
     let dimmed: Bool
-    @Environment(\.layoutDirection) private var direction
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        ForEach(direction == .rightToLeft ? Array(items.reversed()) : items, id: \.id) { item in
+        ForEach(items, id: \.id) { item in
             item.content
                 .buttonStyle(PhoneBarButtonStyle(icon: item.button?.systemImage != nil, dimmed: dimmed,
                                                  confirmation: item.placement == .confirmationAction))

@@ -302,16 +302,17 @@ struct _ListRowInteractions: ViewModifier {
             let editing = editMode?.wrappedValue.isEditing == true
             let row = makeRow(state: state, editing: editing)
             let shift = state.offset(row.owner)
+            let logicalShift = direction == .rightToLeft ? -shift.width : shift.width
             content
                 .modifier(_EditControls(row: row, delete: editing && enabled ? delete : nil, editing: editing))
                 // Back transparent rows with the phone surface. An explicit
                 // row background still paints over it as part of the content.
                 .background { if row.isMoving { Color.controlBackground } }
                 .modifier(_ListRowBody())
-                .offset(x: shift.width)
-                .background(alignment: shift.width > 0 ? .leading : .trailing) {
+                .offset(x: logicalShift)
+                .background(alignment: logicalShift > 0 ? .leading : .trailing) {
                     if shift.width != 0 {
-                        _SwipeButtons(row: row, distance: shift.width)
+                        _SwipeButtons(row: row, distance: shift.width, startsAtLeading: logicalShift > 0)
                     }
                 }
                 .modifier(_ListGestureModifier(row: row))
@@ -426,10 +427,11 @@ extension _ListSwipeButton {
 private struct _SwipeButtons: View {
     let row: _ListRowGesture
     let distance: CGFloat
+    let startsAtLeading: Bool
 
     var body: some View {
         let edge = distance > 0 ? row.left : row.right
-        let buttons = distance > 0 ? edge.buttons : Array(edge.buttons.reversed())
+        let buttons = startsAtLeading ? edge.buttons : Array(edge.buttons.reversed())
         let revealed = abs(distance) / CGFloat(max(1, buttons.count))
         let width = row.isOpen ? revealed : max(row.buttonWidth, revealed)
         HStack(spacing: 0) {
@@ -458,15 +460,13 @@ private struct _EditControls: ViewModifier {
     let row: _ListRowGesture
     let delete: (@MainActor () -> Void)?
     let editing: Bool
-    @Environment(\.layoutDirection) private var direction
 
     func body(content: Content) -> some View {
         if editing {
-            let rtl = direction == .rightToLeft
             content
-                .padding(rtl ? .trailing : .leading, delete == nil ? 0 : 64)
-                .padding(rtl ? .leading : .trailing, row.move == nil ? 0 : 64)
-                .overlay(alignment: rtl ? .trailing : .leading) {
+                .padding(.leading, delete == nil ? 0 : 64)
+                .padding(.trailing, row.move == nil ? 0 : 64)
+                .overlay(alignment: .leading) {
                     if let delete {
                         Button { delete() } label: {
                             Circle().fill(Color.red)
@@ -478,7 +478,7 @@ private struct _EditControls: ViewModifier {
                         .accessibilityLabel("Delete")
                     }
                 }
-                .overlay(alignment: rtl ? .leading : .trailing) {
+                .overlay(alignment: .trailing) {
                     if row.move != nil {
                         VStack(spacing: 3.5) {
                             ForEach(0..<3, id: \.self) { _ in

@@ -14,14 +14,12 @@ struct _PhoneSearchable<Content: View>: View {
     @Environment(\.searchScopes) private var scopes
     @Environment(\.searchSuggestions) private var suggestions
     @Environment(\.isEnabled) private var enabled
-    @Environment(\.layoutDirection) private var direction
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var focused = false
     @State private var searching = false
 
     private var bottom: Bool { placement == .automatic || placement == .toolbar }
     private var active: Bool { presented?.wrappedValue ?? searching }
-    private var rtl: Bool { direction == .rightToLeft }
 
     private func setActive(_ value: Bool) {
         if searching != value { searching = value }
@@ -69,20 +67,17 @@ struct _PhoneSearchable<Content: View>: View {
 
     private var bar: some View {
         HStack(spacing: 12) {
-            if active && rtl { cancel }
             HStack(spacing: PhoneMetrics.Bar.promptGap) {
-                if !rtl { glass }
-                if rtl && !text.wrappedValue.isEmpty { clear }
+                glass
                 editor
-                if !rtl && !text.wrappedValue.isEmpty { clear }
-                if rtl { glass }
+                if !text.wrappedValue.isEmpty { clear }
             }
             .padding(.horizontal, PhoneMetrics.Bar.searchInset)
             .frame(maxWidth: .infinity, minHeight: max(PhoneMetrics.Bar.searchHeight, 22 * typeSize._scale + 16))
             .background { PhoneBarCapsule(fill: PhoneMetrics.Bar.searchFace) }
             .contentShape(Capsule())
             .onTapGesture { if enabled { focused = true } }
-            if active && !rtl { cancel }
+            if active { cancel }
         }
         .padding(.horizontal, bottom && !focused ? PhoneMetrics.Bar.searchMargin : PhoneMetrics.Bar.searchGap)
         .modifier(PhoneSearchPadding(bottom: bottom))

@@ -619,7 +619,6 @@ public struct Toggle<Label: View>: View {
     @Environment(\.interfaceFamily) private var family
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.tint) private var tint
-    @Environment(\.layoutDirection) private var direction
     @Environment(\.labelsHidden) private var labelsHidden
     @Environment(\.listContext) private var listContext
     @Environment(\.controlSize) private var controlSize
@@ -686,7 +685,7 @@ public struct Toggle<Label: View>: View {
         let off = Color.dynamic(.init(red: 0.773, green: 0.773, blue: 0.780),
                                 .init(red: 0.353, green: 0.353, blue: 0.369))
         let track = on || mixed ? tint ?? Color.green : off
-        let offset: CGFloat = mixed ? 0 : (on != (direction == .rightToLeft) ? 11 : -11)
+        let offset: CGFloat = mixed ? 0 : (on ? 11 : -11)
         let hitInset = listContext == nil ? 0 : (PhoneMetrics.tapHeight - PhoneMetrics.rowContentHeight) / 2
         return _PhoneControlRow(label: labelsHidden ? nil : label) {
             ZStack {
@@ -695,8 +694,7 @@ public struct Toggle<Label: View>: View {
             }
             .frame(width: 63, height: 28)
             .modifier(PhoneControlTarget(height: PhoneMetrics.rowContentHeight, fixed: true))
-            .padding(direction == .rightToLeft ? .leading : .trailing,
-                     listContext != nil && !labelsHidden ? -PhoneMetrics.switchOverhang : 0)
+            .padding(.trailing, listContext != nil && !labelsHidden ? -PhoneMetrics.switchOverhang : 0)
             .opacity(isEnabled ? 1 : 0.5)
         }
         .padding(.vertical, hitInset)
@@ -736,21 +734,18 @@ struct PhoneControlTarget: ViewModifier {
     }
 }
 
-/// The stack layout places children left to right. Keep the control at the trailing edge.
+/// Keep the control at the trailing edge.
 struct _PhoneControlRow<Label: View, Control: View>: View {
     let label: Label?
     @ViewBuilder let control: Control
-    @Environment(\.layoutDirection) private var direction
 
     var body: some View {
         HStack(spacing: 0) {
-            if direction == .rightToLeft { control }
             if let label {
-                if direction == .rightToLeft { Spacer(minLength: 8) }
                 label
-                if direction == .leftToRight { Spacer(minLength: 8) }
+                Spacer(minLength: 8)
             }
-            if direction == .leftToRight { control }
+            control
         }
     }
 }
@@ -1580,13 +1575,12 @@ private struct _PhoneSlider: View {
     }
 
     var body: some View {
-        let rtl = direction == .rightToLeft
         // Observe the binding here so the track and accessibility actions update together.
         let fraction = self.fraction
         return HStack(spacing: 8) {
-            if let first = rtl ? maximumLabel : minimumLabel { first }
+            if let minimumLabel { minimumLabel }
             track(fraction: fraction)
-            if let last = rtl ? minimumLabel : maximumLabel { last }
+            if let maximumLabel { maximumLabel }
         }
         ._accessibility { properties in
             properties.children = .ignore
@@ -1612,16 +1606,16 @@ private struct _PhoneSlider: View {
                 Capsule().fill(Color.gray.opacity(0.25)).frame(height: 6)
                 Capsule().fill(Color.accentColor)
                     .frame(width: position + thumb / 2, height: 6)
-                    .offset(x: (rtl ? 1 : -1) * (width - position - thumb / 2) / 2)
+                    .offset(x: -(width - position - thumb / 2) / 2)
                 if thumb > 0 {
                     Capsule().fill(Color.white)
                         .frame(width: thumb, height: 24)
-                        .offset(x: (rtl ? -1 : 1) * (position - travel / 2))
+                        .offset(x: position - travel / 2)
                 }
                 // A tap can still adjust the slider on a host that only forwards activations.
                 HStack(spacing: 0) {
-                    Color.clear.onTapGesture { adjust(increment: rtl) }
-                    Color.clear.onTapGesture { adjust(increment: !rtl) }
+                    Color.clear.onTapGesture { adjust(increment: false) }
+                    Color.clear.onTapGesture { adjust(increment: true) }
                 }
             }
             .modifier(_SliderDrag(enabled: isEnabled && span > 0 && travel > 0) { event in

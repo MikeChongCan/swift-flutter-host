@@ -1227,7 +1227,6 @@ public struct Picker<Label: View, SelectionValue: Hashable, Content: View>: View
     @Environment(\.labelsHidden) private var labelsHidden
     @Environment(\.isInForm) private var isInForm
     @Environment(\.interfaceFamily) private var interfaceFamily
-    @Environment(\.layoutDirection) private var direction
     @Environment(\._horizontalRadioGroup) private var horizontalRadioGroup
     @Environment(\._controlDesign) private var design
     @Environment(\.navigationContext) private var navigation
@@ -1299,7 +1298,7 @@ public struct Picker<Label: View, SelectionValue: Hashable, Content: View>: View
                     return _SegmentModifier(isSelected: context.isSelected(tag), select: { context.select(tag) })
                 }
             }
-        }, layout: AnyLayout(_SegmentedLayout(rightToLeft: interfaceFamily == .phone && direction == .rightToLeft, fitsWidth: interfaceFamily == .phone)))
+        }, layout: AnyLayout(_SegmentedLayout(fitsWidth: interfaceFamily == .phone)))
             .background(RoundedRectangle(cornerRadius: interfaceFamily == .phone ? 16 : 6)
                 .fill(interfaceFamily == .phone ? Color.secondaryBackground : Color.segmentedTrack))
     }
@@ -2294,7 +2293,6 @@ enum GridRowCounter {
 
 /// Segmented control layout: equal-width segments filling the offered width (ideal: widest × n).
 struct _SegmentedLayout: Layout, Equatable {
-    var rightToLeft = false
     var fitsWidth = false
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Void) -> CGSize {
@@ -2314,8 +2312,7 @@ struct _SegmentedLayout: Layout, Equatable {
         guard !subviews.isEmpty else { return }
         let width = bounds.width / CGFloat(subviews.count)
         for (index, subview) in subviews.enumerated() {
-            let column = rightToLeft ? subviews.count - index - 1 : index
-            subview.place(at: CGPoint(x: bounds.minX + CGFloat(column) * width, y: bounds.minY), proposal: ProposedViewSize(width: width, height: bounds.height))
+            subview.place(at: CGPoint(x: bounds.minX + CGFloat(index) * width, y: bounds.minY), proposal: ProposedViewSize(width: width, height: bounds.height))
         }
     }
 }
