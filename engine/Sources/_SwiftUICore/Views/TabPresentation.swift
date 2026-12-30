@@ -310,6 +310,7 @@ struct _TabPresentation: View {
             .transformPreference(ToolbarItemsKey.self) { if !active { $0 = [] } }
             .transformPreference(NavigationBackKey.self) { if !active { $0 = [] } }
             .transformPreference(WindowConfigurationKey.self) { if !active { $0 = WindowConfigurationKey.defaultValue } }
+            .transformPreference(PreferredColorSchemeKey.self) { if !active { $0 = nil } }
             .transformPreference(ScrollOffsetKey.self) { if !active { $0 = nil } }
             .transformPreference(TabScrollOffsetKey.self) { if !active { $0 = nil } }
             .transformPreference(TabSearchRouteKey.self) { if !active { $0 = nil } }

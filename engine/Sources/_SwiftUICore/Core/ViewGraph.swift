@@ -169,7 +169,10 @@ public final class ViewGraph: AttributeGraphDelegate {
             keyboardTarget = Attribute(rootSubgraph, value: nil, isEqual: { $0?.field === $1?.field })
             inputs = inputs.requesting(NavigationBackKey.self)
         }
-        rootOutputs = Root._makeView(view: _GraphValue(root), inputs: inputs.requesting(NavigationTitleKey.self).requesting(NavigationSubtitleKey.self).requesting(ToolbarItemsKey.self).requesting(NavigationChromeKey.self).requesting(WindowConfigurationKey.self))
+        let rootInputs = inputs.requesting(NavigationTitleKey.self).requesting(NavigationSubtitleKey.self)
+            .requesting(ToolbarItemsKey.self).requesting(NavigationChromeKey.self)
+            .requesting(WindowConfigurationKey.self).requesting(PreferredColorSchemeKey.self)
+        rootOutputs = Root._makeView(view: _GraphValue(root), inputs: rootInputs)
         if phone { installBackPreference(rootOutputs, in: rootSubgraph) }
         let titleAttribute = rootOutputs.preferences.attribute(for: NavigationTitleKey.self, in: rootSubgraph)
         let titleObserver = Attribute<String?>(rootSubgraph, isEqual: { $0 == $1 }) { titleAttribute?.value?.plainString }
@@ -198,7 +201,12 @@ public final class ViewGraph: AttributeGraphDelegate {
 
         // Window behavior set by views (`windowResizeBehavior`, `navigationDocument`, ...).
         let windowAttribute = rootOutputs.preferences.attribute(for: WindowConfigurationKey.self, in: rootSubgraph)
-        let windowObserver = Attribute<WindowConfiguration>(rootSubgraph, isEqual: { $0 == $1 }) { windowAttribute?.value ?? WindowConfiguration() }
+        let schemeAttribute = rootOutputs.preferences.attribute(for: PreferredColorSchemeKey.self, in: rootSubgraph)
+        let windowObserver = Attribute<WindowConfiguration>(rootSubgraph, isEqual: { $0 == $1 }) {
+            var configuration = windowAttribute?.value ?? WindowConfiguration()
+            if let choice = schemeAttribute?.value { configuration.preferredColorScheme = choice }
+            return configuration
+        }
         windowObserver.onChange = { [unowned self] configuration in
             enqueueAfterUpdate { [unowned self] in
                 windowConfiguration = configuration

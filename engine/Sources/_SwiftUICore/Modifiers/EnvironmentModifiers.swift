@@ -191,7 +191,14 @@ extension View {
         transformEnvironment(\.self) { environment in
             if environment.interfaceFamily == .desktop, let colorScheme { environment.colorScheme = colorScheme }
         }
-            ._windowConfiguration { if let colorScheme { $0.preferredColorScheme = colorScheme } }
+        .preference(key: PreferredColorSchemeKey.self, value: colorScheme)
+    }
+}
+
+/// The first explicit choice among siblings sets the presentation's appearance.
+public struct PreferredColorSchemeKey: PreferenceKey {
+    public static func reduce(value: inout ColorScheme?, nextValue: () -> ColorScheme?) {
+        if value == nil { value = nextValue() }
     }
 }
 

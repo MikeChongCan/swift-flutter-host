@@ -79,7 +79,7 @@ Use `.navigationBarBackButtonHidden()` to hide just the Back button.
 
 ## Appearance and keyboard
 
-`preferredColorScheme` sets the scheme for a phone presentation. The window follows the system when the preference clears. The status bar uses the color behind it. Fields use the scheme of their own presentation for keyboard appearance and placeholder colors.
+`preferredColorScheme` and `PreferredColorSchemeKey` set the scheme for the same phone presentation. An outer choice overrides the subtree. Among siblings, the first explicit choice wins. A parent page keeps its preference during a push. Only the selected tab contributes a preference, and a sheet can pick its own scheme. The window follows the system when the preference clears. The status bar uses the color behind it. Fields use the scheme of their own presentation for keyboard appearance and placeholder colors.
 
 `submitLabel` selects the IME action for a single-line field. Flutter maps Done, Go, Send, Search, Return and Next. The IME decides the displayed text. Join, Route, Continue and multiline labels are reported. The existing `onSubmit` action still handles submission.
 

@@ -420,7 +420,9 @@ struct _PresentationContent: View {
         let entry = AnyAttribute.withoutDependencies { view.attribute.value.entry }
         let kind = AnyAttribute.withoutDependencies { entry.activeKind }
         var contentInputs = inputs.requesting(PresentationAppearanceKey.self)
-        if entry.preferredScheme != nil { contentInputs = contentInputs.requesting(WindowConfigurationKey.self) }
+        if entry.preferredScheme != nil {
+            contentInputs = contentInputs.requesting(WindowConfigurationKey.self).requesting(PreferredColorSchemeKey.self)
+        }
         let isSheet = kind == .sheet || kind == .fullScreenCover
         let desktopToolbar = isSheet && inputs.host.renderer.backend.interfaceFamily == .desktop
         // The presentation layer lays out both the presenter and its children.
@@ -470,8 +472,9 @@ struct _PresentationContent: View {
         var outputs = entry.make(contentInputs)
         if let scheme = entry.preferredScheme {
             let configuration = outputs.preferences.attribute(for: WindowConfigurationKey.self, in: inputs.subgraph)
+            let choice = outputs.preferences.attribute(for: PreferredColorSchemeKey.self, in: inputs.subgraph)
             let preference = Attribute<ColorScheme?>(inputs.subgraph, isEqual: { $0 == $1 }) {
-                configuration?.value.preferredColorScheme
+                choice?.value ?? configuration?.value.preferredColorScheme
             }
             preference.onChange = { [weak host = inputs.host] value in
                 host?.enqueueAfterUpdate { scheme.setValue(value) }
