@@ -2,6 +2,7 @@ package dev.gate.gate0
 
 import android.app.Activity
 import android.content.Intent
+import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -71,10 +72,43 @@ class MainActivity : FlutterActivity() {
                 // The last two: did the old engine end before the new one's session was there?
                 "engines" -> result.success(events.takeLast(2).joinToString())
                 "script" -> run(call.arguments as List<Map<String, Any>>, result)
+                "fieldAccessibility" -> result.success(fieldAccessibility(call.arguments<List<Int>>()))
+                "fieldKeyboard" -> {
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM)
+                    result.success(null)
+                }
                 "cold" -> result.success(page())
                 else -> result.notImplemented()
             }
         }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun fieldAccessibility(ids: List<Int>): Map<String, Any>? {
+        val view = findViewById<FlutterView>(FLUTTER_VIEW_ID)
+        val provider = view?.accessibilityNodeProvider ?: return null
+        val origin = IntArray(2)
+        view.getLocationOnScreen(origin)
+        val fields = ids.mapNotNull { id ->
+            val node = provider.createAccessibilityNodeInfo(id) ?: return@mapNotNull null
+            try {
+                val screen = Rect()
+                val parent = Rect()
+                node.getBoundsInScreen(screen)
+                node.getBoundsInParent(parent)
+                mapOf(
+                    "id" to id,
+                    "screen" to listOf(screen.left, screen.top, screen.right, screen.bottom),
+                    "parent" to listOf(parent.left, parent.top, parent.right, parent.bottom),
+                    "visible" to node.isVisibleToUser,
+                    "focused" to node.isFocused,
+                    "secure" to node.isPassword,
+                )
+            } finally {
+                node.recycle()
+            }
+        }
+        return mapOf("origin" to origin.toList(), "fields" to fields)
     }
 
     /** The page that the start asks for. A tap on a notification starts the app as its icon does, so after the page `notify` the icon opens that page again. */

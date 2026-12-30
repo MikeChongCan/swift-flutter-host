@@ -14,6 +14,7 @@ import 'gate.dart';
 import 'http_policy.dart';
 import 'local_network.dart';
 import 'long_list.dart';
+import 'phone_probes.dart';
 import 'restarts.dart';
 import 'sheet_profile.dart';
 import 'typing.dart';
@@ -43,6 +44,11 @@ Future<void> main() async {
 Future<void> _run() async {
   try {
     final kind = await Gate.cold();
+    final probe = phoneProbes[kind];
+    if (Platform.isAndroid && probe != null) {
+      await probe();
+      return;
+    }
     if (Platform.isAndroid && kind == 'transfers') {
       await gate.show(TestScene.transfers);
       gate.result.value = '';

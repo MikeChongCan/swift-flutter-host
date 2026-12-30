@@ -1,0 +1,27 @@
+# Gate 0 phone probes
+
+Install the Gate 0 Android APK on a phone. Start each mode in a fresh process and read the log for that mode. Every check must pass and the run must end with a `DONE` line. The app leaves the tested screen open for manual interaction.
+
+```sh
+probe=field-bounds
+adb shell am start -S -W -n dev.gate.gate0/.MainActivity --es cold "$probe"
+adb logcat -v brief GATE:I '*:S'
+```
+
+After `DONE`, stop logcat and repeat with `probe=large-title`, `probe=lazy-rows` and `probe=lazy-list` in turn. For the speed APK, use `dev.gate.gate0.speed/dev.gate.gate0.MainActivity` as the component.
+
+## `field-bounds`
+
+The app loads an offset **Name** editor and a secure **Code** editor. It taps Name, moves and narrows both editors with **Layout**, then taps Code. The checks compare the projected Flutter semantics rectangles with the rendered field frames in physical pixels. They check that parent-relative origins stay nonzero, the editors keep their semantic IDs, focus follows the taps, and Code remains secure. Both fields are available for editing after the check.
+
+With an Android accessibility service enabled, the same run reads the actual Android accessibility nodes through the host view's provider. It compares both `boundsInScreen` and `boundsInParent` at each step and checks focus and password traits. Expect `GATE field-bounds DONE 9/9`. When Android exposes no provider, the run logs `Android provider not run` and completes the five Flutter semantics checks. `5/5` verifies the Flutter semantics geometry only.
+
+## `large-title`
+
+The initial **Library** page has a large title, a **Header** button and the first inset card with **Maple**. There is no reserved section-header gap. The probe presses Header and checks that **Trees** fits between the title and card and that the card moves down. It toggles back and checks restoration, then leaves Trees visible. Expect `GATE large-title DONE 3/3`.
+
+## `lazy-rows` and `lazy-list`
+
+Use `lazy-rows` for `LazyVStack` and `lazy-list` for a plain `List`. Both use the same `ForEach`.
+
+Each collection has 2,000 IDs. For each ID, `ForEach` supplies three separate, custom-styled counter views as direct siblings. The probe taps the counters for ID 1 until they read `A1 1`, `B1 2`, and `C1 1`. It inserts a fresh ID at the top, moves ID 1 to the top, removes the inserted ID, then scrolls to the last ID and back. Each edit animates. The checks wait for the animation to finish, compare the visible order and counter values, and scroll to expose controls on short screens. They also sample the number of mounted counters at both ends. Expect `GATE lazy-rows DONE 7/7` or `GATE lazy-list DONE 7/7`. The collection remains at the top with the counters and edit controls available.

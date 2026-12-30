@@ -5,10 +5,13 @@ import Foundation
 import Observation
 import _SwiftUICore
 
-enum SceneNumber: Int32 { case texts = 0, life, deep, fields, look, services, notify, foundation, activities, media, session2, sheet, sheetNoDate, sheetPlain, longList, audioAuthentication, restoration, transfers }
+enum SceneNumber: Int32 { case texts = 0, life, deep, fields, look, services, notify, foundation, activities, media, session2, sheet, sheetNoDate, sheetPlain, longList, audioAuthentication, restoration, transfers, fieldBounds, largeTitle, lazyRows, lazyList }
 
 @MainActor func makeScene(_ number: Int32, _ backend: any RenderBackend) -> ViewGraph {
     switch SceneNumber(rawValue: number) {
+    case .fieldBounds: return ViewGraph(rootView: FieldBoundsScreen(), backend: backend)
+    case .largeTitle: return ViewGraph(rootView: LargeTitleScreen(), backend: backend)
+    case .lazyRows, .lazyList: return ViewGraph(rootView: LazyRowsScreen(inList: number == SceneNumber.lazyList.rawValue), backend: backend)
     case .transfers: return ViewGraph(rootView: TransferChecks(), backend: backend)
     case .restoration: return ViewGraph(rootView: RestorationCheck(), backend: backend)
     case .audioAuthentication:
