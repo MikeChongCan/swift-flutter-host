@@ -26,6 +26,18 @@ Behaviour and update counts are checked against **real SwiftUI**, not against ou
 
 `PARITY_REPORT=1 swift test --filter ParityTests` prints a side-by-side table.
 
+## iOS layout (Gate 5)
+
+The Gate 5 fixture records 30 SwiftUI screens on iOS. Each screen runs in ten viewport profiles that cover phone, landscape, tablet, split window and fold cover/open sizes, plus right-to-left layout and accessibility text size 2. The recorder embeds each viewport in an iPad simulator with the matching UIKit size classes. The fold profiles represent window dimensions.
+
+1. On a Mac, boot an iPad simulator with `simslim boot <udid>`.
+2. From the repository root, run `super-build slot -- tests/gate5/ios/record.sh <udid>`. The recorder writes `tests/gate5/ios-layout.json`.
+3. On Linux with Swift and Flutter installed, run `tests/gate5/check.sh`. It builds the Swift library and mounts the same screens in `SwiftView` with the bundled font. The test resizes each live graph through all ten profiles. Each marked rectangle must have the same identity and be within 2 pt for x, y, width and height.
+
+The Flutter session derives the horizontal size class from its viewport width (compact below 600 logical pixels) and the vertical class from its height (compact below 480). Both update when the viewport changes. Stacks, grids and custom layouts place subviews using leading-to-trailing coordinates. The engine converts those positions to physical frames using the container's layout direction. `LayoutSubviews.layoutDirection` reports that direction during measurement and placement.
+
+Dynamic Type uses the point size and baseline distance for each phone text style. The text, symbol and field layouts share that font resolution. A custom font with `relativeTo:` scales by the selected style's baseline distance.
+
 ## Adding a scenario
 
 1. Add views/models and a `ParityScenario` to `Parity/Scenarios/Scenarios.swift`
