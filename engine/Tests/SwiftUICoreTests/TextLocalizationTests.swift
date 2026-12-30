@@ -149,6 +149,12 @@ struct TextLocalizationTests {
     }
 
     @Test func languagePacksAnswerTheMainBundleFirst() throws {
+        // The fixture supplies only de.lproj. Select it as the app would at launch.
+        _AppLocale.set(identifier: "de")
+        defer {
+            _AppLocale._setPackBundles([])
+            _AppLocale.clear()
+        }
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("pack-\(UUID().uuidString)")
         for (source, strings) in [("App", "\"Pack Hello %@\" = \"Hallo %@\";\n"),
                                   ("Kit", "\"Pack Hello %@\" = \"Kit %@\";\n\"Pack Cancel\" = \"Abbrechen\";\n")] {
@@ -156,10 +162,7 @@ struct TextLocalizationTests {
             try FileManager.default.createDirectory(at: lproj, withIntermediateDirectories: true)
             try strings.write(to: lproj.appendingPathComponent("Localizable.strings"), atomically: true, encoding: .utf8)
         }
-        defer {
-            _AppLocale._setPackBundles([])
-            try? FileManager.default.removeItem(at: root)
-        }
+        defer { try? FileManager.default.removeItem(at: root) }
         let name = "Ana"
         #expect(Text("Pack Hello \(name)").plainString == "Pack Hello Ana")
         _AppLocale._setPackBundles(try ["App", "Kit"].map { try #require(Bundle(path: root.appendingPathComponent($0).path)) })
