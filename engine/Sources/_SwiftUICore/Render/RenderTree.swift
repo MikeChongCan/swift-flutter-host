@@ -322,6 +322,12 @@ public struct RenderActions {
     /// Items dropped (platform item providers, e.g. `NSItemProvider`) at a local location.
     /// Returns whether the drop was accepted.
     public var drop: (@MainActor (_ providers: [AnyObject], _ location: CGPoint) -> Bool)?
+    var activeDropTypes: (@MainActor () -> [String])?
+    var dropValidation: (@MainActor (CGPoint) -> Bool)?
+    var dropProposal: (@MainActor (CGPoint) -> DropOperation?)?
+    var dropObserver: (@MainActor (DropSession) -> Void)?
+    var dragItems: (@MainActor () -> _DragPayload?)?
+    @_spi(FlutterBackend) public var isDragPreview = false
     /// Drag source: makes the item provider (`NSItemProvider` on Apple platforms) for a drag.
     public var dragItem: (@MainActor () -> AnyObject?)?
     /// Tooltip (`.help`).

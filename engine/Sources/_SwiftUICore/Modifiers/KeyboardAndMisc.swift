@@ -150,19 +150,32 @@ struct _PasteCommandModifier: PlatformEffectModifier {
 struct TransferableDropHandler<T: Transferable>: _DropHandler {
     let action: @MainActor ([T], CGPoint) -> Bool
     let isTargeted: @MainActor (Bool) -> Void
+    var sessionAction: (@MainActor ([T], DropSession) -> Void)? = nil
     func targeted(_ value: Bool) { isTargeted(value) }
     func updated(location: CGPoint) {}
     func perform(providers: [AnyObject], location: CGPoint, types: [String]) -> Bool {
         let providers = providers.compactMap { $0 as? NSItemProvider }
         guard !providers.isEmpty else { return false }
-        let action = UncheckedSendable(action)
+        let interaction = DragSessions.interaction
+        let session = interaction?.dropped ?? DropSession(id: .init(), phase: .ended(.copy),
+            localSession: nil, suggestedOperations: [.copy], itemsCount: providers.count, location: location, size: .zero)
+        let send: @MainActor ([T]) -> Bool = { items in
+            if let sessionAction {
+                sessionAction(items, session)
+                return true
+            }
+            return action(items, location)
+        }
+        if let values = interaction?.localValues as? [T], !values.isEmpty { return send(values) }
+        interaction?.waitForImport()
         let boxes = UncheckedSendable(providers)
         Task { @MainActor in
             var items: [T] = []
             for provider in boxes.value {
                 if let item = await Self.load(provider) { items.append(item) }
             }
-            if !items.isEmpty { _ = action.value(items, location) }
+            if !items.isEmpty { _ = send(items) }
+            interaction?.imported()
         }
         return true
     }
@@ -179,23 +192,33 @@ struct TransferableDropHandler<T: Transferable>: _DropHandler {
 
 extension View {
     public func draggable<T: Transferable>(_ payload: @autoclosure @escaping () -> T) -> some View {
-        modifier(_DragModifier(makeItem: {
-            let provider = NSItemProvider()
-            let value = UncheckedSendable(payload())
-            provider.register(value.value)
-            return provider
-        }))
+        modifier(_DragSource { _ in _DragPayload(items: [payload()]) })
     }
 
     public func draggable<T: Transferable, V: View>(_ payload: @autoclosure @escaping () -> T, @ViewBuilder preview: () -> V) -> some View {
-        draggable(payload())
+        modifier(_DragSource(preview: AnyView(preview())) { _ in _DragPayload(items: [payload()]) })
     }
 
     public func dropDestination<T: Transferable>(for payloadType: T.Type = T.self, action: @escaping @MainActor (_ items: [T], _ location: CGPoint) -> Bool, isTargeted: @escaping @MainActor (Bool) -> Void = { _ in }) -> some View {
-        // Transferable doesn't expose its content types; accept the common ones and let the
-        // payload type's import decide.
-        let types = [UTType.fileURL, .url, .utf8PlainText, .plainText, .data, .image, .item].map(\.identifier)
-        return modifier(_DropModifier(types: types, isTargeted: nil, delegate: TransferableDropHandler(action: action, isTargeted: isTargeted)))
+        modifier(_DropDestination(types: dropTypes(for: T.self), isTargeted: nil, delegate: TransferableDropHandler(action: action, isTargeted: isTargeted)))
+    }
+
+    public func dropDestination<T: Transferable>(for type: T.Type = T.self, isEnabled: Bool = true, action: @escaping @MainActor ([T], DropSession) -> Void) -> some View {
+        let delegate = TransferableDropHandler<T>(action: { _, _ in false }, isTargeted: { _ in }, sessionAction: action)
+        return modifier(_DropDestination(types: isEnabled ? dropTypes(for: T.self) : [], isTargeted: nil, delegate: delegate))
+    }
+
+    private func dropTypes<T: Transferable>(for type: T.Type) -> [String] {
+        if type == String.self { return [UTType.plainText.identifier] }
+        if type == URL.self { return [UTType.url.identifier] }
+        #if canImport(ObjectiveC)
+        if #available(macOS 15.2, iOS 18.2, tvOS 18.2, watchOS 11.2, visionOS 2.2, *) {
+            return T.importedContentTypes().map(\.identifier)
+        }
+        return [UTType.item.identifier]
+        #else
+        return T._importedContentTypes.map(\.identifier)
+        #endif
     }
 }
 #endif
