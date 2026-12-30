@@ -48,6 +48,10 @@ the top view first. Replacing the data path programmatically discards the direct
 In a floating sheet, the navigation bar shows the sheet material at the top of the list. As rows
 scroll behind the title, the bar gains an opaque backing so the heading and actions stay legible.
 
+At the top of a full-page vertical `ScrollView`, a color applied with `.background(Color.blue)`
+extends behind a large navigation title. Scrolling restores the bar backing. Use
+`.background(Color.blue, ignoresSafeAreaEdges: [])` to keep the fill inside the content area.
+
 On mobile, a sidebar list and its navigation title share the page background. Each section has an inset
 card with separators between its rows. A standalone row after a section stays outside that card, even
 when the section has no footer. A nil row background uses the card fill. An explicit
