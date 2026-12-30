@@ -1,6 +1,8 @@
 # String Catalogs and localized resources
 
-On Android and Linux, the framework reads the `.strings` and `.stringsdict` tables that Xcode makes from a String Catalog. It can also read a version 1.0 `.xcstrings` file copied to the root of a bundle's resource directory. Use one file per table, such as `Localizable.xcstrings` or `Messages.xcstrings`. A Swift package can declare `.copy("Localizable.xcstrings")` and pass `.module` as the bundle. The framework uses the compiled entry first if the bundle contains both forms.
+On Android and Linux, the framework reads the `.strings` and `.stringsdict` tables that Xcode makes from a String Catalog. It can also read a version 1.0 `.xcstrings` file in the root of a bundle's resource directory. Use one file per table, such as `Localizable.xcstrings` or `Messages.xcstrings`. The framework uses the compiled entry first if the bundle contains both forms.
+
+On Linux, a Swift package can declare `.copy("Localizable.xcstrings")` and pass `.module` as the bundle. The Android Swift build copies native libraries into the app. To use separate catalog files on Android, the app must ship the bundle, make it available on disk and pass its URL or `Bundle` to the localized string API.
 
 The portable reader accepts strings, cardinal plurals, plural substitutions and the `other` device variant. An unrecognized catalog version or a variation with no supported default writes a diagnostic. Android and Linux use the Foundation ICU data for decimal plural forms. Whole numbers keep their full precision. An explicit `zero` form applies to an integer zero.
 

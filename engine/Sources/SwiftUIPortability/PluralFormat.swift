@@ -233,6 +233,29 @@ package struct PluralFormat: Equatable {
         self.language = language
     }
 
+    /// A plural form may omit an argument, leaving a position like `%2$@` with no `%1$`.
+    /// swift-corelibs-foundation can read the wrong C argument across that gap.
+    package static func fill(_ format: String, locale: Locale?, arguments: [CVarArg]) -> String {
+        if format.contains("$") {
+            let parts = Spec.parse(format)
+            var filled = ""
+            var values: [CVarArg] = []
+            for part in parts {
+                switch part {
+                case .literal(let text):
+                    filled += text
+                case .spec(let index, let conversion, _) where arguments.indices.contains(index) && !conversion.contains("*"):
+                    filled += "%\(conversion)"
+                    values.append(arguments[index])
+                default:
+                    return String(format: format, locale: locale, arguments: arguments)
+                }
+            }
+            return String(format: filled, locale: locale, arguments: values)
+        }
+        return String(format: format, locale: locale, arguments: arguments)
+    }
+
     package init(format: String, variables: [String: [String: String]], language: String) {
         self.format = format
         self.variables = variables

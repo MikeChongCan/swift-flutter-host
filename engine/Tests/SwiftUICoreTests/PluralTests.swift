@@ -77,7 +77,7 @@ struct PluralTests {
             variables: ["files": ["one": "a file", "other": "%lld files"]], language: "en")
         let one = format.resolved { $0 == 0 ? 1 : nil }
         #expect(one == "a file in %2$@")
-        #expect(String(format: one, 1 as Int64, "src") == "a file in src")
+        #expect(PluralFormat.fill(one, locale: Locale(identifier: "en"), arguments: [1 as Int64, "src"]) == "a file in src")
         #expect(String(format: format.resolved { $0 == 0 ? 3 : nil }, 3 as Int64, "src") == "3 files in src")
     }
 

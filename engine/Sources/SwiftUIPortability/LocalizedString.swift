@@ -209,7 +209,7 @@ extension String {
         _ format: String, arguments: [LocalizationValue.Argument], hasFormatting: Bool, locale: Locale?
     ) -> String {
         guard hasFormatting else { return format }
-        return String(format: format, locale: locale, arguments: arguments.map(\.cVarArg))
+        return PluralFormat.fill(format, locale: locale, arguments: arguments.map(\.cVarArg))
     }
 }
 

@@ -354,7 +354,7 @@ enum LocalizedTextResolver {
             case .other: return false
             }
         }) {
-            return String(format: format, locale: locale, arguments: arguments)
+            return PluralFormat.fill(format, locale: locale, arguments: arguments)
         }
         reportMismatch(format, arguments)
         // Each conversion as its argument's text, in order (positions honored).
