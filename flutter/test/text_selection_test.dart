@@ -76,6 +76,61 @@ void main() {
     expect(library.edits, isEmpty);
   });
 
+  testWidgets('dragging both touch handles extends the word copied by the toolbar', (tester) async {
+    const value = 'Gate code L73';
+    final writer = Writer();
+    writer
+      ..node(1, 1, [60, 140, 380, 24], () => _content(writer, value))
+      ..children(0, [1]);
+    await mount(tester, writer);
+    await tester.longPressAt(letter(1, 6));
+    await tester.pumpAndSettle();
+    expect(find.text('Copy'), findsOneWidget);
+
+    final node = host.scene.nodes[1]!;
+    final (shift, _) = node.selectionPlacement;
+    final layout = node.painting!.selectionLayout(host.scene.pixelRatio);
+    Future<void> moveHandle(int from, int to, {required bool trailing}) async {
+      Offset handle(int index) => node.position + shift + layout.pointAt(index, trailing: trailing).offset;
+      final gesture = await tester.startGesture(handle(from));
+      await gesture.moveTo(handle(to));
+      await tester.pump();
+      await gesture.up();
+      await tester.pumpAndSettle();
+    }
+
+    await moveHandle(5, 0, trailing: false);
+    await moveHandle(9, value.length, trailing: true);
+    await tester.tap(find.text('Copy'));
+    await tester.pumpAndSettle();
+    expect(copied, value);
+    expect(tester.testTextInput.isVisible, isFalse);
+    expect(library.edits, isEmpty);
+  });
+
+  testWidgets('replacing a selected label dismisses its old toolbar', (tester) async {
+    final writer = Writer();
+    writer
+      ..node(1, 1, [20, 140, 280, 24], () => _content(writer, 'room code'))
+      ..children(0, [1]);
+    await mount(tester, writer);
+    await tester.longPressAt(letter(1, 6));
+    await tester.pumpAndSettle();
+    expect(find.text('Copy'), findsOneWidget);
+
+    final update = Writer()..op(2, 1)..u8(1);
+    _content(update, 'new');
+    library.batch(update.batch());
+    host.frame();
+    await tester.pumpAndSettle();
+    expect(find.text('Copy'), findsNothing);
+    await tester.longPressAt(letter(1, 1));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Copy'));
+    await tester.pumpAndSettle();
+    expect(copied, 'new');
+  });
+
   testWidgets('the keyboard selects and copies styled text with its Unicode intact', (tester) async {
     const value = 'Bold\n👩🏾‍💻 café';
     final writer = Writer();

@@ -42,7 +42,12 @@ class TextSelectionSurfaces extends StatelessWidget {
             child: Transform(
               transform: transform,
               child: DefaultTextEditingShortcuts(
-                child: SelectionArea(child: _SelectableText(node, scene.pixelRatio)),
+                // SelectionArea owns the handles and toolbar. Retire them with the string
+                // their offsets refer to, even if Swift reuses the same scene node.
+                child: SelectionArea(
+                  key: ValueKey(node.text!.string),
+                  child: _SelectableText(node, scene.pixelRatio),
+                ),
               ),
             ),
           ),
@@ -67,7 +72,7 @@ class _SelectableText extends LeafRenderObjectWidget {
   @override
   void updateRenderObject(BuildContext context, _RenderSelectableText renderObject) {
     renderObject
-      ..update(node, scale, _color(context))
+      ..update(scale, _color(context))
       ..registrar = SelectionContainer.maybeOf(context);
   }
 }
@@ -75,27 +80,19 @@ class _SelectableText extends LeafRenderObjectWidget {
 class _RenderSelectableText extends RenderBox with Selectable, SelectionRegistrant {
   _RenderSelectableText(this._node, this._scale, this._color) : _text = _node.text!.string;
 
-  SceneNode _node;
+  final SceneNode _node;
   double _scale;
   Color _color;
-  String _text;
+  final String _text;
   TextSelection? _selection;
   TextRange? _dragAnchor;
   LayerLink? _start, _end;
   bool _disposed = false;
   final _geometry = ValueNotifier(const SelectionGeometry(status: SelectionStatus.none, hasContent: true));
 
-  void update(SceneNode node, double scale, Color color) {
-    final text = node.text!.string;
-    if (!identical(node, _node) || text != _text) {
-      _node.setTextSelection(null, _color);
-      _selection = null;
-      _dragAnchor = null;
-    }
-    _node = node;
+  void update(double scale, Color color) {
     _scale = scale;
     _color = color;
-    _text = text;
     markNeedsLayout();
   }
 
