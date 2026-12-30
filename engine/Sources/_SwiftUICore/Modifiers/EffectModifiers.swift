@@ -116,7 +116,8 @@ extension PlatformEffectModifier {
             let properties = Attribute<AccessibilityProperties>(inputs.subgraph, isEqual: { $0 == $1 }) {
                 var value = inherited?.value ?? AccessibilityProperties()
                 value.isDisabled = value.isDisabled || !environment.value.isEnabled
-                if value.children == nil { value.children = .combine }
+                // Leave automatic grouping to the reader, which can see the
+                // controls in the rendered label. Preserve explicit grouping.
                 if !value.isDisabled && !value.actions.contains(where: { $0.kind == .standard(.showMenu) }) {
                     value.actions.append(AccessibilityActionHandler(kind: .standard(.showMenu)) { show(nil) })
                 }

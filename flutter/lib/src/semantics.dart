@@ -109,6 +109,7 @@ class SpokenElement {
 
   /// What an activation does.
   Deed? tap;
+  bool _menuOnChildren = false;
 
   /// Of a combined element: what the views in it do besides that.
   final others = <(SpokenAction, String, Deed)>[];
@@ -157,7 +158,11 @@ class SpokenElement {
     VoidCallback? own(SpokenAction action) => run(deeds.where((deed) => deed.$1 == action).firstOrNull?.$3);
     if (own(SpokenAction.activate) ?? run(tap) case final activate? when isEnabled) config.onTap = activate;
     if (own(SpokenAction.escape) case final escape?) config.onDismiss = escape;
-    if (own(SpokenAction.showMenu) case final showMenu?) config.onLongPress = showMenu;
+    // An otherwise empty parent with a long press would be an extra unnamed
+    // Android accessibility target alongside the buttons offering that menu.
+    if (own(SpokenAction.showMenu) case final showMenu? when !_menuOnChildren || spoken.isNotEmpty) {
+      config.onLongPress = showMenu;
+    }
     if (own(SpokenAction.increment) case final increment?) {
       config.onIncrease = increment;
       // Flutter wants the value after the step too. Only the app knows it, and it says so when the step is done.
@@ -357,6 +362,19 @@ class _Surroundings {
 }
 
 class _Reader {
+  /// Preserve the button's own role, value, identifier and activation. A name
+  /// placed on the menu itself can name one button, but not several siblings.
+  bool _preserveMenuButtons(SceneNode parent) {
+    final named = parent.accessibility?.label != null || parent.accessibility?.value != null;
+    var count = 0;
+    bool visit(SceneNode node) {
+      if (node._isSilent) return false;
+      if (node.isRealButton) return !named || ++count > 1;
+      return !node.isOneStop && node.children.any(visit);
+    }
+    return parent.children.any(visit);
+  }
+
   List<SpokenElement> read(SceneNode root) {
     final result = <SpokenElement>[];
     for (final start in modalScope(root)) {
@@ -391,10 +409,15 @@ class _Reader {
       if (element() case final field?) result.add(field..label = node.ownName!);
       return;
     }
-    if (node.isOneStop) {
+    // A context menu can surround a label, one button or a row of buttons.
+    // Only an explicit combine should turn sibling buttons into named actions.
+    final automaticMenu = node.gesture?.hasMenu == true && node.accessibility?._children == 0;
+    final menuLabel = automaticMenu && !_preserveMenuButtons(node);
+    if (node.isOneStop || menuLabel) {
       final stop = element();
       if (stop == null) return;
-      final said = node.accessibility, others = <SceneNode>[], combines = said?.combinesChildren ?? false;
+      final said = node.accessibility, others = <SceneNode>[];
+      final combines = menuLabel || said?.combinesChildren == true;
       if (said?.ignoresChildren ?? false) {
         stop.label = node.ownName ?? '';
       } else {
@@ -448,6 +471,23 @@ class _Reader {
     if (!isGroup) return;
     final group = element();
     if (group == null) return;
+    if (automaticMenu) {
+      // A reader on any enabled button can still invoke the surrounding menu.
+      final menu = node.deeds.where((deed) => deed.$1 == SpokenAction.showMenu).firstOrNull;
+      void offer(SpokenElement child) {
+        if (menu != null && child.isButton && child.isEnabled &&
+            !child.node.deeds.any((deed) => deed.$1 == SpokenAction.showMenu)) {
+          child.others.add(menu);
+          group._menuOnChildren = true;
+        }
+        for (final nested in child.children) {
+          offer(nested);
+        }
+      }
+      for (final child in children) {
+        offer(child);
+      }
+    }
     // A gesture on one label keeps its actions on that label. A form or
     // another control retains its own stops and the gesture surrounds it.
     if (node.gesture?.touchFlags != null && node.accessibility?.containsChildren != true && children.length == 1 &&
