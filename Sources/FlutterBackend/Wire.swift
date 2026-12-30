@@ -7,7 +7,7 @@ import _SwiftUICore
 enum Wire {
     static let magic: UInt32 = 0x3142_4653 // "SFB1"
     static let major: UInt16 = 2
-    static let minor: UInt16 = 6
+    static let minor: UInt16 = 7
 
     /// The byte before a text's spacing. Each feature has its own bit; `_TextFlag` in text.dart has the same list.
     enum TextFlag {

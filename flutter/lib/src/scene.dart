@@ -163,11 +163,14 @@ class GestureContent {
       final count = reader.u8();
       extraHolds = [for (var i = 0; i < count; i++) (reader.f32(), reader.f32())];
     }
+    if (touchFlags! & 128 != 0) inputKinds = reader.u8();
   }
 
   List<(double, double)> extraHolds = const [];
 
   int? touchFlags;
+  int inputKinds = 15;
+  bool get spatial => (touchFlags ?? 0) & 64 != 0;
   double drag = -1, hold = -1, tolerance = 0;
   bool get high => (touchFlags ?? 0) & 1 != 0;
   bool get simultaneous => (touchFlags ?? 0) & 2 != 0;
@@ -681,7 +684,8 @@ class Scene {
   int get glassSheetCount => _sheets.where((node) => node.sheetGlassRadius != null).length;
   bool get hasGlassSheets => _sheets.any((node) => node.sheetGlassRadius != null);
   final _movingRows = <SceneNode>{};
-  bool get hasTouch => _gestures.any((node) => node.gesture?.touchFlags != null);
+  bool get hasTouch => _gestures.any((node) => node.gesture?.touchFlags != null && !node.gesture!.spatial);
+  bool get hasSpatial => _gestures.any((node) => node.gesture?.spatial == true);
   bool get hasGestures => _gestures.isNotEmpty || _dragSources.isNotEmpty;
 
   /// A tap away from the row closes it, except on a layer in front of its list.

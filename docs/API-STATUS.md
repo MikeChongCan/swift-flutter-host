@@ -10,16 +10,16 @@ Made by `tools/api-status.sh`; do not edit by hand. Compared with the public, no
 |---|---|
 | View modifiers, by name (`padding`) | **374 of 403 (93%)** |
 | of these, modifiers that compile but **do nothing** | 17, of which 16 are reported to the app |
-| View modifiers, each form (`padding(_:_:)`) | 513 of 556 (92%) |
+| View modifiers, each form (`padding(_:_:)`) | 516 of 556 (93%) |
 | Views (types that conform to `View`) | **96 of 120 (80%)** |
-| All types and protocols | 585 of 726 (81%) |
-| Their members: functions, properties, initializers | 2635 of 4645 (57%) |
+| All types and protocols | 593 of 726 (82%) |
+| Their members: functions, properties, initializers | 2673 of 4645 (58%) |
 
 A form counts when its name and argument labels are the same. Two forms that differ only in types count as one. Members that the engine gives in another way (for example from a protocol) count as missing, so the last row is a lower limit. The engine is read as built for macOS, plus the UIKit bridge re-exported on Android, Linux and Windows and the types and modifiers specific to other systems.
 
 ## 2. Drawn by Flutter: does it show?
 
-**129 of 133** often used views and modifiers are taken without a report. This is a sample that we chose, not a share of the whole API. `StatusTests` measures it: it shows each one and collects what the Flutter backend reports as missing. No report does not prove that the picture is right.
+**131 of 135** often used views and modifiers are taken without a report. This is a sample that we chose, not a share of the whole API. `StatusTests` measures it: it shows each one and collects what the Flutter backend reports as missing. No report does not prove that the picture is right.
 
 | View or modifier | Flutter backend |
 |---|---|
@@ -105,6 +105,8 @@ A form counts when its name and argument labels are the same. Two forms that dif
 | onTapGesture | no report |
 | onLongPressGesture | no report |
 | gesture(DragGesture) | no report |
+| gesture(SpatialEventGesture) | no report |
+| onTapGesture(inputKinds:) | no report |
 | allowsHitTesting | no report |
 | contentShape | no report |
 | contextMenu | no report |
@@ -223,15 +225,15 @@ A form counts when its name and argument labels are the same. Two forms that dif
 
 </details>
 
-<details><summary>Other types: 117</summary>
+<details><summary>Other types: 109</summary>
 
-`AXChartDescriptorRepresentable`, `AccessibilityAttachmentModifier`, `AccessibilityRotorContent`, `Animatable()`, `AnimatableIgnored()`, `AnimatableValues`, `AnyGesture`, `AnyScrollTargetBehavior`, `AssistiveAccess`, `AttributedTextFormatting`, `AttributedTextFormattingDefinition`, `AttributedTextValueConstraint`, `AutomaticPresentationSizing`, `ColorMatrix`, `ControlWidget`, `ControlWidgetConfiguration`, `ControlWidgetConfigurationBuilder`, `ControlWidgetTemplate`, `ControlWidgetTemplateBuilder`, `DefaultToolbarItem`, `DismissBehavior`, `Document`, `DocumentBaseBox`, `DocumentConfiguration`, `DocumentCreationContext`, `DocumentCreationSource`, `DocumentGroupLaunchScene`, `DocumentLaunchGeometryProxy`, `DocumentReadConfiguration`, `DocumentReader`, `DocumentWriteConfiguration`, `DocumentWriter`, `DropConfiguration`, `DropSession`, `EditActions`, `EmptyContent`, `EmptyControlWidgetConfiguration`, `EmptyControlWidgetTemplate`, `EmptyWidgetConfiguration`, `EnvironmentalModifier`, `ExternalNonInteractiveAccessory`, `FetchRequest`, `FetchedResults`, `FileWrapperDocumentReader`, `FileWrapperDocumentWriter`, `FillShapeStyle`, `FittedPresentationSizing`, `FixedTextVariant`, `FormPresentationSizing`, `GestureInputKinds`, `GestureStateGesture`, `GlassEffectTransition`, `GridLayout`, `HandGestureShortcut`, `HierarchicalShapeStyleModifier`, `ImagePaint`, `IndexedIdentifierCollection`, `InterfaceOrientation`, `LayoutDirectionBehavior`, `LimitedAvailabilityConfiguration`, `LinkShapeStyle`, `MaterialActiveAppearance`, `NavigationSplitViewStyleConfiguration`, `PagePresentationSizing`, `PencilDoubleTapGestureValue`, `PencilHoverPose`, `PencilPreferredAction`, `PencilSqueezeGesturePhase`, `PencilSqueezeGestureValue`, `PreferredColorSchemeKey`, `PresentationSizingContext`, `PresentationSizingRoot`, `Preview(_:traits:_:body:)`, `Preview(_:traits:arguments:body:)`, `ReadableDocument`, `RectangleCornerInsets`, `ReorderDifference`, `ReorderableSingleCollectionIdentifier`, `RoundedRectangularShapeCorners`, `SceneAccessoryContent`, `ScrollContentOffsetAdjustmentBehavior`, `ScrollInputBehavior`, `ScrollInputKind`, `ScrollTargetBehaviorProperties`, `ScrollTargetBehaviorPropertiesContext`, `SectionedFetchRequest`, `SectionedFetchResults`, `SelectionShapeStyle`, `ShapeRole`, `SizeDependentTextVariant`, `SpacerSizing`, `SpatialEventCollection`, `SpatialEventGesture`, `State()`, `State(initialValue:)`, `State(wrappedValue:)`, `SymbolEffectTransition`, `SystemFormatStyle`, `TextAttribute`, `TextProxy`, `TextRenderer`, `TextVariantPreference`, `TimeDataSource`, `ToolbarCustomizationBehavior`, `ToolbarCustomizationOptions`, `ToolbarItemVisibilityPriority`, `ToolbarLabelStyle`, `UIHostingSceneDelegate`, `UITraitBridgedEnvironmentKey`, `URLDocumentConfiguration`, `Widget`, `WidgetBundle`, `WidgetBundleBuilder`, `WidgetConfiguration`, `WindowBackgroundShapeStyle`, `WindowManagerRole`, `WritableDocument`
+`AXChartDescriptorRepresentable`, `AccessibilityAttachmentModifier`, `AccessibilityRotorContent`, `Animatable()`, `AnimatableIgnored()`, `AnimatableValues`, `AnyScrollTargetBehavior`, `AssistiveAccess`, `AttributedTextFormatting`, `AttributedTextFormattingDefinition`, `AttributedTextValueConstraint`, `AutomaticPresentationSizing`, `ColorMatrix`, `ControlWidget`, `ControlWidgetConfiguration`, `ControlWidgetConfigurationBuilder`, `ControlWidgetTemplate`, `ControlWidgetTemplateBuilder`, `DefaultToolbarItem`, `DismissBehavior`, `Document`, `DocumentBaseBox`, `DocumentConfiguration`, `DocumentCreationContext`, `DocumentCreationSource`, `DocumentGroupLaunchScene`, `DocumentLaunchGeometryProxy`, `DocumentReadConfiguration`, `DocumentReader`, `DropConfiguration`, `DropSession`, `EditActions`, `EmptyContent`, `EmptyControlWidgetConfiguration`, `EmptyControlWidgetTemplate`, `EmptyWidgetConfiguration`, `EnvironmentalModifier`, `ExternalNonInteractiveAccessory`, `FetchRequest`, `FetchedResults`, `FileWrapperDocumentReader`, `FillShapeStyle`, `FittedPresentationSizing`, `FixedTextVariant`, `FormPresentationSizing`, `GestureStateGesture`, `GlassEffectTransition`, `GridLayout`, `HandGestureShortcut`, `HierarchicalShapeStyleModifier`, `ImagePaint`, `IndexedIdentifierCollection`, `InterfaceOrientation`, `LayoutDirectionBehavior`, `LimitedAvailabilityConfiguration`, `LinkShapeStyle`, `MaterialActiveAppearance`, `NavigationSplitViewStyleConfiguration`, `PagePresentationSizing`, `PencilDoubleTapGestureValue`, `PencilHoverPose`, `PencilPreferredAction`, `PencilSqueezeGesturePhase`, `PencilSqueezeGestureValue`, `PreferredColorSchemeKey`, `PresentationSizingContext`, `PresentationSizingRoot`, `Preview(_:traits:_:body:)`, `Preview(_:traits:arguments:body:)`, `ReadableDocument`, `RectangleCornerInsets`, `ReorderDifference`, `ReorderableSingleCollectionIdentifier`, `RoundedRectangularShapeCorners`, `SceneAccessoryContent`, `ScrollContentOffsetAdjustmentBehavior`, `ScrollInputBehavior`, `ScrollInputKind`, `ScrollTargetBehaviorProperties`, `ScrollTargetBehaviorPropertiesContext`, `SectionedFetchRequest`, `SectionedFetchResults`, `SelectionShapeStyle`, `ShapeRole`, `SizeDependentTextVariant`, `SpacerSizing`, `State()`, `State(initialValue:)`, `State(wrappedValue:)`, `SymbolEffectTransition`, `SystemFormatStyle`, `TextAttribute`, `TextProxy`, `TextRenderer`, `TextVariantPreference`, `TimeDataSource`, `ToolbarCustomizationBehavior`, `ToolbarCustomizationOptions`, `ToolbarItemVisibilityPriority`, `ToolbarLabelStyle`, `UIHostingSceneDelegate`, `UITraitBridgedEnvironmentKey`, `URLDocumentConfiguration`, `Widget`, `WidgetBundle`, `WidgetBundleBuilder`, `WidgetConfiguration`, `WindowBackgroundShapeStyle`, `WindowManagerRole`
 
 </details>
 
-<details><summary>Modifiers that are there, but not in every form: 7</summary>
+<details><summary>Modifiers that are there, but not in every form: 4</summary>
 
-`backgroundExtensionEffect`, `dragContainer`, `draggable`, `dropDestination`, `fileExporter`, `onLongPressGesture`, `onTapGesture`
+`backgroundExtensionEffect`, `dragContainer`, `draggable`, `dropDestination`
 
 </details>
 

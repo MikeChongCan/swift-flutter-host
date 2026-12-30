@@ -81,6 +81,8 @@ hidden
 onTapGesture	
 onLongPressGesture	
 gesture(DragGesture)	
+gesture(SpatialEventGesture)	
+onTapGesture(inputKinds:)	
 allowsHitTesting	
 contentShape	
 contextMenu	

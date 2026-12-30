@@ -23,6 +23,8 @@ import SwiftUIUIKit
 /// Reads the operations of a batch as Dart does.
 struct Batch {
     var destroyed: Set<Int32> = []
+    var inputKinds: [Int32: UInt8] = [:]
+    var spatial: Set<Int32> = []
     var transitionBlurs: [Int32: Float] = [:]
     var presentationScale: [Int32: Float] = [:]
     var presentationY: [Int32: Float] = [:]
@@ -268,6 +270,8 @@ struct Batch {
                             let count = Int(integer(UInt8.self))
                             at += 8 * count
                         }
+                        if flags & 64 != 0 { spatial.insert(id) }
+                        if flags & 128 != 0 { inputKinds[id] = integer(UInt8.self) }
                     case .gesture:
                         let flags = integer(UInt8.self)
                         gestures[id] = flags

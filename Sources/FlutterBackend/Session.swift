@@ -254,7 +254,10 @@ public final class Session {
 
     // MARK: Events
 
-    enum Event: Int32 { case primary = 1, submit, focusGained, focusLost, pressed, setBool, setDouble, scrolled, scrollPhase, accessibilityAction, displayCorner, localDrop, hover }
+    enum Event: Int32 {
+        case primary = 1, submit, focusGained, focusLost, pressed, setBool, setDouble, scrolled, scrollPhase, accessibilityAction, displayCorner, localDrop, hover
+        case pointerSample, stylusPose
+    }
 
     /// The views' handlers read the graph, also of a view that such a read destroys.
     func handle(_ event: Event, node id: Int32, a: Double, b: Double = 0, c: Double = 0) {
@@ -268,10 +271,15 @@ public final class Session {
             return
         }
         guard let node = backend.node(id) else { return }
+        if event == .pointerSample || event == .stylusPose {
+            deliverPointer(event, to: node, header: a, x: b, y: c)
+            return
+        }
         // A parked page has no host widget, but blur and cancellation can finish a live interaction.
         guard !node.isParkedByLayout || event == .focusLost || (event == .accessibilityAction && a == -43) else { return }
         let actions = node.actions
         switch event {
+        case .pointerSample, .stylusPose: break // Handled above, including cancellation on a parked page.
         case .hover:
             guard b.isFinite, c.isFinite else { return }
             switch a {

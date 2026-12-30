@@ -346,6 +346,10 @@ public struct PointerEvent: Sendable {
     public enum Phase: Sendable { case began, moved, ended, cancelled }
     /// Flutter delivers hold deadlines from its own event loop.
     public var hostTimed = false
+    public var inputKind: GestureInputKinds = .directTouch
+    public var contactID: Int64?
+    public var modifierKeys: EventModifiers = []
+    public var inputDevicePose: SpatialEventCollection.Event.InputDevicePose?
     public var holdDeadline = false
     public var holdDuration: Double?
     var originInSpace: (@MainActor (CoordinateSpace) -> CGPoint)?

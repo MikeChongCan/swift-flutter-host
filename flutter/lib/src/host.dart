@@ -16,7 +16,10 @@ import 'services.dart';
 import 'text.dart';
 
 /// What Swift may be told about a node (Session.Event).
-enum HostEvent { primary, submit, focusGained, focusLost, pressed, setBool, setDouble, scrolled, scrollPhase, accessibilityAction, displayCorner, localDrop, hover }
+enum HostEvent {
+  primary, submit, focusGained, focusLost, pressed, setBool, setDouble, scrolled, scrollPhase, accessibilityAction, displayCorner, localDrop, hover,
+  pointerSample, stylusPose,
+}
 
 /// Flutter's binding, with two changes: Swift's step runs in the frame before widgets are built, and messages for the input method go
 /// there by a direct call.
@@ -379,18 +382,23 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
     LogicalKeyboardKey.clear: 0xf739,
   };
 
+  // Use the same command/control mapping for keys and pointer samples.
+  int get eventModifiers {
+    final keyboard = HardwareKeyboard.instance;
+    final apple = defaultTargetPlatform == TargetPlatform.iOS || defaultTargetPlatform == TargetPlatform.macOS;
+    return (keyboard.isShiftPressed ? 1 : 0) |
+        (keyboard.isAltPressed ? 4 : 0) |
+        (keyboard.isControlPressed ? (apple ? 2 : 8) : 0) |
+        (keyboard.isMetaPressed ? (apple ? 8 : 2) : 0);
+  }
+
   KeyEventResult _key(KeyEvent event) {
     const ignored = KeyEventResult.ignored;
     if (_isClosed || event.synthesized || (!_standalone && focusedNode == null)) return ignored;
     final key = event.logicalKey;
     final scalar = _specialKeys[key] ?? (key.keyLabel.runes.length == 1 ? key.keyLabel.toLowerCase().runes.first : null);
     if (scalar == null) return ignored;
-    final keyboard = HardwareKeyboard.instance;
-    final apple = defaultTargetPlatform == TargetPlatform.iOS || defaultTargetPlatform == TargetPlatform.macOS;
-    final modifiers = (keyboard.isShiftPressed ? 1 : 0) |
-        (keyboard.isAltPressed ? 4 : 0) |
-        (keyboard.isControlPressed ? (apple ? 2 : 8) : 0) |
-        (keyboard.isMetaPressed ? (apple ? 8 : 2) : 0);
+    final modifiers = eventModifiers;
     final phase = event is KeyUpEvent ? 4 : event is KeyRepeatEvent ? 2 : 1;
     final handled = _textEvent(-70, focusedNode ?? 0, scalar.toDouble(), modifiers.toDouble(), phase.toDouble(), event.character ?? '');
     return handled ? KeyEventResult.handled : ignored;

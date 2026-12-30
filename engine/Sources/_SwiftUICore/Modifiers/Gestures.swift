@@ -14,6 +14,8 @@ public struct TouchRequirements: Equatable, Sendable {
         public var isRepresentable: Bool { Float(duration).isFinite && duration <= 9e12 }
     }
 
+    public var spatial = false
+    public var inputKinds: GestureInputKinds = .all
     public var taps = 0
     public var waitsForMoreTaps = false
     public var drag: CGFloat?
@@ -52,6 +54,7 @@ public struct TouchRequirements: Equatable, Sendable {
             result.additionalHolds = Array(deadlines.dropFirst())
         }
         result.pinch = pinch || other.pinch
+        result.spatial = spatial || other.spatial
         result.following += other.following
         return result
     }
@@ -481,6 +484,7 @@ final class _ForwardingRecognizer<Value>: _TypedRecognizer<Value> {
     init(inner: _GestureRecognizer) { self.inner = inner; super.init(); requirements = inner.requirements }
     override func handle(_ event: PointerEvent) {
         inner.handle(event)
+        if inner.state == .active { state = .active }
         if inner.state == .failed, state != .failed { finish(.failed) }
     }
     override func resume(from previous: _GestureRecognizer) {
@@ -566,6 +570,7 @@ final class _MultiRecognizer<Value>: _TypedRecognizer<Value> {
     let children: [_GestureRecognizer]
     let exclusive: Bool
     var completion: Value?
+    private var primaryContact: Int64?
     private var defersFallback: Bool {
         exclusive && children[0].requirements.taps > children[1].requirements.taps && children[1].requirements.taps > 0
     }
@@ -587,7 +592,12 @@ final class _MultiRecognizer<Value>: _TypedRecognizer<Value> {
         requirements.waitsForMoreTaps = requirements.waitsForMoreTaps || defersFallback
     }
     override func handle(_ event: PointerEvent) {
+        if requirements.spatial, event.phase == .began, primaryContact == nil {
+            primaryContact = event.contactID
+        }
         for child in children where child.state != .failed && child.state != .ended {
+            // A drag or tap paired with a spatial gesture follows just the first contact.
+            if requirements.spatial, !child.requirements.spatial, let id = event.contactID, id != primaryContact { continue }
             if let action = event.spokenAction, !child.requirements.supports(action) { continue }
             var input = event
             if event.hostTimed, event.phase == .ended, defersFallback,
@@ -598,11 +608,17 @@ final class _MultiRecognizer<Value>: _TypedRecognizer<Value> {
             if exclusive, child.state == .ended {
                 var cancel = event
                 cancel.phase = .cancelled
+                cancel.contactID = nil
                 for other in children where other !== child && other.state == .active { other.handle(cancel) }
                 break
             }
         }
-        if event.phase == .cancelled { return finish(.failed) }
+        if requirements.spatial, state != .ended,
+           children.contains(where: { $0.requirements.spatial && $0.state == .active }) {
+            state = .active
+            return
+        }
+        if event.phase == .cancelled && !requirements.spatial { return finish(.failed) }
         completeIfNeeded(atLift: event.phase == .ended && !requirements.waitsForMoreTaps)
     }
 
@@ -726,6 +742,7 @@ final class GestureSession {
 public struct _GestureModifier<G: Gesture>: PlatformEffectModifier {
     static var hasActions: Bool { true }
     let gesture: G
+    var inputKinds: GestureInputKinds = .all
     var isEnabled = true
     var priority: GesturePriority = .normal
     var isSimultaneousGesture: Bool { priority == .simultaneous }
@@ -740,6 +757,7 @@ public struct _GestureModifier<G: Gesture>: PlatformEffectModifier {
             let current = modifier.value
             var requirements = current.gesture._makeRecognizer().requirements
             requirements.priority = current.priority
+            requirements.inputKinds = current.inputKinds
             return requirements
         }
         actions.pointer = { [weak modifier] event in
@@ -750,7 +768,13 @@ public struct _GestureModifier<G: Gesture>: PlatformEffectModifier {
                     if event.phase == .ended || event.phase == .cancelled { session.recognizer?.releasePress() }
                 }
                 guard event.phase == .cancelled || modifier.value.isEnabled else { return }
-                if event.phase == .began || session.recognizer == nil || session.recognizer?.state == .ended || session.recognizer?.state == .failed {
+                if event.phase == .began, event.spokenAction == nil,
+                   modifier.value.inputKinds.intersection(event.inputKind).isEmpty { return }
+                // A new contact can join an existing SpatialEventGesture. A
+                // regular recognizer still starts afresh for each pointer.
+                let joining = event.contactID != nil && session.recognizer?.requirements.spatial == true
+                    && session.recognizer?.state == .active
+                if (event.phase == .began && !joining) || session.recognizer == nil || session.recognizer?.state == .ended || session.recognizer?.state == .failed {
                     if event.phase != .began { return }
                     let recognizer = modifier.value.gesture._makeRecognizer()
                     if let previous = session.recognizer { recognizer.resume(from: previous) }

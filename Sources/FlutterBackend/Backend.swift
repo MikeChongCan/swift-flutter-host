@@ -26,6 +26,7 @@ final class SceneNode {
     var displayedSymbol: String?
     var displayedNumber: (text: String, value: Double?)?
     var pinchStart: CGPoint?
+    var pendingStylusPose: (Int64, SpatialEventCollection.Event.InputDevicePose)?
     private let released: ReleasedNodes
 
     init(id: Int32, kind: Wire.NodeKind, released: ReleasedNodes) {
@@ -531,6 +532,18 @@ public final class FlutterBackend: RenderBackend {
             let extras = holds.dropFirst().prefix(255)
             var flags = priority | (touch.pinch ? 4 : 0) | (touch.taps > 0 ? 8 : 0) | (touch.waitsForMoreTaps ? 16 : 0)
             if !extras.isEmpty { flags |= 32 }
+            if touch.spatial {
+                flags |= 64
+                if touch.pinch || touch.hold != nil || touch.waitsForMoreTaps {
+                    report("SpatialEventGesture: combine timed or pinch recognizers using a separate simultaneousGesture", node)
+                }
+            }
+            if touch.inputKinds != .all {
+                flags |= 128
+                if touch.inputKinds.contains(.indirectTouch) {
+                    report("indirectTouch: trackpad scroll and pan signals provide no individual touch contacts", node)
+                }
+            }
             operations.u8(flags)
             operations.f32(touch.drag ?? -1)
             operations.f32(holds.first?.duration ?? -1)
@@ -542,7 +555,8 @@ public final class FlutterBackend: RenderBackend {
                     operations.f32(hold.tolerance)
                 }
             }
-            if touch.drag == nil && touch.hold == nil && touch.taps == 0 && !touch.pinch { report("gesture", node) }
+            if flags & 128 != 0 { operations.u8(UInt8(truncatingIfNeeded: touch.inputKinds.rawValue)) }
+            if touch.drag == nil && touch.hold == nil && touch.taps == 0 && !touch.pinch && !touch.spatial { report("gesture", node) }
             return
         }
         if view.kind == .gesture {

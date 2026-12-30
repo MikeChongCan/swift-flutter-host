@@ -1420,7 +1420,10 @@ class EffectNodeView: FlippedView, PlatformNodeView {
 
     private func pointer(_ phase: PointerEvent.Phase, _ event: NSEvent) {
         let location = convert(event.locationInWindow, from: nil)
-        node?.actions.pointer?(PointerEvent(phase: phase, location: location, timestamp: event.timestamp))
+        var sample = PointerEvent(phase: phase, location: location, timestamp: event.timestamp)
+        sample.inputKind = .pointer
+        sample.modifierKeys = GraphHostingView.modifiers(event.modifierFlags)
+        node?.actions.pointer?(sample)
     }
 
     override func mouseUp(with event: NSEvent) {

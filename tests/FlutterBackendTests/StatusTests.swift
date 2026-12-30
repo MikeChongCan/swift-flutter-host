@@ -107,6 +107,8 @@ private struct Sample { let name: String, view: @MainActor () -> AnyView }
     add("onTapGesture") { Text("a").onTapGesture {} }
     add("onLongPressGesture") { Text("a").onLongPressGesture {} }
     add("gesture(DragGesture)") { Text("a").gesture(DragGesture()) }
+    add("gesture(SpatialEventGesture)") { Text("a").gesture(AnyGesture(SpatialEventGesture())) }
+    add("onTapGesture(inputKinds:)") { Text("a").onTapGesture(inputKinds: .pointer) { _ in } }
     add("allowsHitTesting") { Text("a").allowsHitTesting(false) }
     add("contentShape") { Text("a").contentShape(Rectangle()).onTapGesture {} }
     add("contextMenu") { Text("a").contextMenu { Button("b") {} } }
