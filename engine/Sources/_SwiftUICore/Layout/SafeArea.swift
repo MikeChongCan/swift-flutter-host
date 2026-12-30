@@ -124,8 +124,12 @@ extension _ViewInputs {
     }
 
     func geometryProxy(for placed: ViewGeometry) -> GeometryProxy {
-        let insets = safeAreaExpansion(for: placed).physical(environment.value.layoutDirection)
-        return GeometryProxy(geometry: placed, spaces: coordinateSpaces, safeAreaInsets: insets)
+        let env = environment.value
+        let direction = env.layoutDirection
+        let insets = safeAreaExpansion(for: placed).physical(direction)
+        let cornerInsets = env._containerShape?.roundedGeometry()?.cornerInsets(for: globalLayoutFrame(placed, spaces: coordinateSpaces), direction: direction)
+        return GeometryProxy(geometry: placed, spaces: coordinateSpaces, safeAreaInsets: insets, cornerInsets: cornerInsets,
+                             reportsMissingCornerInsets: true)
     }
 
     /// An edge belongs to a view only if the frame reaches the corresponding safe boundary.

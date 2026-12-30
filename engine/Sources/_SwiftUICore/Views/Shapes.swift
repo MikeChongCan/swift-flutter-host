@@ -17,6 +17,7 @@ public struct Path: Equatable, Sendable {
     public private(set) var elements: [Element] = []
     /// The winding rule of a content shape, independent of how a view is painted.
     public internal(set) var _usesEvenOddFill = false
+    public internal(set) var _isAntialiased = true
 
     public init() {}
 
@@ -133,6 +134,8 @@ public struct Path: Equatable, Sendable {
     public func applying(_ transform: CGAffineTransform) -> Path {
         func map(_ p: CGPoint) -> CGPoint { p.applying(transform) }
         var copy = Path()
+        copy._usesEvenOddFill = _usesEvenOddFill
+        copy._isAntialiased = _isAntialiased
         copy.elements = elements.map {
             switch $0 {
             case .move(let p): return .move(to: map(p))
@@ -372,6 +375,7 @@ public struct _ShapeView<S: Shape, Style: ShapeStyle>: ShapeView {
     let style: Style
     let stroke: StrokeStyle?
     var fillStyle = FillStyle()
+    var antialiasingDiagnostic: String?
 
     public var body: Never { primitiveBody(Self.self) }
 
@@ -379,9 +383,9 @@ public struct _ShapeView<S: Shape, Style: ShapeStyle>: ShapeView {
         let inputs = inputs.with(path: typeName(S.self))
         let environment = inputs.environment
         let geometry = inputs.geometry
+        let spaces = inputs.coordinateSpaces
         let backend = inputs.host.renderer.backend
         let supportsCustomPaint = backend.supportsCompositing
-        let services = inputs.services
         let viewPath = inputs.path
         // Animatable shapes (trim, custom animatableData) interpolate per frame.
         // Layout measures the target shape; drawing uses the animated one (the same attribute when
@@ -393,7 +397,6 @@ public struct _ShapeView<S: Shape, Style: ShapeStyle>: ShapeView {
             let size = geometry.value.size
             var env = environment.value
             env._shapeRole = shapeView.stroke == nil ? S.role : .stroke
-            let paint = shapeView.style._resolvePaint(in: env)
             let direction = env.layoutDirection
             var path = shape.value.path(in: CGRect(origin: .zero, size: size), layoutDirection: direction)
             if shape.value is ContainerRelativeShape || (shape.value as? _InsetShape<ContainerRelativeShape>) != nil,
@@ -403,10 +406,29 @@ public struct _ShapeView<S: Shape, Style: ShapeStyle>: ShapeView {
             }
             if let concentric = shape.value as? ConcentricRectangle, concentric.corners.usesContainer {
                 if let source = env._containerShape?.roundedGeometry() {
-                    path = concentric.path(in: geometry.value, direction: direction, container: source)
+                    let frame = globalLayoutFrame(geometry.value, spaces: spaces)
+                    path = concentric.path(in: ViewGeometry(origin: frame.origin, size: frame.size, proposal: geometry.value.proposal),
+                                         direction: direction, container: source)
                 } else {
                     backend.reportUnsupported("ConcentricRectangle: no rounded container geometry", path: viewPath)
                 }
+            }
+            let style = (shapeView.style as? AnyShapeStyle)?.base ?? shapeView.style
+            let material = (style as? Material)
+                ?? (style is ForegroundStyle ? env.foregroundStyle?.base as? Material : nil)
+                ?? (style is BackgroundStyle ? env.backgroundStyle?.base as? Material : nil)
+            let paint: ResolvedPaint
+            if let material {
+                let appearance = material.surface(in: env)
+                if supportsCustomPaint, shapeView.stroke == nil, shapeView.fillStyle.isAntialiased, !shapeView.fillStyle.isEOFilled {
+                    return .effect(.glassSurface(ResolvedGlassEffect(path: path, pathSize: size, variant: appearance.variant,
+                        containerID: 0, spacing: 0, union: nil, shape: ObjectIdentifier(S.self), transition: .identity,
+                        interactive: false, tint: appearance.tint, dark: env.colorScheme == .dark)))
+                }
+                backend.reportUnsupported("Material: live backdrop requires an eligible Flutter shape fill", path: viewPath)
+                paint = .color(appearance.tint)
+            } else {
+                paint = shapeView.style._resolvePaint(in: env)
             }
             var gradient: ResolvedGradient?
             var color: Color.Resolved?
@@ -418,25 +440,15 @@ public struct _ShapeView<S: Shape, Style: ShapeStyle>: ShapeView {
                 if supportsCustomPaint { customPaint = paint } else { color = paint.colorValue }
             }
             var shadow = shapeView.style._resolveShadow(in: env)
-            if !shapeView.fillStyle.isAntialiased {
-                backend.reportUnsupported("shape drawing without antialiasing", path: viewPath)
-            }
-            if shapeView.stroke == nil, shapeView.fillStyle.isEOFilled {
-                if supportsCustomPaint {
-                    path._usesEvenOddFill = true
-                    var state = DrawingState()
-                    if let shadow {
-                        if shadow.isInner {
-                            backend.reportUnsupported("ShapeStyle.shadow: inner shadow with an even-odd fill", path: viewPath)
-                        } else {
-                            state.filters = [.shadow(shadow)]
-                        }
-                    }
-                    let recorder = DrawingRecorder(size: size, services: services)
-                    recorder.append(.fill(path, paint), state: state)
-                    return .drawing(recorder.commands)
+            let antialiasing = shapeView.antialiasingDiagnostic ?? (shapeView.fillStyle.isAntialiased ? nil : "fill antialiased: false")
+            if backend.supportsShapeDrawingOptions {
+                path._isAntialiased = antialiasing == nil
+                path._usesEvenOddFill = shapeView.stroke == nil && shapeView.fillStyle.isEOFilled
+            } else {
+                if let antialiasing { backend.reportUnsupported(antialiasing, path: viewPath) }
+                if shapeView.fillStyle.isEOFilled {
+                    backend.reportUnsupported("FillStyle: even-odd fill requires the Flutter renderer", path: viewPath)
                 }
-                backend.reportUnsupported("FillStyle: even-odd fill requires the Flutter renderer", path: viewPath)
             }
             if shadow?.isInner == true, !supportsCustomPaint {
                 UnsupportedNotes.shared.add("ShapeStyle.shadow: inner shadows require the Flutter renderer")

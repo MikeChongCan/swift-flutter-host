@@ -7,7 +7,7 @@ import SwiftUISymbols
 enum Wire {
     static let magic: UInt32 = 0x3142_4653 // "SFB1"
     static let major: UInt16 = 2
-    static let minor: UInt16 = 11
+    static let minor: UInt16 = 12
 
     /// The byte before a text's spacing. Each feature has its own bit; `_TextFlag` in text.dart has the same list.
     enum TextFlag {
@@ -322,12 +322,16 @@ struct ByteWriter {
         let style = shape.customPaint ?? shape.gradient.map(ResolvedPaint.gradient)
         paint(style == nil ? shape.fill.map(ResolvedPaint.color) : shape.strokeStyle == nil ? style : nil)
         paint(style == nil ? shape.stroke.map(ResolvedPaint.color) : shape.strokeStyle == nil ? nil : style)
-        strokeStyle(shape.strokeStyle ?? StrokeStyle(lineWidth: shape.lineWidth), width: shape.lineWidth)
+        strokeStyle(shape.strokeStyle ?? StrokeStyle(lineWidth: shape.lineWidth), width: shape.lineWidth,
+                    antialiased: shape.path._isAntialiased, evenOdd: shape.path._usesEvenOddFill)
     }
 
-    mutating func strokeStyle(_ style: StrokeStyle, width: CGFloat) {
+    mutating func strokeStyle(_ style: StrokeStyle, width: CGFloat, antialiased: Bool = true, evenOdd: Bool = false) {
         f32(width)
-        u8(style.lineCap == .butt ? 0 : style.lineCap == .round ? 1 : 2)
+        var cap: UInt8 = style.lineCap == .butt ? 0 : style.lineCap == .round ? 1 : 2
+        if !antialiased { cap |= 0x80 }
+        if evenOdd { cap |= 0x40 }
+        u8(cap)
         u8(style.lineJoin == .miter ? 0 : style.lineJoin == .round ? 1 : 2)
         f32(style.miterLimit)
         f32(style.dashPhase)

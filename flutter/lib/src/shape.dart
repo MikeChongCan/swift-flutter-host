@@ -2,6 +2,9 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:flutter/painting.dart' show MatrixUtils;
+import 'package:flutter/widgets.dart' show Matrix4;
+
 import 'draw_effects.dart';
 import 'mesh.dart';
 import 'shader.dart';
@@ -74,15 +77,15 @@ class WirePath {
     final x = size.width / original.width, y = size.height / original.height;
     final oval = _oval;
     return WirePath._(
-      _commands.transform(WirePaint._moved(ui.Offset.zero, x, y)),
+      _commands.transform(WirePaint._moved(ui.Offset.zero, x, y))..fillType = _commands.fillType,
       oval == null ? null : ui.Rect.fromLTRB(oval.left * x, oval.top * y, oval.right * x, oval.bottom * y),
     );
   }
 
   void draw(ui.Canvas canvas, ui.Paint paint) {
     final oval = _oval;
-    if (oval == null) {
-      canvas.drawPath(_commands, paint);
+    if (oval == null || !paint.isAntiAlias) {
+      canvas.drawPath(path, paint);
     } else if ((oval.width - oval.height).abs() < 1e-6 && (paint.style == ui.PaintingStyle.fill || paint.strokeWidth < oval.width)) {
       // Impeller shades both edges of a solid circle directly.
       canvas.drawCircle(oval.center, oval.width / 2, paint);
@@ -271,45 +274,61 @@ class WirePaint {
 }
 
 class WireShape {
-  WireShape.readCanvas(WireReader reader, ShaderPrograms programs, {required bool isStroke})
+  WireShape.readCanvas(WireReader reader, this._programs, {required bool isStroke})
     : _isCanvas = true,
       _outline = WirePath.read(reader),
       pathSize = ui.Size.zero,
-      fill = isStroke ? null : WirePaint.read(reader, programs),
-      stroke = isStroke ? WirePaint.read(reader, programs) : null,
+      fill = isStroke ? null : WirePaint.read(reader, _programs),
+      stroke = isStroke ? WirePaint.read(reader, _programs) : null,
       lineWidth = isStroke ? reader.f32() : 0,
-      cap = isStroke ? ui.StrokeCap.values[reader.u8()] : ui.StrokeCap.butt,
+      _capFlags = isStroke ? reader.u8() : 0,
       join = isStroke ? ui.StrokeJoin.values[reader.u8()] : ui.StrokeJoin.miter,
       miterLimit = isStroke ? reader.f32() : 10,
       dashPhase = isStroke ? reader.f32() : 0,
       dashes = isStroke ? List.generate(reader.i32(), (_) => reader.f32()) : const [] {
-    if (!isStroke && reader.flag()) path.fillType = ui.PathFillType.evenOdd;
+    final fillFlags = isStroke ? 0 : reader.u8();
+    antialiased = _capFlags & 0x80 == 0 && fillFlags & 2 == 0;
+    if (fillFlags & 1 != 0) _setEvenOdd();
+    if (_needsCoverageFilter) _programs.request(ShaderPrograms.binaryCoverage);
   }
 
-  WireShape.read(WireReader reader, ShaderPrograms programs)
+  WireShape.read(WireReader reader, this._programs)
     : _isCanvas = false,
       _outline = WirePath.read(reader),
       pathSize = ui.Size(reader.f32(), reader.f32()),
-      fill = WirePaint.read(reader, programs),
-      stroke = WirePaint.read(reader, programs),
+      fill = WirePaint.read(reader, _programs),
+      stroke = WirePaint.read(reader, _programs),
       lineWidth = reader.f32(),
-      cap = ui.StrokeCap.values[reader.u8()],
+      _capFlags = reader.u8(),
       join = ui.StrokeJoin.values[reader.u8()],
       miterLimit = reader.f32(),
       dashPhase = reader.f32(),
-      dashes = List.generate(reader.i32(), (_) => reader.f32());
+      dashes = List.generate(reader.i32(), (_) => reader.f32()) {
+    antialiased = _capFlags & 0x80 == 0;
+    if (_capFlags & 0x40 != 0) _setEvenOdd();
+    if (_needsCoverageFilter) _programs.request(ShaderPrograms.binaryCoverage);
+  }
+
+  void _setEvenOdd() {
+    path.fillType = ui.PathFillType.evenOdd;
+    _outline._commands.fillType = ui.PathFillType.evenOdd;
+  }
 
   final WirePath _outline;
+  final ShaderPrograms _programs;
   ui.Path get path => _outline.path;
   late final ui.Rect? _pathBounds = (fill ?? stroke)?._usesPathBounds == true ? path.getBounds() : null;
-  bool get hasFragment => (fill ?? stroke)?._fragment != null;
+  bool get usesShader => _needsCoverageFilter || fill?._fragment != null || stroke?._fragment != null;
+  bool get _needsCoverageFilter => !antialiased && ui.ImageFilter.isShaderFilterSupported;
   final bool _isCanvas;
 
   /// The size that the path was made for. During an animation the node can have another one.
   final ui.Size pathSize;
   final WirePaint? fill, stroke;
   final double lineWidth, miterLimit, dashPhase;
-  final ui.StrokeCap cap;
+  final int _capFlags;
+  ui.StrokeCap get cap => ui.StrokeCap.values[_capFlags & 0x3f];
+  late final bool antialiased;
   final ui.StrokeJoin join;
   final List<double> dashes;
 
@@ -318,12 +337,12 @@ class WireShape {
   ui.Color? solidFillAt(ui.Offset position, ui.Size size) =>
       fill?.solidColor != null && isFilledAt(position, size) ? fill!.solidColor : null;
 
-  void paintWithInnerShadow(ui.Canvas canvas, ui.Size size, DropShadow shadow) {
+  void paintWithInnerShadow(ui.Canvas canvas, ui.Size size, DropShadow shadow, {double pixelRatio = 1}) {
     if (shadow.color.a == 0) {
-      paint(canvas, size);
+      paint(canvas, size, pixelRatio: pixelRatio);
       return;
     }
-    void source() => paint(canvas, size);
+    void source() => paint(canvas, size, pixelRatio: pixelRatio);
     final bounds = _outline.inSize(pathSize, size).path.getBounds().inflate(lineWidth * math.max(1, miterLimit) / 2);
     canvas.saveLayer(bounds, ui.Paint());
     source();
@@ -331,40 +350,83 @@ class WireShape {
     canvas.restore();
   }
 
-  void paint(ui.Canvas canvas, ui.Size size, {DropShadow? shadow, double opacity = 1, ui.BlendMode blend = ui.BlendMode.srcOver}) {
+  void paint(ui.Canvas canvas, ui.Size size, {
+    DropShadow? shadow, double opacity = 1, ui.BlendMode blend = ui.BlendMode.srcOver, double pixelRatio = 1,
+  }) {
     final outline = _outline.inSize(pathSize, size);
     final paintBounds = identical(outline, _outline) || _pathBounds == null ? _pathBounds : outline.path.getBounds();
-    if (fill case final fill?) {
-      final paint = ui.Paint()..blendMode = blend;
-      if (fill._mesh case final mesh?) {
-        _paintMesh(canvas, mesh, outline.path, size, paint, shadow, opacity);
-      } else if (fill.applyTo(paint, size, opacity: shadow == null ? opacity : 1, pathBounds: paintBounds)) {
+    final coverage = _needsCoverageFilter ? _programs.coverageFilter : null;
+
+    void draw(WirePaint source, ui.Paint paint, [ui.Path? dashedPath]) {
+      final mesh = source._mesh;
+      if (mesh == null && !source.applyTo(paint, size, opacity: shadow == null ? opacity : 1, pathBounds: paintBounds)) return;
+      final path = dashedPath ?? outline.path;
+      if (coverage != null && _paintBinaryCoverage(canvas, path, paint, mesh, size, coverage, shadow, opacity, pixelRatio)) return;
+      if (mesh != null) {
+        _paintMesh(canvas, mesh, path, size, paint, shadow, opacity);
+      } else {
         shadow?.apply(paint, opacity);
-        outline.draw(canvas, paint);
+        if (dashedPath == null) {
+          outline.draw(canvas, paint);
+        } else {
+          canvas.drawPath(path, paint);
+        }
       }
+    }
+
+    if (fill case final fill?) {
+      draw(fill, ui.Paint()..blendMode = blend..isAntiAlias = antialiased);
     }
     // Flutter draws a line of the width 0 one pixel wide, SwiftUI not at all.
     if (stroke case final stroke? when lineWidth > 0) {
       final paint = ui.Paint()
         ..blendMode = blend
+        ..isAntiAlias = antialiased
         ..style = ui.PaintingStyle.stroke
         ..strokeWidth = lineWidth
         ..strokeCap = cap
         ..strokeJoin = join
         ..strokeMiterLimit = miterLimit;
-      if (stroke._mesh case final mesh?) {
-        final path = dashes.isEmpty ? outline.path : dashed(outline._commands, dashes, dashPhase);
-        _paintMesh(canvas, mesh, path, size, paint, shadow, opacity);
-        return;
-      }
-      if (!stroke.applyTo(paint, size, opacity: shadow == null ? opacity : 1, pathBounds: paintBounds)) return;
-      shadow?.apply(paint, opacity);
-      if (dashes.isEmpty) {
-        outline.draw(canvas, paint);
-      } else {
-        canvas.drawPath(dashed(outline._commands, dashes, dashPhase), paint);
-      }
+      draw(stroke, paint, dashes.isEmpty ? null : dashed(outline._commands, dashes, dashPhase));
     }
+  }
+
+  // Impeller resolves fractional path coverage even with isAntiAlias off. Use
+  // the opaque path as a separate mask so thresholding preserves paint alpha.
+  bool _paintBinaryCoverage(ui.Canvas canvas, ui.Path path, ui.Paint paint, WireMesh? mesh, ui.Size size,
+      ui.ImageFilter coverage, DropShadow? shadow, double opacity, double pixelRatio) {
+    final isStroke = paint.style == ui.PaintingStyle.stroke;
+    final padding = isStroke ? lineWidth * math.max(1, miterLimit) / 2 : 0.0;
+    final area = path.getBounds().inflate(padding + 2);
+    final visible = shadow == null ? area : area.inflate(3 * shadow.radius);
+    final target = MatrixUtils.transformRect(Matrix4.fromFloat64List(canvas.getTransform()), visible)
+        .intersect(canvas.getDestinationClipBounds());
+    if (target.isEmpty) return true;
+    if (!PlusDarkerSurface.canCapture(target.size, pixelRatio)) {
+      _programs.report('antialiased(false): path exceeds the coverage capture size limit');
+      return false;
+    }
+    final restore = (shadow?.layerPaint ?? ui.Paint())..blendMode = paint.blendMode;
+    if (mesh != null || shadow != null) restore.color = ui.Color.fromRGBO(0, 0, 0, opacity);
+    final mask = ui.Paint()
+      ..style = paint.style
+      ..strokeWidth = paint.strokeWidth
+      ..strokeCap = paint.strokeCap
+      ..strokeJoin = paint.strokeJoin
+      ..strokeMiterLimit = paint.strokeMiterLimit;
+    canvas.saveLayer(area, restore);
+    if (mesh == null) {
+      canvas.drawRect(area, paint..style = ui.PaintingStyle.fill..blendMode = ui.BlendMode.srcOver);
+    } else {
+      mesh.paint(canvas, _isCanvas ? this.path.getBounds() : ui.Offset.zero & size, area);
+    }
+    canvas.saveLayer(area, ui.Paint()..blendMode = ui.BlendMode.dstIn..imageFilter = coverage);
+    // Keep the input layer defined beyond the silhouette for the filter sampler.
+    canvas.drawRect(area, ui.Paint()..color = const ui.Color.from(alpha: 1e-4, red: 0, green: 0, blue: 0));
+    canvas.drawPath(path, mask);
+    canvas.restore();
+    canvas.restore();
+    return true;
   }
 
   void _paintMesh(ui.Canvas canvas, WireMesh mesh, ui.Path path, ui.Size size, ui.Paint paint, DropShadow? shadow, double opacity) {
@@ -376,7 +438,7 @@ class WireShape {
       canvas.saveLayer(area, shadow.layerPaint..color = ui.Color.fromRGBO(0, 0, 0, opacity));
       canvas.save();
     }
-    if (!isStroke) canvas.clipPath(path);
+    if (!isStroke) canvas.clipPath(path, doAntiAlias: antialiased);
     final restore = ui.Paint()
       ..blendMode = paint.blendMode
       ..color = ui.Color.fromRGBO(0, 0, 0, shadow == null ? opacity : 1);

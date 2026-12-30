@@ -4,7 +4,7 @@ Use `.fill` for translucent overlays. Its hierarchical levels change the overlay
 
 `HierarchicalShapeStyleModifier` preserves the underlying paint. For example, `LinearGradient(...).secondary` reduces stop opacity while keeping the gradient. Each shape can declare a fill, stroke, or separator role, and the drawing view passes that role to style resolution.
 
-`FillShapeView`, `StrokeShapeView`, and `StrokeBorderShapeView` render a shape over an optional background view. A `ShapeView` exposes its shape for further fill and stroke operations. Each chained operation paints over the previous one. `strokeBorder` first insets an `InsettableShape` by half the stroke width. Flutter uses its existing even-odd fill path. Disabling edge antialiasing and an inner shadow combined with an even-odd fill report renderer limitations.
+`FillShapeView`, `StrokeShapeView`, and `StrokeBorderShapeView` render a shape over an optional background view. A `ShapeView` exposes its shape for further fill and stroke operations. Each chained operation paints over the previous one. `strokeBorder` first insets an `InsettableShape` by half the stroke width. Flutter carries the fill rule and edge antialiasing setting through to the shape painter. Legacy renderers report unsupported drawing options.
 
 `OffsetShape`, `RotatedShape`, `ScaledShape`, and `TransformedShape` change the underlying path and can be used wherever a `Shape` is accepted. Offset, angle, scale, and anchor values participate in shape animation. The affine wrapper animates the underlying shape and uses the supplied affine transform.
 

@@ -66,9 +66,11 @@ import SwiftUIHeadless
         let images = host.allViews.compactMap { if case .image(let image) = $0.content { image } else { nil } }
         #expect(images.map(\.capInsets) == [caps, EdgeInsets(), EdgeInsets()])
         #expect(images.map(\.resizingMode) == [.stretch, .tile, .stretch])
-        _ = shape.stroke(.red, lineWidth: 1, antialiased: false)
-        _ = shape.strokeBorder(.red, style: StrokeStyle(), antialiased: false)
-        #expect(Set(UnsupportedNotes.shared.take()).isSuperset(of: ["stroke antialiased: false", "strokeBorder antialiased: false"]))
+        let lines = TestHost(VStack {
+            shape.stroke(.red, lineWidth: 1, antialiased: false)
+            shape.strokeBorder(.red, style: StrokeStyle(), antialiased: false)
+        })
+        #expect(Set(lines.backend.unsupported).isSuperset(of: ["stroke antialiased: false", "strokeBorder antialiased: false"]))
     }
 
     @Test func groupedCardsAreReported() {

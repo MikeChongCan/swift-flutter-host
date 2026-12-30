@@ -137,13 +137,13 @@ private struct _ContainerShapeModifier<S: InsettableShape>: ViewModifier {
     static func _makeView(modifier: _GraphValue<Self>, inputs: _ViewInputs,
                           body: @escaping @MainActor (_ViewInputs) -> _ViewOutputs) -> _ViewOutputs {
         var child = inputs
-        let outer = inputs.environment, geometry = inputs.geometry
+        let outer = inputs.environment, geometry = inputs.geometry, spaces = inputs.coordinateSpaces
         let container = ShapeContainer(path: { rect in
             modifier.value.shape.path(in: rect, layoutDirection: outer.value.layoutDirection)
         }, roundedGeometry: {
             guard let shape = modifier.value.shape as? any RoundedRectangularShape,
                   let corners = shape.corners(in: geometry.value.size) else { return nil }
-            return RoundedContainerGeometry(frame: geometry.value.frame, direction: outer.value.layoutDirection, corners: corners)
+            return RoundedContainerGeometry(frame: globalLayoutFrame(geometry.value, spaces: spaces), direction: outer.value.layoutDirection, corners: corners)
         })
         // Geometry is read only by the renderer through the closures. Layout
         // can resolve inherited values without depending on its own size.

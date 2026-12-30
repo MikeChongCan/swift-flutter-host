@@ -18,6 +18,7 @@ dev_dependencies:
 flutter:
   shaders:
     - shaders/plus_darker.frag
+    - shaders/binary_coverage.frag
     - shaders/test_shape.frag
     - shaders/test_filter.frag
   fonts:

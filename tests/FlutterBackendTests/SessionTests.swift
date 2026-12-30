@@ -85,6 +85,7 @@ struct Batch {
     var shapeFills: [Int32: UInt32] = [:]
     var drawingTags: [UInt8] = []
     var fillRules: [UInt8] = []
+    var shapeFlags: [UInt8] = []
     var measuredParagraphs: [(id: Int32, isNew: Bool, clips: Int32)] = []
     var textDrawingInsets: [Float] = []
     var shaderAssets: [String] = []
@@ -384,7 +385,8 @@ struct Batch {
                     case .shape, .shadowedShape, .innerShadowedShape:
                         if kind != .shape { at += 16 }
                         let elements = path(), size = CGSize(width: CGFloat(float()), height: CGFloat(float())), fill = paint(), stroke = paint(), width = float()
-                        at += 10
+                        shapeFlags.append(integer(UInt8.self))
+                        at += 9
                         let dashes = (0..<Int(integer(Int32.self))).map { _ in float() }
                         shapeFills[id] = fill.color
                         shapes.append(Shape(elements: elements, size: size, fill: fill.color, stroke: stroke.color, gradientStops: fill.stops + stroke.stops, lineWidth: width, dashes: dashes))
@@ -2523,7 +2525,21 @@ struct Batch {
     @Test func anEvenOddFillCarriesTheRuleAndTheUnimplementedClipReports() {
         let batch = frame(session(VStack { Color.red.clipShape(Circle(), style: FillStyle(eoFill: true)); Circle().fill(.red, style: FillStyle(eoFill: true)) }), 100)
         #expect(batch.reports == ["clipShape"])
-        #expect(batch.fillRules == [1])
+        #expect(batch.shapeFlags == [0x40])
+    }
+
+    @Test func unsmoothedFillsAndStrokesKeepIndependentFlags() {
+        let batch = frame(session(VStack {
+            Circle().fill(.red, style: FillStyle(eoFill: true, antialiased: false))
+            Circle().stroke(.blue, style: StrokeStyle(lineWidth: 2, lineCap: .round), antialiased: false)
+            Canvas { context, _ in
+                context.fill(Path(CGRect(x: 1, y: 1, width: 8, height: 8)), with: .color(.red),
+                             style: FillStyle(eoFill: true, antialiased: false))
+            }
+        }), 100)
+        #expect(batch.shapeFlags == [0xC0, 0x81])
+        #expect(batch.fillRules == [3])
+        #expect(batch.reports.isEmpty)
     }
 
     /// Angular gradient angles go on the wire in radians; `angle:` and `.conicGradient` span a full turn from that angle.

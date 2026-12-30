@@ -1231,7 +1231,8 @@ class Scene {
     final covers = isInside && node.isVisibleModal ||
         (isInside &&
             switch (node.kind) {
-              NodeKind.container => node.wantsFocus != null || node.transferRoles != 0,
+              NodeKind.container => node.wantsFocus != null || node.transferRoles != 0 ||
+                  (node.glass?.isMaterial == true && node.glass!.path.inSize(node.glass!.pathSize, size).path.contains(local)),
               NodeKind.transform || NodeKind.projection || NodeKind.opacity || NodeKind.clip || NodeKind.untouchable => false,
               NodeKind.contentShape => true,
               NodeKind.color => node.color!.a > 0,
@@ -1370,7 +1371,9 @@ class Scene {
       if (drawGlass != null && embedded!.canSplitEffects) {
         canvas = embedded.paint(canvas, () => drawGlass(node, glass));
       } else {
-        if (drawGlass != null) _reportRenderingError('glassEffect: backdrop cannot cross an isolated effect', onDrawingError);
+        if (drawGlass != null) {
+          _reportRenderingError('${glass.effect.isMaterial ? 'Material' : 'glassEffect'}: backdrop cannot cross an isolated effect', onDrawingError);
+        }
         final parent = node.parent;
         final inverse = parent == null ? null : Matrix4.tryInvert(parent.childrenToScene);
         if (parent == null || inverse != null) glass.paint(canvas, inverse == null ? glass.path : glass.path.transform(inverse.storage));
@@ -1418,7 +1421,7 @@ class Scene {
       if (node.backgroundExtension != null || node.scrollEdges != null) {
         trace.add((node.backgroundExtension, node.scrollEdges, node.scrollOffset));
       }
-      if (node.shaderEffects.isNotEmpty || node.shape?.hasFragment == true || node.drawing != null || node.textPaint != null) {
+      if (node.shaderEffects.isNotEmpty || node.shape?.usesShader == true || node.drawing != null || node.textPaint != null) {
         trace.add((node.shaderEffects, _shaderRevision));
       }
       if (node.drawsItself) {
@@ -1445,7 +1448,7 @@ class Scene {
         }
         final alpha = own ? opacity : opacity * source.totalOpacity;
         if (source.kind == NodeKind.shape) {
-          source.shape!.paint(canvas, extent, shadow: shadow, opacity: alpha);
+          source.shape!.paint(canvas, extent, shadow: shadow, opacity: alpha, pixelRatio: pixelRatio);
         } else {
           final paint = ui.Paint()..color = source.color!;
           shadow.apply(paint, alpha);
@@ -1517,9 +1520,9 @@ class Scene {
         if (kDebugMode) _paintUnsupported(canvas, node);
       case NodeKind.shape:
         if (node.innerShadow) {
-          node.shape!.paintWithInnerShadow(canvas, size, node.shadow!);
+          node.shape!.paintWithInnerShadow(canvas, size, node.shadow!, pixelRatio: pixelRatio);
         } else {
-          node.shape!.paint(canvas, size);
+          node.shape!.paint(canvas, size, pixelRatio: pixelRatio);
         }
       case NodeKind.drawing:
         node.drawing!.paint(canvas, size, pixelRatio);
@@ -1529,8 +1532,14 @@ class Scene {
         if (image != null) picture.paint(canvas, size, image, scale: node.shownImage?.scale ?? picture.scale);
       case NodeKind.symbol:
         node.symbol!.paint(canvas, size);
+      case NodeKind.container:
+        if (node.glass case final material? when material.isMaterial && node.inMaskSource) {
+          _reportRenderingError('Material: masks use the tint alpha without live backdrop blur', onDrawingError);
+          final outline = material.path.inSize(material.pathSize, size).path;
+          GlassSurface(outline, material, opacity, false).paint(canvas, outline);
+        }
       case NodeKind.transform || NodeKind.projection:
-      case NodeKind.container || NodeKind.texture || NodeKind.textField || NodeKind.button || NodeKind.opacity || NodeKind.clip || NodeKind.untouchable || NodeKind.contentShape || NodeKind.gesture || NodeKind.sheet:
+      case NodeKind.texture || NodeKind.textField || NodeKind.button || NodeKind.opacity || NodeKind.clip || NodeKind.untouchable || NodeKind.contentShape || NodeKind.gesture || NodeKind.sheet:
         break;
       case NodeKind.scroll:
         if (node.scroll!.clips) canvas.clipRect(ui.Offset.zero & size);

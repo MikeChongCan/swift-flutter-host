@@ -440,12 +440,12 @@ public final class FlutterBackend: RenderBackend {
                 operations.u8(1)
                 operations.path(path)
                 operations.paint(paint)
-                operations.bool(path._usesEvenOddFill)
+                operations.u8((path._usesEvenOddFill ? 1 : 0) | (path._isAntialiased ? 0 : 2))
             case let .stroke(path, paint, style):
                 operations.u8(2)
                 operations.path(path)
                 operations.paint(paint)
-                operations.strokeStyle(style, width: style.lineWidth)
+                operations.strokeStyle(style, width: style.lineWidth, antialiased: path._isAntialiased)
             case let .text(text, point, anchor):
                 let paint = text.uniformPaint
                 operations.u8(paint == nil ? 3 : 7)
@@ -1017,6 +1017,7 @@ public final class FlutterBackend: RenderBackend {
     }
     public func share(_ items: [Any]) { _presentShare(items) { [weak self] in if $0 == nil { self?.report("share", nil) } } }
     public var supportsImageResizing: Bool { true }
+    public var supportsShapeDrawingOptions: Bool { true }
     public var supportsSymbolPaint: Bool { true }
     public var supportsTextTypography: Bool { true }
     public var supportsTextInputBorderShape: Bool { true }

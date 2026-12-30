@@ -66,22 +66,20 @@ public struct StrokeShapeView<Content: Shape, Style: ShapeStyle, Background: Vie
     public var shape: Content
     public var style: Style
     public var strokeStyle: StrokeStyle
-    public var isAntialiased: Bool {
-        didSet { if !isAntialiased { UnsupportedNotes.shared.add("stroke antialiased: false") } }
-    }
+    public var isAntialiased: Bool
     public var background: Background
 
     public init(shape: Content, style: Style, strokeStyle: StrokeStyle, isAntialiased: Bool, background: Background) {
         (self.shape, self.style, self.strokeStyle) = (shape, style, strokeStyle)
         (self.isAntialiased, self.background) = (isAntialiased, background)
-        if !isAntialiased { UnsupportedNotes.shared.add("stroke antialiased: false") }
     }
 
     public var body: Never { primitiveBody(Self.self) }
 
     public static func _makeView(view: _GraphValue<Self>, inputs: _ViewInputs) -> _ViewOutputs {
         makeShapeLayer(view, inputs: inputs, background: { $0.background }) {
-            _ShapeView(shape: $0.shape, style: $0.style, stroke: $0.strokeStyle)
+            _ShapeView(shape: $0.shape, style: $0.style, stroke: $0.strokeStyle,
+                       antialiasingDiagnostic: $0.isAntialiased ? nil : "stroke antialiased: false")
         }
     }
 }
@@ -90,15 +88,12 @@ public struct StrokeBorderShapeView<Content: InsettableShape, Style: ShapeStyle,
     public var shape: Content
     public var style: Style
     public var strokeStyle: StrokeStyle
-    public var isAntialiased: Bool {
-        didSet { if !isAntialiased { UnsupportedNotes.shared.add("strokeBorder antialiased: false") } }
-    }
+    public var isAntialiased: Bool
     public var background: Background
 
     public init(shape: Content, style: Style, strokeStyle: StrokeStyle, isAntialiased: Bool, background: Background) {
         (self.shape, self.style, self.strokeStyle) = (shape, style, strokeStyle)
         (self.isAntialiased, self.background) = (isAntialiased, background)
-        if !isAntialiased { UnsupportedNotes.shared.add("strokeBorder antialiased: false") }
     }
 
     public var body: Never { primitiveBody(Self.self) }
@@ -106,7 +101,8 @@ public struct StrokeBorderShapeView<Content: InsettableShape, Style: ShapeStyle,
     public static func _makeView(view: _GraphValue<Self>, inputs: _ViewInputs) -> _ViewOutputs {
         makeShapeLayer(view, inputs: inputs, background: { $0.background }) {
             let inset = $0.shape.inset(by: $0.strokeStyle.lineWidth / 2)
-            return _ShapeView(shape: inset, style: $0.style, stroke: $0.strokeStyle)
+            return _ShapeView(shape: inset, style: $0.style, stroke: $0.strokeStyle,
+                              antialiasingDiagnostic: $0.isAntialiased ? nil : "strokeBorder antialiased: false")
         }
     }
 }

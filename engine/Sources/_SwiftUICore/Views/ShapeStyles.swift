@@ -249,21 +249,46 @@ extension ShapeStyle where Self == EllipticalGradient {
     }
 }
 
-/// Materials need platform blur, which is excluded; they resolve to translucent fills.
+/// A translucent surface that can sample the backdrop when drawn as a shape fill.
 public struct Material: ShapeStyle, Hashable {
     let opacity: Float
+    let thickness: UInt8
+    var appearance: MaterialActiveAppearance? = nil
 
-    public static let ultraThinMaterial = Material(opacity: 0.35)
-    public static let thinMaterial = Material(opacity: 0.5)
-    public static let regularMaterial = Material(opacity: 0.7)
-    public static let thickMaterial = Material(opacity: 0.85)
-    public static let ultraThickMaterial = Material(opacity: 0.95)
-    public static let bar = Material(opacity: 0.8)
+    public static let ultraThin = Material(opacity: 0.35, thickness: 0)
+    public static let thin = Material(opacity: 0.5, thickness: 1)
+    public static let regular = Material(opacity: 0.7, thickness: 2)
+    public static let thick = Material(opacity: 0.85, thickness: 3)
+    public static let ultraThick = Material(opacity: 0.95, thickness: 4)
+    public static let bar = Material(opacity: 0.8, thickness: 5)
+    public static let ultraThinMaterial = ultraThin, thinMaterial = thin, regularMaterial = regular, thickMaterial = thick, ultraThickMaterial = ultraThick
+
+    public func materialActiveAppearance(_ appearance: MaterialActiveAppearance) -> Material {
+        var copy = self
+        copy.appearance = appearance
+        return copy
+    }
 
     public func _resolvePaint(in environment: EnvironmentValues) -> ResolvedPaint {
-        .color(environment.colorScheme == .dark
-            ? Color.Resolved(red: 0.17, green: 0.17, blue: 0.18, opacity: opacity)
-            : Color.Resolved(red: 0.96, green: 0.96, blue: 0.97, opacity: opacity))
+        if appearance != nil || environment.materialActiveAppearance != .automatic || environment._isWindowMaterial {
+            UnsupportedNotes.shared.add("Material: backdrop blur requires an eligible Flutter shape fill")
+        }
+        return .color(surface(in: environment).tint)
+    }
+
+    func surface(in environment: EnvironmentValues) -> (variant: UInt8, tint: Color.Resolved) {
+        let windowActive = environment.appearsActive && environment.scenePhase == .active
+        let active = switch appearance ?? environment.materialActiveAppearance {
+        case .active: true
+        case .inactive: false
+        case .matchWindow: windowActive
+        case .automatic: thickness == Material.bar.thickness || environment._isWindowMaterial ? windowActive : true
+        }
+        let dark = environment.colorScheme == .dark
+        let alpha = active ? opacity : opacity + (1 - opacity) * 0.65
+        let gray: Float = dark ? (active ? 0.17 : 0.22) : (active ? 0.96 : 0.89)
+        let tint = Color.Resolved(red: gray, green: gray, blue: min(1, gray + 0.01), opacity: alpha)
+        return (0x80 | thickness | (active ? 0 : 0x40), tint)
     }
 }
 

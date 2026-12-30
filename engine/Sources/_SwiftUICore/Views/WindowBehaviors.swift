@@ -237,7 +237,11 @@ struct _ContainerBackgroundModifier: ViewModifier {
     func body(content: Content) -> some View {
         let style = self.style
         if placement == .window {
-            let color = Color(style._resolveColor(in: environment))
+            let color = {
+                var window = environment
+                window._isWindowMaterial = true
+                return Color(style._resolveColor(in: window))
+            }()
             content._windowConfiguration { $0.background = color }
         } else {
             content

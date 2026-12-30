@@ -346,14 +346,25 @@ public struct GeometryProxy {
     var spaces: CoordinateSpaces?
 
     public let safeAreaInsets: EdgeInsets
+    let resolvedCornerInsets: RectangleCornerInsets?
+    let reportsMissingCornerInsets: Bool
 
-    init(geometry: ViewGeometry, spaces: CoordinateSpaces? = nil, safeAreaInsets: EdgeInsets = EdgeInsets()) {
+    init(geometry: ViewGeometry, spaces: CoordinateSpaces? = nil, safeAreaInsets: EdgeInsets = EdgeInsets(),
+         cornerInsets: RectangleCornerInsets? = nil, reportsMissingCornerInsets: Bool = false) {
         self.geometry = geometry
         self.spaces = spaces
         self.safeAreaInsets = safeAreaInsets
+        resolvedCornerInsets = cornerInsets
+        self.reportsMissingCornerInsets = reportsMissingCornerInsets
     }
 
     public var size: CGSize { geometry.size }
+
+    public var containerCornerInsets: RectangleCornerInsets {
+        if let resolvedCornerInsets { return resolvedCornerInsets }
+        if reportsMissingCornerInsets { UnsupportedNotes.shared.add("GeometryProxy.containerCornerInsets: system corner insets are unavailable") }
+        return RectangleCornerInsets()
+    }
 
     /// The bounds of a named coordinate space (`.scrollView`: the scroll view's visible region) in
     /// this view's local coordinates; nil when no such space encloses the view.
@@ -396,7 +407,10 @@ public struct GeometryProxy {
 }
 
 extension GeometryProxy: Equatable {
-    public static func == (lhs: GeometryProxy, rhs: GeometryProxy) -> Bool { lhs.geometry == rhs.geometry && lhs.safeAreaInsets == rhs.safeAreaInsets }
+    public static func == (lhs: GeometryProxy, rhs: GeometryProxy) -> Bool {
+        lhs.geometry == rhs.geometry && lhs.safeAreaInsets == rhs.safeAreaInsets
+            && lhs.resolvedCornerInsets == rhs.resolvedCornerInsets && lhs.reportsMissingCornerInsets == rhs.reportsMissingCornerInsets
+    }
 }
 
 public enum CoordinateSpace: Hashable, @unchecked Sendable {

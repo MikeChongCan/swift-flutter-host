@@ -551,6 +551,7 @@ public protocol RenderBackend: PlatformServices {
     func decodeImage(_ data: Data, scale: CGFloat) -> PlatformImage?
     /// Whether the backend draws cap insets and tiles for bitmap images.
     var supportsImageResizing: Bool { get }
+    var supportsShapeDrawingOptions: Bool { get }
     var supportsSymbolPaint: Bool { get }
     /// Whether text shaping accepts per-paragraph direction, locale, and nominal metrics.
     var supportsTextTypography: Bool { get }
@@ -596,6 +597,7 @@ extension RenderBackend {
     public func performHapticFeedback(_ feedback: SensoryFeedback) {}
     public func decodeImage(_ data: Data, scale: CGFloat) -> PlatformImage? { nil }
     public var supportsImageResizing: Bool { false }
+    public var supportsShapeDrawingOptions: Bool { false }
     public var supportsSymbolPaint: Bool { false }
     public var supportsTextTypography: Bool { false }
     public var supportsTextInputBorderShape: Bool { false }

@@ -210,7 +210,7 @@ public struct GraphicsContext {
     public func fill(_ path: Path, with shading: Shading, style: FillStyle = FillStyle()) {
         var path = path
         path._usesEvenOddFill = style.isEOFilled
-        if !style.isAntialiased { UnsupportedNotes.shared.add("GraphicsContext: fill without antialiasing") }
+        path._isAntialiased = style.isAntialiased
         recorder.append(.fill(path, shading.resolve(in: environment)), state: state)
     }
 

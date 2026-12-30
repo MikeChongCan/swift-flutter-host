@@ -84,9 +84,9 @@ class Drawing {
         1 || 2 => (ui.Canvas canvas, ui.Size size, double scale) {
           // Explicit gradient coordinates are in points. A style uses the path's bounds.
           if (directShape) {
-            shape.paint(canvas, const ui.Size(1, 1), opacity: current.opacity, blend: current.blend);
+            shape.paint(canvas, const ui.Size(1, 1), opacity: current.opacity, blend: current.blend, pixelRatio: scale);
           } else {
-            shape!.paint(canvas, const ui.Size(1, 1));
+            shape!.paint(canvas, const ui.Size(1, 1), pixelRatio: scale);
           }
         },
         3 || 4 || 7 || 8 => _readText(reader, atPoint: tag == 3 || tag == 7, withPaint: tag >= 7),

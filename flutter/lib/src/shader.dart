@@ -12,20 +12,25 @@ class ShaderPrograms {
   final _loads = <String, Future<void>>{};
   final _programs = <String, ui.FragmentProgram>{};
   ui.Image? _samplerProbe;
+  ui.FragmentShader? _coverageShader;
+  ui.ImageFilter? _coverageFilter;
   bool _disposed = false;
   static const plusDarker = 'shaders/plus_darker.frag';
+  static const binaryCoverage = 'shaders/binary_coverage.frag';
 
   ui.FragmentProgram? lookup(String key) => _programs[key];
 
   void request(String key) {
     _loads.putIfAbsent(key, () async {
       try {
-        final program = key == plusDarker ? await _loadPackageShader(key) : await ui.FragmentProgram.fromAsset(key);
+        final program = key == plusDarker || key == binaryCoverage
+            ? await _loadPackageShader(key) : await ui.FragmentProgram.fromAsset(key);
         if (_disposed) return;
         _programs[key] = program;
         onLoaded();
       } catch (_) {
-        if (!_disposed) report('Shader: no compiled Flutter fragment program at $key');
+        if (!_disposed) report(key == binaryCoverage ? 'antialiased(false): coverage shader is unavailable'
+            : 'Shader: no compiled Flutter fragment program at $key');
       }
     });
   }
@@ -40,6 +45,19 @@ class ShaderPrograms {
   }
 
   Future<void> get pending async { await Future.wait(_loads.values); }
+
+  ui.ImageFilter? get coverageFilter {
+    final program = lookup(binaryCoverage);
+    if (_coverageFilter == null && program != null) {
+      try {
+        _coverageShader ??= program.fragmentShader();
+        _coverageFilter = ui.ImageFilter.shader(_coverageShader!);
+      } on Object {
+        report('antialiased(false): coverage shader could not create an image filter');
+      }
+    }
+    return _coverageFilter;
+  }
 
   // Paint validates samplers only in debug mode. Probe through the public
   // binding method so an invalid application asset cannot reach the rasterizer.
@@ -66,6 +84,9 @@ class ShaderPrograms {
     _loads.clear();
     _samplerProbe?.dispose();
     _samplerProbe = null;
+    _coverageShader?.dispose();
+    _coverageShader = null;
+    _coverageFilter = null;
   }
 }
 
