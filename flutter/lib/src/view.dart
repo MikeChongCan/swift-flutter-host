@@ -347,7 +347,13 @@ class _RenderSceneCanvas extends RenderStack {
     final slide = _slide;
     if (!_recorded) {
       _clearSlices();
-      _record(context, offset, slide);
+      final stats = scene.profile;
+      stats?.recording.start();
+      try {
+        _record(context, offset, slide);
+      } finally {
+        stats?.recording.stop();
+      }
     }
     for (var i = 0; i < _slices.length; i++) {
       final layer = _slices[i].layer!;
@@ -510,6 +516,7 @@ class _RenderSceneCanvas extends RenderStack {
   }
 
   void _liveGlass(PaintingContext context, Offset offset, ui.RRect clip) {
+    scene.profile?.liveBlurs++;
     _shadow(context.canvas, clip.shift(offset), offset);
     context.pushClipRRect(true, offset, clip.outerRect, clip, (context, offset) {
       context.pushLayer(BackdropFilterLayer(filter: _sheetBlur), (_, _) {}, offset);
@@ -519,6 +526,7 @@ class _RenderSceneCanvas extends RenderStack {
   void _viewGlass(PaintingContext context, Offset offset, GlassSurface surface, Offset slide) {
     final path = surface.path.shift(-slide);
     if (surface.sigma > .05) {
+      scene.profile?.liveBlurs++;
       final filter = ui.ImageFilter.blur(sigmaX: surface.sigma, sigmaY: surface.sigma, tileMode: ui.TileMode.clamp);
       context.pushClipPath(true, offset, path.getBounds(), path, (context, offset) {
         context.pushLayer(BackdropFilterLayer(filter: filter), (_, _) {}, offset);
@@ -532,6 +540,10 @@ class _RenderSceneCanvas extends RenderStack {
       if (used.contains(node)) return false;
       glass.dispose();
       return true;
+    });
+    scene.profile?.glassBytes = _glass.values.fold<int>(0, (sum, glass) {
+      final image = glass._image;
+      return image == null ? sum : sum + image.width * image.height * 4;
     });
   }
 

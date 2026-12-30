@@ -411,7 +411,16 @@ class SceneNode {
     }
     // Swift rounds sizes up to a pixel. The rest is for the rounding of numbers only: with more, a word that was measured on the next line
     // fits on this one.
-    return text == null ? null : _painting ??= TextPainting(text, text.layout(frame.width + 0.01, height: frame.height));
+    if (text == null) return null;
+    if (_painting != null) return _painting;
+    final stats = _scene?.profile;
+    stats?.paragraphs++;
+    stats?.layout.start();
+    try {
+      return _painting = TextPainting(text, text.layout(frame.width + 0.01, height: frame.height));
+    } finally {
+      stats?.layout.stop();
+    }
   }
 
   void _forgetParagraph() {
@@ -617,6 +626,17 @@ class SceneNode {
   }
 }
 
+/// Optional counters for a frame probe. Attach before the first paint and
+/// difference cumulative values at frame boundaries. No text or images retained.
+class SceneProfile {
+  /// Recording includes any uncached paragraph layouts made while painting.
+  final recording = Stopwatch(), layout = Stopwatch();
+  int paragraphs = 0, effectLayers = 0, liveBlurs = 0;
+
+  /// Current decoded RGBA estimate for retained sheet backdrops.
+  int glassBytes = 0;
+}
+
 /// The nodes as of the last batch. Batches of hidden steps are applied like all others and painted with the next visible frame.
 class Scene {
   Scene({this.images = ImageCatalog.empty});
@@ -624,6 +644,18 @@ class Scene {
   static const magic = 0x31424653, major = 2;
 
   final ImageCatalog images;
+  SceneProfile? profile;
+
+  /// Decoded in-memory data images only. Asset images use Flutter's cache.
+  int get dataImageBytes => _dataImages.values.fold(0, (sum, picture) {
+    final image = picture.image;
+    return image == null ? sum : sum + image.width * image.height * 4;
+  });
+
+  /// Distinct fragment assets requested, including pending and failed loads.
+  /// This cannot measure graphics driver pipeline compilation.
+  int get shaderRequests => _shaderPrograms.requestCount;
+
   final _dataImages = <int, EncodedPicture>{};
   final _plusDarkerNodes = <SceneNode>{};
   int _shaderRevision = 0;
@@ -1535,6 +1567,7 @@ class Scene {
         WireShaderEffect.prepare(node.shaderEffects, node.frame.size);
     final layerCount = (node.layer?.active == true ? 1 : 0) + shaderFilters.length;
     final isolated = layerCount > 0;
+    if (isolated) profile?.effectLayers += layerCount;
     if (_glassFrame[node.id] case final glass?) {
       final drawGlass = embedded?.paintGlass;
       if (drawGlass != null && embedded!.canSplitEffects) {

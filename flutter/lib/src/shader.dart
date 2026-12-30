@@ -19,6 +19,8 @@ class ShaderPrograms {
   static const binaryCoverage = 'shaders/binary_coverage.frag';
   static const premultipliedColorMatrix = 'shaders/premultiplied_color_matrix.frag';
 
+  int get requestCount => _loads.length;
+
   ui.FragmentProgram? lookup(String key) => _programs[key];
 
   void request(String key) {

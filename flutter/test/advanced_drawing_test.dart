@@ -164,8 +164,10 @@ void main() {
       shader(writer, 'shaders/test_shape.frag', [[], [0, .5, 0, .5]]);
       writer.u8(0);
     });
+    expect(scene.shaderRequests, 1);
     await scene.pendingShaders;
     final pixel = await pixels(scene);
+    expect(scene.shaderRequests, 1);
     expect(pixel(20, 30), near(0x8000ff00));
     expect(pixel(42, 30), clear);
     expect(pixel(9, 30), clear);
