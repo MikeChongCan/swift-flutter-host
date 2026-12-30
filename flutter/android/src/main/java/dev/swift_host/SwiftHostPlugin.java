@@ -3,6 +3,7 @@ package dev.swift_host;
 import android.content.Context;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
+import android.os.LocaleList;
 import android.os.Looper;
 import android.os.Process;
 import android.system.ErrnoException;
@@ -68,9 +69,9 @@ public final class SwiftHostPlugin implements FlutterPlugin, ActivityAware {
     }
     StartupTrace.mark("engine_attach_begin");
     SystemServices.context = binding.getApplicationContext();
-    // Both setFolders and native registration write process-wide home variables.
+    // Both process setup and native registration write process-wide environment values.
     // Leave a failed initialization retryable, but never rewrite them on reattach.
-    if (!libraryReady) setFolders(binding.getApplicationContext());
+    if (!libraryReady) setProcessEnvironment(binding.getApplicationContext());
     SystemTimeZone.prepare(binding.getApplicationContext());
     if (!libraryReady) {
       StartupTrace.enableNative();
@@ -188,14 +189,16 @@ public final class SwiftHostPlugin implements FlutterPlugin, ActivityAware {
     renderer.addIsDisplayingFlutterUiListener(startupDisplay);
   }
 
-  /** Set private directories before the Swift library can cache Foundation search paths. */
-  private static void setFolders(Context context) {
+  /** Set the app's private directories and locale before Swift starts. */
+  private static void setProcessEnvironment(Context context) {
     try {
       String home = context.getFilesDir().getAbsolutePath();
       Os.setenv("SWIFT_HOST_NO_BACKUP", context.getNoBackupFilesDir().getAbsolutePath(), true);
       Os.setenv("HOME", home, true);
       Os.setenv("XDG_DATA_HOME", home + "/.local/share", true);
       Os.setenv("TMPDIR", context.getCacheDir().getAbsolutePath(), false);
+      LocaleList locales = context.getResources().getConfiguration().getLocales();
+      if (!locales.isEmpty()) Os.setenv("SWIFT_HOST_LOCALE", locales.get(0).toLanguageTag(), true);
     } catch (ErrnoException error) {
       throw new IllegalStateException(error);
     }

@@ -100,15 +100,25 @@ struct TextLocalizationTests {
             _AppLocale.clear()
             try? FileManager.default.removeItem(at: root)
         }
-        _AppLocale.set(identifier: "de_AT")
+        _AppLocale._setHostLocale(Locale(identifier: "de_AT"))
+        #expect(_AppLocale.locale == nil)
         #expect(_AppLocale.lprojNames == ["de-AT", "de_AT", "de"])
         let german = try #require(Bundle(path: root.path))
         #expect(Text("Plain", bundle: german).plainString == "Einfach")
+        #if !canImport(ObjectiveC)
+        #expect(String(localized: "Plain", bundle: german) == "Einfach")
+        #endif
         // A key its language lacks comes from the development language.
         #expect(Text("Only English", bundle: german).plainString == "English")
         #expect(_AppLocale.current.identifier == "de_AT")
+        _AppLocale._setHostLocale(Locale(identifier: "en"))
+        #expect(Text("Plain", bundle: german).plainString == "Simple")
         _AppLocale.set(identifier: "pt-BR")
+        _AppLocale._setHostLocale(Locale(identifier: "de"))
         #expect(Text("Plain", bundle: german).plainString == "Simples")
+        #if !canImport(ObjectiveC)
+        #expect(String(localized: "Plain", bundle: german) == "Simples")
+        #endif
         #expect(EnvironmentValues().locale.identifier == "pt-BR")
     }
 

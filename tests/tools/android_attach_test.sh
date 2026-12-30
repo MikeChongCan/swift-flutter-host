@@ -8,6 +8,7 @@ for variant in debug packaged; do
 {
   cat <<'JAVA'
 import java.io.File;
+import java.util.Locale;
 
 class SwiftHostPlugin {
   @interface NonNull {}
@@ -113,6 +114,19 @@ class SwiftHostPlugin {
     final ApplicationInfo info = new ApplicationInfo();
     ApplicationInfo getApplicationInfo() { return info; }
     File getFilesDir() { return new File("."); }
+    File getNoBackupFilesDir() { return new File("no-backup"); }
+    File getCacheDir() { return new File("cache"); }
+    Resources getResources() { return new Resources(); }
+  }
+  static class Resources {
+    Configuration getConfiguration() { return new Configuration(); }
+  }
+  static class Configuration {
+    LocaleList getLocales() { return new LocaleList(); }
+  }
+  static class LocaleList {
+    boolean isEmpty() { return false; }
+    Locale get(int index) { return Locale.forLanguageTag("pt-BR"); }
   }
   static class FlutterPluginBinding extends Context {
     FlutterPluginBinding getFlutterEngine() { return this; }
@@ -146,13 +160,18 @@ JAVA
     static void prepare(Object context) {}
     static void watch(Object context) {}
   }
-  static String overridePath, environment, loadedLog;
+  static String overridePath, environment, loadedLog, localeTag;
   static int packagedLoads, overrideLoads;
   static boolean rejectOverride;
   static class ErrnoException extends Exception {}
   static class Os {
     static void setenv(String name, String value, boolean replace) throws ErrnoException {
-      environment = name + "=" + value;
+      if (name.equals("HOME")) folders++;
+      if (name.equals("SWIFT_HOST_LOCALE")) {
+        localeWrites++;
+        localeTag = value;
+      }
+      if (name.startsWith("SWIFT_HOST_DEBUG_LIBRARY_")) environment = name + "=" + value;
     }
   }
   static class Log {
@@ -160,7 +179,10 @@ JAVA
     static void e(String tag, String message, Throwable error) {}
   }
   static class System {
-    static void loadLibrary(String name) { packagedLoads++; }
+    static void loadLibrary(String name) {
+      if (!"pt-BR".equals(localeTag)) throw new AssertionError("locale missing at native load");
+      packagedLoads++;
+    }
     static void load(String path) {
       overrideLoads++;
       if (rejectOverride) throw new UnsatisfiedLinkError(path);
@@ -169,14 +191,13 @@ JAVA
     static String mapLibraryName(String name) { return "lib" + name + ".so"; }
   }
   static String libraryName(Object context) { return "test"; }
-  static int folders, registrations, refreshes;
-  static void setFolders(Object context) { folders++; }
+  static int folders, registrations, refreshes, localeWrites;
   static class TextChannel { static void engineEnded(long id) {} static void register() { registrations++; } }
   static class Notifications extends Activities { static void attach(ActivityPluginBinding binding) {} static void refresh(Object context) { refreshes++; } }
 JAVA
-  sed -n '/^public final class SwiftHostPlugin /,/^  private static void setFolders(/ {
+  sed -n '/^public final class SwiftHostPlugin /,/^  private static String libraryName(/ {
     /^public final class/d
-    /^  private static void setFolders(/d
+    /^  private static String libraryName(/d
     /@Override/d
     p
   }' flutter/android/src/main/java/dev/swift_host/SwiftHostPlugin.java
@@ -223,8 +244,8 @@ JAVA
     select(null);
     if (connected != null) throw new AssertionError("owner after close");
     if (BackgroundTransfers.count != 1) throw new AssertionError("transfer bridge must attach once per process");
-    if (folders != 1 || registrations != 1)
-      throw new AssertionError("folder setup " + folders + ", native registration " + registrations);
+    if (folders != 1 || localeWrites != 1 || registrations != 1)
+      throw new AssertionError("folder setup " + folders + ", locale setup " + localeWrites + ", native registration " + registrations);
     if (SystemServices.context != second || refreshes != 2)
       throw new AssertionError("second engine did not attach");
     if (packagedLoads != 1 || overrideLoads != 0) throw new AssertionError("missing override did not use the packaged library");

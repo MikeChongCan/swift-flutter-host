@@ -243,9 +243,11 @@ public final class Session {
     }
 
     func setLocale(_ tag: String) {
-        // Respect an explicit application language. A Flutter root does not
-        // necessarily run App.main, and Android Foundation defaults to en_001.
-        let locale = _AppLocale.locale ?? Locale(identifier: tag)
+        let deviceLocale = Locale(identifier: tag)
+        #if !canImport(ObjectiveC)
+        _AppLocale._setHostLocale(deviceLocale)
+        #endif
+        let locale = _AppLocale.locale ?? deviceLocale
         graph.setEnvironment {
             $0.locale = locale
             $0.calendar.locale = locale

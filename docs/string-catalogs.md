@@ -8,6 +8,8 @@ The portable reader accepts strings, cardinal plurals, plural substitutions and 
 
 `String(localized:…, locale:)` selects the app's language and uses the supplied locale for numbers and plural forms. `String(localized: resource)` also uses the resource's locale to select a translation. A region can fall back to its language and an unavailable language can fall back to the bundle's development language. When the selected localization lacks the key, the resource uses its default value. `Text(resource)` takes its locale from the view environment.
 
+The Android host supplies the app configuration locale before Swift attaches its first view and refreshes it when Flutter reports a locale change. An explicit app language still takes precedence.
+
 ## Compare with iOS
 
 With a booted iOS simulator, run the recorder from the repository root.

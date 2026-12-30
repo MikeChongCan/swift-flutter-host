@@ -225,7 +225,7 @@ enum LocalizedTextResolver {
     static func pieces(for key: LocalizedStringKey, tableName: String?, bundle: Bundle?, locale: Locale?) -> [Piece] {
         let translated = translation(of: key.key, tableName: tableName, bundle: bundle ?? .main, locale: locale)
         let arguments = key.arguments
-        let format = translated.format(locale: locale ?? _AppLocale.locale) { index in
+        let format = translated.format(locale: locale ?? _AppLocale.lookupLocale) { index in
             arguments.indices.contains(index) ? arguments[index].count : nil
         }
         return pieces(format: format, arguments: arguments, hasFormatting: key.hasFormatting, locale: locale)
@@ -251,7 +251,7 @@ enum LocalizedTextResolver {
         }
         guard isOnMainQueue else { return lookup() }
         return _onMainActor {
-            let cacheKey = TranslationKey(bundle: bundle.bundleURL, table: tableName, key: key, appLocale: _AppLocale.locale, locale: locale)
+            let cacheKey = TranslationKey(bundle: bundle.bundleURL, table: tableName, key: key, appLocale: _AppLocale.lookupLocale, locale: locale)
             if let cached = translations[cacheKey] { return cached }
             let translated = lookup()
             if translations.count >= 4096 { translations.removeAll(keepingCapacity: true) }

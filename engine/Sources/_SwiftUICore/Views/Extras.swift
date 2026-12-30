@@ -620,7 +620,7 @@ struct LocaleKey: EnvironmentKey { static var defaultValue: Locale { _AppLocale.
 // The user can change the time zone while the app runs. Both defaults must follow it.
 struct CalendarKey: EnvironmentKey {
     static var defaultValue: Calendar {
-        guard let locale = _AppLocale.locale else { return .current }
+        guard let locale = _AppLocale.lookupLocale else { return .current }
         var calendar = Calendar.current
         calendar.locale = locale
         return calendar
