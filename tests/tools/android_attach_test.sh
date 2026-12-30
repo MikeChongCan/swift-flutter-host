@@ -27,6 +27,9 @@ class SwiftHostPlugin {
     FlutterView findViewById(int id) { return id == FLUTTER_VIEW_ID ? view : null; }
   }
   static class Bundle {
+    boolean share;
+    boolean getBoolean(String key) { return share; }
+    void putBoolean(String key, boolean value) { share = value; }
     int scene;
     byte[] bytes;
     int getInt(String key) { return scene; }
@@ -97,6 +100,7 @@ class SwiftHostPlugin {
     static void endSession() {}
     static void detach(ActivityPluginBinding binding) {}
   }
+  static class Transfers extends Capture { Transfers(FlutterPluginBinding binding) { super(binding); } }
   static class Capture {
     Capture(FlutterPluginBinding binding) {}
     void attach(ActivityPluginBinding binding) {}
@@ -221,6 +225,7 @@ JAVA
     select(a);
     if (SceneState.restore(12) != null) throw new AssertionError("fresh scene reused state");
     SceneState.update(new byte[] {7});
+    activeScene().receivedShare = true;
     Bundle saved = new Bundle();
     activity.listener.onSaveInstanceState(saved);
     b.onAttachedToEngine(second);
@@ -229,6 +234,7 @@ JAVA
     next.listener.onRestoreInstanceState(saved);
     if (connected != activity) throw new AssertionError("plugin stole services before Swift attached");
     select(b);
+    if (!activeScene().receivedShare) throw new AssertionError("would replay a delivered share");
     if (SceneState.restore(12)[0] != 7) throw new AssertionError("lost scene during process recreation");
     SceneState.update(new byte[] {8});
     a.onDetachedFromActivity();

@@ -29,6 +29,7 @@ public final class SwiftHostPlugin implements FlutterPlugin, ActivityAware {
   // Only Swift's selected engine owns the activity listeners and camera.
   private static SwiftHostPlugin selected;
   private Capture capture;
+  private Transfers transfers;
   private final SceneState sceneState = new SceneState();
 
   @Nullable static SceneState activeScene() {
@@ -47,6 +48,7 @@ public final class SwiftHostPlugin implements FlutterPlugin, ActivityAware {
       endRequests();
       AudioPlayback.endSession();
       selected.capture.endSession();
+      selected.transfers.endSession();
       Shortcuts.listen(0);
     }
     if (next == null) {
@@ -83,6 +85,7 @@ public final class SwiftHostPlugin implements FlutterPlugin, ActivityAware {
     SystemTimeZone.watch(binding.getApplicationContext());
     // Android has forgotten the alarms if the user has stopped the app in the settings.
     capture = new Capture(binding);
+    transfers = new Transfers(binding);
     Notifications.refresh(binding.getApplicationContext());
     if (StartupTrace.enabled) traceFirstPicture(binding.getFlutterEngine().getRenderer());
     StartupTrace.mark("engine_attach_end");
@@ -98,6 +101,7 @@ public final class SwiftHostPlugin implements FlutterPlugin, ActivityAware {
     if (selected == this) select(null);
     if (startupNetworks != null) startupNetworks.endStartup();
     capture.dispose();
+    transfers.dispose();
     TextChannel.engineEnded(binding.getFlutterEngine().getEngineId());
   }
 
@@ -122,6 +126,7 @@ public final class SwiftHostPlugin implements FlutterPlugin, ActivityAware {
     Networks.attach(binding);
     Notifications.attach(binding);
     capture.attach(binding);
+    transfers.attach(binding);
     SystemTimeZone.attach(binding);
   }
 
@@ -160,6 +165,7 @@ public final class SwiftHostPlugin implements FlutterPlugin, ActivityAware {
       Networks.detach(activity);
       Notifications.detach(activity);
       capture.detach(activity);
+      transfers.detach(activity);
       SystemTimeZone.detach(activity);
     }
   }

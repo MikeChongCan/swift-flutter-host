@@ -41,7 +41,7 @@ final class Documents {
 
   private static String name(String value) throws IOException {
     if (value == null || value.isEmpty() || value.equals(".") || value.equals("..") ||
-        value.contains("/") || value.indexOf(0) >= 0) throw new IOException();
+        value.contains("/") || value.contains("\\") || value.indexOf(0) >= 0) throw new IOException();
     return value;
   }
 
@@ -78,10 +78,32 @@ final class Documents {
     }
   }
 
-  private static void remove(File file) {
+  static void remove(File file) {
     File[] children = Files.isSymbolicLink(file.toPath()) ? null : file.listFiles();
     if (children != null) for (File child : children) remove(child);
     file.delete();
+  }
+
+  static File newBatch() throws IOException {
+    File cache = new File(SystemServices.context.getCacheDir(), "swift-import");
+    cache.mkdirs();
+    File[] old = cache.listFiles();
+    if (old != null) for (File entry : old)
+      if (entry.lastModified() < System.currentTimeMillis() - 86400000L) remove(entry);
+    return Files.createTempDirectory(cache.toPath(), "pick").toFile();
+  }
+
+  static File receive(Uri uri, File directory, int index) throws IOException {
+    if (!"content".equals(uri.getScheme())) throw new IOException("A shared file must have a content URI");
+    File parent = new File(directory, Integer.toString(index));
+    if (!parent.mkdir()) throw new IOException();
+    String label = "attachment";
+    try (Cursor c = resolver().query(uri, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+      if (c != null && c.moveToFirst() && !c.isNull(0)) label = name(c.getString(0));
+    }
+    File file = new File(parent, label);
+    copy(uri, file);
+    return file;
   }
 
   static void read(int id, String kind, Intent data) {
@@ -100,12 +122,7 @@ final class Documents {
           continue;
         }
         if (batch == null) {
-          File cache = new File(SystemServices.context.getCacheDir(), "swift-import");
-          cache.mkdirs();
-          File[] old = cache.listFiles();
-          if (old != null) for (File entry : old)
-            if (entry.lastModified() < System.currentTimeMillis() - 86400000L) remove(entry);
-          batch = Files.createTempDirectory(cache.toPath(), "pick").toFile();
+          batch = newBatch();
         }
         File parent = new File(batch, Integer.toString(values.length()));
         if (!parent.mkdir()) throw new IOException();
