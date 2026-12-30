@@ -19,6 +19,8 @@ Shapes support drop and inner shadows. Canvas shadow filters also support `shado
 
 A plain mask made from an opaque strip and a fading edge can use a smaller source layer. The renderer draws the masked content into its own layer before clearing pixels outside the visible fills. This preserves filtered and antialiased pixels cast in from beyond the mask. Destination-in then applies only along the remaining edge with one physical pixel of overlap. Masks with groups, transforms, shadows or paths extending outside the fill frame keep the general compositing path.
 
+A masked scroll view keeps its Flutter gesture surface mounted. The scene paints the thumb inside its mask. The renderer splits the picture for the Flutter refresh indicator only while the user pulls it into view.
+
 The optional `SceneProfile.maskPixels` counts the recorded source area inside mask frames in physical pixels. This describes drawing coverage. Actual graphics memory depends on sampling, depth buffers, resolves and how the renderer reuses render targets.
 
 ## `plusDarker`

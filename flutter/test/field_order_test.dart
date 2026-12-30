@@ -76,9 +76,10 @@ void main() {
     ]),
   );
 
-  Future<void> show(WidgetTester tester, Writer writer, {bool transparent = false}) async {
+  Future<void> show(WidgetTester tester, Writer writer, {bool transparent = false, SceneProfile? profile}) async {
     library = FakeLibrary(writer.batch(minor: 1));
     host = SwiftHost.attach(library);
+    host.scene.profile = profile;
     addTearDown(host.close);
     await tester.pumpWidget(transparent ? view([], null) : view());
   }
@@ -380,7 +381,11 @@ void main() {
     w.node(3, 0x66, [0, 0, 196, 160], () {});
     w.node(4, 2, [0, 0, 196, 160], () => w.u32(0xFF000000));
     w..children(0, [1])..children(1, [2, 3])..children(3, [4]);
-    await show(tester, w, transparent: true);
+    final stats = SceneProfile();
+    await show(tester, w, transparent: true, profile: stats);
+    // One masked destination and one source. The gesture surface is
+    // transparent and the thumb is drawn in the masked picture itself.
+    expect(stats.effectLayers, 2);
     final finger = await tester.startGesture(const Offset(100, 140));
     await finger.moveBy(const Offset(0, -40));
     await finger.moveBy(const Offset(0, -40));
@@ -398,6 +403,35 @@ void main() {
     await tester.pumpAndSettle();
     final faded = await _pixel(tester);
     expect(rows.every((y) => faded(195, y) == clear), isTrue);
+  });
+
+  testWidgets('a masked scroll still paints the refresh indicator during a pull', (tester) async {
+    final w = Writer();
+    w.node(1, 0x65, [0, 0, 200, 160], () {});
+    w.node(2, 10, [0, 0, 200, 160], () => w.scroll([200, 1000], bounce: 4));
+    w.node(3, 0x66, [0, 0, 200, 160], () {});
+    w.node(4, 2, [0, 0, 200, 160], () => w.u32(0xFF000000));
+    w..children(0, [1])..children(1, [2, 3])..children(3, [4]);
+    final stats = SceneProfile();
+    await show(tester, w, transparent: true, profile: stats);
+    expect(stats.effectLayers, 2);
+    final finger = await tester.startGesture(const Offset(100, 20));
+    await finger.moveBy(const Offset(0, 40));
+    await finger.moveBy(const Offset(0, 100));
+    await tester.pump();
+    host.frame();
+    await tester.pump();
+    expect(host.scene.nodes[2]!.scrollOffset.dy, lessThan(0));
+    final pixel = await _pixel(tester);
+    var ink = 0;
+    for (var x = 80; x < 120; x++) {
+      for (var y = 0; y < 100; y++) {
+        if (pixel(x, y) != clear) ink++;
+      }
+    }
+    expect(ink, greaterThan(0));
+    await finger.up();
+    await tester.pumpAndSettle();
   });
 
   testWidgets('the mask clips the picture on both sides of a field', (tester) async {

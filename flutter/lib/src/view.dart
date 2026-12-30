@@ -381,7 +381,15 @@ class _RenderSceneCanvas extends RenderStack {
     if (slide != null) nextSlice();
     final embedded = <int, RenderBox>{};
     for (var child = firstChild; child != null; child = childAfter(child)) {
-      if (child is _RenderPlaced) embedded[child.id] = child;
+      if (child is! _RenderPlaced) continue;
+      final node = scene.nodes[child.id];
+      final scroll = node?.scroll;
+      // SceneScroll keeps a masked scrollable mounted for touch and paints
+      // its thumb in the scene. Only a pulled refresh indicator can draw
+      // here. Splitting for an invisible child repeats the entire mask.
+      if (scroll != null && node!.hasMaskAncestor &&
+          !((scroll.canRefresh || scroll.isRefreshing) && node.scrollOffset.dy < 0)) continue;
+      embedded[child.id] = child;
     }
 
     // Only an opaque host owns all the pixels behind its first sheet.
