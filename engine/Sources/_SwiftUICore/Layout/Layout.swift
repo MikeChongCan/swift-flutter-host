@@ -271,7 +271,7 @@ extension _ViewInputs {
             inputs.render = inputs.makePlatformNode(content: inputs.constant(RenderContent.effect(.group)))
         }
         if let component { inputs.path = path.appending(component) }
-        let container = ViewListContainer(list: list, inputs: inputs, childAxis: L.layoutProperties.stackOrientation)
+        let container = ViewListContainer(list: list.standaloneSwipeRows(in: inputs), inputs: inputs, childAxis: L.layoutProperties.stackOrientation)
         let path = inputs.path
         let tracer = inputs.tracer
         let cacheBox = LayoutCacheBox<L.Cache>()

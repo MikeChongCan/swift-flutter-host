@@ -132,6 +132,21 @@ final class _ListGestureState {
         return false
     }
 
+    func revealedOffset(_ owner: ObjectIdentifier) -> CGFloat? {
+        switch active {
+        case .open(let id, let offset) where id == owner: return offset
+        case .swiping(let id, let start, let offset) where id == owner && start * offset > 0: return start
+        default: return nil
+        }
+    }
+
+    func closeSwipe() {
+        switch active {
+        case .open, .swiping: active = nil
+        case .moving, nil: break
+        }
+    }
+
     func handle(_ phase: Int, _ translation: CGSize, row: _ListRowGesture) {
         let owner = row.owner
         guard row.enabled, let source = rows[owner]?.snapshot else { return }
@@ -289,6 +304,7 @@ struct _ListRowInteractions: ViewModifier {
     let rowDisabled: Bool
     var corners: UnevenRoundedRectangle? = nil
     @Environment(\.listContext) private var context
+    @Environment(\.swipeActionsScope) private var standalone
     @Environment(\.interfaceFamily) private var family
     @Environment(\.layoutDirection) private var direction
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -298,10 +314,11 @@ struct _ListRowInteractions: ViewModifier {
     private var enabled: Bool { isEnabled && !rowDisabled }
 
     func body(content: Content) -> some View {
-        if family == .phone, let state = context?.gestures, !swipeActions.isEmpty || delete != nil || target != nil {
+        if family == .phone, let state = context?.gestures ?? standalone, !swipeActions.isEmpty || delete != nil || target != nil {
             let editing = editMode?.wrappedValue.isEditing == true
             let row = makeRow(state: state, editing: editing)
             let shift = state.offset(row.owner)
+            let shown = presentedEdge(state.revealedOffset(row.owner))
             content
                 .modifier(_EditControls(row: row, delete: editing && enabled ? delete : nil, editing: editing))
                 // Back transparent rows with the phone surface. An explicit
@@ -338,12 +355,30 @@ struct _ListRowInteractions: ViewModifier {
                 .clipShape(corners ?? UnevenRoundedRectangle())
                 .offset(y: shift.height)
                 .onChange(of: row.flags & ~(8 | 128)) { state.close(row.owner) }
+                .onChange(of: shown) { old, new in notifyPresentation(from: old, to: new) }
+                .onDisappear { notifyPresentation(from: shown, to: nil) }
         } else if let corners {
             content.clipShape(corners)
         } else {
             content
                 .modifier(_RowContextMenu(swipeActions: swipeActions, delete: delete))
+                ._unsupported(swipeActions.contains { ($0.storage.anyView as? _RowSwipeActions)?.onPresentationChanged != nil },
+                              "swipeActions onPresentationChanged requires a phone swipe surface")
                 .modifier(_OptionalReorder(reorder: context?.isForm == true ? nil : reorder))
+        }
+    }
+
+    private func presentedEdge(_ offset: CGFloat?) -> HorizontalEdge? {
+        guard let offset else { return nil }
+        return (offset > 0) == (direction == .leftToRight) ? .leading : .trailing
+    }
+
+    private func notifyPresentation(from old: HorizontalEdge?, to new: HorizontalEdge?) {
+        guard old != new else { return }
+        for view in swipeActions {
+            guard let action = view.storage.anyView as? _RowSwipeActions else { continue }
+            if action.edge == old { action.onPresentationChanged?(false) }
+            if action.edge == new { action.onPresentationChanged?(true) }
         }
     }
 

@@ -341,6 +341,8 @@ struct _ListRowModifier: ViewModifier {
     var sectionActions: AnyView?
     var rowSpacing: CGFloat?
     var sectionSpacing: CGFloat?
+    var sectionMargins = _PartialEdgeInsets()
+    var outerMargins = EdgeInsets()
     var headerProminence = Prominence.standard
     var hasOutline = false
     var isNavigationLink = false
@@ -581,6 +583,9 @@ extension ViewList {
                     row.isNavigationLink = element.traits.value(PhoneListLinkKey.self)
                     row.outlineLevel = element.traits.value(OutlineLevelTraitKey.self) ?? 0
                     row.disclosure = element.traits.value(OutlineDisclosureTraitKey.self)
+                    if row.style.isPhone, row.sectionMargins != _PartialEdgeInsets() {
+                        row.outerMargins = phoneListDefaultMargins(grouped: row.style == .phoneGrouped, in: placement.host)
+                    }
                     return row
                 }
                 return _ListRowModifier._makeView(modifier: _GraphValue(modifier), inputs: placement) { element.make($0) }
@@ -632,6 +637,7 @@ private func makeListRowModifier(traits: ViewTraits, environment: EnvironmentVal
     row.sectionActions = traits.value(SectionActionsTraitKey.self)
     row.rowSpacing = environment.listRowSpacing
     row.sectionSpacing = environment.listSectionSpacing
+    row.sectionMargins = traits.value(ListSectionMarginsTraitKey.self)
     row.headerProminence = environment.headerProminence
     return row
 }
@@ -733,6 +739,11 @@ struct _ListRows<Content: View>: View {
     var accessory: AnyView?
     var body: Never { primitiveBody(Self.self) }
 
+    private struct Metadata: Equatable {
+        var hasOutline = false
+        var index: [ListSectionIndexEntry] = []
+    }
+
     static func _makeView(view: _GraphValue<Self>, inputs: _ViewInputs) -> _ViewOutputs {
         var listInputs = inputs.listInputs
         let accessory = AnyView?._makeViewList(view: view.project(inputs) { $0.accessory }, inputs: listInputs).list
@@ -757,14 +768,27 @@ struct _ListRows<Content: View>: View {
             }),
             .nested(.index(1), rows),
         ])
-        // Any disclosure row turns the list into an outline: every row leaves room for the
-        // disclosure column.
-        let hasOutline = Attribute<Bool>(inputs.subgraph, isEqual: { $0 == $1 }) {
+        let indexes = phone && inputs.requests(ListSectionIndexKey.self) ? inputs.scrollTargets : nil
+        let metadata = Attribute<Metadata>(inputs.subgraph, isEqual: { $0 == $1 }) {
             var flat: [(ViewListID, ViewListElement)] = []
             list.flatten(into: &flat)
-            // A disclosure row is never deferred: it makes a list of its own (its label and rows).
-            return flat.contains { $0.1.deferred == nil && $0.1.traits[OutlineDisclosureTraitKey.self] != nil }
+            var metadata = Metadata()
+            let collectsSections = indexes != nil && inputs.environment.value.listSectionIndexVisibility != .hidden
+            for (id, element) in flat where element.deferred == nil {
+                // An outline always supplies its header and row traits before mounting its views.
+                if element.traits[OutlineDisclosureTraitKey.self] != nil { metadata.hasOutline = true }
+                if !collectsSections && metadata.hasOutline { break }
+                guard collectsSections, let label = element.traits[ListSectionIndexLabelTraitKey.self]?.value else { continue }
+                let role = element.traits.value(ListElementRoleKey.self)
+                guard role == .header || role == .sectionGap else { continue }
+                let target = ListSectionIndexTarget(row: id)
+                metadata.index.append(ListSectionIndexEntry(id: target, label: label) { [weak indexes] in
+                    indexes?.position(AnyHashable(target), anchor: .top)
+                })
+            }
+            return metadata
         }
+        let hasOutline = metadata.map(inputs.subgraph, isEqual: { $0 == $1 }) { $0.hasOutline }
         let chromed = list.listRows(in: inputs.subgraph, environment: inputs.environment, hasOutline: hasOutline)
         // Keep the held row alive when auto-scroll moves its original slot
         // offscreen. Releasing it re-filters the list even if scrolling stopped.
@@ -778,9 +802,11 @@ struct _ListRows<Content: View>: View {
         }
         let leading = HorizontalAlignment.leading
         // Only section boundaries round phone cards. The viewport can cut any other row in half.
-        return inputs.makeLazyStack(axis: .vertical, crossGuide: (leading.key, leading.id), spacing: 0, list: chromed,
+        var outputs = inputs.makeLazyStack(axis: .vertical, crossGuide: (leading.key, leading.id), spacing: 0, list: chromed,
                                     eagerLayout: inputs.constant(_VStackLayout(alignment: .leading, spacing: 0)), pinned: pinned,
                                     usesFullListPositions: phone)
+        if indexes != nil { outputs.preferences[ListSectionIndexKey.self] = metadata.map(inputs.subgraph, isEqual: { $0 == $1 }) { $0.index } }
+        return outputs
     }
 }
 
