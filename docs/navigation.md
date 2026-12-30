@@ -27,8 +27,22 @@ state and supplies it to a new graph for the same scene. Ordinary `@State`
 does not survive process death. Use a file or database for large data or
 anything needed after a force stop, task removal, or clearing the app's data.
 
-To check this on a test phone, open Gate 0 with the string extra `cold=restore`.
+Set `android:launchMode="singleTop"` on the Flutter launcher activity. When
+that activity is at the top of its retained task, Android opens the same activity
+record even if the original launch came from a link or a test intent. After the
+process dies Android can recreate that record with its saved state. If the
+activity overrides `onNewIntent`, call `super.onNewIntent(intent)` so links and
+shares reach the running host. The callback has the new intent. `getIntent()`
+still gives the original launch intent unless an override replaces it. [Android tasks and launch modes](https://developer.android.com/guide/components/activities/tasks-and-back-stack)
+
+To check this on a test phone, start a fresh Gate 0 with the string extra `cold=restore`.
 Tap **Prepare restoration**. Send the app to the background, let Android
-end the background process, then open its task from Recents. Require
-`GATE restore DONE 1/1`. Checking the process identifier prevents a rotation
-or a return to a live process from passing the check.
+end the background process, then tap the app's launcher icon. The first page
+must show **Item 42** and **Saved draft**. Require `GATE restore DONE 1/1`
+before any Back or Recents action. Repeat from a fresh setup and reopen from
+Recents to check both paths. The gate compares process identifiers so a rotation
+or a return to a live process cannot pass the check.
+
+Run Gate 0 with `cold=session2` to check deliberate engine replacement. The
+replacement must still log `attach` for its new engine before `end` for the old
+one. Also check a warm link and a launcher shortcut. [Gate 0 links and shortcuts](system-services.md#large-content-and-launcher-actions)
