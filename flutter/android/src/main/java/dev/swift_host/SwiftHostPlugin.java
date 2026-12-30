@@ -30,6 +30,7 @@ public final class SwiftHostPlugin implements FlutterPlugin, ActivityAware {
   private static SwiftHostPlugin selected;
   private Capture capture;
   private Transfers transfers;
+  private SystemGestureExclusions systemGestures;
   private final SceneState sceneState = new SceneState();
 
   @Nullable static SceneState activeScene() {
@@ -93,6 +94,7 @@ public final class SwiftHostPlugin implements FlutterPlugin, ActivityAware {
     // Android has forgotten the alarms if the user has stopped the app in the settings.
     capture = new Capture(binding);
     transfers = new Transfers(binding);
+    systemGestures = new SystemGestureExclusions(binding);
     Notifications.refresh(binding.getApplicationContext());
     if (StartupTrace.enabled) traceFirstPicture(binding.getFlutterEngine().getRenderer());
     StartupTrace.mark("engine_attach_end");
@@ -109,6 +111,7 @@ public final class SwiftHostPlugin implements FlutterPlugin, ActivityAware {
     if (startupNetworks != null) startupNetworks.endStartup();
     capture.dispose();
     transfers.dispose();
+    systemGestures.dispose();
     TextChannel.engineEnded(binding.getFlutterEngine().getEngineId());
   }
 
@@ -134,6 +137,7 @@ public final class SwiftHostPlugin implements FlutterPlugin, ActivityAware {
     Notifications.attach(binding);
     capture.attach(binding);
     transfers.attach(binding);
+    systemGestures.attach(binding.getActivity());
     SystemTimeZone.attach(binding);
   }
 
@@ -173,6 +177,7 @@ public final class SwiftHostPlugin implements FlutterPlugin, ActivityAware {
       Notifications.detach(activity);
       capture.detach(activity);
       transfers.detach(activity);
+      systemGestures.detach();
       SystemTimeZone.detach(activity);
     }
   }

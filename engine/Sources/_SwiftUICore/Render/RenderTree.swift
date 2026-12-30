@@ -251,6 +251,8 @@ public enum DisplayEffect: Equatable, Sendable {
     case glassSurface(ResolvedGlassEffect)
     /// The hit-testing area of the content (`contentShape`), in the view's coordinates.
     case contentShape(Path)
+    /// System gesture exclusion at the edges, in physical order (leading is left).
+    case systemGestureExclusion(Edge.Set)
 }
 
 public struct ResolvedShadow: Equatable, Sendable {
@@ -529,6 +531,7 @@ public protocol RenderBackend: PlatformServices {
     var supportsCompositing: Bool { get }
     var supportsLocalTransfer: Bool { get }
     var supportsTextSelection: Bool { get }
+    var supportsSystemGestureExclusion: Bool { get }
     var interfaceFamily: InterfaceFamily { get }
     /// The view that hosts the root of the tree.
     var rootHandle: AnyObject { get }
@@ -599,6 +602,7 @@ extension RenderBackend {
     public var supportsCompositing: Bool { false }
     public var supportsTextSelection: Bool { false }
     public var supportsLocalTransfer: Bool { false }
+    public var supportsSystemGestureExclusion: Bool { false }
     public var interfaceFamily: InterfaceFamily { .desktop }
     public func replaceChildren(of view: AnyObject, node: RenderNode, range: Range<Int>, with children: [AnyObject], all: [AnyObject]) {
         setChildren(of: view, node: node, to: all)

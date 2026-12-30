@@ -101,6 +101,20 @@ class SwiftHostPlugin {
     static void detach(ActivityPluginBinding binding) {}
   }
   static class Transfers extends Capture { Transfers(FlutterPluginBinding binding) { super(binding); } }
+  static class SystemGestureExclusions {
+    FlutterActivity owner;
+    boolean disposed;
+    SystemGestureExclusions(FlutterPluginBinding binding) {}
+    void attach(FlutterActivity activity) {
+      if (disposed || owner != null) throw new AssertionError("duplicate exclusion registration");
+      owner = activity;
+    }
+    void detach() { owner = null; }
+    void dispose() {
+      if (owner != null) throw new AssertionError("gesture exclusions still attached");
+      disposed = true;
+    }
+  }
   static class Capture {
     Capture(FlutterPluginBinding binding) {}
     void attach(ActivityPluginBinding binding) {}
@@ -240,21 +254,30 @@ JAVA
     b.onAttachedToActivity(next);
     next.listener.onRestoreInstanceState(saved);
     if (connected != activity) throw new AssertionError("plugin stole services before Swift attached");
+    if (a.systemGestures.owner != activity.owner || b.systemGestures.owner != null)
+      throw new AssertionError("gesture region moved before Swift selected its engine");
     select(b);
+    if (a.systemGestures.owner != null || b.systemGestures.owner != next.owner)
+      throw new AssertionError("gesture region did not follow the selected engine");
     if (!activeScene().receivedShare) throw new AssertionError("would replay a delivered share");
     if (SceneState.restore(12)[0] != 7) throw new AssertionError("lost scene during process recreation");
     SceneState.update(new byte[] {8});
     a.onDetachedFromActivity();
     a.onDetachedFromEngine(first);
     if (connected != next) throw new AssertionError("late detach lost the new owner");
+    if (!a.systemGestures.disposed || b.systemGestures.owner != next.owner)
+      throw new AssertionError("late detach removed another engine's gesture exclusions");
     b.onDetachedFromActivityForConfigChanges();
+    if (b.systemGestures.owner != null) throw new AssertionError("stale gesture region during rotation");
     if (next.listener != null) throw new AssertionError("old listener survived rotation");
     b.onReattachedToActivityForConfigChanges(activity);
     activity.listener.onRestoreInstanceState(saved);
     if (SceneState.restore(12)[0] != 8) throw new AssertionError("rotation overwrote newer state");
     if (SceneState.restore(13) != null) throw new AssertionError("another scene reused state");
     if (connected != activity) throw new AssertionError("missing owner after rotation");
+    if (b.systemGestures.owner != activity.owner) throw new AssertionError("no gesture owner after rotation");
     select(null);
+    if (b.systemGestures.owner != null) throw new AssertionError("gesture region survived close");
     if (connected != null) throw new AssertionError("owner after close");
     if (BackgroundTransfers.count != (enabled ? 1 : 0)) throw new AssertionError("transfer bridge attachment");
     if (folders != 1 || localeWrites != 1 || registrations != 1)

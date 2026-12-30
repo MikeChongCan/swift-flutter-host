@@ -56,6 +56,7 @@ public final class FlutterBackend: RenderBackend {
     public var supportsCompositing: Bool { true }
     public var supportsLocalTransfer: Bool { true }
     public var supportsTextSelection: Bool { true }
+    public var supportsSystemGestureExclusion: Bool { true }
     private let root: SceneNode
     private let released = ReleasedNodes()
     private var nodes: [Int32: WeakNode] = [:]
@@ -278,7 +279,7 @@ public final class FlutterBackend: RenderBackend {
         if node.actions.touch != nil && node.content == .effect(.tapTarget) { return .touch }
         if node.actions.isSliderDrag && node.content == .effect(.tapTarget) { return .gesture }
         return switch node.content {
-        case .empty, .effect(.group), .effect(.focusable): .container
+        case .empty, .effect(.group), .effect(.focusable), .effect(.systemGestureExclusion): .container
         case .text(let text): text.rendererDrawing != nil ? .textDrawing : text.uniformPaint == nil ? .text : .textWithPaint
         case .color: .color
         case .textField: .textField
@@ -740,6 +741,11 @@ public final class FlutterBackend: RenderBackend {
             begin(.focusable, view.id)
             operations.bool(wanted)
             if ring { report("focusable: focus ring", node) }
+        case .effect(.systemGestureExclusion(let edges)):
+            if !edges.isEmpty {
+                begin(.systemGestureExclusion, view.id)
+                operations.u8(UInt8(bitPattern: edges.rawValue))
+            }
         case .button(let button):
             for part in button.unsupportedParts { report("Button: \(part)", node) }
             var flags: UInt8 = button.isEnabled ? Wire.ButtonFlags.enabled : 0

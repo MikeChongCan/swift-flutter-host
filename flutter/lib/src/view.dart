@@ -22,6 +22,7 @@ import 'sheet_gestures.dart';
 import 'scene.dart';
 import 'scroll.dart';
 import 'semantics.dart';
+import 'system_gestures.dart';
 import 'text.dart' show paintedBaseline;
 import 'text_selection.dart';
 
@@ -170,19 +171,21 @@ class _SwiftViewState extends State<SwiftView> {
       // ignore: deprecated_member_use
       content = Localizations(locale: locale, delegates: GlobalMaterialLocalizations.delegates, child: content);
     }
-    return _ViewBounds(host, query, direction, child: content);
+    return _ViewBounds(host, query, direction, View.of(context), ModalRoute.isCurrentOf(context) != false, child: content);
   }
 }
 
 /// The final global position is known at paint, including a parent's alignment or offset.
 class _ViewBounds extends SingleChildRenderObjectWidget {
-  const _ViewBounds(this.host, this.query, this.direction, {required super.child});
+  const _ViewBounds(this.host, this.query, this.direction, this.view, this.isCurrentRoute, {required super.child});
   final SwiftHost host;
   final MediaQueryData query;
   final TextDirection direction;
+  final ui.FlutterView view;
+  final bool isCurrentRoute;
 
   @override
-  _RenderViewBounds createRenderObject(BuildContext context) => _RenderViewBounds(host, query, direction);
+  _RenderViewBounds createRenderObject(BuildContext context) => _RenderViewBounds(host, query, direction, view, isCurrentRoute);
 
   @override
   void updateRenderObject(BuildContext context, _RenderViewBounds renderObject) {
@@ -190,19 +193,44 @@ class _ViewBounds extends SingleChildRenderObjectWidget {
       ..host = host
       ..query = query
       ..direction = direction
+      ..view = view
+      ..isCurrentRoute = isCurrentRoute
       ..markNeedsPaint();
   }
 }
 
 class _RenderViewBounds extends RenderProxyBox {
-  _RenderViewBounds(this.host, this.query, this.direction);
-  SwiftHost host;
+  _RenderViewBounds(this._host, this.query, this.direction, this.view, this.isCurrentRoute);
+  SwiftHost _host;
   MediaQueryData query;
   TextDirection direction;
+  ui.FlutterView view;
+  bool isCurrentRoute;
+
+  set host(SwiftHost value) {
+    if (_host == value) return;
+    if (attached) _host.systemGestures.untrack(this);
+    _host = value;
+    if (attached) _host.systemGestures.track(this, _gestureGeometry);
+  }
+
+  GestureGeometry? _gestureGeometry(void Function(String) report) => isCurrentRoute ? readGestureGeometry(this, view, report) : null;
+
+  @override
+  void attach(PipelineOwner owner) {
+    super.attach(owner);
+    _host.systemGestures.track(this, _gestureGeometry);
+  }
+
+  @override
+  void detach() {
+    _host.systemGestures.untrack(this);
+    super.detach();
+  }
 
   @override
   void paint(PaintingContext context, Offset offset) {
-    host.updateView(query, localToGlobal(Offset.zero) & size, direction);
+    _host.updateView(query, localToGlobal(Offset.zero) & size, direction);
     super.paint(context, offset);
   }
 }

@@ -102,7 +102,7 @@ class _RowRecognizer extends OneSequenceGestureRecognizer {
     _slider = hits.where((node) => node.gesture!.isSlider).firstOrNull;
     if (_slider == null) {
       // Reserve back gestures only against row swipes. Controls and holds still work at the edge.
-      if (event.position.dx >= leftEdge && event.position.dx < rightEdge) {
+      if ((event.position.dx >= leftEdge && event.position.dx < rightEdge) || host.systemGestures.excludesBackAt(event.position)) {
         _swipe = hits.where((node) => node.gesture!.canSwipe(1) || node.gesture!.canSwipe(-1)).firstOrNull;
       }
       _hold = hits.where((node) => node.gesture!.isHandle).firstOrNull ??
@@ -417,7 +417,7 @@ class _TouchRecognizer extends OneSequenceGestureRecognizer {
       if (local != null) _targets.add(_Touch(node, local));
     }
     if (_targets.isEmpty) return;
-    _atEdge = event.position.dx < left || event.position.dx >= right;
+    _atEdge = (event.position.dx < left || event.position.dx >= right) && !host.systemGestures.excludesBackAt(event.position);
     _origin = _points[event.pointer] = point;
     super.addAllowedPointer(event);
     for (final target in _targets) {

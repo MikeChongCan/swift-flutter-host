@@ -20,6 +20,8 @@ import 'shape.dart';
 import 'text.dart';
 import 'viewport_effects.dart';
 
+part 'scene_system_gestures.dart';
+
 enum NodeKind {
   container(0),
   text(1),
@@ -222,6 +224,7 @@ class SceneNode {
   SceneNode? parent;
   List<SceneNode> children = const [];
   ui.Rect frame = ui.Rect.zero;
+  int _systemGestureEdges = 0;
   double opacity = 1, scaleX = 1, scaleY = 1, anchorX = 0.5, anchorY = 0.5, offsetX = 0, offsetY = 0, degrees = 0;
 
   // Content and transition transforms can animate independently on the same node.
@@ -636,6 +639,7 @@ class Scene {
   bool? dark;
   final keyHandlers = <int>{};
   final _pointerTargets = <SceneNode>{};
+  final _systemGestureNodes = <SceneNode>{};
   bool get hasPointerTargets => _pointerTargets.isNotEmpty;
   final _focusable = <SceneNode>{};
   Iterable<SceneNode> get focusable => _focusable.where((node) => !node.inMaskSource);
@@ -920,6 +924,7 @@ class Scene {
         keyHandlers.remove(id);
         _focusable.remove(node);
         _pointerTargets.remove(node);
+        _systemGestureNodes.remove(node);
         _plusDarkerNodes.remove(node);
       case 6:
         node
@@ -975,6 +980,13 @@ class Scene {
         node.spelledRanges = List.generate(reader.i32(), (_) => ui.TextRange(start: reader.i32(), end: reader.i32()));
       case 0xaf:
         node.field!.borderShape = reader.u8();
+      case 0xb3:
+        node._systemGestureEdges = reader.u8();
+        if (node._systemGestureEdges != 0) {
+          _systemGestureNodes.add(node);
+        } else {
+          _systemGestureNodes.remove(node);
+        }
       case 0xb1:
         final flags = reader.u8();
         node
@@ -1073,7 +1085,9 @@ class Scene {
       ..sheetGlassRadius = null
       ..sheetGlassBottomRadius = null
       ..sheetScrollsFirst = false
+      .._systemGestureEdges = 0
       ..contentOpacity = 1;
+    _systemGestureNodes.remove(node);
     node.symbol?.dispose();
     node.shape?.dispose();
     node.textPaint?.dispose();

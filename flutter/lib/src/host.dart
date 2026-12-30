@@ -13,6 +13,7 @@ import 'image.dart';
 import 'native.dart';
 import 'scene.dart';
 import 'services.dart';
+import 'system_gestures.dart';
 import 'text.dart';
 import 'transfer.dart';
 
@@ -157,18 +158,17 @@ void _writeMetrics(NativeViewMetrics target, _Metrics metrics) {
 class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
   SwiftHost._(this.native, ImageCatalog images) : scene = Scene(images: images) {
     scene.onImageError = _imageFailed;
-    scene.onProjectionError = scene.onNumericTextError = scene.onDrawingError = (message) {
-      native.log('unsupported $message');
-      // Layout errors can surface during painting or semantics.
-      scheduleMicrotask(() {
-        if (!_isClosed) notifyListeners();
-      });
-    };
+    scene.onProjectionError = scene.onNumericTextError = scene.onDrawingError = _reportRenderingIssue;
   }
 
   final NativeLibrary native;
   final Scene scene;
   late final transfers = TransferController(this);
+  late final systemGestures = SystemGestureExclusions((message) {
+    if (_isClosed || scene.reports.contains(message)) return;
+    scene.reports.add(message);
+    _reportRenderingIssue(message);
+  });
   final fieldWriters = <int, FieldWrite>{};
   int? focusedNode;
   bool _listeningForKeys = false;
@@ -254,6 +254,8 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
     SwiftHostBinding.library = native;
     SwiftHostBinding.host = this;
     transfers.attach();
+    systemGestures.attach();
+    systemGestures.setActive(_phase == 0);
     binding.addObserver(this);
     didChangeLocales(binding.platformDispatcher.locales);
     final initial = binding.platformDispatcher.defaultRouteName;
@@ -270,6 +272,7 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
       _advertiseBack();
     }
     transfers.close();
+    systemGestures.close();
     native.detach(session);
     if (SwiftHostBinding.host == this) {
       SwiftHostBinding.host = null;
@@ -487,6 +490,14 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
     _show();
   }
 
+  void _reportRenderingIssue(String message) {
+    native.log('unsupported $message');
+    // Layout errors can surface during painting or semantics.
+    scheduleMicrotask(() {
+      if (!_isClosed) notifyListeners();
+    });
+  }
+
   Future<void> _perform(ServiceRequest request) async {
     try {
       if (await request.perform()) return;
@@ -617,7 +628,9 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
   // At submission we know which vsyncs predate the completed UI work.
   @visibleForTesting
   void frameSubmitted() {
-    if (!_reportSubmission || _isClosed) return;
+    if (_isClosed) return;
+    systemGestures.update(scene);
+    if (!_reportSubmission) return;
     _reportSubmission = false;
     final rate = WidgetsBinding.instance.platformDispatcher.views.first.display.refreshRate;
     _call(() => native.event(session, 0, -73, native.monotonicTime(), 1 / (rate > 0 ? rate : 60), 0, nullptr, 0));
@@ -762,6 +775,11 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
     _textEvent(-72, 0, 0, 0, 0, locales.first.toLanguageTag());
   }
 
+  @override
+  void didChangeMetrics() {
+    if (scene.hasBackGestureRequests) systemGestures.invalidate();
+  }
+
   static int _phaseOf(AppLifecycleState? state) => switch (state) {
     AppLifecycleState.inactive => 1,
     AppLifecycleState.hidden || AppLifecycleState.paused || AppLifecycleState.detached => 2,
@@ -776,6 +794,7 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
     if (phase == _phase) return;
     _phase = phase;
     if (phase == 2) transfers.hide();
+    systemGestures.setActive(phase == 0);
     _call(() => native.phase(session, phase));
   }
 }

@@ -74,6 +74,8 @@ enum Wire {
         case clipOptions = 0xb1
         /// Per-symbol motion on a subtree. Zero restores the normal painting.
         case symbolTransition = 0xb2
+        /// Physical edges of the node requesting gesture exclusion (top, left, bottom, right).
+        case systemGestureExclusion = 0xb3
     }
 
     /// What Dart can do for a screen reader. It asks for it by the place in the list (Session.Event.accessibilityAction).

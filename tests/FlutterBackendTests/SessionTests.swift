@@ -46,6 +46,7 @@ struct Batch {
     var hover: Set<Int32> = []
     var help: [Int32: String] = [:]
     var spelledRanges: [Int32: [Range<Int>]] = [:]
+    var systemGestureEdges: [Int32: UInt8] = [:]
     var keyInterest: Bool?
     var focusable: [Int32: Bool] = [:]
     private(set) var batchCount = 0
@@ -358,6 +359,7 @@ struct Batch {
                     origins[id] = CGPoint(x: CGFloat(float()), y: CGFloat(float()))
                     frames[id] = CGSize(width: CGFloat(float()), height: CGFloat(float()))
                 case .clipOptions: clipOptions.append(integer(UInt8.self))
+                case .systemGestureExclusion: systemGestureEdges[id] = integer(UInt8.self)
                 case .symbolTransition:
                     let motion = integer(UInt8.self)
                     symbolTransitions.append((id, motion, motion == 0 ? 0 : integer(UInt8.self), motion == 0 ? 1 : float()))

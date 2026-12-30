@@ -31,6 +31,7 @@ class JobSelectionTests(unittest.TestCase):
             "tests/tools/affected_test.py": {"tools"},
             "tests/tools/android_network_test.sh": {"prebuilt-android"},
             "tests/backup/BackupPolicyTest.java": {"prebuilt-android"},
+            "tests/system-gestures/GestureExclusionRegionTest.java": {"prebuilt-android"},
             "tests/hello/baseline-bytes": {"use-android", "consumer", "prebuilt-android", "tools"},
             "tools/apk-size": {"use-android", "consumer", "prebuilt-android", "tools"},
             "data/Tests/LocalDataTests/NamesTests.swift": {"android", "consumer", "linux", "mac", "prebuilt-android"},
