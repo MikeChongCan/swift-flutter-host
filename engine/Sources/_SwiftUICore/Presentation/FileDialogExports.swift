@@ -67,11 +67,15 @@ extension View {
         let sources = Array(files)
         var request = FileDialogRequest(kind: .open, contentTypes: [UTType.folder.identifier], canChooseDirectories: true)
         request.options.confirmationLabel = "Move"
+        request.exportsFolder = true
         return modifier(_FileDialogModifier(isPresented: showPanel(isPresented, hasContent: !sources.isEmpty), request: request) { urls, backend in
             guard let urls else { return onCancellation() }
             guard let destination = urls.first else { return onCompletion(.failure(CocoaError(.fileWriteUnknown))) }
+            if destination.scheme == "content" {
+                return moveFilesToProvider(sources, directory: destination, backend: backend, completion: onCompletion)
+            }
             guard destination.isFileURL, sources.allSatisfy(\.isFileURL) else {
-                backend?.reportUnsupported("fileMover: document providers do not expose a move operation", path: ViewPath("File dialog"))
+                backend?.reportUnsupported("fileMover: unsupported source or destination URL", path: ViewPath("File dialog"))
                 return onCompletion(.failure(CocoaError(.featureUnsupported)))
             }
             #if canImport(Darwin)
@@ -195,21 +199,7 @@ private func exportTransfers(_ items: [TransferExportItem], to destination: URL,
             // The Flutter host drains this queue inside its call from Dart.
             DispatchQueue.main.async {
                 defer { try? files.removeItem(at: directory) }
-                exportFiles(using: backend.value, to: destination, folder: folder, write: { location in
-                    if folder {
-                        let targets = sources.map { location.appendingPathComponent($0.lastPathComponent) }
-                        return try writeNewFiles(targets) { index, target in
-                            try files.copyItem(at: sources[index], to: target)
-                        }
-                    }
-                    guard let source = sources.first else { throw CocoaError(.fileWriteUnknown) }
-                    if files.fileExists(atPath: location.path) {
-                        try FileWrapper(url: source).write(to: location, options: .atomic, originalContentsURL: nil)
-                    } else {
-                        try files.copyItem(at: source, to: location)
-                    }
-                    return [location]
-                }, completion: completion)
+                publishStagedFiles(sources, to: destination, folder: folder, backend: backend.value, completion: completion)
             }
         } catch {
             try? files.removeItem(at: directory)
@@ -217,35 +207,54 @@ private func exportTransfers(_ items: [TransferExportItem], to destination: URL,
         }
     }
 }
+#endif
 
-private func safeFileName(_ value: String?) -> String? {
+func safeFileName(_ value: String?) -> String? {
     guard let value, !value.isEmpty, value != ".", value != "..",
           !value.contains("/"), !value.contains("\\"), !value.contains(":"), !value.utf8.contains(0) else { return nil }
     return value
 }
-#endif
 
 @MainActor
-private func showPanel(_ presented: Binding<Bool>, hasContent: Bool) -> Binding<Bool> {
+func publishStagedFiles(_ sources: [URL], to destination: URL, folder: Bool, backend: (any RenderBackend)?,
+                        completion: @escaping @MainActor (Result<[URL], any Error>) -> Void) {
+    let manager = FileManager.default
+    exportFiles(using: backend, to: destination, folder: folder, write: { location in
+        if folder {
+            let targets = sources.map { location.appendingPathComponent($0.lastPathComponent) }
+            return try writeNewFiles(targets) { index, target in try manager.copyItem(at: sources[index], to: target) }
+        }
+        guard let source = sources.first else { throw CocoaError(.fileWriteUnknown) }
+        if manager.fileExists(atPath: location.path) {
+            try FileWrapper(url: source).write(to: location, options: .atomic, originalContentsURL: nil)
+        } else {
+            try manager.copyItem(at: source, to: location)
+        }
+        return [location]
+    }, completion: completion)
+}
+
+@MainActor
+func showPanel(_ presented: Binding<Bool>, hasContent: Bool) -> Binding<Bool> {
     Binding(get: { hasContent && presented.wrappedValue }, set: { presented.wrappedValue = $0 })
 }
 
-private func exportFolderRequest() -> FileDialogRequest {
+func exportFolderRequest() -> FileDialogRequest {
     var request = FileDialogRequest(kind: .open, contentTypes: [UTType.folder.identifier], canChooseDirectories: true)
     request.exportsFolder = true
     return request
 }
 
-private func exportType(for file: URL, from types: [UTType]) -> UTType? {
+func exportType(for file: URL, from types: [UTType]) -> UTType? {
     types.first { $0.preferredFilenameExtension?.caseInsensitiveCompare(file.pathExtension) == .orderedSame } ?? types.first
 }
 
-private func addingExtension(_ suffix: String?, to url: URL) -> URL {
+func addingExtension(_ suffix: String?, to url: URL) -> URL {
     guard let suffix, !suffix.isEmpty else { return url }
     return url.appendingPathExtension(suffix)
 }
 
-private func singleFile(_ result: Result<[URL], any Error>) -> Result<URL, any Error> {
+func singleFile(_ result: Result<[URL], any Error>) -> Result<URL, any Error> {
     result.flatMap { $0.first.map(Result.success) ?? .failure(CocoaError(.fileWriteUnknown)) }
 }
 

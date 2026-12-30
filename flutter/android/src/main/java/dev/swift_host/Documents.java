@@ -11,8 +11,13 @@ import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.security.MessageDigest;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
+import java.util.Locale;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -124,10 +129,18 @@ final class Documents {
   }
 
   static void write(int id, JSONObject options) {
+    JSONArray checked = options.optJSONArray("strictMove");
+    boolean strict = checked != null && checked.optBoolean(0);
     try {
       Uri target = Uri.parse(options.getJSONArray("destination").getString(0));
       boolean folder = options.getJSONArray("folder").getBoolean(0);
       JSONArray files = options.getJSONArray("files"), values = new JSONArray();
+      if (strict) {
+        if (!folder) throw new IOException();
+        JSONArray verified = verifiedFolderCopy(target, files);
+        Activities.main.post(() -> Activities.finish(id, verified));
+        return;
+      }
       for (int i = 0; i < files.length(); i++) {
         File file = new File(files.getString(i));
         Uri uri = target;
@@ -136,13 +149,65 @@ final class Documents {
           uri = DocumentsContract.createDocument(resolver(), parent, OpenedFiles.type(file.getName()), file.getName());
         }
         if (uri == null) throw new IOException();
-        try (OutputStream out = resolver().openOutputStream(uri, "wt")) {
-          if (out == null) throw new IOException();
-          Files.copy(file.toPath(), out);
-        }
+        write(file, uri);
         values.put(uri.toString());
       }
       Activities.main.post(() -> Activities.finish(id, values));
+    } catch (FileAlreadyExistsException collision) {
+      Activities.main.post(() -> Activities.finish(id, strict ? new JSONArray().put("collision") : null));
     } catch (Exception error) { Activities.main.post(() -> Activities.finish(id, null)); }
+  }
+
+  private static void write(File file, Uri uri) throws IOException {
+    try (OutputStream out = resolver().openOutputStream(uri, "wt")) {
+      if (out == null) throw new IOException();
+      Files.copy(file.toPath(), out);
+    }
+  }
+
+  /** A move may remove its source only after a new document contains the staged bytes. */
+  private static JSONArray verifiedFolderCopy(Uri tree, JSONArray files) throws Exception {
+    String root = DocumentsContract.getTreeDocumentId(tree);
+    Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, root);
+    Uri parent = DocumentsContract.buildDocumentUriUsingTree(tree, root);
+    HashSet<String> names = new HashSet<>(), ids = new HashSet<>();
+    ids.add(root);
+    try (Cursor cursor = resolver().query(children, new String[]{Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME}, null, null, null)) {
+      if (cursor == null) throw new IOException();
+      while (cursor.moveToNext()) {
+        ids.add(cursor.getString(0));
+        names.add(name(cursor.getString(1)).toLowerCase(Locale.ROOT));
+      }
+    }
+    File[] sources = new File[files.length()];
+    for (int i = 0; i < files.length(); i++) {
+      File source = new File(files.getString(i));
+      if (!Files.isRegularFile(source.toPath(), LinkOption.NOFOLLOW_LINKS)) throw new IOException();
+      if (!names.add(name(source.getName()).toLowerCase(Locale.ROOT))) throw new FileAlreadyExistsException("");
+      sources[i] = source;
+    }
+    JSONArray verified = new JSONArray();
+    for (File source : sources) {
+      String displayName = source.getName();
+      Uri document = DocumentsContract.createDocument(resolver(), parent, OpenedFiles.type(displayName), displayName);
+      if (document == null || !"content".equals(document.getScheme()) || !tree.getAuthority().equals(document.getAuthority())) throw new IOException();
+      if (!ids.add(DocumentsContract.getDocumentId(document)) || !displayName.equals(displayName(document))) {
+        throw new FileAlreadyExistsException("");
+      }
+      write(source, document);
+      try (InputStream local = Files.newInputStream(source.toPath()); InputStream remote = resolver().openInputStream(document)) {
+        if (remote == null || !MessageDigest.isEqual(digest(local), digest(remote))) throw new IOException();
+      }
+      verified.put(document.toString());
+    }
+    return verified;
+  }
+
+  private static byte[] digest(InputStream input) throws Exception {
+    MessageDigest digest = MessageDigest.getInstance("SHA-256");
+    byte[] buffer = new byte[16 * 1024];
+    int count;
+    while ((count = input.read(buffer)) != -1) digest.update(buffer, 0, count);
+    return digest.digest();
   }
 }
