@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Makes the archives for apps that do not compile the framework (docs/prebuilt.md). CI and people use the same commands.
-usage: tools/prebuilt archive <android-arm64 | windows-x64> <version> <output folder> [<host>=<macro plug-in for another host> ...]
+usage: tools/prebuilt archive <android-arm64 | android-x86_64 | android-armv7 | windows-x64> <version> <output folder> [<host>=<macro plug-in for another host> ...]
        tools/prebuilt macro <output file>                       the macro plug-in for this computer
        tools/prebuilt sums <version> <folder with archives and optional APKs>     checks archive commits, writes SHA256SUMS
 needs: what tools/android-swift (Linux or Mac) or tools/windows-swift.cmd (Windows, with Rust) needs"""
@@ -12,6 +12,11 @@ HOST = {"Linux": "linux-x64", "Darwin": "macos-arm64", "Windows": "windows-x64"}
 EMPTY = {"Host", "Modules", "Gate0", "SourceCheck"}  # No test or wrapper objects in an archive.
 source_app = os.environ.get("SF_GATE0") == "1"
 LOCAL_DATA = ("LocalData", "LocalDataUI")
+ANDROID_ABIS = {
+    "android-arm64": "arm64-v8a",
+    "android-x86_64": "x86_64",
+    "android-armv7": "armeabi-v7a",
+}
 
 def fail(text): sys.exit("error: " + text)
 def run(*command, **options):
@@ -68,8 +73,10 @@ def build(target):
         return products, products
     # The name that the engine has for "Swift and Foundation are in the app's library". See REAL_FUNCTIONS.
     script = '. "$1/tools/android-build.sh" && android_build "$2" -Xcc -DSWIFTUI_STATIC_RUNTIME "${@:3}" >&2 && cd "$products" && pwd -P'
-    products = output("bash", "-c", script, "bash", root, modules_package, *flags)
-    return products, one([p for p in glob.glob(os.path.dirname(products) + "/Release*") if p != products], "results for this computer")
+    env = dict(os.environ, SWF_ANDROID_ABI=ANDROID_ABIS[target])
+    products = output("bash", "-c", script, "bash", root, modules_package, *flags, env=env)
+    host = one(glob.glob(os.path.dirname(products) + "/Release*/SwiftUIMacros"), "macro for this computer")
+    return products, os.path.dirname(host)
 
 def scratch_of(products):
     folder = products
@@ -135,7 +142,7 @@ def windows_libraries(products, out):
 def system_libraries(target, modules):
     """What the linkerSettings of our packages name. This is not stored in a static library."""
     env, flags = None, []
-    if target == "android-arm64": env, flags = dict(os.environ, SWIFTUI_CROSS_COMPILE="android"), ["-Xbuild-tools-swiftc", "-DV57_ANDROID"]
+    if target in ANDROID_ABIS: env, flags = dict(os.environ, SWIFTUI_CROSS_COMPILE="android"), ["-Xbuild-tools-swiftc", "-DV57_ANDROID"]
     names = []
     for path in (".", "engine", "hostnet", "data"):
         package = json.loads(output("swift", "package", "--package-path", os.path.join(root, path), *flags, "dump-package", env=env))
@@ -314,7 +321,7 @@ def archive(target, version, folder, plug_ins):
     shutil.copytree(os.path.join(root, "flutter"), out + "/flutter",
                     ignore=shutil.ignore_patterns(".dart_tool", ".gradle", "build", "test", "pubspec.lock"))
     tools = ["windows-swift.cmd", "windows-prebuilt.ps1", "image-assets"] if is_windows else \
-            ["android-swift", "android-link.py", "android-icu.c", "android-build.sh", "android-foundation-links.json", "check-swift", "android-apk", "android-check", "image-assets"]
+            ["android-swift", "android-abi.sh", "android-link.py", "android-icu.c", "android-build.sh", "android-foundation-links.json", "check-swift", "android-apk", "android-check", "image-assets"]
     for tool in tools: copy(os.path.join(root, "tools", tool), f"{out}/tools/{tool}")
     copy(os.path.join(root, "cli", "versions.env"), f"{out}/tools/versions.env")
     copy(os.path.join(root, "docs", "prebuilt.md"), out + "/README.md")
@@ -373,7 +380,7 @@ def number(tag):
 
 def main():
     match sys.argv[1:]:
-        case ["archive", ("android-arm64" | "windows-x64") as target, version, folder, *others]:
+        case ["archive", target, version, folder, *others] if target in ANDROID_ABIS or target == "windows-x64":
             archive(target, number(version), folder, dict(o.split("=", 1) for o in others))
         case ["macro", file]:
             run(sys.executable, os.path.join(root, "tools", "build-macro"), os.path.abspath(file))
