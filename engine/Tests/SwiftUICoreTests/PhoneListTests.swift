@@ -97,6 +97,32 @@ struct PhoneListTests {
         #expect(separators(host).count == 1)
     }
 
+    @Test func plainFormRowsSkipUnusedInteractionsAndKeepOptionalTraits() throws {
+        let host = phone(Form { Text("First"); Text("Second") })
+        #expect(host.tracer.count(.body) { $0.hasSuffix("/_ListRowInteractions") } == 0)
+        #expect(host.tracer.count(.body) { $0.hasSuffix("/_TypeSelectRow") } == 0)
+        #expect(cells(host).count == 2 && separators(host).count == 1)
+
+        struct Notes: View {
+            let model: PhoneListRows
+            var body: some View {
+                Form {
+                    TextField("Title", text: .constant("Draft")).badge(model.names.count)
+                    Text("Archive").swipeActions { Button("Move") {} }
+                }
+            }
+        }
+        let rows = PhoneListRows()
+        let editor = phone(Notes(model: rows))
+        let field = try #require(editor.allViews.first { if case .textField = $0.content { return true }; return false })
+        #expect(!editor.texts.contains("2"))
+        rows.names = ["One", "Two"]
+        editor.flush()
+        #expect(editor.texts.contains("2"))
+        #expect(editor.allViews.contains { $0 === field })
+        #expect(editor.allViews.contains { $0.accessibility?.actions.contains { $0.kind == .named("Move") } == true })
+    }
+
     @Test(arguments: [false, true])
     func footersKeepTheirInsetsAcrossLineCountsAndRowHeights(twoLines: Bool) throws {
         let note = twoLines ? "One\nTwo" : "One"

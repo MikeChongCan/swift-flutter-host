@@ -19,6 +19,19 @@ public final class UIApplication: NSObject {
 
     public enum State: Int, Sendable { case active, inactive, background }
 
+    public nonisolated static let didFinishLaunchingNotification = Notification.Name("UIApplicationDidFinishLaunchingNotification")
+    public nonisolated static let willEnterForegroundNotification = Notification.Name("UIApplicationWillEnterForegroundNotification")
+    public nonisolated static let didBecomeActiveNotification = Notification.Name("UIApplicationDidBecomeActiveNotification")
+    public nonisolated static let willResignActiveNotification = Notification.Name("UIApplicationWillResignActiveNotification")
+    public nonisolated static let didEnterBackgroundNotification = Notification.Name("UIApplicationDidEnterBackgroundNotification")
+
+    private var launched = false
+    func finishLaunch() {
+        guard !launched else { return }
+        launched = true
+        NotificationCenter.default.post(name: Self.didFinishLaunchingNotification, object: self)
+    }
+
     /// Of the window that is most in front. Without a window: in the background.
     public var applicationState: State {
         let phases = ViewGraph._live.map(\._environment.scenePhase)

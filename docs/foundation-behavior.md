@@ -26,7 +26,7 @@ An app with a custom agent must resolve any manifest conflict in its own applica
 
 `UserDefaults.didChangeNotification` posts once after each `set(_:forKey:)` and `removeObject(forKey:)` call to standard or suite defaults, including repeated writes and removing a missing key. The notification uses the mutated instance as its object and is posted on the writer's thread. Foundation sends its own notification for persistent domain changes. `@AppStorage` also refreshes after writes through a different instance for the same suite. These notifications cover writes in the current process.
 
-The Android link tools wrap the static Swift SDK's object setter and key removal. Typed setters delegate to the object setter. Run `tests/foundation/check-linux` when upgrading the SDK, then run the Foundation gate on Android.
+The Android link tools wrap the static Swift SDK's object setter and key removal. Typed setters delegate to the object setter. Android builds native property-list containers for Swift arrays and dictionaries, including nested values. Foundation stores them as arrays and dictionaries in the preferences file. Run `tests/foundation/check-linux` when upgrading the SDK, then run the Foundation gate on Android.
 
 Android clock, time zone and day changes reach Swift through the Flutter host's main-queue drain. `UIApplication.significantTimeChangeNotification` uses `UIApplication.shared` as its object. A local date change also posts `.NSCalendarDayChanged`. The host checks the current date when an activity returns to the foreground, covering an app that was asleep at midnight.
 
@@ -36,7 +36,7 @@ Objective-C key-value observing requires the Objective-C runtime. The AppKit hos
 
 `NSItemProvider` looks for the exact registered item type and then checks `UTType` conformance. The async and callback versions of `loadItem` return a URL, text or data and propagate loading errors. Nonempty decoding options return an unsupported error. When loading a file representation, copy or move the temporary file within the callback to retain it. For a file-backed provider, the filename extension determines the file type.
 
-`textSelection(.enabled)` reports `textSelection` through the unsupported API banner and log.
+On the Flutter backend, `textSelection(.enabled)` enables selection on each read-only `Text` it reaches. A nested `.disabled` selection setting opts out. A noneditable `UITextView` uses its `isSelectable` value. Long-press a word and drag the handles on touch screens. Use the mouse or keyboard on desktop. Copy puts plain text on the clipboard while the text keeps its on-screen styling. Button labels and redacted placeholders are excluded. Backends without a selection surface report `textSelection` through the unsupported API banner and log.
 
 ## Android gate
 
@@ -46,7 +46,7 @@ With the Gate 0 APK installed on a phone, launch the Foundation scene.
 adb shell am start -S -n dev.gate.gate0/.MainActivity --es cold foundation
 ```
 
-Look for `GATE foundation DONE 16/16` and the `textSelection` report. While the scene is open, change the system clock and move across midnight, then return to the app. Look for `GATE foundation-clock DONE 2/2`. The device gate exercises Foundation calls from the app module. Verify a real system backup and restore separately to confirm the platform excludes the no-backup directory.
+Look for `GATE foundation DONE 17/17`. Long-press `L73` and the bold `R42`, then copy and paste each value. `Reference Q18` is the nested selection-disabled case. While the scene is open, change the system clock and move across midnight, then return to the app. Look for `GATE foundation-clock DONE 2/2`. The device gate exercises Foundation calls from the app module. Verify a real system backup and restore separately to confirm the platform excludes the no-backup directory.
 
 ### Backup and restore check
 
@@ -62,7 +62,7 @@ adb shell bmgr enable true
 adb shell am start -S -W -n "$pkg/dev.gate.gate0.MainActivity" --es cold foundation
 ```
 
-Wait for `GATE foundation backup-private-folder PASS` and `GATE foundation DONE 16/16`. Repeat the launch and verify both lines again. The second run reads the renamed directory's mark before writing. The sibling receives and then clears its mark.
+Wait for `GATE foundation backup-private-folder PASS` and `GATE foundation DONE 17/17`. Repeat the launch and verify both lines again. The second run reads the renamed directory's mark before writing. The sibling receives and then clears its mark.
 
 ```sh
 adb shell run-as "$pkg" ls -l files/backup-check/included files/backup-check/excluded/child

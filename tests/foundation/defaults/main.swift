@@ -32,6 +32,17 @@ sample("domain-same") { store.setPersistentDomain(["key": 1], forName: suiteName
 sample("domain-remove") { store.removePersistentDomain(forName: suiteName) }
 sample("domain-remove-missing") { store.removePersistentDomain(forName: suiteName) }
 
+sample("swift-array") { store.set([true, false], forKey: "array") }
+print("swift-array-value: \((store.array(forKey: "array") as? [Bool]) == [true, false])")
+let tree: [[String: Any]] = [["booleans": [true, false], "numbers": [4, 7]]]
+sample("nested-collections") { store.set(tree, forKey: "tree") }
+let saved = (store.array(forKey: "tree") as? [[String: Any]])?.first
+let valuesMatch = (saved?["booleans"] as? [Bool]) == [true, false] && (saved?["numbers"] as? [Int]) == [4, 7]
+print("nested-collections-value: \(valuesMatch)")
+sample("domain-with-array") { store.setPersistentDomain(["array": [4, 7]], forName: suiteName) }
+print("domain-with-array-value: \((store.array(forKey: "array") as? [Int]) == [4, 7])")
+store.removePersistentDomain(forName: suiteName)
+
 let secondName = suiteName + ".independent"
 let second = UserDefaults(suiteName: secondName)!
 let secondChanges = Mutex(0)

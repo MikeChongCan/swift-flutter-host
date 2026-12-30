@@ -112,7 +112,31 @@ public struct _GraphValue<Value> {
     public var attribute: Attribute<Value> { source ?? projection!.attribute }
 
     /// The current value, read like an attribute's (registers a dependency on what it comes from).
-    var value: Value { source?.value ?? projection!.read() }
+    var value: Value {
+        if let source { return source.value }
+        return projection!.read()
+    }
+
+    /// A modifier can wrap a long chain. Use the offsets of its stored fields
+    /// so that reading its parameters copies only those parameters.
+    func split<C, M>(_ subgraph: Subgraph) -> (_GraphValue<C>, _GraphValue<M>) where Value == ModifiedContent<C, M> {
+        let key = ObjectIdentifier(Value.self)
+        let offsets: (content: Int, modifier: Int)
+        if let cached = ModifierOffsets.cache[key] {
+            offsets = cached
+        } else {
+            guard let content = MemoryLayout<Value>.offset(of: \.content),
+                  let modifier = MemoryLayout<Value>.offset(of: \.modifier) else {
+                return (project(subgraph) { $0.content }, project(subgraph) { $0.modifier })
+            }
+            offsets = (content, modifier)
+            ModifierOffsets.cache[key] = offsets
+        }
+        let parent: any GraphFieldSource
+        if let source { parent = source } else { parent = projection! }
+        return (_GraphValue<C>(projection: _LazyGraphValue(subgraph, parent: parent, offset: offsets.content)),
+                _GraphValue<M>(projection: _LazyGraphValue(subgraph, parent: parent, offset: offsets.modifier)))
+    }
 
     /// Projection; consumers that make its attribute get structural equality cut-off.
     func project<T>(_ subgraph: Subgraph, _ transform: @escaping (Value) -> T) -> _GraphValue<T> {
@@ -132,20 +156,60 @@ public struct _GraphValue<Value> {
     }
 }
 
+@MainActor
+private enum ModifierOffsets {
+    static var cache: [ObjectIdentifier: (content: Int, modifier: Int)] = [:]
+}
+
+@MainActor
+private protocol GraphFieldSource: AnyObject {
+    func readField<T>(at offset: Int, as type: T.Type) -> T
+}
+
+extension Attribute: GraphFieldSource {}
+
 /// A projected value whose attribute is made when first asked for.
 @MainActor
-final class _LazyGraphValue<Value> {
+private final class _LazyGraphValue<Value>: GraphFieldSource {
     private let subgraph: Subgraph
-    private let get: () -> Value
+    private enum Origin {
+        case transform(() -> Value)
+        case field(any GraphFieldSource, Int)
+    }
+    private let origin: Origin
     private var made: Attribute<Value>?
 
     init(_ subgraph: Subgraph, _ get: @escaping () -> Value) {
         self.subgraph = subgraph
-        self.get = get
+        origin = .transform(get)
+    }
+
+    init(_ subgraph: Subgraph, parent: any GraphFieldSource, offset: Int) {
+        self.subgraph = subgraph
+        origin = .field(parent, offset)
+    }
+
+    // Each ancestor may have acquired a real attribute since this projection
+    // was made. Stop there so its comparison still cuts off updates.
+    func readField<T>(at offset: Int, as type: T.Type) -> T {
+        if let made { return made.readField(at: offset, as: type) }
+        switch origin {
+        case let .field(parent, base):
+            return parent.readField(at: base + offset, as: type)
+        case let .transform(get):
+            return withUnsafePointer(to: get()) {
+                UnsafeRawPointer($0).load(fromByteOffset: offset, as: type)
+            }
+        }
     }
 
     var attribute: Attribute<Value> {
         if let made { return made }
+        let get: () -> Value
+        switch origin {
+        case let .transform(transform): get = transform
+        case let .field(parent, offset): get = { parent.readField(at: offset, as: Value.self) }
+        }
         let attribute = Attribute<Value>(subgraph, rule: get)
         attribute.setLabel("projection \(Value.self)")
         made = attribute
@@ -153,7 +217,13 @@ final class _LazyGraphValue<Value> {
     }
 
     /// Reads through the attribute once there is one (its cut-off), else projects anew.
-    func read() -> Value { made?.value ?? get() }
+    func read() -> Value {
+        if let made { return made.value }
+        switch origin {
+        case let .transform(get): return get()
+        case let .field(parent, offset): return parent.readField(at: offset, as: Value.self)
+        }
+    }
 }
 
 // MARK: - Inputs / outputs

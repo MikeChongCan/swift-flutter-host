@@ -22,8 +22,7 @@ says what is missing.
 <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 ```
 
-**Permission.** The user is asked only when the app calls `requestAuthorization`, and once, as on iOS: closing the question counts as no. Before Android 13 there is no question:
-notifications are allowed unless the user has switched them off.
+**Permission.** On Android 13 and later, `requestAuthorization` can open the prompt if the app declares `POST_NOTIFICATIONS` and targets API 33 or higher. Dismissing the prompt returns `false` and allows a retry. After a grant or an explicit denial, later calls read the current allowance. An older app target relies on Android's own notification prompt and cannot launch it through this method. On Android 9 through 12L, permission follows the app's notification switch in Android Settings. [Android version details](../../docs/android-versions.md)
 
 **Who shows it.** While the app is in front, `willPresent` decides. Else Android shows it, and neither Swift nor Dart has to run. A tap opens the app
 and then calls `didReceive`, also if the app was closed. The response is stored until the app reads it. Set the delegate at launch.

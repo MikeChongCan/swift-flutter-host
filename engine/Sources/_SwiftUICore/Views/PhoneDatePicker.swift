@@ -72,15 +72,15 @@ struct _PhoneDatePicker<Label: View>: View {
 
     private func dateChip(_ picker: _PhoneDateSelection, title: String) -> some View {
         Button { showCalendar = true } label: {
-            chip(picker.format("yMMMd").string(from: picker.date), active: showCalendar)
+            chip(DateChipLabels.text(picker, "yMMMd"), active: showCalendar)
         }
         .dateButton(label: title.isEmpty ? "Date" : "\(title), Date",
-                    value: picker.format("yMMMMEEEEd").string(from: picker.date))
+                    value: DateChipLabels.text(picker, "yMMMMEEEEd"))
         .popover(isPresented: $showCalendar) { PhoneCalendar(picker: picker) }
     }
 
     private func timeChip(_ picker: _PhoneDateSelection, title: String) -> some View {
-        let time = picker.format("jmm").string(from: picker.date)
+        let time = DateChipLabels.text(picker, "jmm")
         return Button { showTime = true } label: {
             chip(time, active: showTime)
         }
@@ -118,6 +118,23 @@ struct PhoneCalendarMonthReset: Equatable {
     var lower: Date?
     var upper: Date?
     var calendar: Calendar
+}
+
+@MainActor
+private enum DateChipLabels {
+    // One environment for each of the three compact labels. The wheel mutates
+    // its own formatters and must never receive a shared one.
+    private static var formats: [String: (Locale, Calendar, DateFormatter)] = [:]
+
+    static func text(_ picker: some PhoneCalendarSelection, _ template: String) -> String {
+        let calendar = picker.calendar
+        if let (locale, stored, formatter) = formats[template], locale == picker.locale, stored == calendar {
+            return formatter.string(from: picker.date)
+        }
+        let formatter = picker.format(template)
+        formats[template] = (picker.locale, calendar, formatter)
+        return formatter.string(from: picker.date)
+    }
 }
 
 extension PhoneCalendarSelection {

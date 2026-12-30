@@ -118,8 +118,12 @@ final class Capture implements LifecycleEventObserver, PluginRegistry.RequestPer
 
   @Override public boolean onRequestPermissionsResult(int code, String[] names, int[] grants) {
     if (code != REQUEST || !asking) return false;
-    if (grants.length > 0) activity.getPreferences(Context.MODE_PRIVATE).edit().putBoolean(CAMERA, !allowed()).apply();
-    permission(allowed());
+    boolean granted = allowed();
+    // Dismissing the prompt can return a denied grant without an explicit choice.
+    if (grants.length > 0 && (granted || activity.shouldShowRequestPermissionRationale(CAMERA))) {
+      activity.getPreferences(Context.MODE_PRIVATE).edit().putBoolean(CAMERA, !granted).apply();
+    }
+    permission(granted);
     return true;
   }
 

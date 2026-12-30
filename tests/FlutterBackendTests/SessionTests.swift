@@ -76,7 +76,7 @@ struct Batch {
     var hitShapes: [Int32: Bool] = [:]
     var decorations: [String: [Decoration]] = [:]
     var textFlags: [String: UInt8] = [:]
-    var typography: [String: (alignmentRtl: Bool, locale: String, nominal: Float, runs: [TypographyRun])] = [:]
+    var typography: [String: (alignmentRtl: Bool, selectable: Bool, locale: String, nominal: Float, runs: [TypographyRun])] = [:]
     var fieldTypography: [Int32: (alignmentRtl: Bool, affinity: UInt8, locale: String, nominal: Float)] = [:]
     var fieldBorderShapes: [Int32: UInt8] = [:]
     var symbolTransitions: [(id: Int32, motion: UInt8, grouping: UInt8, visibility: Float)] = []
@@ -210,8 +210,8 @@ struct Batch {
                 }
             }
             if flags & 4 != 0 {
-                let rtl = integer(UInt8.self) == 1, locale = string(), size = float()
-                typography[label] = (rtl, locale, size, (0..<integer(Int32.self)).map { _ in
+                let options = integer(UInt8.self), locale = string(), size = float()
+                typography[label] = (options & 1 != 0, options & 2 != 0, locale, size, (0..<integer(Int32.self)).map { _ in
                     TypographyRun(start: integer(Int32.self), end: integer(Int32.self), locale: string(), size: float())
                 })
             }
@@ -1498,6 +1498,7 @@ struct Batch {
         }.environment(\.layoutDirection, .leftToRight)), 100)
         #expect(batch.textFlags[arabic].map { $0 & 0x44 } == 0x44)
         #expect(batch.textFlags["עברית"].map { $0 & 0x40 } == 0)
+        #expect(batch.typography[arabic]?.selectable == false)
         #expect(batch.typography[arabic]?.alignmentRtl == false)
         #expect(batch.typography[arabic]?.locale == "ar")
         let first = batch.typography["firstsecond"]?.runs.first
@@ -1903,6 +1904,55 @@ struct Batch {
     @Test func everyFeatureHasNumbersOfItsOwn() {
         // Two features with the same bit or operation pass their own tests and break each other on the phone.
         #expect(Wire.TextFlag.all.reduce(0) { $0 + Int($1) } == Int(Wire.TextFlag.all.reduce(0, |)))
+    }
+
+    @Test func readOnlyTextSelectionIsInheritedAndRedactionKeepsItOff() throws {
+        var value = AttributedString("Styled copy")
+        let emphasized = try #require(value.range(of: "copy"))
+        value[emphasized].inlinePresentationIntent = .stronglyEmphasized
+        let host = session(VStack {
+            Text("Plain copy")
+            Text(value)
+            Text("Localized copy").typesettingLanguage(Locale.Language(identifier: "fr"))
+                .environment(\.layoutDirection, .rightToLeft)
+            Text("Nested opt out").textSelection(.disabled)
+            Text("Secret").redacted(reason: .placeholder)
+        }.textSelection(.enabled))
+        defer { host.tearDown() }
+        let batch = frame(host, 100)
+        #expect(batch.textFlags["Plain copy"] == Wire.TextFlag.typography)
+        #expect(batch.typography["Plain copy"]?.selectable == true)
+        #expect(batch.textFlags["Styled copy"] == Wire.TextFlag.typography | Wire.TextFlag.styledRuns)
+        #expect(batch.typography["Styled copy"]?.selectable == true)
+        #expect(batch.typography["Localized copy"]?.selectable == true)
+        #expect(batch.typography["Localized copy"]?.alignmentRtl == true)
+        #expect(batch.typography["Localized copy"]?.locale == "fr")
+        #expect(batch.textFlags["Nested opt out"] == 0)
+        #expect(batch.textFlags["••••••"] == Wire.TextFlag.redacted)
+        #expect(batch.reports.isEmpty)
+    }
+
+    @Test func readOnlyUIKitTextViewUpdatesItsSelectionPolicy() {
+        struct ReadOnlyView: UIViewRepresentable {
+            let editor: UITextView
+            func makeUIView(context: Context) -> UITextView { editor }
+            func updateUIView(_ uiView: UITextView, context: Context) {}
+        }
+        let editor = UITextView()
+        editor.text = "Read-only UIKit"
+        editor.isEditable = false
+        let host = session(ReadOnlyView(editor: editor)
+            .frame(width: 180, height: 80)
+            .textSelection(.enabled))
+        defer { host.tearDown() }
+        let initial = frame(host, 100)
+        #expect(initial.typography["Read-only UIKit"]?.selectable == true)
+        #expect(initial.fields.isEmpty)
+
+        editor.isSelectable = false
+        let update = frame(host, 101)
+        #expect(update.textFlags["Read-only UIKit"] == 0)
+        #expect(update.fields.isEmpty)
     }
 
     @Test func specialLineHeightsDoNotReportOrInherit() {

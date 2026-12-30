@@ -25,6 +25,6 @@ it. The result is nil if the type takes none of `supportedContentTypes`.
 - `preferredItemEncoding` `.automatic` and `.current` use the original file. On Android, `.compatible` converts HEIC, HEIF and AVIF images to JPEG.
 - Read the item during the Android URI grant. Copy it to app storage to keep it after the app stops or the device restarts.
 - `isPresented = false` does not close an open picker.
-- `PHPhotoLibrary.authorizationStatus(for:)` is always `.notDetermined`: nobody has asked the user, and the picker needs no answer.
+- `PHPhotoLibrary.authorizationStatus(for:)` reports `.restricted` with a diagnostic because this module has no direct library access. `PhotosPicker` uses the system's grant for each selected item.
 
 Asset identifiers, other filters, `PHPickerViewController`, and direct library access are unavailable.

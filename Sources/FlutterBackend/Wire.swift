@@ -22,6 +22,11 @@ enum Wire {
         static let symbols: UInt8 = 0x80
         static let all = [alignment, typography, redacted, exactLineHeight, styledRuns, rightToLeft, symbols]
     }
+    /// The first byte of the optional typography block. See _TypographyFlag in text.dart.
+    enum TypographyFlag {
+        static let alignmentRTL: UInt8 = 1
+        static let selectable: UInt8 = 2
+    }
     /// Field line byte. Keep in sync with _FieldFlag in scene.dart.
     enum FieldFlag {
         static let multiline: UInt8 = 1
@@ -486,7 +491,7 @@ struct ByteWriter {
                 character.isNewline ? "\n" : character.isWhitespace ? " " : "•"
             }))
             if nominalSize > 0 {
-                bool(text.layoutDirection == .rightToLeft)
+                u8(text.layoutDirection == .rightToLeft ? Wire.TypographyFlag.alignmentRTL : 0)
                 string("")
                 f32(nominalSize)
                 i32(0)
@@ -504,7 +509,7 @@ struct ByteWriter {
             guard start < end, size != 0 || run.typesettingLocale != text.typesettingLocale else { return nil }
             return (start..<end, run.typesettingLocale, size)
         }
-        let hasTypography = alignment != writing || text.typesettingLocale != nil || !typographyRuns.isEmpty || nominalSize > 0
+        let hasTypography = text.isSelectable || alignment != writing || text.typesettingLocale != nil || !typographyRuns.isEmpty || nominalSize > 0
         let hasStyles = text.strikethrough || text.underline || text.runs.contains {
             $0.needsStyle(over: text.font) || $0.needsTracking(over: text.tracking)
         }
@@ -519,7 +524,9 @@ struct ByteWriter {
         if firstImage != nil { inlineSymbols(text) }
         if hasStyles { decorations(text) }
         if hasTypography {
-            bool(alignment == .rightToLeft)
+            var options: UInt8 = alignment == .rightToLeft ? Wire.TypographyFlag.alignmentRTL : 0
+            if text.isSelectable { options |= Wire.TypographyFlag.selectable }
+            u8(options)
             string(text.typesettingLocale ?? "")
             f32(nominalSize)
             i32(typographyRuns.count)

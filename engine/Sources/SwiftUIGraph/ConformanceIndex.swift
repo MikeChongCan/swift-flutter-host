@@ -3,9 +3,10 @@
 // `type as? any P.Type` is quick for a type that conforms. For one that doesn't, Swift reads every conformance in the
 // program, once per type and protocol: tens of thousands of records, about a millisecond each time on a tablet. The
 // graph asks that of every view type it meets, and most answers are no: a quarter of an app's start on Android. Apple's
-// systems have the answers precomputed (dyld), the others get this: one reading per protocol, which notes the types.
+// systems have the answers precomputed (dyld). On 64-bit Android and Linux we read the types once per protocol.
+// These offsets describe 64-bit Swift metadata. On ARMv7 let Swift perform the normal conformance check.
 
-#if os(Android) || os(Linux)
+#if (os(Android) || os(Linux)) && _pointerBitWidth(_64)
 /// The runtime's list of each loaded image's sections; also what Swift Testing finds its tests with.
 @_silgen_name("swift_enumerateAllMetadataSections")
 private func _swift_enumerateAllMetadataSections(
@@ -13,14 +14,14 @@ private func _swift_enumerateAllMetadataSections(
 #endif
 
 public struct ConformanceIndex: Sendable {
-    #if os(Android) || os(Linux)
+    #if (os(Android) || os(Linux)) && _pointerBitWidth(_64)
     /// The descriptors of the types with a conformance in some image, conditional ones included.
     private let types: Set<UInt>
     #endif
 
     /// `existential`: `(any P).self`, for a protocol without a superclass or other protocols beside it.
     public init(_ existential: Any.Type) {
-        #if os(Android) || os(Linux)
+        #if (os(Android) || os(Linux)) && _pointerBitWidth(_64)
         // Existential metadata: kind, flags and count (32 bits each), then the protocols' descriptors.
         let metadata = unsafeBitCast(existential, to: UnsafeRawPointer.self)
         precondition(RuntimeReflection.kind(of: existential) == .existential)
@@ -41,7 +42,7 @@ public struct ConformanceIndex: Sendable {
 
     /// False only when `type as? any P.Type` is nil for certain.
     public func mayContain(_ type: Any.Type) -> Bool {
-        #if os(Android) || os(Linux)
+        #if (os(Android) || os(Linux)) && _pointerBitWidth(_64)
         switch RuntimeReflection.kind(of: type) {
         case .struct, .enum, .optional:
             // Value metadata: kind, then the type's descriptor.
@@ -60,7 +61,7 @@ public struct ConformanceIndex: Sendable {
         #endif
     }
 
-    #if os(Android) || os(Linux)
+    #if (os(Android) || os(Linux)) && _pointerBitWidth(_64)
     private struct Reading {
         let target: UnsafeRawPointer
         var types: Set<UInt> = []

@@ -348,6 +348,7 @@ struct _ListRowModifier: ViewModifier {
     var isNavigationLink = false
     var outlineLevel = 0
     var disclosure: Binding<Bool>?
+    var plainFormCell = false
     @Environment(\.tableStripes) private var stripes
     @Environment(\._defaultMinListRowHeight) private var minRowHeight
 
@@ -619,6 +620,13 @@ private func makeListRowModifier(traits: ViewTraits, environment: EnvironmentVal
         isForm: context?.isForm ?? false,
         style: context?.style ?? .automatic
     )
+    // A trait can go from nil to a value while a field is being edited.
+    // Check whether the row declares it, never its value on this update.
+    row.plainFormCell = row.isForm && selection == nil
+        && traits[OutlineDisclosureTraitKey.self] == nil && traits[ListBadgeTraitKey.self] == nil
+        && traits[ListRowBackgroundTraitKey.self] == nil && traits[SwipeActionsTraitKey.self] == nil
+        && traits[DeleteActionTraitKey.self] == nil && traits[MoveActionTraitKey.self] == nil
+        && traits[TypeSelectEquivalentTraitKey.self] == nil
     row.rowInsets = traits.value(ListRowInsetsTraitKey.self)
     row.partialInsets = traits.value(ListRowPartialInsetsTraitKey.self)
     row.separator = traits.value(ListRowSeparatorTraitKey.self)

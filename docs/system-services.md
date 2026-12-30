@@ -243,3 +243,11 @@ For the Android `restore` scene, tap Prepare restoration and check Item 42. Go
 Home, let Android kill the background process, and reopen the task from Recents.
 Check for Item 42, Saved draft and `GATE restore DONE 1/1`. Rotation in the
 same process cannot pass this check.
+
+## Android app and scene lifecycle
+
+A root view can use `@UIApplicationDelegateAdaptor` even when the host creates the view directly. The delegate receives the launch calls once, before the first window connects. A new activity that keeps the same Flutter engine keeps that window. Another Swift session disconnects the old window.
+
+The host maps resumed to `active`, inactive to `inactive`, and hidden, paused or detached to `background`. The SwiftUI environment uses these phases. Configure a `UISceneDelegate` or `UIWindowSceneDelegate` in `application(_:configurationForConnecting:options:)` to receive connection, foreground, active, resignation, background and disconnect callbacks. Without a scene delegate the application delegate receives the app transitions. Observers can use the corresponding `UIApplication` and `UIScene` notifications in either case.
+
+Android can kill a process in the background without a final callback. Save changes when the scene enters the background or earlier. A disconnected window has an unattached scene. An activity configuration change can happen without disconnecting the scene.

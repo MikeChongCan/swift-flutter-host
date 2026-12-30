@@ -12,6 +12,7 @@ extension Text: View {
         let path = inputs.path
         let backend = inputs.host.renderer.backend
         let supportsCustomPaint = backend.supportsCompositing
+        let supportsSelection = backend.supportsTextSelection
         var clock: LiveTextClock?
         let subgraph = inputs.subgraph
         let resolved = Attribute<ResolvedText>(inputs.subgraph, isEqual: { $0 == $1 }) { [weak subgraph] in
@@ -47,6 +48,10 @@ extension Text: View {
         inputs.makeLeafPlatformNode(actions: actions) {
             var text = resolved.value
             let env = environment.value
+            if env.isTextSelectable && !text.isRedacted {
+                text.isSelectable = supportsSelection
+                if !supportsSelection { backend.reportUnsupported("textSelection", path: path) }
+            }
             guard let renderer = env.textRenderer, !text.isRedacted else { return .text(text) }
             let size = geometry.value.size
             guard size.width > 0, size.height > 0 else { return .text(text) }

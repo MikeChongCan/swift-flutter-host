@@ -6,6 +6,38 @@ struct AttributeGraphTests {
     let graph = AttributeGraph()
     var root: Subgraph { Subgraph(graph: graph) }
 
+    @Test func firstEvaluationDoesNotResolveComparators() {
+        struct Row: Equatable { let title: String }
+        let key = ObjectIdentifier(Row.self)
+        let sg = root
+        let row = Attribute(sg, value: Row(title: "One"))
+        let copy = Attribute(sg) { row.value }
+        #expect(copy.value.title == "One")
+        #expect(GraphComparison.mainActorCache[key] == nil)
+        let first = row.changedRevision
+        row.setValue(Row(title: "One"))
+        #expect(GraphComparison.mainActorCache[key] != nil)
+        #expect(row.changedRevision == first)
+        row.setValue(Row(title: "Two"))
+        #expect(copy.value.title == "Two")
+    }
+
+    @Test func repeatedRowTypesNeedOnePreparationAndCustomChecksNeedNone() {
+        struct Row { let title: String }
+        struct Custom { let title: String }
+        let sg = root
+        for _ in 0..<20 {
+            _ = Attribute(sg, value: Row(title: "One"))
+            _ = Attribute(sg, value: Custom(title: "One"), isEqual: { $0.title == $1.title })
+        }
+        #expect(GraphComparison.pending.filter { $0 == Row.self }.count == 1)
+        #expect(!GraphComparison.pending.contains { $0 == Custom.self })
+        graph.update()
+        _ = Attribute(sg, value: Row(title: "Two"))
+        #expect(GraphComparison.pending.isEmpty)
+        #expect(GraphComparison.mainActorCache[ObjectIdentifier(Row.self)] == nil)
+    }
+
     @Test func computedAttributeRecomputesOnlyWhenInputChanges() {
         let sg = Subgraph(graph: graph)
         let a = Attribute(sg, value: 1)
@@ -220,6 +252,19 @@ struct AttributeGraphTests {
         trigger.setValue(1)
         derived.updateIfNeeded()
         #expect(derived.isDestroyed)
+    }
+
+    @Test func conformanceIndexAllowsConformingValuesOnEveryWordSize() {
+        struct Row: ComparisonTestProtocol {}
+        enum Page: ComparisonTestProtocol { case first }
+        let index = ConformanceIndex((any ComparisonTestProtocol).self)
+        #expect(index.mayContain(Row.self))
+        #expect(index.mayContain(Page.self))
+        if MemoryLayout<Int>.size == 4 {
+            // On 32-bit platforms all decisions belong to the runtime.
+            #expect(index.mayContain(Int.self))
+            #expect(index.mayContain((() -> Void).self))
+        }
     }
 
     @Test func existentialFieldComparison() {

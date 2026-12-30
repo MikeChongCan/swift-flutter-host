@@ -21,6 +21,12 @@ domain-write: 1
 domain-same: 1
 domain-remove: 1
 domain-remove-missing: 1
+swift-array: 1
+swift-array-value: true
+nested-collections: 1
+nested-collections-value: true
+domain-with-array: 1
+domain-with-array-value: true
 isolated-suite: true
 standard: true
 writer-thread: true

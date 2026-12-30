@@ -388,16 +388,22 @@ public final class Attribute<Value>: AnyAttribute {
 
     @exclusivity(unchecked) @usableFromInline var storage: Value?
     @exclusivity(unchecked) private var rule: (() -> Value)?
-    private let comparison: Comparison
+    private var comparison: Comparison
 
     private enum Comparison {
+        case unresolved
         case given(Comparator)
         /// `GraphComparison.isIdentical`, resolved once per type.
         case identical(GraphComparison.SharedComparator)
 
         // Written out: a closure that goes through `map` or `??` comes back wrapped in another, allocated each time.
         @MainActor init(_ given: Comparator?) {
-            if let given { self = .given(given) } else { self = .identical(GraphComparison.mainActorComparator(for: Value.self)) }
+            if let given {
+                self = .given(given)
+            } else {
+                GraphComparison.request(Value.self)
+                self = .unresolved
+            }
         }
     }
 
@@ -453,6 +459,18 @@ public final class Attribute<Value>: AnyAttribute {
         return storage
     }
 
+    /// The caller derives each inline field offset from MemoryLayout.offset(of:).
+    /// Establish the dependency before borrowing storage. No graph work or
+    /// user code runs during the borrow. Only the field is copied.
+    package func readField<Field>(at offset: Int, as type: Field.Type) -> Field {
+        updateIfNeeded()
+        recordRead()
+        guard storage != nil else { readBeforeValue() }
+        return withUnsafePointer(to: &storage!) {
+            UnsafeRawPointer($0).load(fromByteOffset: offset, as: type)
+        }
+    }
+
     @usableFromInline
     func readBeforeValue() -> Never {
         preconditionFailure("SwiftUI: attribute \(label ?? "<unnamed>") read before it had a value")
@@ -505,11 +523,17 @@ public final class Attribute<Value>: AnyAttribute {
     }
 
     private func isSame(_ lhs: Value, _ rhs: Value) -> Bool {
+        // The first value needs no comparison. Bind the comparator only
+        // when a second value arrives.
+        let comparator: GraphComparison.SharedComparator
         switch comparison {
         case .given(let isEqual): return isEqual(lhs, rhs)
-        case .identical(let isIdentical):
-            return withUnsafePointer(to: lhs) { l in withUnsafePointer(to: rhs) { r in isIdentical.compare(l, r) } }
+        case .identical(let cached): comparator = cached
+        case .unresolved:
+            comparator = GraphComparison.mainActorComparator(for: Value.self)
+            comparison = .identical(comparator)
         }
+        return withUnsafePointer(to: lhs) { l in withUnsafePointer(to: rhs) { r in comparator.compare(l, r) } }
     }
 
     override var awaitsFirstValue: Bool { storage == nil && rule != nil }

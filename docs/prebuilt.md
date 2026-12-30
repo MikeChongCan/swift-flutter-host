@@ -45,6 +45,8 @@ The first line of `SHA256SUMS` names the commit. If a check of canary fails, it 
 flutter build windows
 ```
 
+On ARMv7, Swift checks protocol conformances directly. The faster conformance index reads 64-bit metadata and is used only on arm64 and x86_64 on Android.
+
 The Android build tools select the ABI from the archive manifest. For a source build, set `SWF_ANDROID_ABI=x86_64` or
 `SWF_ANDROID_ABI=armeabi-v7a` for both commands. Source builds default to `arm64-v8a`. Each command builds one ABI.
 For a CLI project, select the archive with `swf framework android --abi x86_64` or `swf framework android --abi armeabi-v7a`, then run `swf build android`.

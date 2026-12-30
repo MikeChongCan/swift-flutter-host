@@ -156,6 +156,21 @@ struct PhoneDatePickerTests {
         #expect(time.accessibility?.value == "04:15")
     }
 
+    @Test func compactLabelsFollowAChangeOfTimeZoneOnly() throws {
+        let picker = DatePicker("Due", selection: .constant(date(3, 4, 19)))
+        let host = TestHost(picker.environment(\.locale, Locale(identifier: "en_GB"))
+            .environment(\.calendar, Calendar(identifier: .gregorian)), interfaceFamily: .phone)
+        let east = try #require(TimeZone(secondsFromGMT: 9 * 3600))
+        for (zone, day, time) in [(utc, "4 March", "19:15"), (east, "5 March", "04:15"), (utc, "4 March", "19:15")] {
+            host.graph.setEnvironment { $0.timeZone = zone }
+            host.flush()
+            let dayChip = try button(host, "Due, Date")
+            let clock = try button(host, "Due, Time")
+            #expect(dayChip.accessibility?.value?.contains(day) == true)
+            #expect(clock.accessibility?.value == time)
+        }
+    }
+
     @Test func daylightSavingGapAndRepeatedHour() throws {
         let zone = try #require(TimeZone(identifier: "America/New_York"))
         let model = Model(date(3, 9, 2, 30, zone: zone))

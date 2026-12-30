@@ -13,7 +13,12 @@ struct FoundationBehavior: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(summary)
-            Text("Text selection requires a report").textSelection(.enabled)
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Gate code L73")
+                Text("Room number ") + Text("R42").bold()
+                Text("Reference Q18").textSelection(.disabled)
+            }
+            .textSelection(.enabled)
         }
         .padding(24)
         .onAppear { clock.start() }
@@ -207,6 +212,25 @@ struct FoundationBehavior: View {
             let independent = other.integer(forKey: key) == 23 && other.bool(forKey: "flag") && defaults.object(forKey: key) == nil
             return number == 17 && numeric && url == file && restored == 42 && independent
                 && received.withLock { $0.count == 10 && $0.correctThread }
+        }
+        check("defaults-collections") {
+            guard let defaults = UserDefaults(suiteName: suite) else { return false }
+            defer { defaults.removePersistentDomain(forName: suite) }
+            let changes = Mutex(0)
+            let token = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: defaults, queue: nil) { _ in
+                changes.withLock { $0 += 1 }
+            }
+            defer { NotificationCenter.default.removeObserver(token) }
+            defaults.set([true, false], forKey: "flags")
+            let tree: [[String: Any]] = [["flags": [true, false], "numbers": [4, 7]]]
+            defaults.set(tree, forKey: "tree")
+            let flags = defaults.array(forKey: "flags") as? [Bool]
+            let stored = (defaults.array(forKey: "tree") as? [[String: Any]])?.first
+            defaults.setPersistentDomain(["numbers": [4, 7]], forName: suite)
+            return flags == [true, false] && (stored?["flags"] as? [Bool]) == flags
+                && (stored?["numbers"] as? [Int]) == [4, 7]
+                && (defaults.array(forKey: "numbers") as? [Int]) == [4, 7]
+                && changes.withLock { $0 } == 3
         }
 
         let textProvider = NSItemProvider(object: "plain text")

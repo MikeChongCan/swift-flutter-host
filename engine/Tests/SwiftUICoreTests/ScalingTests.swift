@@ -155,6 +155,43 @@ struct ScalingTests {
         #expect(padded - plain == 3 * 2 + 1)
     }
 
+    @Test func nestedModifierReadsFollowTheNearestMaterializedAttribute() {
+        final class Tag {}
+        typealias Pair = ModifiedContent<Tag?, String>
+        let graph = AttributeGraph()
+        let sg = Subgraph(graph: graph)
+        let tag = Tag()
+        let value = Pair(content: tag, modifier: "One")
+        let source = Attribute(sg, value: ModifiedContent(content: 0, modifier: value))
+        let (number, nested) = _GraphValue(source).split(sg)
+        let (mark, label) = nested.split(sg)
+        var reads = 0
+        let sink = Attribute(sg) { reads += 1; return label.value }
+        #expect(sink.value == "One" && mark.value === tag && number.value == 0)
+        #expect(graph.liveAttributeCount == 2)
+
+        // A late reader creates a parent attribute after its fields were projected.
+        #expect(nested.attribute.value.content === tag)
+        sink.invalidate()
+        #expect(sink.value == "One" && reads == 2)
+        source.setValue(ModifiedContent(content: 1, modifier: value))
+        #expect(sink.value == "One" && reads == 2 && number.value == 1)
+        source.setValue(ModifiedContent(content: 1, modifier: Pair(content: nil, modifier: "Two")))
+        #expect(sink.value == "Two" && reads == 3 && mark.value == nil)
+    }
+
+    @Test func modifierFieldsProjectThroughTransformsAndEmptyValues() {
+        struct Empty {}
+        let sg = Subgraph(graph: AttributeGraph())
+        let input = Attribute(sg, value: "One")
+        let pair = _GraphValue(input).project(sg) { ModifiedContent(content: Empty(), modifier: $0 + "!") }
+        let (empty, title) = pair.split(sg)
+        _ = empty.value
+        #expect(title.attribute.value == "One!")
+        input.setValue("Two")
+        #expect(title.value == "Two!")
+    }
+
     /// A conditional where one view is expected (a body, an overlay) builds the current branch in
     /// place: no stack container, items or item geometry around it.
     @Test func conditionalBodiesBuildNoContainer() {

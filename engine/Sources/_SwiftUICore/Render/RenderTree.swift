@@ -528,6 +528,7 @@ public struct ControlMetrics: Hashable, Sendable {
 public protocol RenderBackend: PlatformServices {
     var supportsCompositing: Bool { get }
     var supportsLocalTransfer: Bool { get }
+    var supportsTextSelection: Bool { get }
     var interfaceFamily: InterfaceFamily { get }
     /// The view that hosts the root of the tree.
     var rootHandle: AnyObject { get }
@@ -596,6 +597,7 @@ public protocol RenderBackend: PlatformServices {
 
 extension RenderBackend {
     public var supportsCompositing: Bool { false }
+    public var supportsTextSelection: Bool { false }
     public var supportsLocalTransfer: Bool { false }
     public var interfaceFamily: InterfaceFamily { .desktop }
     public func replaceChildren(of view: AnyObject, node: RenderNode, range: Range<Int>, with children: [AnyObject], all: [AnyObject]) {

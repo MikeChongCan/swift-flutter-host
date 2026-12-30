@@ -108,7 +108,10 @@ private enum Media: Transferable, Equatable {
         #expect(PHPickerFilter.any(of: [.images]) == .images)
     }
 
-    @Test func nobodyHasAskedForTheLibrary() { #expect(PHPhotoLibrary.authorizationStatus(for: .readWrite) == .notDetermined) }
+    @Test func directLibraryAccessIsRestricted() {
+        #expect(PHPhotoLibrary.authorizationStatus(for: .readWrite) == .restricted)
+        #expect(PHPhotoLibrary.authorizationStatus(for: .addOnly) == .restricted)
+    }
 }
 
 /// Only with Objective-C: elsewhere the runner's main actor is not on the first thread.

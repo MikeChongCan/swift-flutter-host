@@ -380,6 +380,18 @@ class SceneNode {
   bool hearsPress = false;
   String unsupported = '';
   TextPainting? _painting;
+  ({String text, ui.TextRange range, ui.Color color})? _textSelection;
+
+  (ui.Offset, ui.Size) get selectionPlacement => _placement;
+
+  void setTextSelection(ui.TextRange? range, ui.Color color) {
+    final source = text;
+    final selection = range == null || range.isCollapsed || source?.isSelectable != true
+        ? null : (text: source!.string, range: range, color: color);
+    if (selection == _textSelection) return;
+    _textSelection = selection;
+    if (_scene case final scene?) scene.textSelectionChanges.value++;
+  }
   ui.Size? _paintedSize;
   NumericTransition? _digits;
 
@@ -781,6 +793,7 @@ class Scene {
   }
 
   final sheetMotion = ValueNotifier(0);
+  final textSelectionChanges = ValueNotifier(0);
   bool onlySheetMotion = false;
 
   bool get hasSheets => _sheets.isNotEmpty;
@@ -1236,6 +1249,18 @@ class Scene {
   bool fieldAt(SceneNode field, ui.Offset position) =>
       identical(_hit(root, position), field) && identical(_buttonOrFieldAt(root, position), field);
 
+  Iterable<SceneNode> get selectableTexts => nodes.values.where((node) {
+    if (node.text?.isSelectable != true || node.text!.string.isEmpty || node.frame.isEmpty || !canFocus(node)) return false;
+    // A Button owns its label and keeps its tap and press behavior.
+    for (var ancestor = node.parent; ancestor != null; ancestor = ancestor.parent) {
+      if (ancestor.kind == NodeKind.button) return false;
+    }
+    return true;
+  });
+
+  bool selectableTextAt(SceneNode node, ui.Offset position) =>
+      node.text?.isSelectable == true && identical(_hit(root, position), node);
+
   bool canFocus(SceneNode node) {
     if (!node.isTouchable || isCoveredByModal(node)) return false;
     for (SceneNode? current = node; current != null; current = current.parent) {
@@ -1559,6 +1584,7 @@ class Scene {
       if (node.drawsItself) {
         trace.add((node.color, node.text, node.textPaint, node.shape, node.drawing, node.symbol, node.unsupported));
         if (symbolFrame != null) trace.add(symbolFrame);
+        if (node._textSelection != null) trace.add(node._textSelection);
         if (node._digits != null) trace.add(node._digits!.progress);
         if (node.image case final picture?) {
           trace.add((picture, picture.tile, picture.caps, node.shownImage?.scale,
@@ -1656,6 +1682,13 @@ class Scene {
     }
     switch (node.kind) {
       case NodeKind.text:
+        if (node._textSelection case final selection? when
+            node.text!.isSelectable && selection.text == node.text!.string) {
+          final highlight = ui.Paint()..color = selection.color;
+          for (final rect in node.painting!.selectionLayout(pixelRatio).boxes(selection.range)) {
+            canvas.drawRect(rect.intersect(ui.Offset.zero & size), highlight);
+          }
+        }
         if (node.textRendererPadding case final padding?) {
           final clip = ui.Rect.fromLTRB(-padding.left, -padding.top, size.width + padding.right, size.height + padding.bottom);
           node.drawing!.paint(canvas, size, pixelRatio, clip: clip, symbolFrame: symbolFrame);

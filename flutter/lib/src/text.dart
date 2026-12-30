@@ -210,6 +210,11 @@ abstract final class _TextFlag {
   static const symbols = 0x80;
 }
 
+abstract final class _TypographyFlag {
+  static const alignmentRTL = 1;
+  static const selectable = 2;
+}
+
 ui.Locale? typesettingLocale(String identifier) {
   if (identifier.isEmpty) return null;
   final subtags = identifier.split('-');
@@ -233,7 +238,9 @@ class WireText {
     symbols = _flags & _TextFlag.symbols == 0 ? const [] : List.generate(reader.i32(), (_) => (reader.i32(), WireSymbol.read(reader)));
     _decorations = _flags & _TextFlag.styledRuns == 0 ? const [] : _Decoration.readAll(reader);
     if (_flags & _TextFlag.typography != 0) {
-      _alignmentRtl = reader.flag();
+      final options = reader.u8();
+      _alignmentRtl = options & _TypographyFlag.alignmentRTL != 0;
+      _selectable = options & _TypographyFlag.selectable != 0;
       locale = typesettingLocale(reader.string());
       _nominalSize = reader.f32();
       _runTypography = List.generate(reader.i32(), (_) => (
@@ -247,6 +254,8 @@ class WireText {
   final int lineLimit;
   final int _flags;
   bool get isRedacted => _flags & _TextFlag.redacted != 0;
+  bool _selectable = false;
+  bool get isSelectable => !isRedacted && _selectable;
   /// Swift sends it with each text: a part of a page can have a direction of its own.
   bool get _rtl => _flags & _TextFlag.rightToLeft != 0;
   bool? _alignmentRtl;
@@ -580,6 +589,9 @@ class _InlineLayout {
 // canvas transform, independently of the font and device pixel ratio.
 double paintedBaseline(double alphabeticBaseline) => (alphabeticBaseline + 0.5).floorToDouble();
 
+typedef _TextRow = ({ui.Paragraph paragraph, int start, int end});
+typedef _PlacedText = ({_TextRow row, ui.Offset origin});
+
 /// A paragraph usually paints in one call. Some renderers round each advance to
 /// whole points. Where baselines would drift, reuse the paragraph's own breaks
 /// and horizontal positions and draw each line without clipping its accents.
@@ -588,38 +600,23 @@ class TextPainting {
 
   final WireText text;
   final ui.Paragraph paragraph;
-  List<ui.Paragraph>? _rows;
+  List<_TextRow>? _rows;
   late final _InlineLayout? _inline = text._inline(paragraph);
 
-  void paint(ui.Canvas canvas, double scale, [SymbolFrame? symbolFrame]) {
-    if (text._collapsed(paragraph)) return;
-    final metrics = text.lines;
-    final count = paragraph.numberOfLines;
-    if (text.isRedacted) {
-      final paint = ui.Paint()..color = text.color.withValues(alpha: text.color.a * 0.2);
-      for (final line in paragraph.computeLineMetrics()) {
-        final baseline = metrics?.baseline(scale, line.lineNumber) ?? line.baseline;
-        final height = text.font.size * 0.72;
-        final box = ui.Rect.fromLTWH(line.left, baseline - height, line.width, height);
-        canvas.drawRRect(ui.RRect.fromRectAndRadius(box, ui.Radius.circular(height * 0.2)), paint);
-      }
-      return;
-    }
-    final inline = _inline;
+  _TextRow get _whole => (paragraph: paragraph, start: 0, end: text.string.length);
+
+  // The selection's geometry follows the paragraphs actually drawn, including
+  // their adjusted line baselines. The fast path still draws one paragraph.
+  bool _place(double scale, void Function(_TextRow, ui.Offset) visit) {
+    final count = paragraph.numberOfLines, inline = _inline, metrics = text.lines;
     if (inline != null && count > 0) {
-      final rows = count == 1 ? [paragraph] : (_rows ??= _split(count));
+      final rows = count == 1 ? [_whole] : (_rows ??= _split(count));
       if (rows.isNotEmpty) {
         for (var i = 0; i < count; i++) {
           final x = count == 1 || (i == count - 1 && paragraph.didExceedMaxLines) ? 0.0 : paragraph.getLineMetricsAt(i)!.left;
-          canvas.drawParagraph(rows[i], ui.Offset(x, inline.baseline(scale, i) - paintedBaseline(rows[i].alphabeticBaseline)));
+          visit(rows[i], ui.Offset(x, inline.baseline(scale, i) - paintedBaseline(rows[i].paragraph.alphabeticBaseline)));
         }
-        for (final (line, left, symbol) in inline.placements) {
-          canvas.save();
-          canvas.translate(left, inline.baseline(scale, line) - symbol.baseline);
-          symbol.paint(canvas, symbol.box, symbolFrame);
-          canvas.restore();
-        }
-        return;
+        return true;
       }
     }
     if (metrics != null && count > 1 && text.symbols.isEmpty) {
@@ -632,15 +629,40 @@ class TextPainting {
           for (var i = 0; i < count; i++) {
             final row = rows[i];
             final x = i == count - 1 && paragraph.didExceedMaxLines ? 0.0 : paragraph.getLineMetricsAt(i)!.left;
-            canvas.drawParagraph(row, ui.Offset(x, metrics.baseline(scale, i) - paintedBaseline(row.alphabeticBaseline)));
+            visit(row, ui.Offset(x, metrics.baseline(scale, i) - paintedBaseline(row.paragraph.alphabeticBaseline)));
           }
-          return;
+          return false;
         }
       }
     }
-    final dy = text.paintOffset(paragraph, scale);
-    canvas.drawParagraph(paragraph, ui.Offset(0, dy));
-    if (text.symbols.isNotEmpty) {
+    visit(_whole, ui.Offset(0, text.paintOffset(paragraph, scale)));
+    return false;
+  }
+
+  void paint(ui.Canvas canvas, double scale, [SymbolFrame? symbolFrame]) {
+    if (text._collapsed(paragraph)) return;
+    final metrics = text.lines;
+    if (text.isRedacted) {
+      final paint = ui.Paint()..color = text.color.withValues(alpha: text.color.a * 0.2);
+      for (final line in paragraph.computeLineMetrics()) {
+        final baseline = metrics?.baseline(scale, line.lineNumber) ?? line.baseline;
+        final height = text.font.size * 0.72;
+        final box = ui.Rect.fromLTWH(line.left, baseline - height, line.width, height);
+        canvas.drawRRect(ui.RRect.fromRectAndRadius(box, ui.Radius.circular(height * 0.2)), paint);
+      }
+      return;
+    }
+    final placedInline = _place(scale, (row, origin) => canvas.drawParagraph(row.paragraph, origin));
+    if (placedInline) {
+      final inline = _inline!;
+      for (final (line, left, symbol) in inline.placements) {
+        canvas.save();
+        canvas.translate(left, inline.baseline(scale, line) - symbol.baseline);
+        symbol.paint(canvas, symbol.box, symbolFrame);
+        canvas.restore();
+      }
+    } else if (text.symbols.isNotEmpty) {
+      final dy = text.paintOffset(paragraph, scale);
       final boxes = paragraph.getBoxesForPlaceholders();
       for (var i = 0; i < math.min(boxes.length, text.symbols.length); i++) {
         if (boxes[i].toRect().isEmpty) continue;
@@ -653,8 +675,8 @@ class TextPainting {
     }
   }
 
-  List<ui.Paragraph> _split(int count) {
-    final rows = <ui.Paragraph>[];
+  List<_TextRow> _split(int count) {
+    final rows = <_TextRow>[];
     var start = 0;
     for (var i = 0; i < count; i++) {
       // A hard break can sit outside the preceding line's visible range.
@@ -663,18 +685,20 @@ class TextPainting {
       }
       if (i == count - 1 && paragraph.didExceedMaxLines) {
         // Use the same truncation rule as measurement and single-call painting.
-        rows.add(text._layoutWithLimit(paragraph.width, 1, alignment: text.align, fragment: text.string.substring(start), offset: start));
+        rows.add((paragraph: text._layoutWithLimit(paragraph.width, 1, alignment: text.align, fragment: text.string.substring(start), offset: start), start: start, end: text.string.length));
         break;
       }
       final range = paragraph.getLineBoundary(ui.TextPosition(offset: start));
       if (!range.isValid || range.end < start || (range.end == start && i + 1 < count)) {
         for (final row in rows) {
-          row.dispose();
+          row.paragraph.dispose();
         }
         return [];
       }
       final fragment = text.string.substring(start, range.end).replaceFirst(_endOfLine, '');
-      rows.add(text._build(0, fragment: fragment, alignment: ui.TextAlign.left, offset: start)..layout(const ui.ParagraphConstraints(width: double.infinity)));
+      final shaped = text._build(0, fragment: fragment, alignment: ui.TextAlign.left, offset: start)
+        ..layout(const ui.ParagraphConstraints(width: double.infinity));
+      rows.add((paragraph: shaped, start: start, end: start + fragment.length));
       start = range.end;
     }
     return rows;
@@ -682,14 +706,104 @@ class TextPainting {
 
   static final _endOfLine = RegExp(r'(\r\n|[\r\n\u2028\u2029])$');
 
+  TextSelectionLayout selectionLayout(double scale) {
+    final placed = <_PlacedText>[];
+    if (!text._collapsed(paragraph)) {
+      _place(scale, (row, origin) => placed.add((row: row, origin: origin)));
+    }
+    return TextSelectionLayout._(text.string, placed);
+  }
+
   void dispose() {
     paragraph.dispose();
     for (final (_, symbol) in text.symbols) {
       symbol.dispose();
     }
-    for (final row in _rows ?? const <ui.Paragraph>[]) {
-      row.dispose();
+    for (final row in _rows ?? const <_TextRow>[]) {
+      row.paragraph.dispose();
     }
+  }
+}
+
+/// UTF-16 positions and local coordinates from the same shaped paragraphs that
+/// the scene paints. A row split keeps the original string offsets.
+class TextSelectionLayout {
+  TextSelectionLayout._(this.text, this._parts);
+
+  final String text;
+  final List<_PlacedText> _parts;
+  bool get hasContent => text.isNotEmpty && _parts.isNotEmpty;
+
+  int _inside(int offset, _TextRow row) => (offset - row.start).clamp(0, row.end - row.start);
+
+  _PlacedText _partAt(int offset) => _parts.firstWhere((part) => offset < part.row.end, orElse: () => _parts.last);
+
+  int _positionIn(_PlacedText part, ui.Offset point) {
+    final row = part.row;
+    final position = row.paragraph.getPositionForOffset(point - part.origin).offset;
+    return row.start + position.clamp(0, row.end - row.start);
+  }
+
+  int positionAt(ui.Offset point) {
+    if (_parts.length == 1) return _positionIn(_parts.single, point);
+    double distance(_PlacedText part) => (point.dy - part.origin.dy - part.row.paragraph.height / 2).abs();
+    final part = _parts.reduce((a, b) => distance(a) <= distance(b) ? a : b);
+    return _positionIn(part, point);
+  }
+
+  ui.TextRange wordAt(int offset) {
+    final part = _partAt(offset), row = part.row;
+    final at = math.min(_inside(offset, row), math.max(0, row.end - row.start - 1));
+    final word = row.paragraph.getWordBoundary(ui.TextPosition(offset: at));
+    if (!word.isValid) return ui.TextRange(start: offset, end: offset);
+    return ui.TextRange(start: row.start + word.start, end: math.min(row.end, row.start + word.end));
+  }
+
+  ui.TextRange lineAt(int offset) {
+    final row = _partAt(offset).row;
+    final line = row.paragraph.getLineBoundary(ui.TextPosition(offset: _inside(offset, row)));
+    if (!line.isValid) return ui.TextRange(start: offset, end: offset);
+    return ui.TextRange(start: row.start + line.start, end: math.min(row.end, row.start + line.end));
+  }
+
+  List<ui.Rect> boxes(ui.TextRange selection) => [
+    for (final (:row, :origin) in _parts)
+      if (selection.start < row.end && selection.end > row.start)
+        for (final box in row.paragraph.getBoxesForRange(
+          _inside(selection.start, row), _inside(selection.end, row), boxHeightStyle: ui.BoxHeightStyle.max,
+        )) box.toRect().shift(origin),
+  ];
+
+  ({ui.Offset offset, double height, bool rtl}) pointAt(int offset, {required bool trailing}) {
+    final index = trailing && offset > 0 ? offset - 1 : offset;
+    final (:row, :origin) = _partAt(index);
+    final at = _inside(index, row);
+    final glyph = row.paragraph.getGlyphInfoAt(at);
+    if (glyph != null) {
+      final bounds = glyph.graphemeClusterLayoutBounds.shift(origin);
+      final rtl = glyph.writingDirection == ui.TextDirection.rtl;
+      return (offset: ui.Offset(trailing == rtl ? bounds.left : bounds.right, bounds.bottom), height: bounds.height, rtl: rtl);
+    }
+    final last = row.paragraph.numberOfLines - 1;
+    final line = last >= 0 ? row.paragraph.getLineMetricsAt(row.paragraph.getLineNumberAt(at) ?? last) : null;
+    final x = line == null ? 0.0 : line.left + (trailing ? line.width : 0);
+    final y = line == null ? 0.0 : line.baseline + line.descent;
+    return (offset: origin + ui.Offset(x, y), height: line?.height ?? 0, rtl: false);
+  }
+
+  int adjacentLine(int offset, double x, {required bool forward}) {
+    final part = _partAt(offset), row = part.row;
+    final line = row.paragraph.getLineNumberAt(_inside(offset, row)) ?? row.paragraph.numberOfLines - 1;
+    var next = line + (forward ? 1 : -1), target = part;
+    if (next < 0 || next >= row.paragraph.numberOfLines) {
+      final index = _parts.indexOf(part) + (forward ? 1 : -1);
+      if (index < 0 || index >= _parts.length) return forward ? text.length : 0;
+      target = _parts[index];
+      next = forward ? 0 : target.row.paragraph.numberOfLines - 1;
+    }
+    final metrics = next < 0 ? null : target.row.paragraph.getLineMetricsAt(next);
+    if (metrics == null) return offset;
+    return _positionIn(target, ui.Offset(x, target.origin.dy + metrics.baseline - metrics.ascent / 2));
   }
 }
 
