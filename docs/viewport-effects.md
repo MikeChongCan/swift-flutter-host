@@ -2,7 +2,7 @@
 
 ## Glass surfaces
 
-Both `Button("Save") {}.buttonStyle(.glass)` and `.buttonStyle(.glassProminent)` use an interactive capsule and the same live backdrop as `glassEffect`. Prominent buttons add an accent-colored fill for contrast behind the white label. Destructive actions use red. Disabled controls suppress interaction and reduce opacity. Use `.glass(.clear)` for a lighter material.
+Both `Button("Save") {}.buttonStyle(.glass)` and `.buttonStyle(.glassProminent)` use an interactive capsule and the same live backdrop as `glassEffect`. Prominent buttons add an accent-colored fill for contrast behind the white label. Destructive actions use red. Disabled controls reduce opacity and ignore touches. Disabling a held button releases its pressed state on lift without triggering its action. Use `.glass(.clear)` for a lighter material.
 
 `glassEffect` applies a clipped live Flutter backdrop blur, a translucent material tint and an inset outline. `.clear` samples the backdrop with a lighter blur and tint than `.regular`. `.identity` leaves the content unchanged. An interactive surface highlights its outline while an overlapping button is held. The Flutter material uses these optical effects. Apple-specific refraction and press animations are unavailable.
 

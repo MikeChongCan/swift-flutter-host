@@ -371,6 +371,9 @@ class SceneNode {
 
   bool isEnabled = true;
 
+  /// A custom ButtonStyle receives enablement updates through the accessibility operation.
+  bool get takesTap => kind == NodeKind.button && isEnabled && accessibility?.isDisabled != true;
+
   /// Opacity applied while this button is held (`1` when it does not dim itself), or Swift is told for an app's own style.
   double heldOpacity = 1;
   bool get dimsWhenHeld => heldOpacity < 1;
@@ -745,7 +748,9 @@ class Scene {
     if (!hasGlassSurfaces) return const {};
     final members = <GlassMember>[];
     final button = heldButton.value;
-    final pressedBounds = button == null ? null : MatrixUtils.transformRect(button.toScene, ui.Offset.zero & button.frame.size);
+    final pressedBounds = button == null || !button.takesTap
+        ? null
+        : MatrixUtils.transformRect(button.toScene, ui.Offset.zero & button.frame.size);
     void visit(SceneNode node, int presentation, double opacity) {
       if (node.isMaskSource || opacity <= 0) return;
       final visible = opacity * node.totalOpacity;
@@ -1270,7 +1275,7 @@ class Scene {
     // fall through to a button or an editable field in the presenting page.
     if (!isInside) return null;
     if (node.isVisibleModal || node.kind == NodeKind.sheet) return node;
-    return node.kind == NodeKind.textField || (node.kind == NodeKind.button && node.isEnabled) ? node : null;
+    return node.kind == NodeKind.textField || node.takesTap ? node : null;
   }
 
   /// The scroll views at a position, the inner ones first. What covers them, for example a sheet, keeps them still.
@@ -1473,7 +1478,7 @@ class Scene {
   ui.Canvas _paint(ui.Canvas canvas, SceneNode node, double around, ui.Offset? parentOrigin,
       Map<SceneNode, SceneNode>? lifted, _EmbeddedChildren? embedded, List<Object?>? Function()? inputs, {bool preview = false, bool isPlusDarkerSource = false}) {
     if (!preview && node.transferRoles & 4 != 0) return canvas;
-    final isHeld = node.kind == NodeKind.button && node.dimsWhenHeld && node.isEnabled && identical(node, heldButton.value);
+    final isHeld = node.dimsWhenHeld && node.takesTap && identical(node, heldButton.value);
     final inheritedOpacity = around * node.totalOpacity * (isHeld ? node.heldOpacity : 1);
     // A fully transparent mask must still erase its destination.
     if (inheritedOpacity <= 0 && !node.isMaskSource) return canvas;
@@ -1777,7 +1782,7 @@ class Scene {
       // further dim it, even when a layer has reset the drawing opacity.
       var visible = node.visibleOpacity;
       for (SceneNode? ancestor = node; ancestor != null; ancestor = ancestor.parent) {
-        if (identical(ancestor, heldButton.value) && ancestor.isEnabled) {
+        if (identical(ancestor, heldButton.value) && ancestor.takesTap) {
           visible *= ancestor.heldOpacity;
           break;
         }

@@ -501,6 +501,29 @@ void main() {
     handle.dispose();
   });
 
+  testWidgets('a styled button stops taking presses as soon as it is disabled', (tester) async {
+    const point = Offset(40, 20);
+    await show(tester, (w) => w
+      ..button(1, [0, 0, 80, 40], flags: 5)
+      ..says(1, flags: 2, label: 'Commit')
+      ..children(0, [1]));
+    // A custom ButtonStyle sends its enabled state with the accessibility
+    // properties. Swift can change that state without resending the button.
+    expect(host.scene.buttonAt(point), isNull);
+    await tester.tapAt(point);
+    expect(library.events, isEmpty);
+    await change(tester, (w) => w.says(1, label: 'Commit'));
+    expect(host.scene.buttonAt(point)?.id, 1);
+    final finger = await tester.startGesture(point);
+    await tester.pump(const Duration(milliseconds: 200));
+    await change(tester, (w) => w.says(1, flags: 2, label: 'Commit'));
+    await finger.up();
+    expect(library.events.where((event) => event != 'frame'), ['pressed 1 1.0', 'pressed 1 0.0']);
+    await change(tester, (w) => w.says(1, label: 'Commit'));
+    await tester.tapAt(point);
+    expect(library.events.last, 'primary 1');
+  });
+
   testWidgets('a named menu and its combined face expose one button with the current value', (tester) async {
     final handle = tester.ensureSemantics();
     await show(tester, (writer) => writer

@@ -258,8 +258,6 @@ extension on SceneNode {
   /// Not an area that the app listens to for taps.
   bool get isRealButton => kind == NodeKind.button && (dimsWhenHeld || hearsPress);
 
-  /// It takes a tap now. A button with a style of the app says in another way that it is disabled.
-  bool get _takesTap => kind == NodeKind.button && isEnabled && !(accessibility?.isDisabled ?? false);
   Deed get _tap => (HostEvent.primary, id, 0);
 
   /// The app's own actions.
@@ -362,7 +360,7 @@ class _Reader {
         node.accessibility?.inputLabels.isNotEmpty != true && !node.hasSpokenTransferPoint) return;
     final matrix = around.matrix.multiplied(node.toParent), bounds = MatrixUtils.transformRect(matrix, Offset.zero & node.frame.size);
     final takesTouches = around.takesTouches && node.kind != NodeKind.untouchable;
-    final tap = !takesTouches ? null : node.kind == NodeKind.button ? (node._takesTap ? node._tap : null) : around.tap;
+    final tap = !takesTouches ? null : node.kind == NodeKind.button ? (node.takesTap ? node._tap : null) : around.tap;
 
     SpokenElement? element() {
       // A child can still have finite bounds inside a larger projected frame.
@@ -461,7 +459,7 @@ class _Reader {
     var hasTap = stop.node.kind == NodeKind.button || stop.node.deeds.any((deed) => deed.$1 == SpokenAction.activate);
     for (final control in controls) {
       final deeds = control.deeds, activation = deeds.where((deed) => deed.$1 == SpokenAction.activate).firstOrNull?.$3;
-      final tap = activation ?? (takesTouches && control._takesTap ? control._tap : null);
+      final tap = activation ?? (takesTouches && control.takesTap ? control._tap : null);
       if (tap != null && !hasTap) {
         hasTap = true;
         stop
