@@ -106,6 +106,7 @@ jobs:
       - run: sudo apt-get -qq update && sudo apt-get -qq install -y librsvg2-bin
       - run: python3 tests/tools/apk_size_test.py
       - run: python3 tests/tools/android_link_test.py
+      - run: python3 tests/tools/dev_android_test.py
       - run: python3 tests/tools/image_assets_test.py
       - run: python3 tests/tools/windows_plan_test.py
       - run: python3 tests/tools/share_test.py
