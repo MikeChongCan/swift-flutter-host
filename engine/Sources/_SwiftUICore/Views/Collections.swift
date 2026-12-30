@@ -585,7 +585,7 @@ extension ViewList {
                     row.outlineLevel = element.traits.value(OutlineLevelTraitKey.self) ?? 0
                     row.disclosure = element.traits.value(OutlineDisclosureTraitKey.self)
                     if row.style.isPhone, row.sectionMargins != _PartialEdgeInsets() {
-                        row.outerMargins = phoneListDefaultMargins(grouped: row.style == .phoneGrouped, in: placement.host)
+                        row.outerMargins = phoneListDefaultMargins(grouped: row.style.usesPhoneCards, in: placement.host)
                     }
                     return row
                 }
@@ -1046,18 +1046,9 @@ public struct Section<Parent: View, Content: View, Footer: View>: View {
         } else {
             nodes.append(element(.sectionGap) { _ in EmptyView() })
         }
-        var rows = makeRows(view: view, inputs: inputs)
-        if !hasFooter, !inputs.rawSectionHeaders, inputs.host.renderer.backend.interfaceFamily == .phone {
-            // The last row has no footer to separate it from a following standalone
-            // row. Record membership without inserting an extra layout element.
-            let marker = Attribute(inputs.subgraph, value: true)
-            rows = rows.mapElements(in: inputs.subgraph) { element in
-                var row = element
-                row.traits[ListSectionRowKey.self] = marker
-                return row
-            }
-        }
-        nodes.append(.nested(.index(1), rows))
+        // Keep the last cell rounded even when a standalone row follows without a footer.
+        let markRows = !hasFooter && !inputs.rawSectionHeaders && inputs.host.renderer.backend.interfaceFamily == .phone
+        nodes.append(.nested(markRows ? .footerlessRows : .index(1), makeRows(view: view, inputs: inputs)))
         if hasFooter { nodes.append(element(.footer) { $0.footer }) }
         return _ViewListOutputs(list: ViewList(nodes: nodes))
     }

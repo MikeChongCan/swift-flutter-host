@@ -120,6 +120,104 @@ struct PhoneSidebarTests {
         })
     }
 
+    @Test func sectionLeadingMarginReplacesTheSidebarInset() throws {
+        let host = TestHost(List {
+            Section("First") { Text("Leaf") }.listSectionMargins(.leading, 42)
+            Section("Second") { Text("Flower") }
+        }.listStyle(.sidebar), size: CGSize(width: 390, height: 800), interfaceFamily: .phone)
+        for label in ["First", "Leaf"] {
+            let text = try #require(host.view(withText: label))
+            #expect(text.absoluteFrame.minX == 62) // Requested margin plus 20 points of cell padding.
+        }
+        let standard = try #require(host.view(withText: "Flower"))
+        #expect(standard.absoluteFrame.minX == 36)
+    }
+
+    @Test func cardEdgesDoNotBuildNeighboursOutsideTheLazyWindow() {
+        final class Tracker {
+            var built = Set<Int>()
+            var mounted = Set<Int>()
+        }
+        struct Probe: View {
+            let tracker: Tracker
+            let index: Int
+
+            static func _makeViewList(view: _GraphValue<Self>, inputs: _ViewListInputs) -> _ViewListOutputs {
+                let item = view.value
+                item.tracker.built.insert(item.index)
+                return .unaryElement(view: view, inputs: inputs)
+            }
+
+            var body: some View {
+                let _ = tracker.mounted.insert(index)
+                Text("Item \(index)")
+            }
+        }
+        let tracker = Tracker()
+        let host = TestHost(List {
+            Section {
+                ForEach(0..<500, id: \.self) { Probe(tracker: tracker, index: $0) }
+            }
+            Text("End")
+        }.listStyle(.sidebar), size: CGSize(width: 390, height: 320), interfaceFamily: .phone)
+        #expect(host.texts.contains("Item 0"))
+        #expect(tracker.built == tracker.mounted)
+        host.scroll(to: CGPoint(x: 0, y: 5_000))
+        #expect(!host.texts.contains("Item 0"))
+        #expect(tracker.built == tracker.mounted)
+    }
+
+    @Test(arguments: [CGFloat(0), 24, 48])
+    func firstCardAfterLoadingStartsUnderTheLargeTitle(top: CGFloat) throws {
+        struct Gallery: View {
+            @State private var albums: [String] = []
+            @State private var heading: String?
+
+            var body: some View {
+                NavigationStack {
+                    List {
+                        if albums.isEmpty {
+                            Button("Load") { albums = ["Mountains"] }
+                        } else {
+                            ForEach(albums, id: \.self) { album in
+                                Section {
+                                    ForEach([album], id: \.self) { Text($0) }
+                                } header: {
+                                    if let heading { Text(heading) }
+                                }
+                            }
+                        }
+                        Color.clear.frame(height: 40).listRowBackground(Color.clear)
+                    }
+                    .listStyle(.sidebar)
+                    .navigationTitle("Library")
+                    .navigationBarTitleDisplayMode(.large)
+                }
+            }
+        }
+        let host = TestHost(size: CGSize(width: 390, height: 800), interfaceFamily: .phone) { backend in
+            let graph = ViewGraph(rootView: Gallery(), backend: backend)
+            graph.setSafeAreaInsets(container: EdgeInsets(top: top, bottom: 24), keyboard: EdgeInsets())
+            return graph
+        }
+        try #require(host.view(withText: "Load") != nil)
+        host.tap("Load")
+        host.flush()
+        host.finishAnimations()
+        let title = try #require(host.view(withText: "Library"))
+        let card = try #require(host.allViews.first { view in
+            guard case .effect(.clip) = view.content, view.frame.width == 358 else { return false }
+            return view.allDescendants.contains { $0.text == "Mountains" }
+        })
+        // The 44 point toolbar and 62 point title consume the entire top inset.
+        // An empty optional heading adds neither a header nor an inter-section gap.
+        #expect(title.absoluteFrame.minY == top + 58)
+        #expect(card.absoluteFrame.minY == top + 106)
+        let shape = UnevenRoundedRectangle(topLeadingRadius: 26, bottomLeadingRadius: 26,
+                                           bottomTrailingRadius: 26, topTrailingRadius: 26)
+        #expect(card.content == .effect(.clip(shape.path(in: CGRect(origin: .zero, size: card.frame.size)))))
+    }
+
     @Test(arguments: [CGFloat(0), 24, 48])
     func bottomBarReservesClearanceAboveTheSystemArea(bottom: CGFloat) throws {
         let host = TestHost(size: CGSize(width: 390, height: 800), interfaceFamily: .phone) { backend in

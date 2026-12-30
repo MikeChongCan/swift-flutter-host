@@ -11,6 +11,10 @@ public struct ViewListID: Hashable, CustomStringConvertible {
         case explicit(AnyHashable)
         case branch(Int)
 
+        // Ordinary tuple indices start at zero. A structural marker keeps section
+        // membership available before a lazy row builds, without adding a scroll ID.
+        static var footerlessRows: Self { .index(-1) }
+
         public var description: String {
             switch self {
             case .index(let i): return "[\(i)]"
@@ -25,6 +29,11 @@ public struct ViewListID: Hashable, CustomStringConvertible {
     init(_ components: [Component] = []) { self.components = components }
 
     func appending(_ component: Component) -> ViewListID { ViewListID(components + [component]) }
+
+    fileprivate var footerlessSection: ArraySlice<Component>? {
+        guard let end = components.lastIndex(of: .footerlessRows) else { return nil }
+        return components[...end]
+    }
 
     public var description: String { components.map(\.description).joined() }
 }
@@ -621,13 +630,11 @@ final class ViewListContainer {
     func position(of id: ViewListID) -> ListItemPosition {
         if let flat = fullList?.value {
             guard let index = flat.indexByID[id] else { return ListItemPosition() }
-            let current = flat.elements[index].traits
             func role(_ i: Int) -> ListElementRole? {
                 guard flat.elements.indices.contains(i) else { return nil }
-                let adjacent = flat.elements[i].traits
                 let role = flat.elements[i].listRole
                 if role == .row, flat.elements[index].listRole == .row,
-                   adjacent[ListSectionRowKey.self] !== current[ListSectionRowKey.self] {
+                   flat.ids[i].footerlessSection != id.footerlessSection {
                     return .sectionGap
                 }
                 return role
@@ -659,11 +666,6 @@ public enum ListElementRole: Hashable, Sendable {
 
 public enum ListElementRoleKey: _ViewTraitKey {
     public static var defaultValue: ListElementRole { .row }
-}
-
-/// Rows of a footerless section share a marker in a flattened phone list.
-enum ListSectionRowKey: _ViewTraitKey {
-    static var defaultValue: Bool { false }
 }
 
 /// Where a child sits in its container (list chrome such as separators depends on neighbours).

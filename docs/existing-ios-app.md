@@ -52,8 +52,12 @@ On mobile, a sidebar list and its navigation title share the page background. Ea
 card with separators between its rows. A standalone row after a section stays outside that card, even
 when the section has no footer. A nil row background uses the card fill. An explicit
 `.listRowBackground(Color.clear)` lets the page show through. When a conditional section heading
-disappears, the section keeps its ordinary spacing. Expandable sidebar sections use the primary
-label color for their headings and keep the disclosure control. Other headings use the secondary label.
+disappears, the section keeps its ordinary spacing. With a large navigation title, the first
+card starts immediately below the title area, even when its rows arrive after the page opens.
+An explicit `.listSectionMargins` value replaces the default card margin on that edge.
+The list determines card boundaries from row identities without loading neighbouring offscreen rows.
+Expandable sidebar sections use the primary label color for their headings and keep the disclosure
+control. Other headings use the secondary label.
 A visible bottom toolbar reserves ten points below its controls, inside the safe area.
 
 ## Form rows
