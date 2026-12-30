@@ -5,6 +5,8 @@
 Press and hold a draggable view, then move to a destination. A stationary hold
 still opens its context menu. A custom preview replaces the source image only
 during the drag. The preview receives no touches or accessibility focus.
+On Android the lift uses the system Touch & hold delay. Moving past touch slop
+before that delay lets the normal swipe and scroll recognizers handle the motion.
 
 ```swift
 VStack {
@@ -107,13 +109,15 @@ For outgoing shares, the document picker and file export, see
 
 Run `tests/gate0/check-transfers.sh` with Swift and Flutter on Linux. It loads
 the Gate 0 library into the Flutter tester on the OS main thread. It checks a
-cold share, a canceled preview, a selection transfer and an incoming clip.
+cold share, a selection transfer with Android hold timing, a canceled preview
+and an incoming clip.
 `tests/tools/android_transfers_test.sh` checks the Java clip parser, read
 failure and stale hover replies with a test provider.
 
-On Android open Gate 0 with `cold=transfers`. Drag Two onto Four and check the
+On Android open Gate 0 with `cold=transfers`. Drag One onto Four and check the
 order One, Two, Four. Hold the preview and check for Lifted note. In split
 screen drag the note into another app, then drag text or a file onto Drop here.
 Share two test files to Gate 0 from the Android chooser. Each received operation
-reports `GATE transfer DONE 1/1` on success. The Linux tests do not exercise the
-system drag window, URI grants or the chooser.
+reports `GATE transfer DONE 1/1` on success. Debug builds also report the hold
+delay and whether the source and destination accepted the drag. The Linux
+tests do not exercise the system drag window, URI grants or the chooser.

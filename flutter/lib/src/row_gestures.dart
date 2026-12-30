@@ -70,6 +70,7 @@ class _RowRecognizer extends OneSequenceGestureRecognizer {
   SceneNode? _slider, _swipe, _hold, _source, _close, _target, _scroll;
   _Phase? _phase;
   Timer? _timer;
+  Duration _downTime = Duration.zero, _holdDelay = kLongPressTimeout;
   late final _ticker = Ticker(_autoScroll);
   Duration _previous = Duration.zero;
   double _startOffset = 0;
@@ -116,18 +117,22 @@ class _RowRecognizer extends OneSequenceGestureRecognizer {
     if (_hold?.gesture?.isHandle == true && _close == null) {
       _claim(_hold!, _Phase.moveStart);
     } else if ((_hold != null || _source != null) && _close == null) {
-      _timer = Timer(const Duration(milliseconds: 500), () {
-        final source = _source;
-        if (source != null && identical(source, scene.transferAt(_origin, source: true)) && host.transfers.begin(source, _origin)) {
-          _claim(source, _Phase.localDrag);
-          return;
-        }
-        final node = _hold;
-        if (node == null) return;
-        if (!_isCurrent(node) || !(node.gesture!.hasMenu || node.gesture!.canMove)) return;
-        _claim(node, node.gesture!.hasMenu ? _Phase.menu : _Phase.moveStart);
-      });
+      _downTime = event.timeStamp;
+      _holdDelay = _source == null ? kLongPressTimeout : host.transfers.longPressTimeout;
+      _timer = Timer(_holdDelay, _startHold);
     }
+  }
+
+  void _startHold() {
+    _timer?.cancel();
+    final source = _source;
+    if (source != null && identical(source, host.scene.transferAt(_origin, source: true)) && host.transfers.begin(source, _origin)) {
+      _claim(source, _Phase.localDrag);
+      return;
+    }
+    final node = _hold;
+    if (node == null || !_isCurrent(node) || !(node.gesture!.hasMenu || node.gesture!.canMove)) return;
+    _claim(node, node.gesture!.hasMenu ? _Phase.menu : _Phase.moveStart);
   }
 
   bool _hasGesture(SceneNode node) =>
@@ -200,6 +205,11 @@ class _RowRecognizer extends OneSequenceGestureRecognizer {
       if (_phase == null && _close != null && _isCurrent(_close!)) _claim(_close!, _Phase.close);
       _finish();
     } else if (event is PointerMoveEvent) {
+      // A move can reach Dart ahead of the timer after the native hold has elapsed.
+      if (_source != null && _timer?.isActive == true && event.timeStamp - _downTime >= _holdDelay) {
+        _startHold();
+        if (_pointer == null) return;
+      }
       final target = _target;
       if (target != null) {
         if (_phase == _Phase.localDrag) {

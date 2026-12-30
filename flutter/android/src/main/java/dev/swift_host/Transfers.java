@@ -4,16 +4,19 @@ import android.app.Activity;
 import android.content.ClipData;
 import android.content.Context;
 import android.content.Intent;
+import android.database.ContentObserver;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Point;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.Settings;
 import android.util.Log;
 import android.view.DragAndDropPermissions;
 import android.view.DragEvent;
 import android.view.View;
+import android.view.ViewConfiguration;
 import io.flutter.embedding.android.FlutterActivity;
 import io.flutter.embedding.engine.plugins.FlutterPlugin.FlutterPluginBinding;
 import io.flutter.embedding.engine.plugins.activity.ActivityPluginBinding;
@@ -32,6 +35,7 @@ import java.util.concurrent.Executors;
  * Swift receives all events through Dart on its UI thread. */
 final class Transfers implements View.OnDragListener, PluginRegistry.NewIntentListener {
   private static final String TAG = "SwiftHost";
+  private static final String LONG_PRESS_TIMEOUT = "long_press_timeout";
   private static final ExecutorService files = Executors.newSingleThreadExecutor();
   private static final Handler main = new Handler(Looper.getMainLooper());
   private final MethodChannel channel;
@@ -43,6 +47,11 @@ final class Transfers implements View.OnDragListener, PluginRegistry.NewIntentLi
   private boolean ready;
   private int session;
   private final ArrayDeque<Map<String, Object>> shares = new ArrayDeque<>();
+  private final ContentObserver dragTiming = new ContentObserver(main) {
+    @Override public void onChange(boolean selfChange) {
+      if (ready) sendDragTiming();
+    }
+  };
 
   private static final class Drag {
     final String token;
@@ -81,7 +90,12 @@ final class Transfers implements View.OnDragListener, PluginRegistry.NewIntentLi
     channel.setMethodCallHandler((call, result) -> {
       switch (call.method) {
         case "ready":
+          if (!ready) {
+            context.getContentResolver().registerContentObserver(
+                Settings.Secure.getUriFor(LONG_PRESS_TIMEOUT), false, dragTiming);
+          }
           ready = true;
+          sendDragTiming();
           sendShares();
           result.success(null);
           break;
@@ -105,6 +119,13 @@ final class Transfers implements View.OnDragListener, PluginRegistry.NewIntentLi
         default: result.notImplemented();
       }
     });
+  }
+
+  private void sendDragTiming() {
+    // Read the changed value even if the app's ViewConfiguration cache has not updated yet.
+    int timeout = Settings.Secure.getInt(context.getContentResolver(), LONG_PRESS_TIMEOUT,
+        ViewConfiguration.getLongPressTimeout());
+    channel.invokeMethod("longPressTimeout", timeout);
   }
 
   private static final class Shadow extends View.DragShadowBuilder {
@@ -146,6 +167,7 @@ final class Transfers implements View.OnDragListener, PluginRegistry.NewIntentLi
 
   void endSession() {
     session++;
+    if (ready) context.getContentResolver().unregisterContentObserver(dragTiming);
     ready = false;
     shares.clear();
     drag = null;

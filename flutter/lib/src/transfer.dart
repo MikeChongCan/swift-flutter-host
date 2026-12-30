@@ -2,8 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io' show Platform;
 
-import 'package:flutter/foundation.dart' show defaultTargetPlatform;
-import 'package:flutter/gestures.dart' show kTouchSlop;
+import 'package:flutter/foundation.dart' show defaultTargetPlatform, kDebugMode;
+import 'package:flutter/gestures.dart' show kLongPressTimeout, kTouchSlop;
 import 'package:flutter/services.dart';
 
 import 'host.dart';
@@ -27,6 +27,8 @@ class TransferController {
   bool _pending = false;
   Map<String, dynamic>? _offer;
   bool _moved = false, _starting = false, _handedOff = false, _cancelled = false;
+  Duration _longPressTimeout = kLongPressTimeout;
+  Duration get longPressTimeout => _longPressTimeout;
 
   void attach() {
     if (defaultTargetPlatform == TargetPlatform.android) {
@@ -77,7 +79,9 @@ class TransferController {
     _source = source;
     _start = point;
     _token = '${_host.session}-${++_serial}';
-    if (!_send(0, source, local)) {
+    final accepted = _send(0, source, local);
+    if (kDebugMode && Platform.isAndroid) _host.native.log('Android drag lift accepted=$accepted');
+    if (!accepted) {
       _clear();
       return false;
     }
@@ -133,6 +137,7 @@ class TransferController {
     final local = node?.localPoint(point);
     final current = !_pending || (_reserved != null && identical(node, _reserved));
     final accepted = current && local != null && _send(envelope == null ? 2 : 6, node, local, envelope);
+    if (kDebugMode && Platform.isAndroid) _host.native.log('Android drag drop accepted=$accepted');
     if (!accepted && _token != null) _send(3);
     _clear();
     return accepted;
@@ -177,6 +182,7 @@ class TransferController {
       if (ok == true) {
         _handedOff = true;
         _scene.localDrag.value = null;
+        if (kDebugMode && Platform.isAndroid) _host.native.log('Android drag handed off');
       } else {
         _host.native.log('Android declined the drag. Only local targets are available.');
       }
@@ -191,6 +197,13 @@ class TransferController {
   }
 
   Future<bool> receive(MethodCall call) async {
+    if (call.method == 'longPressTimeout') {
+      final milliseconds = call.arguments;
+      if (milliseconds is! int || milliseconds < 0) return false;
+      _longPressTimeout = Duration(milliseconds: milliseconds);
+      if (kDebugMode && Platform.isAndroid) _host.native.log('Android drag hold ${milliseconds}ms');
+      return true;
+    }
     final args = call.arguments as Map;
     final token = args['token'] as String?;
     if (token == null || token.isEmpty) return false;

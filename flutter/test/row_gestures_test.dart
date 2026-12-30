@@ -85,6 +85,44 @@ void main() {
     expect(host.scene.localDrag.value, isNull);
   });
 
+  testWidgets('the Android drag waits for a slow hold and cannot lift after an early swipe', (tester) async {
+    final writer = Writer();
+    writer
+      ..node(2, 10, [0, 0, 200, 180], () => writer.scroll([200, 900]))
+      ..node(1, 4, [0, 0, 80, 80], () => writer.u8(3))
+      ..op(0xa2, 1)
+      ..u8(1)
+      ..children(2, [1])
+      ..children(0, [2]);
+    library = FakeLibrary(writer.batch());
+    host = SwiftHost.attach(library);
+    addTearDown(host.close);
+    await tester.pumpWidget(Directionality(textDirection: TextDirection.ltr, child: SwiftView(host)));
+    expect(await host.transfers.receive(const MethodCall('longPressTimeout', 1000)), isTrue);
+
+    await tester.tapAt(const Offset(20, 20));
+    expect(events(), ['primary 1']);
+
+    final finger = await tester.startGesture(const Offset(20, 20));
+    await tester.pump(hold);
+    expect(host.scene.localDrag.value, isNull);
+    await tester.pump(hold);
+    expect(host.scene.localDrag.value, isNotNull);
+    await finger.cancel();
+    expect(host.scene.localDrag.value, isNull);
+
+    final swipe = await tester.startGesture(const Offset(20, 70));
+    await swipe.moveBy(const Offset(0, -24), timeStamp: const Duration(milliseconds: 500));
+    await swipe.moveBy(const Offset(0, -24), timeStamp: const Duration(milliseconds: 1050));
+    expect(host.scene.nodes[2]!.scrollOffset.dy, greaterThan(0));
+    await swipe.up(timeStamp: const Duration(milliseconds: 1100));
+    expect(host.scene.localDrag.value, isNull);
+    expect(events(), ['primary 1']);
+    expect(library.events.where((e) => e.startsWith('drag ')), [
+      'drag 0 1 20.0 20.0 1-1', 'drag 3 0 0.0 0.0 1-1',
+    ]);
+  });
+
   testWidgets('an accepted drag highlights an accepted destination and spring loads once per visit', (tester) async {
     final writer = Writer();
     writer
