@@ -11,9 +11,9 @@ Made by `tools/api-status.sh`; do not edit by hand. Compared with the public, no
 | View modifiers, by name (`padding`) | **391 of 403 (97%)** |
 | of these, modifiers that compile but **do nothing** | 4, of which 4 are reported to the app |
 | View modifiers, each form (`padding(_:_:)`) | 543 of 556 (98%) |
-| Views (types that conform to `View`) | **113 of 120 (94%)** |
-| All types and protocols | 658 of 726 (91%) |
-| Their members: functions, properties, initializers | 3066 of 4645 (66%) |
+| Views (types that conform to `View`) | **114 of 120 (95%)** |
+| All types and protocols | 664 of 726 (91%) |
+| Their members: functions, properties, initializers | 3074 of 4645 (66%) |
 
 A form counts when its name and argument labels are the same. Two forms that differ only in types count as one. Members that the engine gives in another way (for example from a protocol) count as missing, so the last row is a lower limit. The engine is read as built for macOS, plus the UIKit bridge re-exported on Android, Linux and Windows and the types and modifiers specific to other systems.
 
@@ -201,15 +201,15 @@ A form counts when its name and argument labels are the same. Two forms that dif
 
 </details>
 
-<details><summary>Views: 7</summary>
+<details><summary>Views: 6</summary>
 
-`DebugReplaceableView`, `DefaultDocumentGroupLaunchActions`, `DocumentLaunchView`, `OutlineSubgroupChildren`, `PresentedWindowContent`, `SubscriptionView`, `TupleContent`
+`DebugReplaceableView`, `DefaultDocumentGroupLaunchActions`, `DocumentLaunchView`, `OutlineSubgroupChildren`, `PresentedWindowContent`, `SubscriptionView`
 
 </details>
 
-<details><summary>Other types: 61</summary>
+<details><summary>Other types: 56</summary>
 
-`AccessibilityAttachmentModifier`, `AccessibilityRotorContent`, `AssistiveAccess`, `AttributedTextFormatting`, `AttributedTextFormattingDefinition`, `AttributedTextValueConstraint`, `ControlWidget`, `ControlWidgetConfiguration`, `ControlWidgetConfigurationBuilder`, `ControlWidgetTemplate`, `ControlWidgetTemplateBuilder`, `DismissBehavior`, `Document`, `DocumentBaseBox`, `DocumentConfiguration`, `DocumentCreationContext`, `DocumentCreationSource`, `DocumentGroupLaunchScene`, `DocumentLaunchGeometryProxy`, `DocumentReadConfiguration`, `DocumentReader`, `EmptyContent`, `EmptyControlWidgetConfiguration`, `EmptyControlWidgetTemplate`, `EmptyWidgetConfiguration`, `EnvironmentalModifier`, `ExternalNonInteractiveAccessory`, `FetchRequest`, `FetchedResults`, `FileWrapperDocumentReader`, `FixedTextVariant`, `HandGestureShortcut`, `InterfaceOrientation`, `LimitedAvailabilityConfiguration`, `PencilDoubleTapGestureValue`, `PencilHoverPose`, `PencilPreferredAction`, `PencilSqueezeGesturePhase`, `PencilSqueezeGestureValue`, `PreferredColorSchemeKey`, `Preview(_:traits:_:body:)`, `Preview(_:traits:arguments:body:)`, `ReadableDocument`, `SceneAccessoryContent`, `ScrollInputBehavior`, `ScrollInputKind`, `SectionedFetchRequest`, `SectionedFetchResults`, `SizeDependentTextVariant`, `State()`, `State(initialValue:)`, `State(wrappedValue:)`, `TextVariantPreference`, `UIHostingSceneDelegate`, `UITraitBridgedEnvironmentKey`, `URLDocumentConfiguration`, `Widget`, `WidgetBundle`, `WidgetBundleBuilder`, `WidgetConfiguration`, `WindowManagerRole`
+`AssistiveAccess`, `AttributedTextFormatting`, `AttributedTextFormattingDefinition`, `AttributedTextValueConstraint`, `ControlWidget`, `ControlWidgetConfiguration`, `ControlWidgetConfigurationBuilder`, `ControlWidgetTemplate`, `ControlWidgetTemplateBuilder`, `DismissBehavior`, `Document`, `DocumentBaseBox`, `DocumentConfiguration`, `DocumentCreationContext`, `DocumentCreationSource`, `DocumentGroupLaunchScene`, `DocumentLaunchGeometryProxy`, `DocumentReadConfiguration`, `DocumentReader`, `EmptyControlWidgetConfiguration`, `EmptyControlWidgetTemplate`, `EmptyWidgetConfiguration`, `ExternalNonInteractiveAccessory`, `FetchRequest`, `FetchedResults`, `FileWrapperDocumentReader`, `FixedTextVariant`, `HandGestureShortcut`, `InterfaceOrientation`, `LimitedAvailabilityConfiguration`, `PencilDoubleTapGestureValue`, `PencilHoverPose`, `PencilPreferredAction`, `PencilSqueezeGesturePhase`, `PencilSqueezeGestureValue`, `Preview(_:traits:_:body:)`, `Preview(_:traits:arguments:body:)`, `ReadableDocument`, `SceneAccessoryContent`, `ScrollInputBehavior`, `ScrollInputKind`, `SectionedFetchRequest`, `SectionedFetchResults`, `SizeDependentTextVariant`, `State()`, `State(initialValue:)`, `State(wrappedValue:)`, `TextVariantPreference`, `UIHostingSceneDelegate`, `UITraitBridgedEnvironmentKey`, `URLDocumentConfiguration`, `Widget`, `WidgetBundle`, `WidgetBundleBuilder`, `WidgetConfiguration`, `WindowManagerRole`
 
 </details>
 
