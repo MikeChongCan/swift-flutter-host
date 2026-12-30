@@ -33,7 +33,9 @@ struct _FileDialogModifier: ViewModifier {
             guard presented else { return }
             let binding = $isPresented
             var request = self.request
+            let confirmationLabel = request.options.confirmationLabel
             request.options = options
+            if request.options.confirmationLabel == nil { request.options.confirmationLabel = confirmationLabel }
             let presenter = dialogs
             presenter.present(request) { urls in
                 binding.wrappedValue = false
@@ -162,32 +164,11 @@ extension View {
 
     /// Moves a file to a folder the user chooses.
     public func fileMover(isPresented: Binding<Bool>, file: URL?, onCompletion: @escaping @MainActor (Result<URL, any Error>) -> Void) -> some View {
-        fileMover(isPresented: isPresented, files: file.map { [$0] } ?? []) { result in onCompletion(result.map { $0.first ?? URL(fileURLWithPath: "/") }) }
+        fileMover(isPresented: isPresented, file: file, onCompletion: onCompletion, onCancellation: {})
     }
 
     public func fileMover<C: Collection>(isPresented: Binding<Bool>, files: C, onCompletion: @escaping @MainActor (Result<[URL], any Error>) -> Void) -> some View where C.Element == URL {
-        let files = Array(files)
-        var request = FileDialogRequest(kind: .open, contentTypes: [UTType.folder.identifier], canChooseDirectories: true)
-        request.options.confirmationLabel = "Move"
-        return modifier(_FileDialogModifier(isPresented: isPresented, request: request) { urls, _ in
-            guard let folder = urls?.first else { return }
-            #if os(Android)
-            UnsupportedNotes.shared.add("fileMover")
-            onCompletion(.failure(CocoaError(.featureUnsupported)))
-            #else
-            do {
-                var moved: [URL] = []
-                for file in files {
-                    let destination = folder.appendingPathComponent(file.lastPathComponent)
-                    try FileManager.default.moveItem(at: file, to: destination)
-                    moved.append(destination)
-                }
-                onCompletion(.success(moved))
-            } catch {
-                onCompletion(.failure(error))
-            }
-            #endif
-        })
+        fileMover(isPresented: isPresented, files: files, onCompletion: onCompletion, onCancellation: {})
     }
 }
 #endif
@@ -223,9 +204,15 @@ public enum FileDialogs {
     }
 }
 
-@MainActor private func exportFiles(using backend: (any RenderBackend)?, to destination: URL, folder: Bool, write: (URL) throws -> [URL],
+@MainActor func exportFiles(using backend: (any RenderBackend)?, to destination: URL, folder: Bool, write: (URL) throws -> [URL],
                                     completion: @escaping @MainActor (Result<[URL], any Error>) -> Void) {
-    guard destination.scheme == "content" else { return completion(Result { try write(destination) }) }
+    guard destination.scheme == "content" else {
+        #if canImport(Darwin)
+        let scoped = destination.startAccessingSecurityScopedResource()
+        defer { if scoped { destination.stopAccessingSecurityScopedResource() } }
+        #endif
+        return completion(Result { try write(destination) })
+    }
     let manager = FileManager.default
     let scratch = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     do {

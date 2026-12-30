@@ -3,6 +3,7 @@ import Foundation
 import CoreGraphics
 #endif
 
+
 // MARK: - Window configuration (preference to the hosting window)
 
 public enum WindowInteractionBehavior: Hashable, Sendable { case automatic, enabled, disabled }
@@ -39,6 +40,7 @@ public struct WindowConfiguration: Equatable, @unchecked Sendable {
     public var isStatusBarHidden: Bool?
     public var areSystemOverlaysHidden: Bool?
     public var allowsActivationEvents: Bool?
+    var externalEvents: ExternalEventConditions?
     public var resizeObservers: [WindowResizeObserver] = []
     /// `dismissalConfirmationDialog` in a window: closing asks first.
     public var closeConfirmation: (@MainActor () -> Void)?
@@ -51,6 +53,7 @@ public struct WindowConfiguration: Equatable, @unchecked Sendable {
             && lhs.resizeAnchor == rhs.resizeAnchor && lhs.representedURL == rhs.representedURL && lhs.background == rhs.background
             && lhs.isToolbarHidden == rhs.isToolbarHidden && lhs.isToolbarBackgroundHidden == rhs.isToolbarBackgroundHidden
             && lhs.toolbarColorScheme == rhs.toolbarColorScheme && lhs.allowsActivationEvents == rhs.allowsActivationEvents
+            && lhs.externalEvents == rhs.externalEvents
             && lhs.preferredColorScheme == rhs.preferredColorScheme && lhs.isMenuBarHidden == rhs.isMenuBarHidden
             && lhs.isStatusBarHidden == rhs.isStatusBarHidden && lhs.areSystemOverlaysHidden == rhs.areSystemOverlaysHidden
             && lhs.resizeObservers.map(ObjectIdentifier.init) == rhs.resizeObservers.map(ObjectIdentifier.init)
@@ -74,7 +77,13 @@ public struct WindowConfiguration: Equatable, @unchecked Sendable {
         isMenuBarHidden = next.isMenuBarHidden ?? isMenuBarHidden
         isStatusBarHidden = next.isStatusBarHidden ?? isStatusBarHidden
         areSystemOverlaysHidden = next.areSystemOverlaysHidden ?? areSystemOverlaysHidden
-        allowsActivationEvents = next.allowsActivationEvents ?? allowsActivationEvents
+        allowsActivationEvents = allowsActivationEvents == false || next.allowsActivationEvents == false
+            ? false : next.allowsActivationEvents ?? allowsActivationEvents
+        if let conditions = next.externalEvents {
+            if externalEvents == nil { externalEvents = .init() }
+            externalEvents?.preferred.formUnion(conditions.preferred)
+            externalEvents?.allowed.formUnion(conditions.allowed)
+        }
         resizeObservers += next.resizeObservers
         closeConfirmation = next.closeConfirmation ?? closeConfirmation
     }
@@ -109,9 +118,9 @@ extension View {
     /// The window represents this file (proxy icon and path menu in the title).
     public func navigationDocument(_ url: URL) -> some View { _windowConfiguration { $0.representedURL = url } }
     public func navigationDocument<D>(_ document: D) -> some View { _unsupported() }
-
     /// Clicks in an inactive window also act on the view (click-through).
-    public func allowsWindowActivationEvents(_ value: Bool? = true) -> some View { _windowConfiguration { $0.allowsActivationEvents = value } }
+    public func allowsWindowActivationEvents() -> some View { allowsWindowActivationEvents(true) }
+    public func allowsWindowActivationEvents(_ value: Bool?) -> some View { _windowConfiguration { $0.allowsActivationEvents = value } }
 
     public func onInteractiveResizeChange(_ action: @escaping @MainActor (Bool) -> Void) -> some View {
         modifier(_InteractiveResizeModifier(action: action))

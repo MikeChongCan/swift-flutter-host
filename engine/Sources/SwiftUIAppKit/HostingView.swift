@@ -445,6 +445,14 @@ public enum AppKitAppRunner {
         self.menuBar = menuBar
         app.mainMenu = menuBar.makeMainMenu()
         AppRuntime.openWindow = { id, value in open(id: id, value: value) }
+        AppRuntime.openExternalEventScene = { index, ready in
+            let existing = scenes[index].isSingle ? openWindows.first(where: { $0.sceneIndex == index && $0.window != nil })?.window : nil
+            let window = existing ?? makeWindow(sceneIndex: index, value: nil)
+            window.makeKeyAndOrderFront(nil)
+            guard let host = window.contentView as? GraphHostingView else { return false }
+            ready(host.graph)
+            return true
+        }
         AppRuntime.performWindowDrag = {
             guard let event = NSApp.currentEvent, event.type == .leftMouseDown, let window = event.window else { return }
             window.performDrag(with: event)

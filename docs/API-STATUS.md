@@ -9,8 +9,8 @@ Made by `tools/api-status.sh`; do not edit by hand. Compared with the public, no
 | | Declared |
 |---|---|
 | View modifiers, by name (`padding`) | **354 of 403 (88%)** |
-| of these, modifiers that compile but **do nothing** | 29, of which 28 are reported to the app |
-| View modifiers, each form (`padding(_:_:)`) | 466 of 556 (84%) |
+| of these, modifiers that compile but **do nothing** | 28, of which 27 are reported to the app |
+| View modifiers, each form (`padding(_:_:)`) | 475 of 556 (85%) |
 | Views (types that conform to `View`) | **96 of 120 (80%)** |
 | All types and protocols | 545 of 726 (75%) |
 | Their members: functions, properties, initializers | 2486 of 4645 (54%) |
@@ -239,9 +239,9 @@ A form counts when its name and argument labels are the same. Two forms that dif
 
 </details>
 
-<details><summary>Modifiers that are there, but not in every form: 23</summary>
+<details><summary>Modifiers that are there, but not in every form: 18</summary>
 
-`allowsWindowActivationEvents`, `backgroundExtensionEffect`, `backgroundPreferenceValue`, `contextMenu`, `dragContainer`, `draggable`, `dropDestination`, `fileExporter`, `fileMover`, `gesture`, `ignoresSafeArea`, `matchedTransitionSource`, `navigationDocument`, `onLongPressGesture`, `onOpenURL`, `onTapGesture`, `overlayPreferenceValue`, `searchFocused`, `searchable`, `swipeActions`, `task`, `transaction`, `userActivity`
+`backgroundExtensionEffect`, `backgroundPreferenceValue`, `contextMenu`, `dragContainer`, `draggable`, `dropDestination`, `fileExporter`, `ignoresSafeArea`, `matchedTransitionSource`, `navigationDocument`, `onLongPressGesture`, `onTapGesture`, `overlayPreferenceValue`, `searchFocused`, `searchable`, `swipeActions`, `task`, `transaction`
 
 </details>
 
@@ -249,9 +249,9 @@ A form counts when its name and argument labels are the same. Two forms that dif
 
 The engine takes these and gives the view back unchanged. A debug build shows a banner with their names, a release build logs each one once. A value that asks for what happens anyway, like `navigationBarBackButtonHidden(false)`, is not reported.
 
-<details><summary>Modifiers, reported: 28</summary>
+<details><summary>Modifiers, reported: 27</summary>
 
-`accessibilityChartDescriptor`, `backgroundExtensionEffect`, `dragConfiguration`, `dragContainer`, `dragContainerSelection`, `flipsForRightToLeftLayoutDirection`, `geometryGroup`, `glassEffectID`, `handlesExternalEvents`, `indexViewStyle`, `invalidatableContent`, `matchedTransitionSource`, `menuActionDismissBehavior`, `presentationCompactAdaptation`, `presentationContentInteraction`, `scrollEdgeEffectStyle`, `searchPresentationToolbarBehavior`, `searchSelection`, `searchToolbarBehavior`, `springLoadingBehavior`, `symbolColorRenderingMode`, `symbolVariableValueMode`, `textScale`, `textSelectionAffinity`, `toolbarRole`, `toolbarTitleMenu`, `typesettingLanguage`, `writingDirection`
+`accessibilityChartDescriptor`, `backgroundExtensionEffect`, `dragConfiguration`, `dragContainer`, `dragContainerSelection`, `flipsForRightToLeftLayoutDirection`, `geometryGroup`, `glassEffectID`, `indexViewStyle`, `invalidatableContent`, `matchedTransitionSource`, `menuActionDismissBehavior`, `presentationCompactAdaptation`, `presentationContentInteraction`, `scrollEdgeEffectStyle`, `searchPresentationToolbarBehavior`, `searchSelection`, `searchToolbarBehavior`, `springLoadingBehavior`, `symbolColorRenderingMode`, `symbolVariableValueMode`, `textScale`, `textSelectionAffinity`, `toolbarRole`, `toolbarTitleMenu`, `typesettingLanguage`, `writingDirection`
 
 </details>
 

@@ -132,7 +132,11 @@ private struct UIKitGestureModifier<R: UIGestureRecognizerRepresentable>: ViewMo
 }
 
 extension View {
-    public func gesture<G: UIGestureRecognizerRepresentable>(_ gesture: G, including mask: GestureMask = .all) -> some View {
+    public func gesture<G: UIGestureRecognizerRepresentable>(_ gesture: G) -> some View {
+        self.gesture(gesture, including: .all)
+    }
+
+    public func gesture<G: UIGestureRecognizerRepresentable>(_ gesture: G, including mask: GestureMask) -> some View {
         modifier(UIKitGestureModifier(representable: gesture, enabled: mask.contains(.gesture), priority: .normal))
     }
 

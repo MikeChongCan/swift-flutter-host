@@ -108,10 +108,11 @@ extension FocusRequest: _GraphComparable {
 }
 
 public struct OpenURLAction: @unchecked Sendable {
-    typealias System = @MainActor (URL, @escaping @MainActor (Bool) -> Void) -> Void
+    typealias System = @MainActor (URL, Bool, @escaping @MainActor (Bool) -> Void) -> Void
     private let handler: @MainActor (URL) -> Result
     /// What the window's backend does with a link. An app's own action gets it from the environment that it is put into.
     fileprivate(set) var system: System?
+    fileprivate var prefersInApp: Bool?
 
     public init(handler: @escaping @MainActor (URL) -> Result) { self.handler = handler }
     init(system: System?) {
@@ -129,7 +130,7 @@ public struct OpenURLAction: @unchecked Sendable {
         case .handled: completion(true)
         case .discarded: completion(false)
         case .system(let other):
-            if let system { system(other ?? url) { completion($0) } } else { completion(false) }
+            if let system { system(other ?? url, prefersInApp == true) { completion($0) } } else { completion(false) }
         }
     }
 
@@ -211,6 +212,7 @@ extension EnvironmentValues {
         set {
             var action = newValue
             if action.system == nil { action.system = self[OpenURLKey.self].system }
+            if action.prefersInApp == nil { action.prefersInApp = self[OpenURLKey.self].prefersInApp }
             self[OpenURLKey.self] = action
         }
     }
@@ -229,6 +231,29 @@ extension EnvironmentValues {
     public var imageScale: Image.Scale {
         get { self[ImageScaleKey.self] }
         set { self[ImageScaleKey.self] = newValue }
+    }
+}
+
+extension View {
+    public func onOpenURL(prefersInApp: Bool) -> some View {
+        transformEnvironment(\.openURL) { $0.prefersInApp = prefersInApp }
+    }
+}
+
+extension RenderBackend {
+    func openURL(_ url: URL, prefersInApp: Bool, completion: @escaping @MainActor (Bool) -> Void) {
+        guard prefersInApp, let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https", url.host?.isEmpty == false else {
+            return openURL(url, completion: completion)
+        }
+        let openExternally: @MainActor () -> Void = { [weak self] in
+            guard let self else { return completion(false) }
+            reportUnsupported("onOpenURL(prefersInApp:): in-app browser", path: ViewPath("Link"))
+            openURL(url, completion: completion)
+        }
+        let options = ["url": [url.absoluteString], "scheme": [""], "host": [""], "path": [""]]
+        if !systemActivity("web", options: options, completion: { values in
+            if values != nil { completion(true) } else { openExternally() }
+        }) { openExternally() }
     }
 }
 
