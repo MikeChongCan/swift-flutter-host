@@ -34,7 +34,7 @@ def read(folder, prefixes, is_apple):
     return found
 
 apple = read(apple_dir, {"SwiftUI", "SwiftUICore"}, True)
-ours = read(our_dir, {"_SwiftUICore", "SwiftUIGraph", "SwiftUIPortability"}, False)
+ours = read(our_dir, {"_SwiftUICore", "SwiftUIGraph", "SwiftUIPortability", "SwiftUIUIKit"}, False)
 
 def elsewhere():
     """Declarations that a build for macOS leaves out: whole blocks under `#if !canImport(ObjectiveC)`. Types, and functions of View."""
@@ -132,7 +132,7 @@ w(f"| Views (types that conform to `View`) | **{part(have_views, views)}** |")
 w(f"| All types and protocols | {part(have_types, types)} |")
 w(f"| Their members: functions, properties, initializers | {part(have_members, members)} |\n")
 w("A form counts when its name and argument labels are the same. Two forms that differ only in types count as one. Members that the engine gives in another way "
-  "(for example from a protocol) count as missing, so the last row is a lower limit. The engine is read as built for macOS, plus the types and modifiers that it has only on other systems.\n")
+  "(for example from a protocol) count as missing, so the last row is a lower limit. The engine is read as built for macOS, plus the UIKit bridge re-exported on Android, Linux and Windows and the types and modifiers specific to other systems.\n")
 rows = [l.rstrip("\n").split("\t") for l in open(root + "/docs/flutter-status.tsv")][1:]
 good = [r for r in rows if (len(r) < 2 or not r[1]) and 'View.' + r[0] not in idle]
 w("## 2. Drawn by Flutter: does it show?\n")

@@ -11,6 +11,8 @@ import UniformTypeIdentifiers
 private final class Probe: UIView {
     let log: Log
     init(_ log: Log) { self.log = log; super.init(frame: .zero) }
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { return nil }
     override func didMoveToWindow() { super.didMoveToWindow(); log.lines.append(window == nil ? "left the window" : "in a window") }
     override func layoutSubviews() { super.layoutSubviews(); log.lines.append("size \(Int(bounds.width))x\(Int(bounds.height))") }
 }
@@ -94,11 +96,11 @@ extension Shared {
             #expect(log.lines == ["left the window", "dismantle"])
         }
 
-        @Test func onlyAViewThatShowsSomethingIsReported() {
+        @Test func aVisibleViewDoesNotReportUnsupported() {
             let log = Log()
             var kept: TestHost?
             #expect(Shared.notes { kept = host(Switch(log: log)); kept?.graph.update() } == [])
-            #expect(Shared.notes { kept?.graph.setRootView(Switch(log: log, isColoured: true)); kept?.graph.update() } == ["UIViewRepresentable"])
+            #expect(Shared.notes { kept?.graph.setRootView(Switch(log: log, isColoured: true)); kept?.graph.update() } == [])
         }
 
         @Test func theWindowKnowsItsSizeSceneAndPlace() throws {
@@ -130,8 +132,11 @@ extension Shared {
         }
 
         @Test func aPickerAsksTheSystemAndAnswersOnce() async {
-            let log = Log(), host = host(FolderPicker(log: log))
-            host.backend.pickedFiles = [URL(fileURLWithPath: "/books")]
+            let log = Log()
+            let host = TestHost { backend in
+                (backend as? HeadlessBackend)?.pickedFiles = [URL(fileURLWithPath: "/books")]
+                return ViewGraph(rootView: FolderPicker(log: log), backend: backend)
+            }
             host.graph.update()
             await mainQueue()
             #expect(log.lines == ["picked [\"/books\"]"])
@@ -156,27 +161,31 @@ extension Shared {
 
         @Test func aPickerClosesItsSheet() async {
             let log = Log(), host = host(Sheet(log: log))
-            // The sheet comes with one update, its content's appearance with the next turn of the main queue.
-            for _ in 0..<5 { host.graph.update(); await mainQueue() }
+            // The picker presents its dialog once the sheet's content commits.
+            host.graph.update()
+            await mainQueue()
             #expect(log.lines == ["cancelled"] && host.backend.fileDialogs.count == 1)
             host.finishAnimations()
             #expect(host.texts == ["closed"])
         }
 
-        @Test func aHostedViewAndALateColourAreReported() {
+        @Test func aHostedViewAndALateColourAreRendered() {
             struct Hosted: UIViewRepresentable {
-                func makeUIView(context: Context) -> UIView { UIHostingController(rootView: Text("lost")).view }
+                func makeUIView(context: Context) -> UIView { UIHostingController(rootView: Text("Hosted")).view }
                 func updateUIView(_ view: UIView, context: Context) {}
             }
             var kept: TestHost?
-            #expect(Shared.notes { kept = host(Hosted()); kept?.graph.update() } == ["UIViewRepresentable"])
+            #expect(Shared.notes { kept = host(Hosted()); kept?.graph.update() } == [])
+            #expect(kept?.texts == ["Hosted"])
             let log = Log()
             kept = host(ProbeView(log: log))
             kept?.graph.update()
             let probe = kept.flatMap { UIWindow.of($0.graph).subviews.first }
-            let label = UIView()
+            let label = UILabel(frame: CGRect(x: 5, y: 5, width: 100, height: 40))
             #expect(Shared.notes { probe?.addSubview(label) } == [])
-            #expect(Shared.notes { label.backgroundColor = .systemRed } == ["UIViewRepresentable"])
+            #expect(Shared.notes { label.backgroundColor = .systemRed; label.text = "Late label" } == [])
+            kept?.flush()
+            #expect(kept?.texts == ["Late label"])
         }
 
         @Test func thereIsNoCamera() async {
@@ -199,8 +208,9 @@ extension Shared {
             #expect(failed && notes.contains("UIActivityViewController excludedActivityTypes") && notes.contains("share"))
             #expect(window.rootViewController?.presentedViewController == nil)
             let controller = UIHostingController(rootView: Text("b"))
-            #expect(Shared.notes { UIViewController().present(controller, animated: true) } == ["UIViewController.present"])
-            #expect(Shared.notes { _ = UITextField.textDidBeginEditingNotification } == ["UITextFieldTextDidBeginEditingNotification"])
+            #expect(Shared.notes { UIViewController().present(controller, animated: true) }
+                == ["UIViewController.present: no attached SwiftUI window"])
+            #expect(Shared.notes { _ = UITextField.textDidBeginEditingNotification } == [])
         }
 
         @Test func subviewsMove() {

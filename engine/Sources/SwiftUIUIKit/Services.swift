@@ -4,6 +4,11 @@ import _SwiftUICore
 /// For what has no effect here: the backend reports it with its next frame.
 func note(_ api: String) { UnsupportedNotes.shared.add(api) }
 
+func neverPosted(_ name: String) -> Notification.Name {
+    note(name)
+    return Notification.Name(name)
+}
+
 /// Services belong to no view, so the newest window's backend carries them out. Before the first window there is none: that is reported.
 @MainActor
 func withBackend(_ api: String, _ action: (any RenderBackend) -> Void) {

@@ -11,6 +11,10 @@ for module in SwiftUI SwiftUICore; do
 done
 wait
 # A folder of its own: files that are built already give no symbols.
-swift build --package-path engine --scratch-path "$work/build" --product SwiftUI -Xswiftc -emit-symbol-graph -Xswiftc -emit-symbol-graph-dir -Xswiftc "$work/ours"
+# On Android, Linux and Windows SwiftUI re-exports UIKit, which in turn
+# exports SwiftUIUIKit. A macOS umbrella build alone omits that API.
+for target in SwiftUI SwiftUIUIKit; do
+  swift build --package-path engine --scratch-path "$work/build" --target "$target" -Xswiftc -emit-symbol-graph -Xswiftc -emit-symbol-graph-dir -Xswiftc "$work/ours"
+done
 STATUS_FILE=write swift test --filter StatusTests
 tools/api-status "$work/apple" "$work/ours" "$version"

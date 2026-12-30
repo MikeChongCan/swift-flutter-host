@@ -64,6 +64,7 @@ final class PresentationEntry {
     /// when the app requests another item in the middle of the slide.
     var holdingSheetContent: Attribute<Bool>?
     var slideSheet: (@MainActor (_ showing: Bool, _ completion: @escaping @MainActor () -> Void) -> Bool)?
+    var animatesOpening = true
     /// Presenter frame in host coordinates (anchored presentations).
     let anchor: Attribute<CGRect>?
     /// For a presenter inside another presentation (a picker's menu in a sheet), its frame as of the last update:
@@ -124,8 +125,11 @@ final class PresentationRegistry {
         if entry.kind == .windowCover { return entries.setValue(shown + [entry]) }
         // Phone sheets animate the card itself. An insertion animation here
         // would fade every descendant, including the fields and the backdrop.
-        withAnimation(entry.dimsPhoneBackground == nil ? .easeOut(duration: 0.18) : nil) {
-            entries.setValue(shown.filter { $0.kind != .windowCover } + [entry] + shown.filter { $0.kind == .windowCover })
+        let updated = shown.filter { $0.kind != .windowCover } + [entry] + shown.filter { $0.kind == .windowCover }
+        if entry.animatesOpening {
+            withAnimation(entry.dimsPhoneBackground == nil ? .easeOut(duration: 0.18) : nil) { entries.setValue(updated) }
+        } else {
+            withTransaction(\.disablesAnimations, true) { entries.setValue(updated) }
         }
     }
 

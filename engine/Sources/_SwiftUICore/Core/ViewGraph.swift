@@ -20,7 +20,7 @@ public final class ViewGraph: AttributeGraphDelegate {
     private(set) var keyboardTarget: Attribute<KeyboardTarget?>?
     private var keyboardOutputs: _ViewOutputs?
     private let proposal: Attribute<ProposedViewSize>
-    private let environment: Attribute<EnvironmentValues>
+    let environment: Attribute<EnvironmentValues>
     /// The host's scheme survives a temporary override from the root preference.
     private var systemScheme: ColorScheme
     private var rootOutputs: _ViewOutputs!

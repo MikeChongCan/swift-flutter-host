@@ -129,4 +129,4 @@ PhotosUI: PhotosPicker
 PhotosUI: photosPicker(isPresented:)	
 QuickLook: quickLookPreview	
 UIKit: UIViewRepresentable, shows nothing	
-UIKit: UIViewRepresentable, shows something	UIViewRepresentable, platformView
+UIKit: UIViewRepresentable, shows something	

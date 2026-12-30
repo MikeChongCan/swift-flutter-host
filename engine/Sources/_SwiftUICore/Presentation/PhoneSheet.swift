@@ -67,7 +67,7 @@ private struct SheetDragModifier: ViewModifier {
         let entry = AnyAttribute.withoutDependencies { source.value.entry }
         // iOS completes the current trip before starting the opposite one.
         // More binding changes while moving replace the queued destination.
-        var moving = true
+        var moving = entry.animatesOpening
         var pending: (@MainActor () -> Void)?
         let open: @MainActor () -> Void = { [weak renderer, weak node, weak source, weak entry] in
             guard let node, !node.isRemoved else { return }
@@ -108,7 +108,7 @@ private struct SheetDragModifier: ViewModifier {
             }) { .identity }
             return true
         }
-        inputs.host.enqueueAfterUpdate(open)
+        if entry.animatesOpening { inputs.host.enqueueAfterUpdate(open) }
         let expansion = Attribute<(CGFloat, CGFloat?, CGFloat)>(inputs.subgraph, isEqual: { $0 == $1 }) {
             (source.value.expansion, source.value.glassRadius, source.value.glassBottomRadius)
         }
