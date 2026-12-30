@@ -30,6 +30,12 @@ A direct `NavigationLink(destination:label:)` pushes a view without writing a pr
 bound path. This also works above value destinations in a typed collection or a `NavigationPath`. Back pops
 the top view first. Replacing the data path programmatically discards the direct views from the old path.
 
+## Form rows
+
+In a grouped form, `LabeledContent` keeps the leading label and trailing value in separate columns.
+A value built with `if let` can disappear without collapsing the label or the surrounding button.
+Multiple views from either builder stay together in their own column.
+
 ## Platform checks (`#if`)
 
 When a file needs different code on Apple platforms versus Android and Windows:
@@ -42,6 +48,7 @@ When a file needs different code on Apple platforms versus Android and Windows:
 
 | Part of an iOS app | On Android and Windows |
 |---|---|
+| Custom `ToggleStyle` | A style can read `@Environment` values such as Dynamic Type while building its body. Changes at the styled control update the layout. |
 | `@main struct MyApp: App` | Flutter owns the process and window. In your Android/Windows bridge target, export a `@_cdecl` setup function that sets `Session.makeScene` to return `ViewGraph(rootView: YourRootView(), backend: backend)`. |
 | `URLSession` | Add `-Xfrontend -import-module -Xfrontend HostNet` to your target's Swift settings. If a file imports `SwiftUI` and uses `URLSession`, add one file with `import HostNet; typealias URLSession = HostNet.URLSession`. See [Web requests on Windows](http.md). |
 | Third-party SDKs (analytics, payments, crash reports, ads) | Not part of this framework. Create a target with the same module name in your Android/Windows package, implement what you need, and report anything not yet wired with `UnsupportedNotes.shared.add(...)`. See [SDKs of other companies](other-sdks.md) and [addons/PostHog](../addons/PostHog/README.md). |

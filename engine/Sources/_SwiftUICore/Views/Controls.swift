@@ -615,6 +615,7 @@ public struct Toggle<Label: View>: View {
     /// `sources:` toggles: some but not all sources are on.
     var isMixed: (() -> Bool)? = nil
     @Environment(\.customToggleStyle) private var customStyle
+    @Environment(\.self) private var environment
     @Environment(\.toggleStyle) private var kind
     @Environment(\.interfaceFamily) private var family
     @Environment(\.isEnabled) private var isEnabled
@@ -647,9 +648,13 @@ public struct Toggle<Label: View>: View {
 
     public var body: some View {
         if let customStyle {
-            customStyle.make(ToggleStyleConfiguration(label: .init(content: AnyView(label)), isOn: isOn, isMixed: isMixed?() ?? false))
-                // A forwarded toggle must not re-enter the style that made it.
-                .environment(\.customToggleStyle, nil)
+            // A style's makeBody runs outside a View. Its environment is the
+            // styled control's, including changes below the style modifier.
+            EnvironmentValues.withAmbient(environment) {
+                customStyle.make(ToggleStyleConfiguration(label: .init(content: AnyView(label)), isOn: isOn, isMixed: isMixed?() ?? false))
+            }
+            // A forwarded toggle must not re-enter the style that made it.
+            .environment(\.customToggleStyle, nil)
         } else if kind == .button {
             // A bordered button drawn selected while on (measured: a darker bezel, not the accent).
             Button { isOn.wrappedValue.toggle() } label: { label }
@@ -1381,8 +1386,10 @@ struct _FormLabeledRow<Label: View, Control: View>: View {
 
     var body: some View {
         _FormRowLayout {
-            label
-            control
+            // A builder may produce zero or several views. Keep each side in its
+            // own column even when an optional value disappears.
+            _UnaryListLayout() { label }
+            _UnaryListLayout() { control }
         }
     }
 }
