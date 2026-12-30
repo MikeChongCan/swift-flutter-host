@@ -17,7 +17,7 @@ Shapes support drop and inner shadows. Canvas shadow filters also support `shado
 
 ## Edge masks
 
-A plain mask made from an opaque strip and a fading edge can use a smaller source layer. The renderer clips the destination to the bounds of the visible fills, then uses destination-in only along the remaining edge with one physical pixel of overlap. Masks with groups, transforms, shadows or paths extending outside the fill frame keep the general compositing path.
+A plain mask made from an opaque strip and a fading edge can use a smaller source layer. The renderer draws the masked content into its own layer before clearing pixels outside the visible fills. This preserves filtered and antialiased pixels cast in from beyond the mask. Destination-in then applies only along the remaining edge with one physical pixel of overlap. Masks with groups, transforms, shadows or paths extending outside the fill frame keep the general compositing path.
 
 The optional `SceneProfile.maskPixels` counts the recorded source area inside mask frames in physical pixels. This describes drawing coverage. Actual graphics memory depends on sampling, depth buffers, resolves and how the renderer reuses render targets.
 

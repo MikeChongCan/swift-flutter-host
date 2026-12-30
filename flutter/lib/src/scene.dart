@@ -1526,7 +1526,7 @@ class Scene {
   }
 
   // Destination-in clears everything outside the source and leaves the
-  // opaque part alone. Bound the destination before opening its layer, then
+  // opaque part alone. Clear overflow on the completed destination and
   // limit the source layer to the remaining edge. A recording canvas can
   // have an unbounded clip. Use only proven bounds of simple filled leaves.
   (ui.Rect, ui.Rect)? _maskEdge(SceneNode mask, ui.Offset origin) {
@@ -1656,7 +1656,6 @@ class Scene {
       } else {
         target.translate(position.dx + shift.dx, position.dy + shift.dy);
       }
-      if (edge != null) target.clipRect(edge.$1, doAntiAlias: false);
       if (node.isMaskSource && profile != null) {
         final visible = target.getLocalClipBounds().intersect(ui.Offset.zero & size);
         if (!visible.isEmpty) {
@@ -1853,7 +1852,16 @@ class Scene {
       // The source is ordinary scene drawing, even when the content includes a widget.
       void finish(ui.Canvas target) {
         if (mask != null) {
-          if (edge != null) target..save()..clipRect(edge.$2, doAntiAlias: false);
+          if (edge != null) {
+            // Let shadows, filters and antialiased transforms finish drawing
+            // before clearing the transparent area of the isolated layer.
+            target..save()
+              ..clipRect(edge.$1, clipOp: ui.ClipOp.difference, doAntiAlias: false)
+              ..drawColor(const ui.Color(0), ui.BlendMode.clear)
+              ..restore()
+              ..save()
+              ..clipRect(edge.$2, doAntiAlias: false);
+          }
           _paint(target, mask, opacity, childOrigin, lifted, null, inputs);
           if (edge != null) target.restore();
         }

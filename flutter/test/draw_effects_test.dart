@@ -169,6 +169,83 @@ void main() {
     }
   });
 
+  test('a scaled and rotated mask preserves blur and shadow outside its frame near the edge', () async {
+    for (final shadow in [false, true]) {
+      Future<int Function(int, int)> draw(bool masked) async {
+        final w = Writer();
+        w.node(1, 0x65, [72, 10, 20, 70], () {});
+        w.node(2, 2, [-72, -10, 100, 100], () => w.u32(red));
+        w.node(3, masked ? 0x66 : 0, [0, 0, 20, 70], () {});
+        w.node(4, 2, [0, 0, 20, 35], () => w.u32(red));
+        if (shadow) {
+          w.node(5, 0x62, [12, 40, 8, 14], () => w..u32(red)..f32s([2, 5, 1]));
+        } else {
+          w.node(5, 0x64, [12, 40, 8, 14], () => w..f32(3)..u8(0));
+        }
+        w.node(6, 2, [0, 0, 8, 14], () => w.u32(red));
+        if (masked) {
+          w..children(0, [1])..children(1, [2, 3]);
+        } else {
+          // Paint the source itself as the independent alpha reference.
+          w..children(0, [3])..op(3, 3)..f32s([72, 10, 20, 70]);
+        }
+        w..children(3, [4, 5])..children(5, [6])
+          ..op(6, 3)..f32s([1, 1.25, 1.1, .5, .5, 0, 0, -15]);
+        final scene = Scene()..apply(w.batch(minor: 2));
+        final pixel = await pixels(scene, bounds: const Rect.fromLTWH(0, 0, 100, 100));
+        scene.dispose();
+        return pixel;
+      }
+      final actual = await draw(true), source = await draw(false);
+      expect(actual(78, 25), red);
+      expect(actual(99, 60) >> 24, inInclusiveRange(1, 254));
+      expect(actual(70, 85), clear);
+      for (var y = 0; y < 100; y++) {
+        for (var x = 0; x < 100; x++) {
+          expect(actual(x, y), source(x, y), reason: 'shadow $shadow pixel $x, $y');
+        }
+      }
+    }
+  });
+
+  test('a bounded edge mask includes filtered content cast in from outside', () async {
+    for (final shadow in [false, true]) {
+      Future<int Function(int, int)> draw(bool grouped) async {
+        final w = Writer();
+        w.node(1, 0x65, [72, 10, 22, 76], () {});
+        if (shadow) {
+          w.node(2, 0x62, [22, 46, 10, 18], () => w..u32(blue)..f32s([3, -6, 1]));
+        } else {
+          w.node(2, 0x64, [22, 46, 10, 18], () => w..f32(4)..u8(0));
+        }
+        w.node(3, 2, [0, 0, 10, 18], () => w.u32(red));
+        w.node(4, 0x66, [0, 0, 22, 76], () {});
+        w.node(5, 2, [0, 0, 22, 55], () => w.u32(blue));
+        w.node(6, 2, [0, 55, 22, 21], () => w.u32(0x800000ff));
+        w.node(7, 0, [0, 0, 22, 55], () {});
+        w..children(0, [1])..children(1, [2, 4])..children(2, [3])
+          ..children(4, [grouped ? 7 : 5, 6])
+          ..op(6, 2)..f32s([1, 1.3, 1.2, .5, .5, 0, 0, 25]);
+        if (grouped) w.children(7, [5]);
+        final profile = SceneProfile();
+        final scene = Scene()..profile = profile..apply(w.batch(minor: 2));
+        final pixel = await pixels(scene, bounds: const Rect.fromLTWH(0, 0, 100, 100));
+        scene.dispose();
+        expect(profile.maskPixels, 22 * (grouped ? 76 : 22));
+        return pixel;
+      }
+      final actual = await draw(false), full = await draw(true);
+      expect(actual(90, 60) >> 24, inInclusiveRange(1, 254));
+      expect(actual(90, 69) >> 24, inInclusiveRange(1, 128));
+      expect(actual(94, 60), clear);
+      for (var y = 0; y < 100; y++) {
+        for (var x = 0; x < 100; x++) {
+          expect(actual(x, y), full(x, y), reason: 'shadow $shadow pixel $x, $y');
+        }
+      }
+    }
+  });
+
   test('the status bar samples the header through a black mask', () async {
     final w = Writer();
     w.node(1, 0x65, [0, 0, 80, 40], () {});
