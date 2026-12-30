@@ -45,6 +45,8 @@ class JobSelectionTests(unittest.TestCase):
         for path in ("cli/Sources/Swf/Build.swift", "tools/ios-app", "docs/API-STATUS.md", "docs/flutter-status.tsv"):
             with self.subTest(path=path):
                 self.assertEqual(set(SELECT_JOBS([path], "branch")), starter)
+        gradle = "cli/Templates/Project/flutter/app/android/gradle.properties"
+        self.assertEqual(set(SELECT_JOBS([gradle], "branch")), starter | {"use-android"})
         todo = "examples/todo/flutter/app/windows/runner/resources/app_icon.ico"
         self.assertEqual(set(SELECT_JOBS([todo], "branch")), starter | {"example-todo", "tools"})
 

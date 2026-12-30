@@ -2,14 +2,18 @@
 
 Use `URLSessionConfiguration.background(withIdentifier:)` with a stable, nonempty identifier. Use a download task or a file upload task, then call `resume()`. The Flutter Android host registers the WorkManager bridge when it loads the Swift library. WorkManager runs transfers with the application context and can run before Flutter or Swift starts.
 
-The bridge is included by default. A foreground-only application can set
-`swiftHostBackgroundTransfers=false` in `android/gradle.properties` to omit
-the bridge and its AndroidX WorkManager dependency. This avoids adding the
-startup provider, boot receiver and background service permissions through
-that dependency. Other plugins can still include WorkManager. Leave the
-bridge enabled while the app has pending transfers. With it disabled, using
-a background session logs a diagnostic and fails with `URLError.unsupportedURL`.
-Foreground sessions continue to use the regular transport.
+Projects created by `swf new` start with foreground sessions only. To use
+background transfers, set `swiftHostBackgroundTransfers=true` in
+`flutter/app/android/gradle.properties` and rebuild the app. Keep it enabled
+while transfers are pending. Existing projects that omit this property keep
+the bridge when they update the framework.
+
+Setting `swiftHostBackgroundTransfers=false` omits the bridge and its
+AndroidX WorkManager and Room dependencies, including the startup provider,
+boot receiver and background service permissions they add. Other plugins
+can still include them. Without the bridge, a background session logs a
+diagnostic and fails with `URLError.unsupportedURL`. Foreground sessions
+continue to use the regular transport.
 
 With the bridge enabled the plugin supplies an R8 consumer rule for the
 no-argument constructor of generated Room databases. AndroidX Startup

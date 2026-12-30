@@ -48,6 +48,9 @@ struct NewTests {
         }
         let metadata = try Data(contentsOf: root.appendingPathComponent("project.json"))
         #expect(try JSONDecoder().decode([String: String].self, from: metadata) == ["name": "Hike", "id": "org.example.hike"])
+        let gradle = root.appendingPathComponent("flutter/app/android/gradle.properties")
+        let settings = try String(contentsOf: gradle, encoding: .utf8)
+        #expect(settings.split(whereSeparator: \.isNewline).contains("swiftHostBackgroundTransfers=false"))
         let icon = "flutter/app/windows/runner/resources/app_icon.ico"
         #expect(try Data(contentsOf: root.appendingPathComponent(icon)) == Data(contentsOf: todo.appendingPathComponent(icon)))
     }
