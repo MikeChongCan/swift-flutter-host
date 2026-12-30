@@ -57,7 +57,14 @@ struct Batch {
     }
     struct Scroll: Equatable { var flags: UInt8, bounce: UInt8 = 0, extent: CGSize, request: Int32 = 0, offset = CGPoint.zero, anchor: CGPoint?, indicatorInsets = EdgeInsets() }
     struct Image: Equatable { var name: String, tint: UInt32? }
+    struct ImagePaintPacket: Equatable {
+        let name: String?
+        let resource: Int32?
+        let backingScale: Float?
+        let values: [Float]
+    }
     var imageData: [Int32: Data] = [:], imageReferences: [Int32: Int32] = [:], imageScales: [Float] = []
+    var imagePaints: [ImagePaintPacket] = []
     var imageResizes: [[Float]] = [], releasedImages: [Int32] = []
     var symbolGeometry: [[Float]] = []
     var symbolPaints: [SymbolPaintPacket] = []
@@ -155,6 +162,13 @@ struct Batch {
                 return (nil, 0)
             case 4:
                 shader()
+                return (nil, 0)
+            case 5:
+                let encoded = integer(UInt8.self) != 0
+                let name = encoded ? nil : string()
+                let resource = encoded ? integer(Int32.self) : nil
+                let backingScale = encoded ? float() : nil
+                imagePaints.append(ImagePaintPacket(name: name, resource: resource, backingScale: backingScale, values: (0..<6).map { _ in float() }))
                 return (nil, 0)
             default:
                 Issue.record("unknown paint")
@@ -2519,6 +2533,38 @@ struct Batch {
         let batch = frame(session(VStack { Image("gone"); Image("icon"); Image("icon").redacted(reason: .placeholder) }, images: images), 100)
         #expect(batch.reports.sorted() == ["Image: template intent of the asset catalog", "image gone"])
         #expect(batch.images == [.init(name: "icon", tint: nil)], "a redacted picture never leaves Swift")
+    }
+
+    @Test func imagePaintSharesEncodedResourcesAcrossShapeTextAndCanvas() throws {
+        let data = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAIAAAASFvFNAAAAEElEQVR4nGP4z8AARAgKABv1Af+Oy8YUAAAAAElFTkSuQmCC")!
+        let picture = Image(uiImage: try #require(UIImage(data: data, scale: 2)))
+        let pattern = ImagePaint(image: picture, sourceRect: CGRect(x: 0.25, y: 0, width: 0.5, height: 1), scale: 3)
+        let session = session(VStack {
+            Rectangle().fill(.image(Image("grid"), scale: 2)).frame(width: 30, height: 20)
+            Circle().stroke(pattern.opacity(0.5), lineWidth: 2).frame(width: 20, height: 20)
+            Text(verbatim: "Ink").foregroundStyle(pattern)
+            Canvas { context, _ in
+                context.fill(Path(CGRect(x: 0, y: 0, width: 20, height: 10)), with: .style(pattern))
+            }.frame(width: 20, height: 10)
+        }, images: ["grid": CatalogImage(size: CGSize(width: 8, height: 8))])
+        let batch = frame(session, 100)
+        #expect(batch.imageData == [1: data])
+        #expect(batch.imagePaints.filter { $0.resource == 1 }.count == 3)
+        #expect(batch.imagePaints.filter { $0.backingScale == 2 }.count == 3)
+        #expect(batch.imagePaints.contains(.init(name: nil, resource: 1, backingScale: 2, values: [0.25, 0, 0.5, 1, 3, 0.5])))
+        #expect(batch.imagePaints.contains(.init(name: "grid", resource: nil, backingScale: nil, values: [0, 0, 1, 1, 2, 1])))
+        #expect(batch.reports.isEmpty)
+        #expect(frame(session, 101).imageData.isEmpty)
+    }
+
+    @Test func imagePaintReportsUnavailableNamedAndUnnamedBitmaps() {
+        let unnamed = Image(_platformImage: PlatformImage(object: NSObject(), size: CGSize(width: 10, height: 10)))
+        let batch = frame(session(VStack {
+            Rectangle().fill(.image(Image("missing-grid")))
+            Circle().fill(.image(unnamed))
+        }), 100)
+        #expect(batch.reports.sorted() == ["ImagePaint: catalog image missing-grid is unavailable", "ImagePaint: unnamed image has no supported encoded bitmap"])
+        #expect(batch.imagePaints.isEmpty)
     }
 
     @Test func theListOfPicturesIsReadAsDartWritesIt() {

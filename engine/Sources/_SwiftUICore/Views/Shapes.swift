@@ -436,7 +436,7 @@ public struct _ShapeView<S: Shape, Style: ShapeStyle>: ShapeView {
             switch paint {
             case .color(let c): color = c
             case .gradient(let g): gradient = g
-            case .mesh, .shader:
+            case .mesh, .shader, .image:
                 if supportsCustomPaint { customPaint = paint } else { color = paint.colorValue }
             }
             var shadow = shapeView.style._resolveShadow(in: env)

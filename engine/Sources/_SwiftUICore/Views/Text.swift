@@ -695,7 +695,7 @@ public struct Text: Equatable {
             case .some(.gradient(let value)):
                 gradient = value
                 color = paint?.colorValue
-            case .some(.mesh), .some(.shader):
+            case .some(.mesh), .some(.shader), .some(.image):
                 customPaint = adjusted
                 color = Color.primary.resolve(in: environment)
             default:

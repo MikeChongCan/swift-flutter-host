@@ -7,7 +7,7 @@ import SwiftUISymbols
 enum Wire {
     static let magic: UInt32 = 0x3142_4653 // "SFB1"
     static let major: UInt16 = 2
-    static let minor: UInt16 = 12
+    static let minor: UInt16 = 13
 
     /// The byte before a text's spacing. Each feature has its own bit; `_TextFlag` in text.dart has the same list.
     enum TextFlag {
@@ -228,7 +228,7 @@ struct ByteWriter {
     }
 
     /// Nil: nothing is painted.
-    mutating func paint(_ paint: ResolvedPaint?) {
+    mutating func paint(_ paint: ResolvedPaint?, imageIDs: [ObjectIdentifier: Int32] = [:]) {
         switch paint {
         case nil: u8(0)
         case .color(let value):
@@ -276,6 +276,27 @@ struct ByteWriter {
         case .shader(let shader):
             u8(4)
             self.shader(shader)
+        case .image(let image):
+            switch image.source {
+            case .named(let name):
+                u8(5)
+                bool(false)
+                string(name)
+            case .platform(let platform):
+                guard let id = imageIDs[ObjectIdentifier(platform.object)], let file = platform.object as? _EncodedImage else {
+                    u8(0)
+                    return
+                }
+                u8(5)
+                bool(true)
+                integer(id)
+                f32(file.scale)
+            case .system:
+                u8(0)
+                return
+            }
+            let rect = image.sourceRect
+            for value in [rect.minX, rect.minY, rect.width, rect.height, image.scale, CGFloat(image.opacity)] { f32(value) }
         }
     }
 
@@ -316,14 +337,14 @@ struct ByteWriter {
         f32(shadow.offset.height)
     }
 
-    mutating func shape(_ shape: ResolvedShape) {
+    mutating func shape(_ shape: ResolvedShape, imageIDs: [ObjectIdentifier: Int32] = [:]) {
         path(shape.path)
         f32(shape.pathSize.width)
         f32(shape.pathSize.height)
         // A style paints the line if there is a stroke style, else the inside.
         let style = shape.customPaint ?? shape.gradient.map(ResolvedPaint.gradient)
-        paint(style == nil ? shape.fill.map(ResolvedPaint.color) : shape.strokeStyle == nil ? style : nil)
-        paint(style == nil ? shape.stroke.map(ResolvedPaint.color) : shape.strokeStyle == nil ? nil : style)
+        paint(style == nil ? shape.fill.map(ResolvedPaint.color) : shape.strokeStyle == nil ? style : nil, imageIDs: imageIDs)
+        paint(style == nil ? shape.stroke.map(ResolvedPaint.color) : shape.strokeStyle == nil ? nil : style, imageIDs: imageIDs)
         strokeStyle(shape.strokeStyle ?? StrokeStyle(lineWidth: shape.lineWidth), width: shape.lineWidth,
                     antialiased: shape.path._isAntialiased, evenOdd: shape.path._usesEvenOddFill)
     }

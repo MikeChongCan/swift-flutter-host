@@ -6,6 +6,7 @@ import 'package:flutter/painting.dart' show MatrixUtils;
 import 'package:flutter/widgets.dart' show Matrix4;
 
 import 'draw_effects.dart';
+import 'image_paint.dart';
 import 'mesh.dart';
 import 'shader.dart';
 import 'text.dart';
@@ -98,12 +99,14 @@ class WirePath {
 /// A colour or a gradient, laid out in the size of its node.
 class WirePaint {
   WirePaint._(this.color) : _gradient = -1, _usesPathBounds = false, _numbers = const [], _colors = const [], _stops = const [],
-    _mesh = null, _fragment = null, _tile = ui.TileMode.clamp, _usesPoints = false;
+    _mesh = null, _fragment = null, _image = null, _tile = ui.TileMode.clamp, _usesPoints = false;
   WirePaint._ofGradient(this._gradient, this._usesPathBounds, this._numbers, this._colors, this._stops, this._tile, this._usesPoints)
-    : color = const ui.Color(0xFF000000), _mesh = null, _fragment = null;
+    : color = const ui.Color(0xFF000000), _mesh = null, _fragment = null, _image = null;
   WirePaint._ofMesh(this._mesh) : color = const ui.Color(0), _gradient = -1, _usesPathBounds = false, _fragment = null,
-    _numbers = const [], _colors = const [], _stops = const [], _tile = ui.TileMode.clamp, _usesPoints = false;
+    _image = null, _numbers = const [], _colors = const [], _stops = const [], _tile = ui.TileMode.clamp, _usesPoints = false;
   WirePaint._ofFragment(this._fragment) : color = const ui.Color(0), _gradient = -1, _usesPathBounds = true, _mesh = null,
+    _image = null, _numbers = const [], _colors = const [], _stops = const [], _tile = ui.TileMode.clamp, _usesPoints = false;
+  WirePaint._ofImage(this._image) : color = const ui.Color(0), _gradient = -1, _usesPathBounds = true, _mesh = null, _fragment = null,
     _numbers = const [], _colors = const [], _stops = const [], _tile = ui.TileMode.clamp, _usesPoints = false;
 
   factory WirePaint._readGradient(WireReader reader) {
@@ -123,18 +126,19 @@ class WirePaint {
     return WirePaint._ofGradient(kind & 3, kind & 4 != 0, numbers, colors, stops, tile, kind & 32 != 0);
   }
 
-  static WirePaint? read(WireReader reader, ShaderPrograms programs) => switch (reader.u8()) {
+  static WirePaint? read(WireReader reader, ShaderPrograms programs, WireImagePaint Function(WireReader) readImagePaint) => switch (reader.u8()) {
     0 => null,
     1 => WirePaint._(ui.Color(reader.u32())),
     2 => WirePaint._readGradient(reader),
     3 => WirePaint._ofMesh(WireMesh.read(reader)),
     4 => WirePaint._ofFragment(WireShader.read(reader, programs)),
+    5 => WirePaint._ofImage(readImagePaint(reader)),
     final kind => throw FormatException('unknown paint $kind'),
   };
 
   final ui.Color color;
-  ui.Color? get solidColor => _gradient < 0 && _mesh == null && _fragment == null ? color : null;
-  bool get isVisible => _gradient >= 0 || _mesh != null || _fragment != null || color.a > 0;
+  ui.Color? get solidColor => _gradient < 0 && _mesh == null && _fragment == null && _image == null ? color : null;
+  bool get isVisible => _gradient >= 0 || _mesh != null || _fragment != null || (_image?.opacity ?? 0) > 0 || color.a > 0;
 
   /// 0 linear, 1 radial, 2 angular, 3 elliptical, -1 for a colour.
   final int _gradient;
@@ -144,10 +148,16 @@ class WirePaint {
   final List<ui.Color> _colors;
   final WireMesh? _mesh;
   final WireShader? _fragment;
+  final WireImagePaint? _image;
   final ui.TileMode _tile;
+
+  ui.Image? get paintedImage => _image?.image;
+
+  void dispose() => _image?.dispose();
 
   bool applyTo(ui.Paint paint, ui.Size size, {double opacity = 1, ui.Rect? pathBounds}) {
     if (_fragment case final fragment?) return fragment.applyPaint(paint, pathBounds ?? (ui.Offset.zero & size), opacity);
+    if (_image case final image?) return image.applyTo(paint, pathBounds?.topLeft ?? ui.Offset.zero, opacity);
     if (_gradient >= 0) {
       paint.shader = _usesPoints ? _shader(const ui.Size(1, 1), ui.Offset.zero) :
           _shader(pathBounds?.size ?? size, pathBounds?.topLeft ?? ui.Offset.zero);
@@ -160,19 +170,27 @@ class WirePaint {
 
   bool paintMasked(ui.Canvas canvas, ui.Rect bounds, double margin, void Function() mask) {
     final paint = ui.Paint();
-    if (_mesh == null && !applyTo(paint, bounds.size, pathBounds: bounds)) return false;
+    if (_mesh == null && !applyTo(paint, bounds.size, pathBounds: bounds)) return _image != null;
     final area = bounds.inflate(margin);
     canvas.saveLayer(area, ui.Paint());
     if (_mesh case final mesh?) {
       mesh.paint(canvas, bounds, area);
     } else {
       canvas.drawRect(area, paint);
+      _releaseImageShader(paint);
     }
     canvas.saveLayer(area, ui.Paint()..blendMode = ui.BlendMode.dstIn);
     mask();
     canvas.restore();
     canvas.restore();
     return true;
+  }
+
+  void _releaseImageShader(ui.Paint paint) {
+    if (_image == null) return;
+    final shader = paint.shader;
+    paint.shader = null;
+    shader?.dispose();
   }
 
   ui.Shader _shader(ui.Size size, ui.Offset origin) {
@@ -274,12 +292,12 @@ class WirePaint {
 }
 
 class WireShape {
-  WireShape.readCanvas(WireReader reader, this._programs, {required bool isStroke})
+  WireShape.readCanvas(WireReader reader, this._programs, WireImagePaint Function(WireReader) readImagePaint, {required bool isStroke})
     : _isCanvas = true,
       _outline = WirePath.read(reader),
       pathSize = ui.Size.zero,
-      fill = isStroke ? null : WirePaint.read(reader, _programs),
-      stroke = isStroke ? WirePaint.read(reader, _programs) : null,
+      fill = isStroke ? null : WirePaint.read(reader, _programs, readImagePaint),
+      stroke = isStroke ? WirePaint.read(reader, _programs, readImagePaint) : null,
       lineWidth = isStroke ? reader.f32() : 0,
       _capFlags = isStroke ? reader.u8() : 0,
       join = isStroke ? ui.StrokeJoin.values[reader.u8()] : ui.StrokeJoin.miter,
@@ -292,12 +310,12 @@ class WireShape {
     if (_needsCoverageFilter) _programs.request(ShaderPrograms.binaryCoverage);
   }
 
-  WireShape.read(WireReader reader, this._programs)
+  WireShape.read(WireReader reader, this._programs, WireImagePaint Function(WireReader) readImagePaint)
     : _isCanvas = false,
       _outline = WirePath.read(reader),
       pathSize = ui.Size(reader.f32(), reader.f32()),
-      fill = WirePaint.read(reader, _programs),
-      stroke = WirePaint.read(reader, _programs),
+      fill = WirePaint.read(reader, _programs, readImagePaint),
+      stroke = WirePaint.read(reader, _programs, readImagePaint),
       lineWidth = reader.f32(),
       _capFlags = reader.u8(),
       join = ui.StrokeJoin.values[reader.u8()],
@@ -332,6 +350,16 @@ class WireShape {
   final ui.StrokeJoin join;
   final List<double> dashes;
 
+  Iterable<ui.Image> get paintedImages sync* {
+    if (fill?.paintedImage case final image?) yield image;
+    if (stroke?.paintedImage case final image?) yield image;
+  }
+
+  void dispose() {
+    fill?.dispose();
+    stroke?.dispose();
+  }
+
   bool isFilledAt(ui.Offset position, ui.Size size) => fill?.isVisible == true && _outline.inSize(pathSize, size).path.contains(position);
 
   ui.Color? solidFillAt(ui.Offset position, ui.Size size) =>
@@ -360,17 +388,21 @@ class WireShape {
     void draw(WirePaint source, ui.Paint paint, [ui.Path? dashedPath]) {
       final mesh = source._mesh;
       if (mesh == null && !source.applyTo(paint, size, opacity: shadow == null ? opacity : 1, pathBounds: paintBounds)) return;
-      final path = dashedPath ?? outline.path;
-      if (coverage != null && _paintBinaryCoverage(canvas, path, paint, mesh, size, coverage, shadow, opacity, pixelRatio)) return;
-      if (mesh != null) {
-        _paintMesh(canvas, mesh, path, size, paint, shadow, opacity);
-      } else {
-        shadow?.apply(paint, opacity);
-        if (dashedPath == null) {
-          outline.draw(canvas, paint);
+      try {
+        final path = dashedPath ?? outline.path;
+        if (coverage != null && _paintBinaryCoverage(canvas, path, paint, mesh, size, coverage, shadow, opacity, pixelRatio)) return;
+        if (mesh != null) {
+          _paintMesh(canvas, mesh, path, size, paint, shadow, opacity);
         } else {
-          canvas.drawPath(path, paint);
+          shadow?.apply(paint, opacity);
+          if (dashedPath == null) {
+            outline.draw(canvas, paint);
+          } else {
+            canvas.drawPath(path, paint);
+          }
         }
+      } finally {
+        source._releaseImageShader(paint);
       }
     }
 

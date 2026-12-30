@@ -332,7 +332,7 @@ extension ByteWriter {
         switch paint {
         case .color(let color): u8(0); self.color(color)
         case .gradient(let gradient): u8(1); self.gradient(gradient)
-        case .mesh, .shader: u8(0); self.color(paint.colorValue)
+        case .mesh, .shader, .image: u8(0); self.color(paint.colorValue)
         }
     }
 

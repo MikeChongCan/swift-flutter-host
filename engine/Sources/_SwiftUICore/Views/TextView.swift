@@ -25,7 +25,7 @@ extension Text: View {
             let date = subgraph.flatMap { clock?.read(source, locale: env.locale, subgraph: $0) }
             let text = source.resolve(in: env, at: date)
             if !supportsCustomPaint, text.customPaint != nil || text.runs.contains(where: { $0.customPaint != nil }) {
-                UnsupportedNotes.shared.add("Text: mesh and shader paint require the Flutter renderer")
+                UnsupportedNotes.shared.add("Text: mesh, shader and image paint require the Flutter renderer")
             }
             if !backend.supportsTextTypography {
                 let typography = env._textTypography

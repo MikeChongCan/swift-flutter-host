@@ -325,6 +325,7 @@ public enum ResolvedPaint: Hashable, Sendable {
     case gradient(ResolvedGradient)
     indirect case mesh(ResolvedMeshGradient)
     indirect case shader(ResolvedShader)
+    indirect case image(ResolvedImagePaint)
 
     public var colorValue: Color.Resolved { color }
 
@@ -337,6 +338,9 @@ public enum ResolvedPaint: Hashable, Sendable {
             return mesh.background
         case .shader:
             UnsupportedNotes.shared.add("Shader: this content only accepts a solid color")
+            return Color.Resolved(red: 0, green: 0, blue: 0, opacity: 0)
+        case .image:
+            UnsupportedNotes.shared.add("ImagePaint: this content only accepts a solid color")
             return Color.Resolved(red: 0, green: 0, blue: 0, opacity: 0)
         }
     }
@@ -360,6 +364,9 @@ public enum ResolvedPaint: Hashable, Sendable {
         case .shader(var shader):
             shader.opacity *= opacity
             return .shader(shader)
+        case .image(var image):
+            image.opacity *= opacity
+            return .image(image)
         }
     }
 }

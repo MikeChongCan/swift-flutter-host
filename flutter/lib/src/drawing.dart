@@ -3,6 +3,7 @@ import 'dart:ui' as ui;
 
 import 'draw_effects.dart';
 import 'image.dart';
+import 'image_paint.dart';
 import 'shader.dart';
 import 'shape.dart';
 import 'text.dart';
@@ -75,7 +76,7 @@ class Drawing {
       }
       final current = state;
       usesPlusDarker |= current.plusDarker;
-      final shape = tag == 1 || tag == 2 ? WireShape.readCanvas(reader, _programs, isStroke: tag == 2) : null;
+      final shape = tag == 1 || tag == 2 ? WireShape.readCanvas(reader, _programs, _readImagePaint, isStroke: tag == 2) : null;
       // Impeller clips a path stroke to the path bounds when blending
       // directly with an advanced mode. Blend the complete stroke on restore.
       final blendStroke = tag == 2 && current.blend.index >= ui.BlendMode.screen.index;
@@ -124,7 +125,7 @@ class Drawing {
   _Draw _readText(WireReader reader, {required bool atPoint, required bool withPaint}) {
     final bounds = _rect(reader);
     final text = WireText.read(reader);
-    final paint = withPaint ? WirePaint.read(reader, _programs) : null;
+    final paint = withPaint ? WirePaint.read(reader, _programs, _readImagePaint) : null;
     final paragraph = atPoint ? text.layout(double.infinity) : text.layout(bounds.width + .01, height: bounds.height);
     final painting = TextPainting(text, paragraph);
     _dispose.add(painting.dispose);
@@ -151,7 +152,7 @@ class Drawing {
       final text = WireText.read(reader);
       final painting = TextPainting(text, text.layout(bounds.width + .01, height: bounds.height));
       _dispose.add(painting.dispose);
-      _paragraphs[index] = (painting, bounds, withPaint ? WirePaint.read(reader, _programs) : null);
+      _paragraphs[index] = (painting, bounds, withPaint ? WirePaint.read(reader, _programs, _readImagePaint) : null);
     }
     final (painting, bounds, paint) = _paragraphs[index] ?? (throw FormatException('unknown measured paragraph $index'));
     final count = reader.i32();
@@ -166,6 +167,14 @@ class Drawing {
       if (paint == null || !paint.paintMasked(canvas, bounds, painting.text.font.size, draw)) draw();
       canvas.restore();
     };
+  }
+
+  WireImagePaint _readImagePaint(WireReader reader) {
+    final paint = WireImagePaint.read(reader, _programs.report,
+        asset: (name) => _assets[name], encoded: _encoded,
+        usesAsset: (name) => _assets.putIfAbsent(name, () => null), usesEncoded: _dataIds.add);
+    _dispose.add(paint.dispose);
+    return paint;
   }
 
   _Draw _readImage(WireReader reader) {

@@ -298,7 +298,7 @@ public struct GraphicsContext {
                 result.gradient = gradient
                 result.color = paint.colorValue
             case .color(let color): result.color = color
-            case .shader, .mesh: result.customPaint = paint
+            case .shader, .mesh, .image: result.customPaint = paint
             }
             return result
         }
@@ -400,7 +400,7 @@ extension Array where Element == DrawCommand {
             case let .stroke(path, color, style): return .stroke(path.applying(state.transform), paint(color), style)
             case let .text(text, point, anchor):
                 if text.customPaint != nil || text.runs.contains(where: { $0.customPaint != nil }) {
-                    UnsupportedNotes.shared.add("GraphicsContext: mesh and shader text paint require the Flutter renderer")
+                    UnsupportedNotes.shared.add("GraphicsContext: mesh, shader and image text paint require the Flutter renderer")
                 }
                 return .text(text, point.applying(state.transform), anchor)
             case .measuredText:

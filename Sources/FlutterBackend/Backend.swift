@@ -440,12 +440,12 @@ public final class FlutterBackend: RenderBackend {
             case let .fill(path, paint):
                 operations.u8(1)
                 operations.path(path)
-                operations.paint(paint)
+                operations.paint(checkedPaint(paint, node: node), imageIDs: ids)
                 operations.u8((path._usesEvenOddFill ? 1 : 0) | (path._isAntialiased ? 0 : 2))
             case let .stroke(path, paint, style):
                 operations.u8(2)
                 operations.path(path)
-                operations.paint(paint)
+                operations.paint(checkedPaint(paint, node: node), imageIDs: ids)
                 operations.strokeStyle(style, width: style.lineWidth, antialiased: path._isAntialiased)
             case let .text(text, point, anchor):
                 let paint = text.uniformPaint
@@ -453,12 +453,12 @@ public final class FlutterBackend: RenderBackend {
                 operations.point(point)
                 operations.f32(anchor.x)
                 operations.f32(anchor.y)
-                writeText(text, with: paint, node: node, standalone: false)
+                writeText(text, with: paint, node: node, standalone: false, imageIDs: ids)
             case let .textBox(text, box):
                 let paint = text.uniformPaint
                 operations.u8(paint == nil ? 4 : 8)
                 rect(box)
-                writeText(text, with: paint, node: node, standalone: false)
+                writeText(text, with: paint, node: node, standalone: false, imageIDs: ids)
             case let .measuredText(paragraph, clips):
                 operations.u8(9)
                 if let id = paragraphs[paragraph] {
@@ -473,7 +473,7 @@ public final class FlutterBackend: RenderBackend {
                     operations.f32(paragraph.size.height)
                     let paint = paragraph.text.uniformPaint
                     operations.bool(paint != nil)
-                    writeText(paragraph.text, with: paint, node: node, standalone: false)
+                    writeText(paragraph.text, with: paint, node: node, standalone: false, imageIDs: ids)
                 }
                 operations.i32(clips?.count ?? 0)
                 for clip in clips ?? [] { rect(clip) }
@@ -517,12 +517,44 @@ public final class FlutterBackend: RenderBackend {
         }
     }
 
+    private func imagePaintFile(_ paint: ResolvedPaint?) -> _EncodedImage? {
+        guard case .image(let image) = paint, case .platform(let platform) = image.source,
+              let file = platform.object as? _EncodedImage, file.data.count <= Int32.max else { return nil }
+        return file
+    }
+
+    private func checkedPaint(_ paint: ResolvedPaint?, node: RenderNode) -> ResolvedPaint? {
+        guard case .image(let image) = paint else { return paint }
+        let missing: String
+        switch image.source {
+        case .named(let name):
+            if let asset = images[name] {
+                if asset.isTemplate { report("ImagePaint: template catalog assets use the bitmap colors", node) }
+                return paint
+            }
+            missing = "catalog image \(name) is unavailable"
+        case .platform:
+            if imagePaintFile(paint) != nil { return paint }
+            missing = "unnamed image has no supported encoded bitmap"
+        case .system:
+            missing = "symbol images cannot be used as bitmap patterns"
+        }
+        report("ImagePaint: \(missing)", node)
+        return .color(Color.Resolved(red: 0, green: 0, blue: 0, opacity: 0))
+    }
+
     private func drawingFiles(_ commands: [DrawCommand]) -> [_EncodedImage] {
         var files: [_EncodedImage] = []
         for command in commands {
             switch command {
             case .image(let image, _):
                 if case .data(let file) = picture(of: image) { files.append(file) }
+            case .fill(_, let paint), .stroke(_, let paint, _):
+                if let file = imagePaintFile(paint) { files.append(file) }
+            case .text(let text, _, _), .textBox(let text, _):
+                if let file = imagePaintFile(text.uniformPaint) { files.append(file) }
+            case .measuredText(let paragraph, _):
+                if let file = imagePaintFile(paragraph.text.uniformPaint) { files.append(file) }
             case .layer(let nested):
                 files.append(contentsOf: drawingFiles(nested))
             default: break
@@ -534,21 +566,24 @@ public final class FlutterBackend: RenderBackend {
     private func writeContent(of view: SceneNode, node: RenderNode) {
         if view.kind != .glassSurface { glassTokens.remove(node: view.id) }
         if view.kind == .text || view.displayedNumber != nil { updateDigits(view, node) }
-        var drawingIDs: [ObjectIdentifier: Int32] = [:]
+        let imageIDs: [ObjectIdentifier: Int32]
         let picture: Picture? = if case .image(let image) = node.content, view.kind != .gesture { self.picture(of: image) } else { nil }
         let drawing: [DrawCommand]? = switch node.content {
         case .drawing(let commands) where view.kind == .drawing: commands
         case .text(let text) where view.kind == .textDrawing: text.rendererDrawing?.commands
         default: nil
         }
+        let topLevelPaint: ResolvedPaint? = switch node.content {
+        case .shape(let shape): shape.customPaint
+        case .text(let text) where view.kind == .textWithPaint: text.uniformPaint
+        default: nil
+        }
         if case .data(let file) = picture {
-            _ = prepareCanvasImages([file], for: view.id)
+            imageIDs = prepareCanvasImages([file], for: view.id)
             begin(.imageReference, view.id)
-        } else if let drawing {
-            drawingIDs = prepareCanvasImages(drawingFiles(drawing), for: view.id)
-            begin(.content, view.id)
         } else {
-            if nodeImages[view.id] != nil { _ = prepareCanvasImages([], for: view.id) }
+            let files = drawing.map(drawingFiles) ?? imagePaintFile(topLevelPaint).map { [$0] } ?? []
+            imageIDs = files.isEmpty && nodeImages[view.id] == nil ? [:] : prepareCanvasImages(files, for: view.id)
             begin(.content, view.id)
         }
         operations.u8(view.kind.rawValue)
@@ -615,9 +650,9 @@ public final class FlutterBackend: RenderBackend {
                     if !Float(value).isFinite { report("textRenderer: displayPadding must be finite", node) }
                     operations.f32(Float(value).isFinite ? max(0, value) : 0)
                 }
-                writeDrawing(custom.commands, node: node, ids: drawingIDs)
+                writeDrawing(custom.commands, node: node, ids: imageIDs)
             } else {
-                writeText(text, with: view.kind == .textWithPaint ? text.uniformPaint : nil, node: node, standalone: true)
+                writeText(text, with: view.kind == .textWithPaint ? topLevelPaint : nil, node: node, standalone: true, imageIDs: imageIDs)
             }
             let spelling = text._spellOutRanges
             if view.spokenSpelling != spelling {
@@ -710,11 +745,12 @@ public final class FlutterBackend: RenderBackend {
             operations.u8(flags)
         case .effect(.tapTarget):
             if node.actions.primary == nil { report("gesture", node) } else { operations.u8(Wire.ButtonFlags.enabled | (node.actions.pressed == nil ? 0 : Wire.ButtonFlags.hearsPress)) }
-        case .shape(let shape):
+        case .shape(var shape):
             if let shadow = shape.shadow { operations.dropShadow(shadow) }
-            operations.shape(shape)
+            shape.customPaint = checkedPaint(shape.customPaint, node: node)
+            operations.shape(shape, imageIDs: imageIDs)
         case .drawing(let commands):
-            writeDrawing(commands, node: node, ids: drawingIDs)
+            writeDrawing(commands, node: node, ids: imageIDs)
         case .image(let image):
             if var placeholder = image.redactedColor {
                 placeholder.opacity *= 0.2
@@ -733,7 +769,7 @@ public final class FlutterBackend: RenderBackend {
                     if asset.isTemplate, image.tint == nil { report("Image: template intent of the asset catalog", node) }
                     operations.string(name)
                 } else if case .data(let file) = picture {
-                    operations.integer(nodeImages[view.id]![ObjectIdentifier(file)]!)
+                    operations.integer(imageIDs[ObjectIdentifier(file)]!)
                     operations.f32(file.scale)
                 }
                 operations.bool(image.tint != nil)
@@ -813,12 +849,13 @@ public final class FlutterBackend: RenderBackend {
         }
     }
 
-    private func writeText(_ text: ResolvedText, with paint: ResolvedPaint?, node: RenderNode, standalone: Bool) {
+    private func writeText(_ text: ResolvedText, with paint: ResolvedPaint?, node: RenderNode, standalone: Bool,
+                           imageIDs: [ObjectIdentifier: Int32]) {
         for part in text.unsupportedParts(standalone: standalone, paintsForeground: paint != nil) { report("Text: \(part)", node) }
         var mask = text
         if paint != nil { mask.color.opacity = 1 }
         operations.text(mask)
-        if let paint { operations.paint(paint) }
+        if let paint { operations.paint(checkedPaint(paint, node: node), imageIDs: imageIDs) }
     }
 
     // The scene paints masked scroll thumbs in the same layer as the rows.

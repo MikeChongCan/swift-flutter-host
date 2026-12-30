@@ -11,6 +11,7 @@ import 'draw_effects.dart';
 import 'drawing.dart';
 import 'glass.dart';
 import 'image.dart';
+import 'image_paint.dart';
 import 'semantics.dart';
 import 'services.dart';
 import 'shader.dart';
@@ -247,6 +248,7 @@ class SceneNode {
   SceneLayer? layer;
   List<WireShaderEffect> shaderEffects = const [];
   WirePaint? textPaint;
+  Map<String, ShownImage?>? _paintAssets;
   EdgeInsets? textRendererPadding;
   BackgroundExtension? backgroundExtension;
   ScrollEdgeEffects? scrollEdges;
@@ -401,6 +403,10 @@ class SceneNode {
     _forgetParagraph();
     drawing?.dispose();
     drawing = null;
+    shape?.dispose();
+    textPaint?.dispose();
+    _paintAssets?.values.forEach((image) => image?.dispose());
+    _paintAssets = null;
     symbol?.dispose();
     shownImage?.dispose();
     shownImage = null;
@@ -632,6 +638,7 @@ class Scene {
 
   void _showImage(SceneNode node) {
     node.drawing?.refreshImages();
+    node._paintAssets?.updateAll(_loadAsset);
     if (node.image case final picture?) node.shownImage = _loadAsset(picture.name, node.shownImage);
   }
 
@@ -998,6 +1005,14 @@ class Scene {
       ..sheetScrollsFirst = false
       ..contentOpacity = 1;
     node.symbol?.dispose();
+    node.shape?.dispose();
+    node.textPaint?.dispose();
+    final previousPaintAssets = node._paintAssets;
+    node._paintAssets = null;
+    WireImagePaint readImagePaint(WireReader reader) => WireImagePaint.read(reader, _shaderPrograms.report,
+      asset: (name) => node._paintAssets?[name], encoded: encodedImage, usesAsset: (name) {
+        (node._paintAssets ??= {}).putIfAbsent(name, () => _loadAsset(name, previousPaintAssets?.remove(name)));
+      });
     node
       ..symbol = null
       ..field = null
@@ -1060,7 +1075,7 @@ class Scene {
         break;
       case NodeKind.text:
         node.text = WireText.read(reader);
-        if (code == 0x6b) node.textPaint = WirePaint.read(reader, _shaderPrograms);
+        if (code == 0x6b) node.textPaint = WirePaint.read(reader, _shaderPrograms, readImagePaint);
         if (code == 0x6e) {
           final top = reader.f32(), left = reader.f32(), bottom = reader.f32(), right = reader.f32();
           node.textRendererPadding = EdgeInsets.fromLTRB(left, top, right, bottom);
@@ -1088,7 +1103,7 @@ class Scene {
               : heldOpacity
           ..hearsPress = flags & 4 != 0;
       case NodeKind.shape:
-        node.shape = WireShape.read(reader, _shaderPrograms);
+        node.shape = WireShape.read(reader, _shaderPrograms, readImagePaint);
       case NodeKind.drawing:
         node.drawing = Drawing.read(reader, _loadAsset, encodedImage, _shaderPrograms, node.drawing);
       case NodeKind.opacity:
@@ -1120,6 +1135,7 @@ class Scene {
       case NodeKind.unsupported:
         node.unsupported = reader.string();
     }
+    previousPaintAssets?.values.forEach((image) => image?.dispose());
   }
 
   /// Solid backgrounds at the status bar, blended in paint order.
@@ -1452,6 +1468,8 @@ class Scene {
           trace.add((picture, picture.tile, picture.caps, node.shownImage?.scale,
               picture.id == null ? node.shownImage?.image : encodedImage(picture.id!)));
         }
+        if (node.shape case final shape?) trace.addAll(shape.paintedImages);
+        if (node.textPaint?.paintedImage case final image?) trace.add(image);
         if (node.drawing case final drawing?) trace.addAll(drawing.paintedImages);
       }
     }

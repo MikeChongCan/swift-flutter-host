@@ -127,6 +127,30 @@ class EncodedPicture {
   }
 }
 
+ui.Image cropImageRegion(ui.Image image, ui.Rect source, {ui.FilterQuality quality = ui.FilterQuality.low}) {
+  final recorder = ui.PictureRecorder();
+  final width = source.width.ceil(), height = source.height.ceil();
+  final paint = ui.Paint()..isAntiAlias = false..filterQuality = quality;
+  ui.Canvas(recorder).drawImageRect(image, source, ui.Rect.fromLTWH(0, 0, width.toDouble(), height.toDouble()), paint);
+  final picture = recorder.endRecording();
+  try {
+    return picture.toImageSync(width, height);
+  } finally {
+    picture.dispose();
+  }
+}
+
+ui.ImageShader repeatingImageShader(ui.Image image, ui.Offset origin, double scaleX, double scaleY) {
+  final matrix = Float64List(16)
+    ..[0] = scaleX
+    ..[5] = scaleY
+    ..[10] = 1
+    ..[12] = origin.dx
+    ..[13] = origin.dy
+    ..[15] = 1;
+  return ui.ImageShader(image, ui.TileMode.repeated, ui.TileMode.repeated, matrix);
+}
+
 /// A picture of the catalog or an encoded resource as Swift describes it.
 class WireImage {
   WireImage.read(WireReader reader, {bool fromData = false})
@@ -159,12 +183,7 @@ class WireImage {
       if (tile) {
         // Even a one-pixel pattern takes one draw, independent of the destination area.
         final unit = 1 / scale;
-        final matrix = Float64List(16)
-          ..[0] = unit
-          ..[5] = unit
-          ..[10] = 1
-          ..[15] = 1;
-        final shader = ui.ImageShader(image, ui.TileMode.repeated, ui.TileMode.repeated, matrix);
+        final shader = repeatingImageShader(image, ui.Offset.zero, unit, unit);
         _paintTiling(canvas, bounds, paint, shader);
       } else {
         canvas.drawImageRect(image, ui.Offset.zero & ui.Size(image.width.toDouble(), image.height.toDouble()), bounds, paint);
@@ -221,23 +240,8 @@ class WireImage {
   // texture is bounded by the source image, independent of destination size.
   static void _pattern(ui.Canvas canvas, ui.Image image, ui.Rect source, ui.Rect visible,
       ui.Offset origin, double width, double height, ui.Paint paint) {
-    final recorder = ui.PictureRecorder();
-    final w = source.width.ceil(), h = source.height.ceil();
-    final copy = ui.Paint()
-      ..isAntiAlias = false
-      ..filterQuality = ui.FilterQuality.low;
-    ui.Canvas(recorder).drawImageRect(image, source, ui.Rect.fromLTWH(0, 0, w.toDouble(), h.toDouble()), copy);
-    final picture = recorder.endRecording();
-    final cell = picture.toImageSync(w, h);
-    picture.dispose();
-    final matrix = Float64List(16)
-      ..[0] = width / w
-      ..[5] = height / h
-      ..[10] = 1
-      ..[12] = origin.dx
-      ..[13] = origin.dy
-      ..[15] = 1;
-    final shader = ui.ImageShader(cell, ui.TileMode.repeated, ui.TileMode.repeated, matrix);
+    final cell = cropImageRegion(image, source);
+    final shader = repeatingImageShader(cell, origin, width / cell.width, height / cell.height);
     _paintTiling(canvas, visible, paint, shader);
     cell.dispose();
   }

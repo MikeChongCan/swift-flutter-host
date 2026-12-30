@@ -703,7 +703,7 @@ struct PhoneSheetTests {
                         case .gradient(let gradient):
                             let stop = try #require(gradient.stops.first { abs($0.location * 132 - CGFloat(depth)) < 0.01 })
                             color = stop.color
-                        case .mesh, .shader:
+                        case .mesh, .shader, .image:
                             Issue.record("Unexpected paint for a phone bar")
                             return
                         }
