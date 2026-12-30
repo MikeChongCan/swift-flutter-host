@@ -198,7 +198,14 @@ At accessibility text sizes, hold a control with `accessibilityShowsLargeContent
 
 On Android, setting `UIApplication.shared.shortcutItems` publishes dynamic shortcuts. Clearing it removes this bridge's actions. Titles and subtitles go to Android. System image icons are reported. Launcher limits and rate limits can reject an update. A tap goes to the window scene delegate or, without one, the application delegate. A cold launch also delivers through `performActionFor` after the window opens. It does not populate connection options.
 
-On the activities page hold the label, compare the two taps and add Sample. Go Home, hold the app icon and tap Sample. Check the shortcut result and remove Sample. The complete log ends with `GATE activities DONE 12/12`. Visual checks and vibration still need a person.
+On the activities page hold the label, compare the two taps and add Sample. Go Home, hold the app icon and tap Sample. Check the shortcut result and remove Sample. Visual checks and vibration still need a person.
+
+Check incoming links both at cold start and with the activities page open. Use the first command for cold start and the second while the page is open and in front. Each delivery logs `GATE activities incoming-link PASS`. After completing the other steps on the same page, the log ends with `GATE activities DONE 13/13`.
+
+```bash
+adb shell am start -S -a android.intent.action.VIEW -d "'gate-view://resume?step=17#next'" -p dev.gate.gate0 --es cold activities
+adb shell am start --activity-single-top -a android.intent.action.VIEW -d "'gate-view://resume?step=17#next'" -p dev.gate.gate0
+```
 
 ## Restoring a scene
 

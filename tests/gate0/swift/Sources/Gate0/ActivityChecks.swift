@@ -25,7 +25,7 @@ struct ActivityChecks: View {
     @State private var importing = false
     @State private var exporting = false
     @State private var folder = false
-    private let checks = ["share", "cancel", "files", "folder", "export", "import-cancel", "web", "back", "one-session", "camera", "camera-cancel", "shortcut"]
+    private let checks = ["share", "cancel", "files", "folder", "export", "import-cancel", "web", "back", "one-session", "camera", "camera-cancel", "shortcut", "incoming-link"]
 
     var body: some View {
         ScrollView {
@@ -69,6 +69,7 @@ struct ActivityChecks: View {
             if let type = actions.pending { actions.pending = nil; actions.received?(type) }
         }
         .onDisappear { actions.received = nil }
+        .onOpenURL { check("incoming-link", $0.absoluteString == "gate-view://resume?step=17#next") }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.plainText, .image], allowsMultipleSelection: true) { result in
             let files = (try? result.get()) ?? []
             check("files", files.count == 2 && files.allSatisfy { FileManager.default.isReadableFile(atPath: $0.path) })
