@@ -276,6 +276,7 @@ class SceneNode {
   ScrollContent? scroll;
   GestureContent? gesture;
   double sheetExpansion = 0;
+  bool sheetScrollsFirst = false;
 
   /// Corner radius in scene points for the sheet backdrop.
   double? sheetGlassRadius;
@@ -895,6 +896,7 @@ class Scene {
       ..hitPath = null
       ..sheetGlassRadius = null
       ..sheetGlassBottomRadius = null
+      ..sheetScrollsFirst = false
       ..contentOpacity = 1;
     node.symbol?.dispose();
     node
@@ -944,7 +946,9 @@ class Scene {
         final c = reader.f32(), d = reader.f32(), q = reader.f32();
         node._effect = Matrix4(a,b,0,p, c,d,0,q, 0,0,1,0, reader.f32(),reader.f32(),0,reader.f32());
       case NodeKind.sheet:
-        node.sheetExpansion = reader.f32();
+        final expansion = reader.f32();
+        node.sheetScrollsFirst = expansion < 0;
+        node.sheetExpansion = node.sheetScrollsFirst ? -expansion - 1 : expansion;
         if (code == 0x95 || code == 0x96) node.sheetGlassRadius = reader.f32();
         if (code == 0x96) node.sheetGlassBottomRadius = reader.f32();
         _sheets.add(node);

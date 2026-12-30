@@ -15,10 +15,12 @@ void main() {
 
   List<String> events() => library.events.where((event) => event.startsWith('gesture') || event.startsWith('primary')).toList();
 
-  Future<void> show(WidgetTester tester, {bool expands = false, double offset = 0, bool snaps = false, double? slop, double scale = 1}) async {
+  Future<void> show(WidgetTester tester, {bool expands = false, double offset = 0, bool snaps = false, double? slop, double scale = 1,
+    bool scrollsFirst = false}) async {
     final writer = Writer();
+    final expansion = expands ? 200.0 : 0.0;
     writer
-      ..node(1, 0x94, [0, 100, 300, 500], () => writer.f32(expands ? 200 : 0))
+      ..node(1, 0x94, [0, 100, 300, 500], () => writer.f32(scrollsFirst ? -expansion - 1 : expansion))
       ..node(2, 10, [0, 100, 300, 400], () => writer.scroll([300, 900], flags: 0x7E, bounce: snaps ? 16 : 0, request: 1, offset: [0, offset]))
       ..node(3, 4, [0, 0, 300, 150], () => writer.u8(3));
     if (scale != 1) writer.node(4, 0x60, [0, 0, 300, 500], () => writer.f32s([0, 0, scale, scale, 0, 0, 0]));
@@ -87,6 +89,20 @@ void main() {
     await tester.pumpAndSettle();
     expect(host.scene.nodes[2]!.scrollOffset.dy, greaterThan(0));
     expect(events(), isEmpty);
+  });
+
+  testWidgets('a scroll-first sheet expands only after an upward drag uses the remaining content', (tester) async {
+    await show(tester, expands: true, offset: 425, scrollsFirst: true);
+    final finger = await tester.startGesture(start);
+    await finger.moveBy(const Offset(0, -40));
+    expect(host.scene.nodes[2]!.scrollOffset.dy, closeTo(465, 0.01));
+    expect(events(), isEmpty);
+
+    await finger.moveBy(const Offset(0, -80));
+    expect(host.scene.nodes[2]!.scrollOffset.dy, closeTo(500, 0.01));
+    expect(events().last, startsWith('gesture 1 -51.0 -45.0'));
+    await finger.up();
+    await tester.pumpAndSettle();
   });
 
   testWidgets('an upward drag from the bottom bounces the scroll inside a medium sheet', (tester) async {
