@@ -9,3 +9,10 @@ swiftc tests/foundation/main.swift tests/gate0/swift/Sources/Gate0/FoundationCom
     -Xlinker '--wrap=$s10Foundation10UnitLengthC5milesACvgZ' -o "$tmp/probe"
 "$tmp/probe" >"$tmp/actual"
 diff -u tests/gate0/swift/Sources/Gate0/FoundationReference.swift "$tmp/actual"
+tests/foundation/check-coordination
+tests/foundation/check-defaults
+if swiftc -typecheck tests/foundation/kvo.swift > "$tmp/kvo" 2>&1; then
+    echo "expected the compiler to report missing Objective-C key-value observing" >&2
+    exit 1
+fi
+grep -q "has no member.*observe" "$tmp/kvo"

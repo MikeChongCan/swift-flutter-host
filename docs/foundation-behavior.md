@@ -24,11 +24,13 @@ An app with a custom agent must resolve any manifest conflict in its own applica
 
 ## Defaults and clocks
 
-`UserDefaults.didChangeNotification` posts for changes made by `set(_:forKey:)` and `removeObject(forKey:)` to standard or suite defaults. The notification uses the mutated instance as its object and is posted on the thread that performed the change. It covers writes in the running process. The host's Android link tools wrap the Foundation entry points used for this, length conversion and backup exclusion in the pinned Swift SDK. Run the Foundation gate when upgrading the SDK.
+`UserDefaults.didChangeNotification` posts once after each `set(_:forKey:)` and `removeObject(forKey:)` call to standard or suite defaults, including repeated writes and removing a missing key. The notification uses the mutated instance as its object and is posted on the writer's thread. Foundation sends its own notification for persistent domain changes. `@AppStorage` also refreshes after writes through a different instance for the same suite. These notifications cover writes in the current process.
+
+The Android link tools wrap the static Swift SDK's object setter and key removal. Typed setters delegate to the object setter. Run `tests/foundation/check-linux` when upgrading the SDK, then run the Foundation gate on Android.
 
 Android clock, time zone and day changes reach Swift through the Flutter host's main-queue drain. `UIApplication.significantTimeChangeNotification` uses `UIApplication.shared` as its object. A local date change also posts `.NSCalendarDayChanged`. The host checks the current date when an activity returns to the foreground, covering an app that was asleep at midnight.
 
-Objective-C key-value observing requires the Objective-C runtime. Android's Foundation has no `NSObject.observe` or `NSKeyValueObservation`. Use Swift `@Observable` for model properties and `UserDefaults.didChangeNotification` for defaults written in the current process.
+Objective-C key-value observing requires the Objective-C runtime. The AppKit host uses it to follow the window's first responder and title. SwiftUI model observation uses `@Observable` and `ObservableObject`, and `@AppStorage` uses the process's defaults notifications. Android's Foundation has no `NSObject.observe` or `NSKeyValueObservation`. The small `tests/foundation/kvo.swift` example checks this compiler boundary.
 
 ## Item providers and text selection
 

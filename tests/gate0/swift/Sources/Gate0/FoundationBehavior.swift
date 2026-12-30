@@ -187,10 +187,26 @@ struct FoundationBehavior: View {
             defer { NotificationCenter.default.removeObserver(token) }
             defaults.set(17, forKey: "value")
             let number = defaults.integer(forKey: "value")
+            defaults.set(17, forKey: "value")
+            defaults.set(true, forKey: "flag")
+            defaults.set(Float(1.25), forKey: "float")
+            defaults.set(1.5, forKey: "double")
+            let numeric = defaults.bool(forKey: "flag") && defaults.float(forKey: "float") == 1.25 && defaults.double(forKey: "double") == 1.5
             defaults.set(file, forKey: "file")
             let url = defaults.url(forKey: "file")
             defaults.removeObject(forKey: "value")
-            return number == 17 && url == file && received.withLock { $0.count == 3 && $0.correctThread }
+            defaults.removeObject(forKey: "value")
+            defaults.setPersistentDomain(["value": 42], forName: suite)
+            let restored = defaults.integer(forKey: "value")
+            defaults.removePersistentDomain(forName: suite)
+            let otherSuite = suite + ".independent"
+            guard let other = UserDefaults(suiteName: otherSuite) else { return false }
+            defer { other.removePersistentDomain(forName: otherSuite) }
+            other.set(23, forKey: key)
+            other.set(true, forKey: "flag")
+            let independent = other.integer(forKey: key) == 23 && other.bool(forKey: "flag") && defaults.object(forKey: key) == nil
+            return number == 17 && numeric && url == file && restored == 42 && independent
+                && received.withLock { $0.count == 10 && $0.correctThread }
         }
 
         let textProvider = NSItemProvider(object: "plain text")
@@ -200,10 +216,10 @@ struct FoundationBehavior: View {
                 && !textProvider.hasItemConformingToTypeIdentifier(UTType.image.identifier)
         }
         let text = try? await textProvider.loadItem(forTypeIdentifier: UTType.text.identifier)
-        check("item-async-text") { text as? String == "plain text" }
+        check("item-async-text") { (text as? NSString).map { $0 as String } == "plain text" }
         let fileProvider = NSItemProvider(contentsOf: file)
         let item = try? await fileProvider?.loadItem(forTypeIdentifier: UTType.url.identifier)
-        check("item-async-url") { item as? URL == file }
+        check("item-async-url") { (item as? NSURL).map { $0 as URL } == file }
         let failing = NSItemProvider()
         failing.registerDataRepresentation(forTypeIdentifier: UTType.plainText.identifier, visibility: .all) { finish in
             finish(nil, CocoaError(.fileReadNoPermission))

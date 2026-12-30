@@ -1,0 +1,33 @@
+#!/bin/bash
+set -eu
+cd "$(dirname "$0")/../.."
+probe_dir=$(mktemp -d)
+trap 'rm -rf "$probe_dir"' EXIT
+flags=()
+while read -r flag; do flags+=(-Xlinker "$flag"); done < <(awk -F\" '/UserDefaults/ {print $2}' tools/android-foundation-links.json)
+cat > "$probe_dir/expected" <<'EXPECTED'
+string: 1
+same-string: 1
+typed-bool: 1
+typed-int: 1
+typed-float: 1
+typed-double: 1
+typed-url: 1
+nil-set: 1
+nil-missing: 1
+remove: 1
+remove-missing: 1
+domain-write: 1
+domain-same: 1
+domain-remove: 1
+domain-remove-missing: 1
+isolated-suite: true
+standard: true
+writer-thread: true
+EXPECTED
+for optimization in -Onone -O; do
+    swiftc -swift-version 6 -DFOUNDATION_DEFAULTS_TEST -static-stdlib -use-ld=lld "$optimization" \
+        tests/foundation/defaults/main.swift Sources/FlutterBackend/AndroidDefaults.swift "${flags[@]}" -o "$probe_dir/probe"
+    XDG_CONFIG_HOME="$probe_dir" "$probe_dir/probe" > "$probe_dir/actual"
+    diff -u "$probe_dir/expected" "$probe_dir/actual"
+done
