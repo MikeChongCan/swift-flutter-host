@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import SwiftUIPortability
+@testable import _SwiftUICore
 
 /// `.stringsdict` plurals read by SwiftUI: the rules against ICU, the forms
 /// picked and filled in, and tables found in bundles.
