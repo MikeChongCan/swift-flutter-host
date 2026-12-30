@@ -12,7 +12,7 @@ import 'drawing.dart';
 import 'writer.dart';
 
 // iOS 27.3, 17 pt regular. Each object in the string is a filled star.
-Uint8List _text(String string, {int limit = 0, bool rtl = false}) {
+Uint8List _text(String string, {int limit = 0, bool rtl = false, void Function(Writer)? styles}) {
   final positions = RegExp('\uFFFC').allMatches(string);
   final writer = Writer()
     ..f32(17)
@@ -22,7 +22,7 @@ Uint8List _text(String string, {int limit = 0, bool rtl = false}) {
     ..u8(0)
     ..u32(blue)
     ..i32(limit)
-    ..u8(rtl ? 0xC0 : 0x80)
+    ..u8((rtl ? 0xC0 : 0x80) | (styles == null ? 0 : 0x20))
     ..f32s([0, 0])
     ..string(string)
     ..i32(positions.length);
@@ -38,6 +38,7 @@ Uint8List _text(String string, {int limit = 0, bool rtl = false}) {
       ..f32s([22, 62 / 3, 52 / 3, 5 / 3, 4 / 3, 56 / 3, 18])
       ..u8(0);
   }
+  styles?.call(writer);
   return writer.body();
 }
 
@@ -81,6 +82,52 @@ void main() {
     final paragraph = scene.nodes[1]!.paragraph!;
     expect(paragraph.numberOfLines, 1);
     expect(paragraph.getBoxesForPlaceholders().single.toRect().width, closeTo(22, 0.01));
+  });
+
+  test('solid text beside a symbol keeps its own ink and underline in one paragraph', () async {
+    const green = 0xff00ff00;
+    for (final decorated in [false, true]) {
+      Uint8List sample(bool highlight) => _text('\uFFFCMMWW', styles: (writer) {
+        writer.i32((decorated ? 2 : 0) + (highlight ? 1 : 0));
+        if (decorated) {
+          writer
+            ..i32(1)..i32(3)..u8(29)..u8(0)..u32(green)
+            ..i32(1)..i32(3)..u8(0)..u8(0x80)..f32(1.5);
+        }
+        if (highlight) writer..i32(1)..i32(3)..u8(0)..u8(0x81)..u32(red);
+      });
+
+      final text = sample(true);
+      expect(_measure(text, 100), _measure(sample(false), 100));
+      final writer = Writer();
+      writer
+        ..node(1, 1, [0, 0, 100, 40], () => writer.bytes(text))
+        ..children(0, [1]);
+      final scene = Scene()..apply(writer.batch());
+      addTearDown(scene.dispose);
+      final at = await pixels(scene);
+      final paragraph = scene.nodes[1]!.paragraph!;
+      expect(paragraph.numberOfLines, 1);
+      expect(at(11, 10), red);
+      final box = paragraph.getBoxesForRange(1, 3).single;
+      var highlighted = 0, plain = 0, underline = 0;
+      for (var x = box.left.ceil() + 1; x < 100; x++) {
+        for (var y = 0; y < 40; y++) {
+          final pixel = at(x, y);
+          if (pixel >> 24 == 0) continue;
+          final rgb = pixel & 0xffffff;
+          if (x < box.right.floor()) {
+            if (rgb == (red & 0xffffff)) highlighted++;
+            if (rgb == (green & 0xffffff)) underline++;
+          } else if (rgb == (blue & 0xffffff)) {
+            plain++;
+          }
+        }
+      }
+      expect(highlighted, greaterThan(10));
+      expect(plain, greaterThan(10));
+      expect(underline > 0, decorated);
+    }
   });
 
   test('a symbol on the second line only changes that line', () async {

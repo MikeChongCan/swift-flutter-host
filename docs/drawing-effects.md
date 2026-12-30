@@ -1,5 +1,12 @@
 # Drawing effects in the Flutter renderer
 
+## Inline text colors
+
+Concatenated text can give each run a solid foreground color, including runs beside inline
+symbols. The renderer shapes the whole paragraph together. Underlines and strikethroughs
+inherit the run color unless given a separate color. Weight and tracking apply to the same
+UTF-16 range. Redacted text omits all run records.
+
 ## Gradients and shadows
 
 Linear, radial, angular, elliptical and mesh gradients draw into shapes and Canvas paths. Canvas linear and radial gradients can repeat or mirror outside their endpoints. `linearColor` converts the interpolated light back to sRGB before sending stops to Flutter. Empty gradients are transparent. A uniform text foreground can use the same paints through the glyph alpha. Individually styled runs, animated numbers and independently colored decorations continue to report when combined with these text paints.
