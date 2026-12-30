@@ -240,6 +240,7 @@ public protocol Shape: View, Animatable {
     func path(in rect: CGRect) -> Path
     func sizeThatFits(_ proposal: ProposedViewSize) -> CGSize
     var layoutDirectionBehavior: LayoutDirectionBehavior { get }
+    nonisolated static var role: ShapeRole { get }
 }
 
 /// Shapes that can be inset (needed by `strokeBorder`).
@@ -250,6 +251,8 @@ public protocol InsettableShape: Shape {
 }
 
 extension Shape {
+    public nonisolated static var role: ShapeRole { .fill }
+
     public func sizeThatFits(_ proposal: ProposedViewSize) -> CGSize {
         proposal.replacingUnspecifiedDimensions()
     }
@@ -257,20 +260,19 @@ extension Shape {
     public var body: _ShapeView<Self, ForegroundStyle> { _ShapeView(shape: self, style: ForegroundStyle(), stroke: nil) }
 
     public func fill<S: ShapeStyle>(_ style: S, style fillStyle: FillStyle = FillStyle()) -> _ShapeView<Self, S> {
-        _noteUnsupported(_ShapeView(shape: self, style: style, stroke: nil), fillStyle.isEOFilled)
+        _ShapeView(shape: self, style: style, stroke: nil, fillStyle: fillStyle)
     }
 
     public func fill(style fillStyle: FillStyle = FillStyle()) -> _ShapeView<Self, ForegroundStyle> {
-        _noteUnsupported(_ShapeView(shape: self, style: ForegroundStyle(), stroke: nil), fillStyle.isEOFilled)
+        fill(ForegroundStyle(), style: fillStyle)
     }
 
-    // Edges are always smooth, so `antialiased: false` is reported.
-    public func stroke<S: ShapeStyle>(_ content: S, lineWidth: CGFloat = 1, antialiased: Bool = true) -> _ShapeView<Self, S> {
-        _noteUnsupported(_ShapeView(shape: self, style: content, stroke: StrokeStyle(lineWidth: lineWidth)), !antialiased, "stroke antialiased: false")
+    public func stroke<S: ShapeStyle>(_ content: S, lineWidth: CGFloat = 1, antialiased: Bool = true) -> StrokeShapeView<Self, S, EmptyView> {
+        stroke(content, style: StrokeStyle(lineWidth: lineWidth), antialiased: antialiased)
     }
 
-    public func stroke<S: ShapeStyle>(_ content: S, style strokeStyle: StrokeStyle, antialiased: Bool = true) -> _ShapeView<Self, S> {
-        _noteUnsupported(_ShapeView(shape: self, style: content, stroke: strokeStyle), !antialiased, "stroke antialiased: false")
+    public func stroke<S: ShapeStyle>(_ content: S, style strokeStyle: StrokeStyle, antialiased: Bool = true) -> StrokeShapeView<Self, S, EmptyView> {
+        StrokeShapeView(shape: self, style: content, strokeStyle: strokeStyle, isAntialiased: antialiased, background: EmptyView())
     }
 
     public func stroke(lineWidth: CGFloat = 1) -> _ShapeView<Self, ForegroundStyle> {
@@ -282,24 +284,26 @@ extension Shape {
     }
 
     public func trim(from: CGFloat = 0, to: CGFloat = 1) -> _TrimmedShape<Self> { _TrimmedShape(base: self, from: from, to: to) }
-    public func offset(_ offset: CGSize) -> _OffsetShape<Self> { _OffsetShape(base: self, offset: offset) }
-    public func offset(x: CGFloat = 0, y: CGFloat = 0) -> _OffsetShape<Self> { _OffsetShape(base: self, offset: CGSize(width: x, height: y)) }
-    public func rotation(_ angle: Angle, anchor: UnitPoint = .center) -> _RotatedShape<Self> { _RotatedShape(base: self, angle: angle, anchor: anchor) }
-    public func scale(_ scale: CGFloat, anchor: UnitPoint = .center) -> _ScaledShape<Self> { _ScaledShape(base: self, scale: CGSize(width: scale, height: scale), anchor: anchor) }
-    public func scale(x: CGFloat = 1, y: CGFloat = 1, anchor: UnitPoint = .center) -> _ScaledShape<Self> { _ScaledShape(base: self, scale: CGSize(width: x, height: y), anchor: anchor) }
+    public func offset(_ offset: CGSize) -> OffsetShape<Self> { OffsetShape(shape: self, offset: offset) }
+    public func offset(_ offset: CGPoint) -> OffsetShape<Self> { self.offset(x: offset.x, y: offset.y) }
+    public func offset(x: CGFloat = 0, y: CGFloat = 0) -> OffsetShape<Self> { offset(CGSize(width: x, height: y)) }
+    public func rotation(_ angle: Angle, anchor: UnitPoint = .center) -> RotatedShape<Self> { RotatedShape(shape: self, angle: angle, anchor: anchor) }
+    public func scale(_ scale: CGFloat, anchor: UnitPoint = .center) -> ScaledShape<Self> { self.scale(x: scale, y: scale, anchor: anchor) }
+    public func scale(x: CGFloat = 1, y: CGFloat = 1, anchor: UnitPoint = .center) -> ScaledShape<Self> { ScaledShape(shape: self, scale: CGSize(width: x, height: y), anchor: anchor) }
+    public func transform(_ transform: CGAffineTransform) -> TransformedShape<Self> { TransformedShape(shape: self, transform: transform) }
 }
 
-extension Shape {
-    public func strokeBorder<S: ShapeStyle>(_ content: S, lineWidth: CGFloat = 1, antialiased: Bool = true) -> _ShapeView<_InsetShape<Self>, S> {
-        _noteUnsupported(_ShapeView(shape: _InsetShape(base: self, inset: lineWidth / 2), style: content, stroke: StrokeStyle(lineWidth: lineWidth)), !antialiased, "strokeBorder antialiased: false")
+extension InsettableShape {
+    public func strokeBorder<S: ShapeStyle>(_ content: S, lineWidth: CGFloat = 1, antialiased: Bool = true) -> StrokeBorderShapeView<Self, S, EmptyView> {
+        strokeBorder(content, style: StrokeStyle(lineWidth: lineWidth), antialiased: antialiased)
     }
 
-    public func strokeBorder(lineWidth: CGFloat = 1) -> _ShapeView<_InsetShape<Self>, ForegroundStyle> {
-        _ShapeView(shape: _InsetShape(base: self, inset: lineWidth / 2), style: ForegroundStyle(), stroke: StrokeStyle(lineWidth: lineWidth))
+    public func strokeBorder(lineWidth: CGFloat = 1, antialiased: Bool = true) -> StrokeBorderShapeView<Self, ForegroundStyle, EmptyView> {
+        strokeBorder(ForegroundStyle(), lineWidth: lineWidth, antialiased: antialiased)
     }
 
-    public func strokeBorder<S: ShapeStyle>(_ content: S = .foreground, style strokeStyle: StrokeStyle, antialiased: Bool = true) -> _ShapeView<_InsetShape<Self>, S> {
-        _noteUnsupported(_ShapeView(shape: _InsetShape(base: self, inset: strokeStyle.lineWidth / 2), style: content, stroke: strokeStyle), !antialiased, "strokeBorder antialiased: false")
+    public func strokeBorder<S: ShapeStyle>(_ content: S = .foreground, style strokeStyle: StrokeStyle, antialiased: Bool = true) -> StrokeBorderShapeView<Self, S, EmptyView> {
+        StrokeBorderShapeView(shape: self, style: content, strokeStyle: strokeStyle, isAntialiased: antialiased, background: EmptyView())
     }
 }
 
@@ -322,6 +326,10 @@ public struct _InsetShape<Base: Shape>: InsettableShape {
         if let rounded = base as? RoundedRectangle {
             return RoundedRectangle(cornerSize: CGSize(width: max(0, rounded.cornerSize.width - inset), height: max(0, rounded.cornerSize.height - inset)), style: rounded.style).path(in: rect.insetBy(dx: inset, dy: inset))
         }
+        if var rounded = base as? UnevenRoundedRectangle {
+            rounded.cornerRadii = rounded.cornerRadii.inset(by: inset)
+            return rounded.path(in: rect.insetBy(dx: inset, dy: inset))
+        }
         return base.path(in: rect.insetBy(dx: inset, dy: inset))
     }
     public func inset(by amount: CGFloat) -> _InsetShape<Base> { _InsetShape(base: base, inset: inset + amount) }
@@ -343,37 +351,6 @@ public struct _TrimmedShape<Base: Shape>: Shape {
     }
 }
 
-public struct _OffsetShape<Base: Shape>: Shape {
-    public var layoutDirectionBehavior: LayoutDirectionBehavior { base.layoutDirectionBehavior }
-    let base: Base
-    let offset: CGSize
-    public func path(in rect: CGRect) -> Path { base.path(in: rect).offsetBy(dx: offset.width, dy: offset.height) }
-}
-
-public struct _RotatedShape<Base: Shape>: Shape {
-    public var layoutDirectionBehavior: LayoutDirectionBehavior { base.layoutDirectionBehavior }
-    let base: Base
-    let angle: Angle
-    let anchor: UnitPoint
-    public func path(in rect: CGRect) -> Path {
-        let ax = rect.minX + anchor.x * rect.width, ay = rect.minY + anchor.y * rect.height
-        let transform = CGAffineTransform(translationX: ax, y: ay).rotated(by: CGFloat(angle.radians)).translatedBy(x: -ax, y: -ay)
-        return base.path(in: rect).applying(transform)
-    }
-}
-
-public struct _ScaledShape<Base: Shape>: Shape {
-    public var layoutDirectionBehavior: LayoutDirectionBehavior { base.layoutDirectionBehavior }
-    let base: Base
-    let scale: CGSize
-    let anchor: UnitPoint
-    public func path(in rect: CGRect) -> Path {
-        let ax = rect.minX + anchor.x * rect.width, ay = rect.minY + anchor.y * rect.height
-        let transform = CGAffineTransform(translationX: ax, y: ay).scaledBy(x: scale.width, y: scale.height).translatedBy(x: -ax, y: -ay)
-        return base.path(in: rect).applying(transform)
-    }
-}
-
 /// Type-erased shape.
 public struct AnyShape: Shape {
     let make: @MainActor (CGRect) -> Path
@@ -390,10 +367,11 @@ extension Path: Shape {
 }
 
 /// Primitive view that renders a shape.
-public struct _ShapeView<S: Shape, Style: ShapeStyle>: View {
-    let shape: S
+public struct _ShapeView<S: Shape, Style: ShapeStyle>: ShapeView {
+    public let shape: S
     let style: Style
     let stroke: StrokeStyle?
+    var fillStyle = FillStyle()
 
     public var body: Never { primitiveBody(Self.self) }
 
@@ -401,7 +379,10 @@ public struct _ShapeView<S: Shape, Style: ShapeStyle>: View {
         let inputs = inputs.with(path: typeName(S.self))
         let environment = inputs.environment
         let geometry = inputs.geometry
-        let supportsCustomPaint = inputs.host.renderer.backend.supportsCompositing
+        let backend = inputs.host.renderer.backend
+        let supportsCustomPaint = backend.supportsCompositing
+        let services = inputs.services
+        let viewPath = inputs.path
         // Animatable shapes (trim, custom animatableData) interpolate per frame.
         // Layout measures the target shape; drawing uses the animated one (the same attribute when
         // the shape doesn't animate).
@@ -410,13 +391,22 @@ public struct _ShapeView<S: Shape, Style: ShapeStyle>: View {
         inputs.makeLeafPlatformNode { () -> RenderContent in
             let shapeView = view.attribute.value
             let size = geometry.value.size
-            let paint = shapeView.style._resolvePaint(in: environment.value)
-            let direction = environment.value.layoutDirection
+            var env = environment.value
+            env._shapeRole = shapeView.stroke == nil ? S.role : .stroke
+            let paint = shapeView.style._resolvePaint(in: env)
+            let direction = env.layoutDirection
             var path = shape.value.path(in: CGRect(origin: .zero, size: size), layoutDirection: direction)
             if shape.value is ContainerRelativeShape || (shape.value as? _InsetShape<ContainerRelativeShape>) != nil,
-               let container = environment.value._containerShape {
+               let container = env._containerShape {
                 let inset = (shape.value as? _InsetShape<ContainerRelativeShape>)?.inset ?? 0
-                path = container(CGRect(origin: .zero, size: size).insetBy(dx: inset, dy: inset))
+                path = container.path(CGRect(origin: .zero, size: size).insetBy(dx: inset, dy: inset))
+            }
+            if let concentric = shape.value as? ConcentricRectangle, concentric.corners.usesContainer {
+                if let source = env._containerShape?.roundedGeometry() {
+                    path = concentric.path(in: geometry.value, direction: direction, container: source)
+                } else {
+                    backend.reportUnsupported("ConcentricRectangle: no rounded container geometry", path: viewPath)
+                }
             }
             var gradient: ResolvedGradient?
             var color: Color.Resolved?
@@ -427,7 +417,27 @@ public struct _ShapeView<S: Shape, Style: ShapeStyle>: View {
             case .mesh, .shader:
                 if supportsCustomPaint { customPaint = paint } else { color = paint.colorValue }
             }
-            var shadow = shapeView.style._resolveShadow(in: environment.value)
+            var shadow = shapeView.style._resolveShadow(in: env)
+            if !shapeView.fillStyle.isAntialiased {
+                backend.reportUnsupported("shape drawing without antialiasing", path: viewPath)
+            }
+            if shapeView.stroke == nil, shapeView.fillStyle.isEOFilled {
+                if supportsCustomPaint {
+                    path._usesEvenOddFill = true
+                    var state = DrawingState()
+                    if let shadow {
+                        if shadow.isInner {
+                            backend.reportUnsupported("ShapeStyle.shadow: inner shadow with an even-odd fill", path: viewPath)
+                        } else {
+                            state.filters = [.shadow(shadow)]
+                        }
+                    }
+                    let recorder = DrawingRecorder(size: size, services: services)
+                    recorder.append(.fill(path, paint), state: state)
+                    return .drawing(recorder.commands)
+                }
+                backend.reportUnsupported("FillStyle: even-odd fill requires the Flutter renderer", path: viewPath)
+            }
             if shadow?.isInner == true, !supportsCustomPaint {
                 UnsupportedNotes.shared.add("ShapeStyle.shadow: inner shadows require the Flutter renderer")
                 shadow = nil
@@ -459,13 +469,13 @@ final class ShapeLayoutComputer<S: Shape>: LayoutComputer {
     }
 }
 
-public struct Rectangle: InsettableShape {
+public struct Rectangle: InsettableShape, Sendable {
     public init() {}
     public func path(in rect: CGRect) -> Path { Path(rect) }
     public func inset(by amount: CGFloat) -> _InsetShape<Rectangle> { _InsetShape(base: self, inset: amount) }
 }
 
-public struct RoundedRectangle: InsettableShape {
+public struct RoundedRectangle: InsettableShape, Sendable {
     public var cornerSize: CGSize
     public var style: RoundedCornerStyle
     public init(cornerRadius: CGFloat, style: RoundedCornerStyle = .continuous) {
@@ -488,7 +498,7 @@ public struct RoundedRectangle: InsettableShape {
     public func inset(by amount: CGFloat) -> _InsetShape<RoundedRectangle> { _InsetShape(base: self, inset: amount) }
 }
 
-public struct UnevenRoundedRectangle: Shape {
+public struct UnevenRoundedRectangle: InsettableShape, Sendable {
     public var cornerRadii: RectangleCornerRadii
     public var style: RoundedCornerStyle
     public init(cornerRadii: RectangleCornerRadii, style: RoundedCornerStyle = .continuous) {
@@ -521,6 +531,8 @@ public struct UnevenRoundedRectangle: Shape {
         path.closeSubpath()
         return path
     }
+
+    public func inset(by amount: CGFloat) -> _InsetShape<Self> { _InsetShape(base: self, inset: amount) }
 }
 
 public struct RectangleCornerRadii: Hashable, Sendable {
@@ -531,11 +543,16 @@ public struct RectangleCornerRadii: Hashable, Sendable {
         self.bottomTrailing = bottomTrailing
         self.topTrailing = topTrailing
     }
+
+    func inset(by amount: CGFloat) -> Self {
+        RectangleCornerRadii(topLeading: max(0, topLeading - amount), bottomLeading: max(0, bottomLeading - amount),
+                             bottomTrailing: max(0, bottomTrailing - amount), topTrailing: max(0, topTrailing - amount))
+    }
 }
 
 public enum RoundedCornerStyle: Hashable, Sendable { case circular, continuous }
 
-public struct Capsule: InsettableShape {
+public struct Capsule: InsettableShape, Sendable {
     public var style: RoundedCornerStyle
     public init(style: RoundedCornerStyle = .continuous) { self.style = style }
     public func path(in rect: CGRect) -> Path {
@@ -545,7 +562,7 @@ public struct Capsule: InsettableShape {
     public func inset(by amount: CGFloat) -> _InsetShape<Capsule> { _InsetShape(base: self, inset: amount) }
 }
 
-public struct Circle: InsettableShape {
+public struct Circle: InsettableShape, Sendable {
     public init() {}
     public func path(in rect: CGRect) -> Path {
         let side = min(rect.width, rect.height)
@@ -578,73 +595,75 @@ extension Edge {
     public enum Corner: Hashable, Sendable {
         case topLeading, topTrailing, bottomLeading, bottomTrailing
 
-        /// How a corner is rounded: a fixed radius, or concentric with the container's corner (off Apple's devices
-        /// there is no display corner to follow, so a concentric corner takes its minimum).
-        public struct Style: Hashable, Sendable {
+        public struct Style: ExpressibleByFloatLiteral, ExpressibleByIntegerLiteral, Hashable, Sendable {
             var radius: CGFloat
-            public static var concentric: Style { Style(radius: 0) }
-            public static func concentric(minimum: Style) -> Style { minimum }
-            public static func concentric(minimum: CGFloat) -> Style { Style(radius: minimum) }
+            var usesContainer = false
+
+            init(radius: CGFloat, usesContainer: Bool = false) { (self.radius, self.usesContainer) = (radius, usesContainer) }
+            public init(floatLiteral value: Float) { self.init(radius: CGFloat(value)) }
+            public init(integerLiteral value: Int) { self.init(radius: CGFloat(value)) }
+
+            public static var concentric: Style { Style(radius: 0, usesContainer: true) }
+            public static func concentric(minimum: Style? = nil) -> Style { Style(radius: minimum?.radius ?? 0, usesContainer: true) }
+            @_disfavoredOverload public static func concentric(minimum: CGFloat) -> Style { .concentric(minimum: Style.fixed(minimum)) }
             public static func fixed(_ radius: CGFloat) -> Style { Style(radius: radius) }
+
         }
     }
 }
 
-/// A rectangle whose corners are concentric with its container's (iOS 26): here the corners' minimum radii, as no
-/// display corner is known.
+/// A rectangle with fixed corners or corners that follow the nearest rounded container.
 public struct ConcentricRectangle: Shape {
-    var corners: RectangleCornerRadii
+    var corners: RoundedRectangularShapeCorners
+    private let isUniform: Bool
 
     public init(corners: Edge.Corner.Style = .concentric, isUniform: Bool = false) {
-        let r = corners.radius
-        self.corners = RectangleCornerRadii(topLeading: r, bottomLeading: r, bottomTrailing: r, topTrailing: r)
+        self.corners = RoundedRectangularShapeCorners(all: corners)
+        self.isUniform = isUniform
     }
 
     public init(topLeadingCorner: Edge.Corner.Style = .concentric, topTrailingCorner: Edge.Corner.Style = .concentric,
                 bottomLeadingCorner: Edge.Corner.Style = .concentric, bottomTrailingCorner: Edge.Corner.Style = .concentric) {
-        corners = RectangleCornerRadii(topLeading: topLeadingCorner.radius, bottomLeading: bottomLeadingCorner.radius,
-                                       bottomTrailing: bottomTrailingCorner.radius, topTrailing: topTrailingCorner.radius)
+        corners = RoundedRectangularShapeCorners(topLeading: topLeadingCorner, topTrailing: topTrailingCorner,
+                                                 bottomLeading: bottomLeadingCorner, bottomTrailing: bottomTrailingCorner)
+        isUniform = false
     }
 
     public func path(in rect: CGRect) -> Path {
-        UnevenRoundedRectangle(cornerRadii: corners).path(in: rect)
-    }
-}
-
-// MARK: - Filled shape + stroke (`fill(...).stroke(...)`, macOS 14)
-
-extension _ShapeView {
-    public func stroke<S2: ShapeStyle>(_ content: S2, lineWidth: CGFloat = 1, antialiased: Bool = true) -> some View {
-        overlay { shape.stroke(content, lineWidth: lineWidth, antialiased: antialiased) }
+        path(in: rect, radii: (corners.topLeading.radius, corners.topTrailing.radius,
+                              corners.bottomLeading.radius, corners.bottomTrailing.radius))
     }
 
-    public func stroke<S2: ShapeStyle>(_ content: S2, style strokeStyle: StrokeStyle, antialiased: Bool = true) -> some View {
-        overlay { shape.stroke(content, style: strokeStyle, antialiased: antialiased) }
+    func path(in geometry: ViewGeometry, direction: LayoutDirection, container: RoundedContainerGeometry) -> Path {
+        let frame = geometry.frame
+        func radius(_ corner: Edge.Corner, distances: (CGFloat, CGFloat)) -> CGFloat {
+            let style = corners[corner]
+            guard style.usesContainer else { return style.radius }
+            let parentCorner = container.direction == direction ? corner : corner.oppositeSide
+            return max(style.radius, container.corners[parentCorner].radius - max(0, distances.0, distances.1))
+        }
+        let left = frame.minX - container.frame.minX, right = container.frame.maxX - frame.maxX
+        let top = frame.minY - container.frame.minY, bottom = container.frame.maxY - frame.maxY
+        let leading = direction == .rightToLeft ? right : left, trailing = direction == .rightToLeft ? left : right
+        let values = (radius(.topLeading, distances: (leading, top)), radius(.topTrailing, distances: (trailing, top)),
+                      radius(.bottomLeading, distances: (leading, bottom)), radius(.bottomTrailing, distances: (trailing, bottom)))
+        let rect = CGRect(origin: .zero, size: geometry.size)
+        let path = path(in: rect, radii: values)
+        guard direction == .rightToLeft else { return path }
+        return path.applying(CGAffineTransform(a: -1, b: 0, c: 0, d: 1, tx: rect.width, ty: 0))
     }
 
-    public func strokeBorder<S2: ShapeStyle>(_ content: S2 = .foreground, lineWidth: CGFloat = 1, antialiased: Bool = true) -> some View {
-        overlay { shape.strokeBorder(content, lineWidth: lineWidth, antialiased: antialiased) }
+    private func path(in rect: CGRect, radii: (CGFloat, CGFloat, CGFloat, CGFloat)) -> Path {
+        let limit = max(0, min(rect.width, rect.height) / 2)
+        func bounded(_ radius: CGFloat) -> CGFloat { min(limit, max(0, radius)) }
+        if isUniform { return RoundedRectangle(cornerRadius: bounded(max(radii.0, radii.1, radii.2, radii.3))).path(in: rect) }
+        return UnevenRoundedRectangle(topLeadingRadius: bounded(radii.0), bottomLeadingRadius: bounded(radii.2),
+                                      bottomTrailingRadius: bounded(radii.3), topTrailingRadius: bounded(radii.1)).path(in: rect)
     }
 
-    public func strokeBorder<S2: ShapeStyle>(_ content: S2 = .foreground, style strokeStyle: StrokeStyle, antialiased: Bool = true) -> some View {
-        overlay { shape.strokeBorder(content, style: strokeStyle, antialiased: antialiased) }
-    }
-}
-
-struct ContainerShapeKey: EnvironmentKey { static let defaultValue: (@Sendable (CGRect) -> Path)? = nil }
-
-extension EnvironmentValues {
-    var _containerShape: (@Sendable (CGRect) -> Path)? {
-        get { self[ContainerShapeKey.self] }
-        set { self[ContainerShapeKey.self] = newValue }
-    }
-}
-
-extension View {
-    /// The shape `ContainerRelativeShape` takes inside this view.
-    public func containerShape<T: InsettableShape>(_ shape: T) -> some View {
-        let box = UncheckedSendableBox(shape)
-        return environment(\._containerShape) { rect in box.value.path(in: rect) }
+    public var animatableData: RoundedRectangularShapeCorners.AnimatableData {
+        get { corners.animatableData }
+        set { corners.animatableData = newValue }
     }
 }
 

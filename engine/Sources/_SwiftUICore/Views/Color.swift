@@ -437,6 +437,7 @@ public struct HierarchicalShapeStyle: ShapeStyle, Hashable {
     public static let secondary = HierarchicalShapeStyle(level: 1)
     public static let tertiary = HierarchicalShapeStyle(level: 2)
     public static let quaternary = HierarchicalShapeStyle(level: 3)
+    public static let quinary = HierarchicalShapeStyle(level: 4)
 }
 
 public struct TintShapeStyle: ShapeStyle, Hashable {
@@ -495,6 +496,7 @@ extension ShapeStyle where Self == HierarchicalShapeStyle {
     public static var secondary: HierarchicalShapeStyle { .secondary }
     public static var tertiary: HierarchicalShapeStyle { .tertiary }
     public static var quaternary: HierarchicalShapeStyle { .quaternary }
+    public static var quinary: HierarchicalShapeStyle { .quinary }
 }
 
 extension ShapeStyle where Self == TintShapeStyle {
@@ -522,29 +524,35 @@ extension ShapeStyle where Self == Color {
 
 // MARK: - Hierarchical levels of any style (`.background.secondary`, `.tint.tertiary`, ...)
 
-public struct _ShapeStyleLevel<Base: ShapeStyle>: ShapeStyle {
+public struct HierarchicalShapeStyleModifier<Base: ShapeStyle>: ShapeStyle {
     let base: Base
     let level: Int
 
     public func _resolvePaint(in environment: EnvironmentValues) -> ResolvedPaint {
+        if let fill = base as? FillShapeStyle { return fill.paint(at: level, in: environment) }
         if base is BackgroundStyle {
             // macOS secondary/tertiary system backgrounds.
             let levels = [Color.controlBackground, Color.secondaryBackground, Color.tertiaryBackground, Color.tertiaryBackground]
             return .color(levels[min(level, levels.count - 1)].resolve(in: environment))
         }
         let factors: [Float] = [1, 0.5, 0.3, 0.18, 0.1]
-        var color = base._resolvePaint(in: environment).color
         let measured = environment.labelColors.ownColor ?? []
-        color.opacity *= level < measured.count ? measured[level] : factors[min(level, factors.count - 1)]
-        return .color(color)
+        let alpha = level < measured.count ? measured[level] : factors[min(level, factors.count - 1)]
+        return base._resolvePaint(in: environment).withOpacity(Double(alpha))
+    }
+
+    public func _resolveShadow(in environment: EnvironmentValues) -> ResolvedShadow? {
+        base._resolveShadow(in: environment)
     }
 }
 
+public typealias _ShapeStyleLevel<Base: ShapeStyle> = HierarchicalShapeStyleModifier<Base>
+
 extension ShapeStyle {
-    public var secondary: _ShapeStyleLevel<Self> { _ShapeStyleLevel(base: self, level: 1) }
-    public var tertiary: _ShapeStyleLevel<Self> { _ShapeStyleLevel(base: self, level: 2) }
-    public var quaternary: _ShapeStyleLevel<Self> { _ShapeStyleLevel(base: self, level: 3) }
-    public var quinary: _ShapeStyleLevel<Self> { _ShapeStyleLevel(base: self, level: 4) }
+    public var secondary: HierarchicalShapeStyleModifier<Self> { HierarchicalShapeStyleModifier(base: self, level: 1) }
+    public var tertiary: HierarchicalShapeStyleModifier<Self> { HierarchicalShapeStyleModifier(base: self, level: 2) }
+    public var quaternary: HierarchicalShapeStyleModifier<Self> { HierarchicalShapeStyleModifier(base: self, level: 3) }
+    public var quinary: HierarchicalShapeStyleModifier<Self> { HierarchicalShapeStyleModifier(base: self, level: 4) }
 }
 
 extension Color {
