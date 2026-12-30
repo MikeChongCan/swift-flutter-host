@@ -168,7 +168,7 @@ On an installed gate0 build run `adb shell am start -S -n dev.gate.gate0/.MainAc
 
 ## Browser sign-in on Android
 
-Add the engine product `AuthenticationServices` for non-Apple builds. `ASWebAuthenticationSession` starts one HTTP or HTTPS address in a browser that supports Custom Tabs. Back and `cancel()` give `canceledLogin`. A second session, invalid start address or missing browser returns false. The system picks the window. The host reports requests for an ephemeral session because the browser may keep its cookies. Sign in with Apple itself stays with the app.
+Add the engine product `AuthenticationServices` for non-Apple builds. `ASWebAuthenticationSession` starts one HTTP or HTTPS address in a browser that supports Custom Tabs. Back and `cancel()` give `canceledLogin`. Returning through the launcher also cancels once if the existing activity clears the tab with `singleTask` or `CLEAR_TOP`. A matching callback already in progress keeps its result. Configuration changes preserve a pending request. A second session, invalid start address or missing browser returns false. The system picks the window. The host reports requests for an ephemeral session because the browser may keep its cookies. Sign in with Apple itself stays with the app.
 
 Put the following activity inside the app manifest's application element. Replace the scheme with the app's own scheme. Do not duplicate the filter on the Flutter activity.
 
