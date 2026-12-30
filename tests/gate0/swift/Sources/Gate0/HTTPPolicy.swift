@@ -69,7 +69,7 @@ private func taskIDs(_ session: URLSession) async -> [Int] {
     }
 }
 
-private func checkHTTPPolicy(_ port: Int32) async -> Int32 {
+private func checkHTTPPolicy(_ port: Int32, backgroundOnly: Bool) async -> Int32 {
     let base = "http://127.0.0.1:\(port)"
     let configuration = URLSessionConfiguration.ephemeral
     configuration.timeoutIntervalForRequest = 3
@@ -82,6 +82,7 @@ private func checkHTTPPolicy(_ port: Int32) async -> Int32 {
     }
     var mask: Int32 = 0
     func check(_ bit: Int32, _ run: () async throws -> Bool) async {
+        if backgroundOnly && bit < 13 { return }
         if (try? await run()) != true { mask |= 1 << bit }
     }
     func status(_ result: (Data, URLResponse)) -> Int? { (result.1 as? HTTPURLResponse)?.statusCode }
@@ -190,12 +191,14 @@ private func checkHTTPPolicy(_ port: Int32) async -> Int32 {
     return mask == 0 ? 1 : -mask
 }
 
-/// A positive port starts the check. Zero reads its result while Dart serves the requests.
+/// A negative port selects just the WorkManager transfers. A positive port
+/// starts all checks. Zero polls while Dart serves the loopback requests.
 @_cdecl("gate0_http_policy")
 public func gate0HTTPPolicy(_ port: Int32) -> Int32 {
-    guard port > 0 else { return httpPolicyResult.get() }
+    guard port != 0 else { return httpPolicyResult.get() }
+    guard (1...65535).contains(port.magnitude) else { return -1 }
     httpPolicyResult.set(0)
-    Task.detached { httpPolicyResult.set(await checkHTTPPolicy(port)) }
+    Task.detached { httpPolicyResult.set(await checkHTTPPolicy(abs(port), backgroundOnly: port < 0)) }
     return 0
 }
 #endif

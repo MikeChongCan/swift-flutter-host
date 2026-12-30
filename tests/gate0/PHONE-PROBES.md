@@ -25,3 +25,21 @@ The initial **Library** page has a large title, a **Header** button and the firs
 Use `lazy-rows` for `LazyVStack` and `lazy-list` for a plain `List`. Both use the same `ForEach`.
 
 Each collection has 2,000 IDs. For each ID, `ForEach` supplies three separate, custom-styled counter views as direct siblings. The probe taps the counters for ID 1 until they read `A1 1`, `B1 2`, and `C1 1`. It inserts a fresh ID at the top, moves ID 1 to the top, removes the inserted ID, then scrolls to the last ID and back. Each edit animates. The checks wait for the animation to finish, compare the visible order and counter values, and scroll to expose controls on short screens. They also sample the number of mounted counters at both ends. Expect `GATE lazy-rows DONE 7/7` or `GATE lazy-list DONE 7/7`. The collection remains at the top with the counters and edit controls available.
+
+## `defaults-write-<number>` and `defaults-read-<number>`
+
+Choose a fresh positive number of up to eight digits. Start, for example,
+`defaults-write-41207`. At `GATE defaults DONE 2/2` stop the process immediately.
+Keep its app data. Launch `defaults-read-41207` in a new process. Expect
+`GATE defaults DONE 6/6`, a different PID and domain `dev.gate.gate0` in
+the release app. The read checks the last unsynchronized changes to the
+standard domain, a named suite and both AppStorage bindings.
+
+## `background`
+
+Leave the phone connected to a network with battery above the low threshold.
+The app serves test files on loopback for two real WorkManager jobs. It
+checks the suspended task's ID, cancels it, downloads the expected bytes
+and uploads a file with progress. Each transfer must reach the server
+exactly once. Allow 65 seconds for `GATE background DONE 2/2`. Neither
+request uses an external server.
