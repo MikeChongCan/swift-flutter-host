@@ -1,6 +1,9 @@
 import CHost
 import Foundation
 import _SwiftUICore
+#if os(Android)
+@_spi(Host) import SwiftUIUIKit
+#endif
 #if canImport(CoreGraphics)
 import CoreGraphics
 #endif
@@ -210,6 +213,9 @@ public final class Session {
             // Every size may change with it.
             graph.setEnvironment { $0.displayScale = pixelRatio }
         }
+        #if os(Android)
+        UIWindow.updateKeyboard(in: graph, bottom: keyboard.bottom)
+        #endif
         step(at: time)
     }
 

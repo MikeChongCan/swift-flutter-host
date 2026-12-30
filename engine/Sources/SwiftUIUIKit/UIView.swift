@@ -6,6 +6,10 @@ import _SwiftUICore
 
 @MainActor
 open class UIResponder: NSObject {
+    public nonisolated static let keyboardWillChangeFrameNotification = Notification.Name("UIKeyboardWillChangeFrameNotification")
+    public nonisolated static let keyboardFrameBeginUserInfoKey = "UIKeyboardFrameBeginUserInfoKey"
+    public nonisolated static let keyboardFrameEndUserInfoKey = "UIKeyboardFrameEndUserInfoKey"
+
     public override init() { super.init() }
 
     /// Always false: a view of this module never has the keyboard.

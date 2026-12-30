@@ -6,9 +6,12 @@ import _SwiftUICore
 
 @MainActor
 public final class UIScreen: NSObject {
-    /// The pixels of a point.
-    public let scale: CGFloat
-    init(scale: CGFloat) { self.scale = scale }
+    private weak var window: UIWindow?
+    fileprivate init(window: UIWindow) { self.window = window }
+
+    /// The current host surface, in points. Android may resize it in split screen.
+    public var bounds: CGRect { window?.bounds ?? .zero }
+    public var scale: CGFloat { window?.graph?._environment.displayScale ?? 1 }
 }
 
 /// The window around a SwiftUI hierarchy. One that an app makes itself shows nothing.
@@ -35,7 +38,30 @@ open class UIWindow: UIView {
         set { super.frame = newValue }
     }
     open override var traitCollection: UITraitCollection { UITraitCollection(userInterfaceStyle: graph?._environment.colorScheme == .dark ? .dark : .light) }
-    open var screen: UIScreen { UIScreen(scale: graph?._environment.displayScale ?? 1) }
+    private lazy var ownScreen = UIScreen(window: self)
+    open var screen: UIScreen { ownScreen }
+
+    private var keyboardFrame: CGRect?
+
+    /// Flutter reports the bottom overlap in logical points, separately from the navigation bar.
+    @_spi(Host) public static func updateKeyboard(in graph: ViewGraph, bottom: CGFloat) {
+        guard bottom > 0 || graph._window != nil else { return }
+        of(graph).updateKeyboard(bottom: bottom)
+    }
+
+    func updateKeyboard(bottom: CGFloat) {
+        let bounds = screen.bounds
+        let height = min(bounds.height, max(0, bottom))
+        guard keyboardFrame != nil || height > 0 else { return }
+        let start = keyboardFrame ?? CGRect(x: 0, y: bounds.height, width: bounds.width, height: 0)
+        let end = CGRect(x: 0, y: bounds.height - height, width: bounds.width, height: height)
+        guard start != end else { return }
+        keyboardFrame = height > 0 ? end : nil
+        NotificationCenter.default.post(name: UIResponder.keyboardWillChangeFrameNotification, object: screen,
+                                        userInfo: [UIResponder.keyboardFrameBeginUserInfoKey: start,
+                                                   UIResponder.keyboardFrameEndUserInfoKey: end])
+    }
+
     /// The newest window has the keyboard.
     open var isKeyWindow: Bool { graph != nil && graph === ViewGraph._live.last }
 

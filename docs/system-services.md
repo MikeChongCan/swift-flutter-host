@@ -14,6 +14,16 @@ These system services work through Flutter and the native host code in `Sources/
 | File preview | `.quickLookPreview(_:)` | External app via read-only `ContentProvider` | External app via ShellExecute (programs blocked) |
 | Screen reader announcements | `AccessibilityNotification.Announcement`, `UIAccessibility.post` | Via Flutter `SemanticsService` | Via Flutter `SemanticsService` |
 
+## Keyboard frame on Android
+
+Before laying out a changed bottom keyboard inset, the Flutter host posts
+`UIResponder.keyboardWillChangeFrameNotification` on the main actor. The object
+is the window’s `UIScreen`. The begin and end frame keys hold rectangles in the
+same logical points as `screen.bounds`. A hidden keyboard has zero height at the
+bottom edge. The frame excludes any extra toolbar added by the app. It describes
+the bottom overlap that Flutter reports for this surface. Floating keyboard
+geometry and the platform animation curve are unavailable from those insets.
+
 ## Time zone
 
 On Android, Foundation uses the phone's time zone. On Android 10 and later it also uses the phone's zone rules. On Android 9, or if the rules cannot be read, the host logs a warning and uses the rules that came with Swift.
