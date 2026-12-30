@@ -96,6 +96,7 @@ struct SchedulerTests {
         let queue = DispatchQueue(label: "test.expiry")
         let called = DispatchSemaphore(value: 0)
         let expired = DispatchSemaphore(value: 0)
+        let delivered = DispatchSemaphore(value: 0)
         let registered = scheduler.register(forTaskWithIdentifier: "work", using: queue) { task in
             #expect(task is BGProcessingTask)
             task.expirationHandler = {
@@ -108,10 +109,14 @@ struct SchedulerTests {
         #expect(scheduler.launch(identifier: "work", processing: true, token: "run"))
         #expect(called.wait(timeout: .now() + 3) == .success)
         scheduler.expire(token: "wrong")
-        scheduler.expire(token: "run")
+        scheduler.expire(token: "run") {
+            dispatchPrecondition(condition: .onQueue(queue))
+            #expect(expired.wait(timeout: .now()) == .success)
+            delivered.signal()
+        }
         scheduler.expire(token: "run")
         queue.sync {}
-        #expect(expired.wait(timeout: .now()) == .success)
+        #expect(delivered.wait(timeout: .now()) == .success)
         #expect(expired.wait(timeout: .now()) == .timedOut)
         #expect(recorder.calls.isEmpty)
     }

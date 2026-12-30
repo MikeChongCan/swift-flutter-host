@@ -96,7 +96,7 @@ public class BGTask: NSObject, @unchecked Sendable {
         }
     }
 
-    fileprivate func expire() {
+    fileprivate func expire(delivered: @escaping @Sendable () -> Void) {
         let action: (@Sendable () -> Void)? = lock.withLock {
             guard finish != nil else { return nil }
             finish = nil
@@ -104,7 +104,14 @@ public class BGTask: NSObject, @unchecked Sendable {
             defer { expiration = nil }
             return expiration
         }
-        if let action { queue.async(execute: action) }
+        if let action {
+            queue.async {
+                action()
+                delivered()
+            }
+        } else {
+            delivered()
+        }
     }
 }
 
@@ -251,8 +258,8 @@ public final class BGTaskScheduler: NSObject, @unchecked Sendable {
         return added
     }
 
-    @_spi(FlutterBackend) public func expire(token: String) {
+    @_spi(FlutterBackend) public func expire(token: String, delivered: @escaping @Sendable () -> Void = {}) {
         let task = lock.withLock { running.removeValue(forKey: token) }
-        task?.expire()
+        if let task { task.expire(delivered: delivered) } else { delivered() }
     }
 }
