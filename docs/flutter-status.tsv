@@ -81,12 +81,12 @@ gesture(DragGesture)
 allowsHitTesting	
 contentShape	
 contextMenu	
-onHover	onHover
+onHover	
 onDrag	drag and drop (single item within this view only)
 dropDestination	drag and drop (single item within this view only)
 onKeyPress	
 keyboardShortcut	
-help	help
+help	
 onOpenURL	
 refreshable	
 List, onMove	
@@ -115,8 +115,8 @@ accessibilityHidden
 accessibilityElement	
 accessibilityAction	
 accessibilityAdjustableAction	
-accessibilityCustomContent	accessibilityCustomContent: rotor
-accessibilityInputLabels	accessibilityInputLabels: voice aliases
+accessibilityCustomContent	
+accessibilityInputLabels	
 UIKit: Color(uiColor:)	
 UIKit: Image(uiImage:)	
 openURL	
