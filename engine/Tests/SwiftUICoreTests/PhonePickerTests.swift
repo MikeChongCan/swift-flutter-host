@@ -13,6 +13,36 @@ private final class PhonePickerModel {
 
 @MainActor @Suite(.serialized)
 struct PhonePickerTests {
+    @Test(arguments: [CGFloat(320), 375])
+    func formSegmentsCaptureACompactSingleLineBeforeLayout(width: CGFloat) throws {
+        struct Example: View {
+            @State private var choice = 1
+            var body: some View {
+                Form {
+                    Picker("Scale", selection: $choice) {
+                        Text("Tiny").tag(0)
+                        Text("Small").tag(1)
+                        Text("Medium").tag(2)
+                        Text("Large").tag(3)
+                    }
+                    .pickerStyle(.segmented)
+                }
+            }
+        }
+
+        let host = TestHost(Example(), size: CGSize(width: width, height: 420), interfaceFamily: .phone)
+        let first = try #require(host.view(withText: "Tiny")).absoluteFrame
+        for option in ["Tiny", "Small", "Medium", "Large"] {
+            let label = try #require(host.view(withText: option))
+            guard case .text(let text) = label.content else { Issue.record("Missing segment text"); return }
+            #expect(text.font.textStyle == .footnote)
+            #expect(text.lineLimit == 1)
+            #expect(label.absoluteFrame.midY == first.midY)
+            #expect(label.absoluteFrame.height == first.height)
+            #expect(label.absoluteFrame.minX >= 0 && label.absoluteFrame.maxX <= width)
+        }
+    }
+
     @Test func segmentedPickerHidesItsVisualLabelAndKeepsAccessibleSelection() throws {
         struct Screen: View {
             @Bindable var model: PhonePickerModel

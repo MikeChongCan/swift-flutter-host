@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import SwiftUIPortability
+@testable import _SwiftUICore
 
 /// `.stringsdict` plurals read by SwiftUI: the rules against ICU, the forms
 /// picked and filled in, and tables found in bundles.
@@ -71,12 +72,22 @@ struct PluralTests {
         #expect(String(format: format.resolved { $0 == 1 ? 2 : nil }, "Code", 2 as Int64, "src") == "Code has 2 files in src")
     }
 
+    @Test func skippedPositionsKeepRepeatedArgumentsAndPrecision() {
+        let expected = String(format: "%@ %.2f%% %@", locale: _AppLocale.current, arguments: ["src", 2.75, "src"])
+        let actual = LocalizedTextResolver.checkedFormat("%4$@ %2$.2f%% %4$@", arguments: [Int64(1), 2.75, "unused", "src"])
+        #expect(actual == expected)
+        // Reusing one argument can make the number of conversions look contiguous.
+        #expect(LocalizedTextResolver.checkedFormat("%2$@/%2$@", arguments: [Int64(1), "src"]) == "src/src")
+    }
+
     @Test func formWithoutItsNumberNumbersTheArguments() {
         let format = PluralFormat(
             format: "%#@files@ in %@",
             variables: ["files": ["one": "a file", "other": "%lld files"]], language: "en")
         let one = format.resolved { $0 == 0 ? 1 : nil }
         #expect(one == "a file in %2$@")
+        let pieces = LocalizedTextResolver.pieces(format: one, arguments: [.int(1), .string("src")], hasFormatting: true)
+        #expect(pieces == [.string("a file in src")])
         #expect(PluralFormat.fill(one, locale: Locale(identifier: "en"), arguments: [1 as Int64, "src"]) == "a file in src")
         #expect(String(format: format.resolved { $0 == 0 ? 3 : nil }, 3 as Int64, "src") == "3 files in src")
     }

@@ -232,10 +232,12 @@ public struct ScrollView<Content: View>: View {
             }
         }
         targets.correctLayoutOffset = { axis, delta in
+            // At the leading edge, newly measured rows above a retained row must
+            // stay visible. Preserve a row's screen position only after scrolling.
             guard let targets = targetsRef.targets, !targets.hasDestination,
                   !offset.isDestroyed, axes.value.contains(axis == .vertical ? .vertical : .horizontal),
                   let previous = offset.peekValue,
-                  previous[axis] >= 0 else { return }
+                  previous[axis] > 0 else { return }
             var point = previous
             point[axis] = max(0, previous[axis] + delta)
             let current = request.peekValue ?? ScrollRequest(id: 0, offset: nil)
@@ -257,7 +259,7 @@ public struct ScrollView<Content: View>: View {
         }
         targetsRef.targets = targets
         if let box = AnyAttribute.withoutDependencies({ environment.value.scrollProxyBox }) {
-            box.targets = targets
+            box.register(targets)
         }
         let isHorizontal = AnyAttribute.withoutDependencies { axes.value } == .horizontal
         let list = Content._makeViewList(view: view.project(inputs) { $0.content }, inputs: contentInputs.listInputs)

@@ -154,14 +154,15 @@ enum ResolvedListStyle: Equatable {
 
     var hasBackground: Bool { !isSidebar }
     var isSidebar: Bool { self == .sidebar || self == .sidebarColumn || self == .phoneSidebar }
-    var isPhone: Bool { self == .phoneGrouped || self == .phonePlain || self == .phoneSidebar }
+    var usesPhoneCards: Bool { self == .phoneGrouped || self == .phoneSidebar }
+    var isPhone: Bool { usesPhoneCards || self == .phonePlain }
     /// Rows are at least this tall (content is centered).
     var minRowHeight: CGFloat {
         if isPhone { return PhoneMetrics.rowContentHeight + 2 * PhoneMetrics.rowInset }
         return isSidebar ? 28 : 24
     }
-    /// Separators below rows and section headers (not in sidebars or striped lists).
-    var showsSeparators: Bool { !isSidebar }
+    /// Desktop sidebars omit separators. Phone sidebars separate rows within a card.
+    var showsSeparators: Bool { !isSidebar || self == .phoneSidebar }
     /// Padding around the rows (inside the background / border).
     var contentInsets: EdgeInsets {
         switch self {
@@ -176,8 +177,8 @@ enum ResolvedListStyle: Equatable {
         switch self {
         case .automatic, .inset, .bordered: EdgeInsets(top: 4, leading: 6, bottom: 4, trailing: 6)
         case .plain: EdgeInsets(top: 4, leading: 8, bottom: 4, trailing: 8)
-        case .phoneGrouped: EdgeInsets(top: PhoneMetrics.rowInset, leading: 20, bottom: PhoneMetrics.rowInset, trailing: 20)
-        case .phonePlain, .phoneSidebar: EdgeInsets(top: PhoneMetrics.rowInset, leading: 16, bottom: PhoneMetrics.rowInset, trailing: 16)
+        case .phoneGrouped, .phoneSidebar: EdgeInsets(top: PhoneMetrics.rowInset, leading: 20, bottom: PhoneMetrics.rowInset, trailing: 20)
+        case .phonePlain: EdgeInsets(top: PhoneMetrics.rowInset, leading: 16, bottom: PhoneMetrics.rowInset, trailing: 16)
         case .sidebar, .sidebarColumn: EdgeInsets(top: 4, leading: 6, bottom: 4, trailing: 6)
         }
     }
@@ -585,7 +586,7 @@ extension ViewList {
                     row.outlineLevel = element.traits.value(OutlineLevelTraitKey.self) ?? 0
                     row.disclosure = element.traits.value(OutlineDisclosureTraitKey.self)
                     if row.style.isPhone, row.sectionMargins != _PartialEdgeInsets() {
-                        row.outerMargins = phoneListDefaultMargins(grouped: row.style == .phoneGrouped, in: placement.host)
+                        row.outerMargins = phoneListDefaultMargins(grouped: row.style.usesPhoneCards, in: placement.host)
                     }
                     return row
                 }
@@ -1053,7 +1054,9 @@ public struct Section<Parent: View, Content: View, Footer: View>: View {
         } else {
             nodes.append(element(.sectionGap) { _ in EmptyView() })
         }
-        nodes.append(.nested(.index(1), makeRows(view: view, inputs: inputs)))
+        // Keep the last cell rounded even when a standalone row follows without a footer.
+        let markRows = !hasFooter && !inputs.rawSectionHeaders && inputs.host.renderer.backend.interfaceFamily == .phone
+        nodes.append(.nested(markRows ? .footerlessRows : .index(1), makeRows(view: view, inputs: inputs)))
         if hasFooter { nodes.append(element(.footer) { $0.footer }) }
         return _ViewListOutputs(list: ViewList(nodes: nodes))
     }
@@ -1112,7 +1115,7 @@ public struct Section<Parent: View, Content: View, Footer: View>: View {
     }
 }
 
-/// Section header text style in lists (11pt semibold; secondary, tertiary in sidebars).
+/// Desktop lists use 11pt headers. Mobile lists scale a 17pt header with Dynamic Type.
 struct _ListSectionHeader<Content: View>: View {
     let content: Content
     let isExpanded: Binding<Bool>?
@@ -1141,10 +1144,15 @@ struct _ListSectionHeader<Content: View>: View {
         }
     }
 
+    private var headerStyle: HierarchicalShapeStyle {
+        if context?.style == .phoneSidebar { return isExpanded == nil ? .secondary : .primary }
+        return context?.style.isSidebar == true ? .tertiary : .secondary
+    }
+
     private var styled: some View {
         content
             .font(context?.style.isPhone == true ? .system(size: 17 * typeSize._scale, weight: .semibold) : .system(size: 11, weight: .semibold))
-            .foregroundStyle(context?.style.isSidebar == true ? HierarchicalShapeStyle.tertiary : .secondary)
+            .foregroundStyle(headerStyle)
     }
 }
 
@@ -1334,6 +1342,9 @@ public struct Picker<Label: View, SelectionValue: Hashable, Content: View>: View
         _ListTransformView(content: content, transform: { list, inputs in
             list.filtered(in: inputs.subgraph) { AnyHashable(selection.wrappedValue) }
         }, layout: AnyLayout(_ZStackLayout(alignment: .leading)))
+        // The transform is installed when its list is made. A binding built from a value
+        // snapshot gets a new getter on the next selection. Replace only the selected label.
+        .id(selection.wrappedValue)
     }
 
     private var selectedValueName: String? {
@@ -1433,12 +1444,16 @@ public struct Picker<Label: View, SelectionValue: Hashable, Content: View>: View
             case .segmented, .tabs:
                 if interfaceFamily == .phone {
                     let name = MenuItems.title(of: label).0
+                    // The options capture the environment when their list is built,
+                    // before the layout wraps individual segments in selection chrome.
+                    let segments = segmentedOptions
+                        .font(.footnote)
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity)
                     if name.isEmpty {
-                        segmentedOptions.frame(maxWidth: .infinity)
+                        segments
                     } else {
-                        segmentedOptions
-                            .frame(maxWidth: .infinity)
-                            .accessibilityLabel(name)
+                        segments.accessibilityLabel(name)
                     }
                 } else {
                     segmentedOptions
@@ -1498,8 +1513,7 @@ struct _SegmentModifier: ViewModifier {
     func body(content: Content) -> some View {
         if interfaceFamily == .phone {
             content
-                .font(.footnote)
-                .padding(.horizontal, 8)
+                .padding(.horizontal, 4)
                 .frame(maxWidth: .infinity)
                 .frame(minHeight: 28)
                 .background {

@@ -33,6 +33,10 @@ keyboard changes the safe area and leaves these classes alone.
 Pushing a destination in a mobile navigation stack releases the previous page’s editor and its keyboard.
 A field may keep editing across submission and ordinary changes to other views on the same page.
 
+`ScrollViewReader` can locate a target in the outer list even when a row contains its own horizontal
+scroll view. Each request uses the first registered scroll view that knows the identifier. If rows
+arrive asynchronously, request the scroll after the matching rows enter the list.
+
 In regular-width mobile windows, each visible column of a `NavigationSplitView` draws its own title
 and top and bottom toolbar items. The sidebar uses its requested width up to an equal share of the
 window. The other two columns split the remaining space evenly unless the content sets a preferred width.
@@ -44,12 +48,32 @@ the top view first. Replacing the data path programmatically discards the direct
 In a floating sheet, the navigation bar shows the sheet material at the top of the list. As rows
 scroll behind the title, the bar gains an opaque backing so the heading and actions stay legible.
 
-On mobile, a sidebar list and its navigation title share the page background. Sidebar rows omit
-automatic separators. When a conditional section heading disappears, the section keeps its ordinary
-spacing. Expandable sections keep the disclosure control. A visible bottom toolbar reserves ten
-points below its controls, inside the safe area.
+On mobile, a sidebar list and its navigation title share the page background. Each section has an inset
+card with separators between its rows. A standalone row after a section stays outside that card, even
+when the section has no footer. A nil row background uses the card fill. An explicit
+`.listRowBackground(Color.clear)` lets the page show through. When a conditional section heading
+disappears, the section keeps its ordinary spacing. With a large navigation title, the first
+card starts immediately below the title area, even when its rows arrive after the page opens.
+An explicit `.listSectionMargins` value replaces the default card margin on that edge.
+The list determines card boundaries from row identities without loading neighbouring offscreen rows.
+At the top of a list, measuring new rows above a retained row leaves the scroll offset at zero.
+Farther down, measuring rows just above the viewport keeps the visible row in place.
+Expandable sidebar sections use the primary label color for their headings and keep the disclosure
+control. Other headings use the secondary label.
+A visible bottom toolbar reserves ten points below its controls, inside the safe area.
 
 ## Form rows
+
+On mobile, segmented pickers use the footnote text style and keep labels on one line. Segments share
+the available width equally. Long labels can truncate, so prefer short names in narrow forms.
+
+A menu picker refreshes its selected label when the parent supplies a new selection binding.
+This includes a binding whose getter reads an immutable snapshot and whose setter requests an update.
+
+Opening a submenu keeps its parent menu mounted, including in context menus. Back closes the top
+submenu. Choosing a button inside the submenu runs its action and closes the menu chain.
+Mobile menus show item titles even when the presenting toolbar shows only icons. An explicit
+`.labelStyle(.iconOnly)` on a menu item still hides its title.
 
 In a grouped form, `LabeledContent` keeps the leading label and trailing value in separate columns.
 A value built with `if let` can disappear without collapsing the label or the surrounding button.

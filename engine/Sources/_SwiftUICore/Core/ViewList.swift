@@ -11,6 +11,10 @@ public struct ViewListID: Hashable, CustomStringConvertible {
         case explicit(AnyHashable)
         case branch(Int)
 
+        // Ordinary tuple indices start at zero. A structural marker keeps section
+        // membership available before a lazy row builds, without adding a scroll ID.
+        static var footerlessRows: Self { .index(-1) }
+
         public var description: String {
             switch self {
             case .index(let i): return "[\(i)]"
@@ -25,6 +29,11 @@ public struct ViewListID: Hashable, CustomStringConvertible {
     init(_ components: [Component] = []) { self.components = components }
 
     func appending(_ component: Component) -> ViewListID { ViewListID(components + [component]) }
+
+    fileprivate var footerlessSection: ArraySlice<Component>? {
+        guard let end = components.lastIndex(of: .footerlessRows) else { return nil }
+        return components[...end]
+    }
 
     public var description: String { components.map(\.description).joined() }
 }
@@ -622,9 +631,16 @@ final class ViewListContainer {
         if let flat = fullList?.value {
             guard let index = flat.indexByID[id] else { return ListItemPosition() }
             func role(_ i: Int) -> ListElementRole? {
-                flat.elements.indices.contains(i) ? flat.elements[i].listRole : nil
+                guard flat.elements.indices.contains(i) else { return nil }
+                let role = flat.elements[i].listRole
+                if role == .row, flat.elements[index].listRole == .row,
+                   flat.ids[i].footerlessSection != id.footerlessSection {
+                    return .sectionGap
+                }
+                return role
             }
-            return ListItemPosition(index: index, count: flat.count, previous: role(index - 1), next: role(index + 1), first: role(0))
+            return ListItemPosition(index: index, count: flat.count, previous: role(index - 1), next: role(index + 1),
+                                    first: flat.elements[0].listRole)
         }
         let items = self.items.value
         guard let index = indexByID[id] else { return ListItemPosition() }

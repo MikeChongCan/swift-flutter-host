@@ -126,7 +126,26 @@ final class ScrollTargets {
 
 @MainActor
 final class ScrollProxyBox {
-    weak var targets: ScrollTargets?
+    // A reader can contain several scroll views. A nested one (for example
+    // a horizontal row) must not replace the list's own scroll targets.
+    private struct Source {
+        weak var targets: ScrollTargets?
+    }
+    private var sources: [Source] = []
+
+    var targets: ScrollTargets? { sources.first { $0.targets != nil }?.targets }
+
+    func register(_ targets: ScrollTargets) {
+        sources.removeAll { $0.targets == nil }
+        sources.append(Source(targets: targets))
+    }
+
+    func scrollTo(_ id: AnyHashable, anchor: UnitPoint?) {
+        for source in sources {
+            if source.targets?.jump(to: id, anchor: anchor) == true { return }
+        }
+        UnsupportedNotes.shared.add("scrollTo: no scroll view here knows the id")
+    }
 }
 
 struct ScrollProxyBoxKey: EnvironmentKey { static let defaultValue: ScrollProxyBox? = nil }
@@ -149,10 +168,7 @@ public struct ScrollViewProxy {
 
     @MainActor
     public func scrollTo<ID: Hashable>(_ id: ID, anchor: UnitPoint? = nil) {
-        guard box.targets?.jump(to: AnyHashable(id), anchor: anchor) == true else {
-            UnsupportedNotes.shared.add("scrollTo: no scroll view here knows the id")
-            return
-        }
+        box.scrollTo(AnyHashable(id), anchor: anchor)
     }
 }
 
