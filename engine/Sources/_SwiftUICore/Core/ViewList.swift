@@ -188,6 +188,37 @@ public protocol _ViewTraitKey {
     static var defaultValue: Value { get }
 }
 
+/// Fixed tuple rows keep their data order until a container needs to
+/// materialize particular siblings. Row factories stay on the main actor.
+final class FixedViewRows {
+    let count: Int
+    let width: Int
+    let id: (Int) -> AnyHashable
+    let item: @MainActor (Int) -> ViewList
+
+    init(count: Int, width: Int, id: @escaping (Int) -> AnyHashable, item: @escaping @MainActor (Int) -> ViewList) {
+        self.count = count
+        self.width = width
+        self.id = id
+        self.item = item
+    }
+
+    /// Non-lazy consumers and list modifiers get the original nested structure.
+    @MainActor
+    func expanded() -> ViewList {
+        ViewList(nodes: (0..<count).map { .nested(.explicit(id($0)), item($0)) })
+    }
+
+    @MainActor
+    func row(_ slot: Int) -> ViewListElement {
+        let item = item(slot / width)
+        guard case .nested(_, let branch) = item.nodes[slot % width], case .element(let row) = branch.nodes[0] else {
+            preconditionFailure("Expected a plain tuple row")
+        }
+        return row
+    }
+}
+
 /// A (possibly dynamic) list of views. Static parts are plain nodes; dynamic parts (ForEach, if,
 /// id) are attributes producing nested lists, so a container re-diffs only when they change.
 public struct ViewList {
@@ -195,6 +226,7 @@ public struct ViewList {
         case element(ViewListElement)
         case nested(ViewListID.Component?, ViewList)
         case dynamic(ViewListID.Component?, Attribute<ViewList>)
+        case fixed(FixedViewRows)
     }
 
     var nodes: [Node]
@@ -213,14 +245,14 @@ public struct ViewList {
         switch nodes[0] {
         case .element(let element): return element
         case .nested(_, let list): return list.staticSingleElement
-        case .dynamic: return nil
+        case .dynamic, .fixed: return nil
         }
     }
 
     var isStatic: Bool {
         nodes.allSatisfy {
             switch $0 {
-            case .element: return true
+            case .element, .fixed: return true
             case .nested(_, let list): return list.isStatic
             case .dynamic: return false
             }
@@ -229,16 +261,23 @@ public struct ViewList {
 
     /// Flattens the list, reading dynamic attributes (and thus depending on them).
     @MainActor
-    func flatten(prefix: ViewListID = ViewListID(), into result: inout [(ViewListID, ViewListElement)]) {
+    func flatten(prefix: ViewListID = ViewListID(), into result: inout [(ViewListID, ViewListElement)],
+                 collect: ((Int, ViewListID, FixedViewRows) -> Void)? = nil) {
         for (index, node) in nodes.enumerated() {
             switch node {
+            case .fixed(let rows):
+                if let collect {
+                    collect(result.count, prefix, rows)
+                } else {
+                    rows.expanded().flatten(prefix: prefix, into: &result)
+                }
             case .element(let element):
                 // Single-element lists keep the parent's identity; siblings are disambiguated by index.
                 result.append((nodes.count == 1 ? prefix : prefix.appending(.index(index)), element))
             case .nested(let component, let list):
-                list.flatten(prefix: component.map { prefix.appending($0) } ?? prefix, into: &result)
+                list.flatten(prefix: component.map { prefix.appending($0) } ?? prefix, into: &result, collect: collect)
             case .dynamic(let component, let attribute):
-                attribute.value.flatten(prefix: component.map { prefix.appending($0) } ?? prefix, into: &result)
+                attribute.value.flatten(prefix: component.map { prefix.appending($0) } ?? prefix, into: &result, collect: collect)
             }
         }
     }
@@ -254,6 +293,8 @@ public struct ViewList {
     func mapElements(in subgraph: Subgraph, _ wrap: @escaping @MainActor (ViewListElement, Subgraph) -> ViewListElement) -> ViewList {
         var mapped = ViewList(nodes: nodes.map { node in
             switch node {
+            case .fixed(let rows):
+                return .nested(nil, rows.expanded().mapElements(in: subgraph, wrap))
             case .element(let element):
                 return .element(element.mapped(in: subgraph, wrap))
             case .nested(let component, let list):
@@ -279,7 +320,7 @@ public struct ViewList {
     var isStaticallyEmpty: Bool {
         nodes.allSatisfy {
             switch $0 {
-            case .element: return false
+            case .element, .fixed: return false
             case .nested(_, let list): return list.isStaticallyEmpty
             case .dynamic: return false
             }
@@ -292,6 +333,8 @@ public struct ViewList {
         guard lhs.nodes.count == rhs.nodes.count else { return false }
         for (l, r) in zip(lhs.nodes, rhs.nodes) {
             switch (l, r) {
+            case let (.fixed(left), .fixed(right)):
+                if left !== right { return false }
             case (.element, .element):
                 continue
             case let (.nested(lc, ll), .nested(rc, rl)):
@@ -306,16 +349,18 @@ public struct ViewList {
     }
 }
 
+typealias ViewListIDs = LazyMapCollection<Range<Int>, ViewListID>
+
 /// A lazy stack normally asks only for the first screen of positions. Keep
 /// the reverse index with this order, including while a transition still
 /// refers to the previous order. Each ID enters the index at most once.
 @MainActor
 final class ViewListPositions {
-    private let ids: [ViewListID]
+    private let ids: ViewListIDs
     private var positions: [ViewListID: Int] = [:]
     private var end = 0
 
-    init(_ ids: [ViewListID]) { self.ids = ids }
+    init(_ ids: ViewListIDs) { self.ids = ids }
 
     subscript(id: ViewListID) -> Int? {
         while true {
@@ -333,18 +378,72 @@ final class ViewListPositions {
 /// while only the visible part changes).
 @MainActor
 final class FlatViewList {
-    let ids: [ViewListID]
-    let elements: [ViewListElement]
-    let indexByID: ViewListPositions
+    /// Positions in a run refer to one item and sibling slot. Between runs
+    /// they index the ordinary elements after subtracting the skipped rows.
+    private struct Run {
+        let start: Int
+        let end: Int
+        let skipped: Int
+        let prefix: ViewListID
+        let rows: FixedViewRows
+    }
 
-    init(_ flat: [(ViewListID, ViewListElement)]) {
-        ids = flat.map(\.0)
-        indexByID = ViewListPositions(ids)
+    let ids: ViewListIDs
+    let indexByID: ViewListPositions
+    private let elements: [ViewListElement]
+    private let runs: [Run]
+
+    convenience init(_ list: ViewList) {
+        var flat: [(ViewListID, ViewListElement)] = []
+        var runs: [Run] = []
+        list.flatten(into: &flat) { ordinary, prefix, rows in
+            let start = ordinary + (runs.last?.skipped ?? 0)
+            let end = start + rows.width * rows.count
+            runs.append(Run(start: start, end: end, skipped: end - ordinary, prefix: prefix, rows: rows))
+        }
+        self.init(flat, runs: runs)
+    }
+
+    convenience init(_ flat: [(ViewListID, ViewListElement)]) { self.init(flat, runs: []) }
+
+    private init(_ flat: [(ViewListID, ViewListElement)], runs: [Run]) {
+        let ordinary = flat.map(\.0)
         elements = flat.map(\.1)
+        self.runs = runs
+        let count = ordinary.count + (runs.last?.skipped ?? 0)
+        ids = (0..<count).lazy.map { index in
+            guard let run = Self.run(at: index, in: runs) else { return ordinary[index] }
+            guard index < run.end else { return ordinary[index - run.skipped] }
+            let offset = index - run.start
+            return ViewListID(run.prefix.components + [.explicit(run.rows.id(offset / run.rows.width)), .index(offset % run.rows.width)])
+        }
+        indexByID = ViewListPositions(ids)
+    }
+
+    private static func run(at index: Int, in runs: [Run]) -> Run? {
+        var low = 0, high = runs.count
+        while low < high {
+            let mid = (low + high) / 2
+            if runs[mid].start > index { high = mid } else { low = mid + 1 }
+        }
+        return low > 0 ? runs[low - 1] : nil
     }
 
     var count: Int { ids.count }
-    subscript(index: Int) -> (ViewListID, ViewListElement) { (ids[index], elements[index]) }
+    var visited: Int { elements.count + runs.count }
+
+    private func element(at index: Int) -> ViewListElement {
+        guard let run = Self.run(at: index, in: runs) else { return elements[index] }
+        if index >= run.end { return elements[index - run.skipped] }
+        return run.rows.row(index - run.start)
+    }
+
+    func role(at index: Int) -> ListElementRole {
+        if let run = Self.run(at: index, in: runs), index < run.end { return .row }
+        return element(at: index).listRole
+    }
+
+    subscript(index: Int) -> (ViewListID, ViewListElement) { (ids[index], element(at: index)) }
 }
 
 /// Instantiates the elements of a `ViewList` as unary child views, keyed by identity.
@@ -444,11 +543,10 @@ final class ViewListContainer {
         if let filter {
             // A filtered (lazy) container keeps the flattened list in its own attribute: it changes
             // with the list only, while the filter (the viewport) changes on every scroll step.
-            let flatList = Attribute<FlatViewList>(inputs.subgraph, isEqual: { $0.ids == $1.ids }) {
-                var flat: [(ViewListID, ViewListElement)] = []
-                list.flatten(into: &flat)
-                inputs.tracer.counters.listElementVisits += flat.count
-                return FlatViewList(flat)
+            let flatList = Attribute<FlatViewList>(inputs.subgraph, isEqual: { $0.ids.elementsEqual($1.ids) }) {
+                let flat = FlatViewList(list)
+                inputs.tracer.counters.listElementVisits += flat.visited
+                return flat
             }
             flatList.setLabel("flat list \(inputs.path)")
             if usesFullListPositions { fullList = flatList }
@@ -655,16 +753,16 @@ final class ViewListContainer {
         if let flat = fullList?.value {
             guard let index = flat.indexByID[id] else { return ListItemPosition() }
             func role(_ i: Int) -> ListElementRole? {
-                guard flat.elements.indices.contains(i) else { return nil }
-                let role = flat.elements[i].listRole
-                if role == .row, flat.elements[index].listRole == .row,
+                guard flat.ids.indices.contains(i) else { return nil }
+                let role = flat.role(at: i)
+                if role == .row, flat.role(at: index) == .row,
                    flat.ids[i].footerlessSection != id.footerlessSection {
                     return .sectionGap
                 }
                 return role
             }
             return ListItemPosition(index: index, count: flat.count, previous: role(index - 1), next: role(index + 1),
-                                    first: flat.elements[0].listRole)
+                                    first: flat.role(at: 0))
         }
         let items = self.items.value
         guard let index = indexByID[id] else { return ListItemPosition() }

@@ -254,8 +254,8 @@ final class LazyStackState {
     let axis: Axis
     /// Explicit spacing; nil uses the views' own spacing (measured between built neighbours).
     let fixedSpacing: CGFloat?
-    private(set) var ids: [ViewListID] = []
-    private(set) var index = ViewListPositions([])
+    private(set) var ids: ViewListIDs = (0..<0).lazy.map { _ in ViewListID() }
+    private(set) lazy var index = ViewListPositions(ids)
     /// Measured sizes by identity (kept while a row is still in the data).
     private(set) var sizes: [ViewListID: CGFloat] = [:]
     /// Spacing before an element (from its previous neighbour), once both were built.
@@ -286,7 +286,7 @@ final class LazyStackState {
         guard flat !== flatList else { return }
         flatList = flat
         let newIDs = flat.ids
-        guard newIDs != ids else { return }
+        guard !newIDs.elementsEqual(ids) else { return }
         let newIndex = flat.indexByID
         sizes = sizes.filter { newIndex[$0.key] != nil }
         gaps = gaps.filter { id, _ in

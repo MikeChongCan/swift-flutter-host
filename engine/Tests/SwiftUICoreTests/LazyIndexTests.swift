@@ -1,4 +1,6 @@
 import Testing
+import Foundation
+import SwiftUIHeadless
 @testable import _SwiftUICore
 
 @MainActor
@@ -37,5 +39,59 @@ struct LazyIndexTests {
         #expect(list.indexByID[id(-1)] == nil)
         #expect(list.indexByID[id(4)] == 4)
         #expect(FlatViewList([]).indexByID[id(0)] == nil)
+    }
+
+    @Test
+    func separatedRunsPreserveSlotsAndSkipHiddenFactories() {
+        var visits: [Int] = []
+        var made: [Int] = []
+        let item = ViewListElement { _ in fatalError("Unexpected mount") }
+        func rows(_ count: Int, width: Int, start: Int) -> ViewList {
+            let rows = FixedViewRows(count: count, width: width, id: {
+                visits.append(start + $0)
+                return AnyHashable(start + $0)
+            }, item: { offset in
+                made.append(start + offset)
+                return ViewList(nodes: (0..<width).map { .nested(.index($0), ViewList(element: item)) })
+            })
+            return ViewList(nodes: [.fixed(rows)])
+        }
+        let list = ViewList(nodes: [
+            .nested(.index(0), ViewList(element: item)),
+            .nested(.index(1), rows(1000, width: 2, start: 0)),
+            .nested(.index(2), ViewList(element: item)),
+            .nested(.index(3), rows(5000, width: 3, start: 1000)),
+            .nested(.index(4), ViewList(element: item))
+        ])
+        let flat = FlatViewList(list)
+        #expect(flat.count == 17_003)
+        #expect(visits.isEmpty && made.isEmpty)
+        #expect(flat[2001].0 == ViewListID([.index(2)]))
+        #expect(flat[2002].0 == ViewListID([.index(3), .explicit(1000), .index(0)]))
+        #expect(flat[17001].0 == ViewListID([.index(3), .explicit(5999), .index(2)]))
+        #expect(flat[17002].0 == ViewListID([.index(4)]))
+        #expect(flat[2].0 == ViewListID([.index(1), .explicit(0), .index(1)]))
+        #expect(made == [1000, 5999, 0])
+        #expect(visits == made)
+    }
+
+    @Test
+    func openingAStackVisitsOnlyTheFirstWindowOfTupleSlots() {
+        let host = TestHost(ScrollView {
+            LazyVStack(spacing: 0) {
+                Text("Top").frame(height: 20)
+                ForEach(0..<5000, id: \.self) { id in
+                    Text("A \(id)").frame(height: 20)
+                    Text("B \(id)").frame(height: 20)
+                }
+                Text("Bottom").frame(height: 20)
+            }
+        }, size: CGSize(width: 300, height: 200), interfaceFamily: .phone)
+        #expect(host.texts.contains("Top") && host.texts.contains("A 0"))
+        #expect(host.graph.tracer.counters.listElementVisits < 1000)
+        host.scroll(to: CGPoint(x: 0, y: 200_000))
+        #expect(host.texts.contains("Bottom") && host.texts.contains("B 4999"))
+        host.scroll(to: .zero)
+        #expect(host.texts.contains("Top") && host.texts.contains("A 0"))
     }
 }
