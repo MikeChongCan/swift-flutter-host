@@ -461,7 +461,7 @@ import javax.crypto.spec.GCMParameterSpec;
 
   private void syncDirectory() throws IOException {
     try {
-      FileDescriptor descriptor = Os.open(directory.getAbsolutePath(), OsConstants.O_RDONLY | OsConstants.O_DIRECTORY, 0);
+      FileDescriptor descriptor = Os.open(directory.getAbsolutePath(), OsConstants.O_RDONLY, 0);
       try { Os.fsync(descriptor); }
       finally { Os.close(descriptor); }
     } catch (ErrnoException error) { throw new IOException("background transfer directory sync failed", error); }

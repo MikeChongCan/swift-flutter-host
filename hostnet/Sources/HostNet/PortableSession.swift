@@ -28,6 +28,9 @@ public final class URLSession: FoundationNetworking.URLSession, @unchecked Senda
         // The runtime merges additional headers again on every hop. Move the
         // default onto the first request only and leave the caller's copy intact.
         let settings = configuration.copy() as! FoundationNetworking.URLSessionConfiguration
+#if os(Android)
+        settings.identifier = configuration.identifier
+#endif
         let headers = settings.httpAdditionalHeaders ?? [:]
         let keys = headers.keys.filter { ($0 as? String)?.lowercased() == "authorization" }
         authorization = keys.first.flatMap { headers[$0] as? String }
