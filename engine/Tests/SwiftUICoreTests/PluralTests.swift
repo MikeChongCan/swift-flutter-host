@@ -111,8 +111,8 @@ struct PluralTests {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
         let catalog = """
-            {"sourceLanguage":"en","version":"1.0","strings":{
-                "Catalog %1$@ %2$lld":{"localizations":{"en":{"variations":{"plural":{
+            {"sourceLanguage":"fr","version":"1.0","strings":{
+                "Catalog %1$@ %2$lld":{"localizations":{"fr":{"variations":{"plural":{
                     "one":{"stringUnit":{"value":"One %1$@ %2$lld"}},
                     "other":{"stringUnit":{"value":"Many %1$@ %2$lld"}}
                 }}}}}
@@ -120,10 +120,14 @@ struct PluralTests {
             """
         try catalog.write(to: root.appendingPathComponent("Localizable.xcstrings"), atomically: true, encoding: .utf8)
         let bundle = try #require(Bundle(url: root))
-        let translation = try #require(LocalizedBundle.translation(
-            in: bundle, key: "Catalog %1$@ %2$lld", table: nil, locale: Locale(identifier: "en"), fallbackForMissingKey: false))
-        let format = translation.format { $0 == 1 ? 1 : nil }
-        #expect(String(format: format, "Depot", 1 as Int64) == "One Depot 1")
+        #expect(bundle.infoDictionary?["CFBundleDevelopmentRegion"] == nil)
+        // A matching language reads the catalog directly. An unavailable one uses its declared source language.
+        for locale in [Locale(identifier: "fr_CA"), Locale(identifier: "ja")] {
+            let translation = try #require(LocalizedBundle.translation(
+                in: bundle, key: "Catalog %1$@ %2$lld", table: nil, locale: locale, fallbackForMissingKey: false))
+            let format = translation.format { $0 == 1 ? 1 : nil }
+            #expect(String(format: format, "Depot", 1 as Int64) == "One Depot 1")
+        }
     }
 
     @Test func readsTablesInBundles() throws {
@@ -143,6 +147,7 @@ struct PluralTests {
         try PropertyListSerialization.data(fromPropertyList: table, format: .xml, options: 0)
             .write(to: english.appendingPathComponent("Localizable.stringsdict"))
         let bundle = try #require(Bundle(url: root))
+        #expect(bundle.infoDictionary?["CFBundleDevelopmentRegion"] == nil)
         let german = Locale(identifier: "de")
         let found = LocalizedBundle.translation(
             in: bundle, key: "%lld servers", table: nil, locale: german, fallbackForMissingKey: true)

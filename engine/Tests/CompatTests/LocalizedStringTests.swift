@@ -36,5 +36,16 @@ struct LocalizedStringTests {
         #expect(String(localized: "greeting.key", defaultValue: "Hello \(name)") == "Hallo Code")
         #expect(String(localized: "Untranslated") == "Untranslated")
     }
+
+    @Test func bundleWithoutCatalogOrDevelopmentRegionUsesTheDefault() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("strings-\(UUID().uuidString).bundle")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let bundle = try #require(Bundle(url: root))
+        #expect(bundle.infoDictionary?["CFBundleDevelopmentRegion"] == nil)
+        #expect(String(localized: "Title", defaultValue: "Default", bundle: bundle) == "Default")
+        let resource = LocalizedStringResource("Title", defaultValue: "Default", bundle: .atURL(root))
+        #expect(String(localized: resource) == "Default")
+    }
 }
 #endif

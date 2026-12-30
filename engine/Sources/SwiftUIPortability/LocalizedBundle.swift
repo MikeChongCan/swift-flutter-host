@@ -47,7 +47,6 @@ package enum LocalizedBundle {
         if let catalog {
             languages += catalog.languages
         }
-        let development = bundle.developmentLocalization ?? catalog?.sourceLanguage ?? "en"
         let preferred = locale.map { names(for: $0.identifier) } ?? bundle.preferredLocalizations
         let candidates = preferred.compactMap { match($0, in: languages) }
         if let language = candidates.first {
@@ -56,6 +55,9 @@ package enum LocalizedBundle {
             }
             if !fallbackForMissingKey { return nil }
         }
+        // Corelibs Foundation's developmentLocalization getter traps when the metadata key is missing.
+        let declared = bundle.infoDictionary?["CFBundleDevelopmentRegion"] as? String
+        let development = declared ?? catalog?.sourceLanguage ?? "en"
         for language in [match(development, in: languages), match("Base", in: languages)].compactMap({ $0 })
         where language != candidates.first {
             if let found = translation(in: root, key: key, table: name, language: language, catalog: catalog) {
