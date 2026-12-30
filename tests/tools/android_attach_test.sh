@@ -102,6 +102,13 @@ class SwiftHostPlugin {
     static int myTid() { return 1; }
     static int myPid() { return 1; }
   }
+  static class BackgroundTransfers {
+    static int count;
+    static void attach(Context context) {
+      if (packagedLoads == 0) throw new AssertionError("transfers attached before native load");
+      count++;
+    }
+  }
   static class SystemServices { static Object context; }
   static class SystemTimeZone {
     static void detach(ActivityPluginBinding binding) {}
@@ -172,6 +179,7 @@ JAVA
     if (connected != activity) throw new AssertionError("missing owner after rotation");
     select(null);
     if (connected != null) throw new AssertionError("owner after close");
+    if (BackgroundTransfers.count != 1) throw new AssertionError("transfer bridge must attach once per process");
     if (folders != 1 || registrations != 1)
       throw new AssertionError("folder setup " + folders + ", native registration " + registrations);
     if (SystemServices.context != second || refreshes != 2)

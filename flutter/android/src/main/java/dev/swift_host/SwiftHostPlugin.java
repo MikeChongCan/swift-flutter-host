@@ -68,6 +68,7 @@ public final class SwiftHostPlugin implements FlutterPlugin, ActivityAware {
     if (!libraryReady) {
       StartupTrace.enableNative();
       SwiftLibraryLoader.load(binding.getApplicationContext(), libraryName(binding.getApplicationContext()));
+      BackgroundTransfers.attach(binding.getApplicationContext());
       libraryReady = true;
     }
     startupNetworks = Networks.prepare();
