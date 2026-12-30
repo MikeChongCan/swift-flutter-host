@@ -137,6 +137,7 @@ final class Capture implements LifecycleEventObserver, PluginRegistry.RequestPer
       case "camera.status":
         if (!findRear()) return value(3);
         if (allowed()) return value(1);
+        if (!CameraOutput.declaresCamera(activity)) return value(3);
         // A first denial is already a decision, even when Android permits another request.
         boolean denied = activity.getPreferences(Context.MODE_PRIVATE).getBoolean(CAMERA, false)
             || activity.shouldShowRequestPermissionRationale(CAMERA);
@@ -144,9 +145,17 @@ final class Capture implements LifecycleEventObserver, PluginRegistry.RequestPer
       case "camera.request":
         if (!findRear()) permission(false);
         else if (allowed()) permission(true);
-        else {
-          activity.requestPermissions(new String[]{CAMERA}, REQUEST);
+        else if (!CameraOutput.declaresCamera(activity)) {
+          Log.w("swift_host", "AVCaptureDevice: the app manifest has no CAMERA permission");
+          permission(false);
+        } else if (!asking) {
           asking = true;
+          try {
+            activity.requestPermissions(new String[]{CAMERA}, REQUEST);
+          } catch (RuntimeException error) {
+            Log.w("swift_host", "AVCaptureDevice: could not ask for camera access");
+            permission(false);
+          }
         }
         return value(1);
       case "camera.available": return value(findRear() ? 1 : 0);

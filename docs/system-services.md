@@ -188,6 +188,8 @@ For `.https(host:path:)`, put `android:autoVerify="true"` on the filter and spec
 
 `UIImagePickerController` with `.camera` uses the system camera app. If the app declares CAMERA, the host requests it when necessary. Denial reports the reason and calls the cancel delegate. Without that declaration, Android delegates capture without giving the host camera access. The camera receives a temporary writable URI. The host revokes it on return and deletes the file after reading it. The full image retains JPEG orientation. Editing and other media types are reported.
 
+`AVCaptureDevice` uses the camera directly. Declare `android.permission.CAMERA` in the app manifest. Without it, authorization is `.restricted` and a request returns false with a diagnostic. A user denial gives `.denied`. The photo picker uses its own URI grants.
+
 On the activities page try denial, grant and Back. Take both portrait and landscape pictures. Check the preview, dimensions and orientation, then inspect the share preview.
 
 ## Large content and launcher actions
