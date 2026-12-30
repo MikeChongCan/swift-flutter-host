@@ -650,12 +650,9 @@ extension ResolvedImage {
 extension AccessibilityProperties {
     var unsupportedParts: [String] {
         var parts: [String] = []
-        if !inputLabels.isEmpty { parts.append("accessibilityInputLabels: voice aliases") }
         if respondsToUserInteraction != nil { parts.append("accessibilityRespondsToUserInteraction") }
         if textContentType != nil { parts.append("accessibilityTextContentType") }
-        // The engine turns the entries of a rotor into custom content.
-        if !customContent.isEmpty { parts.append("accessibilityCustomContent: rotor") }
-        if activationPoint != nil { parts.append("accessibilityActivationPoint") }
+        if activationPoint != nil || absoluteActivationPoint != nil { parts.append("accessibilityActivationPoint") }
         if dragPoint != nil || dropPoint != nil { parts.append("accessibilityDragPoint, accessibilityDropPoint") }
         if linkedGroup != nil { parts.append("accessibilityLinkedGroup") }
         if labeledPair != nil { parts.append("accessibilityLabeledPair") }

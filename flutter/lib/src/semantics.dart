@@ -6,6 +6,7 @@ import 'package:flutter/widgets.dart';
 
 import 'host.dart';
 import 'scene.dart';
+import 'services.dart';
 import 'text.dart';
 
 /// What an action of the app is for (Wire.AccessibilityAction).
@@ -87,6 +88,7 @@ class SpokenElement {
   bool isScrolledAway = false;
   String label = '';
   final childHints = <String>[];
+  final childDetails = <WireAccessibility>[];
 
   String get spokenLabel => _said?.spokenLabel(label) ?? label;
   String get spokenHint => [if (_said?.spokenHint case final hint? when hint.isNotEmpty) hint, ...childHints].join(', ');
@@ -173,6 +175,23 @@ class SpokenElement {
         action = CustomSemanticsAction(label: '$name $count');
       }
       named[action] = run(deed)!;
+    }
+    for (final details in [if (said != null) said, ...childDetails]) {
+      // Give voice and switch users named actions. Preserve explicit actions
+      // when an app uses the same name for more than one purpose.
+      if (config.onTap case final activate? when isEnabled) {
+        for (final label in details.inputLabels) {
+          if (label.trim().isNotEmpty && label != spoken) {
+            named.putIfAbsent(CustomSemanticsAction(label: label), () => activate);
+          }
+        }
+      }
+      for (final (label, value, _) in details.customContent) {
+        final message = [label, value].where((part) => part.trim().isNotEmpty).join(', ');
+        if (message.isNotEmpty) {
+          named.putIfAbsent(CustomSemanticsAction(label: message), () => () => AnnouncementRequest(message).perform());
+        }
+      }
     }
     if (node.scroll case final scroll? when scroll.canRefresh && !scroll.isRefreshing && isEnabled) {
       named[const CustomSemanticsAction(label: 'Refresh')] = () => host.releaseScroll(node, -60);
@@ -340,7 +359,7 @@ class _Reader {
       } else {
         final words = <String>[], details = <String>[];
         for (final child in node.children) {
-          _collect(child, words, others, withControls: combines, details: details, hints: stop.childHints);
+          _collect(child, words, others, withControls: combines, details: details, hints: stop.childHints, actions: stop.childDetails);
         }
         final name = node.ownName ?? words.join(', ');
         stop.label = [if (name.isNotEmpty) name, ...details].join(', ');
@@ -432,6 +451,7 @@ class _Reader {
     required bool withControls,
     List<String>? details,
     List<String>? hints,
+    List<WireAccessibility>? actions,
   }) {
     if (node._isSilent) return;
     if (withControls) {
@@ -447,11 +467,12 @@ class _Reader {
       if (own.trim().isNotEmpty) words.add(own);
     } else if (!(node.accessibility?.ignoresChildren ?? false)) {
       for (final child in node.children) {
-        _collect(child, words, controls, withControls: withControls, details: details, hints: hints);
+        _collect(child, words, controls, withControls: withControls, details: details, hints: hints, actions: actions);
       }
     }
     if (value != null && value.isNotEmpty) words.add(value);
     if (node.accessibility case final said?) {
+      if (said.inputLabels.isNotEmpty || said.customContent.isNotEmpty) actions?.add(said);
       final detail = said.spokenLabel('');
       if (detail.isNotEmpty) details?.add(detail);
       if (said.spokenHint.isNotEmpty) hints?.add(said.spokenHint);

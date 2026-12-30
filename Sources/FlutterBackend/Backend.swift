@@ -910,6 +910,11 @@ public final class FlutterBackend: RenderBackend {
         var diagnostics = properties
         // Flutter uses this trait on editors for the keyboard's Search action.
         if case .textField = node.content { diagnostics.addedTraits.remove(.isSearchField) }
+        // The engine uses the point when synthesizing accessible touch gestures.
+        if node.actions.touch != nil {
+            diagnostics.activationPoint = nil
+            diagnostics.absoluteActivationPoint = nil
+        }
         for part in diagnostics.unsupportedParts { report(part, node) }
         begin(.accessibility, (view as! SceneNode).id)
         operations.accessibility(properties)

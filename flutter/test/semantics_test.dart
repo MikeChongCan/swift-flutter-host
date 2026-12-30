@@ -208,7 +208,12 @@ void main() {
       ..string('Quiet')
       ..u8(0)
       ..children(0, [1]));
-    expect(find1(tester, 'Run, Count, Three').hint, 'Go, Note, Quiet, Start, Begin');
+    final run = find1(tester, 'Run, Count, Three');
+    expect(run.hint, 'Go, Note, Quiet, Start, Begin');
+    final names = run.getSemanticsData().customSemanticsActionIds!.map((id) => CustomSemanticsAction.getAction(id)!.label);
+    expect(names, containsAll(['Start', 'Begin', 'Count, Three', 'Note, Quiet']));
+    perform(run, SemanticsAction.customAction, CustomSemanticsAction.getIdentifier(const CustomSemanticsAction(label: 'Start')));
+    expect(library.events, contains('primary 1'));
     handle.dispose();
   });
 

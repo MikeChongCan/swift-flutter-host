@@ -1801,7 +1801,7 @@ struct Batch {
         }), 100)
         #expect(batch.reports.sorted() == [
             "accessibility trait playsSound", "accessibilityAction magicTap", "accessibilityActivationPoint",
-            "accessibilityCustomContent: rotor", "accessibilityInputLabels: voice aliases", "accessibilityZoomAction",
+            "accessibilityZoomAction",
         ])
         #expect(batch.inputLabels.values.first == ["b"])
         #expect(batch.customContent.values.first?.first?.value == "d")

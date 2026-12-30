@@ -56,7 +56,8 @@ extension PlatformEffectModifier {
                 let first = current.value
                 let request = first.following.reduce(first) { $0.combining($1) }
                 let size = geometry.value.size
-                let center = CGPoint(x: size.width / 2, y: size.height / 2)
+                let point = value.activationPoint ?? .center
+                let center = value.absoluteActivationPoint ?? CGPoint(x: size.width * point.x, y: size.height * point.y)
                 func add(_ kind: AccessibilityActionHandler.Kind, _ action: TouchRequirements.Action,
                          delta: CGSize = .zero, scale: Double? = nil) {
                     guard !value.actions.contains(where: { $0.kind == kind }) else { return }
