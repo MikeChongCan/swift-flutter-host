@@ -43,6 +43,7 @@ public struct ToolbarEntry {
     public let environment: EnvironmentValues
     /// Native representation for plain buttons; nil for other content.
     public let button: ToolbarButton?
+    public internal(set) var visibilityPriority: ToolbarItemVisibilityPriority?
     /// Item of a split view's sidebar column.
     public var isSidebarItem = false
     /// The window's search field (`searchable`); `content` renders it.
@@ -87,6 +88,7 @@ extension ToolbarEntry: Equatable {
             && lhs.search?.text == rhs.search?.text && lhs.search?.prompt == rhs.search?.prompt
             && lhs.hostedSearch == rhs.hostedSearch
             && lhs.isOverflowMenu == rhs.isOverflowMenu
+            && lhs.visibilityPriority == rhs.visibilityPriority
             && lhs.isPhoneSearchPrincipal == rhs.isPhoneSearchPrincipal
             && lhs.environment.toolbarLabelStyle == rhs.environment.toolbarLabelStyle
             && (lhs.environment.windowToolbarLabelSource?.binding == nil) == (rhs.environment.windowToolbarLabelSource?.binding == nil)
@@ -172,9 +174,44 @@ extension ToolbarContent {
     /// The toolbar's shared glass is the platform's; items draw as given.
     public func sharedBackgroundVisibility(_ visibility: Visibility) -> some ToolbarContent { _noteUnsupported(self, visibility != .automatic) }
 
+    public func visibilityPriority(_ priority: ToolbarItemVisibilityPriority) -> some ToolbarContent {
+        PrioritizedToolbarContent(content: self, priority: priority)
+    }
+
     public func _toolbarItems(into items: inout [(ToolbarItemPlacement, any View)]) {
         body._toolbarItems(into: &items)
     }
+}
+
+private struct PrioritizedToolbarContent<Content: ToolbarContent>: ToolbarContent, ToolbarParts {
+    let content: Content
+    let priority: ToolbarItemVisibilityPriority
+    var body: Never { fatalError("PrioritizedToolbarContent is primitive toolbar content") }
+
+    var toolbarParts: [ToolbarPart] {
+        let parts = (content as? any ToolbarParts)?.toolbarParts ?? [content._toolbarItems]
+        return parts.map { collect in
+            { items in
+                let start = items.endIndex
+                collect(&items)
+                for index in start..<items.endIndex {
+                    let item = items[index].1
+                    items[index].1 = PrioritizedToolbarItem(content: (item as? PrioritizedToolbarItem)?.content ?? item,
+                                                            priority: priority)
+                }
+            }
+        }
+    }
+
+    func _toolbarItems(into items: inout [(ToolbarItemPlacement, any View)]) {
+        for collect in toolbarParts { collect(&items) }
+    }
+}
+
+private struct PrioritizedToolbarItem: View {
+    let content: any View
+    let priority: ToolbarItemVisibilityPriority
+    var body: some View { AnyView(erasing: content) }
 }
 
 /// Customizable toolbar content (`.toolbar(id:)`) is treated like plain toolbar content.
@@ -509,6 +546,7 @@ private struct _ToolbarModifier: ViewModifier {
     func body(content: Content) -> some View {
         var entries: [ToolbarEntry] = []
         var titleMenu: ToolbarMenuContent?
+        var hasPriorityOnMenu = false
         let labelSource = environment.windowToolbarLabelSource
         var toolbarEnvironment = environment
         toolbarEnvironment.toolbarLabelStyle = labelSource?.style ?? .automatic
@@ -516,13 +554,16 @@ private struct _ToolbarModifier: ViewModifier {
             var collected: [(ToolbarItemPlacement, any View)] = []
             collect(&collected)
             for (index, item) in collected.enumerated() {
+                let prioritized = item.1 as? PrioritizedToolbarItem
+                let view = prioritized?.content ?? item.1
                 let id = environment.interfaceFamily == .phone ? "\(phoneSite).\(slot).\(index)" : "\(site).\(entries.count)"
                 var itemEnvironment = toolbarEnvironment
                 if item.0 == .keyboard {
                     itemEnvironment.toolbarLabelStyle = nil
                     itemEnvironment.windowToolbarLabelSource = nil
                 }
-                if let menu = item.1 as? ToolbarSpecialMenu {
+                if let menu = view as? ToolbarSpecialMenu {
+                    hasPriorityOnMenu = hasPriorityOnMenu || prioritized != nil
                     let payload = ToolbarMenuContent(content: menu.content, environment: environment)
                     if menu.kind == .title {
                         titleMenu = titleMenu ?? payload
@@ -534,13 +575,20 @@ private struct _ToolbarModifier: ViewModifier {
                         entries.append(entry)
                     }
                 } else {
-                    let itemContent = AnyView(erasing: item.1)
+                    let itemContent = AnyView(erasing: view)
                     let displayed = environment.interfaceFamily == .desktop && itemEnvironment.windowToolbarLabelSource != nil
                         ? AnyView(itemContent.modifier(ToolbarItemLabelAppearance(style: itemEnvironment.toolbarLabelStyle))) : itemContent
-                    entries.append(ToolbarEntry(id: id, placement: item.0, content: displayed, environment: itemEnvironment,
-                                                button: _toolbarButton(for: item.1, environment: environment)))
+                    var entry = ToolbarEntry(id: id, placement: item.0, content: displayed, environment: itemEnvironment,
+                                             button: _toolbarButton(for: view, environment: environment))
+                    entry.visibilityPriority = prioritized?.priority
+                    entries.append(entry)
                 }
             }
+        }
+        let unsupportedPhonePriority = environment.interfaceFamily == .phone && entries.contains { entry in
+            guard entry.visibilityPriority != nil else { return false }
+            return environment.phoneBarMode == nil || entry.phoneOverflowTitle == nil
+                || (entry.phonePlacement != .leading && entry.phonePlacement != .trailing)
         }
         // Items of this `.toolbar` come before those of `.toolbar`s inside the content.
         let keyboard = environment.interfaceFamily == .phone ? entries.filter { $0.placement == .keyboard } : []
@@ -551,6 +599,8 @@ private struct _ToolbarModifier: ViewModifier {
             .transformPreference(PhoneToolbarConfigurationKey.self) { $0.titleMenu = $0.titleMenu ?? titleMenu }
             ._unsupported(environment.interfaceFamily == .phone && labelSource?.binding != nil && !entries.isEmpty,
                           "windowToolbarLabelStyle system customization")
+            ._unsupported(hasPriorityOnMenu, "visibilityPriority on a toolbar menu container")
+            ._unsupported(unsupportedPhonePriority, "visibilityPriority outside phone navigation bar actions with titles")
     }
 }
 
@@ -592,6 +642,7 @@ extension View {
         let content = AnyView(SidebarToolbarContent(items: sidebarItems))
         return transformEnvironment(\._tabSidebarExtras) { $0.toolbar = content }
             ._unsupported(unsupported, "contentToolbar placement inside a tab sidebar")
+            ._unsupported(items.contains { $0.1 is PrioritizedToolbarItem }, "visibilityPriority inside a tab sidebar")
     }
 
     public func toolbarRole(_ role: ToolbarRole) -> some View {

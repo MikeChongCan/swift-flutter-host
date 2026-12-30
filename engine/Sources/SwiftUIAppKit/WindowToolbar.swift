@@ -28,6 +28,8 @@ final class WindowToolbarController: NSObject, NSToolbarDelegate {
     private var identifiers: [NSToolbarItem.Identifier] = []
     private var entries: [NSToolbarItem.Identifier: ToolbarEntry] = [:]
     private var hostedViews: [NSToolbarItem.Identifier: NSHostingView<AnyView>] = [:]
+    private var visibilityPriorities: [ToolbarItemVisibilityPriority: NSToolbarItem.VisibilityPriority] = [:]
+    private var reportedUnsupportedPriority = false
 
     static let toggleSidebar = NSToolbarItem.Identifier("SwiftUI.toggleSidebar")
     static let sidebarSpacer = NSToolbarItem.Identifier("SwiftUI.sidebarSpacer")
@@ -157,6 +159,16 @@ final class WindowToolbarController: NSObject, NSToolbarDelegate {
             defer { seenSearch = true }
             return !seenSearch
         }
+        let priorities = Set(items.compactMap { $0.button == nil ? nil : $0.visibilityPriority }).union([.automatic]).sorted()
+        let standardIndex = priorities.firstIndex(of: .automatic) ?? 0
+        let standardPriority = NSToolbarItem.VisibilityPriority.standard.rawValue
+        visibilityPriorities = Dictionary(uniqueKeysWithValues: priorities.enumerated().map { index, priority in
+            (priority, NSToolbarItem.VisibilityPriority(rawValue: standardPriority + index - standardIndex))
+        })
+        if !reportedUnsupportedPriority && items.contains(where: { $0.visibilityPriority != nil && $0.button == nil }) {
+            reportedUnsupportedPriority = true
+            print("[SwiftUI] visibilityPriority needs a native menu action in an AppKit toolbar.")
+        }
         func add(_ entry: ToolbarEntry) {
             let id = NSToolbarItem.Identifier("SwiftUI.item.\(entry.id)")
             newEntries[id] = entry
@@ -277,6 +289,8 @@ final class WindowToolbarController: NSObject, NSToolbarDelegate {
     }
 
     private func configure(_ item: NSToolbarItem, with entry: ToolbarEntry) {
+        let priority = entry.button.flatMap { _ in visibilityPriorities[entry.visibilityPriority ?? .automatic] } ?? .standard
+        if item.visibilityPriority != priority { item.visibilityPriority = priority }
         if let button = entry.button {
             item.view = nil
             if let name = button.systemImage {
