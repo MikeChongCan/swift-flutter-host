@@ -589,11 +589,16 @@ extension AppStorage: _DynamicPropertyInstallable {
         let box = AppStorageBox(location: StoredLocation(attribute: attribute))
         box.store = store
         let captured = UncheckedSendable((store: store, key: key, read: read, defaultValue: defaultValue))
-        box.observer = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: store, queue: .main) { [weak attribute] _ in
+        let refresh: @Sendable () -> Void = { [weak attribute] in
             MainActor.assumeIsolated {
                 let c = captured.value
                 attribute?.setValue(c.read(c.store, c.key) ?? c.defaultValue)
             }
+        }
+        // Another instance for the same suite can write this key.
+        box.observer = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: nil) { _ in
+            if Thread.isMainThread { refresh() }
+            else { DispatchQueue.main.async(execute: refresh) }
         }
         let observer = box.observer
         context.subgraph.onDestroy { if let observer { NotificationCenter.default.removeObserver(observer) } }
