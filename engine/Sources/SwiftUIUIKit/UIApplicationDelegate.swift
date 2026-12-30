@@ -7,7 +7,12 @@ public protocol UIApplicationDelegate: AnyObject {
     /// must be `final` or have a `required init()`. And so only the methods are on the main actor, not the whole class as with Apple's: a class
     /// on an actor does not inherit an initializer that fits.
     init()
+    @MainActor func application(_ application: UIApplication, willFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool
     @MainActor func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool
+    @MainActor func applicationWillEnterForeground(_ application: UIApplication)
+    @MainActor func applicationDidBecomeActive(_ application: UIApplication)
+    @MainActor func applicationWillResignActive(_ application: UIApplication)
+    @MainActor func applicationDidEnterBackground(_ application: UIApplication)
     @MainActor func application(_ application: UIApplication, configurationForConnecting connectingSceneSession: UISceneSession, options: UIScene.ConnectionOptions) -> UISceneConfiguration
     @MainActor func application(_ application: UIApplication, performActionFor shortcutItem: UIApplicationShortcutItem, completionHandler: @escaping (Bool) -> Void)
     @MainActor func application(_ application: UIApplication, handleEventsForBackgroundURLSession identifier: String, completionHandler: @escaping () -> Void)
@@ -18,7 +23,12 @@ public protocol UIApplicationDelegate: AnyObject {
 
 @MainActor
 extension UIApplicationDelegate {
+    public func application(_ application: UIApplication, willFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool { true }
     public func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool { true }
+    public func applicationWillEnterForeground(_ application: UIApplication) {}
+    public func applicationDidBecomeActive(_ application: UIApplication) {}
+    public func applicationWillResignActive(_ application: UIApplication) {}
+    public func applicationDidEnterBackground(_ application: UIApplication) {}
     public func application(_ application: UIApplication, configurationForConnecting connectingSceneSession: UISceneSession, options: UIScene.ConnectionOptions) -> UISceneConfiguration {
         UISceneConfiguration(name: nil, sessionRole: connectingSceneSession.role)
     }
@@ -51,21 +61,44 @@ public struct UIApplicationDelegateAdaptor<DelegateType: NSObject & UIApplicatio
             UIApplication.shared.connectShortcuts()
             #endif
         }
-        AppRuntime._whenLaunched { _ = delegate.application(.shared, didFinishLaunchingWithOptions: nil) }
+        AppRuntime._whenLaunched {
+            _ = delegate.application(.shared, willFinishLaunchingWithOptions: nil)
+            _ = delegate.application(.shared, didFinishLaunchingWithOptions: nil)
+            UIApplication.shared.finishLaunch()
+        }
     }
 }
 
 public final class UISceneConfiguration: NSObject {
     public let name: String?
     public let role: UISceneSession.Role
-    /// Made for each window. Any other class than a `UIWindowSceneDelegate` is ignored and reported.
+    /// Made for each window. Any class that does not conform to `UISceneDelegate` is ignored and reported.
     public var delegateClass: AnyClass?
     public init(name: String?, sessionRole: UISceneSession.Role) { (self.name, role) = (name, sessionRole) }
 }
 
-public protocol UIWindowSceneDelegate: AnyObject {
+public protocol UISceneDelegate: AnyObject {
     /// The scene makes it. The class must be `final` or have a `required init()`.
     init()
+    @MainActor func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions)
+    @MainActor func sceneWillEnterForeground(_ scene: UIScene)
+    @MainActor func sceneDidBecomeActive(_ scene: UIScene)
+    @MainActor func sceneWillResignActive(_ scene: UIScene)
+    @MainActor func sceneDidEnterBackground(_ scene: UIScene)
+    @MainActor func sceneDidDisconnect(_ scene: UIScene)
+}
+
+@MainActor
+extension UISceneDelegate {
+    public func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {}
+    public func sceneWillEnterForeground(_ scene: UIScene) {}
+    public func sceneDidBecomeActive(_ scene: UIScene) {}
+    public func sceneWillResignActive(_ scene: UIScene) {}
+    public func sceneDidEnterBackground(_ scene: UIScene) {}
+    public func sceneDidDisconnect(_ scene: UIScene) {}
+}
+
+public protocol UIWindowSceneDelegate: UISceneDelegate {
     /// The Android launcher sends dynamic shortcut taps here.
     @MainActor func windowScene(_ windowScene: UIWindowScene, performActionFor shortcutItem: UIApplicationShortcutItem, completionHandler: @escaping (Bool) -> Void)
 }

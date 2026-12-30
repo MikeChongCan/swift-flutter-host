@@ -68,11 +68,16 @@ public final class Session {
         graph.setProposedSize(ProposedViewSize(size))
         let classes = Self.sizeClasses(for: size)
         graph.setEnvironment {
+            #if !os(Android)
             $0.scenePhase = phase.value
+            #endif
             $0.displayScale = pixelRatio
             $0.horizontalSizeClass = classes.horizontal
             $0.verticalSizeClass = classes.vertical
         }
+        #if os(Android)
+        UIWindow.setPhase(phase.value, in: graph)
+        #endif
         // Weak: the app may keep something of the graph after the session has ended.
         graph.clock = { [weak self] in self?.clock ?? sf_monotonic_time() }
         backend.unsupported = { [weak self] name, place, isNew in
@@ -83,6 +88,9 @@ public final class Session {
     }
 
     func tearDown() {
+        #if os(Android)
+        UIWindow.disconnect(from: graph)
+        #endif
         // An escaped backend must never measure with a retired isolate's callback.
         (backend.measurer as? DartTextMeasurer)?.close()
         field = nil
@@ -294,7 +302,11 @@ public final class Session {
         if isPhaseUnseen { step(at: sf_monotonic_time()) }
         if phase != .active { graph.graph.handlingEvent { graph.receiveModifierFlags([]) } }
         isPhaseUnseen = true
+        #if os(Android)
+        UIWindow.setPhase(phase.value, in: graph)
+        #else
         graph.setEnvironment { $0.scenePhase = phase.value }
+        #endif
         let wasVisible = isVisible
         isVisible = phase != .background
         if wasVisible && !isVisible {

@@ -144,6 +144,13 @@ open class UIScene: UIResponder {
         public let shortcutItem: UIApplicationShortcutItem? = nil
     }
 
+    public nonisolated static let willConnectNotification = Notification.Name("UISceneWillConnectNotification")
+    public nonisolated static let willEnterForegroundNotification = Notification.Name("UISceneWillEnterForegroundNotification")
+    public nonisolated static let didActivateNotification = Notification.Name("UISceneDidActivateNotification")
+    public nonisolated static let willDeactivateNotification = Notification.Name("UISceneWillDeactivateNotification")
+    public nonisolated static let didEnterBackgroundNotification = Notification.Name("UISceneDidEnterBackgroundNotification")
+    public nonisolated static let didDisconnectNotification = Notification.Name("UISceneDidDisconnectNotification")
+
     open var activationState: ActivationState { .unattached }
 }
 
@@ -161,6 +168,8 @@ public final class UISceneSession: NSObject {
 
 public final class UIWindowScene: UIScene {
     private weak var only: UIWindow?
+    private var disconnected = false
+    private var lastPhase: ScenePhase?
 
     init(window: UIWindow) {
         only = window
@@ -170,7 +179,7 @@ public final class UIWindowScene: UIScene {
     public var windows: [UIWindow] { only.map { [$0] } ?? [] }
     public var keyWindow: UIWindow? { windows.first { $0.isKeyWindow } }
     public override var activationState: ActivationState {
-        guard let graph = only?.graph else { return .unattached }
+        guard !disconnected, let graph = only?.graph else { return .unattached }
         switch graph._environment.scenePhase {
         case .active: return .foregroundActive
         case .inactive: return .foregroundInactive
@@ -180,10 +189,94 @@ public final class UIWindowScene: UIScene {
 
     /// The app's delegate decides who the scene's delegate is.
     func connect() {
-        guard let app = UIApplication.shared.delegate else { return }
-        guard let type = app.application(.shared, configurationForConnecting: session, options: ConnectionOptions()).delegateClass else { return }
-        guard let type = type as? any UIWindowSceneDelegate.Type else { note("UISceneConfiguration.delegateClass \(type)"); return }
-        delegate = type.init()
+        let options = ConnectionOptions()
+        if let type = UIApplication.shared.delegate?.application(.shared, configurationForConnecting: session, options: options).delegateClass {
+            if let sceneType = type as? any UISceneDelegate.Type {
+                let target = sceneType.init()
+                delegate = target
+                target.scene(self, willConnectTo: session, options: options)
+            } else {
+                note("UISceneConfiguration.delegateClass \(type)")
+            }
+        }
+        NotificationCenter.default.post(name: UIScene.willConnectNotification, object: self)
+    }
+
+    /// Deliver "will" callbacks in the old state and "did" callbacks in the new
+    /// one. A host can go directly from active to background or back.
+    fileprivate func setPhase(_ phase: ScenePhase, in graph: ViewGraph) {
+        guard !disconnected, lastPhase != phase else { return }
+        let first = lastPhase == nil
+        let old = lastPhase ?? .background
+        lastPhase = phase
+        let center = NotificationCenter.default
+        let scene = delegate as? any UISceneDelegate
+        let app = UIApplication.shared
+        let fallback = scene == nil ? app.delegate : nil
+        // Only the first window to enter or the last one to leave changes the app state.
+        let others = ViewGraph._live.filter { $0 !== graph }.map(\._environment.scenePhase)
+        let changesActive = !others.contains(.active)
+        let changesForeground = changesActive && !others.contains(.inactive)
+        if old == .active && phase != .active {
+            scene?.sceneWillResignActive(self)
+            center.post(name: UIScene.willDeactivateNotification, object: self)
+            if changesActive {
+                fallback?.applicationWillResignActive(app)
+                center.post(name: UIApplication.willResignActiveNotification, object: app)
+            }
+        }
+        if old == .background && phase != .background {
+            scene?.sceneWillEnterForeground(self)
+            center.post(name: UIScene.willEnterForegroundNotification, object: self)
+            if !first && changesForeground {
+                center.post(name: UIApplication.willEnterForegroundNotification, object: app)
+                fallback?.applicationWillEnterForeground(app)
+            }
+        }
+        if graph._environment.scenePhase != phase {
+            graph.setEnvironment { $0.scenePhase = phase }
+        }
+        if phase == .active {
+            scene?.sceneDidBecomeActive(self)
+            center.post(name: UIScene.didActivateNotification, object: self)
+            if changesActive {
+                fallback?.applicationDidBecomeActive(app)
+                center.post(name: UIApplication.didBecomeActiveNotification, object: app)
+            }
+        }
+        if old != .background && phase == .background {
+            scene?.sceneDidEnterBackground(self)
+            center.post(name: UIScene.didEnterBackgroundNotification, object: self)
+            if changesForeground {
+                fallback?.applicationDidEnterBackground(app)
+                center.post(name: UIApplication.didEnterBackgroundNotification, object: app)
+            }
+        }
+    }
+
+    fileprivate func disconnect() {
+        guard !disconnected else { return }
+        disconnected = true
+        (delegate as? any UISceneDelegate)?.sceneDidDisconnect(self)
+        NotificationCenter.default.post(name: UIScene.didDisconnectNotification, object: self)
+        delegate = nil
+    }
+}
+
+extension UIWindow {
+    @_spi(Host) public static func setPhase(_ phase: ScenePhase, in graph: ViewGraph) {
+        UIApplication.shared.finishLaunch()
+        guard graph._isWindow else {
+            graph.setEnvironment { $0.scenePhase = phase }
+            return
+        }
+        of(graph).windowScene?.setPhase(phase, in: graph)
+    }
+
+    @_spi(Host) public static func disconnect(from graph: ViewGraph) {
+        guard graph._isWindow, let scene = (graph._window as? UIWindow)?.windowScene else { return }
+        scene.setPhase(.background, in: graph)
+        scene.disconnect()
     }
 }
 
