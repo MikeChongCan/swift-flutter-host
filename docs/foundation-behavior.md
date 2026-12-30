@@ -2,7 +2,11 @@
 
 ## File coordination and bookmarks
 
-`NSFileCoordinator.ReadingOptions.forUploading` gives the accessor a temporary copy of a file or a ZIP containing a directory's contents. ZIP entries include nested and empty directories and UTF-8 filenames. The ZIP uses the Stored method and supports up to 65,534 entries and just under 4 GiB. Symlinks inside the directory, special files and unsupported reading options produce an error. Copy or move the snapshot inside the accessor to keep it beyond the callback. File coordination still runs in the current process, with the same concurrency limits as ordinary filesystem reads.
+`NSFileCoordinator` serializes coordinated local reads and writes within the app process. A nested call on the same thread can proceed. A waiting accessor can be canceled with `cancel()`. An accessor already running finishes normally. Other processes and file operations outside the coordinator can still change the files. Keep accessors short because they hold the process's coordination lock.
+
+`NSFileCoordinator.ReadingOptions.forUploading` gives the accessor a temporary copy of a file or a ZIP containing a directory's contents. ZIP entries include nested and empty directories and UTF-8 filenames. The ZIP uses the Stored method and supports up to 65,534 entries and just under 4 GiB. Symlinks inside the directory, special files and unsupported reading options produce an error. Copy or move the snapshot inside the accessor to keep it beyond the callback.
+
+Registered file presenters get local change and explicit move callbacks on their operation queues. A watcher compares metadata about once a second to catch other changes. Advance move notices and presenter preflight are unavailable. The file coordination comparison program measures waiting, cancellation and nested reads with the native Foundation and portable implementations.
 
 `startAccessingSecurityScopedResource()` checks a local path's existing read permissions and returns `false` for a missing file. Android document providers manage access to their own URIs. Local bookmarks store an absolute path and require the item to exist at creation and resolution. A missing bookmarked item sets the stale flag and throws. Security-scoped, relative and resource-enriched bookmarks throw `CocoaError.featureUnsupported`.
 
@@ -23,6 +27,8 @@ An app with a custom agent must resolve any manifest conflict in its own applica
 `UserDefaults.didChangeNotification` posts for changes made by `set(_:forKey:)` and `removeObject(forKey:)` to standard or suite defaults. The notification uses the mutated instance as its object and is posted on the thread that performed the change. It covers writes in the running process. The host's Android link tools wrap the Foundation entry points used for this, length conversion and backup exclusion in the pinned Swift SDK. Run the Foundation gate when upgrading the SDK.
 
 Android clock, time zone and day changes reach Swift through the Flutter host's main-queue drain. `UIApplication.significantTimeChangeNotification` uses `UIApplication.shared` as its object. A local date change also posts `.NSCalendarDayChanged`. The host checks the current date when an activity returns to the foreground, covering an app that was asleep at midnight.
+
+Objective-C key-value observing requires the Objective-C runtime. Android's Foundation has no `NSObject.observe` or `NSKeyValueObservation`. Use Swift `@Observable` for model properties and `UserDefaults.didChangeNotification` for defaults written in the current process.
 
 ## Item providers and text selection
 
@@ -77,6 +83,8 @@ adb shell run-as "$pkg" ls -la files/backup-check
 The sibling must contain `upload snapshot bytes` and the listing must omit the entire `excluded` directory. A missing sibling fails the check. Restore the original transport with `adb shell bmgr transport "$original"` and, if backup was previously off, `adb shell bmgr enable false`. A local transport round trip does not exercise a manufacturer's device-to-device transfer.
 
 ### Comparing Foundation with iOS
+
+For localized string lookups and plural forms, see [String Catalogs](string-catalogs.md).
 
 The Foundation scene also runs the same 20 probes as the reference program in
 `tests/foundation`. They cover winter and summer offsets in four zones, date and number
