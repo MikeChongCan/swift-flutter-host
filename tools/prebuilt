@@ -94,9 +94,8 @@ def android_libraries(products, out):
     work = os.path.join(out, "objects")
     os.makedirs(work)
     os.makedirs(out + "/lib")
-    # CHost registers both bridges unconditionally. They live under engine/
-    # but export the same C entry points as the host in a source build.
-    bridges = {"CSecurityAndroid", "CAndroidMedia"}
+    # Live JNI and C entry points must stay visible when an app links the archive.
+    bridges = {"CSecurityAndroid", "CAndroidMedia", "CHostNet"}
     visible = [m for m in modules if m in bridges or os.path.isdir(os.path.join(root, "Sources", m))]
     if "FlutterBackend" not in visible: fail("FlutterBackend is not among the modules of Sources/")
     linked = []
