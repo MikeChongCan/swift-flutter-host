@@ -60,9 +60,12 @@ public final class Session {
         sf_startup_mark("swift_graph_create_end")
         #endif
         graph.setProposedSize(ProposedViewSize(size))
+        let classes = Self.sizeClasses(for: size)
         graph.setEnvironment {
             $0.scenePhase = phase.value
             $0.displayScale = pixelRatio
+            $0.horizontalSizeClass = classes.horizontal
+            $0.verticalSizeClass = classes.vertical
         }
         // Weak: the app may keep something of the graph after the session has ended.
         graph.clock = { [weak self] in self?.clock ?? sf_monotonic_time() }
@@ -201,16 +204,29 @@ public final class Session {
 
     func frame(time: Double, size: CGSize, pixelRatio: CGFloat) {
         isFrameRequested = false
+        let previousClasses = Self.sizeClasses(for: self.size)
+        let classes = Self.sizeClasses(for: size)
         if size != self.size {
             self.size = size
             graph.setProposedSize(ProposedViewSize(size))
         }
-        if backend.textEnvironment.pixelRatio != pixelRatio {
+        let scaleChanged = backend.textEnvironment.pixelRatio != pixelRatio
+        if scaleChanged {
             backend.textEnvironment.pixelRatio = pixelRatio
-            // Every size may change with it.
-            graph.setEnvironment { $0.displayScale = pixelRatio }
+        }
+        if classes != previousClasses || scaleChanged {
+            graph.setEnvironment {
+                $0.horizontalSizeClass = classes.horizontal
+                $0.verticalSizeClass = classes.vertical
+                $0.displayScale = pixelRatio
+            }
         }
         step(at: time)
+    }
+
+    private static func sizeClasses(for size: CGSize) -> (horizontal: UserInterfaceSizeClass, vertical: UserInterfaceSizeClass) {
+        // Match the native Android host and classify the hosted viewport, including split windows.
+        (size.width < 600 ? .compact : .regular, size.height < 480 ? .compact : .regular)
     }
 
     func setLocale(_ tag: String) {
