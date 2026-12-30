@@ -1116,7 +1116,7 @@ public struct Section<Parent: View, Content: View, Footer: View>: View {
     }
 }
 
-/// Section header text style in lists (11pt semibold; secondary, tertiary in sidebars).
+/// Desktop lists use 11pt headers. Mobile lists scale a 17pt header with Dynamic Type.
 struct _ListSectionHeader<Content: View>: View {
     let content: Content
     let isExpanded: Binding<Bool>?
@@ -1145,10 +1145,15 @@ struct _ListSectionHeader<Content: View>: View {
         }
     }
 
+    private var headerStyle: HierarchicalShapeStyle {
+        if context?.style == .phoneSidebar { return isExpanded == nil ? .secondary : .primary }
+        return context?.style.isSidebar == true ? .tertiary : .secondary
+    }
+
     private var styled: some View {
         content
             .font(context?.style.isPhone == true ? .system(size: 17 * typeSize._scale, weight: .semibold) : .system(size: 11, weight: .semibold))
-            .foregroundStyle(context?.style.isSidebar == true ? HierarchicalShapeStyle.tertiary : .secondary)
+            .foregroundStyle(headerStyle)
     }
 }
 

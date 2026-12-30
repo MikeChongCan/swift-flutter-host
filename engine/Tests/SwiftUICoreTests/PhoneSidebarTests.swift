@@ -53,6 +53,22 @@ struct PhoneSidebarTests {
         #expect(host.texts.contains("Archive"))
     }
 
+    @Test(arguments: [ColorScheme.light, .dark])
+    func expandableHeadersUseThePrimaryLabelOnTheMobilePage(scheme: ColorScheme) throws {
+        let host = TestHost(List {
+            Section("Archive", isExpanded: .constant(false)) { Text("Autumn") }
+            Section("Recent") { Text("Spring") }
+        }.listStyle(.sidebar)
+            .environment(\.labelColors, .iOS)
+            .environment(\.colorScheme, scheme),
+            size: CGSize(width: 390, height: 800), interfaceFamily: .phone)
+        for (name, level) in [("Archive", 0), ("Recent", 1)] {
+            let view = try #require(host.view(withText: name))
+            guard case .text(let text) = view.content else { Issue.record("Missing heading"); return }
+            #expect(text.color == LabelColors.iOS.color(level, in: scheme))
+        }
+    }
+
     @Test func sidebarSectionsUseRoundedCardsAndRespectRowBackgrounds() throws {
         let host = TestHost(List(selection: Binding<String?>.constant("Lake")) {
             Section {
