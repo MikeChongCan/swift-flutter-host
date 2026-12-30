@@ -2,6 +2,10 @@
 
 ## Navigation
 
+In a regular-width phone layout, each visible `NavigationSplitView` column has its own navigation
+bar. Set `navigationBarTitleDisplayMode(.inline)` on the column content to center the title in
+that bar. A nested `NavigationStack` is optional.
+
 A phone `NavigationStack` can zoom a destination from a `matchedTransitionSource` with the same identifier and namespace on the previous page. The match uses the source’s laid-out bounds, intersected with the visible scroll area when applicable. Popping goes back to that source. Source configuration supplies a background, rounded clip, and shadow during the transition. Keep `navigationTransition` on the destination’s outer view. Use `.automatic`, `.crossFade`, `.zoom`, or `AnyNavigationTransition` to select the transition.
 
 Phone sheets use the same source matching for their opening and closing card animation, including sources outside a navigation stack. The sheet keeps its own detents and drag behavior. A missing, offscreen, or ambiguous match fades and reports the unavailable source. The desktop stack supports `.crossFade`. Zoom on a desktop, or on a presentation without a zoom-capable card, reports the unavailable transition. Reduced Motion uses the phone stack’s existing non-animated update and a fade for explicitly styled sheets. [Navigation transitions](https://developer.apple.com/documentation/swiftui/navigationtransition)
