@@ -827,6 +827,10 @@ public final class FlutterBackend: RenderBackend {
     }
 
     public func presentMediaPicker(_ request: MediaPickerRequest, completion: @escaping @MainActor (PickedMedia?) -> Void) {
+        presentMediaBatch(request) { completion($0?.first) }
+    }
+
+    public func presentMediaBatch(_ request: MediaPickerRequest, completion: @escaping @MainActor ([PickedMedia]?) -> Void) {
         let answer = system.pickMedia(request) { [weak self] media in
             // The scene that asked is gone after a hot restart.
             if self != nil { completion(media) }

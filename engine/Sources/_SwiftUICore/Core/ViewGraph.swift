@@ -121,7 +121,7 @@ public final class ViewGraph: AttributeGraphDelegate {
         }
         #if canImport(UniformTypeIdentifiers)
         rootEnvironment._mediaPicker = MediaPickerPresenter { [weak backend] request, completion in
-            if let backend { backend.presentMediaPicker(request, completion: completion) } else { completion(nil) }
+            if let backend { backend.presentMediaBatch(request, completion: completion) } else { completion(nil) }
         }
         #endif
         rootEnvironment._fileDialogs = FileDialogPresenter(backend: backend) { [weak backend] request, completion in

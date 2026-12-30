@@ -9,36 +9,32 @@
 
 #if defined(__ANDROID__)
 #include <jni.h>
+#include <stdatomic.h>
 
 // The plugin's class dev.swift_host.MediaPicker.
 static JavaVM *vm;
 static jclass picker;
 static jmethodID pick_method, copy_method;
-/// Set before the first pick, on the main thread; read after it on a thread of Java's.
-static sf_picked_fn on_picked;
+/// Set before a pick on the main thread and read on the result worker.
+static _Atomic(sf_picked_batch_fn) on_picked;
 
-static jbyte *bytes_of(JNIEnv *env, jbyteArray array, jsize *length) {
-    *length = array ? (*env)->GetArrayLength(env, array) : 0;
-    return array ? (*env)->GetByteArrayElements(env, array, NULL) : NULL;
-}
-
-static void JNICALL picked(JNIEnv *env, jclass class, jint id, jbyteArray url, jbyteArray type, jbyteArray name) {
-    jsize lengths[3];
-    jbyteArray arrays[3] = {url, type, name};
-    jbyte *bytes[3];
-    for (int i = 0; i < 3; i++) bytes[i] = bytes_of(env, arrays[i], &lengths[i]);
-    on_picked(id, (const uint8_t *)bytes[0], lengths[0], (const uint8_t *)bytes[1], lengths[1], (const uint8_t *)bytes[2], lengths[2]);
-    for (int i = 0; i < 3; i++) if (bytes[i]) (*env)->ReleaseByteArrayElements(env, arrays[i], bytes[i], JNI_ABORT);
+static void JNICALL picked(JNIEnv *env, jclass class, jint id, jbyteArray data) {
+    sf_picked_batch_fn done = atomic_load(&on_picked);
+    if (!done) return;
+    jsize length = data ? (*env)->GetArrayLength(env, data) : 0;
+    jbyte *bytes = length ? (*env)->GetByteArrayElements(env, data, NULL) : NULL;
+    done(id, (const uint8_t *)bytes, bytes ? length : 0);
+    if (bytes) (*env)->ReleaseByteArrayElements(env, data, bytes, JNI_ABORT);
 }
 
 bool sf_media_register(void *java) {
     JNIEnv *env = java;
     jclass class = (*env)->FindClass(env, "dev/swift_host/MediaPicker");
     if (!class) return false;
-    pick_method = (*env)->GetStaticMethodID(env, class, "pick", "(IZZ)Z");
+    pick_method = (*env)->GetStaticMethodID(env, class, "pick", "(IZZIZ)Z");
     copy_method = pick_method ? (*env)->GetStaticMethodID(env, class, "copy", "([B[B)Z") : NULL;
     if (!copy_method) return false;
-    JNINativeMethod native = {"picked", "(I[B[B[B)V", (void *)picked};
+    JNINativeMethod native = {"picked", "(I[B)V", (void *)picked};
     if ((*env)->RegisterNatives(env, class, &native, 1) != JNI_OK) return false;
     if (!picker) picker = (*env)->NewGlobalRef(env, class);
     (*env)->DeleteLocalRef(env, class);
@@ -52,11 +48,11 @@ static bool failed(JNIEnv *env) {
     return true;
 }
 
-int32_t sf_pick_media(int32_t id, bool images, bool videos, sf_picked_fn done) {
+int32_t sf_pick_media_batch(int32_t id, bool images, bool videos, int32_t limit, bool ordered, sf_picked_batch_fn done) {
     JNIEnv *env = NULL;
     if (!vm || (*vm)->GetEnv(vm, (void **)&env, JNI_VERSION_1_6) != JNI_OK) return SF_SERVICE_MISSING;
-    on_picked = done;
-    jboolean shown = (*env)->CallStaticBooleanMethod(env, picker, pick_method, id, images, videos);
+    atomic_store(&on_picked, done);
+    jboolean shown = (*env)->CallStaticBooleanMethod(env, picker, pick_method, id, images, videos, limit, ordered);
     return !failed(env) && shown ? SF_SERVICE_DONE : SF_SERVICE_FAILED;
 }
 

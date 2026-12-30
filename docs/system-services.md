@@ -83,15 +83,13 @@ Flutter receives `accessibilityInputLabels` as spoken hints. It has no separate 
 
 ## Photo picker
 
-- **API:** `PhotosPicker` and `.photosPicker(isPresented:selection:matching:preferredItemEncoding:)`, plus `PhotosPickerItem.loadTransferable(type:)`.
-- **Android:** opens Android's system photo picker (`ACTION_PICK_IMAGES`, which needs no permission) on Android 13+ and on Android 11–12 with SDK extension R >= 2. On older devices (Android 9–10), it falls back to `ACTION_OPEN_DOCUMENT`. When `loadTransferable` runs, a picked `content:` URI is copied to a temporary file on a background queue and deleted after the closure returns.
-- **Windows:** opens a native `IFileOpenDialog` on its own thread filtered to common image and/or video file extensions. The app window does not accept input while the dialog is open.
-- **Limits:**
-  - Single selection only (`PhotosPickerItem?`).
-  - `PHPickerFilter` supports `.images`, `.videos`, and `.any(of:)`.
-  - `preferredItemEncoding` does not convert files; you always receive the original file as-is.
-  - `PHPhotoLibrary.authorizationStatus(for:)` always returns `.notDetermined` (the photo library itself cannot be read directly).
-  - For camera pictures see below. Library sources of `UIImagePickerController` report and cancel.
+Use `PhotosPicker` or `.photosPicker(...)` with a `PhotosPickerItem?` for one item, or bind an array and set `maxSelectionCount` for several. `nil` uses the picker limit. Cancel leaves the selected items in the binding. See [PhotosUI and Photos](../engine/docs/PhotosUI.md) for filters and file formats.
+
+Android uses the system photo picker on Android 13+ and on Android 11–12 with SDK extension R 2 or newer. It falls back to the system document picker where needed. The photo picker applies the requested maximum up to its system limit. The document picker can allow several selections but has no count setting. The host reports and rejects a selection above the requested count. Ordered selection requires Android 15 or SDK extension R 12. Where the system cannot number the picks, the host reports it and returns the picker order. Windows opens a native file dialog for one image or video and reports multiple selection requests.
+
+Android grants temporary read access to the selected files. The picker requires no camera or shared library permission, including on Android 13+. Load the item with `loadTransferable(type:)` while the app can access it. It copies the content URI to a temporary file on a worker and deletes the copy when the transfer finishes. Store a copy in app-owned storage if you need it after restart. This choice does not change `PHPhotoLibrary.authorizationStatus(for:)`.
+
+On Android 13+ open `cold=services`, tap **Pick two photos**, and confirm two different small PNG or JPEG images. Confirm the picker does not let you select a third. Tap **Open and cancel** and press Back. The log ends with `GATE photos DONE 2/2`. Run with camera permission denied to verify the two operations are independent. The test app declares no library permissions.
 
 ## File preview
 

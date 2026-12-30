@@ -17,7 +17,7 @@ struct SystemServices {
     /// The text only with `.done`.
     var readText: () -> (answer: Answer, text: String)
     /// `completion` is called later, and only with `.done`.
-    var pickMedia: (MediaPickerRequest, _ completion: @escaping @MainActor (PickedMedia?) -> Void) -> Answer
+    var pickMedia: (MediaPickerRequest, _ completion: @escaping @MainActor ([PickedMedia]?) -> Void) -> Answer
     /// Whether `app-settings:` opens the app's page in the system's settings.
     var hasAppSettings: Bool
     /// Else an impact plays for success, warning and error.
@@ -66,8 +66,16 @@ struct SystemServices {
                 return (result, result == .done ? String(decoding: UnsafeBufferPointer(start: text, count: Int(length)), as: UTF8.self) : "")
             },
             pickMedia: { request, completion in
+                #if !os(Android)
+                guard request.maxSelectionCount == 1 else { return .missing }
+                #endif
                 let id = MediaPicks.add(completion)
+                #if os(Android)
+                let limit = request.maxSelectionCount.map { Int32(clamping: max(1, $0)) } ?? 0
+                let result = answer(sf_pick_media_batch(id, request.images, request.videos, limit, request.ordered, mediaBatchPicked))
+                #else
                 let result = answer(sf_pick_media(id, request.images, request.videos, mediaPicked))
+                #endif
                 if result != .done { MediaPicks.remove(id) }
                 return result
             },
@@ -75,6 +83,29 @@ struct SystemServices {
     }()
 }
 
+private struct MediaEntry: Decodable {
+    let url: String
+    let type: String?
+    let name: String?
+}
+
+/// Copies the answer before returning to JNI. This can run on any thread.
+func mediaBatchPicked(_ id: Int32, _ bytes: UnsafePointer<UInt8>?, _ length: Int32) {
+    let media: [PickedMedia]?
+    if let bytes, length > 0 {
+        let payload = Data(bytes: bytes, count: Int(length))
+        if let entries = try? JSONDecoder().decode([MediaEntry].self, from: payload), !entries.isEmpty {
+            media = entries.map { MediaPicks.media($0.url, mimeType: $0.type, name: $0.name) }
+        } else {
+            HostLog.write("error: invalid photo picker result")
+            media = nil
+        }
+    } else {
+        media = nil
+    }
+    DispatchQueue.main.async { MediaPicks.end(id, media) }
+}
+#if !os(Android)
 /// The answer of the system's picker (`sf_picked_fn`), on any thread. Not a closure in main-actor code: Swift would check there that it runs on
 /// the main thread, and end the app.
 func mediaPicked(
@@ -84,25 +115,26 @@ func mediaPicked(
     func text(_ bytes: UnsafePointer<UInt8>?, _ length: Int32) -> String? {
         bytes.map { String(decoding: UnsafeBufferPointer(start: $0, count: Int(length)), as: UTF8.self) }
     }
-    let media = text(url, urlLength).map { MediaPicks.media($0, mimeType: text(type, typeLength), name: text(name, nameLength)) }
+    let media = text(url, urlLength).map { [MediaPicks.media($0, mimeType: text(type, typeLength), name: text(name, nameLength))] }
     // The app hears of it in the next call from Dart, which this wakes.
     DispatchQueue.main.async { MediaPicks.end(id, media) }
 }
+#endif
 
 /// The pickers that are open.
 @MainActor
 enum MediaPicks {
-    private static var waiting: [Int32: @MainActor (PickedMedia?) -> Void] = [:]
+    private static var waiting: [Int32: @MainActor ([PickedMedia]?) -> Void] = [:]
     private static var lastID: Int32 = 0
 
-    static func add(_ completion: @escaping @MainActor (PickedMedia?) -> Void) -> Int32 {
+    static func add(_ completion: @escaping @MainActor ([PickedMedia]?) -> Void) -> Int32 {
         lastID = lastID == .max ? 1 : lastID + 1
         waiting[lastID] = completion
         return lastID
     }
 
     static func remove(_ id: Int32) { waiting[id] = nil }
-    static func end(_ id: Int32, _ media: PickedMedia?) { waiting.removeValue(forKey: id)?(media) }
+    static func end(_ id: Int32, _ media: [PickedMedia]?) { waiting.removeValue(forKey: id)?(media) }
 
     /// `url`: a path, or on Android an address that only the system can read.
     nonisolated static func media(_ url: String, mimeType: String?, name: String?) -> PickedMedia {

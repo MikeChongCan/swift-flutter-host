@@ -511,8 +511,10 @@ public protocol RenderBackend: PlatformServices {
     /// Shows a file in the system's viewer or in the app that the user has for it (`quickLookPreview`). `completion`: whether it was opened.
     func previewFile(_ file: URL, completion: @escaping @MainActor (Bool) -> Void)
     #if canImport(UniformTypeIdentifiers)
-    /// Lets the user pick a photo or a video (`PhotosPicker`); `completion` gets nil when cancelled.
+    /// Lets the user pick one photo or video (`PhotosPicker`); `completion` gets nil when cancelled.
     func presentMediaPicker(_ request: MediaPickerRequest, completion: @escaping @MainActor (PickedMedia?) -> Void)
+    /// Lets the user pick photos or videos; `completion` gets nil when cancelled.
+    func presentMediaBatch(_ request: MediaPickerRequest, completion: @escaping @MainActor ([PickedMedia]?) -> Void)
     #endif
     /// Shows the platform share sheet (`ShareLink`) for URLs, strings or other platform items.
     func share(_ items: [Any])
