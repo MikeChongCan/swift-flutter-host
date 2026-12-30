@@ -13,6 +13,12 @@ android_build_config() {
   android_configure_abi "$tools/.." || return 1
   # Interpose the pinned Foundation APIs in the Android link only, including consumer objects.
   use=(--toolset "$tools/android-foundation-links.json" -Xcc -DSWIFTUI_STATIC_RUNTIME)
+  # Each Android app links the framework into one shared object. Let LLD
+  # discard unreferenced Swift functions after localizing their symbols.
+  # Splitting alone still marks each public function SHF_GNU_RETAIN.
+  if [ "$config" = release ]; then
+    use+=(-Xswiftc -Xfrontend -Xswiftc -function-sections -Xswiftc -Xfrontend -Xswiftc -internalize-at-link)
+  fi
   # One NDK for the headers, the linker and the packed C++ library, and the same one that built Swift's own libraries: they use its C++ library.
   local pins=$tools/versions.env
   if [ ! -f "$pins" ]; then pins=$tools/../cli/versions.env; fi
