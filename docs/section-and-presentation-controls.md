@@ -6,6 +6,12 @@ Use `listSectionMargins` on a section in a phone list. It replaces the chosen ou
 
 `sectionIndexLabel` adds a section to the phone list’s trailing index. Tapping or dragging through the index jumps to a section, including one whose rows the lazy list has yet to mount. `listSectionIndexVisibility(.hidden)` hides the index while keeping ordinary scrolling. [Section index](https://developer.apple.com/documentation/swiftui/view/listsectionindexvisibility(_:))
 
+## Alert and confirmation dialog cards
+
+The card background casts the shadow in an alert or confirmation dialog. A text field in an
+alert stays editable without requiring a shadow on the embedded editor. Applying a shadow
+directly to a text field or to a container that includes one still reports the unsupported effect.
+
 ## Swipe actions
 
 `swipeActionsContainer()` gives phone rows in a scroll view the same shared swipe state as list rows. Start a swipe on another row to close the previous one. The open actions also close when the container scrolls or receives an outside tap. Leading and trailing actions follow layout direction. `onPresentationChanged` reports when an action group settles open or closes, including when the row leaves the lazy viewport. The desktop fallback exposes swipe actions through the row’s context menu and reports requests for a swipe presentation callback. [Swipe action coordination](https://developer.apple.com/documentation/swiftui/view/swipeactionscontainer())
