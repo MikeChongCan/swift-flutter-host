@@ -26,10 +26,15 @@ final class WindowToolbarController: NSObject, NSToolbarDelegate {
     private weak var host: GraphHostingView?
     private var current = WindowToolbar()
     private var identifiers: [NSToolbarItem.Identifier] = []
+    private var allowedIdentifiers: [NSToolbarItem.Identifier] = []
+    private var customizationID: String?
     private var entries: [NSToolbarItem.Identifier: ToolbarEntry] = [:]
     private var hostedViews: [NSToolbarItem.Identifier: NSHostingView<AnyView>] = [:]
     private var visibilityPriorities: [ToolbarItemVisibilityPriority: NSToolbarItem.VisibilityPriority] = [:]
     private var reportedUnsupportedPriority = false
+    private var reportedUnsupportedPlacement = false
+    private var reportedCustomizationOptions = false
+    private var alignsNaturalTitle = true
 
     static let toggleSidebar = NSToolbarItem.Identifier("SwiftUI.toggleSidebar")
     static let sidebarSpacer = NSToolbarItem.Identifier("SwiftUI.sidebarSpacer")
@@ -58,7 +63,8 @@ final class WindowToolbarController: NSObject, NSToolbarDelegate {
     }()
     private var observations: [NSKeyValueObservation] = []
     private var notificationTokens: [NSObjectProtocol] = []
-    private var setsDisplayMode = false
+    private var updatesToolbar = false
+    private var checksRequiredItems = false
 
     init(window: NSWindow, host: GraphHostingView) {
         self.window = window
@@ -115,7 +121,7 @@ final class WindowToolbarController: NSObject, NSToolbarDelegate {
 
     /// SwiftUI places the title (after navigation items) 10pt past the sidebar column.
     private func alignToSidebar() {
-        guard current.chrome.hasSidebar else { return }
+        guard current.chrome.hasSidebar, alignsNaturalTitle else { return }
         window?.contentView?.superview?.layoutSubtreeIfNeeded()
         let label = current.labelStyle == nil ? titleLabel : alignedTitleLabel
         let inset = current.labelStyle == nil ? spacerWidth : alignedTitleInset
@@ -134,27 +140,39 @@ final class WindowToolbarController: NSObject, NSToolbarDelegate {
         current = toolbar
         if toolbar.isEmpty {
             if window.toolbar != nil {
+                window.toolbar?.delegate = nil
                 window.toolbar = nil
                 window.titleVisibility = .visible
             }
             return
         }
-        if window.toolbar == nil {
-            let nsToolbar = WindowNativeToolbar(identifier: "SwiftUI.WindowToolbar")
-            nsToolbar.delegate = self
-            nsToolbar.displayMode = .iconOnly
-            nsToolbar.allowsUserCustomization = false
-            window.toolbarStyle = .unified
-            window.titleVisibility = .hidden
-            window.toolbar = nsToolbar
-            nsToolbar.onDisplayModeChange = { [weak self] mode in self?.displayModeChanged(mode) }
-        }
-
+        let previousDefaults = identifiers
+        let previousAllowed = Set(allowedIdentifiers)
+        let previousCustomization = customizationID
+        customizationID = toolbar.items.lazy.compactMap { $0.customization?.toolbarID }.first
+        let nativeID = NSToolbar.Identifier(customizationID.map { "SwiftUI.WindowToolbar.\($0)" } ?? "SwiftUI.WindowToolbar")
+        let createsToolbar = window.toolbar?.identifier != nativeID
+        updatesToolbar = true
+        defer { updatesToolbar = false }
         var newEntries: [NSToolbarItem.Identifier: ToolbarEntry] = [:]
         var ids: [NSToolbarItem.Identifier] = []
+        var allowed: [NSToolbarItem.Identifier] = []
+        let invalidPlacements: Set<ToolbarItemPlacement> = [.keyboard, .bottomBar, .status]
+        if !reportedUnsupportedPlacement && toolbar.items.contains(where: { $0.defaultItemKind != nil && invalidPlacements.contains($0.placement) }) {
+            reportedUnsupportedPlacement = true
+            print("[SwiftUI] DefaultToolbarItem needs a window toolbar placement on AppKit.")
+        }
+        if !reportedCustomizationOptions && toolbar.items.contains(where: { entry in
+            guard let customization = entry.customization else { return false }
+            return !customization.options.isEmpty || customization.toolbarID != customizationID
+        }) {
+            reportedCustomizationOptions = true
+            print("[SwiftUI] An AppKit window supports one customizable toolbar and native palette options.")
+        }
         // Like SwiftUI, a window shows one search field (the first).
         var seenSearch = false
-        let items = toolbar.items.filter { entry in
+        let items = relocatingToolbarSearch(toolbar.items, phone: false).filter { entry in
+            if entry.defaultItemKind != nil && invalidPlacements.contains(entry.placement) { return false }
             guard entry.search != nil else { return true }
             defer { seenSearch = true }
             return !seenSearch
@@ -169,50 +187,89 @@ final class WindowToolbarController: NSObject, NSToolbarDelegate {
             reportedUnsupportedPriority = true
             print("[SwiftUI] visibilityPriority needs a native menu action in an AppKit toolbar.")
         }
-        func add(_ entry: ToolbarEntry) {
-            let id = NSToolbarItem.Identifier("SwiftUI.item.\(entry.id)")
-            newEntries[id] = entry
-            ids.append(id)
+        func append(_ id: NSToolbarItem.Identifier, visible: Bool = true) {
+            if !allowed.contains(id) { allowed.append(id) }
+            if visible { ids.append(id) }
         }
-        let embedsSidebarInset = toolbar.chrome.hasSidebar && toolbar.labelStyle != nil
+        let titleRequest = items.first { $0.defaultItemKind == .title }
+        let sidebarRequest = items.first { $0.defaultItemKind == .sidebarToggle }
+        alignsNaturalTitle = titleRequest == nil && !toolbar.chrome.removesTitle
+        let embedsSidebarInset = toolbar.chrome.hasSidebar && toolbar.labelStyle != nil && alignsNaturalTitle
+        func add(_ entry: ToolbarEntry) {
+            if let kind = entry.defaultItemKind {
+                if kind == .title && entry.id == titleRequest?.id { append(Self.title) }
+                if kind == .sidebarToggle && toolbar.chrome.hasSidebar && entry.id == sidebarRequest?.id {
+                    append(Self.toggleSidebar)
+                }
+                return
+            }
+            if let spacer = entry.spacerSizing {
+                append(spacer == .flexible ? .flexibleSpace : .space)
+                return
+            }
+            let id = NSToolbarItem.Identifier("SwiftUI.item.\(entry.id)")
+            guard newEntries[id] == nil else { return }
+            newEntries[id] = entry
+            let customization = entry.customization
+            let hasDefaultVisibility = customization?.toolbarID == customizationID
+            append(id, visible: !hasDefaultVisibility || customization?.isInitiallyVisible != false)
+        }
         if toolbar.chrome.hasSidebar {
-            if !toolbar.chrome.removesSidebarToggle { ids.append(Self.toggleSidebar) }
+            if sidebarRequest == nil && !toolbar.chrome.removesSidebarToggle { append(Self.toggleSidebar) }
             items.filter(\.isSidebarItem).forEach(add)
             // Put padding inside the actionable title item when users can pick
             // a label style. A separate custom spacer prevents Text Only mode.
-            if !embedsSidebarInset { ids.append(Self.sidebarSpacer) }
+            if alignsNaturalTitle && !embedsSidebarInset { append(Self.sidebarSpacer) }
         }
         let main = items.filter { !$0.isSidebarItem }
         main.filter { $0.placement == .navigation || $0.placement == .cancellationAction || $0.placement == .topBarLeading }.forEach(add)
-        ids.append(embedsSidebarInset ? Self.alignedTitle : Self.title)
+        if alignsNaturalTitle { append(embedsSidebarInset ? Self.alignedTitle : Self.title) }
         let principal = main.filter { $0.placement == .principal }
         if !principal.isEmpty {
-            ids.append(.flexibleSpace)
+            append(.flexibleSpace)
             principal.forEach(add)
         }
         let trailing = main.filter { ![.navigation, .cancellationAction, .topBarLeading, .principal].contains($0.placement) }
-        if !trailing.isEmpty || !principal.isEmpty { ids.append(.flexibleSpace) }
+        if !trailing.isEmpty || !principal.isEmpty { append(.flexibleSpace) }
         trailing.forEach(add)
 
-        setsDisplayMode = true
-        defer { setsDisplayMode = false }
+        identifiers = ids
+        allowedIdentifiers = allowed
         entries = newEntries
-        if ids != identifiers {
-            identifiers = ids
-            hostedViews = hostedViews.filter { newEntries[$0.key] != nil }
-            rebuild()
-        } else {
-            refreshItems()
+        hostedViews = hostedViews.filter { newEntries[$0.key] != nil }
+        if createsToolbar {
+            window.toolbar?.delegate = nil
+            let native = WindowNativeToolbar(identifier: nativeID)
+            native.delegate = self
+            native.displayMode = .iconOnly
+            native.autosavesConfiguration = customizationID != nil
+            native.allowsUserCustomization = customizationID != nil
+            window.toolbarStyle = .unified
+            window.titleVisibility = .hidden
+            window.toolbar = native
+            native.onDisplayModeChange = { [weak self] mode in self?.displayModeChanged(mode) }
         }
         if let native = window.toolbar {
-            let allowsDisplayModeChanges = toolbar.labelStyleSelection != nil
+            if customizationID != nil {
+                if native.items.isEmpty { rebuild() }
+                reconcileCustomization(native, knownIDs: createsToolbar ? Set(allowed) : previousAllowed)
+            } else if createsToolbar || previousDefaults != ids || previousCustomization != nil {
+                rebuild()
+            }
+            refreshItems()
+            let allowsDisplayModeChanges = toolbar.labelStyleSelection != nil || (customizationID != nil && toolbar.labelStyle == nil)
             if #available(macOS 15, *) {
                 native.allowsDisplayModeCustomization = allowsDisplayModeChanges
+                native.allowsUserCustomization = customizationID != nil
             } else {
-                native.allowsUserCustomization = allowsDisplayModeChanges
+                native.allowsUserCustomization = customizationID != nil || allowsDisplayModeChanges
             }
-            let mode = toolbar.labelStyle.map { Self.displayMode($0) } ?? .iconOnly
-            if native.displayMode != mode { native.displayMode = mode }
+            if let style = toolbar.labelStyle {
+                let mode = Self.displayMode(style)
+                if native.displayMode != mode { native.displayMode = mode }
+            } else if customizationID == nil && native.displayMode != .iconOnly {
+                native.displayMode = .iconOnly
+            }
         }
         scheduleAlignment()
     }
@@ -227,7 +284,7 @@ final class WindowToolbarController: NSObject, NSToolbarDelegate {
     }
 
     private func displayModeChanged(_ mode: NSToolbar.DisplayMode) {
-        guard !setsDisplayMode, let selection = current.labelStyleSelection else { return }
+        guard !updatesToolbar, let selection = current.labelStyleSelection else { return }
         let style: ToolbarLabelStyle = switch mode {
         case .iconOnly: .iconOnly
         case .iconAndLabel: .titleAndIcon
@@ -251,10 +308,48 @@ final class WindowToolbarController: NSObject, NSToolbarDelegate {
         }
     }
 
+    private func reconcileCustomization(_ toolbar: NSToolbar, knownIDs: Set<NSToolbarItem.Identifier>) {
+        let supported = Set(allowedIdentifiers)
+        for (index, item) in toolbar.items.enumerated().reversed() where !supported.contains(item.itemIdentifier) {
+            toolbar.removeItem(at: index)
+        }
+        let fixed = toolbarImmovableItemIdentifiers(toolbar)
+        var visible = Set(toolbar.items.map(\.itemIdentifier))
+        for (position, id) in identifiers.enumerated() where !visible.contains(id) {
+            if fixed.contains(id) || entries[id]?.customization?.behavior == .reorderable || !knownIDs.contains(id) {
+                toolbar.insertItem(withItemIdentifier: id, at: min(position, toolbar.items.count))
+                visible.insert(id)
+            }
+        }
+    }
+
     // MARK: NSToolbarDelegate
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { identifiers }
-    func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { identifiers }
+    func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { allowedIdentifiers }
+
+    func toolbarImmovableItemIdentifiers(_ toolbar: NSToolbar) -> Set<NSToolbarItem.Identifier> {
+        Set(identifiers.filter { id in
+            if id == .space || id == .flexibleSpace { return false }
+            guard let item = entries[id]?.customization, item.toolbarID == customizationID else { return true }
+            return item.behavior == .disabled
+        })
+    }
+
+    func toolbarDidRemoveItem(_ notification: Notification) {
+        guard !updatesToolbar, !checksRequiredItems, customizationID != nil else { return }
+        checksRequiredItems = true
+        // Moving an item can produce a remove followed by an insert. Wait until
+        // the native editor has finished that operation before restoring items.
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.checksRequiredItems = false
+            guard let toolbar = self.window?.toolbar, self.customizationID != nil else { return }
+            self.updatesToolbar = true
+            self.reconcileCustomization(toolbar, knownIDs: Set(self.allowedIdentifiers))
+            self.updatesToolbar = false
+        }
+    }
 
     func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier id: NSToolbarItem.Identifier, willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
         let item = NSToolbarItem(itemIdentifier: id)
@@ -284,11 +379,11 @@ final class WindowToolbarController: NSObject, NSToolbarDelegate {
             return item
         }
         guard let entry = entries[id] else { return nil }
-        configure(item, with: entry)
+        configure(item, with: entry, cacheHostedView: flag)
         return item
     }
 
-    private func configure(_ item: NSToolbarItem, with entry: ToolbarEntry) {
+    private func configure(_ item: NSToolbarItem, with entry: ToolbarEntry, cacheHostedView: Bool = true) {
         let priority = entry.button.flatMap { _ in visibilityPriorities[entry.visibilityPriority ?? .automatic] } ?? .standard
         if item.visibilityPriority != priority { item.visibilityPriority = priority }
         if let button = entry.button {
@@ -310,17 +405,11 @@ final class WindowToolbarController: NSObject, NSToolbarDelegate {
             item.isNavigational = entry.placement == .navigation
         } else {
             let view = AnyView(entry.content.environment(\.self, entry.environment))
-            if let hosted = hostedViews[item.itemIdentifier] {
-                hosted.rootView = view
-            } else {
-                let hosted = NSHostingView(rootView: view)
-                hostedViews[item.itemIdentifier] = hosted
-                item.view = hosted
-            }
-            if let hosted = hostedViews[item.itemIdentifier] {
-                let size = hosted.sizeThatFits(.unspecified)
-                hosted.frame.size = size
-            }
+            let hosted = (cacheHostedView ? hostedViews[item.itemIdentifier] : nil) ?? NSHostingView(rootView: view)
+            hosted.rootView = view
+            if cacheHostedView { hostedViews[item.itemIdentifier] = hosted }
+            hosted.frame.size = hosted.sizeThatFits(.unspecified)
+            item.view = hosted
         }
     }
 

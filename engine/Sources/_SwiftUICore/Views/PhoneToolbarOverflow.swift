@@ -128,8 +128,13 @@ struct PhoneToolbarOverflowLayout: Layout {
         var rightCache = stack.makeCache(subviews: right)
         let idealLeft = stack.sizeThatFits(proposal: .unspecified, subviews: left, cache: &leftCache).width
         let idealRight = stack.sizeThatFits(proposal: .unspecified, subviews: right, cache: &rightCache).width
-        let leftWidth = min(idealLeft, max(bounds.width / 2, bounds.width - idealRight))
-        let rightWidth = min(idealRight, bounds.width - leftWidth)
+        let leftFlexes = left.contains(where: \.isSpacer)
+        let rightFlexes = right.contains(where: \.isSpacer)
+        let centerWidth = groups.center.map { subviews[$0].sizeThatFits(.unspecified).width } ?? 0
+        let spare = max(0, bounds.width - idealLeft - idealRight - centerWidth)
+        let flexibleShare = leftFlexes && rightFlexes ? spare / 2 : spare
+        let leftWidth = min(idealLeft + (leftFlexes ? flexibleShare : 0), max(bounds.width / 2, bounds.width - idealRight))
+        let rightWidth = min(idealRight + (rightFlexes ? flexibleShare : 0), bounds.width - leftWidth)
         let leftSize = placeGroup(left, limit: leftWidth, bounds: bounds, alignedRight: false, cache: &leftCache)
         let rightSize = placeGroup(right, limit: rightWidth, bounds: bounds, alignedRight: true, cache: &rightCache)
         if let center = groups.center {

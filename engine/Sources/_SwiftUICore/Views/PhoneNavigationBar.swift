@@ -305,7 +305,7 @@ private struct _PhoneNavigationBar: View {
     @State private var overflow = PhoneToolbarOverflowSelection()
 
     var body: some View {
-        let title = source.title?.value.flatMap { text -> Text? in
+        let pageTitle = source.title?.value.flatMap { text -> Text? in
             switch text.storage {
             case .verbatim(let string) where string.isEmpty: return nil
             case .localized(let key, _, _) where key.key.isEmpty: return nil
@@ -314,12 +314,22 @@ private struct _PhoneNavigationBar: View {
         }
         let options = source.options?.value ?? NavigationBarOptionsKey.defaultValue
         let search = source.searchPresentation?.value
-        let items = (source.items?.value ?? []).filter { search?.hiddenToolbar != .top || $0.isPhoneSearchPrincipal }
         var configuration = source.toolbarConfiguration?.value ?? PhoneToolbarConfiguration()
         configuration.takeDefaults(from: inheritedConfiguration)
         let role = configuration.role ?? .automatic
         let titleLeads = role == .editor || role == .browser
         let titleMenu = configuration.titleMenu
+        let requested = relocatingToolbarSearch(source.items?.value ?? [], phone: true)
+        let titleItem = requested.first { $0.defaultItemKind == .title && isPhoneTitlePlacement($0.placement) }
+        let title = titleItem == nil ? pageTitle : nil
+        let items = requested.compactMap { entry -> ToolbarEntry? in
+            guard search?.hiddenToolbar != .top || entry.isPhoneToolbarSearch else { return nil }
+            guard entry.defaultItemKind != nil else { return entry }
+            guard entry.id == titleItem?.id, let pageTitle else { return nil }
+            return ToolbarEntry(id: entry.id, placement: entry.placement == .automatic ? .principal : entry.placement,
+                                content: AnyView(titleLabel(pageTitle, menu: titleMenu, size: 17, weight: .semibold)),
+                                environment: entry.environment, button: nil)
+        }
         let minimizeBehavior = configuration.minimizing ?? .automatic
         let minimizeDirection = minimizeBehavior == .automatic && search?.minimizesNavigationBar == true
             ? ScrollMinimizationDirection.down : minimizeBehavior.direction
@@ -329,6 +339,7 @@ private struct _PhoneNavigationBar: View {
         let trailingActions = items.filter { $0.phonePlacement == .trailing && !$0.isOverflowMenu }
         let suppliedOverflow = items.filter(\.isOverflowMenu)
         let prioritizesActions = (leading + trailingActions).contains { $0.visibilityPriority != nil && $0.phoneOverflowTitle != nil }
+        let usesFlexibleSpacing = (leading + trailingActions).contains { $0.spacerSizing == .flexible }
         let trailing = trailingItems(actions: trailingActions, leading: leading, supplied: suppliedOverflow, adaptive: prioritizesActions)
         let principal = items.filter { $0.phonePlacement == .principal }
         let back = options.hidesBackButton ? nil : pop
@@ -359,7 +370,7 @@ private struct _PhoneNavigationBar: View {
                     }
                 }
                 Group {
-                    if prioritizesActions {
+                    if prioritizesActions || usesFlexibleSpacing {
                         AnyLayout(PhoneToolbarOverflowLayout(titleLeads: titleLeads && principal.isEmpty,
                                                              hasSuppliedMenu: !suppliedOverflow.isEmpty, selection: overflow)) {
                             if let back {
@@ -516,8 +527,10 @@ func placePhoneBarCenter(_ center: LayoutSubview, in bounds: CGRect, leftWidth: 
 private struct _PhoneBottomBar: View {
     let source: PhoneBarInputs
     var body: some View {
-        let items = source.searchPresentation?.value?.hiddenToolbar == .bottom ? []
-            : (source.items?.value.filter { $0.phonePlacement == .bottom } ?? [])
+        let hidesActions = source.searchPresentation?.value?.hiddenToolbar == .bottom
+        let items = relocatingToolbarSearch(source.items?.value ?? [], phone: true).filter {
+            $0.defaultItemKind == nil && $0.phonePlacement == .bottom && (!hidesActions || $0.isPhoneToolbarSearch)
+        }
         if !items.isEmpty {
             // The viewport extends behind the individual button capsules.
             HStack(spacing: 8) {

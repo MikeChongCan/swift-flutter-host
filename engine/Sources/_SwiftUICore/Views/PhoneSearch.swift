@@ -24,13 +24,17 @@ struct _PhoneSearchable<Content: View>: View {
     @State private var tabRoute: TabSearchRoute?
     @State private var drawerOffset: CGFloat = 0
     @State private var toolbarToken = SearchHostToken()
+    @State private var preferredToolbarPlacement: ToolbarItemPlacement?
 
-    private var bottom: Bool { placement == .automatic || placement == .toolbar }
+    private var toolbarPlacement: ToolbarItemPlacement? {
+        guard environment.phoneBarMode != nil || environment.navigationContext != nil || environment.isPhoneSheet || environment.isPhoneCover
+        else { return nil }
+        return environment._phoneToolbarSearchPlacement ?? preferredToolbarPlacement ?? (placement == .toolbarPrincipal ? .principal : nil)
+    }
+    private var bottom: Bool { toolbarPlacement.map { $0 == .bottomBar } ?? (placement == .automatic || placement == .toolbar) }
     private var active: Bool { presented?.wrappedValue ?? searching }
     private var expanded: Bool { active || focused || externalFocus?.isFocused() == true }
-    private var usesPrincipalSlot: Bool {
-        placement == .toolbarPrincipal && (environment.navigationContext != nil || environment.isPhoneSheet || environment.isPhoneCover)
-    }
+    private var usesPrincipalSlot: Bool { toolbarPlacement == .principal }
     private var showsDrawer: Bool {
         expanded || placement.kind != .navigationBarDrawer || placement.drawerDisplayMode == .always || drawerOffset <= 8
     }
@@ -67,7 +71,7 @@ struct _PhoneSearchable<Content: View>: View {
                         }
                         .padding(.horizontal, 16)
                     }
-                    if bottom { bar }
+                    if bottom && toolbarPlacement == nil { bar }
                 }
                 // Bottom search floats over the scrolling content. Only the
                 // navigation drawer needs a surface behind the whole inset.
@@ -86,19 +90,20 @@ struct _PhoneSearchable<Content: View>: View {
                 if placement.kind == .navigationBarDrawer && drawerOffset != offset { drawerOffset = offset }
             }
             .onPreferenceChange(TabSearchRouteKey.self) { selectedTabChanged($0) }
+            .onPreferenceChange(PhoneToolbarSearchPlacement.self) { preferredToolbarPlacement = $0 }
             .transformPreference(TabSearchRouteKey.self) { $0 = nil }
             .transformPreference(ToolbarItemsKey.self) { items in
-                if usesPrincipalSlot && tabRoute?.showsInSelectedTab != false {
-                    var entry = ToolbarEntry(id: "search.\(ObjectIdentifier(toolbarToken))", placement: .principal,
+                if let toolbarPlacement, tabRoute?.showsInSelectedTab != false {
+                    var entry = ToolbarEntry(id: "search.\(ObjectIdentifier(toolbarToken))", placement: toolbarPlacement,
                                              content: AnyView(bar), environment: environment, button: nil)
-                    entry.isPhoneSearchPrincipal = true
+                    entry.isPhoneToolbarSearch = true
                     items.append(entry)
                 }
             }
             .preference(key: PhoneSearchPresentationKey.self, value: PhoneSearchPresentation(
                 hiddenToolbar: active && presentationToolbarBehavior == .automatic ? (bottom ? .bottom : .top) : nil,
                 minimizesNavigationBar: usesPrincipalSlot && !expanded))
-            ._unsupported(placement == .toolbarPrincipal && !usesPrincipalSlot, "searchable toolbarPrincipal outside phone navigation chrome")
+            ._unsupported(placement == .toolbarPrincipal && toolbarPlacement == nil, "searchable toolbarPrincipal outside phone navigation chrome")
             ._unsupported(selection?.wrappedValue?.isMultipleRanges == true, "searchSelection multiple ranges")
             .onChange(of: presented?.wrappedValue, initial: true) { _, value in
                 if let value, focused != value { focused = value }
@@ -152,7 +157,7 @@ struct _PhoneSearchable<Content: View>: View {
             }
         }
         .padding(.horizontal, bottom && !focused ? PhoneMetrics.Bar.searchMargin : PhoneMetrics.Bar.searchGap)
-        .modifier(PhoneSearchPadding(bottom: bottom))
+        .modifier(PhoneSearchPadding(bottom: bottom, usesBottomToolbar: toolbarPlacement == .bottomBar))
     }
 
     private var searchHitShape: SearchInputHitShape {
@@ -240,12 +245,18 @@ enum PhoneSearchPresentationKey: PreferenceKey {
 /// The host has already excluded the home indicator from its proposal.
 private struct PhoneSearchPadding: ViewModifier {
     let bottom: Bool
+    let usesBottomToolbar: Bool
     typealias Body = Never
 
     static func _makeView(modifier: _GraphValue<Self>, inputs: _ViewInputs,
                           body: @escaping @MainActor (_ViewInputs) -> _ViewOutputs) -> _ViewOutputs {
         unowned let host = inputs.host
         return inputs.makeUnaryLayout(component: "searchPadding", body: body) { child, path in
+            // The bottom toolbar already supplies its own clearance. A
+            // standalone search inset supplies the clearance for itself.
+            if modifier.value.usesBottomToolbar {
+                return PaddingComputer(insets: EdgeInsets(), child: child, path: path, tracer: inputs.tracer)
+            }
             let safe = host.safeAreas.value
             let gap = PhoneMetrics.Bar.searchGap
             let resting = modifier.value.bottom && safe.keyboard.bottom <= safe.container.bottom

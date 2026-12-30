@@ -91,6 +91,12 @@ func makeSubviews(_ list: ViewList) -> SubviewsCollection {
     return SubviewsCollection(subviews: flattened.map { Subview(id: Subview.ID(value: $0.0), element: $0.1) })
 }
 
+/// The children supplied to a group transform, resolved by the view graph.
+public typealias GroupElementsOfContent<Subviews: View, Content: View> = _SubviewsGroup<Subviews, Content>
+
+/// The sections supplied to a group transform, including each header and footer.
+public typealias GroupSectionsOfContent<Sections: View, Content: View> = _SectionsGroup<Sections, Content>
+
 /// `Group(subviews:transform:)`: the transform receives the content's subviews.
 public struct _SubviewsGroup<Base: View, Result: View>: View {
     let base: Base
@@ -112,12 +118,12 @@ public struct _SubviewsGroup<Base: View, Result: View>: View {
 
 extension Group where Content: View {
     @MainActor
-    public init<Base: View, Result: View>(subviews view: Base, @ViewBuilder transform: @escaping @MainActor (SubviewsCollection) -> Result) where Content == _SubviewsGroup<Base, Result> {
+    public init<Base: View, Result: View>(subviews view: Base, @ViewBuilder transform: @escaping @MainActor (SubviewsCollection) -> Result) where Content == GroupElementsOfContent<Base, Result> {
         self.init { _SubviewsGroup(base: view, transform: transform) }
     }
 
     @MainActor
-    public init<Base: View, Result: View>(sections view: Base, @ViewBuilder transform: @escaping @MainActor (SectionCollection) -> Result) where Content == _SectionsGroup<Base, Result> {
+    public init<Base: View, Result: View>(sections view: Base, @ViewBuilder transform: @escaping @MainActor (SectionCollection) -> Result) where Content == GroupSectionsOfContent<Base, Result> {
         self.init { _SectionsGroup(base: view, transform: transform) }
     }
 }

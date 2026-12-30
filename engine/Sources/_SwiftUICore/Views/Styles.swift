@@ -475,6 +475,7 @@ extension View {
 // MARK: - ControlGroup
 
 public struct ControlGroupStyleConfiguration {
+    let hasLabel: Bool
     public typealias Content = _StyleContent
     public typealias Label = _StyleContent
     public let content: Content
@@ -492,7 +493,15 @@ public protocol ControlGroupStyle {
 public struct AutomaticControlGroupStyle: ControlGroupStyle {
     public init() {}
     public func makeBody(configuration: Configuration) -> some View {
-        HStack(spacing: 1) { configuration.content }.buttonStyle(.bordered)
+        let controls = HStack(spacing: 1) { configuration.content }.buttonStyle(.bordered)
+        if configuration.hasLabel {
+            ViewThatFits(in: .horizontal) {
+                controls
+                Menu { configuration.content } label: { configuration.label }
+            }
+        } else {
+            controls
+        }
     }
 }
 
@@ -541,7 +550,8 @@ extension View {
 
 extension ControlGroup where Content == ControlGroupStyleConfiguration.Content {
     public init(_ configuration: ControlGroupStyleConfiguration) {
-        self.init(_content: configuration.content, label: configuration.label)
+        content = configuration.content
+        label = configuration.hasLabel ? AnyView(configuration.label) : nil
     }
 }
 

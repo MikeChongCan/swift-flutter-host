@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUIPortability
 #if canImport(CoreGraphics)
 import CoreGraphics
 #endif
@@ -218,31 +219,93 @@ public struct TimelineView<Schedule: TimelineSchedule, Content: View>: View {
 
 // MARK: - Misc containers
 
+public struct LabeledControlGroupContent<Content: View, Label: View>: View {
+    let content: Content
+    let label: Label
+    public var body: Content { content }
+}
+
 public struct ControlGroup<Content: View>: View {
     let content: Content
-    let label: AnyView
+    let label: AnyView?
+
     public init(@ViewBuilder content: () -> Content) {
         self.content = content()
-        self.label = AnyView(EmptyView())
+        self.label = nil
     }
-    public init<L: View>(@ViewBuilder content: () -> Content, @ViewBuilder label: () -> L) {
+
+    public init<C: View, L: View>(@ViewBuilder content: () -> C, @ViewBuilder label: () -> L)
+        where Content == LabeledControlGroupContent<C, L> {
+        let group = LabeledControlGroupContent(content: content(), label: label())
+        self.init(_content: group, label: group.label)
+    }
+
+    public init<C: View>(_ titleKey: LocalizedStringKey, @ViewBuilder content: () -> C)
+        where Content == LabeledControlGroupContent<C, Text> {
+        self.init(content: content) { Text(titleKey) }
+    }
+
+    public init<C: View>(_ titleKey: LocalizedStringKey, systemImage: String, @ViewBuilder content: () -> C)
+        where Content == LabeledControlGroupContent<C, Label<Text, Image>> {
+        self.init(content: content) { Label(titleKey, systemImage: systemImage) }
+    }
+
+    public init<C: View>(_ titleKey: LocalizedStringKey, image: String, @ViewBuilder content: () -> C)
+        where Content == LabeledControlGroupContent<C, Label<Text, Image>> {
+        self.init(content: content) { Label { Text(titleKey) } icon: { Image(image) } }
+    }
+
+    @_disfavoredOverload public init<C: View>(_ title: LocalizedStringResource, @ViewBuilder content: () -> C)
+        where Content == LabeledControlGroupContent<C, Text> {
+        self.init(content: content) { Text(title) }
+    }
+
+    @_disfavoredOverload public init<C: View>(_ title: LocalizedStringResource, systemImage: String, @ViewBuilder content: () -> C)
+        where Content == LabeledControlGroupContent<C, Label<Text, Image>> {
+        self.init(content: content) { Label { Text(title) } icon: { Image(systemName: systemImage) } }
+    }
+
+    @_disfavoredOverload public init<C: View>(_ title: LocalizedStringResource, image: String, @ViewBuilder content: () -> C)
+        where Content == LabeledControlGroupContent<C, Label<Text, Image>> {
+        self.init(content: content) { Label { Text(title) } icon: { Image(image) } }
+    }
+
+    @_disfavoredOverload public init<C: View, S: StringProtocol>(_ title: S, @ViewBuilder content: () -> C)
+        where Content == LabeledControlGroupContent<C, Text> {
+        self.init(content: content) { Text(title) }
+    }
+
+    @_disfavoredOverload public init<C: View, S: StringProtocol>(_ title: S, systemImage: String, @ViewBuilder content: () -> C)
+        where Content == LabeledControlGroupContent<C, Label<Text, Image>> {
+        self.init(content: content) { Label(title, systemImage: systemImage) }
+    }
+
+    @_disfavoredOverload public init<C: View, S: StringProtocol>(_ title: S, image: String, @ViewBuilder content: () -> C)
+        where Content == LabeledControlGroupContent<C, Label<Text, Image>> {
+        self.init(content: content) { Label(title, image: image) }
+    }
+
+    // Preserve explicit specializations of the older unlabeled content type.
+    @_disfavoredOverload public init<L: View>(@ViewBuilder content: () -> Content, @ViewBuilder label: () -> L) {
         self.content = content()
         self.label = AnyView(label())
     }
-    @_disfavoredOverload public init<S: StringProtocol>(_ title: S, systemImage: String, @ViewBuilder content: () -> Content) {
+    @_disfavoredOverload public init<S: StringProtocol>(_ title: S, systemImage: String? = nil, @ViewBuilder content: () -> Content) {
         self.content = content()
-        self.label = AnyView(Label(title, systemImage: systemImage))
-    }
-    @_disfavoredOverload public init<S: StringProtocol>(_ title: S, @ViewBuilder content: () -> Content) {
-        self.content = content()
-        self.label = AnyView(Text(title))
+        if let systemImage {
+            self.label = AnyView(Label(title, systemImage: systemImage))
+        } else {
+            self.label = AnyView(Text(title))
+        }
     }
     init(_content: Content, label: some View) {
         self.content = _content
         self.label = AnyView(label)
     }
     public var body: some View {
-        _StyledView(configuration: ControlGroupStyleConfiguration(content: _StyleContent(content), label: _StyleContent(label))) {
+        let configuration = ControlGroupStyleConfiguration(hasLabel: label != nil, content: _StyleContent(content),
+                                                           label: _StyleContent(label ?? AnyView(EmptyView())))
+        _StyledView(configuration: configuration) {
             AnyView(AutomaticControlGroupStyle().makeBody(configuration: $0))
         }
     }
