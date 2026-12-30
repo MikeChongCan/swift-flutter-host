@@ -35,8 +35,9 @@ public let kSecReturnRef: CFString = "r_Ref"
 public let kSecReturnPersistentRef: CFString = "r_PersistentRef"
 
 // Used in Security queries in code that imports only Foundation and Security.
-public let kCFBooleanTrue = true
-public let kCFBooleanFalse = false
+// Support both typed Bool arguments and explicit unwraps of the imported constants.
+public let kCFBooleanTrue: Bool! = true
+public let kCFBooleanFalse: Bool! = false
 
 @discardableResult
 public func SecItemAdd(_ attributes: CFDictionary, _ result: UnsafeMutablePointer<CFTypeRef?>?) -> OSStatus {

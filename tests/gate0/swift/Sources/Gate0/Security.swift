@@ -25,6 +25,9 @@ func checkKeychain() {
     second[kSecAttrAccount] = "b"
     defer { SecItemDelete(selector as CFDictionary) }
 
+    let enabled: Bool = kCFBooleanTrue
+    check("query-booleans", enabled && kCFBooleanTrue! && !kCFBooleanFalse!)
+
     var insertion = first
     insertion[kSecAttrAccessible] = access
     insertion[kSecAttrAccessGroup] = "gate.group"
@@ -40,7 +43,7 @@ func checkKeychain() {
 
     var result: CFTypeRef?
     var copy = first
-    copy[kSecReturnData] = true
+    copy[kSecReturnData] = kCFBooleanTrue!
     copy[kSecMatchLimit] = kSecMatchLimitOne
     let copied = SecItemCopyMatching(copy as CFDictionary, &result)
     check("copy-data", copied == errSecSuccess && result as? Data == original)
