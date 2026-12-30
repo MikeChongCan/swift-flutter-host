@@ -14,6 +14,7 @@ public final class ViewGraph: AttributeGraphDelegate {
     /// Hover for every backend: hosts feed it the pointer (see `HoverTracker`).
     public private(set) var hoverTracker: HoverTracker!
     let rootSubgraph: Subgraph
+    let sceneValues = SceneValues()
     let safeAreas: Attribute<SafeAreas>
     private var systemAreas = SafeAreas()
     private var hasKeyboardBar = false
@@ -565,6 +566,7 @@ public final class ViewGraph: AttributeGraphDelegate {
     /// Destroys the hierarchy (runs onDisappear, removes platform views).
     public func tearDown() {
         guard !isTornDown else { return }
+        sceneValues.close()
         rootSubgraph.destroy()
         renderer.commit()
         isTornDown = true

@@ -606,58 +606,6 @@ extension AppStorage: _GraphComparable {
     public nonisolated static func _isIdentical(_ lhs: AppStorage, _ rhs: AppStorage) -> Bool { lhs.key == rhs.key }
 }
 
-/// `@SceneStorage`: per-scene state restoration; kept in memory for the process lifetime.
-@propertyWrapper
-public struct SceneStorage<Value>: DynamicProperty {
-    let key: String
-    let defaultValue: Value
-    var location: StoredLocation<Value>?
-
-    public init(wrappedValue: Value, _ key: String) {
-        self.key = key
-        self.defaultValue = wrappedValue
-    }
-
-    /// An optional value that starts as `nil`.
-    public init(_ key: String) where Value: ExpressibleByNilLiteral {
-        self.key = key
-        self.defaultValue = nil
-    }
-
-    public var wrappedValue: Value {
-        get { location?.get() ?? (SceneStorageValues.values[key] as? Value) ?? defaultValue }
-        nonmutating set {
-            SceneStorageValues.values[key] = newValue
-            location?.set(newValue, transaction: Transaction.current)
-        }
-    }
-
-    public var projectedValue: Binding<Value> {
-        let current = self
-        return Binding(get: { current.wrappedValue }, set: { current.wrappedValue = $0 })
-    }
-}
-
-enum SceneStorageValues {
-    nonisolated(unsafe) static var values: [String: Any] = [:]
-}
-
-extension SceneStorage: _DynamicPropertyInstallable {
-    mutating func _install(slot: inout AnyObject?, context: DynamicPropertyContext) {
-        if let existing = slot as? StoredLocation<Value> {
-            location = existing
-            return
-        }
-        let created = StoredLocation(attribute: Attribute(context.subgraph, value: (SceneStorageValues.values[key] as? Value) ?? defaultValue))
-        slot = created
-        location = created
-    }
-}
-
-extension SceneStorage: _GraphComparable {
-    public nonisolated static func _isIdentical(_ lhs: SceneStorage, _ rhs: SceneStorage) -> Bool { lhs.key == rhs.key }
-}
-
 // MARK: - More environment values
 
 public enum UserInterfaceSizeClass: Hashable, Sendable { case compact, regular }

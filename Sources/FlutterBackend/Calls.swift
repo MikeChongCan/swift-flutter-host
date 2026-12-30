@@ -50,6 +50,9 @@ enum Calls {
         body()
         let deadline = fireTimers()
         Session.current?.observeField()
+        #if os(Android)
+        Session.current?.saveScene()
+        #endif
         return finish(deadline: deadline)
     }
 

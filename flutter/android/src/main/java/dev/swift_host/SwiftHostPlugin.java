@@ -28,6 +28,12 @@ public final class SwiftHostPlugin implements FlutterPlugin, ActivityAware {
   // Only Swift's selected engine owns the activity listeners and camera.
   private static SwiftHostPlugin selected;
   private Capture capture;
+  private final SceneState sceneState = new SceneState();
+
+  @Nullable static SceneState activeScene() {
+    return selected == null ? null : selected.sceneState;
+  }
+
   @Nullable private Networks startupNetworks;
 
   @Nullable static ActivityPluginBinding activeActivity() {
@@ -98,6 +104,7 @@ public final class SwiftHostPlugin implements FlutterPlugin, ActivityAware {
   public void onAttachedToActivity(@NonNull ActivityPluginBinding binding) {
     StartupTrace.mark("activity_attach");
     activity = binding;
+    binding.addOnSaveStateListener(sceneState);
     // FlutterActivity attaches plugins before installing its content view.
     // Let Flutter draw focus on individual controls, not the Android surface.
     binding.getActivity().getWindow().getDecorView().post(() -> {
@@ -130,6 +137,7 @@ public final class SwiftHostPlugin implements FlutterPlugin, ActivityAware {
         capture.cancelPermission();
       }
     }
+    if (activity != null) activity.removeOnSaveStateListener(sceneState);
     activity = null;
   }
 

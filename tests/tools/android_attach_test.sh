@@ -25,7 +25,28 @@ class SwiftHostPlugin {
     void post(Runnable task) { posted = task; }
     FlutterView findViewById(int id) { return id == FLUTTER_VIEW_ID ? view : null; }
   }
+  static class Bundle {
+    int scene;
+    byte[] bytes;
+    int getInt(String key) { return scene; }
+    byte[] getByteArray(String key) { return bytes; }
+    void putInt(String key, int value) { scene = value; }
+    void putByteArray(String key, byte[] value) { bytes = value; }
+  }
   static class ActivityPluginBinding {
+    interface OnSaveInstanceStateListener {
+      void onSaveInstanceState(Bundle state);
+      void onRestoreInstanceState(Bundle state);
+    }
+    OnSaveInstanceStateListener listener;
+    void addOnSaveStateListener(OnSaveInstanceStateListener value) {
+      if (listener != null) throw new AssertionError("duplicate save listener");
+      listener = value;
+    }
+    void removeOnSaveStateListener(OnSaveInstanceStateListener value) {
+      if (value != listener) throw new AssertionError("wrong save listener");
+      listener = null;
+    }
     final FlutterActivity owner = new FlutterActivity();
     FlutterActivity getActivity() { return owner; }
     void createView() {
@@ -70,6 +91,11 @@ class SwiftHostPlugin {
     void addIsDisplayingFlutterUiListener(FlutterUiDisplayListener listener) {}
     void removeIsDisplayingFlutterUiListener(FlutterUiDisplayListener listener) {}
   }
+  static class AudioPlayback { static void endSession() {} }
+  static class DeviceAuthentication {
+    static void endSession() {}
+    static void detach(ActivityPluginBinding binding) {}
+  }
   static class Capture {
     Capture(FlutterPluginBinding binding) {}
     void attach(ActivityPluginBinding binding) {}
@@ -109,6 +135,10 @@ class SwiftHostPlugin {
       count++;
     }
   }
+JAVA
+  sed -n '/^@Keep final class SceneState /,$p' flutter/android/src/main/java/dev/swift_host/SceneState.java |
+    sed 's/@Keep final class SceneState /static final class SceneState /; s/@Keep //g'
+  cat <<'JAVA'
   static class SystemServices { static Object context; }
   static class SystemTimeZone {
     static void detach(ActivityPluginBinding binding) {}
@@ -156,9 +186,11 @@ JAVA
   cat <<'JAVA'
   public static void main(String[] args) throws Exception {
     var activity = new ActivityPluginBinding();
-    new SwiftHostPlugin().onAttachedToActivity(activity);
+    var initial = new SwiftHostPlugin();
+    initial.onAttachedToActivity(activity);
     activity.createView();
     if (activity.owner.view.highlighted) throw new AssertionError("Flutter view still highlights focus");
+    initial.onDetachedFromActivity();
     var first = new FlutterPluginBinding();
     var second = new FlutterPluginBinding();
     var a = new SwiftHostPlugin();
@@ -166,16 +198,27 @@ JAVA
     a.onAttachedToEngine(first);
     a.onAttachedToActivity(activity);
     select(a);
+    if (SceneState.restore(12) != null) throw new AssertionError("fresh scene reused state");
+    SceneState.update(new byte[] {7});
+    Bundle saved = new Bundle();
+    activity.listener.onSaveInstanceState(saved);
     b.onAttachedToEngine(second);
     var next = new ActivityPluginBinding();
     b.onAttachedToActivity(next);
+    next.listener.onRestoreInstanceState(saved);
     if (connected != activity) throw new AssertionError("plugin stole services before Swift attached");
     select(b);
+    if (SceneState.restore(12)[0] != 7) throw new AssertionError("lost scene during process recreation");
+    SceneState.update(new byte[] {8});
     a.onDetachedFromActivity();
     a.onDetachedFromEngine(first);
     if (connected != next) throw new AssertionError("late detach lost the new owner");
     b.onDetachedFromActivityForConfigChanges();
+    if (next.listener != null) throw new AssertionError("old listener survived rotation");
     b.onReattachedToActivityForConfigChanges(activity);
+    activity.listener.onRestoreInstanceState(saved);
+    if (SceneState.restore(12)[0] != 8) throw new AssertionError("rotation overwrote newer state");
+    if (SceneState.restore(13) != null) throw new AssertionError("another scene reused state");
     if (connected != activity) throw new AssertionError("missing owner after rotation");
     select(null);
     if (connected != null) throw new AssertionError("owner after close");

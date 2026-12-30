@@ -134,6 +134,11 @@ SF_FOR_DART int32_t sf_text_channel_send(int64_t engine, const uint8_t *message,
 SF_FOR_DART void sf_text_channel_flush(void);
 /// Main thread. Bind activity services to this graph's engine, or -1 to unbind.
 bool sf_select_engine(int64_t engine);
+#ifdef __ANDROID__
+/// The saved state of the selected Flutter activity. Called only during a Dart call.
+int32_t sf_restore_scene(int32_t scene, uint8_t *bytes, int32_t capacity);
+bool sf_save_scene(const uint8_t *bytes, int32_t length);
+#endif
 
 // MARK: Services of the system
 //

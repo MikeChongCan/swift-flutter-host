@@ -60,6 +60,9 @@ public func sf_attach(_ info: UnsafePointer<sf_attach_info>) -> UnsafePointer<sf
             id: nextSession, measurer: dart, images: images,
             size: CGSize(width: info.metrics.width, height: info.metrics.height), pixelRatio: info.metrics.pixel_ratio,
             time: info.time, phase: Session.Phase(rawValue: info.phase) ?? .active) { Session.makeScene!(info.scene, $0) }
+        #if os(Android)
+        Session.current?.restoreScene(info.scene)
+        #endif
         Session.current?.setMetrics(info.metrics)
         // What the app started just now. Only then may the pump's thread wait again.
         Calls.drain(isAnswer: false)

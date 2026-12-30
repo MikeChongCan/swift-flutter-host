@@ -194,3 +194,24 @@ At accessibility text sizes, hold a control with `accessibilityShowsLargeContent
 On Android, setting `UIApplication.shared.shortcutItems` publishes dynamic shortcuts. Clearing it removes this bridge's actions. Titles and subtitles go to Android. System image icons are reported. Launcher limits and rate limits can reject an update. A tap goes to the window scene delegate or, without one, the application delegate. A cold launch also delivers through `performActionFor` after the window opens. It does not populate connection options.
 
 On the activities page hold the label, compare the two taps and add Sample. Go Home, hold the app icon and tap Sample. Check the shortcut result and remove Sample. The complete log ends with `GATE activities DONE 12/12`. Visual checks and vibration still need a person.
+
+## Restoring a scene
+
+Use `@SceneStorage` for a short draft, a selected tab, or a navigation path made
+of Codable values. Keys are shared within one view graph. On Android the host
+copies changed values to the activity at the end of each call from Dart. Android
+saves the snapshot with the task. Reopening that task from Recents after process
+death restores it before the first frame. A retained engine keeps its more recent
+state across rotation. A fresh task starts with the declared defaults.
+
+The activity snapshot is limited to 128 KiB, including keys and encoding overhead.
+A larger snapshot clears the previous one and reports the size limit. Unsupported
+values and unreadable snapshots are reported. Store large documents separately.
+Do not put passwords or credentials in activity state. Ordinary `@State` is
+transient. Removing the task, clearing storage or force-stopping the app can
+discard saved state.
+
+For the Android `restore` scene, tap Prepare restoration and check Item 42. Go
+Home, let Android kill the background process, and reopen the task from Recents.
+Check for Item 42, Saved draft and `GATE restore DONE 1/1`. Rotation in the
+same process cannot pass this check.
