@@ -1,7 +1,7 @@
 import Foundation
 import Observation
 import Testing
-@testable import _SwiftUICore
+@_spi(FlutterBackend) @testable import _SwiftUICore
 import SwiftUIHeadless
 
 @MainActor @Observable
@@ -417,6 +417,66 @@ struct PhoneNavigationTests {
         #expect(!host.texts.contains("Remove") && host.texts.contains("Menu"))
         #expect(host.graph.handleBack())
         host.flush()
+        host.finishAnimations()
+        #expect(!host.graph.canGoBack)
+    }
+}
+
+extension PhoneNavigationTests {
+    @Test(arguments: [false, true])
+    func predictiveBackTracksThePhysicalEdgeAndOnlyPopsTheOriginalPage(rtl: Bool) throws {
+        let model = PhoneNavigationModel()
+        model.path = [1]
+        let path = Binding(get: { model.path }, set: { model.path = $0 })
+        let host = phone(NavigationStack(path: path) {
+            Text("Home")
+                .navigationDestination(for: Int.self) { page in Text("Page \(page)") }
+        }.environment(\.layoutDirection, rtl ? .rightToLeft : .leftToRight))
+        host.finishAnimations()
+        func x() throws -> CGFloat { try #require(host.view(withText: "Page 1")).absoluteFrame.midX }
+        let start = try x()
+        #expect(host.graph.beginBackPreview(fromRight: false))
+        host.graph.updateBackPreview(0.5)
+        host.flush()
+        #expect(try x() == start + 201)
+        #expect(model.path == [1])
+        host.graph.endBackPreview(commit: false)
+        host.flush()
+        host.finishAnimations()
+        #expect(try x() == start)
+        #expect(model.path == [1])
+        #expect(host.graph.beginBackPreview(fromRight: true))
+        host.graph.updateBackPreview(0.25)
+        host.flush()
+        #expect(try x() == start - 100.5)
+        model.path = [2]
+        host.flush()
+        host.graph.endBackPreview(commit: true)
+        #expect(model.path == [2])
+        host.flush()
+        host.finishAnimations()
+        #expect(host.graph.beginBackPreview(fromRight: true))
+        host.graph.endBackPreview(commit: true)
+        host.graph.endBackPreview(commit: true)
+        #expect(model.path.isEmpty)
+        host.finishAnimations()
+        #expect(!host.graph.beginBackPreview(fromRight: false))
+    }
+
+    @Test(arguments: [false, true])
+    func edgeSwipeWithoutAUIKitDelegate(rtl: Bool) throws {
+        let host = phone(NavigationStack {
+            NavigationLink("Open", value: 1).navigationDestination(for: Int.self) { _ in Text("Detail") }
+        }.environment(\.layoutDirection, rtl ? .rightToLeft : .leftToRight))
+        host.tap("Open")
+        host.finishAnimations()
+        var node = host.view(withText: "Detail")
+        while let current = node, current.node?.actions.pointer == nil { node = current.superview }
+        let send = try #require(node?.node?.actions.pointer)
+        for (index, x) in [5, 82, 107].enumerated() {
+            let point = CGPoint(x: rtl ? 402 - x : x, y: 90)
+            send(PointerEvent(phase: [.began, .moved, .ended][index], location: point, timestamp: 1 + Double(index) / 10))
+        }
         host.finishAnimations()
         #expect(!host.graph.canGoBack)
     }

@@ -104,6 +104,7 @@ final class PresentationEntry {
 final class PresentationRegistry {
     let entries: Attribute<[PresentationEntry]>
     var rootBack: Attribute<[BackTarget]>?
+    var backPreview: BackPreview?
     var lastCanGoBack = false
     var onCanGoBackChange: ((Bool) -> Void)?
     private var nextID = 0

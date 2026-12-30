@@ -178,6 +178,7 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
   late _Metrics _metrics;
   double? _sentDisplayCorner;
   bool _hasView = false, _canGoBack = false;
+  bool _previewingBack = false;
   final _standaloneViews = <Object>{};
   bool get _standalone => _standaloneViews.isNotEmpty;
   bool get canGoBack => _canGoBack;
@@ -335,6 +336,7 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
     } else {
       _standaloneViews.remove(view);
     }
+    if (!_standalone) handleCancelBackGesture();
     if (_standalone != wasStandalone) _advertiseBack();
   }
 
@@ -344,7 +346,42 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
-  bool handleBack() => _canGoBack && _call(() => native.back(session));
+  bool handleBack() {
+    handleCancelBackGesture();
+    return _canGoBack && _call(() => native.back(session));
+  }
+
+  // Route-owned views stay with Navigator and PopScope. Buttons, modals and
+  // actions without a live preview use the ordinary didPopRoute callback.
+  bool _preview(int phase, [PredictiveBackEvent? event]) => _call(() => native.event(
+    session, 0, -74, phase.toDouble(), event?.progress ?? 0,
+    event?.swipeEdge == SwipeEdge.right ? 1 : 0, nullptr, 0,
+  ));
+
+  @override
+  bool handleStartBackGesture(PredictiveBackEvent backEvent) {
+    if (!_standalone || !_canGoBack || backEvent.isButtonEvent || _isCalling || _isApplying) return false;
+    return _previewingBack = _preview(0, backEvent);
+  }
+
+  @override
+  void handleUpdateBackGestureProgress(PredictiveBackEvent backEvent) {
+    if (_previewingBack) _preview(1, backEvent);
+  }
+
+  @override
+  void handleCancelBackGesture() {
+    if (!_previewingBack) return;
+    _previewingBack = false;
+    _preview(2);
+  }
+
+  @override
+  void handleCommitBackGesture() {
+    if (!_previewingBack) return;
+    _previewingBack = false;
+    _preview(3);
+  }
 
   @override
   Future<bool> didPopRoute() async => _standalone && handleBack();

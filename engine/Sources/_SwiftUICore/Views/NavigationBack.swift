@@ -1,12 +1,14 @@
+import Foundation
+
 /// The deepest visible stack gets the first chance to pop. A presentation
 /// captures its own preference so a modal never pops the view underneath.
 enum BackTarget {
-    case path(Binding<[AnyHashable]>)
+    case path(Binding<[AnyHashable]>, NavigationDestinations)
     case action(@MainActor () -> Void)
 
     @MainActor var available: Bool {
         switch self {
-        case .path(let path): !path.wrappedValue.isEmpty
+        case .path(let path, _): !path.wrappedValue.isEmpty
         case .action: true
         }
     }
@@ -28,6 +30,13 @@ struct NavigationBackKey: PreferenceKey {
     static func reduce(value: inout [BackTarget], nextValue: () -> [BackTarget]) {
         value.append(contentsOf: nextValue())
     }
+}
+
+@MainActor
+struct BackPreview {
+    let stack: NavigationDestinations
+    let path: [AnyHashable]
+    let fromRight: Bool
 }
 
 extension ViewGraph {
@@ -55,19 +64,57 @@ extension ViewGraph {
         onCanGoBackChange?(current)
     }
 
+    private var backTarget: BackTarget? {
+        let top = presentations.backPresentation
+        let target = top == nil ? presentations.rootBack : top?.back
+        return target?.peekValue?.first(where: { $0.available })
+    }
+
+    /// Android owns progress until cancel or commit. A plain action or sheet
+    /// has no underlying navigation page, so the ordinary Back path handles it.
+    @_spi(FlutterBackend)
+    public func beginBackPreview(fromRight: Bool) -> Bool {
+        endBackPreview(commit: false)
+        guard _environment.interfaceFamily == .phone,
+              case let .path(path, stack) = backTarget else { return false }
+        presentations.backPreview = BackPreview(stack: stack, path: path.wrappedValue, fromRight: fromRight)
+        return true
+    }
+
+    @_spi(FlutterBackend)
+    public func updateBackPreview(_ fraction: Double) {
+        guard fraction.isFinite, let preview = presentations.backPreview else { return }
+        guard case let .path(path, stack) = backTarget, stack === preview.stack,
+              path.wrappedValue == preview.path else {
+            endBackPreview(commit: false)
+            return
+        }
+        stack.backOffset = CGFloat(min(max(fraction, 0), 1)) * (preview.fromRight ? -1 : 1)
+    }
+
+    @_spi(FlutterBackend)
+    public func endBackPreview(commit: Bool) {
+        guard let preview = presentations.backPreview else { return }
+        presentations.backPreview = nil
+        preview.stack.backOffset = 0
+        // A new modal, an app edit or a replacement stack invalidates the gesture.
+        guard commit, case let .path(path, stack) = backTarget,
+              stack === preview.stack, path.wrappedValue == preview.path else { return }
+        path.wrappedValue.removeLast()
+    }
+
     @discardableResult
     public func handleBack() -> Bool {
         guard _environment.interfaceFamily == .phone else { return false }
-        let top = presentations.backPresentation
-        let target = top == nil ? presentations.rootBack : top?.back
-        if let back = target?.peekValue?.first(where: { $0.available }) {
+        endBackPreview(commit: false)
+        if let back = backTarget {
             switch back {
-            case .path(let path): path.wrappedValue.removeLast()
+            case .path(let path, _): path.wrappedValue.removeLast()
             case .action(let action): action()
             }
             return true
         }
-        guard let top else { return false }
+        guard let top = presentations.backPresentation else { return false }
         if top.kind != .windowCover { top.interactiveDismiss() }
         return true
     }

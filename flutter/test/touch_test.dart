@@ -51,6 +51,23 @@ void main() {
     expect(events().where((e) => e.startsWith('primary')), hasLength(1));
   });
 
+  testWidgets('a simultaneous edge drag reaches navigation when no system gesture owns it', (tester) async {
+    final writer = Writer();
+    writer
+      ..node(1, 0x90, [0, 0, 300, 600], () {
+        writer..u8(2)..f32s([10, -1, 15]);
+      })
+      ..node(2, 2, [0, 0, 300, 600], () => writer.u32(red))
+      ..children(1, [2])
+      ..children(0, [1]);
+    library = FakeLibrary(writer.batch(minor: 3));
+    host = SwiftHost.attach(library);
+    addTearDown(host.close);
+    await tester.pumpWidget(SwiftView(host));
+    await tester.dragFrom(const Offset(4, 90), const Offset(100, 0));
+    expect(events().last, 'gesture 1 -42.0 104.0 90.0');
+  });
+
   testWidgets('pinch reports local center, scale and rotation', (tester) async {
     await show(tester, 4);
     final a = await tester.startGesture(point);

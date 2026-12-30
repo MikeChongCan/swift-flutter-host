@@ -101,6 +101,11 @@ public func sf_timers(_ session: Int32) -> UnsafePointer<sf_record> { callFromDa
 
 @_cdecl("sf_event")
 public func sf_event(_ session: Int32, _ node: Int32, _ type: Int32, _ a: Double, _ b: Double, _ c: Double, _ text: UnsafePointer<UInt8>?, _ length: Int32) -> UnsafePointer<sf_record> {
+    if type == -74 {
+        return callFromDart(session: session) {
+            Session.current?.backPreview(phase: a, fraction: b, fromRight: c == 1)
+        }
+    }
     if type == -73 {
         return callFromDart(session: session) {
             Session.current?.graph.renderer.submittedEntrances(at: a, interval: b)

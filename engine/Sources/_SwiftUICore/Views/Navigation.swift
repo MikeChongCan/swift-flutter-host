@@ -71,6 +71,8 @@ public struct NavigationPath: Equatable {
 @Observable
 @MainActor
 final class NavigationDestinations {
+    // Signed in screen coordinates. Android accepts a drag from either edge.
+    var backOffset: CGFloat = 0
     var builders: [ObjectIdentifier: Attribute<(Any) -> AnyView>] = [:]
     @ObservationIgnored var direct: [AnyHashable: AnyView] = [:]
 
@@ -198,7 +200,7 @@ public struct NavigationStack<Root: View>: View {
             .modifier(PhoneNavigationClip())
             .background(_PhoneNavigationLevel.pageBackground(grouped: false, sheet: isSheet, custom: customBackground, glass: glass))
             .transformPreference(NavigationBackKey.self) { nested in
-                if depth > 0 { nested.append(.path(path)) }
+                if depth > 0 { nested.append(.path(path, destinations)) }
             }
             .environment(\.navigationContext, context)
         } else {
@@ -241,7 +243,9 @@ public struct NavigationStack<Root: View>: View {
             guard path.wrappedValue.count == index else { return }
             path.wrappedValue.removeLast()
         }
-        let offset = active ? 0 : -width * 0.3
+        let progress = reduceMotion ? 0 : destinations.backOffset * (direction == .rightToLeft ? -1 : 1)
+        let revealed = index == depth - 1 ? abs(progress) : 0
+        let offset = active ? width * progress : -width * 0.3 * (1 - revealed)
         return _PhoneNavigationLevel(content: content, pop: index == 0 ? nil : pop, inlineByDefault: isPresented)
             .frame(maxWidth: maxWidth, maxHeight: .infinity)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -251,7 +255,7 @@ public struct NavigationStack<Root: View>: View {
             }
             .transformPreference(PhoneGroupedListKey.self) { $0 = false }
             // A transparent destination leaves the previous page visible through it.
-            .opacity(glass && !active ? 0 : 1)
+            .opacity(glass && !active ? revealed : 1)
             .allowsHitTesting(active)
             .modifier(EdgePop(index: index, width: width, direction: direction, pop: pop))
             .accessibilityHidden(!active)
@@ -692,7 +696,7 @@ private struct EdgePop: ViewModifier {
                 let inset = rtl ? width - drag.startLocation.x : drag.startLocation.x
                 let distance = rtl ? -drag.translation.width : drag.translation.width
                 guard inset >= 0, inset <= 24, distance >= 60, distance > abs(drag.translation.height),
-                      gate.recognizer?._shouldBegin() == true else { return }
+                      gate.recognizer?._shouldBegin() != false else { return }
                 pop()
             }, isEnabled: index > 0)
     }

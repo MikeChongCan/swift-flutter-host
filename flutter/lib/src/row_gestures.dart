@@ -31,8 +31,10 @@ class RowGestures extends StatelessWidget {
               () => _TouchRecognizer(host),
               (recognizer) => recognizer
                 ..gestureSettings = MediaQuery.maybeGestureSettingsOf(context)
-                ..left = math.max(insets.left, rtl ? 0.0 : fallback)
-                ..right = screen.size.width - math.max(insets.right, rtl ? fallback : 0.0),
+                // Only actual system insets preempt the stack's edge drag.
+                // The fallback strip is for row swipes underneath that drag.
+                ..left = insets.left
+                ..right = screen.size.width - insets.right,
             ),
           _RowRecognizer: GestureRecognizerFactoryWithHandlers<_RowRecognizer>(
             () => _RowRecognizer(host),

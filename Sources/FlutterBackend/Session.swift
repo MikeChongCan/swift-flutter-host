@@ -1,6 +1,6 @@
 import CHost
 import Foundation
-import _SwiftUICore
+@_spi(FlutterBackend) import _SwiftUICore
 #if canImport(CoreGraphics)
 import CoreGraphics
 #endif
@@ -161,6 +161,19 @@ public final class Session {
                 $0.layoutDirection = rtl ? .rightToLeft : .leftToRight
                 $0.colorScheme = dark ? .dark : .light
                 $0.dynamicTypeSize = dynamicType
+            }
+        }
+    }
+
+    func backPreview(phase: Double, fraction: Double, fromRight: Bool) {
+        graph.graph.handlingEvent {
+            switch phase {
+            case 0:
+                handledBack = graph.beginBackPreview(fromRight: fromRight)
+                if handledBack { graph.updateBackPreview(fraction) }
+            case 1: graph.updateBackPreview(fraction)
+            case 2, 3: graph.endBackPreview(commit: phase == 3)
+            default: HostLog.write("error: invalid back gesture phase")
             }
         }
     }
