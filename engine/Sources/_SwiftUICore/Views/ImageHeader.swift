@@ -48,7 +48,8 @@ enum ImageHeader {
     }
 
     private static func png(_ bytes: Bytes) -> Size? {
-        guard bytes.number(0, 4) == 0x8950_4E47, bytes.has("IHDR", at: 12), let width = bytes.number(16, 4), let height = bytes.number(20, 4) else { return nil }
+        guard bytes[0] == 0x89, bytes.has("PNG", at: 1), bytes.has("IHDR", at: 12),
+              let width = bytes.number(16, 4), let height = bytes.number(20, 4) else { return nil }
         return (width, height)
     }
 
