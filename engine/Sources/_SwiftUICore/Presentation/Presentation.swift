@@ -593,8 +593,10 @@ struct _PresentationChrome: View {
                 _PresentationContent(entry: entry)
                     .padding(20)
                     .frame(width: 280)
-                    .background(RoundedRectangle(cornerRadius: 12).fill(Color.controlBackground))
-                    .shadow(color: .black.opacity(0.3), radius: 16, y: 6)
+                    .background(
+                        RoundedRectangle(cornerRadius: 12).fill(Color.controlBackground)
+                            .shadow(color: .black.opacity(0.3), radius: 16, y: 6)
+                    )
                     .transition(.scale(scale: 0.9).combined(with: .opacity))
             }
         case .popover, .menu:

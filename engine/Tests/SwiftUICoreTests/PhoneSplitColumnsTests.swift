@@ -5,6 +5,32 @@ import Testing
 
 @MainActor
 struct PhoneSplitColumnsTests {
+    @Test func aColumnAcceptsAnInlineTitleWithoutANestedStack() throws {
+        let screen = NavigationSplitView {
+            Text("Folders").navigationTitle("Library")
+        } detail: {
+            VStack { Text("Contents"); Spacer() }
+                .navigationTitle("Preview")
+                .navigationBarTitleDisplayMode(.inline)
+        }
+        let host = TestHost(screen, size: CGSize(width: 1280, height: 830), interfaceFamily: .phone)
+        host.flush()
+        let title = try #require(host.view(withText: "Preview"))
+        let first = try #require(host.view(withText: "Contents"))
+        // Landscape reserves 24 points above the 44-point bar and 10 below it.
+        #expect(title.absoluteFrame.midY == 46)
+        #expect(first.absoluteFrame.minY == 78)
+        #expect(host.backend.unsupported.isEmpty)
+    }
+
+    @Test func standaloneTitleModeStillRequiresAPhoneBar() {
+        let content = Text("Standalone").navigationBarTitleDisplayMode(.inline)
+        let phone = TestHost(content, interfaceFamily: .phone)
+        let desktop = TestHost(content, interfaceFamily: .desktop)
+        #expect(phone.backend.unsupported.contains("navigationBarTitleDisplayMode"))
+        #expect(desktop.backend.unsupported.contains("navigationBarTitleDisplayMode"))
+    }
+
     @Test func eachRegularWidthColumnOwnsItsBarsAndActions() throws {
         var taps: [String] = []
         let screen = NavigationSplitView {

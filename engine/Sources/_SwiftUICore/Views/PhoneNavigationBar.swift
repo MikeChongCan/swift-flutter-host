@@ -68,12 +68,14 @@ struct _NavigationBarOptions: ViewModifier {
     let api: String
     @Environment(\.interfaceFamily) private var family
     @Environment(\.navigationContext) private var context
+    @Environment(\.phoneBarMode) private var barMode
     @Environment(\.isPhoneSheet) private var isSheet
 
     @Environment(\.isPhoneCover) private var isCover
 
     @ViewBuilder func body(content: Content) -> some View {
-        if family == .phone && (context != nil || isSheet || isCover) {
+        // A split column supplies a bar even when it has no stack of its own.
+        if family == .phone && (barMode != nil || context != nil || isSheet || isCover) {
             content.transformPreference(NavigationBarOptionsKey.self) { options in
                 if mode != .automatic { options.mode = mode }
                 if hidden { options.hidesBackButton = true }

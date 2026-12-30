@@ -165,6 +165,7 @@ class _Decoration {
 
   final int start, end, lines, pattern;
   final ui.Color? color;
+  ui.Color? foreground;
   double? tracking;
 
   static List<_Decoration> readAll(WireReader reader) {
@@ -172,12 +173,16 @@ class _Decoration {
     final ranges = <_Decoration>[];
     for (var i = 0; i < count; i++) {
       final start = reader.i32(), end = reader.i32(), lines = reader.u8(), pattern = reader.u8();
-      if (pattern == 0x80) {
-        // A tracking record follows any weight or lines for the same range.
+      if (pattern == 0x80 || pattern == 0x81) {
+        // Tracking and foreground follow any weight or lines on this range.
         if (ranges.isEmpty || ranges.last.start != start || ranges.last.end != end) {
           ranges.add(_Decoration(start, end, 0, 0, null));
         }
-        ranges.last.tracking = reader.f32();
+        if (pattern == 0x80) {
+          ranges.last.tracking = reader.f32();
+        } else {
+          ranges.last.foreground = ui.Color(reader.u32());
+        }
       } else {
         ranges.add(_Decoration(start, end, lines, pattern, ui.Color(reader.u32())));
       }
@@ -472,7 +477,7 @@ class WireText {
 
   ui.Paragraph _build(int limit, {String? fragment, ui.TextAlign? alignment, double? overflowWidth, int offset = 0}) {
     ui.TextStyle style([_Decoration? line, ({int start, int end, ui.Locale? locale, double size})? run]) => ui.TextStyle(
-      color: color,
+      color: line?.foreground ?? color,
       fontSize: run != null && run.size > 0 ? run.size : font.size,
       locale: run == null ? locale : run.locale ?? const ui.Locale('und'),
       // Shape at the font's natural height for nonpositive advances.

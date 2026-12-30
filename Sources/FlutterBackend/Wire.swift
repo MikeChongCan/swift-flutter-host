@@ -511,7 +511,7 @@ struct ByteWriter {
         }
         let hasTypography = text.isSelectable || alignment != writing || text.typesettingLocale != nil || !typographyRuns.isEmpty || nominalSize > 0
         let hasStyles = text.strikethrough || text.underline || text.runs.contains {
-            $0.needsStyle(over: text.font) || $0.needsTracking(over: text.tracking)
+            $0.needsStyle(over: text.font) || $0.needsTracking(over: text.tracking) || $0.needsForeground(over: text.color)
         }
         if firstImage != nil { flags |= Wire.TextFlag.symbols }
         if writing == .rightToLeft { flags |= Wire.TextFlag.rightToLeft }
@@ -555,8 +555,8 @@ struct ByteWriter {
         overwrite(written, at: countOffset)
     }
 
-    /// Fixed-size UTF-16 ranges. A tracking record has no lines, pattern 0x80
-    /// and a float in the colour slot. It follows any other style of that range.
+    /// Fixed-size UTF-16 ranges. After any lines and weight, 0x80 carries
+    /// tracking as a float and 0x81 carries the glyph colour as ARGB.
     private mutating func decorations(_ text: ResolvedText) {
         let countOffset = count
         i32(0)
@@ -572,7 +572,7 @@ struct ByteWriter {
                 u8((run.underline ? 1 : 0) | (run.strikethrough ? 2 : 0) | (weight << 2))
                 let style = run.strikethroughStyle ?? run.underlineStyle
                 u8(style?.pattern == .dot ? 1 : style?.pattern == .dash ? 2 : 0)
-                color(style?.color ?? text.color)
+                color(style?.color ?? run.color)
                 written += 1
             }
             if run.needsTracking(over: text.tracking) {
@@ -581,6 +581,14 @@ struct ByteWriter {
                 u8(0)
                 u8(0x80)
                 f32(run.tracking)
+                written += 1
+            }
+            if run.needsForeground(over: text.color) {
+                i32(offset)
+                i32(end)
+                u8(0)
+                u8(0x81)
+                color(run.color)
                 written += 1
             }
         }
@@ -662,6 +670,10 @@ private extension ResolvedText.Run {
 
     func needsTracking(over tracking: CGFloat) -> Bool { image == nil && self.tracking != tracking }
 
+    func needsForeground(over color: Color.Resolved) -> Bool {
+        image == nil && gradient == nil && customPaint == nil && self.color != color
+    }
+
     func needsStyle(over font: Font.Resolved) -> Bool {
         hasLines || (image == nil && self.font.weight != font.weight)
     }
@@ -705,6 +717,7 @@ extension ResolvedText {
                 expected.font.nominalSize = run.font.nominalSize
                 expected.typesettingLocale = run.typesettingLocale
                 if run.image == nil { expected.tracking = run.tracking }
+                if run.needsForeground(over: base.color) { expected.color = run.color }
                 expected.strikethrough = run.strikethrough
                 expected.underline = run.underline
                 expected.strikethroughStyle = run.strikethroughStyle
