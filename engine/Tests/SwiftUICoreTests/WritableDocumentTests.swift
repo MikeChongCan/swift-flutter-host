@@ -1,3 +1,4 @@
+#if canImport(UniformTypeIdentifiers) && (!canImport(Darwin) || canImport(Foundation, _version: 5027))
 import Foundation
 import SwiftUIHeadless
 import Testing
@@ -71,3 +72,4 @@ struct WritableDocumentTests {
         #expect(host.backend.fileDialogs.first?.exportsFolder == true)
     }
 }
+#endif

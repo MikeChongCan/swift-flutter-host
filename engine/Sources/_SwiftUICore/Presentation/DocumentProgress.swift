@@ -1,4 +1,4 @@
-#if !canImport(Darwin) || compiler(<6.4)
+#if !canImport(Darwin)
 import Foundation
 
 /// The part of a document operation's progress assigned to a writer.

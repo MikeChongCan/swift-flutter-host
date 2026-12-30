@@ -1,5 +1,7 @@
+// Apple SDK 27 added Subprogress and ProgressManager in Foundation 5027.
+// The same Swift compiler can target an older SDK without those declarations.
+#if canImport(UniformTypeIdentifiers) && (!canImport(Darwin) || canImport(Foundation, _version: 5027))
 import Foundation
-#if canImport(UniformTypeIdentifiers)
 import UniformTypeIdentifiers
 
 @available(macOS 27.0, iOS 27.0, tvOS 27.0, watchOS 27.0, visionOS 27.0, *)
