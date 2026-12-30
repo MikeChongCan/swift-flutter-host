@@ -13,7 +13,7 @@ def finish(source, plugin, destination, commit):
     linux = root + "/macros/linux-x64/SwiftUIMacros"
     with tarfile.open(source, "r:gz") as src, tarfile.open(destination, "w:gz") as out:
         info = json.load(src.extractfile(manifest))
-        if (info["commit"] != commit or info["target"] != "android-arm64"
+        if (info["commit"] != commit or info["target"] not in {"android-arm64", "android-x86_64", "android-armv7"}
                 or info["hosts"] != ["linux-x64"] or not src.getmember(linux).size
                 or mac in src.getnames() or not plugin.stat().st_size):
             raise ValueError("Expected this commit's Linux Android archive and a Mac plug-in")

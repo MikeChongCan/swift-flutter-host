@@ -50,7 +50,7 @@ PATH_JOBS = (
     (("tools/windows_plan.py",), WINDOWS | {"tools"}),
     ((".github/windows-run.cmd", "tools/gate0-windows.cmd", "tools/windows-swift.cmd", "tools/windows-prebuilt.ps1"),
      WINDOWS),
-    (("tools/android-swift", "tools/android-build.sh", "tools/android-apk", "tools/android-check", "tools/check-swift"),
+    (("tools/android-swift", "tools/android-build.sh", "tools/android-abi.sh", "tools/android-apk", "tools/android-check", "tools/check-swift"),
      ANDROID),
     (("cli/versions.env",), set(NEEDS)),
     (("cli/",), CLI),
