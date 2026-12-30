@@ -86,6 +86,12 @@ public protocol ChartContent {
     func _marks(into marks: inout [ChartMark])
 }
 
+extension TupleContent: ChartContent where repeat each Content: ChartContent {
+    public func _marks(into marks: inout [ChartMark]) {
+        repeat (each content)._marks(into: &marks)
+    }
+}
+
 /// Shared mark modifiers.
 @MainActor
 public protocol _ChartMarkContent: ChartContent {

@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import SwiftUICharts
+import _SwiftUICore
 
 /// What a chart decides before it draws: stacks, domains, labels, colors.
 @MainActor struct ChartsTests {
@@ -8,6 +9,17 @@ import Testing
         var marks: [ChartMark] = []
         content()._marks(into: &marks)
         return ChartLayout(marks: marks, axis: axis)
+    }
+
+    @Test func marksFromTupleContentKeepTheirOrder() {
+        let layout = layout {
+            TupleContent((
+                BarMark(x: .value("x", "a"), y: .value("y", 2.0)),
+                BarMark(x: .value("x", "a"), y: .value("y", 3.0))
+            ))
+        }
+        #expect(layout.spans[0]! == (0, 2))
+        #expect(layout.spans[1]! == (2, 5))
     }
 
     @Test func barsOfOneCategoryStack() {

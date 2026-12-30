@@ -56,6 +56,8 @@ public struct TupleView<T>: View {
 
     @MainActor static var elements: [Element] {
         if let cached = TupleLayoutCache.layouts[ObjectIdentifier(T.self)] { return cached }
+        // A one-element parameter pack has the element's type, with no tuple wrapper.
+        if let view = T.self as? any View.Type { return [Element(offset: 0, type: view)] }
         let fields = RuntimeReflection.kind(of: T.self) == .tuple ? RuntimeReflection.fields(of: T.self) : []
         let elements = fields.map { field -> Element in
             guard let viewType = field.type as? any View.Type else {

@@ -51,6 +51,10 @@ extension _ConditionalContent: PhoneSectionHeaderContent where TrueContent: View
     }
 }
 
+extension TupleContent: PhoneSectionHeaderContent where repeat each Content: View {
+    var hasPhoneSectionHeaderContent: Bool { _children.contains { hasHeaderContent($0) } }
+}
+
 extension TupleView: PhoneSectionHeaderContent {
     var hasPhoneSectionHeaderContent: Bool { _children.contains { hasHeaderContent($0) } }
 }

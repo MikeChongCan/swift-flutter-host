@@ -575,6 +575,16 @@ extension _TupleToolbarContent: ToolbarParts {
     fileprivate var toolbarParts: [ToolbarPart] { parts }
 }
 
+extension TupleContent: _ToolbarItemsProvider, ToolbarParts where repeat each Content: View {
+    func _toolbarItems(placement: ToolbarItemPlacement, into items: inout [(ToolbarItemPlacement, any View)]) {
+        repeat _collectToolbarItems(each content, placement: placement, into: &items)
+    }
+
+    fileprivate var toolbarParts: [ToolbarPart] {
+        _children.map { view in { _collectToolbarItems(view, placement: .automatic, into: &$0) } }
+    }
+}
+
 extension TupleView: ToolbarParts {
     fileprivate var toolbarParts: [ToolbarPart] {
         Mirror(reflecting: value).children.compactMap { child in
