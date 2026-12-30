@@ -81,7 +81,23 @@ abstract final class Trait {
 /// What to tell Swift: the event, the node, and the event's number.
 typedef Deed = (HostEvent, int, double);
 
-typedef _SpokenWord = (String, List<ui.TextRange>);
+/// The system names of symbols only describe a control if it has no
+/// text or explicit label. Decide before computing spelling offsets.
+class _SpokenWords {
+  final parts = <(String, List<ui.TextRange>)>[];
+  bool _onlySymbols = true;
+
+  void add(String text, List<ui.TextRange> spelling, {bool symbol = false}) {
+    if (symbol && !_onlySymbols) return;
+    if (!symbol && _onlySymbols) {
+      parts.clear();
+      _onlySymbols = false;
+    }
+    parts.add((text, spelling));
+  }
+
+  String get label => parts.map((word) => word.$1).join(', ');
+}
 
 List<ui.TextRange> _entireWord(String text) => text.isEmpty ? const [] : [ui.TextRange(start: 0, end: text.length)];
 
@@ -396,20 +412,20 @@ class _Reader {
       if (said?.ignoresChildren ?? false) {
         stop.label = node.ownName ?? '';
       } else {
-        final words = <_SpokenWord>[], details = <String>[];
+        final words = _SpokenWords(), details = <String>[];
         for (final child in node.children) {
           _collect(child, words, others, withControls: combines, details: details, hints: stop.childHints,
               actions: stop.childDetails, transferNodes: stop.transferChildren);
         }
         final own = node.ownName;
-        final name = own ?? words.map((word) => word.$1).join(', ');
+        final name = own ?? words.label;
         stop.label = [if (name.isNotEmpty) name, ...details].join(', ');
         if (own != null) {
           stop.labelSpelling = node._spelling(own);
         } else {
           var offset = 0;
           final ranges = <ui.TextRange>[];
-          for (final (part, spelling) in words) {
+          for (final (part, spelling) in words.parts) {
             for (final range in spelling) {
               ranges.add(ui.TextRange(start: offset + range.start, end: offset + range.end));
             }
@@ -488,9 +504,9 @@ class _Reader {
           ..tap = tap
           ..innerIsOn = control.accessibility?.isOn;
       } else if (tap != null) {
-        final words = <_SpokenWord>[];
+        final words = _SpokenWords();
         _collect(control, words, null, withControls: true);
-        stop.others.add((SpokenAction.named, words.map((word) => word.$1).join(', '), tap));
+        stop.others.add((SpokenAction.named, words.label, tap));
       }
       stop.others.addAll(deeds.where((deed) => deed.$1 != SpokenAction.activate));
     }
@@ -515,7 +531,7 @@ class _Reader {
   }
 
   /// The words in a node. Controls go to `controls`; their words count only if asked for.
-  void _collect(SceneNode node, List<_SpokenWord> words, List<SceneNode>? controls, {
+  void _collect(SceneNode node, _SpokenWords words, List<SceneNode>? controls, {
     required bool withControls,
     List<String>? details,
     List<String>? hints,
@@ -533,14 +549,17 @@ class _Reader {
     }
     final own = node.ownName, value = node.accessibility?.value;
     if (own != null) {
-      if (own.trim().isNotEmpty) words.add((own, node._spelling(own)));
+      if (own.trim().isNotEmpty) {
+        final implicitSymbol = node.kind == NodeKind.symbol && (node.accessibility?.label ?? '').isEmpty;
+        words.add(own, node._spelling(own), symbol: implicitSymbol);
+      }
     } else if (!(node.accessibility?.ignoresChildren ?? false)) {
       for (final child in node.children) {
         _collect(child, words, controls, withControls: withControls, details: details, hints: hints, actions: actions,
             transferNodes: transferNodes);
       }
     }
-    if (value != null && value.isNotEmpty) words.add((value, node.accessibility?.spellsOut == true ? _entireWord(value) : const []));
+    if (value != null && value.isNotEmpty) words.add(value, node.accessibility?.spellsOut == true ? _entireWord(value) : const []);
     if (node.hasSpokenTransferPoint) transferNodes?.add(node);
     if (node.accessibility case final said?) {
       if (said.inputLabels.isNotEmpty || said.customContent.isNotEmpty) actions?.add(said);

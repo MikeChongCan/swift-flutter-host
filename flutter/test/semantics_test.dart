@@ -47,6 +47,19 @@ extension on Writer {
     u8(0);
   });
 
+  void symbol(int id, List<double> frame, String name) {
+    node(id, 9, frame, () {
+      string('star');
+      u8(0);
+      u16(400);
+      f32(16);
+      u8(0);
+      u32(red);
+    });
+    op(9, id);
+    string(name);
+  }
+
   void picture(int id, List<double> frame, String name) {
     node(id, 2, frame, () => u32(red));
     // The kind of a picture that is missing: it needs no file here.
@@ -214,6 +227,38 @@ void main() {
     expect(names, containsAll(['Start', 'Begin', 'Count, Three', 'Note, Quiet']));
     perform(run, SemanticsAction.customAction, CustomSemanticsAction.getIdentifier(const CustomSemanticsAction(label: 'Start')));
     expect(library.events, contains('primary 1'));
+    handle.dispose();
+  });
+
+  testWidgets('implicit symbol names are fallbacks for both buttons and combined labels', (tester) async {
+    final handle = tester.ensureSemantics();
+    await show(tester, (writer) => writer
+      ..button(1, [0, 0, 240, 44])
+      ..symbol(2, [0, 8, 24, 24], 'Favorite')
+      ..text(3, [28, 8, 112, 24], 'Library')
+      ..says(3, flags: 4)
+      ..symbol(4, [200, 8, 24, 24], 'Go Down')
+      ..children(1, [2, 3, 4])
+      ..node(5, 0, [0, 52, 240, 44], () {})
+      ..says(5, children: 3)
+      ..symbol(6, [0, 8, 24, 24], 'Favorite')
+      ..says(6, label: 'Pin')
+      ..text(7, [28, 8, 112, 24], 'Oak')
+      ..symbol(8, [200, 8, 24, 24], 'Go Down')
+      ..children(5, [6, 7, 8])
+      ..symbol(9, [0, 112, 24, 24], 'Favorite')
+      ..children(0, [1, 5, 9]));
+    expect(labels(tester), ['Library', 'Pin, Oak', 'Favorite']);
+    final label = find1(tester, 'Library').getSemanticsData().attributedLabel;
+    expect(label.attributes.single.range, const TextRange(start: 0, end: 7));
+    await change(tester, (writer) => writer.says(3, flags: 1));
+    expect(labels(tester), ['Favorite, Go Down', 'Pin, Oak', 'Favorite']);
+    await change(tester, (writer) => writer.says(2, label: 'Bookmark'));
+    expect(labels(tester), ['Bookmark', 'Pin, Oak', 'Favorite']);
+    await change(tester, (writer) => writer.says(2, flags: 1));
+    expect(labels(tester), ['Go Down', 'Pin, Oak', 'Favorite']);
+    perform(find1(tester, 'Go Down'), SemanticsAction.tap);
+    expect(library.events.last, 'primary 1');
     handle.dispose();
   });
 

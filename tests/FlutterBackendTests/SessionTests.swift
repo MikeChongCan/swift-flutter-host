@@ -2171,6 +2171,37 @@ struct Batch {
         #expect(log == ["increment", "bump"])
     }
 
+    @Test func symbolsSpeakInTheViewsLanguage() {
+        let batch = frame(session(VStack {
+            HStack {
+                Image(systemName: "rectangle.stack")
+                Image(systemName: "chevron.down")
+                Image(systemName: "checkmark.circle.fill")
+                Image(systemName: "star")
+            }.environment(\.locale, Locale(identifier: "en_US"))
+            Image(systemName: "chevron.down").environment(\.locale, Locale(identifier: "fr_CA"))
+            Image(systemName: "star.fill").environment(\.locale, Locale(identifier: "zh_Hans"))
+        }), 100)
+        #expect(batch.pictureNames.sorted() == [
+            "Stack Of Rectangles", "Go Down", "Selected", "Favorite", "Descendre", "收藏"
+        ].sorted())
+        #expect(batch.reports.isEmpty)
+    }
+
+    @Test func commonSymbolVariantsPreserveMeaning() {
+        let english = Locale(identifier: "en")
+        #expect(SymbolLabels.name("rectangle.stack.fill", locale: english) == "Album")
+        #expect(SymbolLabels.name("chevron.down.circle.fill", locale: english) == "Go Down")
+        #expect(SymbolLabels.name("chevron.forward", locale: english) == "Forward")
+        #expect(SymbolLabels.name("chevron.backward", locale: english) == "Back")
+        #expect(SymbolLabels.name("square.and.arrow.up", locale: Locale(identifier: "es")) == "Compartir")
+        #expect(SymbolLabels.name("square.and.pencil", locale: Locale(identifier: "de")) == "Verfassen")
+        #expect(SymbolLabels.name("gear", locale: Locale(identifier: "ja")) == "設定")
+        #expect(SymbolLabels.name("gear", locale: Locale(identifier: "zh_Hant")) == "設定")
+        #expect(SymbolLabels.name("plus.circle.fill", locale: Locale(identifier: "it")) == "Add")
+        #expect(SymbolLabels.name("cloud.rain.fill", locale: english) == "cloud rain")
+    }
+
     @Test func aPictureHasAName() {
         let batch = frame(session(VStack {
             Image(systemName: "star.fill")
@@ -2178,8 +2209,8 @@ struct Batch {
             Image(decorative: "flag")
             Image("flag", label: Text("Our flag"))
             Label("Delete", systemImage: "trash")
-        }, images: ["flag": CatalogImage(size: CGSize(width: 6, height: 4))]), 100)
-        #expect(batch.pictureNames.sorted() == ["", "Our flag", "flag", "star", "trash"])
+        }.environment(\.locale, Locale(identifier: "en")), images: ["flag": CatalogImage(size: CGSize(width: 6, height: 4))]), 100)
+        #expect(batch.pictureNames.sorted() == ["", "Favorite", "Our flag", "Trash", "flag"])
         #expect(batch.spoken.values.map(\.flags) == [1], "the title says what the icon shows")
     }
 

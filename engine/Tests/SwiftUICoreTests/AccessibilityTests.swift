@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import _SwiftUICore
+@_spi(FlutterBackend) @testable import _SwiftUICore
 import SwiftUIHeadless
 
 @MainActor
@@ -66,6 +66,18 @@ struct AccessibilityTests {
         let names = host.allViews.compactMap { $0.accessibility?.label }
         #expect(names.contains("Pull 3 commits") && names.contains("Wi-Fi"))
         #expect(host.allViews.contains { $0.accessibility?.hint == "Push" })
+    }
+
+    @Test func symbolsKeepTheirLocalLanguageSeparateFromAnExplicitName() {
+        var environment = EnvironmentValues()
+        environment.locale = Locale(identifier: "fr_CA")
+        let image = Image(systemName: "chevron.down")
+        let french = image.resolve(in: environment)
+        #expect(french.symbolLocale == environment.locale)
+        #expect(french.accessibilityLabel == nil)
+        environment.locale = Locale(identifier: "en_GB")
+        #expect(french != image.resolve(in: environment))
+        #expect(Image("flag").resolve(in: environment).symbolLocale == nil)
     }
 
     @Test func aPictureKeepsItsLabel() {

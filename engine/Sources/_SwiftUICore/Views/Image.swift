@@ -46,6 +46,8 @@ public struct ResolvedImage: Hashable, Sendable {
     /// What the app calls the picture for a screen reader (nil: its name says it), and whether it is only decoration.
     public var accessibilityLabel: String?
     public var isDecorative = false
+    /// The backend names a symbol in the view's language when the app supplies no label.
+    @_spi(FlutterBackend) public fileprivate(set) var symbolLocale: Locale?
 
     /// The one color a backend draws a symbol in when its symbols are single-color glyphs. With a palette that is the
     /// mark's, except in a filled shape (`checkmark.circle.fill`): its glyph is the shape with the mark cut out, so it
@@ -190,6 +192,7 @@ public struct Image: Equatable {
         resolved.resizingMode = resizingMode
         if environment._isRedacted { resolved.redactedColor = ForegroundStyle()._resolveColor(in: environment) }
         if case .system = source {
+            resolved.symbolLocale = environment.locale
             resolved.layoutDirection = environment.layoutDirection
             let levels = environment.foregroundStyles.count > 1 ? environment.foregroundStyles : []
             resolved.renderingMode = environment.symbolRenderingMode ?? (levels.count > 1 ? .palette : nil)

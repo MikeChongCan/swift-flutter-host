@@ -854,7 +854,7 @@ extension AccessibilityProperties {
 }
 
 extension ResolvedImage {
-    /// What a screen reader calls it if the app gives it no label. A symbol: the words of its name, without the ones for how it is drawn.
+    /// An app's own accessible name takes precedence over the system name.
     var spokenName: String {
         if isDecorative { return "" }
         if let accessibilityLabel { return accessibilityLabel }
@@ -862,8 +862,7 @@ extension ResolvedImage {
         case .named(let name): return name
         case .platform: return ""
         case .system(let name):
-            let words = name.split(separator: "."), spoken = words.filter { $0 != "fill" }
-            return (spoken.isEmpty ? words : spoken).joined(separator: " ")
+            return SymbolLabels.name(name, locale: symbolLocale ?? .current)
         }
     }
 }

@@ -56,6 +56,12 @@ SF Symbols may only be used on Apple platforms. On Android and Windows, `Image(s
 - **Fallback:** if the full symbol name is not in the table, trailing dot-separated parts are dropped until a shorter name matches (for example, `person.crop.circle.badge.plus` falls back to `person.crop.circle`). When a fallback is used, the backend reports `image <name>, a simpler one is shown`.
 - If no shorter name matches either, the backend reports `image <name>` (and draws a red placeholder box in debug builds).
 
+### Screen reader names
+
+A button with text or an explicit label uses those words. System symbols in the same label do not add their default descriptions. A name that the app supplies on an image still contributes to the combined label. This also applies to `accessibilityElement(children: .combine)`.
+
+A standalone system symbol or an icon-only button has a fallback name. The [common symbol descriptions](../Sources/FlutterBackend/SymbolLabels.swift) follow the view’s language for English, French, German, Spanish, Japanese and Chinese. Other languages use English. Symbols outside that set use the words in the identifier, omitting the fill variant. Use `accessibilityLabel` to describe a specific action or `accessibilityHidden(true)` for decoration.
+
 ## `UIImage` and `Image(uiImage:)`
 
 - `UIImage(data:)` reads PNG, JPEG, GIF, and WebP sizes. `UIImage(data:scale:)` divides the pixel dimensions by the scale. HEIC returns `nil` and reports `UIImage(data:) with HEIC`.
