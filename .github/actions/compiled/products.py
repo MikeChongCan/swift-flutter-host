@@ -34,7 +34,7 @@ def keys(job, revision="HEAD"):
     if job == "prebuilt-windows":
         base.extend(["hostnet/rust", ".github/actions/setup-windows", ".github/windows-run.cmd", "tools/windows_plan.py"])
     else:
-        base.extend([".github/actions/setup-android", ".github/actions/setup-swift", "tools/android-build.sh"])
+        base.extend([".github/actions/setup-android", ".github/actions/setup-swift", "tools/android-build.sh", "tools/android-abi.sh"])
 
     def tree(inputs):
         return subprocess.check_output(["git", "ls-tree", "-r", revision, "--", *inputs])
