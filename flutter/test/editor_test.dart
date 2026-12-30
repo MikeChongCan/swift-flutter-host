@@ -1,3 +1,5 @@
+// ignore: deprecated_member_use
+import 'package:flutter/material.dart' show MaterialApp;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -56,13 +58,14 @@ void main() {
   late SwiftHost host;
   late SwiftTextFieldState state;
 
-  Future<void> show(WidgetTester tester, String initial, {bool secure = false, bool styled = false}) async {
+  Future<void> show(WidgetTester tester, String initial, {bool secure = false, bool styled = false, bool underMaterialApp = false}) async {
     final writer = Writer();
     _write(writer, create: true, text: initial, secure: secure, styled: styled);
     library = FakeLibrary(writer.batch(minor: 6));
     host = SwiftHost.attach(library);
     addTearDown(host.close);
-    await tester.pumpWidget(SwiftView(host));
+    final view = SwiftView(host);
+    await tester.pumpWidget(underMaterialApp ? MaterialApp(home: view) : view);
     state = tester.state<SwiftTextFieldState>(find.byType(SwiftTextField));
     state.focus.requestFocus();
     await tester.pump();
@@ -111,6 +114,27 @@ void main() {
     expect(editor.style.fontSize, 17);
     expect(editor.style.height! * 17, closeTo(24 * 2444 / 2048 + 3, .001));
   });
+
+  for (final secure in [true, false]) {
+    testWidgets('an empty ${secure ? 'secure' : 'plain'} field ignores the MaterialApp fallback decoration', (tester) async {
+      await show(tester, '', secure: secure, underMaterialApp: true);
+      final prompt = find.descendant(of: find.text('Write'), matching: find.byType(RichText));
+      void checkPrompt() {
+        final style = tester.widget<RichText>(prompt).text.style!;
+        expect(style.decoration?.contains(TextDecoration.underline) ?? false, isFalse);
+        expect(style.color, const Color(0x4D3C3C43));
+        expect(style.fontSize, 17);
+      }
+
+      checkPrompt();
+      tester.testTextInput.enterText('a');
+      await tester.pump();
+      expect(prompt, findsNothing);
+      tester.testTextInput.enterText('');
+      await tester.pump();
+      checkPrompt();
+    });
+  }
 
   testWidgets('secure input prevents learning, correction, suggestions and copying', (tester) async {
     await show(tester, 'sample', secure: true);

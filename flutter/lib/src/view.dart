@@ -1120,7 +1120,8 @@ class SwiftTextFieldState extends State<SwiftTextField> implements TextSelection
                       textScaler: scaler,
                       maxLines: 1,
                       strutStyle: strut,
-                      style: style.copyWith(color: placeholderColor),
+                      // MaterialApp can supply a double yellow underline outside a Material.
+                      style: style.copyWith(inherit: false, color: placeholderColor),
                     )),
                   ),
                 )

@@ -5,6 +5,8 @@ selection and composing range when Swift redraws a parent or changes a style.
 A binding can transform the text. While the keyboard still has a composing
 range, the host waits for its commit before it returns that transformation.
 An independent app assignment replaces the composition immediately.
+Empty fields, including secure fields, draw their prompts with the field font
+and placeholder color, independent of the surrounding Flutter text decoration.
 
 The wire uses UTF-16 offsets for the caret, selections and attributed runs.
 This also applies to text with emoji and combining marks. An attributed editor
