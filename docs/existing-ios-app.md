@@ -44,10 +44,12 @@ the top view first. Replacing the data path programmatically discards the direct
 In a floating sheet, the navigation bar shows the sheet material at the top of the list. As rows
 scroll behind the title, the bar gains an opaque backing so the heading and actions stay legible.
 
-On mobile, a sidebar list and its navigation title share the page background. Sidebar rows omit
-automatic separators. When a conditional section heading disappears, the section keeps its ordinary
-spacing. Expandable sections keep the disclosure control. A visible bottom toolbar reserves ten
-points below its controls, inside the safe area.
+On mobile, a sidebar list and its navigation title share the page background. Each section has an inset
+card with separators between its rows. A standalone row after a section stays outside that card, even
+when the section has no footer. A nil row background uses the card fill. An explicit
+`.listRowBackground(Color.clear)` lets the page show through. When a conditional section heading
+disappears, the section keeps its ordinary spacing. Expandable sections keep the disclosure control.
+A visible bottom toolbar reserves ten points below its controls, inside the safe area.
 
 ## Form rows
 

@@ -154,14 +154,15 @@ enum ResolvedListStyle: Equatable {
 
     var hasBackground: Bool { !isSidebar }
     var isSidebar: Bool { self == .sidebar || self == .sidebarColumn || self == .phoneSidebar }
-    var isPhone: Bool { self == .phoneGrouped || self == .phonePlain || self == .phoneSidebar }
+    var usesPhoneCards: Bool { self == .phoneGrouped || self == .phoneSidebar }
+    var isPhone: Bool { usesPhoneCards || self == .phonePlain }
     /// Rows are at least this tall (content is centered).
     var minRowHeight: CGFloat {
         if isPhone { return PhoneMetrics.rowContentHeight + 2 * PhoneMetrics.rowInset }
         return isSidebar ? 28 : 24
     }
-    /// Separators below rows and section headers (not in sidebars or striped lists).
-    var showsSeparators: Bool { !isSidebar }
+    /// Desktop sidebars omit separators. Phone sidebars separate rows within a card.
+    var showsSeparators: Bool { !isSidebar || self == .phoneSidebar }
     /// Padding around the rows (inside the background / border).
     var contentInsets: EdgeInsets {
         switch self {
@@ -176,8 +177,8 @@ enum ResolvedListStyle: Equatable {
         switch self {
         case .automatic, .inset, .bordered: EdgeInsets(top: 4, leading: 6, bottom: 4, trailing: 6)
         case .plain: EdgeInsets(top: 4, leading: 8, bottom: 4, trailing: 8)
-        case .phoneGrouped: EdgeInsets(top: PhoneMetrics.rowInset, leading: 20, bottom: PhoneMetrics.rowInset, trailing: 20)
-        case .phonePlain, .phoneSidebar: EdgeInsets(top: PhoneMetrics.rowInset, leading: 16, bottom: PhoneMetrics.rowInset, trailing: 16)
+        case .phoneGrouped, .phoneSidebar: EdgeInsets(top: PhoneMetrics.rowInset, leading: 20, bottom: PhoneMetrics.rowInset, trailing: 20)
+        case .phonePlain: EdgeInsets(top: PhoneMetrics.rowInset, leading: 16, bottom: PhoneMetrics.rowInset, trailing: 16)
         case .sidebar, .sidebarColumn: EdgeInsets(top: 4, leading: 6, bottom: 4, trailing: 6)
         }
     }
@@ -1045,7 +1046,18 @@ public struct Section<Parent: View, Content: View, Footer: View>: View {
         } else {
             nodes.append(element(.sectionGap) { _ in EmptyView() })
         }
-        nodes.append(.nested(.index(1), makeRows(view: view, inputs: inputs)))
+        var rows = makeRows(view: view, inputs: inputs)
+        if !hasFooter, !inputs.rawSectionHeaders, inputs.host.renderer.backend.interfaceFamily == .phone {
+            // The last row has no footer to separate it from a following standalone
+            // row. Record membership without inserting an extra layout element.
+            let marker = Attribute(inputs.subgraph, value: true)
+            rows = rows.mapElements(in: inputs.subgraph) { element in
+                var row = element
+                row.traits[ListSectionRowKey.self] = marker
+                return row
+            }
+        }
+        nodes.append(.nested(.index(1), rows))
         if hasFooter { nodes.append(element(.footer) { $0.footer }) }
         return _ViewListOutputs(list: ViewList(nodes: nodes))
     }

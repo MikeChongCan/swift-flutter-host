@@ -36,18 +36,72 @@ struct PhoneSidebarTests {
         #expect(panels.contains { $0.height > 400 && $0.width == 390 })
         let first = try #require(host.view(withText: "Albums")).absoluteFrame
         let second = try #require(host.view(withText: "Favorites")).absoluteFrame
-        #expect(first.minX == 16)
+        #expect(first.minX == 36)
         #expect(second.midY - first.midY >= 44)
-        #expect(!host.allViews.contains { view in
-            if case .color = view.content, view.frame.height > 0, view.frame.height <= 1 { return true }
-            return false
-        })
+        let lines = host.allViews.compactMap { view -> CGRect? in
+            guard case .color = view.content, view.frame.height > 0, view.frame.height <= 1 else { return nil }
+            return view.absoluteFrame
+        }
+        try #require(lines.count == 1)
+        #expect(lines[0].minX == first.minX && lines[0].maxX == 354)
+        #expect(lines[0].minY > first.maxY && lines[0].maxY < second.minY)
         #expect(!host.texts.contains("Archive"))
         let expand = try #require(host.allViews.first { $0.accessibility?.label == "Expand" })
         expand.node?.actions.primary?()
         host.flush()
         host.finishAnimations()
         #expect(host.texts.contains("Archive"))
+    }
+
+    @Test func sidebarSectionsUseRoundedCardsAndRespectRowBackgrounds() throws {
+        let host = TestHost(List(selection: Binding<String?>.constant("Lake")) {
+            Section {
+                ForEach(["Hills", "Valley"], id: \.self) { name in
+                    Text(name).listRowBackground(name == "Valley" ? Color.green : nil)
+                }
+            }
+            Section { Text("Trail").listRowBackground(Color.clear) }
+            Section { Text("Lake").tag("Lake").listRowBackground(Color.green) }
+        }.listStyle(.sidebar), size: CGSize(width: 390, height: 800), interfaceFamily: .phone)
+        let rows = host.allViews.filter { view in
+            if case .effect(.clip) = view.content { return view.frame.height >= 44 && view.frame.width == 358 }
+            return false
+        }
+        try #require(rows.count == 4)
+        let expected: [Color] = [.white, .green, .clear, .listSelection]
+        for (index, row) in rows.enumerated() {
+            #expect(row.absoluteFrame.minX == 16)
+            let top: CGFloat = index == 1 ? 0 : 26
+            let bottom: CGFloat = index == 0 ? 0 : 26
+            let shape = UnevenRoundedRectangle(topLeadingRadius: top, bottomLeadingRadius: bottom,
+                                               bottomTrailingRadius: bottom, topTrailingRadius: top)
+            #expect(row.content == .effect(.clip(shape.path(in: CGRect(origin: .zero, size: row.frame.size)))))
+            let fill = try #require(row.allDescendants.compactMap { view -> Color.Resolved? in
+                guard view.frame.size == row.frame.size, case .color(let color) = view.content else { return nil }
+                return color
+            }.first)
+            #expect(fill == expected[index].resolve(in: EnvironmentValues()))
+        }
+    }
+
+    @Test func standaloneRowAfterSectionKeepsTheSectionBottomCorners() throws {
+        let host = TestHost(List {
+            Section {
+                ForEach(["Cedar"], id: \.self) { name in Text(name) }
+            }
+            Color.clear.frame(height: 40).listRowBackground(Color.clear).listRowSeparator(.hidden)
+        }.listStyle(.sidebar), size: CGSize(width: 390, height: 800), interfaceFamily: .phone)
+        let row = try #require(host.allViews.first { view in
+            guard case .effect(.clip) = view.content, view.frame.width == 358 else { return false }
+            return view.allDescendants.contains { $0.text == "Cedar" }
+        })
+        let shape = UnevenRoundedRectangle(topLeadingRadius: 26, bottomLeadingRadius: 26,
+                                           bottomTrailingRadius: 26, topTrailingRadius: 26)
+        #expect(row.content == .effect(.clip(shape.path(in: CGRect(origin: .zero, size: row.frame.size)))))
+        #expect(!row.allDescendants.contains { view in
+            if case .color = view.content { return view.frame.height > 0 && view.frame.height <= 1 }
+            return false
+        })
     }
 
     @Test(arguments: [CGFloat(0), 24, 48])
@@ -91,7 +145,8 @@ struct PhoneSidebarTests {
         host.flush()
         #expect(host.texts.contains("Recent"))
         let expanded = try #require(host.view(withText: "Second")).absoluteFrame
-        #expect(expanded.midY - second.midY >= 40)
+        // A titled group uses half the usual 35pt gap before its 40⅓pt header.
+        #expect(abs(expanded.midY - second.midY - (40 + 1.0 / 3 - 35.0 / 2)) < 0.001)
         host.tap("Toggle")
         host.flush()
         #expect(!host.texts.contains("Recent"))

@@ -40,15 +40,11 @@ struct _PhoneListScroll<Content: View>: View {
     @Environment(\.phoneSheetGlass) private var glass
     @Environment(\.listSectionIndexVisibility) private var indexVisibility
 
-    // The sidebar shares the grouped page color with its navigation bar.
-    // Its unselected rows show the page directly, without grouped cards.
-    private var groupedGround: Bool { style == .phoneGrouped || style == .phoneSidebar }
-
     private var ground: Color {
         if background == .hidden { return .clear }
         // A visible grouped scroll background covers a custom presentation background.
-        return _PhoneNavigationLevel.pageBackground(grouped: groupedGround, sheet: isSheet,
-                                                    custom: customBackground && !groupedGround, glass: glass)
+        return _PhoneNavigationLevel.pageBackground(grouped: style.usesPhoneCards, sheet: isSheet,
+                                                    custom: customBackground && !style.usesPhoneCards, glass: glass)
     }
 
     @ViewBuilder
@@ -69,11 +65,11 @@ struct _PhoneListScroll<Content: View>: View {
                     // Resolve at the leaf so each row can override Dynamic Type.
                     if font == nil { font = Font(base: .scaledSystem(size: 17)) }
                 }
-                .modifier(_PhoneListMargins(grouped: style == .phoneGrouped))
+                .modifier(_PhoneListMargins(grouped: style.usesPhoneCards))
                 .frame(maxWidth: .infinity)
         }
         .modifier(_BackgroundModifier(background: groundLayer, alignment: .center, ignoresSafeAreaEdges: .all))
-        .preference(key: PhoneGroupedListKey.self, value: groupedGround && background != .hidden && !customBackground)
+        .preference(key: PhoneGroupedListKey.self, value: style.usesPhoneCards && background != .hidden && !customBackground)
         .overlayPreferenceValue(ListSectionIndexKey.self, alignment: .trailing) { entries in
             if indexVisibility != .hidden && !entries.isEmpty { ListSectionIndexRail(entries: entries) }
         }
@@ -167,14 +163,13 @@ struct _PhoneListRow: ViewModifier {
         return row.role == .header ? PhoneMetrics.groupSpacing / 2 : PhoneMetrics.groupSpacing
     }
 
-    private var grouped: Bool { row.style == .phoneGrouped }
+    private var grouped: Bool { row.style.usesPhoneCards }
     private var start: Bool { row.position.previous != .row }
     private var end: Bool { row.position.next != .row }
 
     private var card: Color {
         if row.isSelected { return .listSelection }
         if stripes == .enabled, row.position.index % 2 == 1 { return .tableStripe }
-        if row.style == .phoneSidebar { return .clear }
         if !grouped { return _PhoneNavigationLevel.systemBackground }
         let standard = isSheet ? PhoneListColors.sheetCard : PhoneListColors.card
         return glass ? PhoneListColors.glassCard : standard
@@ -294,7 +289,7 @@ private struct _PhoneRowSeparators: ViewModifier {
                 let separator = isBoundary ? value.row.sectionSeparator : value.row.separator
                 let tint = top ? separator.topTint : separator.bottomTint
                 let environment = inputs.environment.value
-                let glass = value.row.style == .phoneGrouped && environment.phoneSheetGlass
+                let glass = value.row.style.usesPhoneCards && environment.phoneSheetGlass
                 let standard = PhoneListColors.separator
                 let color = glass ? PhoneListColors.glassSeparator : standard
                 return .color((tint ?? color).resolve(in: environment))

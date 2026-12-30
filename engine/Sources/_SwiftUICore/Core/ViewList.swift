@@ -621,10 +621,19 @@ final class ViewListContainer {
     func position(of id: ViewListID) -> ListItemPosition {
         if let flat = fullList?.value {
             guard let index = flat.indexByID[id] else { return ListItemPosition() }
+            let current = flat.elements[index].traits
             func role(_ i: Int) -> ListElementRole? {
-                flat.elements.indices.contains(i) ? flat.elements[i].listRole : nil
+                guard flat.elements.indices.contains(i) else { return nil }
+                let adjacent = flat.elements[i].traits
+                let role = flat.elements[i].listRole
+                if role == .row, flat.elements[index].listRole == .row,
+                   adjacent[ListSectionRowKey.self] !== current[ListSectionRowKey.self] {
+                    return .sectionGap
+                }
+                return role
             }
-            return ListItemPosition(index: index, count: flat.count, previous: role(index - 1), next: role(index + 1), first: role(0))
+            return ListItemPosition(index: index, count: flat.count, previous: role(index - 1), next: role(index + 1),
+                                    first: flat.elements[0].listRole)
         }
         let items = self.items.value
         guard let index = indexByID[id] else { return ListItemPosition() }
@@ -650,6 +659,11 @@ public enum ListElementRole: Hashable, Sendable {
 
 public enum ListElementRoleKey: _ViewTraitKey {
     public static var defaultValue: ListElementRole { .row }
+}
+
+/// Rows of a footerless section share a marker in a flattened phone list.
+enum ListSectionRowKey: _ViewTraitKey {
+    static var defaultValue: Bool { false }
 }
 
 /// Where a child sits in its container (list chrome such as separators depends on neighbours).
