@@ -31,6 +31,7 @@ struct FoundationBehavior: View {
             sf_log("GATE foundation-comparison \(name) \(ok ? "PASS" : "FAIL") \(samples[name] ?? "missing") expected=\(reference[name] ?? "missing")")
         }
         sf_log("GATE foundation-comparison DONE \(matches)/\(Set(samples.keys).union(reference.keys).count)")
+        checkLocalizationComparison()
 
         var passed = 0, total = 0
         func check(_ name: String, _ test: () throws -> Bool) {
@@ -230,6 +231,27 @@ struct FoundationBehavior: View {
 
         sf_log("GATE foundation DONE \(passed)/\(total)")
         return "Foundation \(passed)/\(total)"
+    }
+
+    private static func checkLocalizationComparison() {
+        let expected = LocalizationComparison.reference
+        do {
+            let root = try LocalizationComparison.makeBundle()
+            defer { try? FileManager.default.removeItem(at: root) }
+            guard let bundle = Bundle(url: root) else { throw CocoaError(.fileReadCorruptFile) }
+            let values = LocalizationComparison.samples(in: bundle)
+            let names = Set(values.keys).union(expected.keys).sorted()
+            var passed = 0
+            for name in names {
+                let ok = values[name] == expected[name]
+                if ok { passed += 1 }
+                sf_log("GATE foundation-localization \(name) \(ok ? "PASS" : "FAIL") \(values[name] ?? "missing") expected=\(expected[name] ?? "missing")")
+            }
+            sf_log("GATE foundation-localization DONE \(passed)/\(names.count)")
+        } catch {
+            sf_log("GATE foundation-localization fixture FAIL unable to load localization fixture")
+            sf_log("GATE foundation-localization DONE 0/\(expected.count)")
+        }
     }
 }
 

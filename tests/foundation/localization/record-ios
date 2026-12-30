@@ -1,0 +1,19 @@
+#!/bin/bash
+# Run on macOS with the identifier of a booted iOS simulator.
+set -euo pipefail
+cd "$(dirname "$0")/../../.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+simulator=${1:?supply simulator id}
+fixture=${2:-$work/Localization.bundle}
+if [ -e "$fixture" ]; then
+    printf 'The output bundle already exists: %s\n' "$fixture" >&2
+    exit 1
+fi
+xcrun --sdk iphonesimulator swiftc -target "$(uname -m)-apple-ios18.0-simulator" \
+    tests/foundation/localization/main.swift tests/gate0/swift/Sources/Gate0/LocalizationComparison.swift -o "$work/localize"
+xcrun simctl spawn "$simulator" "$work/localize" --fixture "$fixture"
+xcrun xcstringstool compile "$fixture/Localizable.xcstrings" --output-directory "$fixture"
+xcrun xcstringstool compile "$fixture/Direct.xcstrings" --output-directory "$fixture"
+rm "$fixture/Localizable.xcstrings" "$fixture/Direct.xcstrings"
+xcrun simctl spawn "$simulator" "$work/localize" "$fixture"
