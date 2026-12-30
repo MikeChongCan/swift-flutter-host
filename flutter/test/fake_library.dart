@@ -11,6 +11,7 @@ class FakeLibrary implements NativeLibrary {
   Uint8List? _next;
   final events = <String>[];
   bool canGoBack = false;
+  bool handlesKeys = true;
   bool reportSubmission = false;
   int sessionID = 0;
   final locales = <(int, String)>[];
@@ -110,7 +111,7 @@ class FakeLibrary implements NativeLibrary {
     if (event == -70 || event == -71) {
       final text = utf8.decode(data.asTypedList(length));
       events.add(event == -70 ? 'key $node $a $b $c $text' : 'link $text');
-      return _answer()..ref.flags |= 16;
+      return _answer()..ref.flags |= handlesKeys ? 16 : 0;
     }
     final kind = HostEvent.values[event - 1];
     events.add(switch (kind) {

@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:swift_host/swift_host.dart';
@@ -104,5 +105,69 @@ void main() {
     final editing = tester.state<EditableTextState>(find.byType(EditableText));
     expect(editing.copyEnabled, isFalse);
     expect(editing.cutEnabled, isFalse);
+  });
+
+  testWidgets('selection gestures select a word and a tap repositions the caret', (tester) async {
+    await show(tester, 'abc def');
+    final editor = tester.state<EditableTextState>(find.byType(EditableText)).renderEditable;
+    Offset at(int index) => editor.localToGlobal(editor.getLocalRectForCaret(TextPosition(offset: index)).center);
+    await tester.tapAt(at(1));
+    await tester.pump();
+    expect(state.controller.selection.extentOffset, 1);
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.longPressAt(at(5));
+    await tester.pump();
+    expect(state.controller.selection.textInside(state.controller.text), 'def');
+    expect(library.events, contains('edit 1 "abc def" 4..7'));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('Copy'), findsOneWidget);
+    await tester.tapAt(at(2));
+    await tester.pump();
+    expect(state.controller.selection.isCollapsed, isTrue);
+    expect(state.controller.selection.extentOffset, 2);
+  });
+
+  testWidgets('keyboard undo, redo and shift selection work without a WidgetsApp', (tester) async {
+    await show(tester, 'one');
+    library.handlesKeys = false;
+    await tester.pump(const Duration(milliseconds: 600));
+    await tester.enterText(find.byType(EditableText), 'one\ntwo');
+    await tester.pump(const Duration(milliseconds: 600));
+    Future<void> chord(LogicalKeyboardKey modifier, LogicalKeyboardKey key) async {
+      await tester.sendKeyDownEvent(modifier);
+      await tester.sendKeyEvent(key);
+      await tester.sendKeyUpEvent(modifier);
+      await tester.pump();
+    }
+    await chord(LogicalKeyboardKey.controlLeft, LogicalKeyboardKey.keyZ);
+    expect(state.controller.text, 'one');
+    await chord(LogicalKeyboardKey.controlLeft, LogicalKeyboardKey.keyY);
+    expect(state.controller.text, 'one\ntwo');
+    await chord(LogicalKeyboardKey.shiftLeft, LogicalKeyboardKey.arrowLeft);
+    expect(state.controller.selection.textInside(state.controller.text), 'o');
+  });
+
+  testWidgets('IME candidates survive a frame and commit exactly once across scripts', (tester) async {
+    await show(tester, '');
+    for (final (raw, result) in [('ni hao', '你好'), ('にほん', '日本'), ('한구', '한국')]) {
+      final edit = TextEditingValue(
+        text: raw,
+        selection: TextSelection.collapsed(offset: raw.length),
+        composing: TextRange(start: 0, end: raw.length),
+      );
+      tester.testTextInput.updateEditingValue(edit);
+      final writer = Writer();
+      _write(writer);
+      library.batch(writer.batch(minor: 6));
+      host.drain();
+      await tester.pump();
+      expect(state.controller.value, edit);
+      final committed = TextEditingValue(text: result, selection: TextSelection.collapsed(offset: result.length));
+      tester.testTextInput.updateEditingValue(committed);
+      await tester.pump();
+      expect(state.controller.value, committed);
+      expect(library.events.where((e) => e.startsWith('edit 1 "$result"')), hasLength(1));
+    }
+    expect(state.endedCompositions, 0);
   });
 }
