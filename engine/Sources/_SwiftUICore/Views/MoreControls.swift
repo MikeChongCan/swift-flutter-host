@@ -257,7 +257,12 @@ extension View {
     public func controlSize(_ size: ControlSize) -> some View { environment(\.controlSize, size) }
     public func labelsHidden() -> some View { environment(\.labelsHidden, true) }
     /// A tooltip, and what a screen reader says after the view's name.
-    public func help(_ text: String) -> some View { _accessibility { if $0.hint == nil { $0.hint = text } }.modifier(_HelpModifier(text: text)) }
+    public func help(_ text: String) -> some View {
+        _accessibility {
+            $0.help = text
+            if $0.hint == nil { $0.hint = text }
+        }.modifier(_HelpModifier(text: text))
+    }
     public func help(_ text: Text) -> some View { help(text.plainString) }
     public func help(_ key: LocalizedStringKey) -> some View { help(Text(key).plainString) }
     public func imageScale(_ scale: Image.Scale) -> some View { environment(\.imageScale, scale) }

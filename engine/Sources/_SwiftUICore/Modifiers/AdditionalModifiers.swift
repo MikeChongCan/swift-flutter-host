@@ -71,8 +71,6 @@ extension View {
     public func onContinueUserActivity(_ activityType: String, perform action: @escaping (NSUserActivity) -> Void) -> some View {
         modifier(_ContinueActivityModifier(activityType: activityType, action: action))._needsHostEvent()
     }
-    public func hoverEffect(_ effect: HoverEffect = .automatic, isEnabled: Bool = true) -> some View { _unsupported(isEnabled) }
-    public func hoverEffectDisabled(_ disabled: Bool = true) -> some View { self }
     public func indexViewStyle<S>(_ style: S) -> some View { _unsupported() }
     public func buttonBorderShape(_ shape: ButtonBorderShape) -> some View { environment(\.buttonBorderShape, shape) }
     public func buttonSizing(_ sizing: ButtonSizing) -> some View { environment(\._buttonSizing, sizing) }

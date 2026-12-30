@@ -303,6 +303,8 @@ class SceneNode {
   WireAccessibility? accessibility;
   bool? wantsFocus;
   int transferRoles = 0;
+  bool listensForHover = false;
+  String? help;
 
   bool get isVisibleModal {
     if (accessibility?.adds(Trait.modal) != true) return false;
@@ -547,6 +549,8 @@ class Scene {
   ui.Image? encodedImage(int id) => _dataImages[id]?.image;
   bool? dark;
   final keyHandlers = <int>{};
+  final _pointerTargets = <SceneNode>{};
+  bool get hasPointerTargets => _pointerTargets.isNotEmpty;
   final _focusable = <SceneNode>{};
   Iterable<SceneNode> get focusable => _focusable.where((node) => !node.inMaskSource);
 
@@ -775,6 +779,7 @@ class Scene {
         _movingRows.remove(node);
         keyHandlers.remove(id);
         _focusable.remove(node);
+        _pointerTargets.remove(node);
       case 6:
         node
           ..opacity = reader.f32()
@@ -811,6 +816,12 @@ class Scene {
         } else {
           keyHandlers.remove(id);
         }
+      case 0xa4:
+        node.listensForHover = true;
+        _pointerTargets.add(node);
+      case 0xa5:
+        node.help = reader.string();
+        _pointerTargets.add(node);
       case 0xa3:
         final action = reader.u8();
         if (action == 0) {
@@ -1080,8 +1091,15 @@ class Scene {
     return result;
   }
 
+  /// Inner first. Use the same clips, scrolling, transforms and frontmost branch as touch.
+  Map<SceneNode, ui.Offset> pointerTargetsAt(ui.Offset position) {
+    final targets = <SceneNode, ui.Offset>{};
+    if (hasPointerTargets) _hit(root, position, pointers: targets);
+    return targets;
+  }
+
   /// The front-most node at the position, collecting the scroll views and gestures around it.
-  SceneNode? _hit(SceneNode node, ui.Offset position, {List<SceneNode>? scrolls, List<SceneNode>? gestures}) {
+  SceneNode? _hit(SceneNode node, ui.Offset position, {List<SceneNode>? scrolls, List<SceneNode>? gestures, Map<SceneNode, ui.Offset>? pointers}) {
     if (node.isMaskSource || node.totalOpacity <= 0 || node.kind == NodeKind.untouchable) return null;
     final local = node.toLocal(position);
     if (local == null) return null;
@@ -1090,7 +1108,7 @@ class Scene {
     if (isInside == null) return null;
     SceneNode? hit;
     for (final child in node.children.reversed) {
-      hit = _hit(child, local + node.scrollOffset, scrolls: scrolls, gestures: gestures);
+      hit = _hit(child, local + node.scrollOffset, scrolls: scrolls, gestures: gestures, pointers: pointers);
       if (hit != null) break;
     }
     final covers = isInside && node.isVisibleModal ||
@@ -1106,6 +1124,10 @@ class Scene {
               NodeKind.unsupported => !node.unsupported.startsWith('effect '),
               _ => true,
             });
+    if (isInside && pointers != null && _pointerTargets.contains(node)) {
+      pointers[node] = local;
+      return hit ?? node;
+    }
     if (hit == null && !covers) return null;
     if (isInside && node.kind == NodeKind.scroll) scrolls?.add(node);
     if (isInside && node.kind == NodeKind.gesture && node.accessibility?.isDisabled != true) gestures?.add(node);

@@ -33,6 +33,8 @@ struct Batch {
     var fieldOptions: [Int32: (label: UInt8, dark: Bool)] = [:]
     var inputLabels: [Int32: [String]] = [:]
     var customContent: [Int32: [AccessibilityCustomContentEntry]] = [:]
+    var hover: Set<Int32> = []
+    var help: [Int32: String] = [:]
     var keyInterest: Bool?
     var focusable: [Int32: Bool] = [:]
     private(set) var batchCount = 0
@@ -181,6 +183,8 @@ struct Batch {
                     customContent[id] = (0..<integer(Int32.self)).map { _ in
                         AccessibilityCustomContentEntry(label: string(), value: string(), isImportant: integer(UInt8.self) == 1)
                     }
+                case .hover: hover.insert(id)
+                case .help: help[id] = string()
                 case .numericText:
                     let action = integer(UInt8.self)
                     if action == 0 { digitProgress.append(float()) }
@@ -1523,7 +1527,8 @@ struct Batch {
             Button("e") {}.keyboardShortcut("e")
             Button("no shortcut") {}
         }.onOpenURL { _ in }.refreshable {}), 100)
-        #expect(Set(batch.reports) == ["drag and drop (single item within this view only)", "help", "onHover"])
+        #expect(Set(batch.reports) == ["drag and drop (single item within this view only)"])
+        #expect(batch.hover.count == 1 && batch.help.values.first == "c")
         #expect(batch.keyInterest == true)
     }
 

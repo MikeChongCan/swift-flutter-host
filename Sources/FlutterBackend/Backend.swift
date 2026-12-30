@@ -158,6 +158,7 @@ public final class FlutterBackend: RenderBackend {
         nodes[view.id] = WeakNode(node: view)
         for name in node.actions.neverSent { report(name, node) }
         begin(.create, view.id)
+        if node.actions.hover != nil || node.actions.hoverLocation != nil { begin(.hover, view.id) }
         if node.actions.keyPress != nil {
             begin(.keyInterest, view.id)
             operations.bool(true)
@@ -912,6 +913,10 @@ public final class FlutterBackend: RenderBackend {
         for part in diagnostics.unsupportedParts { report(part, node) }
         begin(.accessibility, (view as! SceneNode).id)
         operations.accessibility(properties)
+        if let help = properties.help {
+            begin(.help, (view as! SceneNode).id)
+            operations.string(help)
+        }
         if !properties.inputLabels.isEmpty || !properties.customContent.isEmpty {
             begin(.spokenDetails, (view as! SceneNode).id)
             operations.i32(properties.inputLabels.count)

@@ -69,6 +69,8 @@ public struct AccessibilityProperties: Equatable, @unchecked Sendable {
     public var label: String?
     public var value: String?
     public var hint: String?
+    /// Pointer help can differ from an explicit accessibility hint.
+    public var help: String?
     public var identifier: String?
     public var isHidden = false
     public var addedTraits: AccessibilityTraits = []

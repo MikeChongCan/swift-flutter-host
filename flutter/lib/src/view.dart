@@ -10,6 +10,7 @@ import 'package:flutter/widgets.dart';
 
 import 'capture.dart';
 import 'host.dart';
+import 'hover.dart';
 import 'row_gestures.dart';
 import 'sheet_gestures.dart';
 import 'scene.dart';
@@ -118,7 +119,7 @@ class _SwiftViewState extends State<SwiftView> {
     );
     Widget content = Directionality(
       textDirection: direction,
-      child: scene,
+      child: SceneHover(host, key: ObjectKey(host), child: scene),
     );
     if (defaultTargetPlatform == TargetPlatform.android) {
       content = ListenableBuilder(

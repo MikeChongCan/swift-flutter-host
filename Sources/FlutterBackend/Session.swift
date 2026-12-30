@@ -254,7 +254,7 @@ public final class Session {
 
     // MARK: Events
 
-    enum Event: Int32 { case primary = 1, submit, focusGained, focusLost, pressed, setBool, setDouble, scrolled, scrollPhase, accessibilityAction, displayCorner, localDrop }
+    enum Event: Int32 { case primary = 1, submit, focusGained, focusLost, pressed, setBool, setDouble, scrolled, scrollPhase, accessibilityAction, displayCorner, localDrop, hover }
 
     /// The views' handlers read the graph, also of a view that such a read destroys.
     func handle(_ event: Event, node id: Int32, a: Double, b: Double = 0, c: Double = 0) {
@@ -270,6 +270,17 @@ public final class Session {
         guard let node = backend.node(id) else { return }
         let actions = node.actions
         switch event {
+        case .hover:
+            guard b.isFinite, c.isFinite else { return }
+            switch a {
+            case 0:
+                actions.hover?(false)
+                actions.hoverLocation?(nil)
+            case 1, 2:
+                if a == 1 { actions.hover?(true) }
+                actions.hoverLocation?(CGPoint(x: b, y: c))
+            default: break
+            }
         case .localDrop:
             guard let source = Int32(exactly: a), b.isFinite, c.isFinite,
                   let origin = backend.node(source), origin.accessibility?.isDisabled != true,
