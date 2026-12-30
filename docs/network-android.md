@@ -16,6 +16,8 @@ The plugin declares network-state access. An app that connects to LAN devices mu
 <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
 ```
 
+Android targets can depend on the `dnssd` product to import `DNSServiceErrorType` and `kDNSServiceErr_PolicyDenied`. `Network` re-exports these same declarations. Browsing and resolution use `NWBrowser` and `NWConnection`. The C DNSService functions are unavailable.
+
 On Android 17 and later for apps targeting API 37 or higher, the plugin requests the runtime `ACCESS_LOCAL_NETWORK` permission when browsing, looking up services or connecting to local addresses. Denied access produces `.waiting(.dns(kDNSServiceErr_PolicyDenied))` and a connection path with `.localNetworkDenied`. Cancel and start a new operation after permission changes. For Android 16 devices explicitly testing the legacy `RESTRICT_LOCAL_NETWORK` compatibility switch, declare `android.permission.NEARBY_WIFI_DEVICES` with `android:maxSdkVersion="36"` in the app. Android 16 without that declaration keeps the normal default behavior. See [Android local network permission](https://developer.android.com/privacy-and-security/local-network-permission).
 
 ## Wi-Fi multicast

@@ -21,7 +21,7 @@ import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Gives the files that the app opens in other apps to them. Not exported: only an app that Android has given the address to can ask, only for
- * that file, and only to read. An address is a random number and the name, and works until this process ends.
+ * that file, and only to read. Preview addresses last for this process. Shared snapshots are held in the app cache.
  */
 public final class OpenedFiles extends ContentProvider {
   private static final Map<String, File> files = new ConcurrentHashMap<>();
@@ -32,15 +32,22 @@ public final class OpenedFiles extends ContentProvider {
     return new Uri.Builder().scheme("content").authority(context.getPackageName() + ".swift_host.files").appendPath(key).appendPath(file.getName()).build();
   }
 
+  static Uri share(Context context, File snapshot) {
+    return new Uri.Builder().scheme("content").authority(context.getPackageName() + ".swift_host.files")
+        .appendPath("share").appendPath(snapshot.getParentFile().getName()).appendPath(snapshot.getName()).build();
+  }
+
   static String type(String name) {
     int dot = name.lastIndexOf('.');
     String type = MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substring(dot + 1).toLowerCase(Locale.ROOT));
     return dot < 0 || type == null ? "application/octet-stream" : type;
   }
 
-  private static File file(Uri uri) throws FileNotFoundException {
+  private File file(Uri uri) throws FileNotFoundException {
     List<String> path = uri.getPathSegments();
-    File file = path.isEmpty() ? null : files.get(path.get(0));
+    File file = path.size() == 3 && path.get(0).equals("share")
+        ? ShareFiles.find(getContext().getCacheDir(), path.get(1), path.get(2))
+        : path.size() == 2 ? files.get(path.get(0)) : null;
     if (file == null) throw new FileNotFoundException();
     return file;
   }

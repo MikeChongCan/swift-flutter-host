@@ -14,6 +14,16 @@ These system services work through Flutter and the native host code in `Sources/
 | File preview | `.quickLookPreview(_:)` | External app via read-only `ContentProvider` | External app via ShellExecute (programs blocked) |
 | Screen reader announcements | `AccessibilityNotification.Announcement`, `UIAccessibility.post` | Via Flutter `SemanticsService` | Via Flutter `SemanticsService` |
 
+## Keyboard frame on Android
+
+Before laying out a changed bottom keyboard inset, the Flutter host posts
+`UIResponder.keyboardWillChangeFrameNotification` on the main actor. The object
+is the window’s `UIScreen`. The begin and end frame keys hold rectangles in the
+same logical points as `screen.bounds`. A hidden keyboard has zero height at the
+bottom edge. The frame excludes any extra toolbar added by the app. It describes
+the bottom overlap that Flutter reports for this surface. Floating keyboard
+geometry and the platform animation curve are unavailable from those insets.
+
 ## Time zone
 
 On Android, Foundation uses the phone's time zone. On Android 10 and later it also uses the phone's zone rules. On Android 9, or if the rules cannot be read, the host logs a warning and uses the rules that came with Swift.
@@ -161,7 +171,7 @@ Named background URL sessions remain unavailable. [The Android transfer design](
 
 See [drag and drop and incoming Android shares](drag-and-drop.md) for receiving files, text and links.
 
-`ShareLink` and `UIActivityViewController` open the system chooser. Present the controller directly or in a representable. Strings, links and the message form newline-separated text. The subject goes to EXTRA_SUBJECT. Receiving apps decide which fields to show. File URLs and encoded images go through the same read-only provider as preview. Keep files available after selection. The callback identifies the selected Android component. It cannot prove delivery. Back returns false without an error. Chooser actions without a component (such as Copy on some versions) are indistinguishable from cancellation. Custom activities, preview customization and exclusions are reported.
+`ShareLink` and `UIActivityViewController` open the system chooser. Present the controller directly or in a representable. Strings, links and the message form newline-separated text. The subject goes to EXTRA_SUBJECT. Receiving apps decide which fields to show. File URLs and encoded images go through the same read-only provider as preview. Keep the source files until the chooser completes. Android streams a snapshot in the app cache, so the recipient can start reading after the completion handler removes a temporary file. Each snapshot has its own read grant and original filename. It expires after 24 hours, may be evicted earlier under storage pressure and is cleaned up on the next share. The callback identifies the selected Android component. It cannot prove delivery. Back returns false without an error. Chooser actions without a component (such as Copy on some versions) are indistinguishable from cancellation. Custom activities, preview customization and exclusions are reported.
 
 On an installed gate0 build run `adb shell am start -S -n dev.gate.gate0/.MainActivity --es cold activities`. Follow the button labels and check `GATE activities` in logcat. Inspect subject, text and both attachments in the receiver without sending anything.
 

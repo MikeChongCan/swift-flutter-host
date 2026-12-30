@@ -1,9 +1,7 @@
 #if os(Android)
 import CNetworkSupport
 import Foundation
-
-public typealias DNSServiceErrorType = Int32
-public let kDNSServiceErr_PolicyDenied: Int32 = -65570
+@_exported import dnssd
 
 private struct NetworkEvent: Sendable {
     enum Kind: Int32 { case path = 1, started, found, lost, resolved, allowed, denied, failed }

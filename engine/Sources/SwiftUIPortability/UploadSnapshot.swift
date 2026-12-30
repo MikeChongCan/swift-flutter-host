@@ -24,10 +24,10 @@ enum UploadSnapshot {
     }
 }
 
-/// ZIP Stored entries. Read file data in chunks and write a descriptor with the
-/// actual byte count and CRC so the archive does not have to fit in memory.
+/// ZIP Stored entries. A sequential reader needs each length in the local
+/// header, since uncompressed data has no end marker. Fill it in after copying.
 private struct ZIP {
-    private static let flags: UInt16 = (1 << 11) | (1 << 3) // UTF-8, trailing descriptor
+    private static let flags: UInt16 = 1 << 11 // UTF-8
     private static let crcTable: [UInt32] = (0..<256).map { byte in
         (0..<8).reduce(UInt32(byte)) { crc, _ in
             crc & 1 == 0 ? crc >> 1 : (crc >> 1) ^ 0xedb88320
@@ -92,12 +92,17 @@ private struct ZIP {
         }
         crc = ~crc
         let size = try Self.offset(bytes)
-        var descriptor = Data()
-        descriptor.put(UInt32(0x08074b50))
-        descriptor.put(crc)
-        descriptor.put(size)
-        descriptor.put(size)
-        try output.write(contentsOf: descriptor)
+        if size > 0 {
+            let end = try output.offset()
+            var fields = Data()
+            fields.put(crc)
+            fields.put(size)
+            fields.put(size)
+            // The local CRC and both sizes start 14 bytes after the signature begins.
+            try output.seek(toOffset: UInt64(offset) + 14)
+            try output.write(contentsOf: fields)
+            try output.seek(toOffset: end)
+        }
 
         var entry = Data()
         entry.put(UInt32(0x02014b50))

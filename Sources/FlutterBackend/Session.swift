@@ -1,6 +1,9 @@
 import CHost
 import Foundation
 @_spi(FlutterBackend) import _SwiftUICore
+#if os(Android)
+@_spi(Host) import SwiftUIUIKit
+#endif
 #if canImport(CoreGraphics)
 import CoreGraphics
 #endif
@@ -252,6 +255,9 @@ public final class Session {
                 $0.displayScale = pixelRatio
             }
         }
+        #if os(Android)
+        UIWindow.updateKeyboard(in: graph, bottom: keyboard.bottom)
+        #endif
         step(at: time)
     }
 
