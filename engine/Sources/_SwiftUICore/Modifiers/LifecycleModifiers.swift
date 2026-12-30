@@ -123,8 +123,7 @@ public struct _ValueActionModifier<Value: Equatable>: ViewModifier {
 /// `.task`: starts on appear, cancelled on disappear (or when `id` changes).
 public struct _TaskModifier<ID: Equatable>: ViewModifier {
     let id: ID
-    let priority: TaskPriority
-    let action: @MainActor @Sendable () async -> Void
+    let start: @MainActor () -> Task<Void, Never>
     public typealias Body = Never
 
     public static func _makeView(modifier: _GraphValue<Self>, inputs: _ViewInputs, body: @escaping @MainActor (_ViewInputs) -> _ViewOutputs) -> _ViewOutputs {
@@ -147,7 +146,7 @@ public struct _TaskModifier<ID: Equatable>: ViewModifier {
             host.enqueueAfterUpdate {
                 running.value?.cancel()
                 guard let source, !source.isDestroyed, let task = source.peekValue else { return }
-                running.value = Task(priority: task.priority) { @MainActor in await task.action() }
+                running.value = task.start()
             }
         }
         id.isEager = true
@@ -181,10 +180,30 @@ extension View {
 
     /// `name` labels the task for debugging; `file`/`line` identify the call site.
     public func task(name: String? = nil, priority: TaskPriority = .userInitiated, file: String = #fileID, line: Int = #line, _ action: @escaping @MainActor @Sendable () async -> Void) -> some View {
-        modifier(_TaskModifier(id: 0, priority: priority, action: action))
+        task(id: 0, name: name, priority: priority, file: file, line: line, action)
     }
 
     public func task<T: Equatable>(id value: T, name: String? = nil, priority: TaskPriority = .userInitiated, file: String = #fileID, line: Int = #line, _ action: @escaping @MainActor @Sendable () async -> Void) -> some View {
-        modifier(_TaskModifier(id: value, priority: priority, action: action))
+        modifier(_TaskModifier(id: value) {
+            Task(name: name, priority: priority, operation: action)
+        })
+    }
+
+    @available(macOS 15, iOS 18, tvOS 18, watchOS 11, visionOS 2, *)
+    public func task(name: String? = nil, executorPreference executor: any TaskExecutor,
+                     priority: TaskPriority = .userInitiated, file: String = #fileID, line: Int = #line,
+                     action: @escaping @Sendable @isolated(any) () async -> Void) -> some View {
+        task(id: 0, name: name, executorPreference: executor, priority: priority, file: file, line: line, action)
+    }
+
+    @available(macOS 15, iOS 18, tvOS 18, watchOS 11, visionOS 2, *)
+    public func task<ID: Equatable>(id value: ID, name: String? = nil, executorPreference executor: any TaskExecutor,
+                                    priority: TaskPriority = .userInitiated, file: String = #fileID, line: Int = #line,
+                                    _ action: @escaping @Sendable @isolated(any) () async -> Void) -> some View {
+        modifier(_TaskModifier(id: value) {
+            // The preference applies to unisolated work. An isolated action
+            // still switches to its actor when invoked.
+            Task(name: name, executorPreference: executor, priority: priority) { await action() }
+        })
     }
 }

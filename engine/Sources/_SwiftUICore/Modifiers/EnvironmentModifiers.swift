@@ -269,6 +269,10 @@ extension View {
         modifier(_IgnoreSafeArea(regions: regions, edges: edges, name: "ignoresSafeArea"))
     }
 
+    public func ignoresSafeArea(_ regions: SafeAreaRegions = .all, edges: Edge.Set = .all, alignment: Alignment?) -> some View {
+        modifier(_IgnoreSafeArea(regions: regions, edges: edges, name: "ignoresSafeArea", alignment: alignment))
+    }
+
     public func edgesIgnoringSafeArea(_ edges: Edge.Set) -> some View {
         modifier(_IgnoreSafeArea(regions: .all, edges: edges, name: "edgesIgnoringSafeArea"))
     }

@@ -250,11 +250,19 @@ extension View {
         modifier(_PreferenceActionModifier<K>(action: action))
     }
 
-    public func overlayPreferenceValue<K: PreferenceKey, V: View>(_ key: K.Type, alignment: Alignment = .center, @ViewBuilder _ transform: @escaping (K.Value) -> V) -> some View {
+    public func overlayPreferenceValue<K: PreferenceKey, V: View>(_ key: K.Type, @ViewBuilder _ transform: @escaping (K.Value) -> V) -> some View {
+        overlayPreferenceValue(key, alignment: .center, transform)
+    }
+
+    public func overlayPreferenceValue<K: PreferenceKey, V: View>(_ key: K.Type, alignment: Alignment, @ViewBuilder _ transform: @escaping (K.Value) -> V) -> some View {
         modifier(_PreferenceSecondaryModifier<K, V>(transform: transform, alignment: alignment, placement: .above))
     }
 
-    public func backgroundPreferenceValue<K: PreferenceKey, V: View>(_ key: K.Type, alignment: Alignment = .center, @ViewBuilder _ transform: @escaping (K.Value) -> V) -> some View {
+    public func backgroundPreferenceValue<K: PreferenceKey, V: View>(_ key: K.Type, @ViewBuilder _ transform: @escaping (K.Value) -> V) -> some View {
+        backgroundPreferenceValue(key, alignment: .center, transform)
+    }
+
+    public func backgroundPreferenceValue<K: PreferenceKey, V: View>(_ key: K.Type, alignment: Alignment, @ViewBuilder _ transform: @escaping (K.Value) -> V) -> some View {
         modifier(_PreferenceSecondaryModifier<K, V>(transform: transform, alignment: alignment, placement: .below))
     }
 
