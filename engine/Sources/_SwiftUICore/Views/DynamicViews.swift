@@ -323,22 +323,29 @@ extension ForEach: View where Content: View {
         parent.onDestroy { state.letGoOfAll() }
         let attribute = Attribute<ViewList>(inputs.subgraph, isEqual: ViewList.isStructurallyEqual) {
             let forEach = view.attribute.value
-            var ids: [ID] = []
-            var index: [ID: Data.Index] = [:]
+            let data = forEach.data
+            var ids = data.map(forEach.identify)
+            if let list = state.unchangedArray(ids) { return list }
+            var index = [ID: Data.Index](minimumCapacity: ids.count)
             var newOffsets: [ID: Int] = [:]
-            ids.reserveCapacity(forEach.data.count)
-            index.reserveCapacity(forEach.data.count)
-            if offsets != nil { newOffsets.reserveCapacity(forEach.data.count) }
-            for (offset, position) in forEach.data.indices.enumerated() {
-                let id = forEach.identify(forEach.data[position])
+            if offsets != nil { newOffsets.reserveCapacity(ids.count) }
+            // Advance the collection index directly. Compact duplicate IDs
+            // in place, keeping the first occurrence and its original offset.
+            var position = data.startIndex
+            var kept = 0
+            for offset in ids.indices {
+                defer { data.formIndex(after: &position) }
+                let id = ids[offset]
                 if let first = index.updateValue(position, forKey: id) {
                     index[id] = first
                     runtimeWarning("ForEach: the ID \(id) occurs multiple times within the collection, this will give undefined results!")
                     continue
                 }
                 if offsets != nil { newOffsets[id] = offset }
-                ids.append(id)
+                if kept != offset { ids[kept] = id }
+                kept += 1
             }
+            if kept != ids.count { ids.removeSubrange(kept...) }
             state.index = index
             offsets?.setSourceValueDuringUpdate(newOffsets)
             AnyAttribute.withoutDependencies {
@@ -394,6 +401,18 @@ private final class ForEachState<Data: RandomAccessCollection, ID: Hashable> {
     private static var idleLimit: Int { 128 }
     private var nodeIDs: [ID] = []
     private var nodes: [ViewList.Node] = []
+
+    private var arrayCount: Int?
+
+    /// Array positions are fixed by order. Read every ID again, but avoid
+    /// hashing the entire array and rebuilding the same index on value edits.
+    /// The previous count includes duplicates, which leave gaps in the index.
+    func unchangedArray(_ ids: [ID]) -> ViewList? {
+        guard Data.self == [Data.Element].self else { return nil }
+        defer { arrayCount = ids.count }
+        guard arrayCount == ids.count && nodeIDs == ids else { return nil }
+        return ViewList(nodes: nodes)
+    }
 
     /// The elements in order; what a list that only grew already had is kept.
     func nodes(_ ids: [ID], source: ForEachElementSource<ID>) -> [ViewList.Node] {

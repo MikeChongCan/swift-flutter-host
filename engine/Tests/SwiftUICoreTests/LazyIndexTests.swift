@@ -1,22 +1,23 @@
 import Testing
 import Foundation
+import Observation
 import SwiftUIHeadless
 @testable import _SwiftUICore
 
 @MainActor
 struct LazyIndexTests {
-    private final class Probe {
-        var farthest = -1
+    fileprivate final class Probe {
+        var hashed = Set<Int>()
     }
 
-    private struct Key: Hashable {
+    fileprivate struct Key: Hashable {
         let value: Int
         let probe: Probe
 
         static func == (lhs: Key, rhs: Key) -> Bool { lhs.value == rhs.value }
 
         func hash(into hasher: inout Hasher) {
-            probe.farthest = max(probe.farthest, value)
+            probe.hashed.insert(value)
             hasher.combine(value)
         }
     }
@@ -34,7 +35,7 @@ struct LazyIndexTests {
 
         #expect(list.indexByID[id(4)] == 4)
         #expect(list.indexByID[id(16)] == 16)
-        #expect(probe.farthest < 100)
+        #expect(probe.hashed.allSatisfy { $0 < 100 })
         #expect(list.indexByID[id(7_999)] == 7_999)
         #expect(list.indexByID[id(-1)] == nil)
         #expect(list.indexByID[id(4)] == 4)
@@ -93,5 +94,51 @@ struct LazyIndexTests {
         #expect(host.texts.contains("Bottom") && host.texts.contains("B 4999"))
         host.scroll(to: .zero)
         #expect(host.texts.contains("Top") && host.texts.contains("A 0"))
+    }
+
+    fileprivate struct Line: Identifiable {
+        let id: Key
+        var title: String
+    }
+
+    @Observable fileprivate final class Lines {
+        var rows: [Line]
+        init(_ probe: Probe) {
+            rows = (0..<1000).map { Line(id: Key(value: $0, probe: probe), title: "Item \($0)") }
+        }
+    }
+
+    @Test
+    func replacingAValueKeepsThePositionIndexUntilTheIDsChange() {
+        struct Screen: View {
+            let lines: Lines
+            var body: some View {
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        ForEach(lines.rows) { row in
+                            Text(row.title).frame(height: 20)
+                            Text("Detail \(row.id.value)").frame(height: 20)
+                        }
+                    }
+                }
+            }
+        }
+        let probe = Probe()
+        let lines = Lines(probe)
+        let host = TestHost(Screen(lines: lines), size: CGSize(width: 300, height: 200), interfaceFamily: .phone)
+        #expect(host.texts.contains("Item 0"))
+        probe.hashed.removeAll()
+        lines.rows[0].title = "Changed"
+        host.flush()
+        #expect(host.texts.contains("Changed"))
+        // Sizing a lazy stack also probes the last row and binary-search pivots.
+        #expect(probe.hashed.count < 100)
+        lines.rows.swapAt(0, 999)
+        host.flush()
+        #expect(host.texts.contains("Item 999") && host.texts.contains("Detail 999"))
+        #expect(!host.texts.contains("Changed"))
+        lines.rows.removeFirst()
+        host.flush()
+        #expect(host.texts.contains("Item 1") && !host.texts.contains("Item 999"))
     }
 }
