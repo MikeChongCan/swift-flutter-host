@@ -20,6 +20,10 @@ import UniformTypeIdentifiers
 public struct TableColumn<RowValue> {
     let title: Text
     var width: (min: CGFloat?, ideal: CGFloat?, max: CGFloat?, fixed: CGFloat?) = (nil, nil, nil, nil)
+    var columnAlignment = TableColumnAlignment.automatic
+    var customizationIdentifier: String?
+    var initialVisibility = Visibility.automatic
+    var lockedCustomization: TableColumnCustomizationBehavior = []
     let content: @MainActor (RowValue) -> AnyView
     /// The column's sort comparator (a `SortComparator` whose `Compared == RowValue`).
     let comparator: (any Hashable)?
@@ -66,9 +70,38 @@ public struct TableColumn<RowValue> {
         return copy
     }
 
-    public func defaultVisibility(_ visibility: Visibility) -> TableColumn { _noteUnsupported(self, visibility != .automatic) }
-    public func customizationID(_ id: String) -> TableColumn { _noteUnsupported(self) }
-    public func alignment(_ alignment: TextAlignment) -> TableColumn { _noteUnsupported(self) }
+    public func defaultVisibility(_ visibility: Visibility) -> TableColumn {
+        var copy = self
+        copy.initialVisibility = visibility
+        return copy
+    }
+
+    public func customizationID(_ id: String) -> TableColumn {
+        var copy = self
+        copy.customizationIdentifier = id
+        return copy
+    }
+
+    public func disabledCustomizationBehavior(_ behavior: TableColumnCustomizationBehavior) -> TableColumn {
+        var copy = self
+        copy.lockedCustomization.formUnion(behavior)
+        return copy
+    }
+
+    public func alignment(_ alignment: TableColumnAlignment) -> TableColumn {
+        var copy = self
+        copy.columnAlignment = alignment
+        return copy
+    }
+
+    @_disfavoredOverload
+    public func alignment(_ alignment: TextAlignment) -> TableColumn {
+        switch alignment {
+        case .leading: self.alignment(TableColumnAlignment.leading)
+        case .center: self.alignment(TableColumnAlignment.center)
+        case .trailing: self.alignment(TableColumnAlignment.trailing)
+        }
+    }
 }
 
 /// Columns generated from data (`TableColumnForEach`).
@@ -91,8 +124,8 @@ public struct TableColumnForEach<RowValue> {
 
 @resultBuilder @MainActor
 public enum TableColumnBuilder<RowValue> {
-    public static func buildExpression(_ column: TableColumn<RowValue>) -> [TableColumn<RowValue>] { [column] }
-    public static func buildExpression(_ columns: TableColumnForEach<RowValue>) -> [TableColumn<RowValue>] { columns.columns }
+    public static func buildExpression<C: TableColumnContent>(_ columns: C) -> [TableColumn<RowValue>]
+    where C.TableRowValue == RowValue { columns.tableColumns() }
     public static func buildBlock(_ columns: [TableColumn<RowValue>]...) -> [TableColumn<RowValue>] { columns.flatMap { $0 } }
     public static func buildOptional(_ columns: [TableColumn<RowValue>]?) -> [TableColumn<RowValue>] { columns ?? [] }
     public static func buildEither(first columns: [TableColumn<RowValue>]) -> [TableColumn<RowValue>] { columns }
@@ -110,12 +143,27 @@ public struct TableRowEntry<Value> {
     var dragItem: (@MainActor () -> AnyObject?)?
     var drop: (types: [String], handler: any _DropHandler)?
     var contextMenu: AnyView?
+    var header: AnyView?
+    var children: [TableRowEntry<Value>] = []
+    var expansion: Binding<Bool>?
+    var depth = 0
 }
 
 @MainActor @preconcurrency
-public protocol TableRowContent {
+public protocol TableRowContent<TableRowValue> {
     associatedtype TableRowValue: Identifiable
+    associatedtype TableRowBody: TableRowContent = EmptyTableRowContent<TableRowValue>
+        where TableRowBody.TableRowValue == TableRowValue
+    @TableRowBuilder<TableRowValue> var tableRowBody: TableRowBody { get }
     func _tableRows(into rows: inout [TableRowEntry<TableRowValue>])
+}
+
+extension TableRowContent {
+    public func _tableRows(into rows: inout [TableRowEntry<TableRowValue>]) { tableRowBody._tableRows(into: &rows) }
+}
+
+extension TableRowContent where TableRowBody == EmptyTableRowContent<TableRowValue> {
+    public var tableRowBody: TableRowBody { return EmptyTableRowContent() }
 }
 
 public struct TableRow<Value: Identifiable>: TableRowContent {
@@ -164,14 +212,18 @@ extension TableRow {
 }
 #endif
 
-public struct _TupleTableRowContent<Value: Identifiable>: TableRowContent {
+public struct TupleTableRowContent<Value: Identifiable>: TableRowContent {
     let parts: [@MainActor (inout [TableRowEntry<Value>]) -> Void]
     public func _tableRows(into rows: inout [TableRowEntry<Value>]) { for part in parts { part(&rows) } }
 }
 
-public struct _EmptyTableRowContent<Value: Identifiable>: TableRowContent {
+public struct EmptyTableRowContent<Value: Identifiable>: TableRowContent {
+    public init() {}
     public func _tableRows(into rows: inout [TableRowEntry<Value>]) {}
 }
+
+public typealias _TupleTableRowContent<Value: Identifiable> = TupleTableRowContent<Value>
+public typealias _EmptyTableRowContent<Value: Identifiable> = EmptyTableRowContent<Value>
 
 extension Optional: TableRowContent where Wrapped: TableRowContent {
     public typealias TableRowValue = Wrapped.TableRowValue
@@ -243,7 +295,16 @@ public enum _TableRowContentBuilder {
 
 // MARK: - Styles and modifiers
 
-public protocol TableStyle {}
+@MainActor @preconcurrency
+public protocol TableStyle {
+    associatedtype Body: View = TableStyleConfiguration
+    typealias Configuration = TableStyleConfiguration
+    @ViewBuilder func makeBody(configuration: Configuration) -> Body
+}
+
+extension TableStyle where Body == TableStyleConfiguration {
+    public func makeBody(configuration: Configuration) -> Body { configuration }
+}
 public struct InsetTableStyle: TableStyle { public init() {} }
 public struct BorderedTableStyle: TableStyle { public init() {} }
 public struct AutomaticTableStyle: TableStyle { public init() {} }
@@ -291,6 +352,13 @@ extension EnvironmentValues {
 extension View {
     public func tableStyle<S: TableStyle>(_ style: S) -> some View {
         environment(\.tableIsBordered, style is BorderedTableStyle)
+            .transformEnvironment(\.self) { values in
+                if style is AutomaticTableStyle || style is InsetTableStyle || style is BorderedTableStyle {
+                    values[style: TableStyleConfiguration.self] = nil
+                } else {
+                    values[style: TableStyleConfiguration.self] = _AnyStyle(style) { AnyView(style.makeBody(configuration: $0)) }
+                }
+            }
     }
 
     public func tableColumnHeaders(_ visibility: Visibility) -> some View {
@@ -316,17 +384,20 @@ extension View {
 
 public struct Table<Value: Identifiable>: View {
     let rows: [TableRowEntry<Value>]
-    let columns: [TableColumn<Value>]
+    let declaredColumns: [TableColumn<Value>]
+    var customization: Binding<TableColumnCustomization<Value>>?
     let selection: SelectionContext?
     let sort: TableSortState?
     @Environment(\.tableIsBordered) private var isBordered
     @Environment(\.tableHeaders) private var headers
     @Environment(\.tableStripes) private var stripes
     @Environment(\.selectionMenu) private var selectionMenu
+    @Environment(\.self) private var environment
+    @State private var expandedRows: Set<Value.ID> = []
 
     init(rows: [TableRowEntry<Value>], columns: [TableColumn<Value>], selection: SelectionContext?, sort: TableSortState?) {
         self.rows = rows
-        self.columns = columns
+        self.declaredColumns = columns
         self.selection = selection
         self.sort = sort
     }
@@ -341,30 +412,65 @@ public struct Table<Value: Identifiable>: View {
         return result
     }
 
+    private var columns: [TableColumn<Value>] {
+        (customization?.wrappedValue ?? TableColumnCustomization()).apply(to: declaredColumns)
+    }
+
     private var layout: _TableColumnsLayout { _TableColumnsLayout(columns: columns.map { _TableColumnSpec(width: $0.width) }) }
     private var contentInset: CGFloat { isBordered ? 1 : 10 }
     private var showsStripes: Bool { stripes != .disabled }
 
     public var body: some View {
-        VStack(spacing: 0) {
+        let table = TableStyleConfiguration(content: defaultBody)
+        if let style = environment[style: TableStyleConfiguration.self] { style.make(table) }
+        else { table }
+    }
+
+    private var defaultBody: some View {
+        let visible = visibleRows(rows, depth: 0)
+        return VStack(spacing: 0) {
             if headers != .hidden {
-                header
+                if columns.isEmpty, customization != nil {
+                    Menu("Columns") { columnActions(for: nil) }.frame(maxWidth: .infinity, alignment: .leading)
+                } else {
+                    header
+                }
                 Rectangle().fill(Color.separator).frame(height: 1)
             }
             ScrollView {
-                rowStack
+                rowStack(visible)
                     .padding(.horizontal, contentInset)
                     .padding(.top, isBordered ? 0 : 5)
-                    .background(alignment: .topLeading) { filler }
+                    .background(alignment: .topLeading) { filler(rowCount: visible.count) }
             }
         }
         .background(Color.controlBackground)
         .overlay { border }
     }
 
+    private func visibleRows(_ roots: [TableRowEntry<Value>], depth: Int) -> [TableRowEntry<Value>] {
+        var result: [TableRowEntry<Value>] = []
+        for root in roots {
+            var row = root
+            row.depth = depth
+            if row.expansion == nil, !row.children.isEmpty {
+                let id = row.value.id
+                row.expansion = Binding(get: { expandedRows.contains(id) }, set: { expanded in
+                    if expanded { expandedRows.insert(id) } else { expandedRows.remove(id) }
+                })
+            }
+            result.append(row)
+            if row.expansion?.wrappedValue == true { result.append(contentsOf: visibleRows(row.children, depth: depth + 1)) }
+        }
+        return result
+    }
+
     private var header: some View {
         layout {
-            ForEach(columns.indices, id: \.self) { index in headerCell(index) }
+            ForEach(columns.indices, id: \.self) { index in
+                if customization != nil { headerCell(index).contextMenu { columnActions(for: index) } }
+                else { headerCell(index) }
+            }
         }
         .padding(.horizontal, contentInset)
         .frame(height: 27)
@@ -376,10 +482,12 @@ public struct Table<Value: Identifiable>: View {
         if let comparator = column.comparator, let sort {
             action = { sort.sort(comparator) }
         }
-        return _TableHeaderCell(title: column.title, isFirst: index == 0, isLast: index == columns.count - 1, direction: sort?.direction(column.comparator), sort: action)
+        return _TableHeaderCell(title: column.title, isFirst: index == 0, isLast: index == columns.count - 1,
+                                alignment: column.columnAlignment.alignment,
+                                direction: sort?.direction(column.comparator), sort: action)
     }
 
-    private var rowStack: some View {
+    private func rowStack(_ rows: [TableRowEntry<Value>]) -> some View {
         LazyVStack(spacing: 0) {
             ForEach(Array(rows.enumerated()), id: \.element.value.id) { offset, entry in
                 row(offset: offset, entry: entry)
@@ -389,7 +497,7 @@ public struct Table<Value: Identifiable>: View {
 
     private func row(offset: Int, entry: TableRowEntry<Value>) -> some View {
         _TableRowView(
-            cells: cells(for: entry.value),
+            cells: cells(for: entry),
             id: AnyHashable(entry.value.id),
             isStriped: showsStripes && offset % 2 == 1,
             isBordered: isBordered,
@@ -399,25 +507,77 @@ public struct Table<Value: Identifiable>: View {
         )
     }
 
-    private func cells(for value: Value) -> some View {
-        layout {
-            ForEach(columns.indices, id: \.self) { index in cell(index, value) }
+    @ViewBuilder private func columnActions(for index: Int?) -> some View {
+        if let customization {
+            ForEach(declaredColumns.indices, id: \.self) { columnIndex in
+                let column = declaredColumns[columnIndex]
+                if let id = column.customizationIdentifier, !column.lockedCustomization.contains(.visibility) {
+                    let override = customization.wrappedValue[visibility: id]
+                    let shown = (override == .automatic ? column.initialVisibility : override) != .hidden
+                    Button(shown ? "Hide \(column.title.plainString)" : "Show \(column.title.plainString)") {
+                        customization.wrappedValue[visibility: id] = shown ? .hidden : .visible
+                    }
+                }
+            }
+            if let index, columns.indices.contains(index), let id = columns[index].customizationIdentifier {
+                let column = columns[index]
+                let adjustable = columns.filter { !$0.lockedCustomization.contains(.reorder) }.compactMap(\.customizationIdentifier)
+                if !column.lockedCustomization.contains(.reorder) {
+                    Button("Move earlier") { customization.wrappedValue.move(id, by: -1, in: adjustable) }
+                        .disabled(adjustable.first == id)
+                    Button("Move later") { customization.wrappedValue.move(id, by: 1, in: adjustable) }
+                        .disabled(adjustable.last == id)
+                }
+                if !column.lockedCustomization.contains(.resize) {
+                    let width = customization.wrappedValue.widths[id] ?? Double(column.width.fixed ?? column.width.ideal ?? 120)
+                    Button("Widen column") { customization.wrappedValue.widths[id] = min(1200, width + 20) }
+                    Button("Narrow column") { customization.wrappedValue.widths[id] = max(32, width - 20) }
+                    Button("Reset column width") { customization.wrappedValue.widths[id] = nil }
+                }
+            }
+            Button("Reset column order") { customization.wrappedValue.resetOrder() }
         }
     }
 
-    private func cell(_ index: Int, _ value: Value) -> some View {
-        let leading: CGFloat = index == 0 ? 6 : 8.5
-        let trailing: CGFloat = index == columns.count - 1 ? 6 : 8.5
-        return columns[index].content(value)
-            .lineLimit(1)
-            .padding(.leading, leading)
-            .padding(.trailing, trailing)
-            .frame(maxWidth: .infinity, alignment: .leading)
+    @ViewBuilder private func cells(for entry: TableRowEntry<Value>) -> some View {
+        if let header = entry.header {
+            header.frame(maxWidth: .infinity, alignment: .leading).accessibilityAddTraits(.isHeader)
+        } else {
+            layout {
+                ForEach(columns.indices, id: \.self) { index in cell(index, entry) }
+            }
+        }
     }
 
-    @ViewBuilder private var filler: some View {
+    private func cell(_ index: Int, _ entry: TableRowEntry<Value>) -> some View {
+        let column = columns[index]
+        let align = column.columnAlignment
+        let leading: CGFloat = index == 0 ? 6 : 8.5
+        let trailing: CGFloat = index == columns.count - 1 ? 6 : 8.5
+        return HStack(spacing: 4) {
+            if index == 0 && entry.depth > 0 { Color.clear.frame(width: CGFloat(entry.depth) * 16, height: 1) }
+            if index == 0, let expansion = entry.expansion {
+                Button { expansion.wrappedValue.toggle() } label: {
+                    Image(systemName: expansion.wrappedValue ? "chevron.down" : "chevron.right")
+                        .font(.system(size: 10, weight: .semibold))
+                        .frame(width: 18, height: 20)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(expansion.wrappedValue ? "Collapse row" : "Expand row")
+            }
+            column.content(entry.value)
+                .transformEnvironment(\.font) { if align.usesTabularNumbers { $0 = ($0 ?? .body).monospacedDigit() } }
+                .frame(maxWidth: .infinity, alignment: align.alignment)
+        }
+        .lineLimit(1)
+        .padding(.leading, leading)
+        .padding(.trailing, trailing)
+        ._unsupported(align.specifiesNumberingSystem, "TableColumnAlignment.numeric: uses the column's locale")
+    }
+
+    @ViewBuilder private func filler(rowCount: Int) -> some View {
         if showsStripes {
-            _TableFillerStripes(startIndex: rows.count, top: isBordered ? 0 : 5, inset: contentInset, isBordered: isBordered)
+            _TableFillerStripes(startIndex: rowCount, top: isBordered ? 0 : 5, inset: contentInset, isBordered: isBordered)
         }
     }
 
@@ -511,13 +671,14 @@ struct _TableHeaderCell: View {
     let title: Text
     let isFirst: Bool
     let isLast: Bool
+    let alignment: Alignment
     let direction: SortOrder?
     let sort: (@MainActor () -> Void)?
 
     var body: some View {
         HStack(spacing: 4) {
             title.font(.system(size: 11, weight: .semibold)).foregroundStyle(Color.headerText).lineLimit(1)
-            Spacer(minLength: 0)
+                .frame(maxWidth: .infinity, alignment: alignment)
             if let direction {
                 Image(systemName: direction == .forward ? "chevron.up" : "chevron.down")
                     .font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary)

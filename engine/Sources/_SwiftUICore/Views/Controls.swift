@@ -907,7 +907,7 @@ extension View {
         switch style {
         case is RoundedBorderTextFieldStyle: kind = .roundedBorder
         case is PlainTextFieldStyle: kind = .plain
-        case is SquareBorderTextFieldStyle: kind = .squareBorder
+        case is SquareBorderTextFieldStyle, is BorderedTextFieldStyle: kind = .squareBorder
         default: kind = .automatic
         }
         return environment(\.textFieldStyle, kind)
@@ -1426,6 +1426,7 @@ public struct TextEditor: View {
     var styledText: Binding<AttributedString>?
     var styledSelection: AnyStyledSelection?
     private var prompt: Text?
+    @Environment(\.self) private var environment
     public init(text: Binding<String>) { self.text = text }
 
     /// A prompt for an empty editor, using the same platform placeholder as a vertical field.
@@ -1462,7 +1463,13 @@ public struct TextEditor: View {
             })
     }
     public var body: some View {
-        _TextInput(text: text, prompt: prompt?.plainString ?? "", kind: .editor, selection: selection, styledText: styledText, styledSelection: styledSelection)
+        let input = _TextInput(text: text, prompt: prompt?.plainString ?? "", kind: .editor, selection: selection,
+                               styledText: styledText, styledSelection: styledSelection)
+        if let style = environment[style: TextEditorStyleConfiguration.self] {
+            style.make(TextEditorStyleConfiguration(content: input))
+        } else {
+            input
+        }
     }
 
     /// `old` with its characters replaced by `new`'s: the unchanged start and end keep their attributes.
@@ -1498,16 +1505,19 @@ public struct Slider<Label: View>: View {
     let minimumLabel: AnyView?
     let maximumLabel: AnyView?
     var onEditingChanged: (Bool) -> Void = { _ in }
+    var tickConfiguration: SliderTickConfiguration?
     @Environment(\.labelsHidden) private var labelsHidden
 
     @Environment(\.isInForm) private var isInForm
     @Environment(\.interfaceFamily) private var family
 
     public var body: some View {
-        if family == .phone {
+        if family == .phone || tickConfiguration != nil {
+            let reports = tickConfiguration?.reports ?? []
             _PhoneSlider(value: value, range: range, step: step, onEditingChanged: onEditingChanged,
-                         minimumLabel: minimumLabel, maximumLabel: maximumLabel)
+                         minimumLabel: minimumLabel, maximumLabel: maximumLabel, ticks: tickConfiguration)
                 ._named(after: label)
+                ._unsupported(!reports.isEmpty, reports.joined(separator: ", "))
         } else if isInForm, let label, !labelsHidden {
             _FormLabeledRow { label } control: {
                 HStack(spacing: 6) {
@@ -1544,8 +1554,9 @@ extension Slider {
         self.range = Double(bounds.lowerBound)...Double(bounds.upperBound)
         self.step = step.map { Double($0) }
         self.label = label()
-        self.minimumLabel = AnyView(minimumValueLabel())
-        self.maximumLabel = AnyView(maximumValueLabel())
+        let minimum = minimumValueLabel(), maximum = maximumValueLabel()
+        self.minimumLabel = minimum is EmptyView ? nil : AnyView(minimum)
+        self.maximumLabel = maximum is EmptyView ? nil : AnyView(maximum)
     }
 }
 
@@ -1568,55 +1579,101 @@ private struct _PhoneSlider: View {
     let onEditingChanged: (Bool) -> Void
     let minimumLabel: AnyView?
     let maximumLabel: AnyView?
+    let ticks: SliderTickConfiguration?
     @Environment(\.layoutDirection) private var direction
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\._sliderThumbVisibility) private var thumbVisibility
     @State private var drag = _SliderDragState()
 
     private var span: Double { range.upperBound - range.lowerBound }
-    private var fraction: Double {
-        guard span > 0, value.wrappedValue.isFinite else { return 0 }
-        return min(1, max(0, (value.wrappedValue - range.lowerBound) / span))
+
+    private func fraction(of value: Double) -> Double {
+        guard span.isFinite, span > 0, value.isFinite else { return 0 }
+        return min(1, max(0, (value - range.lowerBound) / span))
     }
+
+    private var allowed: ClosedRange<Double>? {
+        if let ticks { return ticks.interactionRange(in: range) }
+        return range
+    }
+
+    private var canEdit: Bool { isEnabled && span.isFinite && span > 0 && allowed != nil }
 
     var body: some View {
         let rtl = direction == .rightToLeft
         // Observe the binding here so the track and accessibility actions update together.
-        let fraction = self.fraction
-        return HStack(spacing: 8) {
-            if let first = rtl ? maximumLabel : minimumLabel { first }
-            track(fraction: fraction)
-            if let last = rtl ? minimumLabel : maximumLabel { last }
+        let current = value.wrappedValue
+        let fraction = fraction(of: current)
+        let marks = ticks?.marks ?? []
+        return VStack(spacing: 4) {
+            if let currentLabel = ticks?.currentLabel { currentLabel }
+            HStack(spacing: 8) {
+                if let first = rtl ? maximumLabel : minimumLabel { first }
+                VStack(spacing: 0) {
+                    track(fraction: fraction, marks: marks)
+                    if marks.contains(where: { $0.label != nil }) { tickLabels(marks) }
+                }
+                if let last = rtl ? minimumLabel : maximumLabel { last }
+            }
         }
         ._accessibility { properties in
             properties.children = .ignore
-            properties.isDisabled = !isEnabled
-            if properties.value == nil { properties.value = fraction.formatted(.percent) }
-            if isEnabled && fraction < 1 {
+            properties.isDisabled = !canEdit
+            if properties.value == nil { properties.value = ticks?.currentLabelText ?? fraction.formatted(.percent) }
+            if canEdit, let allowed, !current.isFinite || current < allowed.upperBound {
                 properties.actions.append(AccessibilityActionHandler(kind: .adjust(.increment)) { adjust(increment: true) })
             }
-            if isEnabled && fraction > 0 {
+            if canEdit, let allowed, current > allowed.lowerBound {
                 properties.actions.append(AccessibilityActionHandler(kind: .adjust(.decrement)) { adjust(increment: false) })
             }
         }
     }
 
-    private func track(fraction: Double) -> some View {
+    private func tickLabels(_ marks: [SliderTickMark]) -> some View {
+        let marked = marks.filter { $0.label != nil }
+        let ordered = direction == .rightToLeft ? Array(marked.reversed()) : marked
+        let positions = ordered.map { tick -> Double in
+            let point = fraction(of: tick.value)
+            return direction == .rightToLeft ? 1 - point : point
+        }
+        return SliderTickLabelLayout(positions: positions, showsThumb: thumbVisibility != .hidden) {
+            ForEach(ordered) { tick in
+                if let label = tick.label { label.font(.caption).lineLimit(1) }
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    private func track(fraction: Double, marks: [SliderTickMark]) -> some View {
         GeometryReader { proxy in
             let width = proxy.size.width
             let thumb: CGFloat = thumbVisibility == .hidden ? 0 : min(37, width)
             let travel = width - thumb
             let rtl = direction == .rightToLeft
+            let sign: CGFloat = rtl ? -1 : 1
             let position = CGFloat(fraction) * travel
+            let end = position + thumb / 2
+            let start = ticks?.neutralValue.map { CGFloat(self.fraction(of: $0)) * travel + thumb / 2 } ?? 0
             ZStack {
                 Capsule().fill(Color.gray.opacity(0.25)).frame(height: 6)
                 Capsule().fill(Color.accentColor)
-                    .frame(width: position + thumb / 2, height: 6)
-                    .offset(x: (rtl ? 1 : -1) * (width - position - thumb / 2) / 2)
+                    .frame(width: abs(end - start), height: 6)
+                    .offset(x: sign * ((start + end) / 2 - width / 2))
+                ForEach(marks) { tick in
+                    let point = CGFloat(self.fraction(of: tick.value)) * travel + thumb / 2
+                    let onFill = point >= min(start, end) && point <= max(start, end)
+                    Capsule().fill(onFill ? Color.white.opacity(0.7) : Color.secondary.opacity(0.65))
+                        .frame(width: 2, height: 4)
+                        .offset(x: sign * (point - width / 2))
+                        .opacity(allowed?.contains(tick.value) == true ? 1 : 0.4)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
                 if thumb > 0 {
                     Capsule().fill(Color.white)
                         .frame(width: thumb, height: 24)
-                        .offset(x: (rtl ? -1 : 1) * (position - travel / 2))
+                        .offset(x: sign * (position - travel / 2))
                 }
                 // A tap can still adjust the slider on a host that only forwards activations.
                 HStack(spacing: 0) {
@@ -1624,43 +1681,46 @@ private struct _PhoneSlider: View {
                     Color.clear.onTapGesture { adjust(increment: !rtl) }
                 }
             }
-            .modifier(_SliderDrag(enabled: isEnabled && span > 0 && travel > 0) { event in
+            .modifier(_SliderDrag(enabled: canEdit && travel > 0) { event in
                 let center = thumb / 2 + (rtl ? travel - position : position)
                 drag.handle(event, center: center, thumb: thumb, editing: onEditingChanged) { x in
                     update(at: x, thumb: thumb, travel: travel)
                 }
             })
-            .onChange(of: isEnabled && span > 0 && travel > 0) { _, enabled in
+            .onChange(of: canEdit && travel > 0) { _, enabled in
                 if !enabled { drag.finish() }
             }
             .onDisappear { drag.finish() }
         }
         .frame(minWidth: 0, idealWidth: 100, maxWidth: .infinity, minHeight: 44, maxHeight: 44)
-        .opacity(isEnabled ? 1 : 0.5)
+        .opacity(canEdit ? 1 : 0.5)
     }
 
     private func update(at x: CGFloat, thumb: CGFloat, travel: CGFloat) {
-        guard isEnabled, travel > 0 else { return }
+        guard canEdit, travel > 0 else { return }
         let position = Double((x - thumb / 2) / travel)
         let scaled = direction == .rightToLeft ? 1 - position : position
         setValue(range.lowerBound + scaled * span)
     }
 
     private func adjust(increment: Bool) {
-        guard isEnabled, span > 0 else { return }
-        let amount = step ?? span / 10
+        guard canEdit, let allowed else { return }
+        let amount = step.flatMap { $0.isFinite && $0 > 0 ? $0 : nil } ?? span / 10
+        let current = value.wrappedValue.isFinite ? value.wrappedValue : allowed.lowerBound
         onEditingChanged(true)
-        setValue(value.wrappedValue + (increment ? amount : -amount))
+        setValue(current + (increment ? amount : -amount))
         onEditingChanged(false)
     }
 
     private func setValue(_ proposed: Double) {
+        guard let allowed else { return }
         let clamped = min(max(proposed, range.lowerBound), range.upperBound)
         var next = clamped
-        if let step, step > 0, range.contains(proposed), proposed != range.upperBound {
+        if let step, step.isFinite, step > 0, range.contains(proposed), proposed != range.upperBound {
             let count = ((clamped - range.lowerBound) / step).rounded()
-            next = min(range.upperBound, range.lowerBound + count * step)
+            next = range.lowerBound + count * step
         }
+        next = min(max(next, allowed.lowerBound), allowed.upperBound)
         if next != value.wrappedValue { value.wrappedValue = next }
     }
 }

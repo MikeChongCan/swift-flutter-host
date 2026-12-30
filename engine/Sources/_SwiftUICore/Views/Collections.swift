@@ -223,6 +223,7 @@ extension View {
         case is PlainListStyle: kind = .plain
         case is InsetListStyle: kind = .inset
         case is InsetGroupedListStyle: kind = .insetGrouped
+        case is GroupedListStyle: kind = .grouped
         case is SidebarListStyle: kind = .sidebar
         case is BorderedListStyle: kind = .bordered
         default: kind = .automatic
@@ -1176,7 +1177,7 @@ extension Section where Parent == Text, Footer == EmptyView {
 
 // MARK: - Picker
 
-public enum PickerStyleKind: Hashable, Sendable { case automatic, menu, segmented, radioGroup, inline, wheel, palette, navigationLink }
+public enum PickerStyleKind: Hashable, Sendable { case automatic, menu, segmented, radioGroup, inline, wheel, palette, navigationLink, tabs }
 
 public protocol PickerStyle {}
 public struct DefaultPickerStyle: PickerStyle { public init() {} }
@@ -1211,6 +1212,7 @@ extension View {
         switch style {
         case is MenuPickerStyle: kind = .menu
         case is SegmentedPickerStyle, is PalettePickerStyle: kind = .segmented
+        case is TabsPickerStyle: kind = .tabs
         case is RadioGroupPickerStyle: kind = .radioGroup
         case is InlinePickerStyle: kind = .inline
         case is WheelPickerStyle: kind = .menu
@@ -1269,7 +1271,7 @@ public struct Picker<Label: View, SelectionValue: Hashable, Content: View>: View
             _FormLabeledRow { label } control: { selector }
         } else {
             HStack(alignment: style == .radioGroup || style == .inline ? .firstTextBaseline : .center, spacing: 8) {
-                if !labelsHidden && !(interfaceFamily == .phone && style == .segmented) {
+                if !labelsHidden && !(interfaceFamily == .phone && (style == .segmented || style == .tabs)) {
                     label
                     if isInForm { Spacer(minLength: 8) }
                 }
@@ -1298,12 +1300,13 @@ public struct Picker<Label: View, SelectionValue: Hashable, Content: View>: View
             list.wrapped(in: inputs.subgraph) { traits, subgraph in
                 makeObservedAttribute(subgraph, of: _SegmentModifier.self) {
                     let tag = traits.value(TagTraitKey.self)
-                    return _SegmentModifier(isSelected: context.isSelected(tag), select: { context.select(tag) })
+                    return _SegmentModifier(isSelected: context.isSelected(tag), isTab: style == .tabs, select: { context.select(tag) })
                 }
             }
         }, layout: AnyLayout(_SegmentedLayout(rightToLeft: interfaceFamily == .phone && direction == .rightToLeft, fitsWidth: interfaceFamily == .phone)))
             .background(RoundedRectangle(cornerRadius: interfaceFamily == .phone ? 16 : 6)
-                .fill(interfaceFamily == .phone ? Color.secondaryBackground : Color.segmentedTrack))
+                .fill(interfaceFamily == .phone ? Color.secondaryBackground : style == .tabs ? Color.clear : Color.segmentedTrack))
+            .accessibilityAddTraits(style == .tabs ? .isTabBar : [])
     }
 
     private var menuOptions: some View {
@@ -1366,7 +1369,7 @@ public struct Picker<Label: View, SelectionValue: Hashable, Content: View>: View
 
     @ViewBuilder private var selector: some View {
         switch style {
-            case .segmented:
+            case .segmented, .tabs:
                 if interfaceFamily == .phone {
                     let name = MenuItems.title(of: label).0
                     if name.isEmpty {
@@ -1423,6 +1426,7 @@ extension Picker where Label == Text {
 
 struct _SegmentModifier: ViewModifier {
     let isSelected: Bool
+    var isTab = false
     let select: @MainActor () -> Void
     @Environment(\._controlDesign) private var design
     @Environment(\.interfaceFamily) private var interfaceFamily
@@ -1443,6 +1447,18 @@ struct _SegmentModifier: ViewModifier {
                     }
                 }
                 .padding(2)
+                .opacity(enabled ? 1 : 0.4)
+                .contentShape(Rectangle())
+                .onTapGesture { if enabled { select() } }
+                .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+        } else if isTab {
+            content
+                .padding(.horizontal, 10)
+                .frame(maxWidth: .infinity)
+                .frame(height: 28)
+                .overlay(alignment: .bottom) {
+                    if isSelected { Rectangle().fill(Color.accentColor).frame(height: 2) }
+                }
                 .opacity(enabled ? 1 : 0.4)
                 .contentShape(Rectangle())
                 .onTapGesture { if enabled { select() } }

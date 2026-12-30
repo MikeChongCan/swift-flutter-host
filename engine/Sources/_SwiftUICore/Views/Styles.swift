@@ -546,7 +546,21 @@ extension ControlGroup where Content == ControlGroupStyleConfiguration.Content {
 
 public enum TextEditorStyleKind: Hashable, Sendable { case automatic, plain }
 
-public protocol TextEditorStyle { var _kind: TextEditorStyleKind { get } }
+@MainActor @preconcurrency
+public protocol TextEditorStyle {
+    associatedtype Body: View = TextEditorStyleConfiguration
+    typealias Configuration = TextEditorStyleConfiguration
+    @ViewBuilder func makeBody(configuration: Configuration) -> Body
+    var _kind: TextEditorStyleKind { get }
+}
+
+extension TextEditorStyle {
+    public var _kind: TextEditorStyleKind { .automatic }
+}
+
+extension TextEditorStyle where Body == TextEditorStyleConfiguration {
+    public func makeBody(configuration: Configuration) -> Body { configuration }
+}
 public struct AutomaticTextEditorStyle: TextEditorStyle { public init() {}; public var _kind: TextEditorStyleKind { .automatic } }
 public struct PlainTextEditorStyle: TextEditorStyle { public init() {}; public var _kind: TextEditorStyleKind { .plain } }
 extension TextEditorStyle where Self == AutomaticTextEditorStyle { public static var automatic: AutomaticTextEditorStyle { .init() } }
@@ -562,7 +576,16 @@ extension EnvironmentValues {
 
 extension View {
     /// `.plain` removes the editor's bezel and background.
-    public func textEditorStyle<S: TextEditorStyle>(_ style: S) -> some View { environment(\.textEditorStyle, style._kind) }
+    public func textEditorStyle<S: TextEditorStyle>(_ style: S) -> some View {
+        environment(\.textEditorStyle, style._kind)
+            .transformEnvironment(\.self) { values in
+                if style is AutomaticTextEditorStyle || style is PlainTextEditorStyle {
+                    values[style: TextEditorStyleConfiguration.self] = nil
+                } else {
+                    values[style: TextEditorStyleConfiguration.self] = _AnyStyle(style) { AnyView(style.makeBody(configuration: $0)) }
+                }
+            }
+    }
 }
 
 struct TextEditorLineNumbersKey: EnvironmentKey { static let defaultValue = Visibility.automatic }

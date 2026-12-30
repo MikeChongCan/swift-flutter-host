@@ -1080,6 +1080,8 @@ public struct DatePicker<Label: View>: View {
     let components: DatePickerComponents
     let label: Label
     var range: ClosedRange<Date>?
+    private var usesConfiguredStyle = true
+    @Environment(\.self) private var environment
     @Environment(\.interfaceFamily) private var interfaceFamily
     @Environment(\.labelsHidden) private var labelsHidden
     @Environment(\.isInForm) private var isInForm
@@ -1104,7 +1106,9 @@ public struct DatePicker<Label: View>: View {
     }
 
     public var body: some View {
-        if interfaceFamily == .phone {
+        if usesConfiguredStyle, let style = environment[style: DatePickerStyleConfiguration.self] {
+            style.make(DatePickerStyleConfiguration(label: label, components: components, range: range, selection: selection))
+        } else if interfaceFamily == .phone {
             _PhoneDatePicker(selection: selection, components: components, range: range, label: label)
         } else {
             HStack {
@@ -1113,6 +1117,14 @@ public struct DatePicker<Label: View>: View {
                 _DatePickerControl(selection: selection, components: components, range: range)
             }
         }
+    }
+}
+
+extension DatePicker where Label == DatePickerStyleConfiguration.Label {
+    public init(_ configuration: DatePickerStyleConfiguration) {
+        self.init(selection: configuration.$selection, displayedComponents: configuration.displayedComponents) { configuration.label }
+        range = configuration.range
+        usesConfiguredStyle = false
     }
 }
 

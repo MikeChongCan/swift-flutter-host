@@ -261,7 +261,21 @@ extension EnvironmentValues {
     }
 }
 
-public protocol DatePickerStyle { var _kind: DatePickerStyleKind { get } }
+@MainActor @preconcurrency
+public protocol DatePickerStyle {
+    associatedtype Body: View = DatePicker<DatePickerStyleConfiguration.Label>
+    typealias Configuration = DatePickerStyleConfiguration
+    @ViewBuilder func makeBody(configuration: Configuration) -> Body
+    var _kind: DatePickerStyleKind { get }
+}
+
+extension DatePickerStyle {
+    public var _kind: DatePickerStyleKind { .automatic }
+}
+
+extension DatePickerStyle where Body == DatePicker<DatePickerStyleConfiguration.Label> {
+    public func makeBody(configuration: Configuration) -> Body { DatePicker(configuration) }
+}
 public struct DefaultDatePickerStyle: DatePickerStyle { public init() {}; public var _kind: DatePickerStyleKind { .automatic } }
 public struct FieldDatePickerStyle: DatePickerStyle { public init() {}; public var _kind: DatePickerStyleKind { .field } }
 public struct StepperFieldDatePickerStyle: DatePickerStyle { public init() {}; public var _kind: DatePickerStyleKind { .stepperField } }
@@ -311,7 +325,17 @@ extension View {
         environment(\.menuIndicatorVisibility, visibility)
     }
 
-    public func datePickerStyle<S: DatePickerStyle>(_ style: S) -> some View { environment(\.datePickerStyle, style._kind) }
+    public func datePickerStyle<S: DatePickerStyle>(_ style: S) -> some View {
+        environment(\.datePickerStyle, style._kind)
+            .transformEnvironment(\.self) { values in
+                if style is DefaultDatePickerStyle || style is FieldDatePickerStyle || style is StepperFieldDatePickerStyle
+                    || style is CompactDatePickerStyle || style is GraphicalDatePickerStyle {
+                    values[style: DatePickerStyleConfiguration.self] = nil
+                } else {
+                    values[style: DatePickerStyleConfiguration.self] = _AnyStyle(style) { AnyView(style.makeBody(configuration: $0)) }
+                }
+            }
+    }
 
     public func fontDesign(_ design: Font.Design?) -> some View {
         transformEnvironment(\.font) { font in

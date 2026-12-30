@@ -104,8 +104,38 @@ struct _PhoneDatePicker<Label: View>: View {
     }
 }
 
-private struct PhoneCalendar: View {
-    let picker: _PhoneDateSelection
+@MainActor
+protocol PhoneCalendarSelection {
+    var date: Date { get }
+    var calendar: Calendar { get }
+    var locale: Locale { get }
+    var initialMonth: Date { get }
+    var monthReset: PhoneCalendarMonthReset { get }
+    func includes(_ interval: DateInterval) -> Bool
+    func isSelected(_ day: Date) -> Bool
+    func selectionAction(for day: Date) -> (() -> Void)?
+}
+
+struct PhoneCalendarMonthReset: Equatable {
+    var date: Date?
+    var lower: Date?
+    var upper: Date?
+    var calendar: Calendar
+}
+
+extension PhoneCalendarSelection {
+    func format(_ template: String) -> DateFormatter {
+        let formatter = DateFormatter()
+        formatter.locale = locale
+        formatter.calendar = calendar
+        formatter.timeZone = calendar.timeZone
+        formatter.setLocalizedDateFormatFromTemplate(template)
+        return formatter
+    }
+}
+
+struct PhoneCalendar<Selection: PhoneCalendarSelection>: View {
+    let picker: Selection
     var inline = false
     @Environment(\.layoutDirection) private var direction
     @Environment(\.dismiss) private var dismiss
@@ -119,8 +149,7 @@ private struct PhoneCalendar: View {
                 ScrollView(showsIndicators: false) { content }.frame(maxWidth: 299)
             }
         }
-        .onChange(of: picker.date) { visibleMonth = nil }
-        .onChange(of: picker.range) { visibleMonth = nil }
+        .onChange(of: picker.monthReset) { visibleMonth = nil }
     }
 
     @ViewBuilder private var content: some View {
@@ -196,11 +225,11 @@ private struct PhoneCalendar: View {
     }
 
     private func dayButton(_ day: Date, number: String, label: String) -> some View {
-        let selected = picker.calendar.isDate(day, inSameDayAs: picker.date)
+        let selected = picker.isSelected(day)
         let today = picker.calendar.isDateInToday(day)
-        let candidate = picker.candidate(on: day)
+        let select = picker.selectionAction(for: day)
         return Button {
-            if let candidate { picker.selection.wrappedValue = candidate }
+            select?()
             if !inline { dismiss() }
         } label: {
             Text(verbatim: number)
@@ -210,7 +239,7 @@ private struct PhoneCalendar: View {
                 .frame(maxWidth: .infinity, minHeight: 46)
                 .background(Circle().fill(selected ? Color.accentColor : Color.clear))
         }
-        .disabled(candidate == nil)
+        .disabled(select == nil)
         .dateButton(label: label, selected: selected)
     }
 }
@@ -312,7 +341,7 @@ private struct PhoneDateButtonStyle: ButtonStyle {
 
 /// The date and time buttons edit the same binding, using the presenter's calendar and zone.
 @MainActor
-struct _PhoneDateSelection {
+struct _PhoneDateSelection: PhoneCalendarSelection {
     let selection: Binding<Date>
     let range: ClosedRange<Date>?
     let calendar: Calendar
@@ -338,13 +367,15 @@ struct _PhoneDateSelection {
         return min(max(current, range.lowerBound), range.upperBound)
     }
 
-    func format(_ template: String) -> DateFormatter {
-        let formatter = DateFormatter()
-        formatter.locale = locale
-        formatter.calendar = calendar
-        formatter.timeZone = calendar.timeZone
-        formatter.setLocalizedDateFormatFromTemplate(template)
-        return formatter
+    var monthReset: PhoneCalendarMonthReset {
+        PhoneCalendarMonthReset(date: date, lower: range?.lowerBound, upper: range?.upperBound, calendar: calendar)
+    }
+
+    func isSelected(_ day: Date) -> Bool { calendar.isDate(day, inSameDayAs: date) }
+
+    func selectionAction(for day: Date) -> (() -> Void)? {
+        guard let candidate = candidate(on: day) else { return nil }
+        return { selection.wrappedValue = candidate }
     }
 
     func includes(_ interval: DateInterval) -> Bool {

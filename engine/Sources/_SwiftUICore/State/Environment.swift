@@ -301,7 +301,7 @@ public macro Entry() = #externalMacro(module: "SwiftUIMacros", type: "EntryMacro
 public macro Preview(_ name: String? = nil, body: @escaping @MainActor () -> Any) = #externalMacro(module: "SwiftUIMacros", type: "PreviewMacro")
 
 @freestanding(declaration)
-public macro Preview(_ name: String? = nil, traits: Any..., body: @escaping @MainActor () -> Any) = #externalMacro(module: "SwiftUIMacros", type: "PreviewMacro")
+public macro Preview(_ name: String? = nil, traits: PreviewTrait<Preview.ViewTraits>..., body: @escaping @MainActor () -> Any) = #externalMacro(module: "SwiftUIMacros", type: "PreviewMacro")
 
 @attached(peer)
 public macro Previewable() = #externalMacro(module: "SwiftUIMacros", type: "PreviewableMacro")

@@ -1,4 +1,5 @@
 import SwiftCompilerPlugin
+import SwiftDiagnostics
 import SwiftSyntax
 import SwiftSyntaxBuilder
 import SwiftSyntaxMacros
@@ -50,9 +51,14 @@ public struct EntryMacro: AccessorMacro, PeerMacro {
     }
 }
 
-/// `#Preview { ... }` compiles to nothing (previews are an Xcode feature).
+/// A Flutter window does not load Xcode preview declarations.
 public struct PreviewMacro: DeclarationMacro {
-    public static func expansion(of node: some FreestandingMacroExpansionSyntax, in context: some MacroExpansionContext) throws -> [DeclSyntax] { [] }
+    public static func expansion(of node: some FreestandingMacroExpansionSyntax, in context: some MacroExpansionContext) throws -> [DeclSyntax] {
+        context.diagnose(Diagnostic(node: Syntax(node), message: MacroExpansionWarningMessage(
+            "#Preview requires Xcode's preview host. Use PreviewContextStore.preview in a Flutter-hosted view."
+        )))
+        return []
+    }
 }
 
 /// `@Previewable` marks dynamic properties declared inside `#Preview`; it adds nothing.
