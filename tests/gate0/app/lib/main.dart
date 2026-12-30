@@ -12,6 +12,7 @@ import 'cold.dart';
 import 'gate.dart';
 import 'http_policy.dart';
 import 'local_network.dart';
+import 'long_list.dart';
 import 'restarts.dart';
 import 'sheet_profile.dart';
 import 'typing.dart';
@@ -41,6 +42,10 @@ Future<void> main() async {
 Future<void> _run() async {
   try {
     final kind = await Gate.cold();
+    if (Platform.isAndroid && kind == 'list') {
+      await checkLongList();
+      return;
+    }
     final sheet = sheetProfiles[kind];
     if (Platform.isAndroid && sheet != null) {
       await gate.guard('sheet-profile', () => profileSheet(sheet));
