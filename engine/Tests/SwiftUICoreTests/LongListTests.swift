@@ -143,6 +143,13 @@ struct LongListTests {
         #expect(abs(next - top - 2) <= 1, "The same row should move two points, moved \(next - top)")
     }
 
+    @Test func aShortMinimumDoesNotBuildHundredsOfProvisionalRows() {
+        let model = Model()
+        _ = TestHost(Screen(model: model).environment(\.defaultMinListRowHeight, 1),
+                     size: Self.size, interfaceFamily: .phone)
+        #expect(model.lifetimes.count < 30)
+    }
+
     @Test func swipeAndReorderUseDataIndicesAfterAJump() throws {
         let model = Model()
         let host = TestHost(Screen(model: model), size: Self.size, interfaceFamily: .phone)

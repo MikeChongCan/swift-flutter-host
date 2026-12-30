@@ -778,9 +778,13 @@ struct _ListRows<Content: View>: View {
         let leading = HorizontalAlignment.leading
         // The phone row chrome supplies a useful starting height. Build the
         // first window together instead of measuring one row to seed it.
-        let rowEstimate = phone ? AnyAttribute.withoutDependencies {
+        let rowEstimate: CGFloat? = phone ? AnyAttribute.withoutDependencies {
             let environment = inputs.environment.value
-            return max(1, environment._defaultMinListRowHeight ?? environment.listContext?.style.minRowHeight ?? ResolvedListStyle.phonePlain.minRowHeight)
+            let standard = environment.listContext?.style.minRowHeight ?? ResolvedListStyle.phonePlain.minRowHeight
+            if let custom = environment._defaultMinListRowHeight {
+                return custom.isFinite && custom >= standard ? custom : nil
+            }
+            return standard
         } : nil
         // Only section boundaries round phone cards. The viewport can cut any other row in half.
         return inputs.makeLazyStack(axis: .vertical, crossGuide: (leading.key, leading.id), spacing: 0, list: chromed,
