@@ -53,6 +53,7 @@ PATH_JOBS = (
     (("tools/android-swift", "tools/android-build.sh", "tools/android-abi.sh", "tools/android-apk", "tools/android-check", "tools/check-swift"),
      ANDROID),
     (("cli/versions.env",), set(NEEDS)),
+    (("cli/Templates/Project/flutter/app/android/gradle.properties",), CLI | {"use-android"}),
     (("cli/",), CLI),
     # CLI compares the starter's layout with Todo. Tool tests check Todo's list of generated paths.
     (("examples/todo/",), CLI | {"example-todo", "tools"}),

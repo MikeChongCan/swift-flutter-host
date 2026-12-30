@@ -2,6 +2,7 @@
 # Reuse the Gate 0 Android scaffold. No test scenes, test assets or test Dart code.
 # Usage: tests/hello/make-app tests/gate0/app tests/hello/app
 set -euo pipefail
+starter=$(cd "$(dirname "$0")/../../cli/Templates/Project/flutter/app/android" && pwd)
 source_app=$(cd "$1" && pwd)
 app=$2
 mkdir "$app"
@@ -23,8 +24,8 @@ void main() {
 DART
 # This disposable app has its own package ID and the standard Flutter activity.
 rm -rf android/.gradle android/app/src/main/{kotlin,jniLibs} android/app/src/main/java
-sed '/^swiftHostOCR=/d' android/gradle.properties > properties
-mv properties android/gradle.properties
+# Measure the same Android features a new project gets.
+cp "$starter/gradle.properties" android/gradle.properties
 sed 's/dev[.]gate[.]gate0/dev.gate.hello/g' android/app/build.gradle.kts > build.gradle.kts
 mv build.gradle.kts android/app/build.gradle.kts
 cat > android/app/src/main/AndroidManifest.xml <<'XML'
