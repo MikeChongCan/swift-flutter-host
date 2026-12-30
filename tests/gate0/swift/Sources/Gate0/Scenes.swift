@@ -5,10 +5,16 @@ import Foundation
 import Observation
 import _SwiftUICore
 
-enum SceneNumber: Int32 { case texts = 0, life, deep, fields, look, services, notify, foundation, activities, media, session2, sheet, sheetNoDate, sheetPlain, longList }
+enum SceneNumber: Int32 { case texts = 0, life, deep, fields, look, services, notify, foundation, activities, media, session2, sheet, sheetNoDate, sheetPlain, longList, audioAuthentication }
 
 @MainActor func makeScene(_ number: Int32, _ backend: any RenderBackend) -> ViewGraph {
     switch SceneNumber(rawValue: number) {
+    case .audioAuthentication:
+        #if os(Android)
+        return ViewGraph(rootView: AudioAuthenticationScreen(), backend: backend)
+        #else
+        preconditionFailure("Audio and authentication gate needs Android")
+        #endif
     case .longList: return ViewGraph(rootView: LongListScreen(), backend: backend)
     case .sheet, .sheetNoDate, .sheetPlain:
         return ViewGraph(rootView: SheetProfile(scene: SceneNumber(rawValue: number)!), backend: backend)

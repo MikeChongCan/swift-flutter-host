@@ -12,7 +12,7 @@ import 'package:swift_host/swift_host.dart';
 import 'missing.dart';
 import 'verdict.dart';
 
-enum TestScene { texts, life, deep, fields, look, services, notify, foundation, activities, media, session2, sheet, sheetNoDate, sheetPlain, longList }
+enum TestScene { texts, life, deep, fields, look, services, notify, foundation, activities, media, session2, sheet, sheetNoDate, sheetPlain, longList, audioAuthentication }
 
 typedef StartSourcesNative = Pointer<NativeRecord> Function(Int32, Int32, Double, Int32);
 typedef StartSources = Pointer<NativeRecord> Function(int, int, double, int);

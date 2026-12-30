@@ -9,6 +9,7 @@ import 'package:swift_host/swift_host.dart';
 
 import 'checks.dart';
 import 'cold.dart';
+import 'device_audio.dart';
 import 'gate.dart';
 import 'http_policy.dart';
 import 'local_network.dart';
@@ -42,6 +43,10 @@ Future<void> main() async {
 Future<void> _run() async {
   try {
     final kind = await Gate.cold();
+    if (Platform.isAndroid && kind == 'audio-auth') {
+      await checkAudioAuthentication();
+      return;
+    }
     if (Platform.isAndroid && kind == 'list') {
       await checkLongList();
       return;
