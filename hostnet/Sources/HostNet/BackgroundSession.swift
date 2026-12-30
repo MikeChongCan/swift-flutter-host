@@ -8,6 +8,18 @@ func backgroundDeliveryFile(for file: URL) throws -> URL {
     return lease
 }
 
+// The ledger assigns positive IDs. Tasks refused before insertion still
+// need distinct IDs while their delegates are waiting for completion.
+struct BackgroundTaskIDs {
+    private var lastRefused = 0
+
+    mutating func assign(_ ledgerID: Int?) -> Int {
+        if let ledgerID { return ledgerID }
+        lastRefused -= 1
+        return lastRefused
+    }
+}
+
 #if os(Android)
 import CHostNet
 import Dispatch
@@ -111,6 +123,7 @@ final class BackgroundSession: @unchecked Sendable {
         let task: URLSessionTask
     }
     private var tasks: [Int: Entry] = [:]
+    fileprivate var taskIDs = BackgroundTaskIDs() // Accessed only on the session queue.
     private var scheduled: Set<Int> = []
     private var acknowledgements: Set<Int> = []
 
@@ -454,7 +467,7 @@ final class BackgroundTransfer: @unchecked Sendable {
         self.request = request
         self.completion = completion
         self.failureAtCreation = failure
-        id = snapshot?.id ?? -1
+        id = owner.taskIDs.assign(snapshot?.id)
         record = snapshot
     }
 

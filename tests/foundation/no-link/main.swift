@@ -31,6 +31,13 @@ if CommandLine.arguments[2] == "crash" {
 // A new process must be able to replay the unacknowledged result. Do
 // not recreate the ledger file here, even when the first process died.
 let results = [
+    check("background-task-identifiers") {
+        var ids = BackgroundTaskIDs()
+        let first = ids.assign(nil)
+        let saved = ids.assign(42)
+        let second = ids.assign(nil)
+        return first < 0 && second < 0 && first != second && saved == 42 && ids.assign(42) == saved
+    },
     check("deny") {
         do {
             try manager.linkItem(at: ready, to: root.appendingPathComponent("denied"))
