@@ -1,5 +1,6 @@
 #if os(Android)
 import CHost
+import dnssd
 import Foundation
 import Network
 import Security
@@ -43,7 +44,7 @@ private final class NetworkCheck: @unchecked Sendable {
         browser.stateUpdateHandler = { [weak self] state in
             sf_log("GATE network browser \(state)")
             switch state {
-            case .waiting(.dns(DNSServiceErrorType(kDNSServiceErr_PolicyDenied))): self?.end(-2)
+            case .waiting(.dns(DNSServiceErrorType(dnssd.kDNSServiceErr_PolicyDenied))): self?.end(-2)
             case .failed: self?.end(-3)
             default: break
             }

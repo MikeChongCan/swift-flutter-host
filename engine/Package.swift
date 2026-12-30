@@ -308,11 +308,13 @@ if !crossCompiling {
         .testTarget(name: "SwiftUIAppKitTests", dependencies: ["SwiftUI"]),
     ]
 } else {
+    package.products += [.library(name: "dnssd", targets: ["dnssd"])]
+    package.targets += [.target(name: "dnssd")]
     package.products += [.library(name: "Security", targets: ["Security"])]
     package.targets += [.target(name: "Security", dependencies: [
         "CSecurityAndroid", "_SwiftUICore", .product(name: "ServerTrust", package: "hostnet"),
     ])]
-    package.targets.first { $0.name == "Network" }?.dependencies.append("Security")
+    package.targets.first { $0.name == "Network" }?.dependencies.append(contentsOf: ["Security", "dnssd"])
     // SecretService on Android: the same API over the bridge's store (CSwiftUIAndroid's secrets.c), which the Android
     // Keystore encrypts.
     package.targets += [
