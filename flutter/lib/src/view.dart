@@ -355,6 +355,8 @@ class _RenderSceneCanvas extends RenderStack {
           context.paintChild(child, offset);
         }
       },
+      viewport: size,
+      background: background,
       splitSheet: slide == null ? null : () {
         finish();
         (context as _SliceContext).end();

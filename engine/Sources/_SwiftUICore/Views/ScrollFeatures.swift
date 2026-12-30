@@ -390,6 +390,7 @@ public struct _VisualEffectValues: Equatable, Sendable {
     public var scaleAnchor = UnitPoint.center
     public var offset = CGSize.zero
     public var rotationDegrees: Double = 0
+    var shaderEffects: [VisualShaderEffect] = []
 
     static func interpolate(_ a: Self, _ b: Self, _ t: Double) -> Self {
         func lerp(_ x: CGFloat, _ y: CGFloat) -> CGFloat { x + (y - x) * CGFloat(t) }
@@ -407,6 +408,13 @@ public struct _VisualEffectValues: Equatable, Sendable {
         CGSize(width: (scaleAnchor.x - 0.5) * size.width * (1 - scale.width),
                height: (scaleAnchor.y - 0.5) * size.height * (1 - scale.height))
     }
+}
+
+struct VisualShaderEffect: Equatable, Sendable {
+    let shader: Shader
+    let kind: ResolvedShaderEffect.Kind
+    let offset: CGSize
+    let enabled: Bool
 }
 
 public struct EmptyVisualEffect: VisualEffect {
@@ -444,6 +452,22 @@ extension VisualEffect {
     public func grayscale(_ amount: Double) -> _VisualEffectStep { then { _ in } }
     public func hueRotation(_ angle: Angle) -> _VisualEffectStep { then { _ in } }
     public func colorMultiply(_ color: Color) -> _VisualEffectStep { then { _ in } }
+
+    private func shader(_ shader: Shader, kind: ResolvedShaderEffect.Kind, offset: CGSize, enabled: Bool) -> _VisualEffectStep {
+        then { $0.shaderEffects.append(VisualShaderEffect(shader: shader, kind: kind, offset: offset, enabled: enabled)) }
+    }
+
+    public func colorEffect(_ shader: Shader, isEnabled: Bool = true) -> _VisualEffectStep {
+        self.shader(shader, kind: .colorEffect, offset: .zero, enabled: isEnabled)
+    }
+
+    public func distortionEffect(_ shader: Shader, maxSampleOffset: CGSize, isEnabled: Bool = true) -> _VisualEffectStep {
+        self.shader(shader, kind: .distortionEffect, offset: maxSampleOffset, enabled: isEnabled)
+    }
+
+    public func layerEffect(_ shader: Shader, maxSampleOffset: CGSize, isEnabled: Bool = true) -> _VisualEffectStep {
+        self.shader(shader, kind: .layerEffect, offset: maxSampleOffset, enabled: isEnabled)
+    }
 }
 
 /// Renders computed visual effect values through opacity and transform platform effects.
@@ -475,7 +499,23 @@ public struct _VisualEffectModifier<Effect: VisualEffect>: ViewModifier {
             modifier.attribute.value.effect(EmptyVisualEffect(), inputs.geometryProxy(for: placed))._apply(to: &values)
             return values
         }
-        return makeVisualEffect(values: values, inputs: inputs, body: body)
+        let environment = inputs.environment
+        let supportsShaderEffects = inputs.host.renderer.backend.supportsCompositing
+        let shaders = Attribute<_ShaderCompositor>(inputs.subgraph) {
+            let effects = values.value.shaderEffects.compactMap { effect -> ResolvedShaderEffect? in
+                guard effect.enabled else { return nil }
+                let use = "VisualEffect.\(effect.kind)"
+                guard supportsShaderEffects else {
+                    UnsupportedNotes.shared.add("\(use): requires the Flutter renderer")
+                    return nil
+                }
+                return ResolvedShaderEffect.resolve(effect.shader, kind: effect.kind, offset: effect.offset, in: environment.value, use: use)
+            }
+            return _ShaderCompositor(effects: effects)
+        }
+        return makeVisualEffect(values: values, inputs: inputs) { inner in
+            _ShaderCompositor._makeView(modifier: _GraphValue(shaders), inputs: inner, body: body)
+        }
     }
 }
 
@@ -556,6 +596,8 @@ public struct _ScrollTransitionModifier<Effect: VisualEffect>: ViewModifier {
             func effect(_ phase: ScrollTransitionPhase) -> _VisualEffectValues {
                 var values = _VisualEffectValues()
                 current.transition(EmptyVisualEffect(), phase)._apply(to: &values)
+                if values.shaderEffects.contains(where: \.enabled) { UnsupportedNotes.shared.add("scrollTransition: shader effects") }
+                values.shaderEffects.removeAll()
                 return values
             }
             guard let frame = geometry.valueIfPresent?.frame, let visible = viewport.valueIfPresent else { return effect(.identity) }

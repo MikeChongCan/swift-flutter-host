@@ -391,6 +391,7 @@ public struct _ShapeView<S: Shape, Style: ShapeStyle>: View {
         let inputs = inputs.with(path: typeName(S.self))
         let environment = inputs.environment
         let geometry = inputs.geometry
+        let supportsCustomPaint = inputs.host.renderer.backend.supportsCompositing
         // Animatable shapes (trim, custom animatableData) interpolate per frame.
         // Layout measures the target shape; drawing uses the animated one (the same attribute when
         // the shape doesn't animate).
@@ -408,15 +409,22 @@ public struct _ShapeView<S: Shape, Style: ShapeStyle>: View {
             }
             var gradient: ResolvedGradient?
             var color: Color.Resolved?
+            var customPaint: ResolvedPaint?
             switch paint {
             case .color(let c): color = c
             case .gradient(let g): gradient = g
+            case .mesh, .shader:
+                if supportsCustomPaint { customPaint = paint } else { color = paint.colorValue }
             }
-            let shadow = shapeView.style._resolveShadow(in: environment.value)
+            var shadow = shapeView.style._resolveShadow(in: environment.value)
+            if shadow?.isInner == true, !supportsCustomPaint {
+                UnsupportedNotes.shared.add("ShapeStyle.shadow: inner shadows require the Flutter renderer")
+                shadow = nil
+            }
             if let stroke = shapeView.stroke {
-                return .shape(ResolvedShape(path: path, fill: nil, stroke: color, lineWidth: stroke.lineWidth, gradient: gradient, strokeStyle: stroke, shadow: shadow, pathSize: size))
+                return .shape(ResolvedShape(path: path, fill: nil, stroke: color, lineWidth: stroke.lineWidth, gradient: gradient, customPaint: customPaint, strokeStyle: stroke, shadow: shadow, pathSize: size))
             }
-            return .shape(ResolvedShape(path: path, fill: color, stroke: nil, lineWidth: 0, gradient: gradient, shadow: shadow, pathSize: size))
+            return .shape(ResolvedShape(path: path, fill: color, stroke: nil, lineWidth: 0, gradient: gradient, customPaint: customPaint, shadow: shadow, pathSize: size))
         }
         let tracer = inputs.tracer
         let path = inputs.path

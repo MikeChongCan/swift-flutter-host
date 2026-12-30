@@ -54,6 +54,10 @@ private struct Sample { let name: String, view: @MainActor () -> AnyView }
     add("RoundedRectangle") { RoundedRectangle(cornerRadius: 8) }
     add("stroke, strokeBorder") { Circle().stroke(.red, lineWidth: 2, antialiased: true); Capsule().strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [3, 2])) }
     add("LinearGradient") { LinearGradient(colors: [.red, .blue], startPoint: .top, endPoint: .bottom) }
+    add("MeshGradient") {
+        MeshGradient(width: 2, height: 2, points: [.init(0, 0), .init(1, 0), .init(0, 1), .init(1, 1)],
+                     colors: [.red, .green, .blue, .white])
+    }
     add("Canvas") { Canvas { context, size in context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(.red)) } }
 
     add("VStack, HStack, ZStack") { VStack { HStack { Text("a"); Spacer(); Text("b") }; ZStack { Color.red; Text("c") } } }

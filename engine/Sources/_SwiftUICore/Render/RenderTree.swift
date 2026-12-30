@@ -53,6 +53,8 @@ public struct ResolvedShape: Equatable, Sendable {
     public var lineWidth: CGFloat
     /// Gradient paint replacing `fill` / `stroke` color when set.
     public var gradient: ResolvedGradient?
+    /// Paints beyond the color and gradient cases used by all renderers.
+    public var customPaint: ResolvedPaint?
     public var strokeStyle: StrokeStyle?
     public var shadow: ResolvedShadow?
     /// Size the path was built for; backends scale it to the node's current (possibly animating)
@@ -220,6 +222,8 @@ public enum DisplayEffect: Equatable, Sendable {
     case colorFilter(ColorFilter)
     /// How the view composites with what is behind it.
     case blendMode(BlendMode)
+    /// A fragment program applied to the rasterized contents.
+    case shaderEffect([ResolvedShaderEffect])
     /// The hit-testing area of the content (`contentShape`), in the view's coordinates.
     case contentShape(Path)
 }
@@ -228,10 +232,14 @@ public struct ResolvedShadow: Equatable, Sendable {
     public var color: Color.Resolved
     public var radius: CGFloat
     public var offset: CGSize
+    public var isInner = false
+    public var drawingOptions: GraphicsContext.ShadowOptions = []
+    public var drawingBlendMode: BlendMode = .normal
 
     static func interpolate(_ a: ResolvedShadow, _ b: ResolvedShadow, _ t: Double) -> ResolvedShadow {
         ResolvedShadow(color: .interpolate(a.color, b.color, t), radius: lerp(a.radius, b.radius, t),
-                       offset: CGSize(width: lerp(a.offset.width, b.offset.width, t), height: lerp(a.offset.height, b.offset.height, t)))
+                       offset: CGSize(width: lerp(a.offset.width, b.offset.width, t), height: lerp(a.offset.height, b.offset.height, t)),
+                       isInner: b.isInner, drawingOptions: b.drawingOptions, drawingBlendMode: b.drawingBlendMode)
     }
 }
 

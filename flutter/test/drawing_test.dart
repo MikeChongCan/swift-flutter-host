@@ -48,7 +48,7 @@ void main() {
     final pixel = await pixels(scene);
     expect(pixel(25, 30), near(0xffbc0043));
     expect(pixel(25, 50), near(0xff3d00c2));
-    expect(pixel(55, 30), blue);
+    expect(pixel(55, 30), near(blue, 1)); // Impeller dithers gradient endpoints.
     expect(pixel(15, 30), near(0xffbc0043));
     scene.dispose();
   });

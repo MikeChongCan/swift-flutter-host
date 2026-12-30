@@ -16,6 +16,10 @@ dev_dependencies:
     sdk: flutter
 
 flutter:
+  shaders:
+    - shaders/plus_darker.frag
+    - shaders/test_shape.frag
+    - shaders/test_filter.frag
   fonts:
     - family: MaterialSymbolsOutlined
       fonts:

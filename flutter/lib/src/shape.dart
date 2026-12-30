@@ -3,6 +3,8 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'draw_effects.dart';
+import 'mesh.dart';
+import 'shader.dart';
 import 'text.dart';
 
 /// A path from Swift, in the coordinates of its node.
@@ -92,48 +94,82 @@ class WirePath {
 
 /// A colour or a gradient, laid out in the size of its node.
 class WirePaint {
-  WirePaint._(this.color) : _gradient = -1, _usesPathBounds = false, _numbers = const [], _colors = const [], _stops = const [];
-  WirePaint._ofGradient(this._gradient, this._usesPathBounds, this._numbers, this._colors, this._stops) : color = const ui.Color(0xFF000000);
+  WirePaint._(this.color) : _gradient = -1, _usesPathBounds = false, _numbers = const [], _colors = const [], _stops = const [],
+    _mesh = null, _fragment = null, _tile = ui.TileMode.clamp, _usesPoints = false;
+  WirePaint._ofGradient(this._gradient, this._usesPathBounds, this._numbers, this._colors, this._stops, this._tile, this._usesPoints)
+    : color = const ui.Color(0xFF000000), _mesh = null, _fragment = null;
+  WirePaint._ofMesh(this._mesh) : color = const ui.Color(0), _gradient = -1, _usesPathBounds = false, _fragment = null,
+    _numbers = const [], _colors = const [], _stops = const [], _tile = ui.TileMode.clamp, _usesPoints = false;
+  WirePaint._ofFragment(this._fragment) : color = const ui.Color(0), _gradient = -1, _usesPathBounds = true, _mesh = null,
+    _numbers = const [], _colors = const [], _stops = const [], _tile = ui.TileMode.clamp, _usesPoints = false;
 
   factory WirePaint._readGradient(WireReader reader) {
     final kind = reader.u8(), numbers = List.generate(4, (_) => reader.f32()), colors = <ui.Color>[], stops = <double>[];
-    if (kind > 7) throw FormatException('unknown gradient $kind');
+    if (kind > 63) throw FormatException('unknown gradient $kind');
+    final tile = switch (kind >> 3 & 3) {
+      0 => ui.TileMode.clamp,
+      1 => ui.TileMode.repeated,
+      2 => ui.TileMode.mirror,
+      _ => throw FormatException('unknown gradient $kind'),
+    };
     for (var count = reader.i32(); count > 0; count--) {
       stops.add(reader.f32().clamp(stops.lastOrNull ?? 0.0, 1.0));
       colors.add(ui.Color(reader.u32()));
     }
-    // Flutter wants two colours at least.
-    while (colors.length < 2) {
-      colors.add(colors.firstOrNull ?? const ui.Color(0xFF000000));
-      stops.add(1);
-    }
-    return WirePaint._ofGradient(kind & 3, kind & 4 != 0, numbers, colors, stops);
+    if (colors.length < 2) return WirePaint._(colors.firstOrNull ?? const ui.Color(0));
+    return WirePaint._ofGradient(kind & 3, kind & 4 != 0, numbers, colors, stops, tile, kind & 32 != 0);
   }
 
-  static WirePaint? read(WireReader reader) => switch (reader.u8()) {
+  static WirePaint? read(WireReader reader, ShaderPrograms programs) => switch (reader.u8()) {
     0 => null,
     1 => WirePaint._(ui.Color(reader.u32())),
     2 => WirePaint._readGradient(reader),
+    3 => WirePaint._ofMesh(WireMesh.read(reader)),
+    4 => WirePaint._ofFragment(WireShader.read(reader, programs)),
     final kind => throw FormatException('unknown paint $kind'),
   };
 
   final ui.Color color;
-  ui.Color? get solidColor => _gradient < 0 ? color : null;
-  bool get isVisible => _gradient >= 0 || color.a > 0;
+  ui.Color? get solidColor => _gradient < 0 && _mesh == null && _fragment == null ? color : null;
+  bool get isVisible => _gradient >= 0 || _mesh != null || _fragment != null || color.a > 0;
 
   /// 0 linear, 1 radial, 2 angular, 3 elliptical, -1 for a colour.
   final int _gradient;
   final bool _usesPathBounds;
+  final bool _usesPoints;
   final List<double> _numbers, _stops;
   final List<ui.Color> _colors;
+  final WireMesh? _mesh;
+  final WireShader? _fragment;
+  final ui.TileMode _tile;
 
-  void applyTo(ui.Paint paint, ui.Size size, {double opacity = 1, ui.Rect? pathBounds}) {
+  bool applyTo(ui.Paint paint, ui.Size size, {double opacity = 1, ui.Rect? pathBounds}) {
+    if (_fragment case final fragment?) return fragment.applyPaint(paint, pathBounds ?? (ui.Offset.zero & size), opacity);
     if (_gradient >= 0) {
-      paint.shader = _shader(pathBounds?.size ?? size, pathBounds?.topLeft ?? ui.Offset.zero);
+      paint.shader = _usesPoints ? _shader(const ui.Size(1, 1), ui.Offset.zero) :
+          _shader(pathBounds?.size ?? size, pathBounds?.topLeft ?? ui.Offset.zero);
       if (opacity < 1) paint.color = ui.Color.fromRGBO(0, 0, 0, opacity);
     } else {
       paint.color = opacity < 1 ? color.withValues(alpha: color.a * opacity) : color;
     }
+    return true;
+  }
+
+  bool paintMasked(ui.Canvas canvas, ui.Rect bounds, double margin, void Function() mask) {
+    final paint = ui.Paint();
+    if (_mesh == null && !applyTo(paint, bounds.size, pathBounds: bounds)) return false;
+    final area = bounds.inflate(margin);
+    canvas.saveLayer(area, ui.Paint());
+    if (_mesh case final mesh?) {
+      mesh.paint(canvas, bounds, area);
+    } else {
+      canvas.drawRect(area, paint);
+    }
+    canvas.saveLayer(area, ui.Paint()..blendMode = ui.BlendMode.dstIn);
+    mask();
+    canvas.restore();
+    canvas.restore();
+    return true;
   }
 
   ui.Shader _shader(ui.Size size, ui.Offset origin) {
@@ -141,7 +177,7 @@ class WirePaint {
     final center = origin + ui.Offset(x * size.width, y * size.height);
     switch (_gradient) {
       case 0:
-        return ui.Gradient.linear(center, origin + ui.Offset(a * size.width, b * size.height), _colors, _stops);
+        return ui.Gradient.linear(center, origin + ui.Offset(a * size.width, b * size.height), _colors, _stops, _tile);
       case 1:
         return _radial(center, a, b, null);
       case 2:
@@ -200,6 +236,14 @@ class WirePaint {
   ui.Shader _radial(ui.Offset center, double start, double end, Float64List? matrix) {
     final isReversed = end < start, inner = math.max(math.min(start, end), 0.0), outer = math.max(math.max(start, end), 1e-4);
     final colors = isReversed ? _colors.reversed.toList() : _colors, stops = isReversed ? [for (final stop in _stops.reversed) 1 - stop] : _stops;
+    if (_tile != ui.TileMode.clamp && inner < outer) {
+      if (inner == 0) return ui.Gradient.radial(center, outer, colors, stops, _tile, matrix);
+      // A tiled radial gradient needs a period of outer - inner, rather than
+      // the entire radius. The two-point gradient gives it that period.
+      final focal = center == ui.Offset.zero ? const ui.Offset(1, 1) : center;
+      final transform = center == ui.Offset.zero ? _moved(-focal, 1, 1) : matrix;
+      return ui.Gradient.radial(focal, outer, colors, stops, _tile, transform, focal, inner);
+    }
     return ui.Gradient.radial(center, outer, colors, [for (final stop in stops) (inner + stop * (outer - inner)) / outer], ui.TileMode.clamp, matrix);
   }
 
@@ -227,11 +271,12 @@ class WirePaint {
 }
 
 class WireShape {
-  WireShape.readCanvas(WireReader reader, {required bool isStroke})
-    : _outline = WirePath.read(reader),
+  WireShape.readCanvas(WireReader reader, ShaderPrograms programs, {required bool isStroke})
+    : _isCanvas = true,
+      _outline = WirePath.read(reader),
       pathSize = ui.Size.zero,
-      fill = isStroke ? null : WirePaint.read(reader),
-      stroke = isStroke ? WirePaint.read(reader) : null,
+      fill = isStroke ? null : WirePaint.read(reader, programs),
+      stroke = isStroke ? WirePaint.read(reader, programs) : null,
       lineWidth = isStroke ? reader.f32() : 0,
       cap = isStroke ? ui.StrokeCap.values[reader.u8()] : ui.StrokeCap.butt,
       join = isStroke ? ui.StrokeJoin.values[reader.u8()] : ui.StrokeJoin.miter,
@@ -241,11 +286,12 @@ class WireShape {
     if (!isStroke && reader.flag()) path.fillType = ui.PathFillType.evenOdd;
   }
 
-  WireShape.read(WireReader reader)
-    : _outline = WirePath.read(reader),
+  WireShape.read(WireReader reader, ShaderPrograms programs)
+    : _isCanvas = false,
+      _outline = WirePath.read(reader),
       pathSize = ui.Size(reader.f32(), reader.f32()),
-      fill = WirePaint.read(reader),
-      stroke = WirePaint.read(reader),
+      fill = WirePaint.read(reader, programs),
+      stroke = WirePaint.read(reader, programs),
       lineWidth = reader.f32(),
       cap = ui.StrokeCap.values[reader.u8()],
       join = ui.StrokeJoin.values[reader.u8()],
@@ -255,7 +301,9 @@ class WireShape {
 
   final WirePath _outline;
   ui.Path get path => _outline.path;
-  late final ui.Rect? _gradientBounds = (fill ?? stroke)?._usesPathBounds == true ? path.getBounds() : null;
+  late final ui.Rect? _pathBounds = (fill ?? stroke)?._usesPathBounds == true ? path.getBounds() : null;
+  bool get hasFragment => (fill ?? stroke)?._fragment != null;
+  final bool _isCanvas;
 
   /// The size that the path was made for. During an animation the node can have another one.
   final ui.Size pathSize;
@@ -270,13 +318,30 @@ class WireShape {
   ui.Color? solidFillAt(ui.Offset position, ui.Size size) =>
       fill?.solidColor != null && isFilledAt(position, size) ? fill!.solidColor : null;
 
+  void paintWithInnerShadow(ui.Canvas canvas, ui.Size size, DropShadow shadow) {
+    if (shadow.color.a == 0) {
+      paint(canvas, size);
+      return;
+    }
+    void source() => paint(canvas, size);
+    final bounds = _outline.inSize(pathSize, size).path.getBounds().inflate(lineWidth * math.max(1, miterLimit) / 2);
+    canvas.saveLayer(bounds, ui.Paint());
+    source();
+    shadow.paint(canvas, bounds, source, inverted: true, blend: ui.BlendMode.srcATop);
+    canvas.restore();
+  }
+
   void paint(ui.Canvas canvas, ui.Size size, {DropShadow? shadow, double opacity = 1, ui.BlendMode blend = ui.BlendMode.srcOver}) {
     final outline = _outline.inSize(pathSize, size);
+    final paintBounds = identical(outline, _outline) || _pathBounds == null ? _pathBounds : outline.path.getBounds();
     if (fill case final fill?) {
       final paint = ui.Paint()..blendMode = blend;
-      fill.applyTo(paint, size, opacity: shadow == null ? opacity : 1, pathBounds: _gradientBounds);
-      shadow?.apply(paint, opacity);
-      outline.draw(canvas, paint);
+      if (fill._mesh case final mesh?) {
+        _paintMesh(canvas, mesh, outline.path, size, paint, shadow, opacity);
+      } else if (fill.applyTo(paint, size, opacity: shadow == null ? opacity : 1, pathBounds: paintBounds)) {
+        shadow?.apply(paint, opacity);
+        outline.draw(canvas, paint);
+      }
     }
     // Flutter draws a line of the width 0 one pixel wide, SwiftUI not at all.
     if (stroke case final stroke? when lineWidth > 0) {
@@ -287,7 +352,12 @@ class WireShape {
         ..strokeCap = cap
         ..strokeJoin = join
         ..strokeMiterLimit = miterLimit;
-      stroke.applyTo(paint, size, opacity: shadow == null ? opacity : 1, pathBounds: _gradientBounds);
+      if (stroke._mesh case final mesh?) {
+        final path = dashes.isEmpty ? outline.path : dashed(outline._commands, dashes, dashPhase);
+        _paintMesh(canvas, mesh, path, size, paint, shadow, opacity);
+        return;
+      }
+      if (!stroke.applyTo(paint, size, opacity: shadow == null ? opacity : 1, pathBounds: paintBounds)) return;
       shadow?.apply(paint, opacity);
       if (dashes.isEmpty) {
         outline.draw(canvas, paint);
@@ -295,6 +365,31 @@ class WireShape {
         canvas.drawPath(dashed(outline._commands, dashes, dashPhase), paint);
       }
     }
+  }
+
+  void _paintMesh(ui.Canvas canvas, WireMesh mesh, ui.Path path, ui.Size size, ui.Paint paint, DropShadow? shadow, double opacity) {
+    final isStroke = paint.style == ui.PaintingStyle.stroke;
+    final bounds = _isCanvas ? this.path.getBounds() : ui.Offset.zero & size;
+    final area = isStroke ? path.getBounds().inflate(lineWidth * math.max(1, miterLimit) / 2) : path.getBounds();
+    canvas.save();
+    if (shadow != null) {
+      canvas.saveLayer(area, shadow.layerPaint..color = ui.Color.fromRGBO(0, 0, 0, opacity));
+      canvas.save();
+    }
+    if (!isStroke) canvas.clipPath(path);
+    final restore = ui.Paint()
+      ..blendMode = paint.blendMode
+      ..color = ui.Color.fromRGBO(0, 0, 0, shadow == null ? opacity : 1);
+    canvas.saveLayer(area, restore);
+    mesh.paint(canvas, bounds, area);
+    if (isStroke) {
+      canvas.saveLayer(area, ui.Paint()..blendMode = ui.BlendMode.dstIn);
+      canvas.drawPath(path, paint..blendMode = ui.BlendMode.srcOver);
+      canvas.restore();
+    }
+    canvas.restore();
+    canvas.restore();
+    if (shadow != null) canvas..restore()..restore();
   }
 
   /// The parts of a path that a dash pattern draws. Flutter has no dashes.

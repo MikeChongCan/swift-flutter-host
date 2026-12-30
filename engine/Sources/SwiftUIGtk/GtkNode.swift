@@ -351,6 +351,9 @@ final class GtkNode {
                 cairo_set_line_width(cr, 2)
                 cairo_stroke(cr)
             }
+        case .shaderEffect:
+            UnsupportedNotes.shared.add("Shader effects require the Flutter renderer")
+            drawChildren(cr, backend: backend)
         case .maskSource, .blur, .compositingGroup, .group, .tapTarget, .transform, .projection, .pointer, .contentShape:
             drawChildren(cr, backend: backend)
         }

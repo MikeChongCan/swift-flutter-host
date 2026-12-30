@@ -9,6 +9,7 @@ import CoreGraphics
 private enum LayerLimitation: String {
     case shadow = "shadow on", blur = "blur on", mask = "mask on"
     case blend = "blendMode on", group = "compositingGroup with"
+    case shader = "shader effect on"
 }
 
 /// A node of Dart's scene. Dart is told to destroy it with the next batch after the last reference is gone.
@@ -264,11 +265,11 @@ public final class FlutterBackend: RenderBackend {
         if node.actions.isSliderDrag && node.content == .effect(.tapTarget) { return .gesture }
         return switch node.content {
         case .empty, .effect(.group), .effect(.focusable): .container
-        case .text: .text
+        case .text(let text): text.uniformPaint == nil ? .text : .textWithPaint
         case .color: .color
         case .textField: .textField
         case .button: .button
-        case .shape(let shape): shape.shadow == nil ? .shape : .shadowedShape
+        case .shape(let shape): shape.shadow.map { $0.isInner ? .innerShadowedShape : .shadowedShape } ?? .shape
         case .drawing: .drawing
         case .platformView(let token) where token.object is any _TextureLayer: .texture
         case .effect(.shadow): .shadow
@@ -279,6 +280,7 @@ public final class FlutterBackend: RenderBackend {
         case .effect(.maskSource): .maskSource
         case .effect(.compositingGroup): .compositingGroup
         case .effect(.blendMode): .blend
+        case .effect(.shaderEffect): .shaderEffect
         case .effect(.transform): .transform
         case .effect(.projection): .projection
         case .effect(.opacity): .opacity
@@ -402,11 +404,19 @@ public final class FlutterBackend: RenderBackend {
                         operations.f32(radius)
                         operations.bool(opaque)
                     case .shadow(let shadow):
-                        operations.u8(1)
+                        let hasOptions = !shadow.drawingOptions.isEmpty || shadow.drawingBlendMode != .normal
+                        operations.u8(hasOptions ? 5 : 1)
                         operations.dropShadow(shadow)
+                        if hasOptions {
+                            operations.u8(UInt8(truncatingIfNeeded: shadow.drawingOptions.rawValue))
+                            operations.u8(Wire.blendCode(shadow.drawingBlendMode) ?? 0)
+                        }
                     case .projection(let m):
                         operations.u8(2)
                         for value in [m.m11, m.m12, m.m13, m.m21, m.m22, m.m23, m.m31, m.m32, m.m33] { operations.f32(value) }
+                    case .shaderEffect(let effects):
+                        operations.u8(4)
+                        operations.shaderEffects(effects)
                     default:
                         report("GraphicsContext: filter", node)
                         operations.u8(3)
@@ -423,17 +433,17 @@ public final class FlutterBackend: RenderBackend {
                 operations.paint(paint)
                 operations.strokeStyle(style, width: style.lineWidth)
             case let .text(text, point, anchor):
-                operations.u8(3)
+                let paint = text.uniformPaint
+                operations.u8(paint == nil ? 3 : 7)
                 operations.point(point)
                 operations.f32(anchor.x)
                 operations.f32(anchor.y)
-                for part in text.unsupportedParts { report("Text: \(part)", node) }
-                operations.text(text)
+                writeText(text, with: paint, node: node, standalone: false)
             case let .textBox(text, box):
-                operations.u8(4)
+                let paint = text.uniformPaint
+                operations.u8(paint == nil ? 4 : 8)
                 rect(box)
-                for part in text.unsupportedParts { report("Text: \(part)", node) }
-                operations.text(text)
+                writeText(text, with: paint, node: node, standalone: false)
             case let .image(image, box):
                 operations.u8(5)
                 guard [box.origin.x, box.origin.y, box.width, box.height].allSatisfy({ Float($0).isFinite }) else {
@@ -545,8 +555,7 @@ public final class FlutterBackend: RenderBackend {
         }
         switch node.content {
         case .text(let text):
-            for part in text.unsupportedParts(standalone: true) { report("Text: \(part)", node) }
-            operations.text(text)
+            writeText(text, with: view.kind == .textWithPaint ? text.uniformPaint : nil, node: node, standalone: true)
         case .color(let color):
             operations.color(color)
         case .textField(let field):
@@ -667,9 +676,9 @@ public final class FlutterBackend: RenderBackend {
         case .effect(.mask), .effect(.maskSource), .effect(.compositingGroup):
             break
         case .effect(.blendMode(let mode)):
-            let code = Wire.blendCode(mode)
-            if code == nil { report("blendMode plusDarker", node) }
-            operations.u8(code ?? 0)
+            operations.u8(Wire.blendCode(mode) ?? 0)
+        case .effect(.shaderEffect(let effects)):
+            operations.shaderEffects(effects)
         case .effect(.shadow(let shadow)):
             operations.dropShadow(shadow)
         case let .effect(.transform(offset, scale, degrees, anchor)):
@@ -707,6 +716,14 @@ public final class FlutterBackend: RenderBackend {
         }
     }
 
+    private func writeText(_ text: ResolvedText, with paint: ResolvedPaint?, node: RenderNode, standalone: Bool) {
+        for part in text.unsupportedParts(standalone: standalone, paintsForeground: paint != nil) { report("Text: \(part)", node) }
+        var mask = text
+        if paint != nil { mask.color.opacity = 1 }
+        operations.text(mask)
+        if let paint { operations.paint(paint) }
+    }
+
     // The scene paints masked scroll thumbs in the same layer as the rows.
     // Editors and refresh spinners remain independently composited widgets.
     private func layerLimitation(_ content: RenderContent) -> LayerLimitation? {
@@ -715,6 +732,7 @@ public final class FlutterBackend: RenderBackend {
         case .effect(.blur(let radius, _)) where radius > 0: .blur
         case .effect(.mask): .mask
         case .effect(.blendMode(let mode)) where mode != .normal: .blend
+        case .effect(.shaderEffect): .shader
         case .effect(.compositingGroup): .group
         default: nil
         }

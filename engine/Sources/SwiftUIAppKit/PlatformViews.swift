@@ -1239,6 +1239,8 @@ class EffectNodeView: FlippedView, PlatformNodeView {
             isMaskContainer = true
         case .maskSource, .blur, .compositingGroup, .group:
             break
+        case .shaderEffect:
+            UnsupportedNotes.shared.add("Shader effects require the Flutter renderer")
         case .contentShape(let path):
             hitShape = path.cgPath
         case let .focusable(wantsFocus, showsFocusRing):

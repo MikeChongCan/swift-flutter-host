@@ -69,6 +69,8 @@ struct Batch {
     var children: [Int32: [Int32]] = [:]
     var shapeFills: [Int32: UInt32] = [:]
     var drawingTags: [UInt8] = []
+    var shaderAssets: [String] = []
+    var shaderKinds: [UInt8] = []
     var drawingImageRects: [[Float]] = []
     struct Symbol: Equatable { var glyph: String, isFilled = false, weight: UInt16 = 400, size: Float, isResizable = false, color: UInt32 }
     struct Shape: Equatable { var elements: Int, size: CGSize, fill: UInt32?, stroke: UInt32?, gradientStops: Int, lineWidth: Float, dashes: [Float] }
@@ -105,10 +107,33 @@ struct Batch {
             switch integer(UInt8.self) {
             case 0: return (nil, 0)
             case 1: return (integer(UInt32.self), 0)
-            default:
+            case 2:
                 gradientGeometry.append((integer(UInt8.self), float(), float(), float(), float()))
                 gradients.append((0..<integer(Int32.self)).map { _ in (float(), integer(UInt32.self)) })
                 return (nil, gradients.last!.count)
+            case 3:
+                let width = Int(integer(Int32.self)), height = Int(integer(Int32.self)), flags = integer(UInt8.self)
+                at += 4 + width * height * (flags & 2 != 0 ? 56 : 44)
+                return (nil, 0)
+            case 4:
+                shader()
+                return (nil, 0)
+            default:
+                Issue.record("unknown paint")
+                return (nil, 0)
+            }
+        }
+        func shader() {
+            shaderAssets.append(string())
+            at += 4
+            if integer(UInt8.self) != 0 { at += 16 }
+            for _ in 0..<integer(Int32.self) { at += 4 * Int(integer(UInt8.self)) }
+        }
+        func shaderEffects() {
+            for _ in 0..<integer(Int32.self) {
+                shaderKinds.append(integer(UInt8.self))
+                at += 8
+                shader()
             }
         }
         func readText(_ id: Int32) {
@@ -139,16 +164,20 @@ struct Batch {
                 case 0:
                     at += 29
                     for _ in 0..<integer(Int32.self) { _ = path(); at += 3 }
-                    for _ in 0..<integer(Int32.self) { at += [5, 16, 36, 0][Int(integer(UInt8.self))] }
+                    for _ in 0..<integer(Int32.self) {
+                        let filter = integer(UInt8.self)
+                        if filter == 4 { shaderEffects() } else { at += [5, 16, 36, 0, 0, 18][Int(filter)] }
+                    }
                 case 1:
                     _ = path(); _ = paint(); at += 1
                 case 2:
                     _ = path(); _ = paint(); at += 14
                     let count = integer(Int32.self)
                     at += 4 * Int(count)
-                case 3, 4:
+                case 3, 4, 7, 8:
                     at += 16
                     readText(id)
+                    if tag >= 7 { _ = paint() }
                 case 5:
                     drawingImageRects.append((0..<4).map { _ in float() })
                     let kind = integer(UInt8.self)
@@ -273,9 +302,10 @@ struct Batch {
                     case .mask, .maskSource, .compositingGroup: break
                     case .blur: at += 5
                     case .blend: at += 1
+                    case .shaderEffect: shaderEffects()
                     case .shadow: at += 16
-                    case .shape, .shadowedShape:
-                        if kind == .shadowedShape { at += 16 }
+                    case .shape, .shadowedShape, .innerShadowedShape:
+                        if kind != .shape { at += 16 }
                         let elements = path(), size = CGSize(width: CGFloat(float()), height: CGFloat(float())), fill = paint(), stroke = paint(), width = float()
                         at += 10
                         let dashes = (0..<Int(integer(Int32.self))).map { _ in float() }
@@ -284,7 +314,9 @@ struct Batch {
                     case .color: colorValues[id] = integer(UInt32.self)
                     case .button: buttonFlags[id] = integer(UInt8.self); buttons.append(id)
                     case .unsupported: _ = string()
-                    case .text: readText(id)
+                    case .text, .textWithPaint:
+                        readText(id)
+                        if kind == .textWithPaint { _ = paint() }
                     case .drawing: drawing(id)
                     case .texture: textures[id] = (integer(Int32.self), integer(UInt8.self) != 0)
                     case .textField:
@@ -1131,7 +1163,8 @@ struct Batch {
         let host = session(TextField("a", text: .constant("")).blur(radius: 2).blendMode(.plusDarker))
         let reports = frame(host, 100).reports
         #expect(reports.contains("blur on TextField"))
-        #expect(reports.contains("blendMode plusDarker"))
+        #expect(reports.contains("blendMode on TextField"))
+        #expect(!reports.contains("blendMode plusDarker"))
     }
 
     @Test func maskedScrollThumbUsesTheSceneButAnEditorStillReports() {
@@ -1254,7 +1287,7 @@ struct Batch {
             context.stroke(path, with: .foreground, lineWidth: 8)
             context.fill(path, with: .linearGradient(gradient, startPoint: CGPoint(x: 0.5, y: 0), endPoint: CGPoint(x: 0.5, y: 1)))
         }.foregroundStyle(style)), 100)
-        #expect(batch.gradientGeometry.map(\.kind) == [4, 4, 0])
+        #expect(batch.gradientGeometry.map(\.kind) == [4, 4, 32])
     }
 
     @Test func canvasPointSymbolsMeasureAndDrawTheSameInkBox() {
@@ -1942,6 +1975,22 @@ struct Batch {
         #expect(batch.shapes.contains(.init(elements: 5, size: size, fill: 0xFF00FF00, stroke: nil, gradientStops: 0, lineWidth: batch.shapes[0].lineWidth, dashes: [])))
         #expect(batch.shapes.contains(.init(elements: 5, size: size, fill: nil, stroke: 0xFF00FF00, gradientStops: 0, lineWidth: 3, dashes: [4, 2])))
         #expect(batch.shapes.contains { $0.gradientStops == 3 && $0.fill == nil })
+        #expect(batch.reports.isEmpty)
+    }
+
+    @Test func shadersReachTheWireForTextAndGeometryEffects() {
+        let paint = ShaderLibrary.flutter(assets: ["fill": "shaders/fill.frag"]).fill(.boundingRect, .color(.red))
+        let batch = frame(session(VStack {
+            Text(verbatim: "Shade").foregroundStyle(paint)
+            Color.red.visualEffect { content, geometry in
+                content.colorEffect(ShaderLibrary.tint(.float(geometry.size.width)))
+                    .layerEffect(ShaderLibrary.shift(.float2(3, 5)), maxSampleOffset: CGSize(width: 3, height: 5))
+            }
+            Color.blue.colorEffect(ShaderLibrary.unused(), isEnabled: false)
+        }), 100)
+        #expect(batch.kinds.values.contains(.textWithPaint))
+        #expect(Set(batch.shaderAssets) == ["shaders/fill.frag", "shaders/tint.frag", "shaders/shift.frag"])
+        #expect(Array(batch.shaderKinds.prefix(2)) == [0, 2])
         #expect(batch.reports.isEmpty)
     }
 

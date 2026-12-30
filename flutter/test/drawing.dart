@@ -79,8 +79,11 @@ extension Drawing on Writer {
 Future<int Function(int x, int y)> pixels(Scene scene, {double scale = 1}) async {
   final recorder = ui.PictureRecorder();
   scene.paint(ui.Canvas(recorder)..scale(scale));
-  final image = await recorder.endRecording().toImage(100, 100);
+  final picture = recorder.endRecording();
+  final image = await picture.toImage(100, 100);
+  picture.dispose();
   final bytes = (await image.toByteData(format: ui.ImageByteFormat.rawStraightRgba))!;
+  image.dispose();
   return (int x, int y) {
     final at = 4 * (y * 100 + x);
     return bytes.getUint8(at + 3) << 24 | bytes.getUint8(at) << 16 | bytes.getUint8(at + 1) << 8 | bytes.getUint8(at + 2);

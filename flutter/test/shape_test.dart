@@ -215,7 +215,8 @@ void main() {
 
     test('with one stop, with none, and with stops that go back', () async {
       expect((await painted(0, [0, 0, 1, 0], [(0.5, red)]))(50, 50), red);
-      expect((await painted(0, [0, 0, 1, 0], []))(50, 50), 0xFF000000);
+      // An empty SwiftUI gradient leaves the background visible.
+      expect((await painted(0, [0, 0, 1, 0], []))(50, 50), clear);
       expect((await painted(0, [0, 0, 1, 0], [(0.6, red), (0.4, blue)]))(90, 50), blue);
     });
   });

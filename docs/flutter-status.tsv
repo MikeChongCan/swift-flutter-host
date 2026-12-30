@@ -33,6 +33,7 @@ Circle
 RoundedRectangle	
 stroke, strokeBorder	
 LinearGradient	
+MeshGradient	
 Canvas	
 VStack, HStack, ZStack	
 Grid	
@@ -71,7 +72,7 @@ mask
 compositingGroup	
 drawingGroup	
 blendMode, multiply	
-blendMode, plusDarker	blendMode plusDarker
+blendMode, plusDarker	
 TimelineView	
 disabled	
 hidden	

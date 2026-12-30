@@ -9,6 +9,7 @@ extension Text: View {
     public static func _makeView(view: _GraphValue<Text>, inputs: _ViewInputs) -> _ViewOutputs {
         let inputs = inputs.with(path: "Text")
         let environment = inputs.environment
+        let supportsCustomPaint = inputs.host.renderer.backend.supportsCompositing
         // Relative dates and timers re-resolve every second while shown.
         var clock: Attribute<Date>?
         if AnyAttribute.withoutDependencies({ view.attribute.value.isTimeDependent }) {
@@ -22,7 +23,11 @@ extension Text: View {
         }
         let resolved = Attribute<ResolvedText>(inputs.subgraph, isEqual: { $0 == $1 }) {
             _ = clock?.value
-            return view.attribute.value.resolve(in: environment.value)
+            let text = view.attribute.value.resolve(in: environment.value)
+            if !supportsCustomPaint, text.customPaint != nil || text.runs.contains(where: { $0.customPaint != nil }) {
+                UnsupportedNotes.shared.add("Text: mesh and shader paint require the Flutter renderer")
+            }
+            return text
         }
         resolved.setLabel("resolved \(inputs.path)")
         var actions = RenderActions()

@@ -25,6 +25,23 @@ class DropShadow {
     if (radius > 0) paint.imageFilter = ui.ImageFilter.blur(sigmaX: radius, sigmaY: radius, tileMode: ui.TileMode.decal);
     return paint;
   }
+
+  void paint(ui.Canvas canvas, ui.Rect bounds, void Function() source, {bool inverted = false, ui.BlendMode blend = ui.BlendMode.srcOver}) {
+    canvas.save();
+    canvas.translate(offset.dx, offset.dy);
+    canvas.saveLayer(null, layerPaint..blendMode = blend);
+    if (inverted) {
+      final area = bounds.inflate(radius * 3 + offset.distance);
+      canvas.drawRect(area, ui.Paint()..color = const ui.Color(0xffffffff));
+      canvas.saveLayer(area, ui.Paint()..blendMode = ui.BlendMode.dstOut);
+      source();
+      canvas.restore();
+    } else {
+      source();
+    }
+    canvas.restore();
+    canvas.restore();
+  }
 }
 
 const drawBlendModes = [
@@ -35,6 +52,66 @@ const drawBlendModes = [
   ui.BlendMode.srcATop, ui.BlendMode.dstOver, ui.BlendMode.dstOut, ui.BlendMode.plus,
 ];
 
+const plusDarkerBlendCode = 20;
+
+/// A destination owned by the scene or Canvas. A Dart canvas has no API for
+/// custom blending with its current destination. Capture only when the caller
+/// uses plusDarker, and let the runtime shader sample both premultiplied inputs.
+class PlusDarkerSurface {
+  PlusDarkerSurface(this.program, this.size, this.scale) {
+    _open();
+  }
+
+  final ui.FragmentProgram program;
+  final ui.Size size;
+  final double scale;
+  late final int _width = (size.width * scale).ceil(), _height = (size.height * scale).ceil();
+  late ui.PictureRecorder _recorder;
+  late ui.Canvas canvas;
+
+  void _open() {
+    _recorder = ui.PictureRecorder();
+    canvas = ui.Canvas(_recorder)..scale(scale);
+  }
+
+  ui.Image _snapshot() {
+    final picture = _recorder.endRecording();
+    final image = picture.toImageSync(_width, _height);
+    picture.dispose();
+    return image;
+  }
+
+  void composite(void Function(ui.Canvas) paintSource) {
+    final backdrop = _snapshot();
+    _open();
+    paintSource(canvas);
+    final source = _snapshot();
+    _open();
+    final shader = program.fragmentShader()
+      ..setFloat(0, _width / scale)
+      ..setFloat(1, _height / scale)
+      ..setImageSampler(0, backdrop)
+      ..setImageSampler(1, source);
+    canvas.drawRect(ui.Rect.fromLTWH(0, 0, _width / scale, _height / scale), ui.Paint()..shader = shader);
+    shader.dispose();
+    source.dispose();
+    backdrop.dispose();
+  }
+
+  void paint(ui.Canvas target) {
+    final picture = _recorder.endRecording();
+    target.save();
+    target.clipRect(ui.Offset.zero & size);
+    target.scale(1 / scale);
+    target.drawPicture(picture);
+    target.restore();
+    picture.dispose();
+  }
+
+  static bool canCapture(ui.Size size, double scale) => !size.isEmpty && size.isFinite && scale.isFinite && scale > 0 &&
+      size.width * scale <= 4096 && size.height * scale <= 4096;
+}
+
 enum LayerKind { blur, mask, maskSource, group, blend }
 
 class SceneLayer {
@@ -43,17 +120,22 @@ class SceneLayer {
       sigma = blurSigma(reader.f32());
       opaque = reader.flag();
     }
-    if (kind == LayerKind.blend) blend = drawBlendModes[reader.u8()];
+    if (kind == LayerKind.blend) {
+      final code = reader.u8();
+      plusDarker = code == plusDarkerBlendCode;
+      if (!plusDarker) blend = drawBlendModes[code];
+    }
   }
 
   final LayerKind kind;
   double sigma = 0;
   bool opaque = false;
+  bool plusDarker = false;
   ui.BlendMode blend = ui.BlendMode.srcOver;
 
   bool get active => switch (kind) {
     LayerKind.blur => sigma > 0,
-    LayerKind.blend => blend != ui.BlendMode.srcOver,
+    LayerKind.blend => plusDarker || blend != ui.BlendMode.srcOver,
     _ => true,
   };
 

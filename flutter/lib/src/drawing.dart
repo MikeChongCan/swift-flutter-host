@@ -3,6 +3,7 @@ import 'dart:ui' as ui;
 
 import 'draw_effects.dart';
 import 'image.dart';
+import 'shader.dart';
 import 'shape.dart';
 import 'text.dart';
 
@@ -11,7 +12,7 @@ typedef _Draw = void Function(ui.Canvas canvas, ui.Size size, double scale);
 /// Commands are decoded once. Repainting a different node never calls the Swift renderer
 /// or lays out these paragraphs again. An asset can survive a timeline update.
 class Drawing {
-  Drawing.read(WireReader reader, this._asset, this._encoded, Drawing? previous) {
+  Drawing.read(WireReader reader, this._asset, this._encoded, this._programs, Drawing? previous) {
     _draw = _readLayer(reader);
     if (previous != null) {
       for (final name in _assets.keys) {
@@ -24,6 +25,7 @@ class Drawing {
 
   final ShownImage? Function(String, ShownImage?) _asset;
   final ui.Image? Function(int) _encoded;
+  final ShaderPrograms _programs;
   final _assets = <String, ShownImage?>{};
   final _dataIds = <int>{};
 
@@ -61,16 +63,18 @@ class Drawing {
   static ui.Rect _rect(WireReader reader) => ui.Rect.fromLTWH(reader.f32(), reader.f32(), reader.f32(), reader.f32());
 
   _Draw _readLayer(WireReader reader) {
-    final draws = <_Draw>[];
+    final draws = <({bool plusDarker, _Draw paint})>[];
+    var usesPlusDarker = false;
     var state = const _State();
     for (var count = reader.i32(); count > 0; count--) {
       final tag = reader.u8();
       if (tag == 0) {
-        state = _State.read(reader);
+        state = _State.read(reader, _programs);
         continue;
       }
       final current = state;
-      final shape = tag == 1 || tag == 2 ? WireShape.readCanvas(reader, isStroke: tag == 2) : null;
+      usesPlusDarker |= current.plusDarker;
+      final shape = tag == 1 || tag == 2 ? WireShape.readCanvas(reader, _programs, isStroke: tag == 2) : null;
       // Impeller clips a path stroke to the path bounds when blending
       // directly with an advanced mode. Blend the complete stroke on restore.
       final blendStroke = tag == 2 && current.blend.index >= ui.BlendMode.screen.index;
@@ -84,23 +88,41 @@ class Drawing {
             shape!.paint(canvas, const ui.Size(1, 1));
           }
         },
-        3 || 4 => _readText(reader, atPoint: tag == 3),
+        3 || 4 || 7 || 8 => _readText(reader, atPoint: tag == 3 || tag == 7, withPaint: tag >= 7),
         5 => _readImage(reader),
         6 => _readLayer(reader),
         _ => throw FormatException('unknown drawing command $tag'),
       };
-      draws.add((canvas, size, scale) => current.paint(canvas, size, scale, draw, directShape: directShape, isLayer: tag == 6));
+      draws.add((plusDarker: current.plusDarker, paint: (canvas, size, scale) {
+        current.paint(canvas, size, scale, draw, directShape: directShape, isLayer: tag == 6);
+      }));
     }
+    if (usesPlusDarker) _programs.request(ShaderPrograms.plusDarker);
     return (canvas, size, scale) {
-      for (final draw in draws) {
-        draw(canvas, size, scale);
+      final program = usesPlusDarker ? _programs.lookup(ShaderPrograms.plusDarker) : null;
+      if (program != null && PlusDarkerSurface.canCapture(size, scale)) {
+        final surface = PlusDarkerSurface(program, size, scale);
+        for (final draw in draws) {
+          if (draw.plusDarker) {
+            surface.composite((source) => draw.paint(source, size, scale));
+          } else {
+            draw.paint(surface.canvas, size, scale);
+          }
+        }
+        surface.paint(canvas);
+      } else {
+        if (program != null) _programs.report('GraphicsContext.plusDarker: Canvas exceeds the capture size limit');
+        for (final draw in draws) {
+          draw.paint(canvas, size, scale);
+        }
       }
     };
   }
 
-  _Draw _readText(WireReader reader, {required bool atPoint}) {
+  _Draw _readText(WireReader reader, {required bool atPoint, required bool withPaint}) {
     final bounds = _rect(reader);
     final text = WireText.read(reader);
+    final paint = withPaint ? WirePaint.read(reader, _programs) : null;
     final paragraph = atPoint ? text.layout(double.infinity) : text.layout(bounds.width + .01, height: bounds.height);
     final painting = TextPainting(text, paragraph);
     _dispose.add(painting.dispose);
@@ -108,8 +130,14 @@ class Drawing {
     final height = text.lines?.paragraphHeight(paragraph) ?? paragraph.height;
     final origin = atPoint ? bounds.topLeft - ui.Offset(bounds.width * width, bounds.height * height) : bounds.topLeft;
     return (canvas, size, scale) {
-      canvas.translate(origin.dx, origin.dy);
-      painting.paint(canvas, scale);
+      void draw() {
+        canvas.save();
+        canvas.translate(origin.dx, origin.dy);
+        painting.paint(canvas, scale);
+        canvas.restore();
+      }
+      final ink = atPoint ? origin & ui.Size(width, height) : bounds;
+      if (paint == null || !paint.paintMasked(canvas, ink, text.font.size, draw)) draw();
     };
   }
 
@@ -142,18 +170,20 @@ class Drawing {
 /// A snapshot replaces the preceding drawing state. Paths in the clip array have
 /// already been transformed into canvas coordinates at the time of clipping.
 class _State {
-  const _State() : matrix = null, opacity = 1, blend = ui.BlendMode.srcOver, clips = const [], filters = const [];
+  const _State() : matrix = null, opacity = 1, blendCode = 0, clips = const [], filters = const [];
 
-  _State.read(WireReader reader)
+  _State.read(WireReader reader, ShaderPrograms programs)
     : matrix = _matrix(reader),
       opacity = reader.f32().clamp(0.0, 1.0),
-      blend = drawBlendModes[reader.u8()],
+      blendCode = reader.u8(),
       clips = List.generate(reader.i32(), (_) => _Clip.read(reader)),
-      filters = List.generate(reader.i32(), (_) => _Filter.read(reader));
+      filters = List.generate(reader.i32(), (_) => _Filter.read(reader, programs));
 
   final Float64List? matrix;
   final double opacity;
-  final ui.BlendMode blend;
+  final int blendCode;
+  bool get plusDarker => blendCode == plusDarkerBlendCode;
+  ui.BlendMode get blend => plusDarker ? ui.BlendMode.srcOver : drawBlendModes[blendCode];
   final List<_Clip> clips;
   final List<_Filter> filters;
 
@@ -215,15 +245,31 @@ class _Clip {
 }
 
 abstract class _Filter {
-  static _Filter read(WireReader reader) => switch (reader.u8()) {
+  static _Filter read(WireReader reader, ShaderPrograms programs) => switch (reader.u8()) {
     0 => _Blur(reader.f32(), reader.flag()),
     1 => _Shadow(DropShadow.read(reader)),
     2 => _Projection(reader),
     3 => _Identity(),
+    4 => _Shader(WireShaderEffect.readList(reader, programs)),
+    5 => _Shadow(DropShadow.read(reader), options: reader.u8(), blend: drawBlendModes[reader.u8()]),
     final kind => throw FormatException('unknown drawing filter $kind'),
   };
 
   void paint(ui.Canvas canvas, ui.Size size, void Function() source);
+}
+
+class _Shader implements _Filter {
+  _Shader(this.effects);
+  final List<WireShaderEffect> effects;
+
+  @override
+  void paint(ui.Canvas canvas, ui.Size size, void Function() source) {
+    final prepared = WireShaderEffect.prepare(effects, size);
+    final saves = canvas.getSaveCount();
+    WireShaderEffect.beginAll(canvas, prepared, size, 1);
+    source();
+    if (prepared.isNotEmpty) canvas.restoreToCount(saves);
+  }
 }
 
 class _Blur implements _Filter {
@@ -242,18 +288,24 @@ class _Blur implements _Filter {
 }
 
 class _Shadow implements _Filter {
-  _Shadow(this.shadow);
+  _Shadow(this.shadow, {this.options = 0, this.blend = ui.BlendMode.srcOver});
   final DropShadow shadow;
+  final int options;
+  final ui.BlendMode blend;
 
   @override
   void paint(ui.Canvas canvas, ui.Size size, void Function() source) {
-    canvas.save();
-    canvas.translate(shadow.offset.dx, shadow.offset.dy);
-    canvas.saveLayer(null, shadow.layerPaint);
-    source();
-    canvas.restore();
-    canvas.restore();
-    source();
+    final only = options & 1 != 0, above = options & 2 != 0;
+    final inverted = options & 4 != 0, grouped = options & 8 == 0 && blend != ui.BlendMode.srcOver;
+    if (grouped) canvas.saveLayer(null, ui.Paint());
+    if (above && !only) {
+      canvas.save();
+      source();
+      canvas.restore();
+    }
+    shadow.paint(canvas, ui.Offset.zero & size, source, inverted: inverted, blend: blend);
+    if (!above && !only) source();
+    if (grouped) canvas.restore();
   }
 }
 

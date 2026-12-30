@@ -5,7 +5,8 @@ extension ResolvedGradient {
     /// The stops for Flutter, which mixes the colours between two stops in sRGB. SwiftUI's default is OKLab with premultiplied opacity
     /// (measured on iOS 27.3), so there are stops in between, close enough that no channel is off by more than half of 1/255.
     var stopsInSRGB: [Stop] {
-        guard colorSpace != .device, var last = stops.first else { return stops }
+        guard var last = stops.first else { return stops }
+        if !linearColor, colorSpace == .device, stops.allSatisfy({ $0.color.opacity == last.color.opacity }) { return stops }
         var result = [last]
         for stop in stops.dropFirst() {
             // What cannot be seen has no part in the colour: red to clear blue stays red.
@@ -13,7 +14,7 @@ extension ResolvedGradient {
             if from.color.opacity == 0 { from.color = to.color; from.color.opacity = 0 }
             if last.color.opacity > 0, to.color.opacity == 0 { to.color = from.color; to.color.opacity = 0 }
             if from != last { result.append(from) }
-            if to.location > from.location { Self.addStops(between: from, and: to, to: &result) }
+            if to.location > from.location { addStops(between: from, and: to, to: &result) }
             result.append(to)
             if to != stop { result.append(stop) }
             last = stop
@@ -21,11 +22,25 @@ extension ResolvedGradient {
         return result
     }
 
-    private static func addStops(between from: Stop, and to: Stop, to result: inout [Stop]) {
+    private func addStops(between from: Stop, and to: Stop, to result: inout [Stop]) {
         let start = OKLab(from.color), end = OKLab(to.color)
+        func color(at t: Double) -> Color.Resolved {
+            if !linearColor, colorSpace == .perceptual { return OKLab.mix(start, end, t).color }
+            let alpha = start.opacity + (end.opacity - start.opacity) * t
+            let share = alpha > 0 ? end.opacity * t / alpha : t
+            func mix(_ a: Float, _ b: Float) -> Float {
+                if linearColor {
+                    let low = linearSRGB(a), high = linearSRGB(b)
+                    return gammaSRGB(low + (high - low) * share)
+                }
+                return a + (b - a) * Float(share)
+            }
+            return Color.Resolved(red: mix(from.color.red, to.color.red), green: mix(from.color.green, to.color.green),
+                                  blue: mix(from.color.blue, to.color.blue), opacity: Float(alpha))
+        }
         func add(_ low: Double, _ lowColor: Color.Resolved, _ high: Double, _ highColor: Color.Resolved, _ depth: Int) {
             guard depth > 0 else { return }
-            func mixed(_ part: Double) -> Color.Resolved { OKLab.mix(start, end, low + (high - low) * part).color }
+            func mixed(_ part: Double) -> Color.Resolved { color(at: low + (high - low) * part) }
             let middle = mixed(0.5)
             func isOff(_ part: Double, _ color: Color.Resolved) -> Bool {
                 [\Color.Resolved.red, \.green, \.blue].contains { channel in
@@ -46,8 +61,18 @@ extension ResolvedGradient {
     }
 }
 
+private func linearSRGB(_ value: Float) -> Double {
+    let value = Double(min(max(value, 0), 1))
+    return value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
+}
+
+private func gammaSRGB(_ value: Double) -> Float {
+    let value = min(max(value, 0), 1)
+    return Float(value <= 0.0031308 ? value * 12.92 : 1.055 * pow(value, 1 / 2.4) - 0.055)
+}
+
 /// A colour in OKLab (Björn Ottosson, public domain), where equal steps look equal.
-private struct OKLab {
+struct OKLab {
     var l: Double, a: Double, b: Double, opacity: Double
 
     /// Premultiplied: each colour counts as much as it covers.
@@ -61,8 +86,7 @@ private struct OKLab {
     init(l: Double, a: Double, b: Double, opacity: Double) { (self.l, self.a, self.b, self.opacity) = (l, a, b, opacity) }
 
     init(_ color: Color.Resolved) {
-        func linear(_ value: Float) -> Double { let v = Double(min(max(value, 0), 1)); return v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4) }
-        let (r, g, b) = (linear(color.red), linear(color.green), linear(color.blue))
+        let (r, g, b) = (linearSRGB(color.red), linearSRGB(color.green), linearSRGB(color.blue))
         let long = cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b)
         let medium = cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b)
         let short = cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b)
@@ -76,11 +100,10 @@ private struct OKLab {
     var color: Color.Resolved {
         func cube(_ value: Double) -> Double { value * value * value }
         let long = cube(l + 0.3963377774 * a + 0.2158037573 * b), medium = cube(l - 0.1055613458 * a - 0.0638541728 * b), short = cube(l - 0.0894841775 * a - 1.2914855480 * b)
-        func gamma(_ value: Double) -> Float { let v = min(max(value, 0), 1); return Float(v <= 0.0031308 ? v * 12.92 : 1.055 * pow(v, 1 / 2.4) - 0.055) }
         return Color.Resolved(
-            red: gamma(4.0767416621 * long - 3.3077115913 * medium + 0.2309699292 * short),
-            green: gamma(-1.2684380046 * long + 2.6097574011 * medium - 0.3413193965 * short),
-            blue: gamma(-0.0041960863 * long - 0.7034186147 * medium + 1.7076147010 * short),
+            red: gammaSRGB(4.0767416621 * long - 3.3077115913 * medium + 0.2309699292 * short),
+            green: gammaSRGB(-1.2684380046 * long + 2.6097574011 * medium - 0.3413193965 * short),
+            blue: gammaSRGB(-0.0041960863 * long - 0.7034186147 * medium + 1.7076147010 * short),
             opacity: Float(opacity))
     }
 }

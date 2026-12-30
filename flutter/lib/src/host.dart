@@ -153,7 +153,7 @@ void _writeMetrics(NativeViewMetrics target, _Metrics metrics) {
 class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
   SwiftHost._(this.native, ImageCatalog images) : scene = Scene(images: images) {
     scene.onImageError = _imageFailed;
-    scene.onProjectionError = scene.onNumericTextError = (message) {
+    scene.onProjectionError = scene.onNumericTextError = scene.onDrawingError = (message) {
       native.log('unsupported $message');
       // Layout errors can surface during painting or semantics.
       scheduleMicrotask(() {

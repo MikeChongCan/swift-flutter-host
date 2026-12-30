@@ -2,7 +2,7 @@ import 'dart:typed_data';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
-import 'package:flutter/foundation.dart' show ValueNotifier, kDebugMode;
+import 'package:flutter/foundation.dart' show ValueNotifier, kDebugMode, visibleForTesting;
 import 'package:flutter/gestures.dart' show Drag, DragStartDetails;
 import 'package:flutter/painting.dart' show EdgeInsets, MatrixUtils;
 import 'package:flutter/widgets.dart' show Axis, Matrix4, VoidCallback;
@@ -12,6 +12,7 @@ import 'drawing.dart';
 import 'image.dart';
 import 'semantics.dart';
 import 'services.dart';
+import 'shader.dart';
 import 'shape.dart';
 import 'text.dart';
 
@@ -221,7 +222,10 @@ class SceneNode {
   WireShape? shape;
   Drawing? drawing;
   DropShadow? shadow;
+  bool innerShadow = false;
   SceneLayer? layer;
+  List<WireShaderEffect> shaderEffects = const [];
+  WirePaint? textPaint;
   bool get isMaskSource => layer?.kind == LayerKind.maskSource;
   bool get inMaskSource {
     for (SceneNode? n = this; n != null; n = n.parent) {
@@ -545,6 +549,15 @@ class Scene {
 
   final ImageCatalog images;
   final _dataImages = <int, EncodedPicture>{};
+  final _plusDarkerNodes = <SceneNode>{};
+  int _shaderRevision = 0;
+  late final _shaderPrograms = ShaderPrograms(
+    onLoaded: () { _shaderRevision++; loadedImages.value++; },
+    report: (message) => _reportRenderingError(message, onDrawingError),
+  );
+
+  @visibleForTesting
+  Future<void> get pendingShaders => _shaderPrograms.pending;
 
   ui.Image? encodedImage(int id) => _dataImages[id]?.image;
   bool? dark;
@@ -608,6 +621,7 @@ class Scene {
 
   /// Gives the pictures back to Flutter. The scene shows no batch afterwards.
   void dispose() {
+    _shaderPrograms.dispose();
     for (final node in nodes.values) {
       node._release();
     }
@@ -625,6 +639,7 @@ class Scene {
 
   void Function(String message) onProjectionError = (_) {};
   void Function(String message) onNumericTextError = (_) {};
+  void Function(String message) onDrawingError = (_) {};
 
   void _reportProjectionError() {
     _reportRenderingError('projectionEffect / rotation3DEffect: non-finite bounds for accessibility or scrolling', onProjectionError);
@@ -780,6 +795,7 @@ class Scene {
         keyHandlers.remove(id);
         _focusable.remove(node);
         _pointerTargets.remove(node);
+        _plusDarkerNodes.remove(node);
       case 6:
         node
           ..opacity = reader.f32()
@@ -856,11 +872,19 @@ class Scene {
     if (_focusable.remove(node)) node.wantsFocus = null;
     final code = reader.u8();
     node.layer = code >= 0x64 && code <= 0x68 ? SceneLayer.read(code, reader) : null;
-    node.shadow = code == 0x62 || code == 0x63 ? DropShadow.read(reader) : null;
+    _plusDarkerNodes.remove(node);
+    if (node.layer?.plusDarker == true) {
+      _plusDarkerNodes.add(node);
+      _shaderPrograms.request(ShaderPrograms.plusDarker);
+    }
+    node.shaderEffects = code == 0x69 ? WireShaderEffect.readList(reader, _shaderPrograms) : const [];
+    node.innerShadow = code == 0x6a;
+    node.shadow = code == 0x62 || code == 0x63 || node.innerShadow ? DropShadow.read(reader) : null;
     node
       ..kind = switch (code) {
-        0x62 || >= 0x64 && <= 0x68 => NodeKind.container,
-        0x63 => NodeKind.shape,
+        0x62 || >= 0x64 && <= 0x69 => NodeKind.container,
+        0x63 || 0x6a => NodeKind.shape,
+        0x6b => NodeKind.text,
         0x90 => NodeKind.gesture,
         0x95 || 0x96 => NodeKind.sheet,
         _ => NodeKind.of(code),
@@ -877,6 +901,7 @@ class Scene {
       ..symbol = null
       ..field = null
       ..shape = null
+      ..textPaint = null
       ..color = null
       ..isEnabled = true
       ..heldOpacity = 1
@@ -931,6 +956,7 @@ class Scene {
         break;
       case NodeKind.text:
         node.text = WireText.read(reader);
+        if (code == 0x6b) node.textPaint = WirePaint.read(reader, _shaderPrograms);
       case NodeKind.color:
         node.color = ui.Color(reader.u32());
       case NodeKind.texture:
@@ -953,9 +979,9 @@ class Scene {
               : heldOpacity
           ..hearsPress = flags & 4 != 0;
       case NodeKind.shape:
-        node.shape = WireShape.read(reader);
+        node.shape = WireShape.read(reader, _shaderPrograms);
       case NodeKind.drawing:
-        node.drawing = Drawing.read(reader, _loadAsset, encodedImage, node.drawing);
+        node.drawing = Drawing.read(reader, _loadAsset, encodedImage, _shaderPrograms, node.drawing);
       case NodeKind.opacity:
         node.contentOpacity = reader.f32();
       case NodeKind.clip:
@@ -1145,14 +1171,16 @@ class Scene {
     void Function(SceneNode)? paintBackdrop,
     VoidCallback? splitSheet,
     List<Object?>? Function()? backdropInputs,
+    ui.Size? viewport,
+    ui.Color? background,
   }) {
     final initial = canvas();
     final backdrop = hasGlassSheets ? paintBackdrop : null;
     _draw(initial, childIds.isEmpty && backdrop == null && splitSheet == null
-        ? null : _EmbeddedChildren(canvas, childIds, paintChild, backdrop, splitSheet), backdropInputs);
+        ? null : _EmbeddedChildren(canvas, childIds, paintChild, backdrop, splitSheet), backdropInputs, viewport, background);
   }
 
-  void _draw(ui.Canvas canvas, _EmbeddedChildren? embedded, [List<Object?>? Function()? inputs]) {
+  void _draw(ui.Canvas canvas, _EmbeddedChildren? embedded, [List<Object?>? Function()? inputs, ui.Size? viewport, ui.Color? background]) {
     // Paint the lifted branch last up to its scroll viewport. Keep the scene's
     // child order intact for accessibility, hit testing and the next frame.
     final lifted = _movingRows.isEmpty ? null : <SceneNode, SceneNode>{};
@@ -1163,6 +1191,21 @@ class Scene {
         lifted![parent] = child;
         if (parent.kind == NodeKind.scroll) break;
         child = parent;
+      }
+    }
+    final program = _plusDarkerNodes.isEmpty ? null : _shaderPrograms.lookup(ShaderPrograms.plusDarker);
+    if (program != null && embedded == null) {
+      final size = viewport ?? root.children.fold<ui.Size>(ui.Size.zero, (size, child) =>
+        ui.Size(math.max(size.width, child.frame.right), math.max(size.height, child.frame.bottom)));
+      if (PlusDarkerSurface.canCapture(size, pixelRatio)) {
+        final surface = PlusDarkerSurface(program, size, pixelRatio);
+        if (background != null && background.a == 1) {
+          surface.canvas.drawRect(ui.Offset.zero & size, ui.Paint()..color = background);
+        }
+        final compositor = _EmbeddedChildren(() => surface.canvas, const {}, (_, _) {}, null, null, surface: surface);
+        _paint(surface.canvas, root, 1, ui.Offset.zero, lifted, compositor, inputs);
+        surface.paint(canvas);
+        return;
       }
     }
     _paint(canvas, root, 1, ui.Offset.zero, lifted, embedded, inputs);
@@ -1207,12 +1250,25 @@ class Scene {
   /// `around` is the opacity of everything around the node. Like SwiftUI, an opacity fades each part of what is in it by itself, so
   /// where two of them overlap the lower one shines through the upper one.
   ui.Canvas _paint(ui.Canvas canvas, SceneNode node, double around, ui.Offset? parentOrigin,
-      Map<SceneNode, SceneNode>? lifted, _EmbeddedChildren? embedded, List<Object?>? Function()? inputs) {
+      Map<SceneNode, SceneNode>? lifted, _EmbeddedChildren? embedded, List<Object?>? Function()? inputs, {bool isPlusDarkerSource = false}) {
     final isHeld = node.kind == NodeKind.button && node.dimsWhenHeld && node.isEnabled && identical(node, heldButton.value);
     final inheritedOpacity = around * node.totalOpacity * (isHeld ? node.heldOpacity : 1);
-    final isolated = node.layer?.active == true;
     // A fully transparent mask must still erase its destination.
     if (inheritedOpacity <= 0 && !node.isMaskSource) return canvas;
+    if (node.layer?.plusDarker == true && !isPlusDarkerSource) {
+      if (embedded?.canComposite == true) {
+        return embedded!.composite(canvas, (source) {
+          _paint(source, node, around, parentOrigin, lifted, null, inputs, isPlusDarkerSource: true);
+        });
+      }
+      if (_shaderPrograms.lookup(ShaderPrograms.plusDarker) != null) {
+        _shaderPrograms.report('blendMode plusDarker: requires a scene-owned backdrop without embedded widgets or isolated ancestor effects');
+      }
+    }
+    final shaderFilters = node.shaderEffects.isEmpty ? const <(WireShaderEffect, ui.ImageFilter)>[] :
+        WireShaderEffect.prepare(node.shaderEffects, node.frame.size);
+    final layerCount = (node.layer?.active == true ? 1 : 0) + shaderFilters.length;
+    final isolated = layerCount > 0;
     if (embedded != null && node.sheetGlassRadius != null && !node.frame.isEmpty) {
       final backdrop = embedded.paintBackdrop;
       if (backdrop != null) canvas = embedded.paint(canvas, () => backdrop(node));
@@ -1238,6 +1294,7 @@ class Scene {
         target.translate(position.dx + shift.dx, position.dy + shift.dy);
       }
       node.layer?.begin(target, size, inheritedOpacity);
+      if (shaderFilters.isNotEmpty) WireShaderEffect.beginAll(target, shaderFilters, size, inheritedOpacity);
     }
     begin(canvas);
     // In paint order, including lifted rows, shadow sources and masks.
@@ -1251,8 +1308,11 @@ class Scene {
     if (contributes) {
       trace.add((node.kind, size, inheritedOpacity, node._clip, node.shadow, node.layer,
           node.scroll?.clips, front?.frame, origin == null ? node.toScene : origin + shift));
+      if (node.shaderEffects.isNotEmpty || node.shape?.hasFragment == true || node.drawing != null || node.textPaint != null) {
+        trace.add((node.shaderEffects, _shaderRevision));
+      }
       if (node.drawsItself) {
-        trace.add((node.color, node.text, node.shape, node.drawing, node.symbol, node.unsupported));
+        trace.add((node.color, node.text, node.textPaint, node.shape, node.drawing, node.symbol, node.unsupported));
         if (node._digits != null) trace.add(node._digits!.progress);
         if (node.image case final picture?) {
           trace.add((picture, picture.tile, picture.caps, node.shownImage?.scale,
@@ -1261,7 +1321,7 @@ class Scene {
         if (node.drawing case final drawing?) trace.addAll(drawing.paintedImages);
       }
     }
-    if (node.shadow case final shadow? when shadow.color.a > 0) {
+    if (node.shadow case final shadow? when !node.innerShadow && shadow.color.a > 0) {
       final child = node.children.length == 1 ? node.children.single : null;
       final source = node.kind == NodeKind.shape ? node : child;
       canvas..save()..translate(shadow.offset.dx, shadow.offset.dy);
@@ -1315,7 +1375,9 @@ class Scene {
       case NodeKind.text:
         final target = node.painting!;
         final digits = node._digits;
-        if (digits == null || !digits.paint(canvas, pixelRatio, target, size.height)) {
+        final painted = node.textPaint?.paintMasked(canvas, ui.Offset.zero & size, target.text.font.size,
+            () => target.paint(canvas, pixelRatio)) ?? false;
+        if (!painted && (digits == null || !digits.paint(canvas, pixelRatio, target, size.height))) {
           if (digits != null) {
             _reportRenderingError(
               'Text: numericText needs one untruncated line of up to ${NumericTransition.maxColumns} measurable clusters '
@@ -1331,7 +1393,11 @@ class Scene {
         // Swift has logged it. A release build shows nothing.
         if (kDebugMode) _paintUnsupported(canvas, node);
       case NodeKind.shape:
-        node.shape!.paint(canvas, size);
+        if (node.innerShadow) {
+          node.shape!.paintWithInnerShadow(canvas, size, node.shadow!);
+        } else {
+          node.shape!.paint(canvas, size);
+        }
       case NodeKind.drawing:
         node.drawing!.paint(canvas, size, pixelRatio);
       case NodeKind.image:
@@ -1357,7 +1423,7 @@ class Scene {
       // The source is ordinary scene drawing, even when the content includes a widget.
       void finish(ui.Canvas target) {
         if (mask != null) _paint(target, mask, opacity, childOrigin, lifted, null, inputs);
-        if (isolated) target.restore();
+        for (var i = 0; i < layerCount; i++) { target.restore(); }
         target.restore();
       }
       if (embedded != null) {
@@ -1367,7 +1433,7 @@ class Scene {
           if (node.scroll?.clips == true) target.clipRect(ui.Offset.zero & size);
           target.translate(-node.scrollOffset.dx - shift.dx, -node.scrollOffset.dy - shift.dy);
         }
-        embedded.ancestors.add((resume: resume, finish: finish));
+        embedded.ancestors.add((resume: resume, finish: finish, isolated: isolated));
       }
       for (final child in node.children) {
         if (child != front && child != mask) canvas = _paint(canvas, child, opacity, childOrigin, lifted, embedded, inputs);
@@ -1376,7 +1442,7 @@ class Scene {
       embedded?.ancestors.removeLast();
       finish(canvas);
     } else {
-      if (isolated) canvas.restore();
+      for (var i = 0; i < layerCount; i++) { canvas.restore(); }
       canvas.restore();
     }
     if (node.kind == NodeKind.scroll && node.visibleIndicators.isNotEmpty && node.hasMaskAncestor) {
@@ -1408,13 +1474,28 @@ class Scene {
 }
 
 class _EmbeddedChildren {
-  _EmbeddedChildren(this.canvasForScene, this.ids, this.paintChild, this.paintBackdrop, this.splitSheet);
+  _EmbeddedChildren(this.canvasForScene, this.ids, this.paintChild, this.paintBackdrop, this.splitSheet, {this.surface});
   final VoidCallback? splitSheet;
   final ui.Canvas Function() canvasForScene;
   final Set<int> ids;
   final void Function(SceneNode, double) paintChild;
   final void Function(SceneNode)? paintBackdrop;
-  final ancestors = <({void Function(ui.Canvas) resume, void Function(ui.Canvas) finish})>[];
+  final PlusDarkerSurface? surface;
+  final ancestors = <({void Function(ui.Canvas) resume, void Function(ui.Canvas) finish, bool isolated})>[];
+
+  bool get canComposite => surface != null && !ancestors.any((ancestor) => ancestor.isolated);
+
+  ui.Canvas composite(ui.Canvas previous, void Function(ui.Canvas) draw) => paint(previous, () {
+    surface!.composite((source) {
+      for (final ancestor in ancestors) {
+        ancestor.resume(source);
+      }
+      draw(source);
+      for (final ancestor in ancestors.reversed) {
+        ancestor.finish(source);
+      }
+    });
+  });
 
   ui.Canvas paint(ui.Canvas previous, void Function() draw) {
     // End all ancestor saves before handing the picture back to Flutter.
