@@ -8,12 +8,12 @@ Made by `tools/api-status.sh`; do not edit by hand. Compared with the public, no
 
 | | Declared |
 |---|---|
-| View modifiers, by name (`padding`) | **358 of 403 (89%)** |
-| of these, modifiers that compile but **do nothing** | 27, of which 26 are reported to the app |
-| View modifiers, each form (`padding(_:_:)`) | 486 of 556 (87%) |
+| View modifiers, by name (`padding`) | **374 of 403 (93%)** |
+| of these, modifiers that compile but **do nothing** | 17, of which 16 are reported to the app |
+| View modifiers, each form (`padding(_:_:)`) | 513 of 556 (92%) |
 | Views (types that conform to `View`) | **96 of 120 (80%)** |
-| All types and protocols | 553 of 726 (76%) |
-| Their members: functions, properties, initializers | 2527 of 4645 (54%) |
+| All types and protocols | 585 of 726 (81%) |
+| Their members: functions, properties, initializers | 2635 of 4645 (57%) |
 
 A form counts when its name and argument labels are the same. Two forms that differ only in types count as one. Members that the engine gives in another way (for example from a protocol) count as missing, so the last row is a lower limit. The engine is read as built for macOS, plus the UIKit bridge re-exported on Android, Linux and Windows and the types and modifiers specific to other systems.
 
@@ -162,8 +162,8 @@ A form counts when its name and argument labels are the same. Two forms that dif
 | Topic | Names declared |
 |---|---|
 | Accessibility | 34 of 39 (87%) |
-| Navigation, tabs, toolbar | 28 of 39 (72%) |
-| Sheets, alerts, menus, files | 33 of 34 (97%) |
+| Navigation, tabs, toolbar | 39 of 39 (100%) |
+| Sheets, alerts, menus, files | 34 of 34 (100%) |
 | Lists and scrolling | 41 of 42 (98%) |
 | Text, keyboard, input | 45 of 47 (96%) |
 | Gestures, focus, drag, hover | 32 of 37 (86%) |
@@ -171,25 +171,13 @@ A form counts when its name and argument labels are the same. Two forms that dif
 | Drawing and effects | 50 of 54 (93%) |
 | Layout | 21 of 23 (91%) |
 | Control styles | 28 of 28 (100%) |
-| Life cycle, data, others | 33 of 47 (70%) |
+| Life cycle, data, others | 37 of 47 (79%) |
 
 ## 4. Not declared
 
 <details><summary>Modifiers, Accessibility: 5</summary>
 
 `accessibilityIgnoresInvertColors`, `speechAdjustedPitch`, `speechAlwaysIncludesPunctuation`, `speechAnnouncementsQueued`, `speechSpellsOutCharacters`
-
-</details>
-
-<details><summary>Modifiers, Navigation, tabs, toolbar: 11</summary>
-
-`navigationLinkIndicatorVisibility`, `navigationTransition`, `searchDictationBehavior`, `tabBarMinimizeBehavior`, `tabViewBottomAccessory`, `tabViewCustomization`, `tabViewSearchActivation`, `toolbarMinimizationBehavior`, `toolbarMinimizationRestoration`, `toolbarMinimizationSafeAreaAdjustment`, `toolbarOverflowMenu`
-
-</details>
-
-<details><summary>Modifiers, Sheets, alerts, menus, files: 1</summary>
-
-`presentationPlacement`
 
 </details>
 
@@ -223,9 +211,9 @@ A form counts when its name and argument labels are the same. Two forms that dif
 
 </details>
 
-<details><summary>Modifiers, Life cycle, data, others: 14</summary>
+<details><summary>Modifiers, Life cycle, data, others: 10</summary>
 
-`assistiveAccessNavigationIcon`, `attributedTextFormattingDefinition`, `contentToolbar`, `defaultAdaptableTabBarPlacement`, `defaultTabBarPlacement`, `defersSystemGestures`, `documentBrowserContextMenu`, `documentLaunchSubtitle`, `documentLaunchTitle`, `interactionActivityTrackingTag`, `itemProvider`, `paletteSelectionEffect`, `reorderContainer`, `sceneAccessory`
+`assistiveAccessNavigationIcon`, `attributedTextFormattingDefinition`, `defersSystemGestures`, `documentBrowserContextMenu`, `documentLaunchSubtitle`, `documentLaunchTitle`, `interactionActivityTrackingTag`, `itemProvider`, `reorderContainer`, `sceneAccessory`
 
 </details>
 
@@ -235,15 +223,15 @@ A form counts when its name and argument labels are the same. Two forms that dif
 
 </details>
 
-<details><summary>Other types: 149</summary>
+<details><summary>Other types: 117</summary>
 
-`AXChartDescriptorRepresentable`, `AccessibilityAttachmentModifier`, `AccessibilityRotorContent`, `AdaptableTabBarPlacement`, `Animatable()`, `AnimatableIgnored()`, `AnimatableValues`, `AnyGesture`, `AnyNavigationTransition`, `AnyScrollTargetBehavior`, `AnyTabContent`, `AssistiveAccess`, `AttributedTextFormatting`, `AttributedTextFormattingDefinition`, `AttributedTextValueConstraint`, `AutomaticNavigationTransition`, `AutomaticPresentationSizing`, `ColorMatrix`, `ContentToolbarPlacement`, `ControlWidget`, `ControlWidgetConfiguration`, `ControlWidgetConfigurationBuilder`, `ControlWidgetTemplate`, `ControlWidgetTemplateBuilder`, `CrossFadeNavigationTransition`, `DefaultToolbarItem`, `DismissBehavior`, `Document`, `DocumentBaseBox`, `DocumentConfiguration`, `DocumentCreationContext`, `DocumentCreationSource`, `DocumentGroupLaunchScene`, `DocumentLaunchGeometryProxy`, `DocumentReadConfiguration`, `DocumentReader`, `DocumentWriteConfiguration`, `DocumentWriter`, `DropConfiguration`, `DropSession`, `EditActions`, `EmptyContent`, `EmptyControlWidgetConfiguration`, `EmptyControlWidgetTemplate`, `EmptyMatchedTransitionSourceConfiguration`, `EmptyWidgetConfiguration`, `EnvironmentalModifier`, `ExternalNonInteractiveAccessory`, `FetchRequest`, `FetchedResults`, `FileWrapperDocumentReader`, `FileWrapperDocumentWriter`, `FillShapeStyle`, `FittedPresentationSizing`, `FixedTextVariant`, `FormPresentationSizing`, `GestureInputKinds`, `GestureStateGesture`, `GlassEffectTransition`, `GridLayout`, `HandGestureShortcut`, `HierarchicalShapeStyleModifier`, `ImagePaint`, `IndexViewStyle`, `IndexedIdentifierCollection`, `InterfaceOrientation`, `LayoutDirectionBehavior`, `LimitedAvailabilityConfiguration`, `LinkShapeStyle`, `MatchedTransitionSourceConfiguration`, `MaterialActiveAppearance`, `NavigationSplitViewStyleConfiguration`, `NavigationTransition`, `PageIndexViewStyle`, `PagePresentationSizing`, `PageTabViewStyle`, `PaletteSelectionEffect`, `PencilDoubleTapGestureValue`, `PencilHoverPose`, `PencilPreferredAction`, `PencilSqueezeGesturePhase`, `PencilSqueezeGestureValue`, `PreferredColorSchemeKey`, `PresentationPlacement`, `PresentationSizingContext`, `PresentationSizingRoot`, `Preview(_:traits:_:body:)`, `Preview(_:traits:arguments:body:)`, `ReadableDocument`, `RectangleCornerInsets`, `ReorderDifference`, `ReorderableSingleCollectionIdentifier`, `RoundedRectangularShapeCorners`, `SceneAccessoryContent`, `ScrollContentOffsetAdjustmentBehavior`, `ScrollInputBehavior`, `ScrollInputKind`, `ScrollTargetBehaviorProperties`, `ScrollTargetBehaviorPropertiesContext`, `SectionedFetchRequest`, `SectionedFetchResults`, `SelectionShapeStyle`, `ShapeRole`, `SizeDependentTextVariant`, `SpacerSizing`, `SpatialEventCollection`, `SpatialEventGesture`, `State()`, `State(initialValue:)`, `State(wrappedValue:)`, `SymbolEffectTransition`, `SystemFormatStyle`, `TabBarMinimizeBehavior`, `TabBarPlacement`, `TabContent`, `TabContentBuilder`, `TabCustomizationBehavior`, `TabPlacement`, `TabSearchActivation`, `TabSectionExpansion`, `TabViewBottomAccessoryPlacement`, `TabViewCustomization`, `TextAttribute`, `TextInputDictationActivation`, `TextInputDictationBehavior`, `TextProxy`, `TextRenderer`, `TextVariantPreference`, `TimeDataSource`, `ToolbarCustomizationBehavior`, `ToolbarCustomizationOptions`, `ToolbarItemVisibilityPriority`, `ToolbarLabelStyle`, `ToolbarMinimizationBehavior`, `ToolbarMinimizationRestoration`, `ToolbarMinimizationSafeAreaAdjustment`, `ToolbarOverflowMenu`, `ToolbarTitleMenu`, `UIHostingSceneDelegate`, `UITraitBridgedEnvironmentKey`, `URLDocumentConfiguration`, `Widget`, `WidgetBundle`, `WidgetBundleBuilder`, `WidgetConfiguration`, `WindowBackgroundShapeStyle`, `WindowManagerRole`, `WritableDocument`, `ZoomNavigationTransition`
+`AXChartDescriptorRepresentable`, `AccessibilityAttachmentModifier`, `AccessibilityRotorContent`, `Animatable()`, `AnimatableIgnored()`, `AnimatableValues`, `AnyGesture`, `AnyScrollTargetBehavior`, `AssistiveAccess`, `AttributedTextFormatting`, `AttributedTextFormattingDefinition`, `AttributedTextValueConstraint`, `AutomaticPresentationSizing`, `ColorMatrix`, `ControlWidget`, `ControlWidgetConfiguration`, `ControlWidgetConfigurationBuilder`, `ControlWidgetTemplate`, `ControlWidgetTemplateBuilder`, `DefaultToolbarItem`, `DismissBehavior`, `Document`, `DocumentBaseBox`, `DocumentConfiguration`, `DocumentCreationContext`, `DocumentCreationSource`, `DocumentGroupLaunchScene`, `DocumentLaunchGeometryProxy`, `DocumentReadConfiguration`, `DocumentReader`, `DocumentWriteConfiguration`, `DocumentWriter`, `DropConfiguration`, `DropSession`, `EditActions`, `EmptyContent`, `EmptyControlWidgetConfiguration`, `EmptyControlWidgetTemplate`, `EmptyWidgetConfiguration`, `EnvironmentalModifier`, `ExternalNonInteractiveAccessory`, `FetchRequest`, `FetchedResults`, `FileWrapperDocumentReader`, `FileWrapperDocumentWriter`, `FillShapeStyle`, `FittedPresentationSizing`, `FixedTextVariant`, `FormPresentationSizing`, `GestureInputKinds`, `GestureStateGesture`, `GlassEffectTransition`, `GridLayout`, `HandGestureShortcut`, `HierarchicalShapeStyleModifier`, `ImagePaint`, `IndexedIdentifierCollection`, `InterfaceOrientation`, `LayoutDirectionBehavior`, `LimitedAvailabilityConfiguration`, `LinkShapeStyle`, `MaterialActiveAppearance`, `NavigationSplitViewStyleConfiguration`, `PagePresentationSizing`, `PencilDoubleTapGestureValue`, `PencilHoverPose`, `PencilPreferredAction`, `PencilSqueezeGesturePhase`, `PencilSqueezeGestureValue`, `PreferredColorSchemeKey`, `PresentationSizingContext`, `PresentationSizingRoot`, `Preview(_:traits:_:body:)`, `Preview(_:traits:arguments:body:)`, `ReadableDocument`, `RectangleCornerInsets`, `ReorderDifference`, `ReorderableSingleCollectionIdentifier`, `RoundedRectangularShapeCorners`, `SceneAccessoryContent`, `ScrollContentOffsetAdjustmentBehavior`, `ScrollInputBehavior`, `ScrollInputKind`, `ScrollTargetBehaviorProperties`, `ScrollTargetBehaviorPropertiesContext`, `SectionedFetchRequest`, `SectionedFetchResults`, `SelectionShapeStyle`, `ShapeRole`, `SizeDependentTextVariant`, `SpacerSizing`, `SpatialEventCollection`, `SpatialEventGesture`, `State()`, `State(initialValue:)`, `State(wrappedValue:)`, `SymbolEffectTransition`, `SystemFormatStyle`, `TextAttribute`, `TextProxy`, `TextRenderer`, `TextVariantPreference`, `TimeDataSource`, `ToolbarCustomizationBehavior`, `ToolbarCustomizationOptions`, `ToolbarItemVisibilityPriority`, `ToolbarLabelStyle`, `UIHostingSceneDelegate`, `UITraitBridgedEnvironmentKey`, `URLDocumentConfiguration`, `Widget`, `WidgetBundle`, `WidgetBundleBuilder`, `WidgetConfiguration`, `WindowBackgroundShapeStyle`, `WindowManagerRole`, `WritableDocument`
 
 </details>
 
-<details><summary>Modifiers that are there, but not in every form: 12</summary>
+<details><summary>Modifiers that are there, but not in every form: 7</summary>
 
-`backgroundExtensionEffect`, `contextMenu`, `dragContainer`, `draggable`, `dropDestination`, `fileExporter`, `matchedTransitionSource`, `navigationDocument`, `onLongPressGesture`, `onTapGesture`, `searchFocused`, `searchable`
+`backgroundExtensionEffect`, `dragContainer`, `draggable`, `dropDestination`, `fileExporter`, `onLongPressGesture`, `onTapGesture`
 
 </details>
 
@@ -251,9 +239,9 @@ A form counts when its name and argument labels are the same. Two forms that dif
 
 The engine takes these and gives the view back unchanged. A debug build shows a banner with their names, a release build logs each one once. A value that asks for what happens anyway, like `navigationBarBackButtonHidden(false)`, is not reported.
 
-<details><summary>Modifiers, reported: 26</summary>
+<details><summary>Modifiers, reported: 16</summary>
 
-`accessibilityChartDescriptor`, `backgroundExtensionEffect`, `dragConfiguration`, `dragContainer`, `dragContainerSelection`, `flipsForRightToLeftLayoutDirection`, `glassEffectID`, `indexViewStyle`, `invalidatableContent`, `matchedTransitionSource`, `menuActionDismissBehavior`, `presentationCompactAdaptation`, `presentationContentInteraction`, `scrollEdgeEffectStyle`, `searchPresentationToolbarBehavior`, `searchSelection`, `searchToolbarBehavior`, `springLoadingBehavior`, `symbolColorRenderingMode`, `symbolVariableValueMode`, `textScale`, `textSelectionAffinity`, `toolbarRole`, `toolbarTitleMenu`, `typesettingLanguage`, `writingDirection`
+`accessibilityChartDescriptor`, `backgroundExtensionEffect`, `dragConfiguration`, `dragContainer`, `dragContainerSelection`, `flipsForRightToLeftLayoutDirection`, `glassEffectID`, `invalidatableContent`, `scrollEdgeEffectStyle`, `springLoadingBehavior`, `symbolColorRenderingMode`, `symbolVariableValueMode`, `textScale`, `textSelectionAffinity`, `typesettingLanguage`, `writingDirection`
 
 </details>
 

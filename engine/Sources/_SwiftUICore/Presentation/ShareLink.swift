@@ -22,19 +22,38 @@ extension EnvironmentValues {
 /// Title and images for the share sheet's preview (the AppKit picker shows the items themselves).
 public struct SharePreview<Image, Icon> {
     public let title: String
-    @_disfavoredOverload public init<S: StringProtocol>(_ title: S, image: Image, icon: Icon) { self.title = String(title) }
+    let image: Image?
+    let icon: Icon?
+    var hasArtwork: Bool { image != nil || icon != nil }
+    @_disfavoredOverload public init<S: StringProtocol>(_ title: S, image: Image, icon: Icon) {
+        self.title = String(title)
+        self.image = image
+        self.icon = icon
+    }
 }
 
 extension SharePreview where Image == Never, Icon == Never {
-    @_disfavoredOverload public init<S: StringProtocol>(_ title: S) { self.title = String(title) }
+    @_disfavoredOverload public init<S: StringProtocol>(_ title: S) {
+        self.title = String(title)
+        image = nil
+        icon = nil
+    }
 }
 
 extension SharePreview where Icon == Never {
-    @_disfavoredOverload public init<S: StringProtocol>(_ title: S, image: Image) { self.title = String(title) }
+    @_disfavoredOverload public init<S: StringProtocol>(_ title: S, image: Image) {
+        self.title = String(title)
+        self.image = image
+        icon = nil
+    }
 }
 
 extension SharePreview where Image == Never {
-    @_disfavoredOverload public init<S: StringProtocol>(_ title: S, icon: Icon) { self.title = String(title) }
+    @_disfavoredOverload public init<S: StringProtocol>(_ title: S, icon: Icon) {
+        self.title = String(title)
+        image = nil
+        self.icon = icon
+    }
 }
 
 /// URLs and strings are shared as-is; other `Transferable` values through an item provider.

@@ -4,6 +4,8 @@
 
 `fileMover` accepts a local file or a collection of local files. It asks for the destination folder, checks for collisions and moves the files. It tries to restore earlier moves if a later move fails. Android document providers do not expose a move in the host bridge, so a provider URL produces an unsupported diagnostic and a completion error.
 
+`navigationDocument(_:preview:)` places the preview title and share action in the phone navigation bar's title menu. An `Image` can supply the menu icon. A URL also sets the represented document where the host provides a window proxy. Custom artwork in the system share sheet still reports as unsupported. Host-specific share limits apply to the transferable content.
+
 `onOpenURL(prefersInApp:)` changes the browser preference for the view's `openURL` environment action. Android uses its Custom Tabs service for web links. If the host cannot open a tab, the view reports that and opens the system browser. Custom actions can still handle, discard or redirect the link. The incoming `onOpenURL(perform:)` handler continues to receive links from the host.
 
 `userActivity(_:element:_:)` updates the activity when a value appears or changes and resigns it when the value becomes `nil`. Handoff and Spotlight depend on event delivery from the platform. The Flutter host reports that it lacks these events.

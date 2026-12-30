@@ -116,6 +116,25 @@ struct FileAndEventOverloadsTests {
         #expect(overridden.backend.unsupported.isEmpty)
     }
 
+    @Test func documentPreviewPopulatesTitleMenuAndUsesTheRepresentedURL() throws {
+        let url = URL(fileURLWithPath: "/example/Note.txt")
+        var shared: [URL] = []
+        let host = TestHost(NavigationStack {
+            Text("Editor")
+                .navigationTitle("Note")
+                .navigationBarTitleDisplayMode(.inline)
+                .navigationDocument(url, preview: SharePreview("Text note"))
+        }.environment(\._share, ShareAction { shared = $0.compactMap { $0 as? URL } }), interfaceFamily: .phone)
+        #expect(host.graph.windowConfiguration.representedURL == url)
+        let title = try #require(host.allViews.first { $0.accessibility?.label == "Note" && $0.node?.actions.primary != nil })
+        let open = try #require(title.node?.actions.primary)
+        open()
+        host.flush()
+        #expect(host.texts.contains("Text note"))
+        host.tap("Text note")
+        #expect(shared == [url])
+    }
+
     @Test func anOuterViewCanPreventAnInactiveWindowClick() {
         let active = TestHost(Text("Window").allowsWindowActivationEvents())
         #expect(active.graph.windowConfiguration.allowsActivationEvents == true)

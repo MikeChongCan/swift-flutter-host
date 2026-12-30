@@ -2,7 +2,9 @@ import Foundation
 #if canImport(CoreGraphics)
 import CoreGraphics
 #endif
-
+#if canImport(CoreTransferable)
+import CoreTransferable
+#endif
 
 // MARK: - Window configuration (preference to the hosting window)
 
@@ -118,6 +120,20 @@ extension View {
     /// The window represents this file (proxy icon and path menu in the title).
     public func navigationDocument(_ url: URL) -> some View { _windowConfiguration { $0.representedURL = url } }
     public func navigationDocument<D>(_ document: D) -> some View { _unsupported() }
+    #if canImport(CoreTransferable)
+    public func navigationDocument<D: Transferable, I: Transferable, C: Transferable>(_ document: D, preview: SharePreview<I, C>) -> some View {
+        let url = document as? URL
+        let icon = preview.icon.flatMap { $0 as? Image } ?? preview.image.flatMap { $0 as? Image }
+            ?? Image(systemName: "square.and.arrow.up")
+        return toolbarTitleMenu {
+            ShareLink(item: document) { Label { Text(verbatim: preview.title) } icon: { icon } }
+        }
+            ._windowConfiguration { $0.representedURL = url }
+            .modifier(MissingDocumentProxy(url: url))
+            ._unsupported(preview.hasArtwork, "navigationDocument artwork in the system share sheet")
+    }
+    #endif
+
     /// Clicks in an inactive window also act on the view (click-through).
     public func allowsWindowActivationEvents() -> some View { allowsWindowActivationEvents(true) }
     public func allowsWindowActivationEvents(_ value: Bool?) -> some View { _windowConfiguration { $0.allowsActivationEvents = value } }
@@ -154,6 +170,15 @@ extension View {
     }
     public func toolbarColorScheme(_ colorScheme: ColorScheme?, for bars: ToolbarPlacement...) -> some View {
         _windowConfiguration { $0.toolbarColorScheme = colorScheme }
+    }
+}
+
+private struct MissingDocumentProxy: ViewModifier {
+    let url: URL?
+    @Environment(\.interfaceFamily) private var family
+
+    func body(content: Content) -> some View {
+        content._unsupported(family == .desktop && url == nil, "navigationDocument: a window document proxy requires a URL")
     }
 }
 
