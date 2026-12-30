@@ -37,6 +37,22 @@ private struct TestApp: App {
     }
 }
 
+private final class DirectDelegate: NSObject, UIApplicationDelegate {
+    func application(_ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
+        heard.append("direct launch")
+        return true
+    }
+    func application(_ application: UIApplication, configurationForConnecting session: UISceneSession, options: UIScene.ConnectionOptions) -> UISceneConfiguration {
+        heard.append("direct window")
+        return UISceneConfiguration(name: nil, sessionRole: session.role)
+    }
+}
+
+private struct DirectRoot: View {
+    @UIApplicationDelegateAdaptor(DirectDelegate.self) private var delegate
+    var body: some View { Text("Direct") }
+}
+
 extension Shared {
     @MainActor @Suite(.enabled(if: Shared.canShowViews)) struct ApplicationTests {
         /// One test, because a process has one application.
@@ -62,6 +78,16 @@ extension Shared {
             #expect(Shared.notes { UIApplication.shared.registerForRemoteNotifications() } == ["UIApplication.registerForRemoteNotifications"])
             await withCheckedContinuation { done in DispatchQueue.main.async { done.resume() } }
             #expect(heard == ["Remote notifications are not supported on this system."])
+
+            // A Flutter app can supply a root view directly without calling AppRuntime.prepare.
+            host.graph.tearDown()
+            heard = []
+            let direct = TestHost { ViewGraph(rootView: DirectRoot(), backend: $0) }
+            #expect(heard == ["direct launch", "direct window"])
+            direct.graph.tearDown()
+            let next = TestHost { ViewGraph(rootView: DirectRoot(), backend: $0) }
+            #expect(heard == ["direct launch", "direct window", "direct window"])
+            next.graph.tearDown()
         }
 
         @Test func backgroundTasksHaveTheirOwnNumbersAndAreReported() {

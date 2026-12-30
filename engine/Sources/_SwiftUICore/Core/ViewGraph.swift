@@ -138,6 +138,9 @@ public final class ViewGraph: AttributeGraphDelegate {
             if !Transaction.current.isEmpty { pendingTransaction.merge(Transaction.current) }
         }
 
+        // A host can supply a root view directly, without AppRuntime.prepare.
+        // Finish its delegate launch before exposing the first window.
+        if _isWindow { AppRuntime.finishLaunching() }
         Self.graphs = Self.graphs.filter { $0.graph != nil } + [Weak(graph: self)]
         if _isWindow { Self._willShowWindow?(self) }
 
