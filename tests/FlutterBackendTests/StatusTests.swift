@@ -35,6 +35,8 @@ private struct Sample { let name: String, view: @MainActor () -> AnyView }
     add("Button, a style of the app") { Button("a") {}.buttonStyle(OwnStyle()) }
     add("Button, bordered style") { Button("a") {}.buttonStyle(.bordered) }
     add("Button, bordered prominent style") { Button("a") {}.buttonStyle(.borderedProminent) }
+    add("Button, glass style") { Button("a") {}.buttonStyle(.glass) }
+    add("Button, glass prominent style") { Button("a") {}.buttonStyle(.glassProminent) }
     add("Button, plain style") { Button("a") {}.buttonStyle(.plain) }
     add("TextField") { TextField("a", text: text) }
     add("SecureField") { SecureField("a", text: text) }

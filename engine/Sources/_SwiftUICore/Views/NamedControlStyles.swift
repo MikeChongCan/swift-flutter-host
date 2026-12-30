@@ -72,12 +72,17 @@ private struct GlassButtonSurface: ButtonStyle {
             default: 40
             }
             let accent = destructive ? Color.red : Color.accentColor
-            let material = prominent ? glass.tint(accent) : glass
             label
                 .foregroundStyle(prominent ? Color.white : destructive ? .red : .primary)
                 .padding(.horizontal, 16)
                 .frame(minHeight: height)
-                .glassEffect(material.interactive(enabled), in: Capsule())
+                // A translucent glass tint alone leaves a white label nearly
+                // invisible over a light backdrop. Keep a saturated color
+                // layer behind the label and let the glass show through.
+                .background {
+                    if prominent { Capsule().fill(accent.opacity(0.88)) }
+                }
+                .glassEffect(glass.interactive(enabled), in: Capsule())
                 .contentShape(Capsule())
                 .opacity(enabled ? (pressed ? 0.76 : 1) : 0.5)
         }
