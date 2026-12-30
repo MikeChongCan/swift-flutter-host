@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUIPortability
 #if canImport(CoreGraphics)
 import CoreGraphics
 #endif
@@ -137,6 +138,33 @@ extension View {
                 AccessibilityCustomContentEntry(label: label, value: $0, isImportant: false)
             })
         }._unsupported(!names.isEmpty, "accessibilityRotor: native VoiceOver navigation")
+    }
+
+    public func accessibilityRotor<Content: AccessibilityRotorContent>(_ label: Text,
+        @AccessibilityRotorContentBuilder entries: () -> Content) -> some View {
+        var names: [String] = []
+        entries()._rotorLabels(into: &names)
+        return rotorDetails(label.plainString, names)
+    }
+
+    public func accessibilityRotor<Content: AccessibilityRotorContent>(_ label: LocalizedStringKey,
+        @AccessibilityRotorContentBuilder entries: () -> Content) -> some View {
+        accessibilityRotor(Text(label), entries: entries)
+    }
+
+    @_disfavoredOverload public func accessibilityRotor<Content: AccessibilityRotorContent>(_ label: LocalizedStringResource,
+        @AccessibilityRotorContentBuilder entries: () -> Content) -> some View {
+        accessibilityRotor(Text(label), entries: entries)
+    }
+
+    @_disfavoredOverload public func accessibilityRotor<Content: AccessibilityRotorContent>(_ label: some StringProtocol,
+        @AccessibilityRotorContentBuilder entries: () -> Content) -> some View {
+        accessibilityRotor(Text(label), entries: entries)
+    }
+
+    public func accessibilityRotor<Content: AccessibilityRotorContent>(_ systemRotor: AccessibilitySystemRotor,
+        @AccessibilityRotorContentBuilder entries: () -> Content) -> some View {
+        accessibilityRotor(Text(systemRotor.name), entries: entries)
     }
 
     public func accessibilityRotor<Entry, ID: Hashable>(_ label: Text, entries: [Entry], entryID: KeyPath<Entry, ID>,

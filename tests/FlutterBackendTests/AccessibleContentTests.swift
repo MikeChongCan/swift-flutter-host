@@ -56,4 +56,25 @@ extension SessionTests {
         #expect(batch.customContent.values.flatMap { $0.map(\.value) }.sorted() == ["East", "Ride", "West"])
         #expect(batch.reports == ["accessibilityRotor: native VoiceOver navigation"])
     }
+
+    @Test func aCustomRotorExportsOnlyTheEntriesInItsCurrentBody() throws {
+        struct Entries: AccessibilityRotorContent {
+            var body: some AccessibilityRotorContent {
+                Group {
+                    AccessibilityRotorEntry("West", id: 1)
+                    ForEach(2..<5) { index in
+                        if index.isMultiple(of: 2) {
+                            AccessibilityRotorEntry(Text("Stop \(index)"), id: index)
+                        }
+                    }
+                }
+            }
+        }
+        let host = session(Text("Trip").accessibilityRotor("Route") { Entries() })
+        let batch = frame(host, 100)
+        let details = try #require(batch.customContent.values.first)
+        #expect(details.map(\.value) == ["West", "Stop 2", "Stop 4"])
+        #expect(details.allSatisfy { $0.label == "Route" })
+        #expect(batch.reports == ["accessibilityRotor: native VoiceOver navigation"])
+    }
 }

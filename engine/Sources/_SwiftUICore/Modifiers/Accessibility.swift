@@ -545,42 +545,7 @@ public struct AccessibilitySystemRotor: Sendable {
     public static func links(visited: Bool) -> AccessibilitySystemRotor { .links }
 }
 
-public struct AccessibilityRotorEntry<ID: Hashable> {
-    let label: String
-    public init(_ label: Text, id: ID, textRange: Range<String.Index>? = nil, prepare: @escaping () -> Void = {}) { self.label = label.plainString }
-    @_disfavoredOverload public init<S: StringProtocol>(_ label: S, id: ID, textRange: Range<String.Index>? = nil, prepare: @escaping () -> Void = {}) { self.label = String(label) }
-    public init(_ label: Text, id: ID, in namespace: Namespace.ID, textRange: Range<String.Index>? = nil, prepare: @escaping () -> Void = {}) { self.label = label.plainString }
-}
-
-@resultBuilder
-public enum AccessibilityRotorContentBuilder {
-    public static func buildExpression<ID>(_ entry: AccessibilityRotorEntry<ID>) -> [String] { [entry.label] }
-    public static func buildExpression<Data, ID>(_ forEach: ForEach<Data, ID, AccessibilityRotorEntry<ID>>) -> [String] where Data: RandomAccessCollection {
-        forEach.data.map { forEach.content($0).label }
-    }
-    public static func buildBlock(_ parts: [String]...) -> [String] { parts.flatMap { $0 } }
-    public static func buildArray(_ parts: [[String]]) -> [String] { parts.flatMap { $0 } }
-    public static func buildOptional(_ part: [String]?) -> [String] { part ?? [] }
-    public static func buildEither(first: [String]) -> [String] { first }
-    public static func buildEither(second: [String]) -> [String] { second }
-}
-
 extension View {
-    @_disfavoredOverload public func accessibilityRotor<S: StringProtocol>(_ label: S, @AccessibilityRotorContentBuilder entries: () -> [String]) -> some View {
-        let entries = entries()
-        let name = String(label)
-        return _accessibility { $0.customContent.append(contentsOf: entries.map { AccessibilityCustomContentEntry(label: name, value: $0, isImportant: false) }) }
-            ._unsupported(!entries.isEmpty, "accessibilityRotor: native VoiceOver navigation")
-    }
-
-    public func accessibilityRotor(_ label: Text, @AccessibilityRotorContentBuilder entries: () -> [String]) -> some View {
-        accessibilityRotor(label.plainString, entries: entries)
-    }
-
-    public func accessibilityRotor(_ systemRotor: AccessibilitySystemRotor, @AccessibilityRotorContentBuilder entries: () -> [String]) -> some View {
-        accessibilityRotor(systemRotor.name, entries: entries)
-    }
-
     public func accessibilityRotorEntry<ID: Hashable>(id: ID, in namespace: Namespace.ID) -> some View {
         _accessibility { $0.linkedGroup = AnyHashable(id) }
     }

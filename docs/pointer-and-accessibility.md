@@ -12,4 +12,6 @@ A context menu preserves separate screen reader targets for the controls and tex
 
 Alternate input labels on an enabled control offer its activation as named accessibility actions. A screen reader can read custom content on demand. High-importance details also follow the name, and other details follow the hint. An app's own action with the same name wins. Grouped controls retain the details of their labels. Voice recognition and the set of commands a device accepts depend on its accessibility service.
 
-The engine uses a supplied activation point when it synthesizes a touch for an accessible gesture. A non-gesture target that cannot use the point reports it. Categorized actions use the category in the spoken action name. A custom rotor supplies readable entries, including text ranges and model labels. Flutter has no native VoiceOver rotor, so that navigation limitation appears in the unsupported API report.
+The engine uses a supplied activation point when it synthesizes a touch for an accessible gesture. A non-gesture target that cannot use the point reports it. Categorized actions use the category in the spoken action name. A custom rotor supplies readable entries, including text ranges and model labels.
+
+A custom `AccessibilityRotorContent` body can combine entries with `Group`, `ForEach` and conditional content. The entries appear as custom content in their current order. Flutter has no native VoiceOver rotor. The engine reports the navigation limit and leaves the entry’s `prepare` closure untouched when it reads the label.
