@@ -203,8 +203,16 @@ extension _ViewInputs {
                 env.isPhoneSheet = kind == .sheet
                 env.isPhoneCover = kind == .fullScreenCover
             }
+            if kind == .menu, let dismissParent = env.menuActionDismissal {
+                // Back dismisses one level. Selecting a leaf also closes the parent menu.
+                env.buttonDismissAction = {
+                    dismiss()
+                    dismissParent()
+                }
+            } else {
+                env.buttonDismissAction = kind == .menu || kind == .alert || kind == .confirmationDialog ? dismiss : nil
+            }
             env.buttonDismissIsMenu = kind == .menu
-            env.buttonDismissAction = kind == .menu || kind == .alert || kind == .confirmationDialog ? dismiss : nil
             return env
         }
         // A view's geometry is its place in its scroll view's content, if it is in one.
@@ -403,6 +411,11 @@ struct _PresentationContent: View {
         if kind == .menu, inputs.host.renderer.backend.interfaceFamily == .phone {
             contentInputs.environment = entry.environment.map(inputs.subgraph) { environment in
                 var menu = environment
+                // A toolbar draws only the presenter's icon. A menu needs its row titles.
+                // Individual items can still provide their own label style.
+                if menu.labelStyleBox?.identity == ObjectIdentifier(IconOnlyLabelStyle.self) {
+                    menu.labelStyleBox = nil
+                }
                 menu.menuAnchor = entry.deferredAnchor.map { $0.value } ?? entry.anchor?.value
                 return menu
             }
@@ -899,7 +912,7 @@ public struct Menu<Label: View, Content: View>: View {
         } label: {
             menuLabel
         }
-        .menuActionDismissBehavior(.disabled) // Opening a submenu leaves its parent menu available.
+        .transformEnvironment(\.menuActionDismissBehavior) { if primaryAction == nil { $0 = .disabled } }
         .modifier(_OptionalBorderless(isBorderless: isBorderless && customStyle == nil && buttonStyle != .plain))
         .modifier(_SheetModifier(isPresented: $isPresented, onDismiss: nil, content: {
             _MenuItems(content: content)

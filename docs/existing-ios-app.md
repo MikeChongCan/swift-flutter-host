@@ -57,6 +57,11 @@ the available width equally. Long labels can truncate, so prefer short names in 
 A menu picker refreshes its selected label when the parent supplies a new selection binding.
 This includes a binding whose getter reads an immutable snapshot and whose setter requests an update.
 
+Opening a submenu keeps its parent menu mounted, including in context menus. Back closes the top
+submenu. Choosing a button inside the submenu runs its action and closes the menu chain.
+Mobile menus show item titles even when the presenting toolbar shows only icons. An explicit
+`.labelStyle(.iconOnly)` on a menu item still hides its title.
+
 In a grouped form, `LabeledContent` keeps the leading label and trailing value in separate columns.
 A value built with `if let` can disappear without collapsing the label or the surrounding button.
 Multiple views from either builder stay together in their own column.
