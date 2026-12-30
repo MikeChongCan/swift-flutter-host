@@ -48,7 +48,6 @@ public enum ButtonRepeatBehavior: Sendable { case automatic, enabled, disabled }
 public enum SpringLoadingBehavior: Sendable { case automatic, enabled, disabled }
 public enum TextScale: Sendable { case `default`, secondary }
 public enum Prominence: Sendable { case standard, increased }
-public enum ScrollEdgeEffectStyle: Sendable { case automatic, hard, soft }
 public enum InspectorPlacement: Sendable { case automatic }
 
 extension View {
@@ -86,11 +85,9 @@ extension View {
     public func textScale(_ scale: TextScale, isEnabled: Bool = true) -> some View { _unsupported(isEnabled && scale != .default) }
     /// Radio-group pickers lay their options out in a row.
     public func horizontalRadioGroupLayout() -> some View { environment(\._horizontalRadioGroup, true) }
-    public func scrollEdgeEffectStyle(_ style: ScrollEdgeEffectStyle?, for edges: Edge.Set) -> some View { _unsupported(style != nil && style != .automatic) }
-    /// Scroll edge effects are the platform's (none on the AppKit backend).
-    public func scrollEdgeEffectHidden(_ hidden: Bool = true, for edges: Edge.Set = .all) -> some View { self }
-    public func backgroundExtensionEffect() -> some View { _unsupported() }
-    public func flipsForRightToLeftLayoutDirection(_ enabled: Bool) -> some View { _unsupported(enabled) }
+    public func flipsForRightToLeftLayoutDirection(_ enabled: Bool) -> some View {
+        layoutDirectionBehavior(enabled ? .mirrors : .fixed)
+    }
     public func symbolVariableValueMode(_ mode: SymbolVariableValueMode?) -> some View { _unsupported(mode != nil) }
     public func symbolColorRenderingMode(_ mode: SymbolColorRenderingMode?) -> some View { _unsupported(mode != nil) }
 

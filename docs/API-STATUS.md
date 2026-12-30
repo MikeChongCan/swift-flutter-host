@@ -8,12 +8,12 @@ Made by `tools/api-status.sh`; do not edit by hand. Compared with the public, no
 
 | | Declared |
 |---|---|
-| View modifiers, by name (`padding`) | **378 of 403 (94%)** |
-| of these, modifiers that compile but **do nothing** | 13, of which 12 are reported to the app |
-| View modifiers, each form (`padding(_:_:)`) | 529 of 556 (95%) |
-| Views (types that conform to `View`) | **97 of 120 (81%)** |
-| All types and protocols | 598 of 726 (82%) |
-| Their members: functions, properties, initializers | 2709 of 4645 (58%) |
+| View modifiers, by name (`padding`) | **381 of 403 (95%)** |
+| of these, modifiers that compile but **do nothing** | 8, of which 8 are reported to the app |
+| View modifiers, each form (`padding(_:_:)`) | 533 of 556 (96%) |
+| Views (types that conform to `View`) | **98 of 120 (82%)** |
+| All types and protocols | 601 of 726 (83%) |
+| Their members: functions, properties, initializers | 2727 of 4645 (59%) |
 
 A form counts when its name and argument labels are the same. Two forms that differ only in types count as one. Members that the engine gives in another way (for example from a protocol) count as missing, so the last row is a lower limit. The engine is read as built for macOS, plus the UIKit bridge re-exported on Android, Linux and Windows and the types and modifiers specific to other systems.
 
@@ -170,8 +170,8 @@ A form counts when its name and argument labels are the same. Two forms that dif
 | Text, keyboard, input | 45 of 47 (96%) |
 | Gestures, focus, drag, hover | 34 of 37 (92%) |
 | Animation and transitions | 13 of 13 (100%) |
-| Drawing and effects | 50 of 54 (93%) |
-| Layout | 21 of 23 (91%) |
+| Drawing and effects | 52 of 54 (96%) |
+| Layout | 22 of 23 (96%) |
 | Control styles | 28 of 28 (100%) |
 | Life cycle, data, others | 39 of 47 (83%) |
 
@@ -201,15 +201,15 @@ A form counts when its name and argument labels are the same. Two forms that dif
 
 </details>
 
-<details><summary>Modifiers, Drawing and effects: 4</summary>
+<details><summary>Modifiers, Drawing and effects: 2</summary>
 
-`allowedDynamicRange`, `glassEffectTransition`, `glassEffectUnion`, `materialActiveAppearance`
+`allowedDynamicRange`, `materialActiveAppearance`
 
 </details>
 
-<details><summary>Modifiers, Layout: 2</summary>
+<details><summary>Modifiers, Layout: 1</summary>
 
-`containerCornerOffset`, `layoutDirectionBehavior`
+`containerCornerOffset`
 
 </details>
 
@@ -219,21 +219,21 @@ A form counts when its name and argument labels are the same. Two forms that dif
 
 </details>
 
-<details><summary>Views: 23</summary>
+<details><summary>Views: 22</summary>
 
-`DebugReplaceableView`, `DefaultDocumentGroupLaunchActions`, `DefaultGlassEffectShape`, `DocumentLaunchView`, `EditableCollectionContent`, `FillShapeView`, `GroupElementsOfContent`, `GroupSectionsOfContent`, `LabeledControlGroupContent`, `LabeledToolbarItemGroupContent`, `OffsetShape`, `OutlineSubgroupChildren`, `PresentedWindowContent`, `RotatedShape`, `RoundedRectangularShape`, `ScaledShape`, `ShapeView`, `StrokeBorderShapeView`, `StrokeShapeView`, `SubscriptionView`, `TextInputBorderShape`, `TransformedShape`, `TupleContent`
-
-</details>
-
-<details><summary>Other types: 105</summary>
-
-`AXChartDescriptorRepresentable`, `AccessibilityAttachmentModifier`, `AccessibilityRotorContent`, `Animatable()`, `AnimatableIgnored()`, `AnimatableValues`, `AnyScrollTargetBehavior`, `AssistiveAccess`, `AttributedTextFormatting`, `AttributedTextFormattingDefinition`, `AttributedTextValueConstraint`, `AutomaticPresentationSizing`, `ColorMatrix`, `ControlWidget`, `ControlWidgetConfiguration`, `ControlWidgetConfigurationBuilder`, `ControlWidgetTemplate`, `ControlWidgetTemplateBuilder`, `DefaultToolbarItem`, `DismissBehavior`, `Document`, `DocumentBaseBox`, `DocumentConfiguration`, `DocumentCreationContext`, `DocumentCreationSource`, `DocumentGroupLaunchScene`, `DocumentLaunchGeometryProxy`, `DocumentReadConfiguration`, `DocumentReader`, `EditActions`, `EmptyContent`, `EmptyControlWidgetConfiguration`, `EmptyControlWidgetTemplate`, `EmptyWidgetConfiguration`, `EnvironmentalModifier`, `ExternalNonInteractiveAccessory`, `FetchRequest`, `FetchedResults`, `FileWrapperDocumentReader`, `FillShapeStyle`, `FittedPresentationSizing`, `FixedTextVariant`, `FormPresentationSizing`, `GestureStateGesture`, `GlassEffectTransition`, `GridLayout`, `HandGestureShortcut`, `HierarchicalShapeStyleModifier`, `ImagePaint`, `IndexedIdentifierCollection`, `InterfaceOrientation`, `LayoutDirectionBehavior`, `LimitedAvailabilityConfiguration`, `LinkShapeStyle`, `MaterialActiveAppearance`, `NavigationSplitViewStyleConfiguration`, `PagePresentationSizing`, `PencilDoubleTapGestureValue`, `PencilHoverPose`, `PencilPreferredAction`, `PencilSqueezeGesturePhase`, `PencilSqueezeGestureValue`, `PreferredColorSchemeKey`, `PresentationSizingContext`, `PresentationSizingRoot`, `Preview(_:traits:_:body:)`, `Preview(_:traits:arguments:body:)`, `ReadableDocument`, `RectangleCornerInsets`, `RoundedRectangularShapeCorners`, `SceneAccessoryContent`, `ScrollContentOffsetAdjustmentBehavior`, `ScrollInputBehavior`, `ScrollInputKind`, `ScrollTargetBehaviorProperties`, `ScrollTargetBehaviorPropertiesContext`, `SectionedFetchRequest`, `SectionedFetchResults`, `SelectionShapeStyle`, `ShapeRole`, `SizeDependentTextVariant`, `SpacerSizing`, `State()`, `State(initialValue:)`, `State(wrappedValue:)`, `SymbolEffectTransition`, `SystemFormatStyle`, `TextAttribute`, `TextProxy`, `TextRenderer`, `TextVariantPreference`, `TimeDataSource`, `ToolbarCustomizationBehavior`, `ToolbarCustomizationOptions`, `ToolbarItemVisibilityPriority`, `ToolbarLabelStyle`, `UIHostingSceneDelegate`, `UITraitBridgedEnvironmentKey`, `URLDocumentConfiguration`, `Widget`, `WidgetBundle`, `WidgetBundleBuilder`, `WidgetConfiguration`, `WindowBackgroundShapeStyle`, `WindowManagerRole`
+`DebugReplaceableView`, `DefaultDocumentGroupLaunchActions`, `DocumentLaunchView`, `EditableCollectionContent`, `FillShapeView`, `GroupElementsOfContent`, `GroupSectionsOfContent`, `LabeledControlGroupContent`, `LabeledToolbarItemGroupContent`, `OffsetShape`, `OutlineSubgroupChildren`, `PresentedWindowContent`, `RotatedShape`, `RoundedRectangularShape`, `ScaledShape`, `ShapeView`, `StrokeBorderShapeView`, `StrokeShapeView`, `SubscriptionView`, `TextInputBorderShape`, `TransformedShape`, `TupleContent`
 
 </details>
 
-<details><summary>Modifiers that are there, but not in every form: 1</summary>
+<details><summary>Other types: 103</summary>
 
-`backgroundExtensionEffect`
+`AXChartDescriptorRepresentable`, `AccessibilityAttachmentModifier`, `AccessibilityRotorContent`, `Animatable()`, `AnimatableIgnored()`, `AnimatableValues`, `AnyScrollTargetBehavior`, `AssistiveAccess`, `AttributedTextFormatting`, `AttributedTextFormattingDefinition`, `AttributedTextValueConstraint`, `AutomaticPresentationSizing`, `ColorMatrix`, `ControlWidget`, `ControlWidgetConfiguration`, `ControlWidgetConfigurationBuilder`, `ControlWidgetTemplate`, `ControlWidgetTemplateBuilder`, `DefaultToolbarItem`, `DismissBehavior`, `Document`, `DocumentBaseBox`, `DocumentConfiguration`, `DocumentCreationContext`, `DocumentCreationSource`, `DocumentGroupLaunchScene`, `DocumentLaunchGeometryProxy`, `DocumentReadConfiguration`, `DocumentReader`, `EditActions`, `EmptyContent`, `EmptyControlWidgetConfiguration`, `EmptyControlWidgetTemplate`, `EmptyWidgetConfiguration`, `EnvironmentalModifier`, `ExternalNonInteractiveAccessory`, `FetchRequest`, `FetchedResults`, `FileWrapperDocumentReader`, `FillShapeStyle`, `FittedPresentationSizing`, `FixedTextVariant`, `FormPresentationSizing`, `GestureStateGesture`, `GridLayout`, `HandGestureShortcut`, `HierarchicalShapeStyleModifier`, `ImagePaint`, `IndexedIdentifierCollection`, `InterfaceOrientation`, `LimitedAvailabilityConfiguration`, `LinkShapeStyle`, `MaterialActiveAppearance`, `NavigationSplitViewStyleConfiguration`, `PagePresentationSizing`, `PencilDoubleTapGestureValue`, `PencilHoverPose`, `PencilPreferredAction`, `PencilSqueezeGesturePhase`, `PencilSqueezeGestureValue`, `PreferredColorSchemeKey`, `PresentationSizingContext`, `PresentationSizingRoot`, `Preview(_:traits:_:body:)`, `Preview(_:traits:arguments:body:)`, `ReadableDocument`, `RectangleCornerInsets`, `RoundedRectangularShapeCorners`, `SceneAccessoryContent`, `ScrollContentOffsetAdjustmentBehavior`, `ScrollInputBehavior`, `ScrollInputKind`, `ScrollTargetBehaviorProperties`, `ScrollTargetBehaviorPropertiesContext`, `SectionedFetchRequest`, `SectionedFetchResults`, `SelectionShapeStyle`, `ShapeRole`, `SizeDependentTextVariant`, `SpacerSizing`, `State()`, `State(initialValue:)`, `State(wrappedValue:)`, `SymbolEffectTransition`, `SystemFormatStyle`, `TextAttribute`, `TextProxy`, `TextRenderer`, `TextVariantPreference`, `TimeDataSource`, `ToolbarCustomizationBehavior`, `ToolbarCustomizationOptions`, `ToolbarItemVisibilityPriority`, `ToolbarLabelStyle`, `UIHostingSceneDelegate`, `UITraitBridgedEnvironmentKey`, `URLDocumentConfiguration`, `Widget`, `WidgetBundle`, `WidgetBundleBuilder`, `WidgetConfiguration`, `WindowBackgroundShapeStyle`, `WindowManagerRole`
+
+</details>
+
+<details><summary>Modifiers that are there, but not in every form: 0</summary>
+
+none
 
 </details>
 
@@ -241,16 +241,16 @@ A form counts when its name and argument labels are the same. Two forms that dif
 
 The engine takes these and gives the view back unchanged. A debug build shows a banner with their names, a release build logs each one once. A value that asks for what happens anyway, like `navigationBarBackButtonHidden(false)`, is not reported.
 
-<details><summary>Modifiers, reported: 12</summary>
+<details><summary>Modifiers, reported: 8</summary>
 
-`accessibilityChartDescriptor`, `backgroundExtensionEffect`, `flipsForRightToLeftLayoutDirection`, `glassEffectID`, `invalidatableContent`, `scrollEdgeEffectStyle`, `symbolColorRenderingMode`, `symbolVariableValueMode`, `textScale`, `textSelectionAffinity`, `typesettingLanguage`, `writingDirection`
+`accessibilityChartDescriptor`, `invalidatableContent`, `symbolColorRenderingMode`, `symbolVariableValueMode`, `textScale`, `textSelectionAffinity`, `typesettingLanguage`, `writingDirection`
 
 </details>
 
 These say nothing. They turn off an effect that the engine does not have, so there is nothing to report.
 
-<details><summary>Modifiers, silent: 1</summary>
+<details><summary>Modifiers, silent: 0</summary>
 
-`scrollEdgeEffectHidden`
+none
 
 </details>

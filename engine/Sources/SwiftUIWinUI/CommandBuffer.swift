@@ -379,6 +379,8 @@ extension ByteWriter {
         case .blendMode(let mode): u8(13); u8(Self.blendMode(mode))
         case .contentShape(let path): u8(14); self.path(path)
         case .shaderEffect: u8(9); UnsupportedNotes.shared.add("Shader effects require the Flutter renderer")
+        case .backgroundExtension: u8(9); UnsupportedNotes.shared.add("backgroundExtensionEffect requires the Flutter renderer")
+        case .glassSurface: u8(9); UnsupportedNotes.shared.add("Glass surfaces require the Flutter renderer")
         }
     }
 

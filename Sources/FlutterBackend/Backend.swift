@@ -10,6 +10,7 @@ private enum LayerLimitation: String {
     case shadow = "shadow on", blur = "blur on", mask = "mask on"
     case blend = "blendMode on", group = "compositingGroup with"
     case shader = "shader effect on"
+    case backgroundExtension = "backgroundExtensionEffect on", scrollEdgeEffects = "scroll edge effects on"
 }
 
 /// A node of Dart's scene. Dart is told to destroy it with the next batch after the last reference is gone.
@@ -65,6 +66,7 @@ public final class FlutterBackend: RenderBackend {
     var hasReplacements: Bool { !replacements.isEmpty || !digitAnimations.isEmpty }
 
     private var nextID: Int32 = 1
+    private var glassTokens = GlassWireTokens()
     private var operations = ByteWriter()
     private var operationCount: UInt32 = 0
     private struct WeakNode { weak var node: SceneNode? }
@@ -284,6 +286,8 @@ public final class FlutterBackend: RenderBackend {
         case .effect(.compositingGroup): .compositingGroup
         case .effect(.blendMode): .blend
         case .effect(.shaderEffect): .shaderEffect
+        case .effect(.backgroundExtension): .backgroundExtension
+        case .effect(.glassSurface): .glassSurface
         case .effect(.transform): .transform
         case .effect(.projection): .projection
         case .effect(.opacity): .opacity
@@ -502,6 +506,7 @@ public final class FlutterBackend: RenderBackend {
     }
 
     private func writeContent(of view: SceneNode, node: RenderNode) {
+        if view.kind != .glassSurface { glassTokens.remove(node: view.id) }
         if view.kind == .text || view.displayedNumber != nil { updateDigits(view, node) }
         var drawingIDs: [ObjectIdentifier: Int32] = [:]
         let picture: Picture? = if case .image(let image) = node.content, view.kind != .gesture { self.picture(of: image) } else { nil }
@@ -687,6 +692,14 @@ public final class FlutterBackend: RenderBackend {
             if scroll.scrollRequestID != view.scrollRequest, node.contentAnimation != nil { report("scrollTo: its animation", node) }
             view.scrollRequest = scroll.scrollRequestID
             operations.scroll(scroll)
+            if let effects = scroll.edgeEffects {
+                begin(.scrollEdgeEffects, view.id)
+                operations.color(effects.color)
+                for band in [effects.top, effects.left, effects.bottom, effects.right] {
+                    operations.u8(band.style.rawValue)
+                    operations.f32(band.width)
+                }
+            }
         case .effect(.blur(let radius, let opaque)):
             operations.f32(radius)
             operations.bool(opaque)
@@ -696,6 +709,11 @@ public final class FlutterBackend: RenderBackend {
             operations.u8(Wire.blendCode(mode) ?? 0)
         case .effect(.shaderEffect(let effects)):
             operations.shaderEffects(effects)
+        case .effect(.backgroundExtension(let insets)):
+            for inset in [insets.top, insets.leading, insets.bottom, insets.trailing] { operations.f32(inset) }
+        case .effect(.glassSurface(let glass)):
+            let shape = glassTokens.shape(glass.shape), union = glassTokens.union(glass.union, node: view.id)
+            operations.glass(glass, shape: shape, union: union)
         case .effect(.shadow(let shadow)):
             operations.dropShadow(shadow)
         case let .effect(.transform(offset, scale, degrees, anchor)):
@@ -750,6 +768,8 @@ public final class FlutterBackend: RenderBackend {
         case .effect(.mask): .mask
         case .effect(.blendMode(let mode)) where mode != .normal: .blend
         case .effect(.shaderEffect): .shader
+        case .effect(.backgroundExtension(let insets)) where insets != EdgeInsets(): .backgroundExtension
+        case .scrollView(let scroll) where scroll.edgeEffects != nil: .scrollEdgeEffects
         case .effect(.compositingGroup): .group
         default: nil
         }
@@ -989,6 +1009,7 @@ public final class FlutterBackend: RenderBackend {
     /// The changes since the last batch, nil without any. The caller owns the bytes: nothing here can drop them (plan, rule 8).
     func takeBatch(session: Int32, frame: UInt32) -> [UInt8]? {
         for id in released.take() {
+            glassTokens.remove(node: id)
             nodes[id] = nil
             shortcutNodes.remove(id)
             begin(.destroy, id)

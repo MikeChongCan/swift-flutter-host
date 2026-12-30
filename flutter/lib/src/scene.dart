@@ -9,12 +9,14 @@ import 'package:flutter/widgets.dart' show Axis, Matrix4, VoidCallback;
 
 import 'draw_effects.dart';
 import 'drawing.dart';
+import 'glass.dart';
 import 'image.dart';
 import 'semantics.dart';
 import 'services.dart';
 import 'shader.dart';
 import 'shape.dart';
 import 'text.dart';
+import 'viewport_effects.dart';
 
 enum NodeKind {
   container(0),
@@ -229,6 +231,9 @@ class SceneNode {
   SceneLayer? layer;
   List<WireShaderEffect> shaderEffects = const [];
   WirePaint? textPaint;
+  BackgroundExtension? backgroundExtension;
+  ScrollEdgeEffects? scrollEdges;
+  GlassEffect? glass;
   bool get isMaskSource => layer?.kind == LayerKind.maskSource;
   bool get inMaskSource {
     for (SceneNode? n = this; n != null; n = n.parent) {
@@ -456,7 +461,8 @@ class SceneNode {
   }
 
   /// What cuts the children, in its own coordinates.
-  ui.Path? get _childClip => scroll?.clips == true ? (ui.Path()..addRect(ui.Offset.zero & frame.size)) : _placedClip;
+  ui.Path? get _childClip => scroll?.clips == true || backgroundExtension != null
+      ? (ui.Path()..addRect(ui.Offset.zero & frame.size)) : _placedClip;
 
   ui.Rect? get childClipBounds => _childClip?.getBounds();
 
@@ -670,6 +676,35 @@ class Scene {
   final _scrolls = <SceneNode>{};
   final _gestures = <SceneNode>{};
   final _sheets = <SceneNode>{};
+  final _glassNodes = <SceneNode>{};
+  bool get hasGlassSurfaces => _glassNodes.isNotEmpty;
+  Map<int, GlassSurface> _glassFrame = const {};
+
+  Map<int, GlassSurface> _composeGlass() {
+    if (!hasGlassSurfaces) return const {};
+    final members = <GlassMember>[];
+    final button = heldButton.value;
+    final pressedBounds = button == null ? null : MatrixUtils.transformRect(button.toScene, ui.Offset.zero & button.frame.size);
+    void visit(SceneNode node, int presentation, double opacity) {
+      if (node.isMaskSource || opacity <= 0) return;
+      final visible = opacity * node.totalOpacity;
+      final scope = node.kind == NodeKind.sheet ? node.id : presentation;
+      if (node.glass case final glass? when visible > 0 && !node.frame.isEmpty) {
+        final path = glass.path.inSize(glass.pathSize, node.frame.size).path.transform(node.toScene.storage);
+        final bounds = path.getBounds();
+        if (node.hasFiniteBounds(bounds) && !bounds.isEmpty) {
+          members.add((id: node.id, effect: glass, path: path, clip: node.visibleArea, opacity: visible,
+              progress: node.opacity.clamp(0.0, 1.0), presentation: scope,
+              pressed: glass.interactive && pressedBounds?.overlaps(bounds) == true));
+        }
+      }
+      for (final child in node.children) {
+        visit(child, scope, visible);
+      }
+    }
+    visit(root, 0, 1);
+    return glassSurfaces(members);
+  }
   // Only a single, vertically translated card can reuse the page below.
   // Stacked sheets may themselves be part of another glass backdrop.
   SceneNode? get singleSheet => _sheets.length == 1 ? _sheets.single : null;
@@ -798,6 +833,7 @@ class Scene {
         _gestures.remove(node);
         _dragSources.remove(node);
         _sheets.remove(node);
+        _glassNodes.remove(node);
         _movingRows.remove(node);
         keyHandlers.remove(id);
         _focusable.remove(node);
@@ -845,6 +881,8 @@ class Scene {
       case 0xa5:
         node.help = reader.string();
         _pointerTargets.add(node);
+      case 0xa8:
+        node.scrollEdges = ScrollEdgeEffects.read(reader);
       case 0xa3:
         final action = reader.u8();
         if (action == 0) {
@@ -882,6 +920,10 @@ class Scene {
   void _content(SceneNode node, WireReader reader, {bool fromData = false}) {
     if (_focusable.remove(node)) node.wantsFocus = null;
     final code = reader.u8();
+    node.backgroundExtension = code == 0x6c ? BackgroundExtension.read(reader) : null;
+    node.glass = code == 0x6d ? GlassEffect.read(reader) : null;
+    if (node.glass == null) { _glassNodes.remove(node); } else { _glassNodes.add(node); }
+    node.scrollEdges = null;
     node.layer = code >= 0x64 && code <= 0x68 ? SceneLayer.read(code, reader) : null;
     _plusDarkerNodes.remove(node);
     if (node.layer?.plusDarker == true) {
@@ -893,7 +935,7 @@ class Scene {
     node.shadow = code == 0x62 || code == 0x63 || node.innerShadow ? DropShadow.read(reader) : null;
     node
       ..kind = switch (code) {
-        0x62 || >= 0x64 && <= 0x69 => NodeKind.container,
+        0x62 || >= 0x64 && <= 0x69 || 0x6c || 0x6d => NodeKind.container,
         0x63 || 0x6a => NodeKind.shape,
         0x6b => NodeKind.text,
         0x90 => NodeKind.gesture,
@@ -1183,6 +1225,7 @@ class Scene {
     Set<int> childIds,
     void Function(SceneNode, double) paintChild, {
     void Function(SceneNode)? paintBackdrop,
+    void Function(SceneNode, GlassSurface)? paintGlass,
     VoidCallback? splitSheet,
     List<Object?>? Function()? backdropInputs,
     ui.Size? viewport,
@@ -1190,11 +1233,13 @@ class Scene {
   }) {
     final initial = canvas();
     final backdrop = hasGlassSheets ? paintBackdrop : null;
-    _draw(initial, childIds.isEmpty && backdrop == null && splitSheet == null
-        ? null : _EmbeddedChildren(canvas, childIds, paintChild, backdrop, splitSheet), backdropInputs, viewport, background);
+    final glass = hasGlassSurfaces ? paintGlass : null;
+    _draw(initial, childIds.isEmpty && backdrop == null && splitSheet == null && glass == null
+        ? null : _EmbeddedChildren(canvas, childIds, paintChild, backdrop, splitSheet, paintGlass: glass), backdropInputs, viewport, background);
   }
 
   void _draw(ui.Canvas canvas, _EmbeddedChildren? embedded, [List<Object?>? Function()? inputs, ui.Size? viewport, ui.Color? background]) {
+    _glassFrame = _composeGlass();
     // Paint the lifted branch last up to its scroll viewport. Keep the scene's
     // child order intact for accessibility, hit testing and the next frame.
     final lifted = _movingRows.isEmpty ? null : <SceneNode, SceneNode>{};
@@ -1219,10 +1264,12 @@ class Scene {
         final compositor = _EmbeddedChildren(() => surface.canvas, const {}, (_, _) {}, null, null, surface: surface);
         _paint(surface.canvas, root, 1, ui.Offset.zero, lifted, compositor, inputs);
         surface.paint(canvas);
+        _glassFrame = const {};
         return;
       }
     }
     _paint(canvas, root, 1, ui.Offset.zero, lifted, embedded, inputs);
+    _glassFrame = const {};
   }
 
   double _edge(double value) {
@@ -1283,6 +1330,17 @@ class Scene {
         WireShaderEffect.prepare(node.shaderEffects, node.frame.size);
     final layerCount = (node.layer?.active == true ? 1 : 0) + shaderFilters.length;
     final isolated = layerCount > 0;
+    if (_glassFrame[node.id] case final glass?) {
+      final drawGlass = embedded?.paintGlass;
+      if (drawGlass != null && embedded!.canSplitEffects) {
+        canvas = embedded.paint(canvas, () => drawGlass(node, glass));
+      } else {
+        if (drawGlass != null) _reportRenderingError('glassEffect: backdrop cannot cross an isolated effect', onDrawingError);
+        final parent = node.parent;
+        final inverse = parent == null ? null : Matrix4.tryInvert(parent.childrenToScene);
+        if (parent == null || inverse != null) glass.paint(canvas, inverse == null ? glass.path : glass.path.transform(inverse.storage));
+      }
+    }
     if (embedded != null && node.sheetGlassRadius != null && !node.frame.isEmpty) {
       final backdrop = embedded.paintBackdrop;
       if (backdrop != null) canvas = embedded.paint(canvas, () => backdrop(node));
@@ -1297,7 +1355,7 @@ class Scene {
     final origin = parentOrigin == null || node.isTransformed ? null : parentOrigin + position;
     var size = node.frame.size;
     var shift = ui.Offset.zero;
-    if (origin != null && (node.drawsItself || node._clip != null || node.kind == NodeKind.scroll)) {
+    if (origin != null && (node.drawsItself || node._clip != null || node.backgroundExtension != null || node.kind == NodeKind.scroll)) {
       (shift, size) = _snap(origin, size);
     }
     void begin(ui.Canvas target) {
@@ -1317,11 +1375,14 @@ class Scene {
     // where it affects a drawing operation, clip or compositing group.
     final trace = inputs?.call();
     final front = lifted?[node];
-    final contributes = trace != null && (node.drawsItself || node._clip != null || isolated ||
+    final contributes = trace != null && (node.drawsItself || node._clip != null || node.backgroundExtension != null || isolated ||
         node.shadow != null || node.scroll?.clips == true || front?.gesture?.isMoving == true);
     if (contributes) {
       trace.add((node.kind, size, inheritedOpacity, node._clip, node.shadow, node.layer,
           node.scroll?.clips, front?.frame, origin == null ? node.toScene : origin + shift));
+      if (node.backgroundExtension != null || node.scrollEdges != null) {
+        trace.add((node.backgroundExtension, node.scrollEdges, node.scrollOffset));
+      }
       if (node.shaderEffects.isNotEmpty || node.shape?.hasFragment == true || node.drawing != null || node.textPaint != null) {
         trace.add((node.shaderEffects, _shaderRevision));
       }
@@ -1366,7 +1427,15 @@ class Scene {
     }
     // The stationary row clip encloses the moving gesture node. Cast the
     // shadow before clipping the contents, still inside the scroll viewport.
-    final outline = node._clip?.inSize(node.frame.size, size).path;
+    final backgroundCopies = node.backgroundExtension;
+    if (backgroundCopies != null && !backgroundCopies.paint(canvas, size, pixelRatio, (local) {
+      for (final child in node.children) {
+        _paint(local, child, opacity, origin, lifted, null, null);
+      }
+    })) {
+      _reportRenderingError('backgroundExtensionEffect: view exceeds the capture size limit', onDrawingError);
+    }
+    final outline = backgroundCopies == null ? node._clip?.inSize(node.frame.size, size).path : (ui.Path()..addRect(ui.Offset.zero & size));
     if (front?.gesture?.isMoving == true) {
       final paint = ui.Paint()
         ..color = ui.Color.fromRGBO(0, 0, 0, 0.18 * opacity)
@@ -1453,6 +1522,21 @@ class Scene {
         if (child != front && child != mask) canvas = _paint(canvas, child, opacity, childOrigin, lifted, embedded, inputs);
       }
       if (front != null && front != mask) canvas = _paint(canvas, front, opacity, childOrigin, lifted, embedded, inputs);
+      if (node.scrollEdges case final edges? when node.scroll != null) {
+        final extent = node.scroll!.extent;
+        final scrollable = ui.Size(math.max(0, extent.width - size.width), math.max(0, extent.height - size.height));
+        canvas.save();
+        canvas.translate(node.scrollOffset.dx + shift.dx, node.scrollOffset.dy + shift.dy);
+        edges.paint(canvas, size, node.scrollOffset, scrollable, (local) {
+          local.save();
+          local.translate(-node.scrollOffset.dx - shift.dx, -node.scrollOffset.dy - shift.dy);
+          for (final child in node.children) {
+            _paint(local, child, opacity, childOrigin, lifted, null, null);
+          }
+          local.restore();
+        });
+        canvas.restore();
+      }
       embedded?.ancestors.removeLast();
       finish(canvas);
     } else {
@@ -1488,16 +1572,18 @@ class Scene {
 }
 
 class _EmbeddedChildren {
-  _EmbeddedChildren(this.canvasForScene, this.ids, this.paintChild, this.paintBackdrop, this.splitSheet, {this.surface});
+  _EmbeddedChildren(this.canvasForScene, this.ids, this.paintChild, this.paintBackdrop, this.splitSheet, {this.surface, this.paintGlass});
   final VoidCallback? splitSheet;
   final ui.Canvas Function() canvasForScene;
   final Set<int> ids;
   final void Function(SceneNode, double) paintChild;
   final void Function(SceneNode)? paintBackdrop;
+  final void Function(SceneNode, GlassSurface)? paintGlass;
   final PlusDarkerSurface? surface;
   final ancestors = <({void Function(ui.Canvas) resume, void Function(ui.Canvas) finish, bool isolated})>[];
 
-  bool get canComposite => surface != null && !ancestors.any((ancestor) => ancestor.isolated);
+  bool get canSplitEffects => !ancestors.any((ancestor) => ancestor.isolated);
+  bool get canComposite => surface != null && canSplitEffects;
 
   ui.Canvas composite(ui.Canvas previous, void Function(ui.Canvas) draw) => paint(previous, () {
     surface!.composite((source) {

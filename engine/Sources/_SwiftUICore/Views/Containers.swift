@@ -23,6 +23,7 @@ public struct ScrollView<Content: View>: View {
         let axes = Attribute<Axis.Set>(inputs.subgraph, isEqual: { $0 == $1 }) { view.attribute.value.axes }
         let geometry = inputs.geometry
         let phone = inputs.host.renderer.backend.interfaceFamily == .phone
+        let supportsEdgeEffects = inputs.host.renderer.backend.supportsCompositing
         let safeInsets = Attribute<EdgeInsets>(inputs.subgraph, isEqual: { $0 == $1 }) {
             var edges = Edge.Set.all
             if phone {
@@ -55,6 +56,10 @@ public struct ScrollView<Content: View>: View {
             let env = environment.value
             let configuration = env.scrollConfiguration
             let margins = margins.value
+            let insets = safeInsets.value
+            let scrollEdges = env.scrollEdgeEffects.resolve(insets: insets, axes: axes.value, direction: env.layoutDirection,
+                                                            color: (env.colorScheme == .dark ? Color.black : .white).resolve(in: env))
+            if !supportsEdgeEffects, scrollEdges != nil { UnsupportedNotes.shared.add("scrollEdgeEffectStyle: requires Flutter rendering") }
             return .scrollView(ResolvedScrollView(
                 axes: axes.value,
                 contentSize: CGSize(width: placed.size.width + margins.trailing, height: placed.size.height + margins.bottom),
@@ -77,7 +82,8 @@ public struct ScrollView<Content: View>: View {
                     ? PhoneMetrics.Bar.largeTitleHeight(env.dynamicTypeSize) - PhoneMetrics.inlineBarGap : 0,
                 animatesScrollRequest: currentRequest.animated,
                 dismissesKeyboard: configuration.dismissesKeyboard,
-                indicatorInsets: safeInsets.value
+                indicatorInsets: insets,
+                edgeEffects: supportsEdgeEffects ? scrollEdges : nil
             ))
         }
         var actions = RenderActions()

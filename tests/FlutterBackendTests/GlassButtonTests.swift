@@ -12,6 +12,8 @@ extension SessionTests {
         let controls = frame(pair, 100)
         #expect(controls.texts.values.filter { $0 == "Save" }.count == 2)
         #expect(controls.buttons.count == 2)
+        #expect(controls.glassSurfaces.count == 2)
+        #expect(controls.glassSurfaces.allSatisfy { $0.variant == 0 && $0.flags & 4 != 0 })
         #expect(controls.reports.isEmpty)
         pair.tearDown()
 
@@ -40,6 +42,41 @@ extension SessionTests {
         }
     }
 
+    @Test func glassIdentityMovesTheReplacingSurfaceFromItsPreviousBounds() throws {
+        struct Replacement: View {
+            @Namespace private var space
+            @State private var wide = false
+            var body: some View {
+                VStack {
+                    GlassEffectContainer {
+                        if wide {
+                            Color.clear.frame(width: 160, height: 44)
+                                .glassEffect().glassEffectID("control", in: space)
+                        } else {
+                            Color.clear.frame(width: 60, height: 44)
+                                .glassEffect().glassEffectID("control", in: space)
+                        }
+                    }
+                    Button("Change") { withAnimation(.linear(duration: 1)) { wide.toggle() } }
+                }
+            }
+        }
+        let host = session(Replacement())
+        defer { host.tearDown() }
+        let initial = frame(host, 100)
+        let button = try #require(initial.buttons.first)
+        let old = try #require(initial.kinds.first { $0.value == .glassSurface }?.key)
+        #expect(initial.frames[old]?.width == 60)
+        host.handle(.primary, node: button, a: 0)
+        let start = frame(host, 101)
+        let new = try #require(start.kinds.first { $0.value == .glassSurface }?.key)
+        #expect(new != old)
+        #expect(start.frames[new]?.width == 60)
+        let size = try #require(frame(host, 101.5).frames[new])
+        #expect(abs(size.width - 110) < 1)
+        #expect(frame(host, 102).frames[new]?.width == 160)
+    }
+
     @Test func glassButtonsRespectRoleAndDisableInteraction() throws {
         var count = 0
         let host = session(Button("Remove", role: .destructive) { count += 1 }
@@ -47,6 +84,8 @@ extension SessionTests {
         defer { host.tearDown() }
         let result = frame(host, 100)
         #expect(result.opacities.contains(0.5))
+        #expect(result.glassSurfaces.count == 1)
+        #expect(result.glassSurfaces.first.map { $0.flags & 4 } == 0)
         #expect(result.shapes.contains { ($0.fill ?? 0) & 0x00ff0000 == 0x00ff0000 && ($0.fill ?? 0) & 0x000000ff < 100 })
         let id = try #require(result.buttons.first)
         host.handle(.pressed, node: id, a: 1)

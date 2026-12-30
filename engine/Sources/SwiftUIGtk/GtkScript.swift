@@ -753,6 +753,8 @@ enum GtkScript {
             case .colorFilter: name = "ColorFilter"
             case .blendMode: name = "BlendMode"
             case .shaderEffect: name = "ShaderEffect"
+            case .backgroundExtension: name = "BackgroundExtension"
+            case .glassSurface: name = "GlassSurface"
             case .contentShape: name = "ContentShape"
             }
             return name + suffix

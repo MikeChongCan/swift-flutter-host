@@ -354,6 +354,12 @@ final class GtkNode {
         case .shaderEffect:
             UnsupportedNotes.shared.add("Shader effects require the Flutter renderer")
             drawChildren(cr, backend: backend)
+        case .backgroundExtension:
+            UnsupportedNotes.shared.add("backgroundExtensionEffect requires the Flutter renderer")
+            drawChildren(cr, backend: backend)
+        case .glassSurface:
+            UnsupportedNotes.shared.add("Glass surfaces require the Flutter renderer")
+            drawChildren(cr, backend: backend)
         case .maskSource, .blur, .compositingGroup, .group, .tapTarget, .transform, .projection, .pointer, .contentShape:
             drawChildren(cr, backend: backend)
         }

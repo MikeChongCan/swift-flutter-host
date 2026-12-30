@@ -7,7 +7,7 @@ import _SwiftUICore
 enum Wire {
     static let magic: UInt32 = 0x3142_4653 // "SFB1"
     static let major: UInt16 = 2
-    static let minor: UInt16 = 8
+    static let minor: UInt16 = 9
 
     /// The byte before a text's spacing. Each feature has its own bit; `_TextFlag` in text.dart has the same list.
     enum TextFlag {
@@ -58,6 +58,7 @@ enum Wire {
         case numericText
         /// A node listening for pointer entry, movement or exit. Help text can change independently.
         case hover = 0xa4, help
+        case scrollEdgeEffects = 0xa8
         case spokenTransferPoints = 0xaa
     }
 
@@ -106,6 +107,8 @@ enum Wire {
         case shaderEffect = 0x69
         case innerShadowedShape = 0x6a
         case textWithPaint = 0x6b
+        case backgroundExtension = 0x6c
+        case glassSurface = 0x6d
         case drawing = 0x78
         case texture = 0x79
         /// A phone sheet's drag surface, with the distance to its largest detent.

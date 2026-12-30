@@ -345,23 +345,6 @@ extension DatePickerStyle where Self == StepperFieldDatePickerStyle { public sta
 extension DatePickerStyle where Self == CompactDatePickerStyle { public static var compact: CompactDatePickerStyle { .init() } }
 extension DatePickerStyle where Self == GraphicalDatePickerStyle { public static var graphical: GraphicalDatePickerStyle { .init() } }
 
-/// macOS 26 Liquid Glass description (rendered as a translucent material).
-public struct Glass: Sendable {
-    var tint: Color?
-    var isInteractive = false
-    public static let regular = Glass()
-    public static let clear = Glass()
-    public static let identity = Glass()
-    public func tint(_ color: Color?) -> Glass { var copy = self; copy.tint = color; return copy }
-    public func interactive(_ isEnabled: Bool = true) -> Glass { var copy = self; copy.isInteractive = isEnabled; return copy }
-}
-
-public struct GlassEffectContainer<Content: View>: View {
-    let content: Content
-    public init(spacing: CGFloat? = nil, @ViewBuilder content: () -> Content) { self.content = content() }
-    public var body: some View { content }
-}
-
 public enum ScrollBounceBehavior: Sendable { case automatic, always, basedOnSize }
 extension View {
     public func menuStyle<S: MenuStyle>(_ style: S) -> some View {
@@ -403,22 +386,6 @@ extension View {
     public func safeAreaBar<V: View>(edge: HorizontalEdge, alignment: VerticalAlignment = .center, spacing: CGFloat? = nil, @ViewBuilder content: () -> V) -> some View {
         safeAreaInset(edge: edge, alignment: alignment, spacing: spacing, content: content)
     }
-
-    public func glassEffect<S: Shape>(_ glass: Glass = .regular, in shape: S) -> some View {
-        background {
-            ZStack {
-                shape.fill(.regularMaterial)
-                if let tint = glass.tint { shape.fill(tint.opacity(0.25)) }
-                shape.stroke(Color.white.opacity(0.15), lineWidth: 0.5)
-            }
-        }
-    }
-
-    public func glassEffect(_ glass: Glass = .regular) -> some View {
-        glassEffect(glass, in: Capsule())
-    }
-
-    public func glassEffectID<ID: Hashable>(_ id: ID?, in namespace: Namespace.ID) -> some View { _unsupported(id != nil) }
 
     public func scrollPosition<ID: Hashable>(id: Binding<ID?>, anchor: UnitPoint? = nil) -> some View {
         modifier(_ScrollPositionModifier(id: id, anchor: anchor))

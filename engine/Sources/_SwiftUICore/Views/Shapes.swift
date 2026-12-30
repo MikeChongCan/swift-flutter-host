@@ -239,6 +239,7 @@ public struct Path: Equatable, Sendable {
 public protocol Shape: View, Animatable {
     func path(in rect: CGRect) -> Path
     func sizeThatFits(_ proposal: ProposedViewSize) -> CGSize
+    var layoutDirectionBehavior: LayoutDirectionBehavior { get }
 }
 
 /// Shapes that can be inset (needed by `strokeBorder`).
@@ -314,6 +315,7 @@ extension Shape {
 }
 
 public struct _InsetShape<Base: Shape>: InsettableShape {
+    public var layoutDirectionBehavior: LayoutDirectionBehavior { base.layoutDirectionBehavior }
     let base: Base
     let inset: CGFloat
     public func path(in rect: CGRect) -> Path {
@@ -330,6 +332,7 @@ extension Shape {
 }
 
 public struct _TrimmedShape<Base: Shape>: Shape {
+    public var layoutDirectionBehavior: LayoutDirectionBehavior { base.layoutDirectionBehavior }
     let base: Base
     var from: CGFloat
     var to: CGFloat
@@ -341,12 +344,14 @@ public struct _TrimmedShape<Base: Shape>: Shape {
 }
 
 public struct _OffsetShape<Base: Shape>: Shape {
+    public var layoutDirectionBehavior: LayoutDirectionBehavior { base.layoutDirectionBehavior }
     let base: Base
     let offset: CGSize
     public func path(in rect: CGRect) -> Path { base.path(in: rect).offsetBy(dx: offset.width, dy: offset.height) }
 }
 
 public struct _RotatedShape<Base: Shape>: Shape {
+    public var layoutDirectionBehavior: LayoutDirectionBehavior { base.layoutDirectionBehavior }
     let base: Base
     let angle: Angle
     let anchor: UnitPoint
@@ -358,6 +363,7 @@ public struct _RotatedShape<Base: Shape>: Shape {
 }
 
 public struct _ScaledShape<Base: Shape>: Shape {
+    public var layoutDirectionBehavior: LayoutDirectionBehavior { base.layoutDirectionBehavior }
     let base: Base
     let scale: CGSize
     let anchor: UnitPoint
@@ -371,7 +377,11 @@ public struct _ScaledShape<Base: Shape>: Shape {
 /// Type-erased shape.
 public struct AnyShape: Shape {
     let make: @MainActor (CGRect) -> Path
-    public init<S: Shape>(_ shape: S) { make = { shape.path(in: $0) } }
+    public let layoutDirectionBehavior: LayoutDirectionBehavior
+    public init<S: Shape>(_ shape: S) {
+        make = { shape.path(in: $0) }
+        layoutDirectionBehavior = shape.layoutDirectionBehavior
+    }
     public func path(in rect: CGRect) -> Path { make(rect) }
 }
 
@@ -401,7 +411,8 @@ public struct _ShapeView<S: Shape, Style: ShapeStyle>: View {
             let shapeView = view.attribute.value
             let size = geometry.value.size
             let paint = shapeView.style._resolvePaint(in: environment.value)
-            var path = shape.value.path(in: CGRect(origin: .zero, size: size))
+            let direction = environment.value.layoutDirection
+            var path = shape.value.path(in: CGRect(origin: .zero, size: size), layoutDirection: direction)
             if shape.value is ContainerRelativeShape || (shape.value as? _InsetShape<ContainerRelativeShape>) != nil,
                let container = environment.value._containerShape {
                 let inset = (shape.value as? _InsetShape<ContainerRelativeShape>)?.inset ?? 0

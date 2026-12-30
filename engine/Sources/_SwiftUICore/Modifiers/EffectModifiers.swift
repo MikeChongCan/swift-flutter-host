@@ -9,6 +9,7 @@ import CoreGraphics
 protocol PlatformEffectModifier: ViewModifier where Body == Never {
     static var pathComponent: String { get }
     func effect(size: CGSize) -> DisplayEffect
+    func effect(size: CGSize, environment: Attribute<EnvironmentValues>) -> DisplayEffect
     func actions(modifier: Attribute<Self>) -> RenderActions
     func actions(modifier: Attribute<Self>, inputs: _ViewInputs) -> RenderActions
     /// Whether `actions` makes any (they read the modifier's latest value when they fire). No
@@ -19,6 +20,7 @@ protocol PlatformEffectModifier: ViewModifier where Body == Never {
 }
 
 extension PlatformEffectModifier {
+    func effect(size: CGSize, environment: Attribute<EnvironmentValues>) -> DisplayEffect { effect(size: size) }
     func actions(modifier: Attribute<Self>) -> RenderActions { RenderActions() }
     func actions(modifier: Attribute<Self>, inputs: _ViewInputs) -> RenderActions { actions(modifier: modifier) }
     var isSimultaneousGesture: Bool { false }
@@ -26,14 +28,14 @@ extension PlatformEffectModifier {
     public static func _makeView(modifier: _GraphValue<Self>, inputs: _ViewInputs, body: @escaping @MainActor (_ViewInputs) -> _ViewOutputs) -> _ViewOutputs {
         var inputs = inputs.with(path: pathComponent)
         let geometry = inputs.geometry
+        let environment = inputs.environment
         // The modifier is read through its projection (the content's own cut-off is enough): an
         // attribute for it is made only for actions.
         let content = Attribute<RenderContent>(inputs.subgraph, isEqual: { $0 == $1 }) {
-            .effect(modifier.value.effect(size: geometry.value.size))
+            .effect(modifier.value.effect(size: geometry.value.size, environment: environment))
         }
         var actions = Self.hasActions ? AnyAttribute.withoutDependencies { modifier.attribute.value.actions(modifier: modifier.attribute, inputs: inputs) } : nil
         // A phone's long press and the screen reader's Show Menu use the same handler.
-        let environment = inputs.environment
         let phoneGesture = actions?.touch != nil && AnyAttribute.withoutDependencies { environment.value.interfaceFamily == .phone }
         var requirements: Attribute<TouchRequirements>?
         if phoneGesture, let read = actions?.touch, let pointer = actions?.pointer {
@@ -164,6 +166,9 @@ public struct _ClipEffect<S: Shape>: PlatformEffectModifier {
     let shape: S
     static var pathComponent: String { "clip" }
     func effect(size: CGSize) -> DisplayEffect { .clip(shape.path(in: CGRect(origin: .zero, size: size))) }
+    func effect(size: CGSize, environment: Attribute<EnvironmentValues>) -> DisplayEffect {
+        .clip(shape.path(in: CGRect(origin: .zero, size: size), layoutDirection: environment.value.layoutDirection))
+    }
 }
 
 public struct _ContentShapeEffect<S: Shape>: PlatformEffectModifier {
@@ -172,7 +177,13 @@ public struct _ContentShapeEffect<S: Shape>: PlatformEffectModifier {
     let eoFill: Bool
     static var pathComponent: String { "contentShape" }
     func effect(size: CGSize) -> DisplayEffect {
-        var path = shape.path(in: CGRect(origin: .zero, size: size))
+        contentShape(shape.path(in: CGRect(origin: .zero, size: size)))
+    }
+    func effect(size: CGSize, environment: Attribute<EnvironmentValues>) -> DisplayEffect {
+        contentShape(shape.path(in: CGRect(origin: .zero, size: size), layoutDirection: environment.value.layoutDirection))
+    }
+    private func contentShape(_ path: Path) -> DisplayEffect {
+        var path = path
         path._usesEvenOddFill = eoFill
         return .contentShape(path)
     }

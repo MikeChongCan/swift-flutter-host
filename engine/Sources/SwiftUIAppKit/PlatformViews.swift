@@ -1241,6 +1241,10 @@ class EffectNodeView: FlippedView, PlatformNodeView {
             break
         case .shaderEffect:
             UnsupportedNotes.shared.add("Shader effects require the Flutter renderer")
+        case .backgroundExtension:
+            UnsupportedNotes.shared.add("backgroundExtensionEffect requires the Flutter renderer")
+        case .glassSurface:
+            UnsupportedNotes.shared.add("Glass surfaces require the Flutter renderer")
         case .contentShape(let path):
             hitShape = path.cgPath
         case let .focusable(wantsFocus, showsFocusRing):

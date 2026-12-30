@@ -31,6 +31,9 @@ struct Batch {
     var sheetExpansion: [Int32: Float] = [:]
     var sheetBottomRadii: [Int32: Float] = [:]
     var sheetGlassRadii: [Int32: Float] = [:]
+    var backgroundExtensions: [Int32: [Float]] = [:]
+    var scrollEdgeBands: [Int32: [(style: UInt8, width: Float)]] = [:]
+    var glassSurfaces: [(variant: UInt8, container: Int32, spacing: Float, shape: Int32, union: Int32, flags: UInt8)] = []
     var scales: [Int32: CGSize] = [:]
     var scheme: UInt8?
     var inputTraits: [Int32: (keyboard: UInt8, caps: UInt8, disabled: Bool, hint: String)] = [:]
@@ -231,6 +234,9 @@ struct Batch {
                     }
                     dragPoints[id] = point()
                     dropPoints[id] = point()
+                case .scrollEdgeEffects:
+                    at += 4
+                    scrollEdgeBands[id] = (0..<4).map { _ in (integer(UInt8.self), float()) }
                 case .keyInterest: keyInterest = integer(UInt8.self) == 1
                 case .focusable: focusable[id] = integer(UInt8.self) == 1
                 case .create: break
@@ -318,6 +324,12 @@ struct Batch {
                     case .blur: transitionBlurs[id] = float(); at += 1
                     case .blend: at += 1
                     case .shaderEffect: shaderEffects()
+                    case .backgroundExtension: backgroundExtensions[id] = (0..<4).map { _ in float() }
+                    case .glassSurface:
+                        _ = path()
+                        at += 8
+                        glassSurfaces.append((integer(UInt8.self), integer(Int32.self), float(), integer(Int32.self), integer(Int32.self), integer(UInt8.self)))
+                        at += 4
                     case .shadow: at += 16
                     case .shape, .shadowedShape, .innerShadowedShape:
                         if kind != .shape { at += 16 }
@@ -1348,6 +1360,18 @@ struct Batch {
         }
     }
 
+    @Test func explicitLayoutDirectionMirroringUsesTheChosenEnvironmentDirection() {
+        let batch = frame(session(VStack {
+            Color.red.frame(width: 30, height: 20).flipsForRightToLeftLayoutDirection(true)
+                .environment(\.layoutDirection, .rightToLeft)
+            Color.green.frame(width: 30, height: 20).layoutDirectionBehavior(.mirrors(in: .leftToRight))
+                .environment(\.layoutDirection, .leftToRight)
+            Color.blue.frame(width: 30, height: 20).flipsForRightToLeftLayoutDirection(false)
+                .environment(\.layoutDirection, .rightToLeft)
+        }), 100)
+        #expect(batch.scales.values.filter { $0.width == -1 && $0.height == 1 }.count == 2)
+    }
+
     @Test func drawingTransformsSurviveTheBatch() {
         let host = session(Color.red.frame(width: 80, height: 40)
             .scaleEffect(x: 1.5, y: 2, anchor: .topLeading)
@@ -2012,6 +2036,56 @@ struct Batch {
     }
 
     /// The middles that iOS 27.3 shows. Flutter mixes in sRGB, so Swift sends stops in between.
+    @Test func backgroundExtensionSelectsOnlyAvailableEdgesAndCanBeDisabled() {
+        var metrics = sf_view_metrics()
+        metrics.container = sf_insets(top: 27, left: 0, bottom: 16, right: 0)
+        metrics.font_scale = 1
+        let active = session(Color.red.backgroundExtensionEffect())
+        active.setMetrics(metrics)
+        let activeFrame = frame(active, 100)
+        #expect(activeFrame.backgroundExtensions.values.contains([27, 0, 16, 0]))
+
+        let inactive = session(Color.red.backgroundExtensionEffect(isEnabled: false))
+        inactive.setMetrics(metrics)
+        #expect(frame(inactive, 100).backgroundExtensions.isEmpty)
+    }
+
+    @Test func scrollEdgeStyleAndHiddenResolveIndependentlyByEdge() throws {
+        let scroll = session(ScrollView { Color.red.frame(height: 900) }
+            .scrollEdgeEffectStyle(.hard, for: .vertical).scrollEdgeEffectHidden(true, for: .bottom))
+        var metrics = sf_view_metrics()
+        metrics.container = sf_insets(top: 27, left: 0, bottom: 16, right: 0)
+        metrics.font_scale = 1
+        scroll.setMetrics(metrics)
+        let batch = frame(scroll, 100)
+        let bands = try #require(batch.scrollEdgeBands.values.first)
+        #expect(bands.map(\.width) == [27, 0, 0, 0])
+        #expect(bands[0].style == ScrollEdgeEffectStyle.hard.rawValue)
+        #expect(batch.reports.isEmpty)
+    }
+
+    @Test func glassContainerResolvesUnionTokensVariantsAndTransitions() {
+        struct Surfaces: View {
+            @Namespace private var ids
+            var body: some View {
+                GlassEffectContainer(spacing: 9) {
+                    HStack {
+                        Color.red.glassEffect(.clear).glassEffectID(1, in: ids).glassEffectUnion(id: 3, namespace: ids)
+                        Color.blue.glassEffect(.clear).glassEffectID(2, in: ids).glassEffectUnion(id: 3, namespace: ids).glassEffectTransition(.materialize)
+                        Color.black.glassEffect(.identity)
+                    }
+                }
+            }
+        }
+        let batch = frame(session(Surfaces()), 100)
+        #expect(batch.glassSurfaces.count == 2)
+        #expect(batch.glassSurfaces.allSatisfy { $0.variant == 1 && $0.container != 0 && $0.spacing == 9 && $0.union != 0 })
+        #expect(Set(batch.glassSurfaces.map(\.union)).count == 1)
+        #expect(Set(batch.glassSurfaces.map(\.shape)).count == 1)
+        #expect(Set(batch.glassSurfaces.map { $0.flags & 3 }) == [1, 2])
+        #expect(batch.reports.isEmpty)
+    }
+
     @Test func gradientsMixTheirColoursAsOnIOS() throws {
         func color(_ red: Double, _ green: Double, _ blue: Double, _ opacity: Double = 1) -> Color { Color(.sRGB, red: red, green: green, blue: blue, opacity: opacity) }
         func stops(_ gradient: Gradient) -> [(location: Float, color: UInt32)] {

@@ -195,6 +195,7 @@ public struct ResolvedScrollView: Equatable, Sendable {
     /// Whether dragging the content puts the on-screen keyboard away (`scrollDismissesKeyboard`)
     public var dismissesKeyboard = false
     public var indicatorInsets = EdgeInsets()
+    public var edgeEffects: ResolvedScrollEdgeEffects?
 }
 
 public enum DisplayEffect: Equatable, Sendable {
@@ -224,6 +225,8 @@ public enum DisplayEffect: Equatable, Sendable {
     case blendMode(BlendMode)
     /// A fragment program applied to the rasterized contents.
     case shaderEffect([ResolvedShaderEffect])
+    case backgroundExtension(EdgeInsets)
+    case glassSurface(ResolvedGlassEffect)
     /// The hit-testing area of the content (`contentShape`), in the view's coordinates.
     case contentShape(Path)
 }
