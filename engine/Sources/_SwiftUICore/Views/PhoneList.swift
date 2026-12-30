@@ -217,8 +217,8 @@ struct _PhoneListRow: ViewModifier {
     }
 
     private var corners: UnevenRoundedRectangle {
-        let top: CGFloat = grouped && start ? PhoneMetrics.groupRadius : 0
-        let bottom: CGFloat = grouped && end ? PhoneMetrics.groupRadius : 0
+        let top: CGFloat = grouped && (start || row.position.clearAbove) ? PhoneMetrics.groupRadius : 0
+        let bottom: CGFloat = grouped && (end || row.position.clearBelow) ? PhoneMetrics.groupRadius : 0
         return UnevenRoundedRectangle(topLeadingRadius: top, bottomLeadingRadius: bottom,
                                       bottomTrailingRadius: bottom, topTrailingRadius: top)
     }
@@ -353,7 +353,10 @@ private struct _PhoneRowSeparators: ViewModifier {
                 let visibility = top ? value.row.separator.topVisibility : value.row.separator.bottomVisibility
                 let isBoundary = top ? value.row.position.previous != .row : value.row.position.next != .row
                 let sectionVisibility = top ? value.row.sectionSeparator.topVisibility : value.row.sectionSeparator.bottomVisibility
-                let automatic = isBoundary ? sectionVisibility == .visible : !top && !value.striped && value.row.style.showsSeparators
+                let clear = value.row.style.usesPhoneCards && !value.row.isSelected &&
+                    (value.row.background?.storage.anyView as? Color) == .clear
+                let automatic = isBoundary ? sectionVisibility == .visible :
+                    !top && !value.striped && value.row.style.showsSeparators && !clear && !value.row.position.clearBelow
                 guard visibility == .visible || (visibility == .automatic && automatic) else { return .zero }
                 let trailingInset = value.row.style == .phonePlain ? 0 : value.insets.trailing
                 let guide = layout.value.explicitAlignment(HorizontalAlignment.listRowSeparatorLeading.key, in: size)

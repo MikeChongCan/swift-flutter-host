@@ -55,11 +55,14 @@ extends behind a large navigation title. Scrolling restores the bar backing. Use
 On mobile, a sidebar list and its navigation title share the page background. Each section has an inset
 card with separators between its rows. A standalone row after a section stays outside that card, even
 when the section has no footer. A nil row background uses the card fill. An explicit
-`.listRowBackground(Color.clear)` lets the page show through. When a conditional section heading
+`.listRowBackground(Color.clear)` lets the page show through. A filled row next to a clear row
+keeps its rounded corners on that edge. Automatic separators stay inside the card. The rows keep
+their section margins and spacing, and an explicit visible separator is still drawn.
+When a conditional section heading
 disappears, the section keeps its ordinary spacing. With a large navigation title, the first
 card starts immediately below the title area, even when its rows arrive after the page opens.
 An explicit `.listSectionMargins` value replaces the default card margin on that edge.
-The list determines card boundaries from row identities without loading neighbouring offscreen rows.
+The list uses section identities and mounted row backgrounds without loading neighbouring offscreen rows.
 At the top of a list, measuring new rows above a retained row leaves the scroll offset at zero.
 Farther down, measuring rows just above the viewport keeps the visible row in place.
 Expandable sidebar sections use the primary label color for their headings and keep the disclosure

@@ -100,6 +100,61 @@ struct PhoneSidebarTests {
         }
     }
 
+    @Test func clearRowsExposeCardEdgesWithoutChangingTheRowPositions() throws {
+        struct Gallery: View {
+            @State private var separate = true
+
+            var body: some View {
+                List {
+                    Text("Location").listRowBackground(separate ? Color.clear : Color.green)
+                    Button("Photograph") { separate.toggle() }
+                    Text("Credit").listRowBackground(separate ? Color.clear : nil)
+                }
+                .listStyle(.sidebar)
+            }
+        }
+        let host = TestHost(Gallery(), size: CGSize(width: 390, height: 800), interfaceFamily: .phone)
+        let original = try #require(host.view(withText: "Photograph")).absoluteFrame
+        for (step, radius) in [CGFloat(26), 0, 26].enumerated() {
+            if step > 0 {
+                host.tap("Photograph")
+                host.flush()
+                host.finishAnimations()
+            }
+            let row = try #require(host.allViews.first { view in
+                guard case .effect(.clip) = view.content, view.frame.width == 358 else { return false }
+                return view.allDescendants.contains { $0.text == "Photograph" }
+            })
+            #expect(row.absoluteFrame.minX == 16)
+            #expect(host.view(withText: "Photograph")?.absoluteFrame == original)
+            let shape = UnevenRoundedRectangle(topLeadingRadius: radius, bottomLeadingRadius: radius,
+                                               bottomTrailingRadius: radius, topTrailingRadius: radius)
+            #expect(row.content == .effect(.clip(shape.path(in: CGRect(origin: .zero, size: row.frame.size)))))
+            let lines = host.allViews.filter { view in
+                if case .color = view.content { return view.frame.height > 0 && view.frame.height <= 1 }
+                return false
+            }
+            #expect(lines.count == (radius == 0 ? 2 : 0))
+        }
+    }
+
+    @Test func clearRowsRespectExplicitDividersAndPlainListSeparators() {
+        let rows = List {
+            Text("Spring").listRowBackground(Color.clear).listRowSeparator(.visible, edges: .bottom)
+            Text("Summer")
+            Text("Autumn").listRowBackground(Color.clear)
+        }
+        for grouped in [true, false] {
+            let host = grouped ? TestHost(rows.listStyle(.insetGrouped), interfaceFamily: .phone)
+                               : TestHost(rows.listStyle(.plain), interfaceFamily: .phone)
+            let lines = host.allViews.filter { view in
+                if case .color = view.content { return view.frame.height > 0 && view.frame.height <= 1 }
+                return false
+            }
+            #expect(lines.count == (grouped ? 1 : 2))
+        }
+    }
+
     @Test func standaloneRowAfterSectionKeepsTheSectionBottomCorners() throws {
         let host = TestHost(List {
             Section {
