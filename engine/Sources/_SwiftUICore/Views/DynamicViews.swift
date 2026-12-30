@@ -244,16 +244,13 @@ extension ForEach where Content: View {
     /// `ForEach($items) { $item in ... }`: element bindings into a mutable collection.
     @MainActor
     public init<C: MutableCollection & RandomAccessCollection>(_ data: Binding<C>, @ViewBuilder content: @escaping (Binding<C.Element>) -> Content) where C.Element: Identifiable, Data == [_BoundElement<C.Element, C.Element.ID>], ID == C.Element.ID {
-        let elements = data.wrappedValue.indices.map { index in
-            _BoundElement(binding: Binding(get: { data.wrappedValue[index] }, set: { data.wrappedValue[index] = $0 }), id: data.wrappedValue[index].id)
-        }
-        self.init(_unchecked: elements, id: \.id, content: { content($0.binding) })
+        self.init(data, id: \.id, content: content)
     }
 
     @MainActor
     public init<C: MutableCollection & RandomAccessCollection>(_ data: Binding<C>, id: KeyPath<C.Element, ID>, @ViewBuilder content: @escaping (Binding<C.Element>) -> Content) where Data == [_BoundElement<C.Element, ID>] {
-        let elements = data.wrappedValue.indices.map { index in
-            _BoundElement(binding: Binding(get: { data.wrappedValue[index] }, set: { data.wrappedValue[index] = $0 }), id: data.wrappedValue[index][keyPath: id])
+        let elements = data.wrappedValue.enumerated().map { offset, element in
+            _BoundElement(binding: data.element(at: offset, initial: element, id: id), id: element[keyPath: id])
         }
         self.init(_unchecked: elements, id: \.id, content: { content($0.binding) })
     }
@@ -275,7 +272,11 @@ extension ForEach: View where Content: View {
     public var body: Never { primitiveBody(Self.self) }
 
     public static func _makeViewList(view: _GraphValue<Self>, inputs: _ViewListInputs) -> _ViewListOutputs {
-        makeViewList(view: view, inputs: inputs, recordsOffsets: false)
+        if Data.self is any EditableListData.Type {
+            return _DeletableForEach<Data, ID, Content>._makeViewList(
+                view: view.project(inputs) { $0.editableRows }, inputs: inputs)
+        }
+        return makeViewList(view: view, inputs: inputs, recordsOffsets: false)
     }
 
     @MainActor static func makeViewList(view: _GraphValue<Self>, inputs: _ViewListInputs, recordsOffsets: Bool) -> _ViewListOutputs {

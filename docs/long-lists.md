@@ -8,6 +8,12 @@ A distant jump uses estimated sizes for rows that the list has yet to measure. A
 
 Move and delete callbacks get offsets in their `ForEach` data. A selection `tag` can use a different value from the data identifier.
 
+## Editing bound rows
+
+`List($items, editActions: .all)` and `ForEach($items, editActions: [.move, .delete])` edit the bound collection. Use `.moveDisabled` or `.deleteDisabled` to protect individual rows. An explicit `onMove` or `onDelete` replaces that action and leaves the other one in place.
+
+Keep the row identifier stable when editing. A field binding follows the identifier through insertions and moves. If the row disappears during an edit, its binding retains the last value it read and ignores late writes. The row now occupying that index stays unchanged.
+
 ## Gate 3
 
 Start the Gate 0 Android app with the intent extra `cold=list`. It shows 10,000 uneven rows, checks the first, middle and last anchors on the frames after each jump, and checks the visible area during scrolling and 160 jumps. It sends touch events through Flutter to scroll, swipe and reorder. The log includes the peak live rows and scene nodes and ends with `GATE G3 DONE`. Every check must pass. [Android gate](../tests/gate0/app/lib/long_list.dart)

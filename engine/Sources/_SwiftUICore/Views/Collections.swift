@@ -888,12 +888,12 @@ public enum DeleteIndexTraitKey: _ViewTraitKey {
 extension ForEach where Content: View {
     /// Adds a delete action (offered as a row context menu item inside List / Form).
     public func onDelete(perform action: ((IndexSet) -> Void)?) -> _DeletableForEach<Data, ID, Content> {
-        _DeletableForEach(base: self, action: action)
+        editableRows.onDelete(perform: action)
     }
 
     /// Rows can be dragged to reorder them inside List.
     public func onMove(perform action: ((IndexSet, Int) -> Void)?) -> _DeletableForEach<Data, ID, Content> {
-        _DeletableForEach(base: self, action: nil, moveAction: action)
+        editableRows.onMove(perform: action)
     }
     public func onInsert(of types: [String], perform action: @escaping (Int, [Any]) -> Void) -> ForEach { _noteUnsupported(self) }
 }
