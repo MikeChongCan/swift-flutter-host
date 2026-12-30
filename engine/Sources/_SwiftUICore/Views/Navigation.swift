@@ -523,9 +523,16 @@ public struct NavigationSplitView<Sidebar: View, Content: View, Detail: View>: V
     private var visibility: Binding<NavigationSplitViewVisibility> { columnVisibility ?? $internalVisibility }
     @Environment(\._controlDesign) private var design
     @Environment(\.horizontalSizeClass) private var widthClass
+    @Environment(\.interfaceFamily) private var family
 
     public var body: some View {
-        if widthClass == .compact { collapsed } else { columns }
+        if widthClass == .compact {
+            collapsed
+        } else if family == .phone {
+            PhoneSplitColumns(sidebar: sidebar, content: content, detail: detail, visibility: visibility.wrappedValue)
+        } else {
+            columns
+        }
     }
 
     /// One column at a time, as in a stack: the sidebar, over it the content (with three columns) and the detail, each
