@@ -1,0 +1,160 @@
+import 'dart:typed_data';
+import 'dart:ui' as ui;
+
+import 'package:flutter/semantics.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:swift_host/swift_host.dart';
+
+import 'drawing.dart';
+import 'fake_library.dart';
+import 'writer.dart';
+
+class _Binding extends AutomatedTestWidgetsFlutterBinding {
+  final nodes = <int, Map<Symbol, dynamic>>{};
+
+  @override
+  ui.SemanticsUpdateBuilder createSemanticsUpdateBuilder() => _Recorder(nodes);
+}
+
+/// Read the incremental snapshots sent to Android, while still building the
+/// real semantics update. Widget-test node rectangles alone are local.
+class _Recorder implements ui.SemanticsUpdateBuilder {
+  _Recorder(this.nodes);
+  final Map<int, Map<Symbol, dynamic>> nodes;
+  final builder = ui.SemanticsUpdateBuilder();
+
+  @override
+  dynamic noSuchMethod(Invocation call) {
+    if (call.memberName == #updateNode) {
+      nodes[call.namedArguments[#id] as int] = call.namedArguments;
+      return Function.apply(builder.updateNode, call.positionalArguments, call.namedArguments);
+    }
+    if (call.memberName == #updateCustomAction) {
+      return Function.apply(builder.updateCustomAction, call.positionalArguments, call.namedArguments);
+    }
+    return super.noSuchMethod(call);
+  }
+
+  @override
+  ui.SemanticsUpdate build() => builder.build();
+}
+
+void _field(Writer writer, List<double> frame, {required bool secure}) {
+  writer.node(1, 3, frame, () => writer
+    ..u8(1)..string('Edit me')..i32(-1)..i32(-1)..string('Contact')
+    ..f32(16)..u16(400)..u8(0)..u8(0)..u8(0)..u32(0xff000000)
+    ..u8(1)..u8(secure ? 1 : 0)..u8(0)..u8(0));
+  writer.children(0, [1]);
+}
+
+void _name(Writer writer, int id, String label, {int children = 0, double priority = 0}) {
+  writer
+    ..op(8, id)..u8(0)..u8(1)..string(label)..u8(0)..u8(0)..u8(0)
+    ..i32(0)..i32(0)..u8(0)..u8(children)..u8(0)..f32(priority)..i32(0);
+}
+
+typedef _Geometry = ({int id, Rect bounds, Rect parentBounds, Map<Symbol, dynamic> data});
+
+_Geometry _fieldGeometry(_Binding binding, {bool hitTest = false}) {
+  final results = <_Geometry>[];
+  void visit(int id, Matrix4 parentTransform, Rect parentBounds) {
+    final data = binding.nodes[id]!;
+    final localTransform = data[hitTest ? #hitTestTransform : #transform] as Float64List;
+    final transform = parentTransform.multiplied(Matrix4.fromFloat64List(localTransform));
+    final bounds = MatrixUtils.transformRect(transform, data[#rect] as Rect);
+    final flags = data[#flags] as ui.SemanticsFlags;
+    if (flags.isTextField && !flags.isHidden) results.add((id: id, bounds: bounds, parentBounds: parentBounds, data: data));
+    final children = data[hitTest ? #childrenInHitTestOrder : #childrenInTraversalOrder] as Int32List;
+    for (final child in children) {
+      visit(child, transform, bounds);
+    }
+  }
+
+  visit(0, Matrix4.identity(), Rect.zero);
+  return results.single;
+}
+
+void main() {
+  final binding = _Binding();
+  for (final secure in [false, true]) {
+    testWidgets('Android field bounds follow the Flutter clip, focus and movement (secure=$secure)', (tester) async {
+      SwiftHostBinding.acceptTestBinding();
+      binding.nodes.clear();
+      tester.view..devicePixelRatio = 2..physicalSize = const Size(600, 480);
+      addTearDown(tester.view.reset);
+      final writer = Writer();
+      _field(writer, [40, 90, 130, 40], secure: secure);
+      final library = FakeLibrary(writer.batch());
+      final host = SwiftHost.attach(library);
+      addTearDown(host.close);
+      await tester.pumpWidget(Directionality(
+        textDirection: TextDirection.ltr,
+        child: Align(alignment: Alignment.topLeft, child: Padding(
+          padding: const EdgeInsets.only(left: 15, top: 10),
+          child: ClipRect(child: SizedBox(width: 200, height: 110, child: SwiftView(host))),
+        )),
+      ));
+
+      final first = _fieldGeometry(binding);
+      void check(Rect bounds, {required bool focused}) {
+        for (final hitTest in [false, true]) {
+          final geometry = _fieldGeometry(binding, hitTest: hitTest);
+          expect(geometry.id, first.id, reason: 'retain the field across geometry and editing updates');
+          expect(geometry.bounds, bounds, reason: 'Android receives actual physical bounds (hitTest=$hitTest)');
+          expect(geometry.bounds.topLeft - geometry.parentBounds.topLeft, isNot(Offset.zero));
+          expect(geometry.data[#label], 'Contact');
+          expect(geometry.data[#value], secure ? '•••••••' : 'Edit me');
+          final flags = geometry.data[#flags] as ui.SemanticsFlags;
+          expect(flags.isFocused, focused ? ui.Tristate.isTrue : ui.Tristate.isFalse);
+        }
+      }
+
+      const clipped = Rect.fromLTRB(110, 200, 370, 240);
+      check(clipped, focused: false);
+      final root = tester.getSemantics(find.byType(SwiftView));
+      root.owner!.performAction(first.id, SemanticsAction.tap);
+      await tester.pump();
+      await tester.pump();
+      check(clipped, focused: true);
+      final editor = tester.widget<EditableText>(find.byType(EditableText));
+      editor.controller.selection = const TextSelection.collapsed(offset: 3);
+      await tester.pump();
+      check(clipped, focused: true);
+
+      final moved = Writer()..op(3, 1)..f32s([70, 60, 130, 40]);
+      library.batch(moved.batch());
+      host.frame();
+      await tester.pump();
+      check(const Rect.fromLTRB(170, 140, 430, 220), focused: true);
+      expect(tester.widget<EditableText>(find.byType(EditableText)).controller, same(editor.controller));
+      expect(editor.controller.selection, const TextSelection.collapsed(offset: 3));
+    }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+  }
+
+  testWidgets('a field keeps its bounds and sort priority in a Swift accessibility group', (tester) async {
+    SwiftHostBinding.acceptTestBinding();
+    binding.nodes.clear();
+    tester.view..devicePixelRatio = 2..physicalSize = const Size(600, 480);
+    addTearDown(tester.view.reset);
+    final writer = Writer();
+    _field(writer, [30, 55, 130, 40], secure: false);
+    writer.node(2, 0, [20, 35, 200, 170], () {});
+    _name(writer, 2, 'Account', children: 2);
+    writer.node(3, 4, [10, 5, 100, 35], () => writer.u8(3));
+    _name(writer, 3, 'Save');
+    _name(writer, 1, 'Contact', priority: 1);
+    writer..children(2, [3, 1])..children(0, [2]);
+    final host = SwiftHost.attach(FakeLibrary(writer.batch()));
+    addTearDown(host.close);
+    await tester.pumpWidget(SwiftView(host));
+
+    final geometry = _fieldGeometry(binding);
+    expect(geometry.bounds, const Rect.fromLTRB(100, 180, 360, 260));
+    expect(geometry.parentBounds, const Rect.fromLTRB(40, 70, 440, 410));
+    expect(_fieldGeometry(binding, hitTest: true).bounds, geometry.bounds);
+    final group = binding.nodes.values.singleWhere((node) => node[#label] == 'Account');
+    final children = group[#childrenInTraversalOrder] as Int32List;
+    expect(children.map((id) => binding.nodes[id]![#label]), ['Contact', 'Save']);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+}

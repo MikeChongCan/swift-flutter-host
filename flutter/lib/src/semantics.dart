@@ -91,6 +91,7 @@ AttributedString _spelledText(String text, List<ui.TextRange> ranges) => Attribu
 class SpokenElement {
   SpokenElement(this.node, this.rect);
   final SceneNode node;
+  double _order = 0;
 
   /// In the scene. Of a hidden one: where it would be.
   final Rect rect;
@@ -318,7 +319,18 @@ extension on SceneNode {
 }
 
 /// What a screen reader finds in a scene, in its order: that of the views in Swift, unless the app gives priorities.
-List<SpokenElement> spokenElements(Scene scene) => _Reader().read(scene.root);
+List<SpokenElement> spokenElements(Scene scene) {
+  final elements = _Reader().read(scene.root);
+  var order = 0.0;
+  void number(List<SpokenElement> siblings) {
+    for (final element in siblings) {
+      element._order = order++;
+      number(element.children);
+    }
+  }
+  number(elements);
+  return elements;
+}
 
 /// A modal hides what is behind it. Later layers, including a sheet that
 /// allows interaction with its presenter, share the same scope.
@@ -612,6 +624,7 @@ class _RenderFieldStop extends RenderProxyBox {
       ..isMergingSemanticsOfDescendants = true
       ..textDirection = host.scene.textDirection
       ..isEnabled = node.field?.isEnabled ?? true;
+    if (stop != null) config.sortKey = OrdinalSortKey(stop._order);
     final label = said?.spokenLabel(stop?.label ?? '') ?? stop?.label ?? '';
     if (label.isNotEmpty) {
       if (said?.spellsOut == true) {
@@ -672,33 +685,19 @@ class _RenderSceneSemantics extends RenderProxyBox {
       final tag = child.tags?.whereType<_FieldTag>().firstOrNull;
       tag == null ? others.add(child) : fields[tag.node] = child;
     }
-    var order = 0.0;
-    SemanticsNode make(SpokenElement element) {
-      final id = element.node.id, place = order++;
+    SemanticsNode? make(SpokenElement element) {
+      final id = element.node.id;
+      // The editor's transform already maps into the scene. Scene groups
+      // use that same coordinate system, even when a field joins one.
+      if (element.node.kind == NodeKind.textField) return fields[id];
       final result = used[id] = _nodes[id] ?? SemanticsNode(showOnScreen: () => host.scene.nodes[id]?.reveal());
       result.rect = element.rect;
-      if (element.node.kind == NodeKind.textField) {
-        final field = fields[id];
-        // The editor's local bounds describe its text layout. The field is
-        // placed in the scene here, with the same visible bounds as its peers.
-        if (field != null) {
-          field
-            ..transform = null
-            ..rect = element.rect;
-        }
-        result.updateWith(
-          config: SemanticsConfiguration()
-            ..sortKey = OrdinalSortKey(place),
-          childrenInInversePaintOrder: [?field],
-        );
-      } else {
-        final inner = element.children.map(make).toList();
-        result.updateWith(config: element.configuration(host, place), childrenInInversePaintOrder: inner);
-      }
+      final inner = element.children.map(make).nonNulls.toList();
+      result.updateWith(config: element.configuration(host, element._order), childrenInInversePaintOrder: inner);
       return result;
     }
 
-    final elements = host.scene.spoken.map(make).toList();
+    final elements = host.scene.spoken.map(make).nonNulls.toList();
     _nodes = used;
     node.updateWith(config: config, childrenInInversePaintOrder: [...elements, ...others]);
   }

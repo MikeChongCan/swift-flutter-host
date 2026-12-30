@@ -837,7 +837,7 @@ void main() {
     handle.dispose();
   });
 
-  testWidgets('empty unfocused fields have a name and their bounds in scene coordinates', (tester) async {
+  testWidgets('empty unfocused fields have a name and physical bounds', (tester) async {
     final handle = tester.ensureSemantics();
     await show(tester, (writer) => writer
       ..node(1, 0, [15, 30, 240, 160], () {})
@@ -848,10 +848,19 @@ void main() {
       ..children(0, [1]));
     final editors = fields(tester).toList();
     expect(editors.map((node) => node.label), ['Search', 'Title']);
-    expect(editors.map((node) => node.rect), [
+    Rect inViewPixels(SemanticsNode node) {
+      var transform = Matrix4.identity();
+      for (SemanticsNode? child = node; child != null; child = child.parent) {
+        if (child.transform case final matrix?) transform = matrix.multiplied(transform);
+      }
+      return MatrixUtils.transformRect(transform, node.rect);
+    }
+    final ratio = tester.view.devicePixelRatio;
+    final toPixels = Matrix4.diagonal3Values(ratio, ratio, 1);
+    expect(editors.map(inViewPixels), [
       const Rect.fromLTWH(25, 35, 170, 40),
       const Rect.fromLTWH(25, 95, 200, 44),
-    ]);
+    ].map((rect) => MatrixUtils.transformRect(toPixels, rect)));
     expect(editors.last.hint, 'Required');
     expect(editors.first.getSemanticsData().value, isEmpty);
     expect(editors.first.getSemanticsData().flagsCollection.isFocused, Tristate.isFalse);
