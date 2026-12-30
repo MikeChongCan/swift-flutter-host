@@ -71,6 +71,8 @@ struct Batch {
     var typography: [String: (alignmentRtl: Bool, locale: String, nominal: Float, runs: [TypographyRun])] = [:]
     var fieldTypography: [Int32: (alignmentRtl: Bool, affinity: UInt8, locale: String, nominal: Float)] = [:]
     var fieldBorderShapes: [Int32: UInt8] = [:]
+    var symbolTransitions: [(id: Int32, motion: UInt8, grouping: UInt8, visibility: Float)] = []
+    var ignoredSymbolTransitions: [Bool] = []
     var digitActions: [UInt8] = []
     var digitProgress: [Float] = []
     struct Decoration: Equatable {
@@ -118,7 +120,8 @@ struct Batch {
         func float() -> Float { Float(bitPattern: integer(UInt32.self)) }
         func readSymbol() {
             let glyph = string(), filled = integer(UInt8.self) == 1, weight = integer(UInt16.self)
-            symbols.append(Symbol(glyph: glyph, isFilled: filled, weight: weight & 0x3FFF,
+            ignoredSymbolTransitions.append(weight & 0x2000 != 0)
+            symbols.append(Symbol(glyph: glyph, isFilled: filled, weight: weight & 0x0FFF,
                                   size: float(), isResizable: integer(UInt8.self) == 1, color: integer(UInt32.self)))
             if weight & 0x8000 != 0 {
                 symbolGeometry.append((0..<7).map { _ in float() })
@@ -313,6 +316,9 @@ struct Batch {
                 case .frame:
                     origins[id] = CGPoint(x: CGFloat(float()), y: CGFloat(float()))
                     frames[id] = CGSize(width: CGFloat(float()), height: CGFloat(float()))
+                case .symbolTransition:
+                    let motion = integer(UInt8.self)
+                    symbolTransitions.append((id, motion, motion == 0 ? 0 : integer(UInt8.self), motion == 0 ? 1 : float()))
                 case .presentation:
                     let values = (0..<8).map { _ in float() }
                     presentationScale[id] = values[1]

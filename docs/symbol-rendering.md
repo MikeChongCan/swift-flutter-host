@@ -9,3 +9,11 @@ Flutter renders system symbols with Material Symbols glyphs. The existing size, 
 - Multicolor has built-in colors for checkmark, xmark, info, and person enclosures. Colors and vector geometry are defined by the host. Apple artwork and layer data are unavailable.
 
 When an independent layer, variable-value geometry, or intrinsic color set is unavailable, the host draws the available glyph and reports the unsupported mode or value. Vector recipes accept up to two foreground colors. Non-color foreground styles on these layers use their resolved color and report the limitation. [Unsupported API](unsupported-api.md)
+
+## Inserting and removing symbols
+
+Use `transition(.symbolEffect)` for a scale and opacity transition on symbols in the inserted or removed subtree. The label’s ordinary text, adjacent controls and hit regions stay in place. `.appear` and `.disappear` support up and down scaling. `.symbolEffectsRemoved()` keeps a descendant out of the transition. The animation clock accepts positive finite speeds and finite repeat counts. A transition must finish to release an outgoing subtree, so continuous repetition reports a limitation.
+
+`.drawOn` and `.drawOff` animate the host’s vector strokes, including checkmarks, plus and minus signs, crosses, enclosures, Wi-Fi, speaker and battery layers. `.wholeSymbol`, `.byLayer` and `.individually` control when those layers start. Glyphs without stroke data report the missing geometry and use the scale transition. These drawings stay in the Flutter renderer throughout the animation, including its final frame. They do not require Apple symbol files.
+
+[SymbolEffectTransition](https://developer.apple.com/documentation/swiftui/symboleffecttransition)

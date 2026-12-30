@@ -662,6 +662,16 @@ class Scene {
     _dataImages.clear();
   }
 
+  final _symbolFrames = <int, SymbolFrame>{};
+
+  SymbolFrame? _symbolFrame(SceneNode node) {
+    for (SceneNode? ancestor = node; ancestor != null; ancestor = ancestor.parent) {
+      final frame = _symbolFrames[ancestor.id];
+      if (frame != null) return frame;
+    }
+    return null;
+  }
+
   final root = SceneNode(0);
   late final Map<int, SceneNode> nodes = {0: root};
 
@@ -848,6 +858,7 @@ class Scene {
       case 5:
         node._release();
         nodes.remove(id);
+        _symbolFrames.remove(id);
         _scrolls.remove(node);
         _gestures.remove(node);
         _dragSources.remove(node);
@@ -912,6 +923,13 @@ class Scene {
         node.spelledRanges = List.generate(reader.i32(), (_) => ui.TextRange(start: reader.i32(), end: reader.i32()));
       case 0xaf:
         node.field!.borderShape = reader.u8();
+      case 0xb0:
+        final motion = reader.u8();
+        if (motion == 0) {
+          _symbolFrames.remove(id);
+        } else {
+          _symbolFrames[id] = SymbolFrame(motion, reader.u8(), reader.f32());
+        }
       case 0xa3:
         final action = reader.u8();
         if (action == 0) {
@@ -1411,6 +1429,8 @@ class Scene {
     // A sheet samples the prefix before its own geometry is appended.
     // Layout-only ancestors of the sheet move too. Only retain geometry
     // where it affects a drawing operation, clip or compositing group.
+    final symbolFrame = _symbolFrames.isEmpty || (node.symbol == null && node.drawing == null && node.text?.symbols.isNotEmpty != true)
+        ? null : _symbolFrame(node);
     final trace = inputs?.call();
     final front = lifted?[node];
     final contributes = trace != null && (node.drawsItself || node._clip != null || node.backgroundExtension != null || isolated ||
@@ -1426,6 +1446,7 @@ class Scene {
       }
       if (node.drawsItself) {
         trace.add((node.color, node.text, node.textPaint, node.shape, node.drawing, node.symbol, node.unsupported));
+        if (symbolFrame != null) trace.add(symbolFrame);
         if (node._digits != null) trace.add(node._digits!.progress);
         if (node.image case final picture?) {
           trace.add((picture, picture.tile, picture.caps, node.shownImage?.scale,
@@ -1496,13 +1517,13 @@ class Scene {
       case NodeKind.text:
         if (node.textRendererPadding case final padding?) {
           final clip = ui.Rect.fromLTRB(-padding.left, -padding.top, size.width + padding.right, size.height + padding.bottom);
-          node.drawing!.paint(canvas, size, pixelRatio, clip: clip);
+          node.drawing!.paint(canvas, size, pixelRatio, clip: clip, symbolFrame: symbolFrame);
           break;
         }
         final target = node.painting!;
         final digits = node._digits;
         final painted = node.textPaint?.paintMasked(canvas, ui.Offset.zero & size, target.text.font.size,
-            () => target.paint(canvas, pixelRatio)) ?? false;
+            () => target.paint(canvas, pixelRatio, symbolFrame)) ?? false;
         if (!painted && (digits == null || !digits.paint(canvas, pixelRatio, target, size.height))) {
           if (digits != null) {
             _reportRenderingError(
@@ -1511,7 +1532,7 @@ class Scene {
               onNumericTextError,
             );
           }
-          target.paint(canvas, pixelRatio);
+          target.paint(canvas, pixelRatio, symbolFrame);
         }
       case NodeKind.color:
         canvas.drawRect(ui.Offset.zero & size, ui.Paint()..color = node.color!);
@@ -1525,13 +1546,13 @@ class Scene {
           node.shape!.paint(canvas, size, pixelRatio: pixelRatio);
         }
       case NodeKind.drawing:
-        node.drawing!.paint(canvas, size, pixelRatio);
+        node.drawing!.paint(canvas, size, pixelRatio, symbolFrame: symbolFrame);
       case NodeKind.image:
         final picture = node.image!;
         final image = picture.id == null ? node.shownImage?.image : encodedImage(picture.id!);
         if (image != null) picture.paint(canvas, size, image, scale: node.shownImage?.scale ?? picture.scale);
       case NodeKind.symbol:
-        node.symbol!.paint(canvas, size);
+        node.symbol!.paint(canvas, size, symbolFrame);
       case NodeKind.container:
         if (node.glass case final material? when material.isMaterial && node.inMaskSource) {
           _reportRenderingError('Material: masks use the tint alpha without live backdrop blur', onDrawingError);

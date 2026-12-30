@@ -202,8 +202,15 @@ public struct AnyTransition: Sendable {
         var rotationDegrees: Double = 0
         var blurRadius: CGFloat = 0
         var clip: TransitionClip?
+        var symbol: SymbolTransitionFrame?
+
+        func timing(_ animation: Animation?) -> Animation? {
+            guard let symbol, let animation else { return animation }
+            return symbol.timing(animation)
+        }
 
         func combined(with other: Effect) -> Effect {
+            if symbol != nil && other.symbol != nil { UnsupportedNotes.shared.add("transition with multiple symbol effects") }
             if clip != nil && other.clip != nil { UnsupportedNotes.shared.add("transition with multiple clips") }
             return Effect(
                 opacity: opacity * other.opacity,
@@ -213,7 +220,8 @@ public struct AnyTransition: Sendable {
                 relativeOffset: CGSize(width: relativeOffset.width + other.relativeOffset.width, height: relativeOffset.height + other.relativeOffset.height),
                 rotationDegrees: rotationDegrees + other.rotationDegrees,
                 blurRadius: hypot(blurRadius, other.blurRadius),
-                clip: clip ?? other.clip
+                clip: clip ?? other.clip,
+                symbol: symbol ?? other.symbol
             )
         }
 
@@ -295,6 +303,29 @@ public struct _TransitionModifier: ViewModifier {
     var followsTransitionUpdates = false
     public typealias Body = Never
 
+    private static func symbolEnvironment(_ transition: AnyTransition, inputs: _ViewListInputs) -> Attribute<EnvironmentValues> {
+        let insertion = transition.insertion.symbol, removal = transition.removal.symbol
+        guard insertion != nil || removal != nil else { return inputs.environment }
+        return inputs.environment.map(inputs.subgraph) { environment in
+            var child = environment
+            child._symbolTransition.include(insertion)
+            child._symbolTransition.include(removal)
+            return child
+        }
+    }
+
+    public static func _makeViewList(modifier: _GraphValue<Self>, inputs: _ViewListInputs,
+                                     body: @escaping @MainActor (_ViewListInputs) -> _ViewListOutputs) -> _ViewListOutputs {
+        // Each element captures the list environment before its unary view
+        // is made. Reserve the symbol's layers before that capture.
+        var child = inputs
+        if inputs.host.renderer.backend.supportsSymbolPaint {
+            let transition = AnyAttribute.withoutDependencies { modifier.value.transition }
+            child.environment = symbolEnvironment(transition, inputs: inputs)
+        }
+        return _ViewListOutputs(list: applyToEach(of: body(child).list, modifier: modifier, inputs: inputs))
+    }
+
     public static func _makeView(modifier: _GraphValue<Self>, inputs: _ViewInputs, body: @escaping @MainActor (_ViewInputs) -> _ViewOutputs) -> _ViewOutputs {
         let renderer = inputs.host.renderer
         let group = renderer.makeGroup(path: inputs.path)
@@ -306,6 +337,11 @@ public struct _TransitionModifier: ViewModifier {
                 transition.insertion.blurRadius = 0
                 transition.removal.blurRadius = 0
             }
+        }
+        if !renderer.backend.supportsSymbolPaint, transition.insertion.symbol != nil || transition.removal.symbol != nil {
+            renderer.backend.reportUnsupported("SymbolEffectTransition", path: inputs.path)
+            transition.insertion.symbol = nil
+            transition.removal.symbol = nil
         }
         let followsUpdates = AnyAttribute.withoutDependencies { modifier.value.followsTransitionUpdates }
         group.transition = transition
@@ -320,8 +356,12 @@ public struct _TransitionModifier: ViewModifier {
         }
         var childInputs = inputs
         childInputs.render = _RenderInputs(parent: group, origin: inputs.render.origin)
-        // Clip all descendants together, even for a layout with several roots.
-        if followsUpdates || transition.insertion.clip != nil || transition.removal.clip != nil
+        let hasSymbolMotion = transition.insertion.symbol != nil || transition.removal.symbol != nil
+        if hasSymbolMotion {
+            childInputs.environment = symbolEnvironment(transition, inputs: inputs.listInputs)
+        }
+        // The group retains all descendants during removal, including inline symbols.
+        if followsUpdates || hasSymbolMotion || transition.insertion.clip != nil || transition.removal.clip != nil
             || transition.insertion.blurRadius > 0 || transition.removal.blurRadius > 0 {
             childInputs.render = childInputs.makePlatformNode(content: inputs.constant(.effect(.group)))
         }

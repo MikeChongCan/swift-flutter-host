@@ -306,7 +306,7 @@ class WireSymbol {
   final String glyph;
   final bool isFilled, isResizable;
   final int _weightFlags;
-  int get weight => _weightFlags & 0x3fff;
+  int get weight => _weightFlags & 0x0fff;
   late final ui.Size box;
   late final double baseline;
   late final ui.Rect? _ink;
@@ -368,8 +368,21 @@ class WireSymbol {
     return builder.build()..layout(const ui.ParagraphConstraints(width: double.infinity));
   }
 
-  void paint(ui.Canvas canvas, ui.Size frame) {
-    if (size <= 0 || !size.isFinite || frame.isEmpty || !frame.isFinite) return;
+  void paint(ui.Canvas canvas, ui.Size frame, [SymbolFrame? transition]) {
+    if (size <= 0 || !size.isFinite || frame.isEmpty || !frame.isFinite || _weightFlags & 0x1000 != 0) return;
+    if (_weightFlags & 0x2000 != 0) transition = null;
+    if (transition == null || transition.visibility >= 1) {
+      _paint(canvas, frame, null);
+    } else if (transition.visibility > 0) {
+      if ((_painting?.recipe ?? 0) != 0 && (transition.draw || transition.grouping != 0)) {
+        _paint(canvas, frame, transition);
+      } else {
+        transition.appear(canvas, ui.Offset.zero & frame, () => _paint(canvas, frame, null));
+      }
+    }
+  }
+
+  void _paint(ui.Canvas canvas, ui.Size frame, SymbolFrame? transition) {
     if (_painting case final painting?) {
       if (painting.recipe != 0) {
         if (box.isEmpty) return;
@@ -380,7 +393,7 @@ class WireSymbol {
           ..save()
           ..translate(frame.width / 2, frame.height / 2)
           ..scale(_mirror ? -x : x, y);
-        painting.paint(canvas, ink.shift(-box.center(ui.Offset.zero)), weight);
+        painting.paint(canvas, ink.shift(-box.center(ui.Offset.zero)), weight, transition);
         canvas.restore();
         return;
       }

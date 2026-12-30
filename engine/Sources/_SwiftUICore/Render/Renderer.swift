@@ -11,6 +11,7 @@ public struct RenderPresentation: Equatable, Sendable {
     public var anchor = UnitPoint.center
     public var offset = CGSize.zero
     public var rotationDegrees: Double = 0
+    @_spi(FlutterBackend) public internal(set) var symbol: SymbolTransitionFrame?
 
     public static let identity = RenderPresentation()
     public var isIdentity: Bool { self == .identity }
@@ -24,6 +25,7 @@ public struct RenderPresentation: Equatable, Sendable {
         offset = CGSize(width: effect.offset.width + effect.relativeOffset.width * size.width,
                         height: effect.offset.height + effect.relativeOffset.height * size.height)
         rotationDegrees = effect.rotationDegrees
+        symbol = effect.symbol
     }
 
     static func interpolate(_ a: RenderPresentation, _ b: RenderPresentation, _ t: Double) -> RenderPresentation {
@@ -33,6 +35,7 @@ public struct RenderPresentation: Equatable, Sendable {
         result.offset = CGSize(width: lerp(a.offset.width, b.offset.width, t), height: lerp(a.offset.height, b.offset.height, t))
         result.rotationDegrees = a.rotationDegrees + (b.rotationDegrees - a.rotationDegrees) * t
         result.anchor = a.isIdentity ? b.anchor : a.anchor
+        result.symbol = SymbolTransitionFrame.interpolate(a.symbol, b.symbol, t)
         return result
     }
 }
@@ -642,7 +645,7 @@ public final class Renderer {
                 continue
             }
             let transition = record.transition ?? .opacity
-            let animation = transition.animation ?? self.animation(for: record.node)
+            let animation = transition.removal.timing(transition.animation ?? self.animation(for: record.node))
             // A removal must finish to release the outgoing view.
             if let animation, animation.repeatCount != nil, let handle = record.node.handle {
                 // The container's views still are the list before this commit.
@@ -716,7 +719,7 @@ public final class Renderer {
                     // Insertion transition for views inserted into an existing container.
                     if insertedInExisting {
                         let transition = transition ?? .opacity
-                        if let animation = transition.animation ?? animation(for: child) {
+                        if let animation = transition.insertion.timing(transition.animation ?? animation(for: child)) {
                             let active = RenderPresentation(effect: transition.insertion, size: child.frame.size)
                             let clip = transition.insertion.clip
                             let blurRadius = transition.insertion.blurRadius

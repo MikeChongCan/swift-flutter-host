@@ -95,6 +95,10 @@ extension _ClipEffect: _TransitionClipSource {
 extension ModifiedContent: _TransitionEffectSource {
     func _accumulate(into parts: inout _TransitionParts) {
         (content as? _TransitionEffectSource)?._accumulate(into: &parts)
+        if let endpoint = modifier as? _SymbolTransitionEndpoint {
+            parts.effect.symbol = endpoint.frame
+            return
+        }
         // Custom view modifiers contribute the effects in their bodies.
         if let viewModifier = modifier as? any ViewModifier, let body = _modifierBody(viewModifier) as? _TransitionEffectSource {
             body._accumulate(into: &parts)

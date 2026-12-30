@@ -30,6 +30,7 @@ public struct _SymbolEffectValue: IndefiniteSymbolEffect, DiscreteSymbolEffect, 
     public var down: Self { adding("down") }
     public var byLayer: Self { adding("byLayer") }
     public var wholeSymbol: Self { adding("wholeSymbol") }
+    public var individually: Self { adding("individually") }
     public var iterative: Self { adding("iterative") }
     public var cumulative: Self { adding("cumulative") }
     public var reversing: Self { adding("reversing") }
@@ -57,6 +58,8 @@ public typealias VariableColorSymbolEffect = _SymbolEffectValue
 public typealias ScaleSymbolEffect = _SymbolEffectValue
 public typealias AppearSymbolEffect = _SymbolEffectValue
 public typealias DisappearSymbolEffect = _SymbolEffectValue
+public typealias DrawOnSymbolEffect = _SymbolEffectValue
+public typealias DrawOffSymbolEffect = _SymbolEffectValue
 public typealias ReplaceSymbolEffect = _SymbolEffectValue
 public typealias RotateSymbolEffect = _SymbolEffectValue
 public typealias WiggleSymbolEffect = _SymbolEffectValue
@@ -69,6 +72,8 @@ extension SymbolEffect where Self == _SymbolEffectValue {
     public static var variableColor: _SymbolEffectValue { _SymbolEffectValue(name: "variableColor") }
     public static var scale: _SymbolEffectValue { _SymbolEffectValue(name: "scale") }
     public static var appear: _SymbolEffectValue { _SymbolEffectValue(name: "appear") }
+    public static var drawOn: _SymbolEffectValue { _SymbolEffectValue(name: "drawOn") }
+    public static var drawOff: _SymbolEffectValue { _SymbolEffectValue(name: "drawOff") }
     public static var disappear: _SymbolEffectValue { _SymbolEffectValue(name: "disappear") }
     public static var replace: _SymbolEffectValue { _SymbolEffectValue(name: "replace") }
     public static var rotate: _SymbolEffectValue { _SymbolEffectValue(name: "rotate") }
@@ -87,7 +92,7 @@ public struct SymbolEffectOptions: Sendable, Hashable {
 
     public static let `default` = SymbolEffectOptions()
     public static let nonRepeating = SymbolEffectOptions(repeatCount: 0)
-    public static let repeating = SymbolEffectOptions(repeatCount: nil)
+    public static let repeating = SymbolEffectOptions(repeatsContinuously: true)
     public static func `repeat`(_ count: Int) -> SymbolEffectOptions { SymbolEffectOptions(repeatCount: count) }
     public static func speed(_ speed: Double) -> SymbolEffectOptions { SymbolEffectOptions(speed: speed) }
     public static func `repeat`(_ behavior: RepeatBehavior) -> SymbolEffectOptions { SymbolEffectOptions(repeatsContinuously: behavior == .continuous) }

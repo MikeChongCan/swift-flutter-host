@@ -1,8 +1,8 @@
-import _SwiftUICore
+@_spi(FlutterBackend) import _SwiftUICore
 
 /// Layer geometry the Flutter host can draw from open glyphs or its own vector shapes.
 struct SymbolPaint {
-    enum Recipe: UInt8 { case glyph, circle, square, wifi, battery, speaker }
+    enum Recipe: UInt8 { case glyph, circle, square, wifi, battery, speaker, stroke }
     let recipe: Recipe
     let mark: String
     let variant: UInt8
@@ -29,6 +29,8 @@ extension ResolvedImage {
         case _ where waves != 0: .speaker
         case (_, "circle", _?): .circle
         case (_, "square", _?): .square
+        case ("checkmark", _, _), ("plus", _, _), ("minus", _, _), ("xmark", _, _):
+            drawsSymbolTransition ? .stroke : .glyph
         default: .glyph
         }
         let hasValueLayers = recipe == .wifi || recipe == .battery || recipe == .speaker
@@ -44,7 +46,13 @@ extension ResolvedImage {
         }
         var primary = paletteColors.first ?? tint ?? Color.Resolved(red: 0, green: 0, blue: 0)
         var secondary = primary
-        var layered = value != nil
+        var layered = value != nil || drawsSymbolTransition || separatesSymbolLayers
+        if drawsSymbolTransition && recipe == .glyph {
+            unsupported.append("SymbolEffectTransition: no stroke data, using a scale transition")
+        }
+        if separatesSymbolLayers && recipe == .glyph {
+            unsupported.append("SymbolEffectTransition: no independent layers, animating the whole symbol")
+        }
         switch renderingMode {
         case let mode? where (mode == .palette || mode == .hierarchical) && recipe != .glyph:
             layered = true

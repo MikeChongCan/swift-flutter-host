@@ -26,6 +26,7 @@ final class SceneNode {
     /// The last `scrollTo` that Dart was told of.
     var scrollRequest = 0
     var displayedSymbol: String?
+    var sentSymbolTransition = false
     var displayedNumber: (text: String, value: Double?)?
     var pinchStart: CGPoint?
     var pendingStylusPose: (Int64, SpatialEventCollection.Event.InputDevicePose)?
@@ -888,7 +889,19 @@ public final class FlutterBackend: RenderBackend {
 
     public func setPresentation(of view: AnyObject, node: RenderNode) {
         let p = node.presentation
-        let id = (view as! SceneNode).id
+        let scene = view as! SceneNode
+        let id = scene.id
+        if let symbol = p.symbol {
+            begin(.symbolTransition, id)
+            operations.u8(symbol.motion.rawValue)
+            operations.u8(symbol.grouping.rawValue)
+            operations.f32(CGFloat(symbol.visibility))
+            scene.sentSymbolTransition = true
+        } else if scene.sentSymbolTransition {
+            begin(.symbolTransition, id)
+            operations.u8(0)
+            scene.sentSymbolTransition = false
+        }
         let factor = replacements[id]?.scale ?? 1
         begin(.presentation, id)
         for value in [CGFloat(p.opacity) * factor, p.scale.width * factor, p.scale.height * factor, p.anchor.x, p.anchor.y, p.offset.width, p.offset.height, CGFloat(p.rotationDegrees)] {

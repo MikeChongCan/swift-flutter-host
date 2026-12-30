@@ -8,12 +8,12 @@ Made by `tools/api-status.sh`; do not edit by hand. Compared with the public, no
 
 | | Declared |
 |---|---|
-| View modifiers, by name (`padding`) | **388 of 403 (96%)** |
+| View modifiers, by name (`padding`) | **390 of 403 (97%)** |
 | of these, modifiers that compile but **do nothing** | 4, of which 4 are reported to the app |
-| View modifiers, each form (`padding(_:_:)`) | 540 of 556 (97%) |
+| View modifiers, each form (`padding(_:_:)`) | 542 of 556 (97%) |
 | Views (types that conform to `View`) | **108 of 120 (90%)** |
-| All types and protocols | 626 of 726 (86%) |
-| Their members: functions, properties, initializers | 2922 of 4645 (63%) |
+| All types and protocols | 630 of 726 (87%) |
+| Their members: functions, properties, initializers | 2952 of 4645 (64%) |
 
 A form counts when its name and argument labels are the same. Two forms that differ only in types count as one. Members that the engine gives in another way (for example from a protocol) count as missing, so the last row is a lower limit. The engine is read as built for macOS, plus the UIKit bridge re-exported on Android, Linux and Windows and the types and modifiers specific to other systems.
 
@@ -170,8 +170,8 @@ A form counts when its name and argument labels are the same. Two forms that dif
 | Text, keyboard, input | 47 of 47 (100%) |
 | Gestures, focus, drag, hover | 34 of 37 (92%) |
 | Animation and transitions | 13 of 13 (100%) |
-| Drawing and effects | 52 of 54 (96%) |
-| Layout | 22 of 23 (96%) |
+| Drawing and effects | 53 of 54 (98%) |
+| Layout | 23 of 23 (100%) |
 | Control styles | 28 of 28 (100%) |
 | Life cycle, data, others | 39 of 47 (83%) |
 
@@ -189,15 +189,9 @@ A form counts when its name and argument labels are the same. Two forms that dif
 
 </details>
 
-<details><summary>Modifiers, Drawing and effects: 2</summary>
+<details><summary>Modifiers, Drawing and effects: 1</summary>
 
-`allowedDynamicRange`, `materialActiveAppearance`
-
-</details>
-
-<details><summary>Modifiers, Layout: 1</summary>
-
-`containerCornerOffset`
+`allowedDynamicRange`
 
 </details>
 
@@ -213,9 +207,9 @@ A form counts when its name and argument labels are the same. Two forms that dif
 
 </details>
 
-<details><summary>Other types: 88</summary>
+<details><summary>Other types: 84</summary>
 
-`AccessibilityAttachmentModifier`, `AccessibilityRotorContent`, `Animatable()`, `AnimatableIgnored()`, `AnimatableValues`, `AnyScrollTargetBehavior`, `AssistiveAccess`, `AttributedTextFormatting`, `AttributedTextFormattingDefinition`, `AttributedTextValueConstraint`, `AutomaticPresentationSizing`, `ColorMatrix`, `ControlWidget`, `ControlWidgetConfiguration`, `ControlWidgetConfigurationBuilder`, `ControlWidgetTemplate`, `ControlWidgetTemplateBuilder`, `DefaultToolbarItem`, `DismissBehavior`, `Document`, `DocumentBaseBox`, `DocumentConfiguration`, `DocumentCreationContext`, `DocumentCreationSource`, `DocumentGroupLaunchScene`, `DocumentLaunchGeometryProxy`, `DocumentReadConfiguration`, `DocumentReader`, `EditActions`, `EmptyContent`, `EmptyControlWidgetConfiguration`, `EmptyControlWidgetTemplate`, `EmptyWidgetConfiguration`, `EnvironmentalModifier`, `ExternalNonInteractiveAccessory`, `FetchRequest`, `FetchedResults`, `FileWrapperDocumentReader`, `FittedPresentationSizing`, `FixedTextVariant`, `FormPresentationSizing`, `GestureStateGesture`, `GridLayout`, `HandGestureShortcut`, `ImagePaint`, `IndexedIdentifierCollection`, `InterfaceOrientation`, `LimitedAvailabilityConfiguration`, `MaterialActiveAppearance`, `PagePresentationSizing`, `PencilDoubleTapGestureValue`, `PencilHoverPose`, `PencilPreferredAction`, `PencilSqueezeGesturePhase`, `PencilSqueezeGestureValue`, `PreferredColorSchemeKey`, `PresentationSizingContext`, `PresentationSizingRoot`, `Preview(_:traits:_:body:)`, `Preview(_:traits:arguments:body:)`, `ReadableDocument`, `RectangleCornerInsets`, `SceneAccessoryContent`, `ScrollContentOffsetAdjustmentBehavior`, `ScrollInputBehavior`, `ScrollInputKind`, `ScrollTargetBehaviorProperties`, `ScrollTargetBehaviorPropertiesContext`, `SectionedFetchRequest`, `SectionedFetchResults`, `SizeDependentTextVariant`, `SpacerSizing`, `State()`, `State(initialValue:)`, `State(wrappedValue:)`, `SymbolEffectTransition`, `TextVariantPreference`, `ToolbarCustomizationBehavior`, `ToolbarCustomizationOptions`, `ToolbarItemVisibilityPriority`, `UIHostingSceneDelegate`, `UITraitBridgedEnvironmentKey`, `URLDocumentConfiguration`, `Widget`, `WidgetBundle`, `WidgetBundleBuilder`, `WidgetConfiguration`, `WindowManagerRole`
+`AccessibilityAttachmentModifier`, `AccessibilityRotorContent`, `Animatable()`, `AnimatableIgnored()`, `AnimatableValues`, `AnyScrollTargetBehavior`, `AssistiveAccess`, `AttributedTextFormatting`, `AttributedTextFormattingDefinition`, `AttributedTextValueConstraint`, `AutomaticPresentationSizing`, `ColorMatrix`, `ControlWidget`, `ControlWidgetConfiguration`, `ControlWidgetConfigurationBuilder`, `ControlWidgetTemplate`, `ControlWidgetTemplateBuilder`, `DefaultToolbarItem`, `DismissBehavior`, `Document`, `DocumentBaseBox`, `DocumentConfiguration`, `DocumentCreationContext`, `DocumentCreationSource`, `DocumentGroupLaunchScene`, `DocumentLaunchGeometryProxy`, `DocumentReadConfiguration`, `DocumentReader`, `EditActions`, `EmptyContent`, `EmptyControlWidgetConfiguration`, `EmptyControlWidgetTemplate`, `EmptyWidgetConfiguration`, `EnvironmentalModifier`, `ExternalNonInteractiveAccessory`, `FetchRequest`, `FetchedResults`, `FileWrapperDocumentReader`, `FittedPresentationSizing`, `FixedTextVariant`, `FormPresentationSizing`, `GestureStateGesture`, `GridLayout`, `HandGestureShortcut`, `ImagePaint`, `IndexedIdentifierCollection`, `InterfaceOrientation`, `LimitedAvailabilityConfiguration`, `PagePresentationSizing`, `PencilDoubleTapGestureValue`, `PencilHoverPose`, `PencilPreferredAction`, `PencilSqueezeGesturePhase`, `PencilSqueezeGestureValue`, `PreferredColorSchemeKey`, `PresentationSizingContext`, `PresentationSizingRoot`, `Preview(_:traits:_:body:)`, `Preview(_:traits:arguments:body:)`, `ReadableDocument`, `SceneAccessoryContent`, `ScrollContentOffsetAdjustmentBehavior`, `ScrollInputBehavior`, `ScrollInputKind`, `ScrollTargetBehaviorProperties`, `ScrollTargetBehaviorPropertiesContext`, `SectionedFetchRequest`, `SectionedFetchResults`, `SizeDependentTextVariant`, `SpacerSizing`, `State()`, `State(initialValue:)`, `State(wrappedValue:)`, `TextVariantPreference`, `ToolbarCustomizationBehavior`, `ToolbarCustomizationOptions`, `UIHostingSceneDelegate`, `UITraitBridgedEnvironmentKey`, `URLDocumentConfiguration`, `Widget`, `WidgetBundle`, `WidgetBundleBuilder`, `WidgetConfiguration`, `WindowManagerRole`
 
 </details>
 

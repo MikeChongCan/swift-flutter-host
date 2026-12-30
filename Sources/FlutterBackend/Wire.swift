@@ -64,6 +64,8 @@ enum Wire {
         case fieldTypography = 0xad
         case spokenSpelling = 0xae
         case fieldBorderShape = 0xaf
+        /// Per-symbol motion on a subtree. Zero restores the normal painting.
+        case symbolTransition = 0xb0
     }
 
     /// What Dart can do for a screen reader. It asks for it by the place in the list (Session.Event.accessibilityAction).
@@ -386,7 +388,12 @@ struct ByteWriter {
         }
         let metrics = image.symbolMetrics
         let painting = image.symbolPainting.paint
-        integer(image.weight.cssValue | (metrics == nil ? 0 : 0x8000) | (painting == nil ? 0 : 0x4000))
+        var weight = image.weight.cssValue
+        if metrics != nil { weight |= 0x8000 }
+        if painting != nil { weight |= 0x4000 }
+        if image.ignoresSymbolTransition { weight |= 0x2000 }
+        if image.hidesTransitionSymbol { weight |= 0x1000 }
+        integer(weight)
         f32(image.symbolSize)
         bool(image.isResizable)
         color(image.glyphColor ?? Color.Resolved(red: 0, green: 0, blue: 0))

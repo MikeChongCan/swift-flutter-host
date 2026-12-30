@@ -38,6 +38,10 @@ public struct ResolvedImage: Hashable, Sendable {
     public var symbolOpacity: Float = 1
     /// Symbol effects to run (`symbolEffect`).
     public var symbolEffects: [_SymbolEffectRequest] = []
+    @_spi(FlutterBackend) public var ignoresSymbolTransition = false
+    @_spi(FlutterBackend) public var drawsSymbolTransition = false
+    @_spi(FlutterBackend) public var separatesSymbolLayers = false
+    @_spi(FlutterBackend) public var hidesTransitionSymbol = false
     public var contentTransition = ContentTransition.interpolate
     /// What the app calls the picture for a screen reader (nil: its name says it), and whether it is only decoration.
     public var accessibilityLabel: String?
@@ -205,7 +209,14 @@ public struct Image: Equatable {
                     }
                 }
             }
-            if !environment._symbolEffectsRemoved { resolved.symbolEffects = environment._symbolEffects }
+            resolved.ignoresSymbolTransition = environment._symbolEffectsRemoved
+            if !resolved.ignoresSymbolTransition {
+                resolved.symbolEffects = environment._symbolEffects
+                let scope = environment._symbolTransition
+                resolved.drawsSymbolTransition = scope.draws
+                resolved.separatesSymbolLayers = scope.separatesLayers
+                resolved.hidesTransitionSymbol = scope.hidden
+            }
             resolved.contentTransition = environment.contentTransition
         }
         return resolved
@@ -235,7 +246,10 @@ extension Image: View {
             }
             return image
         }
-        inputs.makeLeafPlatformNode { .image(resolved.value) }
+        inputs.makeLeafPlatformNode {
+            let image = resolved.value
+            return image.hidesTransitionSymbol ? .empty : .image(image)
+        }
         let services = inputs.services
         let tracer = inputs.tracer
         let layout = inputs.makeLayoutAttribute {

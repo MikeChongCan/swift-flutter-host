@@ -7,7 +7,7 @@ import 'shader.dart';
 import 'shape.dart';
 import 'text.dart';
 
-typedef _Draw = void Function(ui.Canvas canvas, ui.Size size, double scale);
+typedef _Draw = void Function(ui.Canvas canvas, ui.Size size, double scale, SymbolFrame? frame);
 
 /// Commands are decoded once. Repainting a different node never calls the Swift renderer
 /// or lays out these paragraphs again. An asset can survive a timeline update.
@@ -56,9 +56,9 @@ class Drawing {
     }
   }
 
-  void paint(ui.Canvas canvas, ui.Size size, double scale, {ui.Rect? clip}) {
+  void paint(ui.Canvas canvas, ui.Size size, double scale, {ui.Rect? clip, SymbolFrame? symbolFrame}) {
     canvas.clipRect(clip ?? (ui.Offset.zero & size));
-    _draw(canvas, size, scale);
+    _draw(canvas, size, scale, symbolFrame);
   }
 
   static ui.Rect _rect(WireReader reader) => ui.Rect.fromLTWH(reader.f32(), reader.f32(), reader.f32(), reader.f32());
@@ -81,7 +81,7 @@ class Drawing {
       final blendStroke = tag == 2 && current.blend.index >= ui.BlendMode.screen.index;
       final directShape = shape != null && current.filters.isEmpty && !blendStroke;
       final draw = switch (tag) {
-        1 || 2 => (ui.Canvas canvas, ui.Size size, double scale) {
+        1 || 2 => (ui.Canvas canvas, ui.Size size, double scale, SymbolFrame? frame) {
           // Explicit gradient coordinates are in points. A style uses the path's bounds.
           if (directShape) {
             shape.paint(canvas, const ui.Size(1, 1), opacity: current.opacity, blend: current.blend, pixelRatio: scale);
@@ -95,27 +95,27 @@ class Drawing {
         9 => _readMeasuredText(reader),
         _ => throw FormatException('unknown drawing command $tag'),
       };
-      draws.add((plusDarker: current.plusDarker, paint: (canvas, size, scale) {
-        current.paint(canvas, size, scale, draw, directShape: directShape, isLayer: tag == 6);
+      draws.add((plusDarker: current.plusDarker, paint: (canvas, size, scale, frame) {
+        current.paint(canvas, size, scale, frame, draw, directShape: directShape, isLayer: tag == 6);
       }));
     }
     if (usesPlusDarker) _programs.request(ShaderPrograms.plusDarker);
-    return (canvas, size, scale) {
+    return (canvas, size, scale, frame) {
       final program = usesPlusDarker ? _programs.lookup(ShaderPrograms.plusDarker) : null;
       if (program != null && PlusDarkerSurface.canCapture(size, scale)) {
         final surface = PlusDarkerSurface(program, size, scale);
         for (final draw in draws) {
           if (draw.plusDarker) {
-            surface.composite((source) => draw.paint(source, size, scale));
+            surface.composite((source) => draw.paint(source, size, scale, frame));
           } else {
-            draw.paint(surface.canvas, size, scale);
+            draw.paint(surface.canvas, size, scale, frame);
           }
         }
         surface.paint(canvas);
       } else {
         if (program != null) _programs.report('GraphicsContext.plusDarker: Canvas exceeds the capture size limit');
         for (final draw in draws) {
-          draw.paint(canvas, size, scale);
+          draw.paint(canvas, size, scale, frame);
         }
       }
     };
@@ -131,11 +131,11 @@ class Drawing {
     final width = paragraph.longestLine;
     final height = text.lines?.paragraphHeight(paragraph) ?? paragraph.height;
     final origin = atPoint ? bounds.topLeft - ui.Offset(bounds.width * width, bounds.height * height) : bounds.topLeft;
-    return (canvas, size, scale) {
+    return (canvas, size, scale, frame) {
       void draw() {
         canvas.save();
         canvas.translate(origin.dx, origin.dy);
-        painting.paint(canvas, scale);
+        painting.paint(canvas, scale, frame);
         canvas.restore();
       }
       final ink = atPoint ? origin & ui.Size(width, height) : bounds;
@@ -159,10 +159,10 @@ class Drawing {
     for (var i = 0; i < count; i++) {
       clip!.addRect(_rect(reader));
     }
-    return (canvas, _, scale) {
+    return (canvas, _, scale, frame) {
       canvas.save();
       if (clip != null) canvas.clipPath(clip, doAntiAlias: false);
-      void draw() => painting.paint(canvas, scale);
+      void draw() => painting.paint(canvas, scale, frame);
       if (paint == null || !paint.paintMasked(canvas, bounds, painting.text.font.size, draw)) draw();
       canvas.restore();
     };
@@ -171,20 +171,20 @@ class Drawing {
   _Draw _readImage(WireReader reader) {
     final bounds = _rect(reader);
     final kind = reader.u8();
-    if (kind == 3) return (_, _, _) {};
+    if (kind == 3) return (_, _, _, _) {};
     if (kind == 0) {
       final symbol = WireSymbol.read(reader);
       _dispose.add(symbol.dispose);
-      return (canvas, size, scale) {
+      return (canvas, size, scale, frame) {
         canvas.translate(bounds.left, bounds.top);
-        symbol.paint(canvas, bounds.size);
+        symbol.paint(canvas, bounds.size, frame);
       };
     }
     final picture = WireImage.read(reader, fromData: kind == 2)..readResize(reader);
     final name = picture.name;
     if (name != null) _assets[name] = null;
     if (picture.id case final id?) _dataIds.add(id);
-    return (canvas, size, scale) {
+    return (canvas, size, scale, frame) {
       final asset = _assets[name];
       final image = name == null ? _encoded(picture.id!) : asset?.image;
       if (image == null) return;
@@ -220,7 +220,7 @@ class _State {
     return Float64List.fromList([a, b, 0, 0, c, d, 0, 0, 0, 0, 1, 0, x, y, 0, 1]);
   }
 
-  void paint(ui.Canvas canvas, ui.Size size, double scale, _Draw draw, {required bool directShape, required bool isLayer}) {
+  void paint(ui.Canvas canvas, ui.Size size, double scale, SymbolFrame? frame, _Draw draw, {required bool directShape, required bool isLayer}) {
     if (opacity <= 0) return;
     // A filter produces a single source. Apply opacity and blend when restoring
     // that source over the destination, not when drawing into its empty layer.
@@ -237,14 +237,14 @@ class _State {
       if (index == 0) {
         // A child layer has recorded its inherited transform in its own state.
         if (!isLayer && matrix != null) canvas.transform(matrix!);
-        draw(canvas, size, scale);
+        draw(canvas, size, scale, frame);
       } else {
         filters[index - 1].paint(canvas, size, () => paintSource(index - 1));
       }
     }
     if (filters.isEmpty) {
       if (!isLayer && matrix != null) canvas.transform(matrix!);
-      draw(canvas, size, scale);
+      draw(canvas, size, scale, frame);
     } else {
       paintSource(filters.length);
     }

@@ -6,7 +6,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart' show listEquals;
 
-import 'image.dart' show WireSymbol;
+import 'image.dart' show SymbolFrame, WireSymbol;
 
 part 'text_layout_metrics.dart';
 
@@ -535,7 +535,7 @@ class TextPainting {
   List<ui.Paragraph>? _rows;
   late final _InlineLayout? _inline = text._inline(paragraph);
 
-  void paint(ui.Canvas canvas, double scale) {
+  void paint(ui.Canvas canvas, double scale, [SymbolFrame? symbolFrame]) {
     if (text._collapsed(paragraph)) return;
     final metrics = text.lines;
     final count = paragraph.numberOfLines;
@@ -560,7 +560,7 @@ class TextPainting {
         for (final (line, left, symbol) in inline.placements) {
           canvas.save();
           canvas.translate(left, inline.baseline(scale, line) - symbol.baseline);
-          symbol.paint(canvas, symbol.box);
+          symbol.paint(canvas, symbol.box, symbolFrame);
           canvas.restore();
         }
         return;
@@ -591,7 +591,7 @@ class TextPainting {
         final symbol = text.symbols[i].$2;
         canvas.save();
         canvas.translate(boxes[i].left, boxes[i].top + dy);
-        symbol.paint(canvas, symbol.box);
+        symbol.paint(canvas, symbol.box, symbolFrame);
         canvas.restore();
       }
     }

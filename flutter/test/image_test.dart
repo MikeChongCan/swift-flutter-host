@@ -101,6 +101,70 @@ void main() {
       expect((await pixels(symbol('star', isFilled: true)))(50, 52), red);
     });
 
+    void transition(Scene scene, int id, int motion, double visibility, {int grouping = 0}) {
+      final writer = Writer()..op(0xb0, id)..u8(motion);
+      if (motion != 0) writer..u8(grouping)..f32(visibility);
+      scene.apply(writer.batch(minor: 12));
+    }
+
+    test('a group transition affects symbols alone and clears after an appearance', () async {
+      final scene = symbol('star', isFilled: true);
+      final writer = Writer();
+      writer.node(2, 0, [0, 0, 100, 100], () {});
+      writer.node(3, 2, [0, 0, 10, 10], () => writer.u32(blue));
+      writer.node(4, 9, [76, 76, 24, 24], () {
+        writer..string('star')..u8(1)..u16(400 | 0x2000)..f32(24)..u8(0)..u32(green);
+      });
+      writer..children(2, [1, 3, 4])..children(0, [2]);
+      scene.apply(writer.batch(minor: 12));
+      final before = await pixels(scene);
+      expect(before(50, 50), red);
+      transition(scene, 2, 1, 0);
+      final hidden = await pixels(scene);
+      expect(hidden(50, 50), clear);
+      expect(hidden(5, 5), blue);
+      expect(hidden(88, 88), green);
+      transition(scene, 2, 1, .5);
+      final small = await pixels(scene);
+      expect(small(50, 50) >>> 24, inInclusiveRange(125, 130));
+      expect(small(5, 5), blue);
+      transition(scene, 2, 2, .5);
+      final large = await pixels(scene);
+      int coverage(int Function(int, int) at) =>
+          [for (var y = 0; y < 100; y++) for (var x = 0; x < 100; x++) if ((at(x, y) >> 16 & 255) > 200) 1].length;
+      expect(coverage(large), greaterThan(coverage(small) * 2));
+      transition(scene, 2, 0, 1);
+      final restored = await pixels(scene);
+      expect(coverage(restored), coverage(before));
+      expect(restored(50, 50), red);
+    });
+
+    test('draw transitions animate the strokes of a plus separately', () async {
+      final scene = symbol('add', recipe: 6, mark: 'add', metrics: [80, 80, 78, 2, 2, 76, 76]);
+      transition(scene, 1, 3, .5, grouping: 2);
+      final horizontal = await pixels(scene);
+      expect(horizontal(23, 50), red);
+      expect(horizontal(50, 23), clear);
+      transition(scene, 1, 3, .75, grouping: 2);
+      final partial = await pixels(scene);
+      expect(partial(50, 23), red);
+      expect(partial(50, 77), clear);
+      transition(scene, 1, 0, 1);
+      expect((await pixels(scene))(50, 77), red);
+    });
+
+    test('independent layers delay the center mark until the enclosure is drawn', () async {
+      final scene = symbol('check_circle', recipe: 1, flags: 4, mark: 'check', metrics: [80, 80, 78, 2, 2, 76, 76]);
+      transition(scene, 1, 1, .5, grouping: 2);
+      final rim = await pixels(scene);
+      expect(rim(50, 50), blue);
+      int marks(int Function(int, int) at) =>
+          [for (var y = 35; y < 66; y++) for (var x = 29; x < 71; x++) if (at(x, y) == red) 1].length;
+      expect(marks(rim), 0);
+      transition(scene, 1, 0, 1);
+      expect(marks(await pixels(scene)), greaterThan(65));
+    });
+
     test('a layered symbol paints an independent glyph and enclosure', () async {
       final scene = symbol('check_circle', recipe: 1, flags: 4, mark: 'check', metrics: [80, 80, 78, 2, 2, 76, 76]);
       final pixel = await pixels(scene);
