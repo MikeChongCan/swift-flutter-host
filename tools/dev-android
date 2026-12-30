@@ -18,7 +18,8 @@ def snapshot(name, destination):
     """Keep identical inputs untouched, including after a checkout with new mtimes."""
     base = APPS[name]
     paths = ["Package.swift", "Sources", "engine", "hostnet", "flutter", "cli/versions.env",
-             "tools/android-build.sh", "tools/android-foundation-links.json", "tools/android-check", "tools/android-apk", "tools/dev-android-build",
+             "tools/android-build.sh", "tools/android-abi.sh", "tools/android-foundation-links.json",
+             "tools/android-check", "tools/android-apk", "tools/dev-android-build",
              base + "/app", base + "/swift"]
     if name == "todo":
         paths += ["examples/todo/Packages", "tools/prebuilt-modules/Package.resolved"]

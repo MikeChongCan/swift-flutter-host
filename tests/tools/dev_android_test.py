@@ -21,12 +21,14 @@ class MirrorTest(unittest.TestCase):
             mirror = dev.ROOT / ".build-dev/src"
             source = dev.ROOT / "Sources/a.swift"
             dart = dev.ROOT / "flutter/lib/a.dart"
-            for file in (source, dart):
+            abi = dev.ROOT / "tools/android-abi.sh"
+            for file in (source, dart, abi):
                 file.parent.mkdir(parents=True)
                 file.write_text("first")
             subprocess.run(["git", "add", "Sources"], cwd=folder, check=True)
             target = mirror / "Sources/a.swift"
             key = dev.snapshot("gate0", mirror)
+            self.assertEqual((mirror / "tools/android-abi.sh").read_bytes(), abi.read_bytes())
             os.utime(target, (1, 1))
             os.utime(source, (2, 2))
             self.assertEqual(dev.snapshot("gate0", mirror), key)
@@ -49,6 +51,10 @@ class MirrorTest(unittest.TestCase):
             dart.unlink()
             self.assertNotEqual(dev.snapshot("gate0", mirror), key)
             self.assertFalse((mirror / "flutter/lib/a.dart").exists())
+            key = dev.snapshot("gate0", mirror)
+            abi.write_text("other")
+            self.assertNotEqual(dev.snapshot("gate0", mirror), key)
+            self.assertEqual((mirror / "tools/android-abi.sh").read_bytes(), abi.read_bytes())
 
 
 if __name__ == "__main__":
