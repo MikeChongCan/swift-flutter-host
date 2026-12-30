@@ -657,6 +657,10 @@ public final class FlutterBackend: RenderBackend {
             if field.style == .squareBorder { lines |= Wire.FieldFlag.squareBorder }
             operations.u8(lines)
             operations.bool(field.wantsFocus)
+            if let border = field.borderShape, border == .capsule || border == .roundedRectangle {
+                begin(.fieldBorderShape, view.id)
+                operations.u8(border == .capsule ? 1 : 2)
+            }
             if field.hasMixedParagraphDirections { report("TextField: different writing directions across paragraphs", node) }
             if alignment != writing || field.typesettingLocale != nil || field.selectionAffinity != .automatic || field.font.nominalSize != nil {
                 begin(.fieldTypography, view.id)
@@ -1015,6 +1019,7 @@ public final class FlutterBackend: RenderBackend {
     public var supportsImageResizing: Bool { true }
     public var supportsSymbolPaint: Bool { true }
     public var supportsTextTypography: Bool { true }
+    public var supportsTextInputBorderShape: Bool { true }
     public func decodeImage(_ data: Data, scale: CGFloat) -> PlatformImage? {
         guard let file = _EncodedImage(data: data, scale: scale) else { report("image data", nil); return nil }
         return PlatformImage(object: file, size: file.size)

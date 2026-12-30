@@ -131,8 +131,9 @@ struct _PhoneSearchable<Content: View>: View {
                 } label: {
                     glass
                         .frame(width: PhoneMetrics.Bar.searchHeight, height: PhoneMetrics.Bar.searchHeight)
-                        .background { PhoneBarCapsule(fill: PhoneMetrics.Bar.searchFace) }
-                        .contentShape(Capsule())
+                        .modifier(SearchInputClip(shape: environment._textInputBorderShape.explicit))
+                        .background { searchChrome }
+                        .contentShape(searchHitShape)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(prompt)
@@ -149,14 +150,30 @@ struct _PhoneSearchable<Content: View>: View {
                 }
                 .padding(.horizontal, PhoneMetrics.Bar.searchInset)
                 .frame(maxWidth: .infinity, minHeight: max(PhoneMetrics.Bar.searchHeight, 22 * typeSize._scale + 16))
-                .background { PhoneBarCapsule(fill: PhoneMetrics.Bar.searchFace) }
-                .contentShape(Capsule())
+                .modifier(SearchInputClip(shape: environment._textInputBorderShape.explicit))
+                .background { searchChrome }
+                .contentShape(searchHitShape)
                 .onTapGesture { if enabled { focused = true } }
                 if active && !rtl { cancel }
             }
         }
         .padding(.horizontal, bottom && !focused ? PhoneMetrics.Bar.searchMargin : PhoneMetrics.Bar.searchGap)
         .modifier(PhoneSearchPadding(bottom: bottom))
+    }
+
+    private var searchHitShape: SearchInputHitShape {
+        SearchInputHitShape(border: environment._textInputBorderShape.explicit)
+    }
+
+    @ViewBuilder private var searchChrome: some View {
+        if let shape = environment._textInputBorderShape.explicit, shape != .capsule {
+            let lineWidth = PhoneMetrics.Bar.hairline
+            shape.fill(PhoneMetrics.Bar.searchFace)
+                .overlay(shape.inset(by: lineWidth / 2).stroke(PhoneMetrics.Bar.contour(1), lineWidth: lineWidth))
+                .allowsHitTesting(false)
+        } else {
+            PhoneBarCapsule(fill: PhoneMetrics.Bar.searchFace)
+        }
     }
 
     private var editor: some View {
@@ -167,6 +184,7 @@ struct _PhoneSearchable<Content: View>: View {
         })
         return _TextInput(text: text, prompt: prompt, kind: .field, selection: selection)
             .textFieldStyle(.plain)
+            .textInputBorderShape(.automatic)
             .environment(\.focusRequest, request.inside(externalFocus))
             .environment(\.submitTrigger, .search)
             .onSubmit(of: .search) { focused = false }

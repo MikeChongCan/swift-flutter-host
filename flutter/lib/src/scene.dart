@@ -4,7 +4,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart' show ValueNotifier, kDebugMode, visibleForTesting;
 import 'package:flutter/gestures.dart' show Drag, DragStartDetails;
-import 'package:flutter/painting.dart' show EdgeInsets, MatrixUtils;
+import 'package:flutter/painting.dart' show BorderRadius, BorderSide, EdgeInsets, MatrixUtils, RoundedRectangleBorder, ShapeBorder, StadiumBorder;
 import 'package:flutter/widgets.dart' show Axis, Matrix4, VoidCallback;
 
 import 'draw_effects.dart';
@@ -84,6 +84,13 @@ class FieldContent {
   final int _lineFlags;
   bool get roundedBorder => _lineFlags & _FieldFlag.roundedBorder != 0;
   bool get squareBorder => _lineFlags & _FieldFlag.squareBorder != 0;
+  int borderShape = 0;
+  bool get hasBorderShape => borderShape == 1 || borderShape == 2;
+  ShapeBorder? borderContour({BorderSide side = BorderSide.none}) => switch (borderShape) {
+    1 => StadiumBorder(side: side),
+    2 => RoundedRectangleBorder(borderRadius: const BorderRadius.all(ui.Radius.circular(6)), side: side),
+    _ => null,
+  };
   bool get isMultiline => _lineFlags & _FieldFlag.multiline != 0;
   bool get isStruckThrough => _lineFlags & _FieldFlag.strike != 0;
   bool get wrapsWithAction => _lineFlags & _FieldFlag.wraps != 0 && const {1, 2, 3, 6, 8}.contains(submitLabel);
@@ -499,6 +506,7 @@ class SceneNode {
   /// take a touch. An explicit content shape defines the control's own area.
   bool? _isInside(ui.Offset local, ui.Rect bounds) {
     if (_childClip?.contains(local) == false) return null;
+    if (kind == NodeKind.textField && field?.borderContour()?.getOuterPath(bounds).contains(local) == false) return null;
     final shape = kind == NodeKind.button || kind == NodeKind.gesture ? _wrappedShapeContains(local) : hitPath?.contains(local);
     if (shape != null) return shape ? true : null;
     return bounds.contains(local);
@@ -902,6 +910,8 @@ class Scene {
           ..nominalSize = reader.f32();
       case 0xae:
         node.spelledRanges = List.generate(reader.i32(), (_) => ui.TextRange(start: reader.i32(), end: reader.i32()));
+      case 0xaf:
+        node.field!.borderShape = reader.u8();
       case 0xa3:
         final action = reader.u8();
         if (action == 0) {

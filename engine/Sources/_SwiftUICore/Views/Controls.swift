@@ -1004,6 +1004,12 @@ struct _TextInput: View {
         env.interfaceFamily == .phone && env.textFieldStyle == .automatic ? .plain : env.textFieldStyle
     }
 
+    private static func shapedStyle(in env: EnvironmentValues, supportsShape: Bool) -> TextFieldStyleKind {
+        let style = fieldStyle(in: env)
+        guard supportsShape, env._textInputBorderShape.explicit != nil, style != .squareBorder else { return style }
+        return .roundedBorder
+    }
+
     static func _makeView(view: _GraphValue<Self>, inputs: _ViewInputs) -> _ViewOutputs {
         let kind = AnyAttribute.withoutDependencies { view.attribute.value.kind }
         let inputs = inputs.with(path: kind == .editor ? "TextEditor" : kind == .secure ? "SecureField" : "TextField")
@@ -1026,6 +1032,14 @@ struct _TextInput: View {
                 writingTools: env.writingToolsBehavior, showsFormattingControls: env.textInputFormattingControlVisibility == .visible,
                 alignment: env.multilineTextAlignment, layoutDirection: env.layoutDirection
             )
+            if let border = env._textInputBorderShape.explicit {
+                resolved.borderShape = border
+                if backend.supportsTextInputBorderShape {
+                    resolved.style = shapedStyle(in: env, supportsShape: true)
+                } else {
+                    backend.reportUnsupported("textInputBorderShape on this input host", path: path)
+                }
+            }
             let directionSource = resolved.isSecure || resolved.text.isEmpty ? resolved.placeholder : resolved.text
             let writing = typography.writingDirection(of: directionSource, fallback: env.layoutDirection)
             resolved.writingDirection = writing
@@ -1126,7 +1140,7 @@ struct _TextInput: View {
         let tracer = inputs.tracer
         return _ViewOutputs(layout: inputs.makeLayoutAttribute {
             let env = environment.value
-            let style = fieldStyle(in: env)
+            let style = shapedStyle(in: env, supportsShape: backend.supportsTextInputBorderShape)
             var metrics = services.controlMetrics(.textField(style))
             let phoneBorder = env.interfaceFamily == .phone && style == .roundedBorder && kind != .editor
             if phoneBorder {

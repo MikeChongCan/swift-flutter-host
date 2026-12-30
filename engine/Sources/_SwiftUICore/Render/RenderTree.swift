@@ -97,6 +97,7 @@ public struct ResolvedTextField: Equatable, Sendable {
     public var isSecure = false
     public var isMultiline = false
     public var style: TextFieldStyleKind = .automatic
+    public var borderShape: TextInputBorderShape?
     /// Requested focus state from `@FocusState` (backends make the field first responder).
     public var wantsFocus = false
     public var color: Color.Resolved = Color.Resolved(red: 0, green: 0, blue: 0)
@@ -553,6 +554,7 @@ public protocol RenderBackend: PlatformServices {
     var supportsSymbolPaint: Bool { get }
     /// Whether text shaping accepts per-paragraph direction, locale, and nominal metrics.
     var supportsTextTypography: Bool { get }
+    var supportsTextInputBorderShape: Bool { get }
     /// The same cut to `maxPixelSize` on its long side, without holding up the main thread where the backend can.
     func decodeImage(_ data: Data, maxPixelSize: Int?) async -> PlatformImage?
     /// Called before the renderer applies a batch of changes (a commit or an animation frame); every
@@ -596,6 +598,7 @@ extension RenderBackend {
     public var supportsImageResizing: Bool { false }
     public var supportsSymbolPaint: Bool { false }
     public var supportsTextTypography: Bool { false }
+    public var supportsTextInputBorderShape: Bool { false }
     public func decodeImage(_ data: Data, maxPixelSize: Int?) async -> PlatformImage? { decodeImage(data, scale: 1) }
     public func readPasteboard() -> [NSItemProvider] { [] }
     public func readPasteboardString() -> String? { nil }

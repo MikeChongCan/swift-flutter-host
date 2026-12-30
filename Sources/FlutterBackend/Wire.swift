@@ -7,7 +7,7 @@ import SwiftUISymbols
 enum Wire {
     static let magic: UInt32 = 0x3142_4653 // "SFB1"
     static let major: UInt16 = 2
-    static let minor: UInt16 = 10
+    static let minor: UInt16 = 11
 
     /// The byte before a text's spacing. Each feature has its own bit; `_TextFlag` in text.dart has the same list.
     enum TextFlag {
@@ -63,6 +63,7 @@ enum Wire {
         case spokenTransferPoints = 0xaa
         case fieldTypography = 0xad
         case spokenSpelling = 0xae
+        case fieldBorderShape = 0xaf
     }
 
     /// What Dart can do for a screen reader. It asks for it by the place in the list (Session.Event.accessibilityAction).

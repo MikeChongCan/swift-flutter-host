@@ -70,6 +70,7 @@ struct Batch {
     var textFlags: [String: UInt8] = [:]
     var typography: [String: (alignmentRtl: Bool, locale: String, nominal: Float, runs: [TypographyRun])] = [:]
     var fieldTypography: [Int32: (alignmentRtl: Bool, affinity: UInt8, locale: String, nominal: Float)] = [:]
+    var fieldBorderShapes: [Int32: UInt8] = [:]
     var digitActions: [UInt8] = []
     var digitProgress: [Float] = []
     struct Decoration: Equatable {
@@ -83,6 +84,7 @@ struct Batch {
     var children: [Int32: [Int32]] = [:]
     var shapeFills: [Int32: UInt32] = [:]
     var drawingTags: [UInt8] = []
+    var fillRules: [UInt8] = []
     var measuredParagraphs: [(id: Int32, isNew: Bool, clips: Int32)] = []
     var textDrawingInsets: [Float] = []
     var shaderAssets: [String] = []
@@ -207,7 +209,7 @@ struct Batch {
                         if filter == 4 { shaderEffects() } else { at += [5, 16, 36, 0, 0, 18][Int(filter)] }
                     }
                 case 1:
-                    _ = path(); _ = paint(); at += 1
+                    _ = path(); _ = paint(); fillRules.append(integer(UInt8.self))
                 case 2:
                     _ = path(); _ = paint(); at += 14
                     let count = integer(Int32.self)
@@ -257,6 +259,7 @@ struct Batch {
                     inputTraits[id] = (integer(UInt8.self), integer(UInt8.self), integer(UInt8.self) == 1, string())
                 case .fieldOptions: fieldOptions[id] = (integer(UInt8.self), integer(UInt8.self) == 1)
                 case .fieldTypography: fieldTypography[id] = (integer(UInt8.self) == 1, integer(UInt8.self), string(), float())
+                case .fieldBorderShape: fieldBorderShapes[id] = integer(UInt8.self)
                 case .spokenDetails:
                     inputLabels[id] = (0..<integer(Int32.self)).map { _ in string() }
                     customContent[id] = (0..<integer(Int32.self)).map { _ in
@@ -2517,10 +2520,10 @@ struct Batch {
         #expect(CatalogImage.read(UnsafeBufferPointer(start: nil, count: 0)).isEmpty)
     }
 
-    /// The rule for the inside of a path is not carried to a backend.
-    @Test func anEvenOddFillIsReported() {
+    @Test func anEvenOddFillCarriesTheRuleAndTheUnimplementedClipReports() {
         let batch = frame(session(VStack { Color.red.clipShape(Circle(), style: FillStyle(eoFill: true)); Circle().fill(.red, style: FillStyle(eoFill: true)) }), 100)
-        #expect(batch.reports.sorted() == ["clipShape", "fill"])
+        #expect(batch.reports == ["clipShape"])
+        #expect(batch.fillRules == [1])
     }
 
     /// Angular gradient angles go on the wire in radians; `angle:` and `.conicGradient` span a full turn from that angle.

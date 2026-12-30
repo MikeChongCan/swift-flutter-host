@@ -26,10 +26,12 @@ extension _ViewInputs {
 
         let geometry = self.geometry
         let origin = render.origin
+        let environment = self.environment
         let sink = Attribute<RenderSnapshot>(subgraph, isEqual: { $0 == $1 }) {
             let placed = geometry.value
             let base = origin?.value ?? .zero
-            return RenderSnapshot(frame: CGRect(origin: placed.origin - base, size: placed.size), content: content.value)
+            let resolved = TextInputBorderShape.withEnvironment(environment) { content.value }
+            return RenderSnapshot(frame: CGRect(origin: placed.origin - base, size: placed.size), content: resolved)
         }
         sink.setLabel("render \(path)")
         sink.order = depth
@@ -49,10 +51,12 @@ extension _ViewInputs {
         let node = makePlatformNodeWithoutSink(actions: actions)
         let geometry = self.geometry
         let origin = render.origin
+        let environment = self.environment
         let sink = Attribute<RenderSnapshot>(subgraph, isEqual: { $0 == $1 }) {
             let placed = geometry.value
             let base = origin?.value ?? .zero
-            return RenderSnapshot(frame: CGRect(origin: placed.origin - base, size: placed.size), content: content())
+            let resolved = TextInputBorderShape.withEnvironment(environment, content)
+            return RenderSnapshot(frame: CGRect(origin: placed.origin - base, size: placed.size), content: resolved)
         }
         sink.setLabel("render \(path)")
         sink.order = depth

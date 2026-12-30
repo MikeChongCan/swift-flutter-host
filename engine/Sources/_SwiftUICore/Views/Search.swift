@@ -557,6 +557,7 @@ struct _SearchField: View {
     @Environment(\._controlDesign) private var design
     @Environment(\._onSidebarMaterial) private var onSidebarMaterial
     @Environment(\._searchFieldInToolbar) private var inToolbar
+    @Environment(\._textInputBorderShape) private var borderShape
 
     var body: some View {
         let text = self.text
@@ -566,7 +567,7 @@ struct _SearchField: View {
         HStack(spacing: modern ? 5 : 4) {
             Image(systemName: "magnifyingglass").foregroundStyle(iconStyle).accessibilityHidden(true)
             if let tokens { tokens.chips() }
-            _SearchFieldInput(prompt: prompt, text: text)
+            _SearchFieldInput(prompt: prompt, text: text).textInputBorderShape(.automatic)
             if !text.wrappedValue.isEmpty {
                 Button { text.wrappedValue = "" } label: {
                     Image(systemName: "xmark.circle.fill").foregroundStyle(iconStyle)
@@ -578,8 +579,17 @@ struct _SearchField: View {
         .padding(.leading, modern ? 10 : 7)
         .padding(.trailing, modern ? 10 : 7.5)
         .frame(height: 28)
+        .modifier(SearchInputClip(shape: borderShape.explicit))
         .background {
-            if modern {
+            if let shape = borderShape.explicit {
+                let fill: Color = modern ? .searchFieldFill : inToolbar ? .clear : onSidebarMaterial ? .sidebarSearchFill : .controlBackground
+                let lineWidth: CGFloat = inToolbar ? 1 : 0.5
+                shape.fill(fill).overlay {
+                    if !modern && (inToolbar || !onSidebarMaterial) {
+                        shape.inset(by: lineWidth / 2).stroke(Color.searchFieldBorder, lineWidth: lineWidth)
+                    }
+                }
+            } else if modern {
                 Capsule().fill(Color.searchFieldFill)
             } else if inToolbar {
                 // Measured (classic, inactive window): a bezel over the toolbar background.

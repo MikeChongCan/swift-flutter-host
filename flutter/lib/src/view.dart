@@ -1039,7 +1039,7 @@ class SwiftTextFieldState extends State<SwiftTextField> {
         ? child
         : _FieldLine(lines.baseline(ratio), math.max(0.0, lines.pitch - lines.height), child);
 
-    final bordered = content.roundedBorder || content.squareBorder;
+    final bordered = content.roundedBorder || content.squareBorder || content.hasBorderShape;
     Widget input = Stack(
       alignment: bordered && !content.isMultiline ? Alignment.center : AlignmentDirectional.topStart,
       clipBehavior: Clip.none,
@@ -1066,6 +1066,9 @@ class SwiftTextFieldState extends State<SwiftTextField> {
         aligned(editor),
       ],
     );
+    Decoration decoration = const BoxDecoration();
+    var insets = EdgeInsets.zero;
+    ShapeBorder? contour;
     if (bordered) {
       final square = content.squareBorder;
       final (fill, edge) = switch ((square, dark, content.isEnabled)) {
@@ -1078,22 +1081,26 @@ class SwiftTextFieldState extends State<SwiftTextField> {
       };
       // The desktop square style has a 1 pt outer rim and softened corners.
       // The phone rounded style draws one physical pixel inside the field.
-      input = DecoratedBox(
-        decoration: BoxDecoration(
-          color: Color(fill),
-          border: Border.all(
-            color: Color(edge),
-            width: square ? 1 : 1 / ratio,
-            strokeAlign: square ? BorderSide.strokeAlignOutside : BorderSide.strokeAlignInside,
-          ),
-          borderRadius: BorderRadius.circular(square ? 6 : 5),
-        ),
-        child: Padding(
-          padding: EdgeInsets.symmetric(horizontal: square ? 6 : 7, vertical: content.isMultiline ? 4 : 0),
-          child: input,
-        ),
+      final side = BorderSide(
+        color: Color(edge),
+        width: square ? 1 : 1 / ratio,
+        strokeAlign: square ? BorderSide.strokeAlignOutside : BorderSide.strokeAlignInside,
       );
+      contour = content.borderContour(side: side);
+      decoration = contour == null
+          ? BoxDecoration(color: Color(fill), border: Border.fromBorderSide(side), borderRadius: BorderRadius.circular(square ? 6 : 5))
+          : ShapeDecoration(color: Color(fill), shape: contour);
+      insets = EdgeInsets.symmetric(horizontal: square ? 6 : 7, vertical: content.isMultiline ? 4 : 0);
     }
+    // Keep EditableText in the same subtree when the border changes so the IME and selection stay attached.
+    input = DecoratedBox(
+      decoration: decoration,
+      child: ClipPath(
+        clipper: contour == null ? null : ShapeBorderClipper(shape: contour),
+        clipBehavior: contour == null ? Clip.none : Clip.antiAlias,
+        child: Padding(padding: insets, child: input),
+      ),
+    );
     return FieldStop(
       widget.host,
       widget.node,
