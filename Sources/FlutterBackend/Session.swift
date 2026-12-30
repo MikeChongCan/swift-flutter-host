@@ -65,6 +65,7 @@ public final class Session {
             $0.scenePhase = phase.value
             $0.displayScale = pixelRatio
         }
+        updateSizeClasses()
         // Weak: the app may keep something of the graph after the session has ended.
         graph.clock = { [weak self] in self?.clock ?? sf_monotonic_time() }
         backend.unsupported = { [weak self] name, place, isNew in
@@ -213,11 +214,25 @@ public final class Session {
         }
     }
 
+    /// Match the Android view backend. Logical window size is independent of
+    /// display scale and of the safe area reserved for a software keyboard.
+    private func updateSizeClasses() {
+        let horizontal: UserInterfaceSizeClass = size.width < 600 ? .compact : .regular
+        let vertical: UserInterfaceSizeClass = size.height < 480 ? .compact : .regular
+        let environment = graph._environment
+        guard environment.horizontalSizeClass != horizontal || environment.verticalSizeClass != vertical else { return }
+        graph.setEnvironment {
+            $0.horizontalSizeClass = horizontal
+            $0.verticalSizeClass = vertical
+        }
+    }
+
     func frame(time: Double, size: CGSize, pixelRatio: CGFloat) {
         isFrameRequested = false
         if size != self.size {
             self.size = size
             graph.setProposedSize(ProposedViewSize(size))
+            updateSizeClasses()
         }
         if backend.textEnvironment.pixelRatio != pixelRatio {
             backend.textEnvironment.pixelRatio = pixelRatio
