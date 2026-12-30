@@ -56,6 +56,8 @@ disappears, the section keeps its ordinary spacing. With a large navigation titl
 card starts immediately below the title area, even when its rows arrive after the page opens.
 An explicit `.listSectionMargins` value replaces the default card margin on that edge.
 The list determines card boundaries from row identities without loading neighbouring offscreen rows.
+At the top of a list, measuring new rows above a retained row leaves the scroll offset at zero.
+Farther down, measuring rows just above the viewport keeps the visible row in place.
 Expandable sidebar sections use the primary label color for their headings and keep the disclosure
 control. Other headings use the secondary label.
 A visible bottom toolbar reserves ten points below its controls, inside the safe area.

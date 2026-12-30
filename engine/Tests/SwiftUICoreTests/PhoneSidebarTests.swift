@@ -167,6 +167,42 @@ struct PhoneSidebarTests {
         #expect(tracker.built == tracker.mounted)
     }
 
+    @Test(arguments: [CGFloat(104), 330])
+    func insertingTallRowsAtTheTopKeepsTheLargeTitleVisible(height: CGFloat) throws {
+        struct Gallery: View {
+            let height: CGFloat
+            @State private var loaded = false
+
+            var body: some View {
+                NavigationStack {
+                    List {
+                        if loaded {
+                            Section { Text("Cover").frame(height: height) }
+                        }
+                        Button("Show cover") { loaded = true }
+                    }
+                    .listStyle(.sidebar)
+                    .navigationTitle("Gallery")
+                    .navigationBarTitleDisplayMode(.large)
+                }
+            }
+        }
+        let host = TestHost(Gallery(height: height), size: CGSize(width: 390, height: 440), interfaceFamily: .phone)
+        try #require(host.view(withText: "Show cover") != nil)
+        host.tap("Show cover")
+        host.flush()
+        host.finishAnimations()
+        let scroll = try #require(host.allViews.first { view in
+            if case .scrollView = view.content { return true }
+            return false
+        })
+        let title = try #require(host.view(withText: "Gallery"))
+        #expect(host.texts.contains("Cover"))
+        #expect(scroll.contentOffset.y == 0)
+        #expect(title.absoluteFrame.minY == 58)
+        #expect(title.accessibility?.isHidden == false)
+    }
+
     @Test(arguments: [CGFloat(0), 24, 48])
     func firstCardAfterLoadingStartsUnderTheLargeTitle(top: CGFloat) throws {
         struct Gallery: View {
