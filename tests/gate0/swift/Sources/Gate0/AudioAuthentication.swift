@@ -43,8 +43,7 @@ private final class AudioAuthenticationChecks: AVAudioPlayerDelegate {
                 throw CheckFailure("file, buffer, and format")
             }
             guard file.play() else { throw CheckFailure("local file playback") }
-            try await Task.sleep(for: .milliseconds(120))
-            guard file.isPlaying, file.currentTime > 0.02 else { throw CheckFailure("local file clock") }
+            let fileClock = try await waitForClock(file, past: 0.02, check: "local file clock")
             file.stop()
             do {
                 _ = try AVAudioPlayer(data: Data())
@@ -62,8 +61,7 @@ private final class AudioAuthenticationChecks: AVAudioPlayerDelegate {
             }
             player.currentTime = 0.12
             guard player.prepareToPlay(), player.play() else { throw CheckFailure("start after seek") }
-            try await Task.sleep(for: .milliseconds(150))
-            guard player.isPlaying, player.currentTime > 0.14 else { throw CheckFailure("playback clock did not advance") }
+            let bufferClock = try await waitForClock(player, past: 0.14, check: "buffer clock after seek")
             player.pause()
             let paused = player.currentTime
             try await Task.sleep(for: .milliseconds(100))
@@ -93,11 +91,26 @@ private final class AudioAuthenticationChecks: AVAudioPlayerDelegate {
             AudioServicesPlaySystemSoundWithCompletion(sound) { self.soundCompletions += 1 }
             for _ in 0..<60 where soundCompletions == 0 { try await Task.sleep(for: .milliseconds(30)) }
             guard soundCompletions == 1 else { throw CheckFailure("sound completion") }
-            audio = "Audio PASS data, file, seek, pause, stop, loop, system sound"
+            audio = "Audio PASS data, file, seek, pause, stop, loop, system sound. File clock \(fileClock), buffer clock \(bufferClock)"
         } catch let failure as CheckFailure {
             audio = "Audio FAIL \(failure.check)"
         } catch {
             audio = "Audio FAIL \(error.localizedDescription)"
+        }
+    }
+
+    private func waitForClock(_ player: AVAudioPlayer, past target: TimeInterval, check: String) async throws -> Duration {
+        let start = ContinuousClock.now
+        // The decoder and the device's audio route can start after play() returns.
+        while true {
+            let playing = player.isPlaying
+            let position = player.currentTime
+            let elapsed = start.duration(to: .now)
+            if playing && position > target { return elapsed }
+            guard elapsed < .seconds(2) else {
+                throw CheckFailure("\(check) after \(elapsed) (playing=\(playing), position=\(position))")
+            }
+            try await Task.sleep(for: .milliseconds(30))
         }
     }
 

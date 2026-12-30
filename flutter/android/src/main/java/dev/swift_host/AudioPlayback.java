@@ -14,6 +14,7 @@ import android.os.Looper;
 import android.os.SystemClock;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
+import android.util.Log;
 import android.util.LongSparseArray;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -184,6 +185,7 @@ final class AudioPlayback {
     long completion;
     float volume = 1, gain = 1, pan, rate = 1;
     boolean rateEnabled;
+    boolean customRateApplied;
     Runnable fade;
 
     Player(Worker worker, long id, String path, byte[] data, boolean sound) throws IOException {
@@ -211,6 +213,7 @@ final class AudioPlayback {
           catch (RuntimeException error) { fail(); }
         });
         media.setOnErrorListener((unused, what, extra) -> {
+          Log.w("SwiftHost", "Android audio failed with code " + what + " (extra " + extra + ")");
           fail();
           return true;
         });
@@ -279,9 +282,11 @@ final class AudioPlayback {
     }
 
     void applyRate() {
-      if (playing) {
-        media.setPlaybackParams(new PlaybackParams().allowDefaults().setSpeed(rateEnabled ? rate : 1));
-      }
+      float speed = rateEnabled ? rate : 1;
+      // Setting PlaybackParams can start the native player. A fresh player already runs at normal speed.
+      if (!playing || (speed == 1 && !customRateApplied)) return;
+      media.setPlaybackParams(new PlaybackParams().allowDefaults().setSpeed(speed));
+      customRateApplied = speed != 1;
     }
 
     void seek(long position) {
@@ -401,7 +406,7 @@ final class AudioPlayback {
     } finally {
       tracks.release();
     }
-    android.util.Log.w("SwiftHost", "Android did not report the audio channel count");
+    Log.w("SwiftHost", "Android did not report the audio channel count");
     return 0;
   }
 
