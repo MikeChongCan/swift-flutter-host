@@ -338,7 +338,17 @@ if !crossCompiling {
 if Context.environment["SWIFTUI_CROSS_COMPILE"] == "android" {
     package.targets += [.target(name: "AndroidMedia", dependencies: ["CAndroidMedia"])]
     for target in package.targets where target.name == "CoreGraphics" { target.dependencies += ["AndroidMedia"] }
-    package.targets += [.target(name: "AVFoundation", dependencies: ["SwiftUIUIKit", "_SwiftUICore", "AndroidMedia"])]
+    package.targets += [
+        .target(name: "AVFAudio", dependencies: ["AndroidMedia"]),
+        .target(name: "AudioToolbox", dependencies: ["AndroidMedia"]),
+        .target(name: "LocalAuthentication", dependencies: ["AndroidMedia"]),
+    ]
+    package.products += [
+        .library(name: "AVFAudio", targets: ["AVFAudio"]),
+        .library(name: "AudioToolbox", targets: ["AudioToolbox"]),
+        .library(name: "LocalAuthentication", targets: ["LocalAuthentication"]),
+    ]
+    package.targets += [.target(name: "AVFoundation", dependencies: ["SwiftUIUIKit", "_SwiftUICore", "AndroidMedia", "AVFAudio"])]
     package.products += [.library(name: "AVFoundation", targets: ["AVFoundation"])]
     package.targets += [.target(name: "ImageIO", dependencies: ["CoreGraphics", "AndroidMedia", "_SwiftUICore"])]
     package.products += [.library(name: "ImageIO", targets: ["ImageIO"])]

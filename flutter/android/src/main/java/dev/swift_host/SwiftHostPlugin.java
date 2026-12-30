@@ -38,6 +38,7 @@ public final class SwiftHostPlugin implements FlutterPlugin, ActivityAware {
     if (selected != null) {
       selected.disconnect();
       endRequests();
+      AudioPlayback.endSession();
       selected.capture.endSession();
       Shortcuts.listen(0);
     }
@@ -135,6 +136,7 @@ public final class SwiftHostPlugin implements FlutterPlugin, ActivityAware {
   // A configuration change moves the requests to the same engine's new
   // activity. Replacement can also happen while there is no activity.
   private static void endRequests() {
+    DeviceAuthentication.endSession();
     MediaPicker.endWithoutChoice();
     Activities.cancelPending();
     Networks.cancelPermission();
@@ -143,6 +145,7 @@ public final class SwiftHostPlugin implements FlutterPlugin, ActivityAware {
 
   private void disconnect() {
     if (activity != null) {
+      DeviceAuthentication.detach(activity);
       MediaPicker.detach(activity);
       Activities.detach(activity);
       Networks.detach(activity);
