@@ -8,7 +8,13 @@ adb shell am start -S -W -n dev.gate.gate0/.MainActivity --es cold "$probe"
 adb logcat -v brief GATE:I '*:S'
 ```
 
-After `DONE`, stop logcat and repeat with `probe=large-title`, `probe=lazy-rows` and `probe=lazy-list` in turn. For the speed APK, use `dev.gate.gate0.speed/dev.gate.gate0.MainActivity` as the component.
+After `DONE`, stop logcat and repeat with `probe=row-actions`, `probe=large-title`, `probe=lazy-rows` and `probe=lazy-list` in turn. For the speed APK, use `dev.gate.gate0.speed/dev.gate.gate0.MainActivity` as the component.
+
+## `row-actions`
+
+The first row has two buttons and a tappable title. Expect three separate, nonoverlapping targets in order, **Finish Oak**, **Oak** and **Pin Oak**. The next button says **Collection** once. Only the two standalone symbols speak **Stack Of Rectangles** and **Go Down**. The sample uses English.
+
+The probe activates the two buttons and the title through accessibility actions, opens the context menu on the title and selects **Inspect**. Expect `DONE 8/8` and a final **Inspected** row. With an Android accessibility service active it also checks each native target’s label, bounds, visibility, click and long click. Expect `DONE 9/9` in that case.
 
 ## `field-bounds`
 

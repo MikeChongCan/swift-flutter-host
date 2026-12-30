@@ -1,5 +1,5 @@
 import 'dart:math' as math;
-import 'dart:ui' show Tristate;
+import 'dart:ui' show SemanticsAction, Tristate;
 
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/rendering.dart';
@@ -10,6 +10,7 @@ import 'package:swift_host/swift_host.dart';
 import 'gate.dart';
 
 final phoneProbes = <String, Future<void> Function()>{
+  'row-actions': () => _run('row-actions', TestScene.rowActions, _rowActions),
   'field-bounds': () => _run('field-bounds', TestScene.fieldBounds, _fields),
   'large-title': () => _run('large-title', TestScene.largeTitle, _largeTitle),
   'lazy-rows': () => _run('lazy-rows', TestScene.lazyRows, _lazyRows),
@@ -80,6 +81,72 @@ Rect _readRect(Object? data) {
   return Rect.fromLTRB(sides[0].toDouble(), sides[1].toDouble(), sides[2].toDouble(), sides[3].toDouble());
 }
 
+Future<void> _rowActions(SwiftHost host, _Check check) async {
+  final binding = WidgetsBinding.instance;
+  final semantics = binding.ensureSemantics();
+  final view = binding.renderViews.single;
+
+  List<SemanticsNode> read() {
+    final found = <SemanticsNode>[];
+    bool visit(SemanticsNode node) {
+      if (node.getSemanticsData().flagsCollection.isHidden) return true;
+      if (node.label.isNotEmpty) found.add(node);
+      node.visitChildren(visit);
+      return true;
+    }
+    visit(view.owner!.semanticsOwner!.rootSemanticsNode!);
+    return found;
+  }
+
+  Future<bool> perform(String label, SemanticsAction action, String expected) async {
+    final node = read().where((n) => n.label == label).singleOrNull;
+    if (node == null || !node.getSemanticsData().hasAction(action)) return false;
+    node.owner!.performAction(node.id, action);
+    for (var i = 0; i < 60; i++) {
+      await gate.frame();
+      if (read().any((n) => n.label == expected)) return true;
+    }
+    return false;
+  }
+
+  try {
+    await gate.frame();
+    final initial = read();
+    final names = initial.map((node) => node.label).toList();
+    const expected = ['Finish Oak', 'Oak', 'Pin Oak'];
+    final row = [for (final label in expected) ...initial.where((n) => n.label == label)];
+    final stops = row.length == 3 && row.every((node) {
+      final data = node.getSemanticsData();
+      return !node.rect.isEmpty && data.flagsCollection.isButton == (node.label != 'Oak') &&
+          data.hasAction(SemanticsAction.tap) && data.hasAction(SemanticsAction.longPress);
+    });
+    check('targets', stops && row[0].rect.right <= row[1].rect.left && row[1].rect.right <= row[2].rect.left, names);
+    check('button-label', names.where((name) => name.contains('Collection')).singleOrNull == 'Collection', names);
+    check('symbols', ['Stack Of Rectangles', 'Go Down'].every((label) =>
+        initial.where((n) => n.label == label && n.getSemanticsData().flagsCollection.isImage).length == 1), names);
+    if (row.length != 3) return;
+
+    final native = await _platform.invokeMapMethod<String, dynamic>('accessibilityNodes', [for (final node in row) node.id]);
+    if (native != null) {
+      final actual = (native['nodes'] as List).cast<Map>();
+      check('android', actual.length == 3 && actual.indexed.every((entry) {
+        final (i, node) = entry;
+        return node['id'] == row[i].id && node['label'] == expected[i] && node['visible'] == true &&
+            node['click'] == true && node['longClick'] == true && !_readRect(node['screen']).isEmpty;
+      }), actual);
+    } else {
+      gate.log('GATE row-actions info Enable an Android accessibility service to check native nodes.');
+    }
+    check('first', await perform('Finish Oak', SemanticsAction.tap, 'Reopen Oak'), 'Finish Oak');
+    check('last', await perform('Pin Oak', SemanticsAction.tap, 'Unpin Oak'), 'Pin Oak');
+    check('title', await perform('Oak', SemanticsAction.tap, 'Oak details'), 'Oak');
+    check('context-menu', await perform('Oak details', SemanticsAction.longPress, 'Inspect'), 'Inspect');
+    check('selection', await perform('Inspect', SemanticsAction.tap, 'Inspected'), 'Inspected');
+  } finally {
+    semantics.dispose();
+  }
+}
+
 Future<void> _fields(SwiftHost host, _Check check) async {
   final binding = WidgetsBinding.instance;
   final semantics = binding.ensureSemantics();
@@ -108,12 +175,12 @@ Future<void> _fields(SwiftHost host, _Check check) async {
       '${names[entry.key]} screen=${entry.value.screen} parent=${entry.value.parent} focused=${entry.value.focused}').join(' '));
 
     if (current.length == _fieldIDs.length) {
-      final native = await _platform.invokeMapMethod<String, dynamic>('fieldAccessibility', [for (final id in _fieldIDs) current[id]!.id]);
+      final native = await _platform.invokeMapMethod<String, dynamic>('accessibilityNodes', [for (final id in _fieldIDs) current[id]!.id]);
       if (native != null) {
         sawAndroidProvider = true;
         final origin = (native['origin'] as List).cast<num>();
         final offset = Offset(origin[0].toDouble(), origin[1].toDouble());
-        final actual = (native['fields'] as List).cast<Map>();
+        final actual = (native['nodes'] as List).cast<Map>();
         final ok = actual.length == 2 && actual.every((node) {
           final match = current.values.where((field) => field.id == node['id']).singleOrNull;
           return match != null && node['visible'] == true && node['focused'] == match.focused && node['secure'] == match.secure &&

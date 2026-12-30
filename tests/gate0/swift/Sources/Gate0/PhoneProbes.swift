@@ -114,3 +114,48 @@ private struct CounterFace: ButtonStyle {
             .background(tint.opacity(configuration.isPressed ? 0.24 : 0.12))
     }
 }
+
+struct RowActionsScreen: View {
+    @State private var finished = false
+    @State private var pinned = false
+    @State private var expanded = false
+    @State private var inspected = false
+
+    var body: some View {
+        List {
+            HStack {
+                Button { finished.toggle() } label: {
+                    Image(systemName: finished ? "checkmark.circle" : "circle")
+                }
+                .accessibilityLabel(finished ? "Reopen Oak" : "Finish Oak")
+                Text(expanded ? "Oak details" : "Oak")
+                Spacer()
+                Button { pinned.toggle() } label: {
+                    Image(systemName: pinned ? "star.fill" : "star")
+                }
+                .accessibilityLabel(pinned ? "Unpin Oak" : "Pin Oak")
+            }
+            .buttonStyle(.plain)
+            .contentShape(Rectangle())
+            .onTapGesture { expanded.toggle() }
+            .contextMenu { Button("Inspect") { inspected.toggle() } }
+            .swipeActions { Button("Reset") { finished = false; pinned = false } }
+
+            Button { expanded.toggle() } label: {
+                HStack {
+                    Image(systemName: "rectangle.stack")
+                    Text("Collection")
+                    Spacer()
+                    Image(systemName: "chevron.down")
+                }
+            }
+            HStack {
+                Image(systemName: "rectangle.stack")
+                Spacer()
+                Image(systemName: "chevron.down")
+            }
+            if inspected { Text("Inspected") }
+        }
+        .environment(\.locale, Locale(identifier: "en"))
+    }
+}
