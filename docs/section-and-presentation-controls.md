@@ -14,6 +14,10 @@ The card background casts the shadow in an alert or confirmation dialog. A text 
 alert stays editable without requiring a shadow on the embedded editor. Applying a shadow
 directly to a text field or to a container that includes one still reports the unsupported effect.
 
+In a phone alert, put a `TextField` or `SecureField` in the actions builder. Each input gets a
+full-width rounded field above the buttons. One or two actions share a row and larger sets
+stack vertically. The default actions in these input alerts have at least 44 points of height.
+
 ## Swipe actions
 
 `swipeActionsContainer()` gives phone rows in a scroll view the same shared swipe state as list rows. Start a swipe on another row to close the previous one. The open actions also close when the container scrolls or receives an outside tap. Leading and trailing actions follow layout direction. `onPresentationChanged` reports when an action group settles open or closes, including when the row leaves the lazy viewport. The desktop fallback exposes swipe actions through the row’s context menu and reports requests for a swipe presentation callback. [Swipe action coordination](https://developer.apple.com/documentation/swiftui/view/swipeactionscontainer())
