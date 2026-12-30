@@ -127,9 +127,11 @@ public final class URLSession: FoundationNetworking.URLSession, @unchecked Senda
                 if let error { answer.set(.failure(error)) }
                 else if let file, let response {
                     answer.set(Result {
-                        let copy = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-                        try FileManager.default.copyItem(at: file, to: copy)
-                        return (copy, response)
+                        // Delivery already owns a private copy. Transfer it to the
+                        // caller instead of duplicating a large download again.
+                        let saved = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+                        try FileManager.default.moveItem(at: file, to: saved)
+                        return (saved, response)
                     })
                 } else { answer.set(.failure(URLError(.badServerResponse))) }
             })
