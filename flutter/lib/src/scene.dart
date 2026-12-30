@@ -311,6 +311,7 @@ class SceneNode {
   WireAccessibility? accessibility;
   bool? wantsFocus;
   int transferRoles = 0;
+  (ui.Offset, String)? spokenDragPoint, spokenDropPoint;
   bool listensForHover = false;
   String? help;
 
@@ -580,6 +581,7 @@ class Scene {
 
   final _dragSources = <SceneNode>{};
   final localDrag = ValueNotifier<(ui.Offset, SceneNode?)?>(null);
+  int? spokenDragSource;
   /// The button under the finger.
   final heldButton = ValueNotifier<SceneNode?>(null);
 
@@ -859,6 +861,10 @@ class Scene {
       case 0xa2:
         node.transferRoles = reader.u8();
         if (node.transferRoles & 1 != 0) _dragSources.add(node);
+      case 0xaa:
+        (ui.Offset, String)? point() => reader.flag() ? (ui.Offset(reader.f32(), reader.f32()), reader.string()) : null;
+        node.spokenDragPoint = point();
+        node.spokenDropPoint = point();
       case 0xa0:
         node.wantsFocus = reader.flag();
         _focusable.add(node);

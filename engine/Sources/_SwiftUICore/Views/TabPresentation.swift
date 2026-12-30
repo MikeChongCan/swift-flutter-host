@@ -510,6 +510,7 @@ private struct TabButton: View {
             }
         let button = Button { select(tab) } label: { label }
             .buttonStyle(.plain)
+            .environment(\._springLoadsAutomatically, true)
             .foregroundStyle(selected && !sidebar ? Color.accentColor : Color.primary)
             .background(RoundedRectangle(cornerRadius: 6).fill(selected ? (sidebar ? Color.listSelection : Color.accentColor.opacity(0.16)) : Color.clear))
             .accessibilityAddTraits(selected ? .isSelected : [])

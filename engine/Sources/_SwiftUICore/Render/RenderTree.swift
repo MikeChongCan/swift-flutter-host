@@ -327,6 +327,9 @@ public struct RenderActions {
     public var drop: (@MainActor (_ providers: [AnyObject], _ location: CGPoint) -> Bool)?
     /// Drag source: makes the item provider (`NSItemProvider` on Apple platforms) for a drag.
     public var dragItem: (@MainActor () -> AnyObject?)?
+    @_spi(FlutterBackend) public var localDrag: (@MainActor () -> LocalDragPayload?)?
+    @_spi(FlutterBackend) public var localDrop: (@MainActor () -> LocalDropDestination?)?
+    @_spi(FlutterBackend) public var canSpringLoad: (@MainActor () -> Bool)?
     /// Tooltip (`.help`).
     public var toolTip: String?
     /// Key presses (`onKeyPress`, `onExitCommand`, ...).
@@ -492,6 +495,7 @@ public struct ControlMetrics: Hashable, Sendable {
 @MainActor
 public protocol RenderBackend: PlatformServices {
     var supportsCompositing: Bool { get }
+    var supportsLocalTransfer: Bool { get }
     var interfaceFamily: InterfaceFamily { get }
     /// The view that hosts the root of the tree.
     var rootHandle: AnyObject { get }
@@ -553,6 +557,7 @@ public protocol RenderBackend: PlatformServices {
 
 extension RenderBackend {
     public var supportsCompositing: Bool { false }
+    public var supportsLocalTransfer: Bool { false }
     public var interfaceFamily: InterfaceFamily { .desktop }
     public func replaceChildren(of view: AnyObject, node: RenderNode, range: Range<Int>, with children: [AnyObject], all: [AnyObject]) {
         setChildren(of: view, node: node, to: all)

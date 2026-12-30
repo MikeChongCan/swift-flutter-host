@@ -19,6 +19,7 @@ import 'text.dart';
 enum HostEvent {
   primary, submit, focusGained, focusLost, pressed, setBool, setDouble, scrolled, scrollPhase, accessibilityAction, displayCorner, localDrop, hover,
   pointerSample, stylusPose,
+  localDragStart, localDragMove, localDragCancel, localDragSpring,
 }
 
 /// Flutter's binding, with two changes: Swift's step runs in the frame before widgets are built, and messages for the input method go
@@ -463,8 +464,8 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
     }
     if (record == nullptr) throw SwiftHostException('The Swift library refused to attach: no scene, or another version of the interface');
     _isApplying = true;
-    // The synchronous answers for back (8) and a hardware key (16).
-    final handled = record.ref.flags & (8 | 16) != 0 && record.ref.session == session;
+    // Synchronous answers for back, a hardware key, and local transfer negotiation.
+    final handled = record.ref.flags & (8 | 16 | 64) != 0 && record.ref.session == session;
     callTime.start();
     applyTime.start();
     try {
@@ -594,8 +595,14 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
   /// A function of the app's own library that returns a record (`callFromDart` in Swift).
   void perform(SessionCall function) => _call(() => function(session));
 
-  void send(HostEvent event, int node, [double a = 0, double b = 0, double c = 0]) =>
+  bool send(HostEvent event, int node, [double a = 0, double b = 0, double c = 0]) =>
       _call(() => native.event(session, node, event.index + 1, a, b, c, nullptr, 0));
+
+  void setSpokenDragSource(int? source) {
+    if (scene.spokenDragSource == source) return;
+    scene.spokenDragSource = source;
+    _show();
+  }
 
   final _moved = <SceneNode>{};
   final _phases = <({SceneNode node, int phase, Offset? offset, int request})>[];
@@ -708,6 +715,7 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
     final phase = _phaseOf(state);
     if (phase == _phase) return;
     _phase = phase;
+    if (phase == 2) setSpokenDragSource(null);
     _call(() => native.phase(session, phase));
   }
 }

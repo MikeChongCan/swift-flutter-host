@@ -12,6 +12,8 @@ class FakeLibrary implements NativeLibrary {
   final events = <String>[];
   bool canGoBack = false;
   bool reportSubmission = false;
+  bool acceptLocalDrag = true;
+  bool acceptLocalDrop = true;
   int sessionID = 0;
   final locales = <(int, String)>[];
   final edits = <(int, int)>[];
@@ -117,11 +119,16 @@ class FakeLibrary implements NativeLibrary {
       HostEvent.accessibilityAction when a < 0 => 'gesture $node $a $b $c',
       HostEvent.displayCorner || HostEvent.pressed || HostEvent.scrollPhase || HostEvent.accessibilityAction => '${kind.name} $node $a',
       HostEvent.pointerSample || HostEvent.stylusPose ||
-      HostEvent.localDrop || HostEvent.hover => '${kind.name} $node $a $b $c',
+      HostEvent.localDrop || HostEvent.localDragMove || HostEvent.localDragSpring || HostEvent.hover => '${kind.name} $node $a $b $c',
       HostEvent.scrolled => 'scrolled $node $a $b $c',
       _ => '${kind.name} $node',
     });
-    return _answer();
+    final answer = _answer();
+    if ((kind == HostEvent.localDragStart && acceptLocalDrag) ||
+        (kind == HostEvent.localDragMove && node != 0 && acceptLocalDrop)) {
+      answer.ref.flags |= 64;
+    }
+    return answer;
   };
   @override
   Pointer<NativeRecord> Function(int, int, int, Pointer<Uint8>, int, int, int, int) get edit => (session, node, sequence, text, length, start, end, _) {

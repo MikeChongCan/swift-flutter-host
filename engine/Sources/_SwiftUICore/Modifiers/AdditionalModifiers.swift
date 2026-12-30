@@ -83,7 +83,6 @@ extension View {
     public func buttonRepeatBehavior(_ behavior: ButtonRepeatBehavior) -> some View {
         environment(\._buttonRepeats, behavior == .enabled)
     }
-    public func springLoadingBehavior(_ behavior: SpringLoadingBehavior) -> some View { _unsupported(behavior == .enabled) }
     public func textScale(_ scale: TextScale, isEnabled: Bool = true) -> some View { _unsupported(isEnabled && scale != .default) }
     /// Radio-group pickers lay their options out in a row.
     public func horizontalRadioGroupLayout() -> some View { environment(\._horizontalRadioGroup, true) }

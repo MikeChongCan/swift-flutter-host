@@ -7,7 +7,7 @@ import _SwiftUICore
 enum Wire {
     static let magic: UInt32 = 0x3142_4653 // "SFB1"
     static let major: UInt16 = 2
-    static let minor: UInt16 = 7
+    static let minor: UInt16 = 8
 
     /// The byte before a text's spacing. Each feature has its own bit; `_TextFlag` in text.dart has the same list.
     enum TextFlag {
@@ -57,7 +57,8 @@ enum Wire {
         /// 1/2 capture the last painting before content changes (up/down), 0 samples progress (f32), 3 ends.
         case numericText
         /// A node listening for pointer entry, movement or exit. Help text can change independently.
-        case hover, help
+        case hover = 0xa4, help
+        case spokenTransferPoints = 0xaa
     }
 
     /// What Dart can do for a screen reader. It asks for it by the place in the list (Session.Event.accessibilityAction).
@@ -716,7 +717,6 @@ extension AccessibilityProperties {
         if respondsToUserInteraction != nil { parts.append("accessibilityRespondsToUserInteraction") }
         if textContentType != nil { parts.append("accessibilityTextContentType") }
         if activationPoint != nil || absoluteActivationPoint != nil { parts.append("accessibilityActivationPoint") }
-        if dragPoint != nil || dropPoint != nil { parts.append("accessibilityDragPoint, accessibilityDropPoint") }
         if linkedGroup != nil { parts.append("accessibilityLinkedGroup") }
         if labeledPair != nil { parts.append("accessibilityLabeledPair") }
         if tracksFocus { parts.append("accessibilityFocused") }

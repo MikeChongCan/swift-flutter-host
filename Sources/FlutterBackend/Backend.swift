@@ -27,6 +27,7 @@ final class SceneNode {
     var displayedNumber: (text: String, value: Double?)?
     var pinchStart: CGPoint?
     var pendingStylusPose: (Int64, SpatialEventCollection.Event.InputDevicePose)?
+    var hasSpokenTransferPoints = false
     private let released: ReleasedNodes
 
     init(id: Int32, kind: Wire.NodeKind, released: ReleasedNodes) {
@@ -50,6 +51,7 @@ final class ReleasedNodes: @unchecked Sendable {
 @MainActor
 public final class FlutterBackend: RenderBackend {
     public var supportsCompositing: Bool { true }
+    public var supportsLocalTransfer: Bool { true }
     private let root: SceneNode
     private let released = ReleasedNodes()
     private var nodes: [Int32: WeakNode] = [:]
@@ -166,10 +168,10 @@ public final class FlutterBackend: RenderBackend {
             operations.bool(true)
         }
         if node.actions.keyboardShortcut != nil { changedButtons.append(WeakNode(node: view)) }
-        // Providers stay in this process. Dart only needs the two hit-test roles.
-        let roles: UInt8 = (node.actions.dragItem != nil ? 1 : 0) | (node.actions.drop != nil ? 2 : 0)
+        // Providers stay in Swift. Dart only needs the two hit-test roles.
+        let roles: UInt8 = (node.actions.localDrag != nil ? 1 : 0) | (node.actions.localDrop != nil ? 2 : 0)
         if roles != 0 {
-            report("drag and drop (single item within this view only)", node)
+            report("drag and drop (outside this host view)", node)
             begin(.localTransfer, view.id)
             operations.u8(roles)
         }
@@ -940,6 +942,7 @@ public final class FlutterBackend: RenderBackend {
     }
     public func updateAccessibility(of view: AnyObject, node: RenderNode) {
         guard let properties = node.accessibility else { return }
+        let view = view as! SceneNode
         var diagnostics = properties
         // Flutter uses this trait on editors for the keyboard's Search action.
         if case .textField = node.content { diagnostics.addedTraits.remove(.isSearchField) }
@@ -949,14 +952,14 @@ public final class FlutterBackend: RenderBackend {
             diagnostics.absoluteActivationPoint = nil
         }
         for part in diagnostics.unsupportedParts { report(part, node) }
-        begin(.accessibility, (view as! SceneNode).id)
+        begin(.accessibility, view.id)
         operations.accessibility(properties)
         if let help = properties.help {
-            begin(.help, (view as! SceneNode).id)
+            begin(.help, view.id)
             operations.string(help)
         }
         if !properties.inputLabels.isEmpty || !properties.customContent.isEmpty {
-            begin(.spokenDetails, (view as! SceneNode).id)
+            begin(.spokenDetails, view.id)
             operations.i32(properties.inputLabels.count)
             for label in properties.inputLabels { operations.string(label) }
             operations.i32(properties.customContent.count)
@@ -966,6 +969,21 @@ public final class FlutterBackend: RenderBackend {
                 operations.bool(item.isImportant)
             }
         }
+        let hasPoints = properties.dragPoint != nil || properties.dropPoint != nil
+        if hasPoints || view.hasSpokenTransferPoints {
+            view.hasSpokenTransferPoints = hasPoints
+            begin(.spokenTransferPoints, view.id)
+            writeSpokenTransferPoint(properties.dragPoint, description: properties.dragDescription)
+            writeSpokenTransferPoint(properties.dropPoint, description: properties.dropDescription)
+        }
+    }
+
+    private func writeSpokenTransferPoint(_ point: UnitPoint?, description: String?) {
+        guard let point, point.x.isFinite, point.y.isFinite else { operations.bool(false); return }
+        operations.bool(true)
+        operations.f32(point.x)
+        operations.f32(point.y)
+        operations.string(description ?? "")
     }
 
     /// The changes since the last batch, nil without any. The caller owns the bytes: nothing here can drop them (plan, rule 8).

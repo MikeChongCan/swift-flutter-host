@@ -38,6 +38,7 @@ public final class Session {
     private var typeSize = DynamicTypeSize.large
     private var handledBack = false
     private var handledKey = false
+    private let localTransfer = FlutterLocalTransfer()
     private var opening: [URL] = []
     private var lastSequence: Int64 = 0
     var stats = sf_session_stats()
@@ -77,6 +78,7 @@ public final class Session {
         // An escaped backend must never measure with a retired isolate's callback.
         (backend.measurer as? DartTextMeasurer)?.close()
         field = nil
+        graph.graph.handlingEvent { localTransfer.cancel() }
         graph.tearDown()
         // Dart does not listen any more.
         if backend.hasServices { HostLog.write("error: haptics or announcements at the end of a session are lost") }
@@ -176,6 +178,11 @@ public final class Session {
         return handledKey
     }
 
+    func takeLocalTransferAnswer() -> Bool {
+        defer { localTransfer.answered = false }
+        return localTransfer.answered
+    }
+
     func openLink(_ text: String) {
         guard let url = URL(string: text), url.scheme != nil else {
             HostLog.write("error: incoming link needs a valid URL with a scheme")
@@ -241,7 +248,10 @@ public final class Session {
         graph.setEnvironment { $0.scenePhase = phase.value }
         let wasVisible = isVisible
         isVisible = phase != .background
-        if wasVisible && !isVisible { step(at: sf_monotonic_time()) }
+        if wasVisible && !isVisible {
+            graph.graph.handlingEvent { localTransfer.cancel() }
+            step(at: sf_monotonic_time())
+        }
         if phase != .active { UserDefaults.standard.synchronize() }
     }
 
@@ -257,6 +267,7 @@ public final class Session {
     enum Event: Int32 {
         case primary = 1, submit, focusGained, focusLost, pressed, setBool, setDouble, scrolled, scrollPhase, accessibilityAction, displayCorner, localDrop, hover
         case pointerSample, stylusPose
+        case localDragStart, localDragMove, localDragCancel, localDragSpring
     }
 
     /// The views' handlers read the graph, also of a view that such a read destroys.
@@ -269,6 +280,27 @@ public final class Session {
             guard a.isFinite else { return }
             graph.setEnvironment { $0.phoneDisplayCornerRadius = a < 0 ? nil : a }
             return
+        }
+        switch event {
+        case .localDragStart:
+            localTransfer.answered = localTransfer.start(id, backend: backend)
+            return
+        case .localDragMove:
+            guard a.isFinite, b.isFinite, let source = Int32(exactly: c) else { return }
+            localTransfer.answered = localTransfer.move(from: source, to: id, location: CGPoint(x: a, y: b), backend: backend)
+            return
+        case .localDrop:
+            guard let source = Int32(exactly: a), b.isFinite, c.isFinite else { return }
+            localTransfer.answered = localTransfer.drop(from: source, onto: id, location: CGPoint(x: b, y: c), backend: backend)
+            return
+        case .localDragCancel:
+            localTransfer.cancel(source: id)
+            return
+        case .localDragSpring:
+            guard let source = Int32(exactly: a) else { return }
+            localTransfer.springLoad(id, from: source, backend: backend)
+            return
+        default: break
         }
         guard let node = backend.node(id) else { return }
         if event == .pointerSample || event == .stylusPose {
@@ -291,14 +323,7 @@ public final class Session {
                 actions.hoverLocation?(CGPoint(x: b, y: c))
             default: break
             }
-        case .localDrop:
-            guard let source = Int32(exactly: a), b.isFinite, c.isFinite,
-                  let origin = backend.node(source), origin.accessibility?.isDisabled != true,
-                  node.accessibility?.isDisabled != true, let drop = actions.drop,
-                  let provider = origin.actions.dragItem?() else { return }
-            let location = CGPoint(x: b, y: c)
-            _ = drop([provider], location)
-        case .displayCorner: break
+        case .displayCorner, .localDrop, .localDragStart, .localDragMove, .localDragCancel, .localDragSpring: break
         case .primary: actions.primary?()
         case .submit: actions.submit?()
         case .pressed: actions.pressed?(a != 0)

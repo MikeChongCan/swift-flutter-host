@@ -69,6 +69,7 @@ struct Batch {
         let color: UInt32
     }
     var transfers: [Int32: UInt8] = [:]
+    var dragPoints: [Int32: (CGPoint, String)] = [:], dropPoints: [Int32: (CGPoint, String)] = [:]
     var gestures: [Int32: UInt8] = [:]
     var children: [Int32: [Int32]] = [:]
     var shapeFills: [Int32: UInt32] = [:]
@@ -223,6 +224,13 @@ struct Batch {
                     if action == 0 { digitProgress.append(float()) }
                     else { digitActions.append(action) }
                 case .localTransfer: transfers[id] = integer(UInt8.self)
+                case .spokenTransferPoints:
+                    func point() -> (CGPoint, String)? {
+                        guard integer(UInt8.self) == 1 else { return nil }
+                        return (CGPoint(x: CGFloat(float()), y: CGFloat(float())), string())
+                    }
+                    dragPoints[id] = point()
+                    dropPoints[id] = point()
                 case .keyInterest: keyInterest = integer(UInt8.self) == 1
                 case .focusable: focusable[id] = integer(UInt8.self) == 1
                 case .create: break
@@ -1554,6 +1562,8 @@ struct Batch {
         let batch = frame(host, 100)
         let source = try #require(batch.transfers.first { $0.value == 1 }?.key)
         let target = try #require(batch.transfers.first { $0.value == 2 }?.key)
+        host.handle(.localDragStart, node: source, a: 0)
+        #expect(host.takeLocalTransferAnswer())
         host.handle(.localDrop, node: target, a: -1, b: 10, c: 15)
         #expect(received == nil)
         host.handle(.localDrop, node: target, a: Double(source), b: 10, c: 15)
@@ -1567,7 +1577,7 @@ struct Batch {
             Button("e") {}.keyboardShortcut("e")
             Button("no shortcut") {}
         }.onOpenURL { _ in }.refreshable {}), 100)
-        #expect(Set(batch.reports) == ["drag and drop (single item within this view only)"])
+        #expect(Set(batch.reports) == ["drag and drop (outside this host view)"])
         #expect(batch.hover.count == 1 && batch.help.values.first == "c")
         #expect(batch.keyInterest == true)
     }

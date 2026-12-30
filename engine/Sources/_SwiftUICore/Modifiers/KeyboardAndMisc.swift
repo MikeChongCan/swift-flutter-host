@@ -148,21 +148,47 @@ struct _PasteCommandModifier: PlatformEffectModifier {
 
 #if canImport(CoreTransferable)
 struct TransferableDropHandler<T: Transferable>: _DropHandler {
-    let action: @MainActor ([T], CGPoint) -> Bool
+    let action: @MainActor ([T], DropSession) -> Bool
     let isTargeted: @MainActor (Bool) -> Void
     func targeted(_ value: Bool) { isTargeted(value) }
     func updated(location: CGPoint) {}
     func perform(providers: [AnyObject], location: CGPoint, types: [String]) -> Bool {
+        let session = DropSession(id: .init(value: UUID()), localSession: nil, suggestedOperations: .copy,
+                                  location: location, size: .zero, phase: .ended(.copy), itemsCount: providers.count)
+        return receive(providers, session: session, completion: { _ in })
+    }
+
+    func acceptsLocal(_ payload: LocalDragPayload, types: [String]) -> Bool {
+        if payload.values.contains(where: { $0 is T }) { return true }
+        return payload.providers.contains { item in
+            guard let provider = item as? NSItemProvider else { return false }
+            #if canImport(ObjectiveC)
+            return !provider.registeredTypeIdentifiers.isEmpty
+            #else
+            return provider.canLoadObject(ofClass: T.self)
+            #endif
+        }
+    }
+
+    func performLocal(_ payload: LocalDragPayload, session: DropSession, types: [String],
+                      completion: @escaping @MainActor (Bool) -> Void) {
+        if let items = payload.values as? [T], !items.isEmpty {
+            completion(action(items, session))
+        } else if !receive(payload.providers, session: session, completion: completion) {
+            completion(false)
+        }
+    }
+
+    private func receive(_ providers: [AnyObject], session: DropSession,
+                         completion: @escaping @MainActor (Bool) -> Void) -> Bool {
         let providers = providers.compactMap { $0 as? NSItemProvider }
         guard !providers.isEmpty else { return false }
-        let action = UncheckedSendable(action)
-        let boxes = UncheckedSendable(providers)
         Task { @MainActor in
             var items: [T] = []
-            for provider in boxes.value {
+            for provider in providers {
                 if let item = await Self.load(provider) { items.append(item) }
             }
-            if !items.isEmpty { _ = action.value(items, location) }
+            completion(!items.isEmpty && action(items, session))
         }
         return true
     }
@@ -179,23 +205,47 @@ struct TransferableDropHandler<T: Transferable>: _DropHandler {
 
 extension View {
     public func draggable<T: Transferable>(_ payload: @autoclosure @escaping () -> T) -> some View {
-        modifier(_DragModifier(makeItem: {
-            let provider = NSItemProvider()
-            let value = UncheckedSendable(payload())
-            provider.register(value.value)
-            return provider
-        }))
+        modifier(_DragModifier(makePayload: { _ in transferableDragPayload([payload()]) }))
+    }
+
+    public func draggable<T: Transferable & Identifiable>(_ payload: @autoclosure @escaping @MainActor () -> T) -> some View where T.ID: Sendable {
+        draggable(T.self, id: \.id) { payload() }
     }
 
     public func draggable<T: Transferable, V: View>(_ payload: @autoclosure @escaping () -> T, @ViewBuilder preview: () -> V) -> some View {
-        draggable(payload())
+        draggable(payload())._unsupported(true, "draggable custom preview")
+    }
+
+    public func draggable<T: Transferable & Identifiable, V: View>(
+        _ payload: @autoclosure @escaping @MainActor () -> T, @ViewBuilder preview: () -> V
+    ) -> some View where T.ID: Sendable {
+        draggable(payload())._unsupported(true, "draggable custom preview")
     }
 
     public func dropDestination<T: Transferable>(for payloadType: T.Type = T.self, action: @escaping @MainActor (_ items: [T], _ location: CGPoint) -> Bool, isTargeted: @escaping @MainActor (Bool) -> Void = { _ in }) -> some View {
-        // Transferable doesn't expose its content types; accept the common ones and let the
-        // payload type's import decide.
+        transferableDropDestination(isEnabled: true, action: { items, session in action(items, session.location) }, isTargeted: isTargeted)
+    }
+
+    public func dropDestination<T: Transferable>(for type: T.Type = T.self, isEnabled: Bool = true,
+                                                action: @escaping @MainActor ([T], DropSession) -> Void) -> some View {
+        transferableDropDestination(isEnabled: isEnabled, needsSession: true, action: { items, session in
+            action(items, session)
+            return true
+        }, isTargeted: { _ in })
+    }
+
+    private func transferableDropDestination<T: Transferable>(isEnabled: Bool, needsSession: Bool = false,
+        action: @escaping @MainActor ([T], DropSession) -> Bool, isTargeted: @escaping @MainActor (Bool) -> Void
+    ) -> some View {
+        // Apple's Transferable doesn't expose its content types to native backends.
+        #if canImport(ObjectiveC)
         let types = [UTType.fileURL, .url, .utf8PlainText, .plainText, .data, .image, .item].map(\.identifier)
-        return modifier(_DropModifier(types: types, isTargeted: nil, delegate: TransferableDropHandler(action: action, isTargeted: isTargeted)))
+        #else
+        let types = T._importedContentTypes.map(\.identifier)
+        #endif
+        return modifier(_DropModifier(types: types, isTargeted: nil,
+                                      delegate: TransferableDropHandler(action: action, isTargeted: isTargeted), enabled: isEnabled,
+                                      needsSession: needsSession))
     }
 }
 #endif

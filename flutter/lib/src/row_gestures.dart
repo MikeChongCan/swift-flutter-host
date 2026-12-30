@@ -6,6 +6,7 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 
 import 'host.dart';
+import 'local_transfer.dart';
 import 'scene.dart';
 import 'scroll.dart';
 
@@ -77,6 +78,7 @@ class _RowRecognizer extends OneSequenceGestureRecognizer {
   SceneNode? _slider, _swipe, _hold, _source, _close, _target, _scroll;
   _Phase? _phase;
   Timer? _timer;
+  late final _localTransfer = PointerLocalTransfer(host);
   late final _ticker = Ticker(_autoScroll);
   Duration _previous = Duration.zero;
   double _startOffset = 0;
@@ -125,7 +127,7 @@ class _RowRecognizer extends OneSequenceGestureRecognizer {
     } else if ((_hold != null || _source != null) && _close == null) {
       _timer = Timer(const Duration(milliseconds: 500), () {
         final source = _source;
-        if (source != null && identical(source, scene.transferAt(_origin, source: true))) {
+        if (source != null && identical(source, scene.transferAt(_origin, source: true)) && _localTransfer.prepare(source, _origin)) {
           _claim(source, _Phase.localDrag);
           return;
         }
@@ -166,7 +168,7 @@ class _RowRecognizer extends OneSequenceGestureRecognizer {
   void _start() {
     final target = _target;
     if (_phase == _Phase.localDrag) {
-      host.scene.localDrag.value = (_position, null);
+      _localTransfer.start();
       return;
     }
     if (target == null || !_isCurrent(target)) return;
@@ -213,7 +215,7 @@ class _RowRecognizer extends OneSequenceGestureRecognizer {
       final target = _target;
       if (target != null) {
         if (_phase == _Phase.localDrag) {
-          host.scene.localDrag.value = (_position, host.scene.transferAt(_position, source: false));
+          _localTransfer.move(_position);
         } else if (!_isCurrent(target)) {
           _finish(cancelled: true);
         } else if (_phase == _Phase.swipeStart) {
@@ -273,9 +275,11 @@ class _RowRecognizer extends OneSequenceGestureRecognizer {
     if (phase == null) resolve(GestureDisposition.rejected);
     stopTrackingPointer(pointer);
     if (phase == _Phase.localDrag && target != null) {
-      host.scene.localDrag.value = null;
-      if (won && !cancelled && identical(host.scene.nodes[target.id], target) && host.scene.canFocus(target)) {
-        _drop(target);
+      final stationary = (_position - _origin).distance <= kTouchSlop;
+      _localTransfer.finish(_position, cancelled: !won || cancelled || stationary);
+      final row = _hold;
+      if (won && !cancelled && stationary && row != null && _isCurrent(row) && row.gesture!.hasMenu) {
+        _send(row, _Phase.menu);
       }
     } else if (target != null && _hasGesture(target)) {
       // A target that became disabled or hidden still needs to end its active gesture.
@@ -290,21 +294,13 @@ class _RowRecognizer extends OneSequenceGestureRecognizer {
     _startOffset = 0;
   }
 
-  void _drop(SceneNode source) {
-    if ((_position - _origin).distance <= kTouchSlop) {
-      final row = _hold;
-      if (row != null && _isCurrent(row) && row.gesture!.hasMenu) _send(row, _Phase.menu);
-      return;
-    }
-    final destination = host.scene.transferAt(_position, source: false);
-    if (destination == null) return;
-    final local = _local(destination, _position);
-    if (local != null) host.send(HostEvent.localDrop, destination.id, source.id.toDouble(), local.dx, local.dy);
-  }
-
   @override
   void rejectGesture(int pointer) {
     if (pointer != _pointer) return;
+    if (_phase == _Phase.localDrag) {
+      _finish(cancelled: true);
+      return;
+    }
     _phase = null;
     _finish();
   }

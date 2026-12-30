@@ -39,6 +39,52 @@ void main() {
       }
     }
     expect(library.events.where((e) => e.startsWith('localDrop')), ['localDrop 2 1.0 15.0 28.0']);
+    expect(library.events.where((e) => e.startsWith('localDragStart')), ['localDragStart 1', 'localDragStart 1']);
+    expect(library.events.where((e) => e.startsWith('localDragCancel')), ['localDragCancel 1']);
+    expect(host.scene.localDrag.value, isNull);
+  });
+
+  testWidgets('an accepted drag highlights an accepted destination and spring loads once per visit', (tester) async {
+    final writer = Writer();
+    writer
+      ..node(1, 2, [0, 0, 80, 80], () => writer.u32(red))
+      ..op(0xa2, 1)
+      ..u8(1)
+      ..node(2, 2, [100, 0, 80, 80], () => writer.u32(red))
+      ..op(0xa2, 2)
+      ..u8(2)
+      ..node(3, 4, [200, 0, 80, 80], () => writer.u8(3))
+      ..children(0, [1, 2, 3]);
+    library = FakeLibrary(writer.batch())..acceptLocalDrag = false;
+    host = SwiftHost.attach(library);
+    addTearDown(host.close);
+    await tester.pumpWidget(Directionality(textDirection: TextDirection.ltr, child: SwiftView(host)));
+
+    var finger = await tester.startGesture(const Offset(20, 20));
+    await tester.pump(hold);
+    await finger.moveTo(const Offset(120, 20));
+    expect(host.scene.localDrag.value, isNull);
+    await finger.up();
+    expect(library.events.where((e) => e.startsWith('localDrop')), isEmpty);
+
+    library.acceptLocalDrag = true;
+    library.acceptLocalDrop = false;
+    finger = await tester.startGesture(const Offset(20, 20));
+    await tester.pump(hold);
+    await finger.moveTo(const Offset(120, 20));
+    expect(host.scene.localDrag.value!.$2, isNull);
+    library.acceptLocalDrop = true;
+    await finger.moveTo(const Offset(125, 20));
+    expect(host.scene.localDrag.value!.$2?.id, 2);
+
+    await finger.moveTo(const Offset(220, 20));
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(library.events.where((e) => e.startsWith('localDragSpring')), isEmpty);
+    await tester.pump(const Duration(milliseconds: 60));
+    await finger.moveTo(const Offset(225, 20));
+    await tester.pump(const Duration(milliseconds: 750));
+    expect(library.events.where((e) => e.startsWith('localDragSpring')), ['localDragSpring 3 1.0 0.0 0.0']);
+    await finger.cancel();
     expect(host.scene.localDrag.value, isNull);
   });
 

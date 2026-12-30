@@ -68,7 +68,19 @@ extension _ViewInputs {
         let renderer = host.renderer
         let node = renderer.makePlatformNode(path: path)
         node.animationScope = animationScope
-        if let actions {
+        if var actions {
+            if actions.primary != nil, AnyAttribute.withoutDependencies({ environment.value.hasSpringLoadingPolicy }) {
+                let environment = environment
+                actions.canSpringLoad = { [weak environment] in
+                    guard let values = environment?.value, values.isEnabled else { return false }
+                    return values.springLoadingBehavior == .enabled ||
+                        (values.springLoadingBehavior == .automatic && values._springLoadsAutomatically)
+                }
+                if !renderer.backend.supportsLocalTransfer,
+                   AnyAttribute.withoutDependencies({ environment.value.springLoadingBehavior == .enabled }) {
+                    renderer.backend.reportUnsupported("springLoadingBehavior", path: path)
+                }
+            }
             phoneListButtonScope?.registerOtherControl(actions, in: subgraph)
             renderer.setActions(node, forwarding(actions, from: node))
         }
@@ -78,7 +90,13 @@ extension _ViewInputs {
             attachment.isConsumed = true
             let properties = attachment.properties
             let sink = Attribute<AccessibilityProperties>(subgraph, isEqual: { $0 == $1 }) { properties.value }
-            sink.onChange = { renderer.setAccessibility(node, $0) }
+            let path = path
+            sink.onChange = { properties in
+                if !renderer.backend.supportsLocalTransfer, properties.dragPoint != nil || properties.dropPoint != nil {
+                    renderer.backend.reportUnsupported("accessibilityDragPoint, accessibilityDropPoint", path: path)
+                }
+                renderer.setAccessibility(node, properties)
+            }
             sink.isEager = true
         }
         return node
