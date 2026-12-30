@@ -16,6 +16,108 @@ struct LazyRow: View {
 struct LazyTests {
     init() { Counter.reset() }
 
+    @Test func aStyledButtonMakesOneLazyRow() {
+        struct Framed: ButtonStyle {
+            func makeBody(configuration: Configuration) -> some View {
+                configuration.label.frame(height: 40)
+            }
+        }
+        final class Visits {
+            var made: Set<Int> = []
+            var selected: Int?
+        }
+        let visits = Visits()
+        let host = TestHost(ScrollView {
+            LazyVStack(spacing: 0) {
+                ForEach(0..<5000, id: \.self) { index in
+                    let _ = visits.made.insert(index)
+                    Button("Option \(index)") { visits.selected = index }.buttonStyle(Framed())
+                    Color.gray.frame(height: 1).accessibilityHidden(true)
+                }
+            }
+        }, size: CGSize(width: 300, height: 200), interfaceFamily: .phone)
+        #expect(visits.made.count < 40)
+        host.tap("Option 2")
+        #expect(visits.selected == 2)
+        host.scroll(to: CGPoint(x: 0, y: 4100))
+        #expect(!host.texts.contains("Option 2"))
+        #expect(visits.made.count < 100)
+        host.scroll(to: .zero)
+        host.tap("Option 1")
+        #expect(visits.selected == 1)
+    }
+
+    @Test func repeatedSiblingsMakeAttributesOnlyWhenVisible() {
+        @MainActor func make(_ count: Int) -> TestHost {
+            TestHost(ScrollView {
+                LazyVStack(spacing: 0) {
+                    ForEach(0..<count, id: \.self) { index in
+                        Text("Line \(index)").frame(height: 40)
+                        Color.gray.frame(height: 1)
+                    }
+                }
+            }, size: CGSize(width: 300, height: 300), interfaceFamily: .phone)
+        }
+        let small = make(100)
+        let host = make(5000)
+        #expect(host.texts == small.texts)
+        #expect(host.graph.graph.liveAttributeCount <= small.graph.graph.liveAttributeCount + 32)
+        let y = { (host: TestHost, index: Int) in host.view(withText: "Line \(index)")!.absoluteFrame.minY }
+        #expect(y(host, 1) - y(host, 0) == 41)
+        for step in 1...50 { host.scroll(to: CGPoint(x: 0, y: step * 300)) }
+        #expect(!host.texts.contains("Line 0"))
+        #expect(host.graph.graph.liveAttributeCount < 2000)
+        host.scroll(to: .zero)
+        #expect(host.texts.prefix(2) == ["Line 0", "Line 1"])
+    }
+
+    @Test func repeatedSiblingsKeepIndependentStateThroughReordering() {
+        struct Item: View {
+            let title: String
+            @State private var count = 0
+            var body: some View {
+                Button("\(title) \(count)") { count += 1 }.frame(height: 32)
+            }
+        }
+        struct Reorder: View {
+            @State var ids = Array(0..<800)
+            var body: some View {
+                VStack(spacing: 0) {
+                    Button("Swap") { ids.swapAt(1, 2) }
+                    ScrollView {
+                        LazyVStack(spacing: 0) {
+                            ForEach(ids, id: \.self) { index in
+                                Item(title: "A\(index)")
+                                Item(title: "B\(index)")
+                                Item(title: "C\(index)")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let host = TestHost(Reorder())
+        host.tap("C1 0")
+        for page in 1...55 { host.scroll(to: CGPoint(x: 0, y: page * 580)) }
+        host.scroll(to: .zero)
+        host.tap("Swap")
+        #expect(host.texts.contains("C1 1"))
+        #expect(host.texts.contains("A1 0") && host.texts.contains("B1 0"))
+        #expect(host.view(withText: "C1 1")!.absoluteFrame.minY > host.view(withText: "C2 0")!.absoluteFrame.minY)
+    }
+
+    @Test func conditionalSiblingRetainsVariableLength() {
+        let host = TestHost(ScrollView {
+            LazyVStack(spacing: 0) {
+                ForEach(0..<4, id: \.self) { index in
+                    Text("Row \(index)")
+                    if index.isMultiple(of: 2) { Text("Extra \(index)") }
+                }
+            }
+        })
+        #expect(host.texts == ["Row 0", "Extra 0", "Row 1", "Row 2", "Extra 2", "Row 3"])
+    }
+
     @Test func zeroHeightFirstRowDoesNotHideUnmeasuredRows() {
         let host = TestHost(ScrollView {
             LazyVStack(spacing: 0) {

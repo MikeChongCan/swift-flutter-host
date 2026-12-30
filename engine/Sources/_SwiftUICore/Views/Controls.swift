@@ -210,6 +210,12 @@ public struct Button<Label: View>: View {
         self.role = role
     }
 
+    // A button contributes a single control. Resolve its style when the row appears,
+    // so the list does not have to evaluate the style branch for offscreen buttons.
+    public static func _makeViewList(view: _GraphValue<Self>, inputs: _ViewListInputs) -> _ViewListOutputs {
+        .unary(view: view, inputs: inputs)
+    }
+
     public var body: some View {
         if let customStyle {
             customStyle.make(action, AnyView(label), role)
