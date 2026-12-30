@@ -22,6 +22,16 @@ struct FoundationBehavior: View {
     }
 
     private static func run() async -> String {
+        let samples = FoundationComparison.samples()
+        let reference = FoundationComparison.reference
+        var matches = 0
+        for name in Set(samples.keys).union(reference.keys).sorted() {
+            let ok = samples[name] == reference[name]
+            if ok { matches += 1 }
+            sf_log("GATE foundation-comparison \(name) \(ok ? "PASS" : "FAIL") \(samples[name] ?? "missing") expected=\(reference[name] ?? "missing")")
+        }
+        sf_log("GATE foundation-comparison DONE \(matches)/\(Set(samples.keys).union(reference.keys).count)")
+
         var passed = 0, total = 0
         func check(_ name: String, _ test: () throws -> Bool) {
             total += 1

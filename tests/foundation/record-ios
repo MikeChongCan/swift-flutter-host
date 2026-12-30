@@ -1,0 +1,9 @@
+#!/bin/bash
+# Pass the identifier of a booted iOS simulator. Run from the repository root.
+set -euo pipefail
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+xcrun swiftc -sdk "$(xcrun --sdk iphonesimulator --show-sdk-path)" \
+    -target "$(uname -m)-apple-ios18.0-simulator" tests/foundation/main.swift \
+    tests/gate0/swift/Sources/Gate0/FoundationComparison.swift -o "$work/compare"
+xcrun simctl spawn "${1:?supply simulator id}" "$work/compare"

@@ -75,3 +75,22 @@ adb shell run-as "$pkg" ls -la files/backup-check
 ```
 
 The sibling must contain `upload snapshot bytes` and the listing must omit the entire `excluded` directory. A missing sibling fails the check. Restore the original transport with `adb shell bmgr transport "$original"` and, if backup was previously off, `adb shell bmgr enable false`. A local transport round trip does not exercise a manufacturer's device-to-device transfer.
+
+### Comparing Foundation with iOS
+
+The Foundation scene also runs the same 20 probes as the reference program in
+`tests/foundation`. They cover winter and summer offsets in four zones, date and number
+formatting in six locales, binary and decimal kilobytes, distance and temperature. The
+tests use fixed instants and a Gregorian calendar. The byte check reads the number in
+the device locale so that its units can be compared independently of the label.
+
+With a booted iOS simulator, run the following from the repository root to check the reference.
+
+```sh
+tests/foundation/record-ios "$SIMULATOR_ID" > "$TMPDIR/FoundationReference.swift"
+diff -u tests/gate0/swift/Sources/Gate0/FoundationReference.swift "$TMPDIR/FoundationReference.swift"
+```
+
+The checked-in values came from iOS 27.3. Check the Android log for
+`GATE foundation-comparison DONE 20/20`. A mismatch prints the actual value and the iOS
+value. Check locale data and zone rules before changing the reference.
