@@ -22,6 +22,22 @@ struct AttributeGraphTests {
         #expect(copy.value.title == "Two")
     }
 
+    @Test func repeatedRowTypesNeedOnePreparationAndCustomChecksNeedNone() {
+        struct Row { let title: String }
+        struct Custom { let title: String }
+        let sg = root
+        for _ in 0..<20 {
+            _ = Attribute(sg, value: Row(title: "One"))
+            _ = Attribute(sg, value: Custom(title: "One"), isEqual: { $0.title == $1.title })
+        }
+        #expect(GraphComparison.pending.filter { $0 == Row.self }.count == 1)
+        #expect(!GraphComparison.pending.contains { $0 == Custom.self })
+        graph.update()
+        _ = Attribute(sg, value: Row(title: "Two"))
+        #expect(GraphComparison.pending.isEmpty)
+        #expect(GraphComparison.mainActorCache[ObjectIdentifier(Row.self)] == nil)
+    }
+
     @Test func computedAttributeRecomputesOnlyWhenInputChanges() {
         let sg = Subgraph(graph: graph)
         let a = Attribute(sg, value: 1)

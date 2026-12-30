@@ -397,8 +397,13 @@ public final class Attribute<Value>: AnyAttribute {
         case identical(GraphComparison.SharedComparator)
 
         // Written out: a closure that goes through `map` or `??` comes back wrapped in another, allocated each time.
-        init(_ given: Comparator?) {
-            if let given { self = .given(given) } else { self = .unresolved }
+        @MainActor init(_ given: Comparator?) {
+            if let given {
+                self = .given(given)
+            } else {
+                GraphComparison.request(Value.self)
+                self = .unresolved
+            }
         }
     }
 
@@ -506,8 +511,8 @@ public final class Attribute<Value>: AnyAttribute {
     }
 
     private func isSame(_ lhs: Value, _ rhs: Value) -> Bool {
-        // Most attributes of a new page have only one value. Reflect the
-        // view type only if a second value actually needs comparing.
+        // The first value needs no comparison. Bind the comparator only
+        // when a second value arrives.
         let comparator: GraphComparison.SharedComparator
         switch comparison {
         case .given(let isEqual): return isEqual(lhs, rhs)

@@ -54,6 +54,27 @@ public enum GraphComparison {
 
     @MainActor private(set) static var mainActorCache: [ObjectIdentifier: SharedComparator] = [:]
 
+    // Reflection for a new page can otherwise stall its first edit. Prepare
+    // only type metadata, once per type, after the graph finishes its update.
+    // The queue never reads attributes, compares values or calls view code.
+    // An immediate edit still goes through comparator(for:) without waiting.
+    private static let preparation = DispatchQueue(label: "swiftui.comparison", qos: .utility)
+    @MainActor private static var requested: Set<ObjectIdentifier> = []
+    @MainActor private(set) static var pending: [Any.Type] = []
+
+    @MainActor static func request(_ type: Any.Type) {
+        if requested.insert(ObjectIdentifier(type)).inserted { pending.append(type) }
+    }
+
+    @MainActor static func preparePending() {
+        guard !pending.isEmpty else { return }
+        let types = pending
+        pending = []
+        preparation.async {
+            for type in types { _ = comparator(for: type) }
+        }
+    }
+
     /// One type's comparator, for every attribute of that type. An object: a closure read out of a dictionary is wrapped in
     /// a new one each time.
     public final class SharedComparator: Sendable {

@@ -120,6 +120,7 @@ public final class AttributeGraph {
             if attribute.isDestroyed { continue }
             attribute.updateIfNeeded()
         }
+        GraphComparison.preparePending()
     }
 }
 
