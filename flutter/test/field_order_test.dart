@@ -83,6 +83,22 @@ void main() {
     await tester.pumpWidget(transparent ? view([], null) : view());
   }
 
+  testWidgets('field typography reaches shaping and applies the requested caret affinity', (tester) async {
+    final writer = Writer();
+    _field(writer, 1, [20, 20, 200, 50], text: 'مرحبا', flags: 32, size: 14);
+    writer..op(0xad, 1)..u8(0)..u8(1)..string('ar')..f32(17)..children(0, [1]);
+    await show(tester, writer);
+    final field = tester.widget<EditableText>(find.byType(EditableText));
+    expect(field.textDirection, ui.TextDirection.rtl);
+    expect(field.textAlign, ui.TextAlign.left);
+    expect(field.style.locale, const ui.Locale('ar'));
+    expect(field.style.fontSize, 14);
+    expect(field.style.height, greaterThan(1.3));
+    expect(field.controller.selection.affinity, ui.TextAffinity.upstream);
+    field.controller.selection = const TextSelection.collapsed(offset: 3);
+    expect(field.controller.selection, const TextSelection.collapsed(offset: 3, affinity: ui.TextAffinity.upstream));
+  });
+
   for (final dark in [false, true]) {
     testWidgets('field rims, fills and insets match the native styles (dark=$dark)', (tester) async {
       tester.view.devicePixelRatio = 1;

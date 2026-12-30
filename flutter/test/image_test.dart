@@ -49,20 +49,24 @@ void main() {
     Scene symbol(String glyph, {
       bool isFilled = false, bool isResizable = false, bool mirror = false,
       double size = 80, List<double> frame = const [10, 10, 80, 80], List<double>? metrics,
+      int color = red, int? recipe, int flags = 0, double value = 1, int secondary = blue, String mark = '',
     }) {
       final writer = Writer();
       writer.node(1, 9, frame, () {
         writer
           ..string(glyph)
           ..u8(isFilled ? 1 : 0)
-          ..u16(metrics == null ? 400 : 0x8000 | 400)
+          ..u16(400 | (metrics == null ? 0 : 0x8000) | (recipe == null ? 0 : 0x4000))
           ..f32(size)
           ..u8(isResizable ? 1 : 0)
-          ..u32(red);
+          ..u32(color);
         if (metrics != null) {
           writer
             ..f32s(metrics)
             ..u8(mirror ? 1 : 0);
+        }
+        if (recipe != null) {
+          writer..u8(recipe)..u8(flags)..u8(0)..f32(value)..u32(color)..u32(secondary)..string(mark);
         }
       });
       writer.children(0, [1]);
@@ -95,6 +99,38 @@ void main() {
     test('is filled only if Swift says so', () async {
       expect((await pixels(symbol('star')))(50, 52), clear);
       expect((await pixels(symbol('star', isFilled: true)))(50, 52), red);
+    });
+
+    test('a layered symbol paints an independent glyph and enclosure', () async {
+      final scene = symbol('check_circle', recipe: 1, flags: 4, mark: 'check', metrics: [80, 80, 78, 2, 2, 76, 76]);
+      final pixel = await pixels(scene);
+      expect(pixel(50, 27), blue);
+      final markPixels = [for (var y = 35; y < 66; y++) for (var x = 29; x < 71; x++) if (pixel(x, y) == red) (x, y)];
+      expect(markPixels.length, greaterThan(65));
+      expect(pixel(13, 13), clear);
+    });
+
+    test('gradient colors follow glyph coverage and preserve its original alpha', () async {
+      const tint = 0x99ff0000;
+      final scene = symbol('star', recipe: 0, flags: 1, color: tint, isFilled: true);
+      final pixel = await pixels(scene);
+      final top = pixel(50, 30), bottom = pixel(50, 57);
+      expect(top >>> 24, inInclusiveRange(150, 155));
+      expect(bottom >>> 24, inInclusiveRange(150, 155));
+      expect(top >> 8 & 255, greaterThan((bottom >> 8 & 255) + 10));
+      expect(pixel(13, 13), clear);
+    });
+
+    test('battery draw reveals physical capacity while color uses discrete dimmed parts', () async {
+      const metrics = [80.0, 80.0, 78.0, 2.0, 18.0, 76.0, 44.0];
+      final draw = await pixels(symbol('battery_full', recipe: 4, flags: 2, value: 0.35, metrics: metrics));
+      final color = await pixels(symbol('battery_full', recipe: 4, value: 0.35, metrics: metrics));
+      expect(draw(27, 50), blue);
+      expect(color(27, 50), blue);
+      expect(draw(59, 50), clear);
+      expect(color(59, 50) >>> 24, inInclusiveRange(56, 61));
+      expect(draw(50, 32), red);
+      expect(color(50, 32), red);
     });
 
     // UIImage, iOS 27.3 at 3x, 17 pt regular. Target the ink, including its asymmetric insets.

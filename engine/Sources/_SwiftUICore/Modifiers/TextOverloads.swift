@@ -11,7 +11,7 @@ extension Text {
         let value: Int
         public static let layoutBased = AlignmentStrategy(value: 0)
         public static let writingDirectionBased = AlignmentStrategy(value: 1)
-        public static let `default` = layoutBased
+        public static let `default` = AlignmentStrategy(value: 2)
     }
 
     /// How the writing direction of text is determined.
@@ -19,16 +19,20 @@ extension Text {
         let value: Int
         public static let layoutBased = WritingDirectionStrategy(value: 0)
         public static let contentBased = WritingDirectionStrategy(value: 1)
-        public static let `default` = layoutBased
+        public static let `default` = contentBased
     }
 
-    public func textScale(_ scale: Text.Scale, isEnabled: Bool = true) -> Text { _noteUnsupported(self, isEnabled && scale != .default) }
-    public func typesettingLanguage(_ language: Locale.Language, isEnabled: Bool = true) -> Text { _noteUnsupported(self, isEnabled) }
-    public func typesettingLanguage(_ language: TypesettingLanguage, isEnabled: Bool = true) -> Text { _noteUnsupported(self, isEnabled && language.language != nil) }
+    public func textScale(_ scale: Text.Scale, isEnabled: Bool = true) -> Text { isEnabled ? adding(.textScale(scale)) : self }
+    public func typesettingLanguage(_ language: Locale.Language, isEnabled: Bool = true) -> Text {
+        typesettingLanguage(.explicit(language), isEnabled: isEnabled)
+    }
+    public func typesettingLanguage(_ language: TypesettingLanguage, isEnabled: Bool = true) -> Text {
+        isEnabled ? adding(.typesettingLanguage(language)) : self
+    }
 }
 
 /// The language used for line breaking and hyphenation (layout uses the system's rules).
-public struct TypesettingLanguage: Sendable {
+public struct TypesettingLanguage: Hashable, Sendable {
     let language: Locale.Language?
     public static let automatic = TypesettingLanguage(language: nil)
     public static func explicit(_ language: Locale.Language) -> TypesettingLanguage { TypesettingLanguage(language: language) }
@@ -40,12 +44,17 @@ extension View {
         transformEnvironment(\.font) { font in font = (font ?? .body).width(width ?? .standard) }
     }
 
-    public func typesettingLanguage(_ language: TypesettingLanguage, isEnabled: Bool = true) -> some View { _unsupported(isEnabled && language.language != nil) }
+    public func typesettingLanguage(_ language: TypesettingLanguage, isEnabled: Bool = true) -> some View {
+        transformEnvironment(\._textTypography) { if isEnabled { $0.language = language } }
+    }
 
-    /// Text alignment follows the layout direction (left-to-right here).
-    public func multilineTextAlignment(strategy: Text.AlignmentStrategy) -> some View { _unsupported(strategy != .default) }
+    public func multilineTextAlignment(strategy: Text.AlignmentStrategy) -> some View {
+        transformEnvironment(\._textTypography) { $0.alignment = strategy }
+    }
 
-    public func writingDirection(strategy: Text.WritingDirectionStrategy) -> some View { _unsupported(strategy != .default) }
+    public func writingDirection(strategy: Text.WritingDirectionStrategy) -> some View {
+        transformEnvironment(\._textTypography) { $0.direction = strategy }
+    }
 
     /// Updates a preference from an anchor of this view.
     public func transformAnchorPreference<A, K: PreferenceKey>(key: K.Type = K.self, value: Anchor<A>.Source, transform: @escaping (inout K.Value, Anchor<A>) -> Void) -> some View {

@@ -151,6 +151,27 @@ final class DartTextMeasurer: TextMeasuring {
     init(_ function: @escaping sf_measure_fn) { self.function = function }
     func close() { function = nil }
 
+    func layout(_ text: [UInt8], capacity: Int) -> TextLayoutMeasurement? {
+        let session = Session.current
+        session?.stats.measures += 1
+        guard Calls.isInside, let function else {
+            session?.stats.measures_outside_call += 1
+            HostLog.write("error: a text layout was measured outside of a call from Dart")
+            return nil
+        }
+        return withUnsafeTemporaryAllocation(of: Float.self, capacity: capacity) { result in
+            result[0] = .nan
+            result[1] = .nan
+            result[2] = .nan
+            guard function(text, Int32(text.count), LayoutMeasurePacket.selector, result.baseAddress) == 0,
+                  let measured = LayoutMeasurePacket.decode(UnsafeBufferPointer(result)) else {
+                session?.stats.failed_measures += 1
+                return nil
+            }
+            return measured
+        }
+    }
+
     func measure(_ text: [UInt8], width: CGFloat) -> TextSize? {
         let session = Session.current
         session?.stats.measures += 1

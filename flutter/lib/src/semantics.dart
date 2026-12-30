@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart' show defaultTargetPlatform, TargetPlatform;
 import 'package:flutter/rendering.dart';
@@ -58,6 +59,7 @@ class WireAccessibility {
 
   bool get isHidden => _flags & 1 != 0;
   bool get isDisabled => _flags & 2 != 0;
+  bool get spellsOut => _flags & 4 != 0;
   bool get ignoresChildren => _children == 1;
   bool get containsChildren => _children == 2;
   bool get combinesChildren => _children == 3;
@@ -77,6 +79,15 @@ abstract final class Trait {
 /// What to tell Swift: the event, the node, and the event's number.
 typedef Deed = (HostEvent, int, double);
 
+typedef _SpokenWord = (String, List<ui.TextRange>);
+
+List<ui.TextRange> _entireWord(String text) => text.isEmpty ? const [] : [ui.TextRange(start: 0, end: text.length)];
+
+AttributedString _spelledText(String text, List<ui.TextRange> ranges) => AttributedString(text, attributes: [
+  for (final range in ranges)
+    if (range.start >= 0 && range.end > range.start && range.end <= text.length) ui.SpellOutStringAttribute(range: range),
+]);
+
 /// One stop of a screen reader, or a group of them.
 class SpokenElement {
   SpokenElement(this.node, this.rect);
@@ -88,6 +99,7 @@ class SpokenElement {
   /// It is scrolled away. A screen reader can bring it back.
   bool isScrolledAway = false;
   String label = '';
+  List<ui.TextRange> labelSpelling = const [];
   final childHints = <String>[];
   final childDetails = <WireAccessibility>[];
   final transferChildren = <SceneNode>[];
@@ -163,6 +175,11 @@ class SpokenElement {
       config.label = '$spoken, ${config.value}';
       config.value = '';
     }
+    final spellsOut = said?.spellsOut == true;
+    final labelRanges = spellsOut ? _entireWord(config.label) : labelSpelling;
+    if (labelRanges.isNotEmpty) config.attributedLabel = _spelledText(config.label, labelRanges);
+    if (spellsOut && config.hint.isNotEmpty) config.attributedHint = _spelledText(config.hint, _entireWord(config.hint));
+    if (spellsOut && config.value.isNotEmpty) config.attributedValue = _spelledText(config.value, _entireWord(config.value));
     // Flutter's names say where the content goes, SwiftUI's which end comes nearer.
     if (own(SpokenAction.scrollBottom) case final scroll?) config.onScrollUp = scroll;
     if (own(SpokenAction.scrollTop) case final scroll?) config.onScrollDown = scroll;
@@ -262,6 +279,11 @@ extension on SceneNode {
       NodeKind.textField => field!.placeholder,
       _ => isPicture ? pictureName : null,
     };
+  }
+
+  List<ui.TextRange> _spelling(String word) {
+    if (accessibility?.spellsOut == true) return _entireWord(word);
+    return word == text?.string ? spelledRanges : const [];
   }
 
   /// It is one stop with all that is in it.
@@ -367,13 +389,27 @@ class _Reader {
       if (said?.ignoresChildren ?? false) {
         stop.label = node.ownName ?? '';
       } else {
-        final words = <String>[], details = <String>[];
+        final words = <_SpokenWord>[], details = <String>[];
         for (final child in node.children) {
           _collect(child, words, others, withControls: combines, details: details, hints: stop.childHints,
               actions: stop.childDetails, transferNodes: stop.transferChildren);
         }
-        final name = node.ownName ?? words.join(', ');
+        final own = node.ownName;
+        final name = own ?? words.map((word) => word.$1).join(', ');
         stop.label = [if (name.isNotEmpty) name, ...details].join(', ');
+        if (own != null) {
+          stop.labelSpelling = node._spelling(own);
+        } else {
+          var offset = 0;
+          final ranges = <ui.TextRange>[];
+          for (final (part, spelling) in words) {
+            for (final range in spelling) {
+              ranges.add(ui.TextRange(start: offset + range.start, end: offset + range.end));
+            }
+            offset += part.length + 2;
+          }
+          stop.labelSpelling = ranges;
+        }
         if (combines) {
           _combine(stop, others, takesTouches);
         } else {
@@ -408,6 +444,7 @@ class _Reader {
     if (node.gesture?.touchFlags != null && node.accessibility?.containsChildren != true && children.length == 1 &&
         children.single.node.kind == NodeKind.text && children.single.node.accessibility == null) {
       group.label = node.ownName ?? children.single.label;
+      group.labelSpelling = node.ownName == null ? children.single.labelSpelling : node._spelling(group.label);
       result.add(group);
       return;
     }
@@ -432,9 +469,9 @@ class _Reader {
           ..tap = tap
           ..innerIsOn = control.accessibility?.isOn;
       } else if (tap != null) {
-        final words = <String>[];
+        final words = <_SpokenWord>[];
         _collect(control, words, null, withControls: true);
-        stop.others.add((SpokenAction.named, words.join(', '), tap));
+        stop.others.add((SpokenAction.named, words.map((word) => word.$1).join(', '), tap));
       }
       stop.others.addAll(deeds.where((deed) => deed.$1 != SpokenAction.activate));
     }
@@ -459,7 +496,7 @@ class _Reader {
   }
 
   /// The words in a node. Controls go to `controls`; their words count only if asked for.
-  void _collect(SceneNode node, List<String> words, List<SceneNode>? controls, {
+  void _collect(SceneNode node, List<_SpokenWord> words, List<SceneNode>? controls, {
     required bool withControls,
     List<String>? details,
     List<String>? hints,
@@ -477,14 +514,14 @@ class _Reader {
     }
     final own = node.ownName, value = node.accessibility?.value;
     if (own != null) {
-      if (own.trim().isNotEmpty) words.add(own);
+      if (own.trim().isNotEmpty) words.add((own, node._spelling(own)));
     } else if (!(node.accessibility?.ignoresChildren ?? false)) {
       for (final child in node.children) {
         _collect(child, words, controls, withControls: withControls, details: details, hints: hints, actions: actions,
             transferNodes: transferNodes);
       }
     }
-    if (value != null && value.isNotEmpty) words.add(value);
+    if (value != null && value.isNotEmpty) words.add((value, node.accessibility?.spellsOut == true ? _entireWord(value) : const []));
     if (node.hasSpokenTransferPoint) transferNodes?.add(node);
     if (node.accessibility case final said?) {
       if (said.inputLabels.isNotEmpty || said.customContent.isNotEmpty) actions?.add(said);
@@ -579,9 +616,21 @@ class _RenderFieldStop extends RenderProxyBox {
       ..textDirection = host.scene.textDirection
       ..isEnabled = node.field?.isEnabled ?? true;
     final label = said?.spokenLabel(stop?.label ?? '') ?? stop?.label ?? '';
-    if (label.isNotEmpty) config.label = label;
+    if (label.isNotEmpty) {
+      if (said?.spellsOut == true) {
+        config.attributedLabel = _spelledText(label, _entireWord(label));
+      } else {
+        config.label = label;
+      }
+    }
     if (stop?.isScrolledAway ?? false) config.isHidden = true;
-    if (said?.spokenHint case final hint? when hint.isNotEmpty) config.hint = hint;
+    if (said?.spokenHint case final hint? when hint.isNotEmpty) {
+      if (said?.spellsOut == true) {
+        config.attributedHint = _spelledText(hint, _entireWord(hint));
+      } else {
+        config.hint = hint;
+      }
+    }
     if (said?.identifier case final identifier?) config.identifier = identifier;
     if (node.hasSpokenTransferPoint && (node.field?.isEnabled ?? true)) {
       final actions = <CustomSemanticsAction, VoidCallback>{};

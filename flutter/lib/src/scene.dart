@@ -89,10 +89,19 @@ class FieldContent {
   bool get wrapsWithAction => _lineFlags & _FieldFlag.wraps != 0 && const {1, 2, 3, 6, 8}.contains(submitLabel);
   ui.TextAlign get textAlign {
     if (_lineFlags & _FieldFlag.center != 0) return ui.TextAlign.center;
-    return _lineFlags & _FieldFlag.trailing != 0 ? ui.TextAlign.end : ui.TextAlign.start;
+    final trailing = _lineFlags & _FieldFlag.trailing != 0;
+    final right = alignmentRightToLeft;
+    if (right == null || right == (textDirection == ui.TextDirection.rtl)) {
+      return trailing ? ui.TextAlign.end : ui.TextAlign.start;
+    }
+    return right != trailing ? ui.TextAlign.right : ui.TextAlign.left;
   }
   ui.TextDirection get textDirection =>
       _lineFlags & _FieldFlag.rightToLeft != 0 ? ui.TextDirection.rtl : ui.TextDirection.ltr;
+  bool? alignmentRightToLeft;
+  ui.TextAffinity? selectionAffinity;
+  ui.Locale? locale;
+  double nominalSize = 0;
   int submitLabel = 0;
   int keyboard = 0, capitalization = 0;
   bool disableCorrection = false;
@@ -231,6 +240,7 @@ class SceneNode {
   SceneLayer? layer;
   List<WireShaderEffect> shaderEffects = const [];
   WirePaint? textPaint;
+  EdgeInsets? textRendererPadding;
   BackgroundExtension? backgroundExtension;
   ScrollEdgeEffects? scrollEdges;
   GlassEffect? glass;
@@ -314,6 +324,7 @@ class SceneNode {
 
   /// What accessibility modifiers say.
   WireAccessibility? accessibility;
+  List<ui.TextRange> spelledRanges = const [];
   bool? wantsFocus;
   int transferRoles = 0;
   (ui.Offset, String)? spokenDragPoint, spokenDropPoint;
@@ -883,6 +894,14 @@ class Scene {
         _pointerTargets.add(node);
       case 0xa8:
         node.scrollEdges = ScrollEdgeEffects.read(reader);
+      case 0xad:
+        node.field!
+          ..alignmentRightToLeft = reader.flag()
+          ..selectionAffinity = switch (reader.u8()) { 1 => ui.TextAffinity.upstream, 2 => ui.TextAffinity.downstream, _ => null }
+          ..locale = typesettingLocale(reader.string())
+          ..nominalSize = reader.f32();
+      case 0xae:
+        node.spelledRanges = List.generate(reader.i32(), (_) => ui.TextRange(start: reader.i32(), end: reader.i32()));
       case 0xa3:
         final action = reader.u8();
         if (action == 0) {
@@ -937,7 +956,7 @@ class Scene {
       ..kind = switch (code) {
         0x62 || >= 0x64 && <= 0x69 || 0x6c || 0x6d => NodeKind.container,
         0x63 || 0x6a => NodeKind.shape,
-        0x6b => NodeKind.text,
+        0x6b || 0x6e => NodeKind.text,
         0x90 => NodeKind.gesture,
         0x95 || 0x96 => NodeKind.sheet,
         _ => NodeKind.of(code),
@@ -956,6 +975,7 @@ class Scene {
       ..field = null
       ..shape = null
       ..textPaint = null
+      ..textRendererPadding = null
       ..color = null
       ..isEnabled = true
       ..heldOpacity = 1
@@ -965,7 +985,7 @@ class Scene {
         .._forgetParagraph()
         ..text = null;
     }
-    if (node.kind != NodeKind.drawing) {
+    if (node.kind != NodeKind.drawing && code != 0x6e) {
       node.drawing?.dispose();
       node.drawing = null;
     }
@@ -1013,6 +1033,11 @@ class Scene {
       case NodeKind.text:
         node.text = WireText.read(reader);
         if (code == 0x6b) node.textPaint = WirePaint.read(reader, _shaderPrograms);
+        if (code == 0x6e) {
+          final top = reader.f32(), left = reader.f32(), bottom = reader.f32(), right = reader.f32();
+          node.textRendererPadding = EdgeInsets.fromLTRB(left, top, right, bottom);
+          node.drawing = Drawing.read(reader, _loadAsset, encodedImage, _shaderPrograms, node.drawing);
+        }
       case NodeKind.color:
         node.color = ui.Color(reader.u32());
       case NodeKind.texture:
@@ -1451,11 +1476,16 @@ class Scene {
     final isFaded = opacity < 1 && node.drawsItself;
     if (isFaded) {
       canvas.saveLayer(null, ui.Paint()..color = ui.Color.fromRGBO(0, 0, 0, opacity));
-      if (node.kind == NodeKind.text) _keepGlyphs(canvas, (ui.Offset.zero & size).inflate(node.painting!.text.font.size));
+      if (node.kind == NodeKind.text) _keepGlyphs(canvas, (ui.Offset.zero & size).inflate(node.text!.font.size));
       if (node.kind == NodeKind.symbol) _keepGlyphs(canvas, (ui.Offset.zero & size).inflate(size.shortestSide / 2));
     }
     switch (node.kind) {
       case NodeKind.text:
+        if (node.textRendererPadding case final padding?) {
+          final clip = ui.Rect.fromLTRB(-padding.left, -padding.top, size.width + padding.right, size.height + padding.bottom);
+          node.drawing!.paint(canvas, size, pixelRatio, clip: clip);
+          break;
+        }
         final target = node.painting!;
         final digits = node._digits;
         final painted = node.textPaint?.paintMasked(canvas, ui.Offset.zero & size, target.text.font.size,

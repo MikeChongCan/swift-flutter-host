@@ -13,6 +13,7 @@ extension SessionTests {
                 VStack {
                     Text(verbatim: changed ? label + "!" : label)
                         .contentTransition(.numericText(countsDown: true))
+                        .writingDirection(strategy: .layoutBased)
                         .environment(\.layoutDirection, .rightToLeft)
                     Button("Change") { withAnimation(.linear(duration: 4)) { changed.toggle() } }
                 }

@@ -67,6 +67,8 @@ public struct Font: Hashable, Sendable {
     /// Platform-independent resolved font; backends map it to NSFont / PangoFontDescription / ...
     public struct Resolved: Hashable, Sendable {
         public var size: CGFloat
+        /// Text.Scale changes the glyph size while keeping the line's original metrics.
+        public var nominalSize: CGFloat? = nil
         public var weight: Weight
         public var design: Design
         public var italic: Bool
@@ -242,11 +244,16 @@ public struct Font: Hashable, Sendable {
 
 public struct ResolvedText: Hashable, Sendable {
     public var string: String
+    var spellsOutCharacters = false
     public var font: Font.Resolved
     public var color: Color.Resolved
     public var lineLimit: Int?
     public var alignment: TextAlignment
     public var layoutDirection: LayoutDirection = .leftToRight
+    public var writingDirection: LayoutDirection? = nil
+    public var alignmentDirection: LayoutDirection? = nil
+    public var typesettingLocale: String? = nil
+    public var hasMixedParagraphDirections = false
     public var strikethrough: Bool
     public var underline: Bool
     /// Extra space between characters (`tracking` / `kerning`).
@@ -270,6 +277,8 @@ public struct ResolvedText: Hashable, Sendable {
     /// Text filled with a gradient (`foregroundStyle` gradients).
     public var gradient: ResolvedGradient? = nil
     public var customPaint: ResolvedPaint? = nil
+    var customAttributes = CustomTextAttributes()
+    public var rendererDrawing: TextRendererDrawing?
     public var strikethroughStyle: LineStyle? = nil
     public var underlineStyle: LineStyle? = nil
     /// Lines reserved even when the text is shorter (`lineLimit(_:reservesSpace:)`, ranges).
@@ -286,9 +295,11 @@ public struct ResolvedText: Hashable, Sendable {
         guard factor != 1 else { return self }
         var copy = self
         copy.font.size *= factor
+        copy.font.nominalSize = copy.font.nominalSize.map { $0 * factor }
         copy.runs = runs.map { run in
             var run = run
             run.font.size *= factor
+            run.font.nominalSize = run.font.nominalSize.map { $0 * factor }
             run.image?.pointSize *= factor
             return run
         }
@@ -297,6 +308,7 @@ public struct ResolvedText: Hashable, Sendable {
 
     public struct Run: Hashable, Sendable {
         public var string: String
+        var spellsOutCharacters = false
         public var font: Font.Resolved
         public var color: Color.Resolved
         public var strikethrough: Bool
@@ -309,18 +321,37 @@ public struct ResolvedText: Hashable, Sendable {
         public var link: URL? = nil
         public var gradient: ResolvedGradient? = nil
         public var customPaint: ResolvedPaint? = nil
+        public var typesettingLocale: String? = nil
+        var customAttributes = CustomTextAttributes()
         public var strikethroughStyle: LineStyle? = nil
         public var underlineStyle: LineStyle? = nil
     }
 
     /// The runs to draw (a single run for uniform text).
     public var effectiveRuns: [Run] {
-        runs.isEmpty ? [Run(string: string, font: font, color: color, strikethrough: strikethrough, underline: underline, tracking: tracking, baselineOffset: baselineOffset, background: background, link: link, gradient: gradient, customPaint: customPaint, strikethroughStyle: strikethroughStyle, underlineStyle: underlineStyle)] : runs
+        if !runs.isEmpty { return runs }
+        var run = Run(string: string, font: font, color: color, strikethrough: strikethrough, underline: underline, tracking: tracking, baselineOffset: baselineOffset, background: background, link: link, gradient: gradient, customPaint: customPaint, typesettingLocale: typesettingLocale, customAttributes: customAttributes, strikethroughStyle: strikethroughStyle, underlineStyle: underlineStyle)
+        run.spellsOutCharacters = spellsOutCharacters
+        return [run]
+    }
+
+    public var _spellOutRanges: [Range<Int>] {
+        guard !isRedacted else { return [] }
+        if runs.isEmpty { return spellsOutCharacters && !string.isEmpty ? [0..<string.utf16.count] : [] }
+        guard runs.contains(where: \.spellsOutCharacters) else { return [] }
+        var start = 0
+        return runs.compactMap { run in
+            let end = start + run.string.utf16.count
+            defer { start = end }
+            return run.spellsOutCharacters && end > start ? start..<end : nil
+        }
     }
 
     /// The part of the text that affects measurement.
     var layoutKey: TextLayoutKey {
         TextLayoutKey(string: string, font: font, lineLimit: lineLimit, layoutDirection: layoutDirection,
+                      writingDirection: writingDirection, alignmentDirection: alignmentDirection,
+                      typesettingLocale: typesettingLocale, runLocales: runs.map(\.typesettingLocale),
                       tracking: tracking, runFonts: runs.map(\.font), runTracking: runs.map(\.tracking),
                       runImages: runs.map { $0.image.map(TextLayoutKey.InlineImage.init) },
                       exactLineHeight: exactLineHeight, usesProposedHeight: usesProposedHeight,
@@ -333,6 +364,10 @@ struct TextLayoutKey: Hashable {
     var font: Font.Resolved
     var lineLimit: Int?
     var layoutDirection: LayoutDirection
+    var writingDirection: LayoutDirection? = nil
+    var alignmentDirection: LayoutDirection? = nil
+    var typesettingLocale: String? = nil
+    var runLocales: [String?] = []
     var tracking: CGFloat = 0
     var runFonts: [Font.Resolved] = []
     var runTracking: [CGFloat] = []
@@ -375,6 +410,10 @@ public struct Text: Equatable {
         case font(Font?)
         case color(Color?)
         case style(AnyShapeStyle)
+        case customAttribute(CustomTextAttribute)
+        case spellsOutCharacters(Bool)
+        case textScale(TextScale)
+        case typesettingLanguage(TypesettingLanguage)
         case weight(Font.Weight?)
         case italic
         case strikethrough(Text.LineStyle?)
@@ -538,7 +577,7 @@ public struct Text: Equatable {
         return copy
     }
 
-    private func adding(_ modifier: Modifier) -> Text {
+    func adding(_ modifier: Modifier) -> Text {
         var copy = self
         copy.modifiers.append(modifier)
         return copy
@@ -614,6 +653,7 @@ public struct Text: Equatable {
             var result = base
             result.string = runs.map(\.string).joined()
             result.runs = runs
+            result.resolveParagraphDirections(in: environment)
             return result
         }
         return resolveStyle(in: environment, modifiers: modifiers)
@@ -624,8 +664,11 @@ public struct Text: Equatable {
         var color: Color.Resolved? = nil
         var strikethroughStyle = environment.textStrikethrough
         var underlineStyle = environment.textUnderline
+        var spellsOutCharacters = environment.accessibilitySpelling
         var gradient: ResolvedGradient?
         var customPaint: ResolvedPaint?
+        var customAttributes = CustomTextAttributes()
+        var typography = environment._textTypography
         var tracking: CGFloat = environment._textTracking ?? 0
         var baselineOffset: CGFloat = environment._textBaselineOffset ?? 0
         var background: Color.Resolved?
@@ -650,6 +693,10 @@ public struct Text: Equatable {
             case .font(let value): font = value ?? environment[DefaultTextFontKey.self]
             case .color(let value): applyPaint(value.map { .color($0.resolve(in: environment)) })
             case .style(let style): applyPaint(style._resolvePaint(in: environment))
+            case .customAttribute(let attribute): customAttributes.set(attribute)
+            case .spellsOutCharacters(let value): spellsOutCharacters = value
+            case .textScale(let scale): typography.scale = scale
+            case .typesettingLanguage(let language): typography.language = language
             case .weight(let weight): font = font.weight(weight ?? .regular)
             case .italic: font = font.italic()
             case .strikethrough(let value): strikethroughStyle = value
@@ -680,7 +727,7 @@ public struct Text: Equatable {
         }
         var resolved = ResolvedText(
             string: string,
-            font: font.resolve(environment.dynamicTypeSize),
+            font: typography.font(font, at: environment.dynamicTypeSize),
             color: resolvedColor,
             lineLimit: environment.lineLimit,
             alignment: environment.multilineTextAlignment,
@@ -702,8 +749,10 @@ public struct Text: Equatable {
                 else { resolved.exactLineHeight = 0 }
             }
         }
+        resolved.spellsOutCharacters = spellsOutCharacters
         resolved.lineSpacing = environment.lineSpacing
-        if environment.interfaceFamily == .phone { resolved.layoutDirection = environment.layoutDirection }
+        resolved.typesettingLocale = typography.language.identifier
+        resolved.resolveParagraphDirections(in: environment)
         resolved.truncationMode = environment.truncationMode
         resolved.minimumScaleFactor = environment.minimumScaleFactor
         resolved.allowsTightening = environment.allowsTightening
@@ -711,6 +760,7 @@ public struct Text: Equatable {
         resolved.contentTransition = environment.contentTransition
         resolved.gradient = gradient
         resolved.customPaint = customPaint
+        resolved.customAttributes = customAttributes
         func resolveLine(_ style: LineStyle) -> ResolvedText.LineStyle {
             var color = style.color?.resolve(in: environment)
             if environment.interfaceFamily == .phone { color?.opacity *= environment.disabledContentOpacity }
@@ -720,6 +770,20 @@ public struct Text: Equatable {
         resolved.underlineStyle = underlineStyle.map(resolveLine)
         resolved.minimumLines = environment.minimumLineLimit
         return resolved
+    }
+}
+
+extension ResolvedText {
+    mutating func resolveParagraphDirections(in environment: EnvironmentValues) {
+        // Legacy desktop renderers position runs themselves. Keep their
+        // measurement key independent of the phone's physical placement.
+        let direction = environment.layoutDirection
+        if environment.interfaceFamily == .phone { layoutDirection = direction }
+        let typography = environment._textTypography
+        let writing = typography.writingDirection(of: string, fallback: direction)
+        writingDirection = writing
+        alignmentDirection = typography.alignmentDirection(layout: direction, writing: writing, editable: false)
+        hasMixedParagraphDirections = typography.hasMixedParagraphDirections(string, fallback: direction)
     }
 }
 

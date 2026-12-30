@@ -9,7 +9,9 @@ extension Text: View {
     public static func _makeView(view: _GraphValue<Text>, inputs: _ViewInputs) -> _ViewOutputs {
         let inputs = inputs.with(path: "Text")
         let environment = inputs.environment
-        let supportsCustomPaint = inputs.host.renderer.backend.supportsCompositing
+        let path = inputs.path
+        let backend = inputs.host.renderer.backend
+        let supportsCustomPaint = backend.supportsCompositing
         // Relative dates and timers re-resolve every second while shown.
         var clock: Attribute<Date>?
         if AnyAttribute.withoutDependencies({ view.attribute.value.isTimeDependent }) {
@@ -23,25 +25,53 @@ extension Text: View {
         }
         let resolved = Attribute<ResolvedText>(inputs.subgraph, isEqual: { $0 == $1 }) {
             _ = clock?.value
-            let text = view.attribute.value.resolve(in: environment.value)
+            let env = environment.value
+            let text = view.attribute.value.resolve(in: env)
             if !supportsCustomPaint, text.customPaint != nil || text.runs.contains(where: { $0.customPaint != nil }) {
                 UnsupportedNotes.shared.add("Text: mesh and shader paint require the Flutter renderer")
+            }
+            if !backend.supportsTextTypography {
+                let typography = env._textTypography
+                if text.typesettingLocale != nil || text.runs.contains(where: { $0.typesettingLocale != nil }) {
+                    backend.reportUnsupported("typesettingLanguage", path: path)
+                }
+                if typography.direction != .default { backend.reportUnsupported("writingDirection", path: path) }
+                if typography.alignment == .writingDirectionBased { backend.reportUnsupported("multilineTextAlignment(strategy:)", path: path) }
+                if text.font.nominalSize != nil || text.runs.contains(where: { $0.font.nominalSize != nil }) {
+                    backend.reportUnsupported("textScale: original line metrics", path: path)
+                }
             }
             return text
         }
         resolved.setLabel("resolved \(inputs.path)")
         var actions = RenderActions()
         actions.openURL = { url in AnyAttribute.withoutDependencies { environment.value.openURL(url) } }
-        inputs.makeLeafPlatformNode(actions: actions) { .text(resolved.value) }
+        let geometry = inputs.geometry, services = inputs.services
+        inputs.makeLeafPlatformNode(actions: actions) {
+            var text = resolved.value
+            let env = environment.value
+            guard let renderer = env.textRenderer, !text.isRedacted else { return .text(text) }
+            let size = geometry.value.size
+            guard size.width > 0, size.height > 0 else { return .text(text) }
+            guard let measurement = services.textLayout(text, size: size) else {
+                backend.reportUnsupported("textRenderer: layout measurements are unavailable", path: path)
+                return .text(text)
+            }
+            let layout = Text.Layout(text: text, size: size, measurements: measurement)
+            let recorder = DrawingRecorder(size: size, services: services)
+            var context = GraphicsContext(recorder: recorder, environment: env)
+            renderer.draw(layout, &context)
+            text.rendererDrawing = TextRendererDrawing(commands: recorder.commands, padding: renderer.padding.physical(env.layoutDirection))
+            return .text(text)
+        }
 
         // A new computer is created when the resolved text changes, but `isEquivalent` compares only
         // the layout-relevant part: a color change never invalidates the parent's layout.
-        let services = inputs.services
         let tracer = inputs.tracer
-        let path = inputs.path
         let layout = inputs.makeLayoutAttribute {
             TextLayoutComputer(text: resolved.value, services: services,
-                               scale: services.measuresTextInPixels ? environment.value.displayScale : nil, path: path, tracer: tracer)
+                               scale: services.measuresTextInPixels ? environment.value.displayScale : nil,
+                               renderer: environment.value.textRenderer, path: path, tracer: tracer)
         }
         return _ViewOutputs(layout: layout)
     }
@@ -52,11 +82,14 @@ final class TextLayoutComputer: LayoutComputer {
     unowned let services: any PlatformServices
 
     private let scale: CGFloat?
+    private let renderer: AnyTextRenderer?
 
-    init(text: ResolvedText, services: any PlatformServices, scale: CGFloat?, path: ViewPath, tracer: UpdateTracer) {
+    init(text: ResolvedText, services: any PlatformServices, scale: CGFloat?, renderer: AnyTextRenderer? = nil,
+         path: ViewPath, tracer: UpdateTracer) {
         self.text = text
         self.scale = scale
         self.services = services
+        self.renderer = renderer
         super.init(path: path, tracer: tracer)
     }
 
@@ -113,6 +146,11 @@ final class TextLayoutComputer: LayoutComputer {
 
     /// SwiftUI: a text is never wider than its offer, also when a single letter does not fit (0 for 0). Less than a point is rounding.
     override func computeSize(_ proposal: ProposedViewSize) -> CGSize {
+        if let renderer { return renderer.size(proposal, TextProxy { self.normalSize($0) }) }
+        return normalSize(proposal)
+    }
+
+    private func normalSize(_ proposal: ProposedViewSize) -> CGSize {
         var size = sizeOfLines(proposal)
         if let width = proposal.width, width.isFinite, size.width - width >= 1 { size.width = max(0, width) }
         return size
@@ -213,6 +251,6 @@ final class TextLayoutComputer: LayoutComputer {
     override func isEquivalent(to other: LayoutComputer) -> Bool {
         guard let other = other as? TextLayoutComputer else { return false }
         return other.scale == scale && other.text.layoutKey == text.layoutKey
-            && (scale == nil || other.text.minimumLines == text.minimumLines)
+            && other.renderer === renderer && (scale == nil || other.text.minimumLines == text.minimumLines)
     }
 }

@@ -38,6 +38,7 @@ class Drawing {
   }
 
   final _dispose = <void Function()>[];
+  final _paragraphs = <int, (TextPainting, ui.Rect, WirePaint?)>{};
   late final _Draw _draw;
 
   void refreshImages() {
@@ -55,8 +56,8 @@ class Drawing {
     }
   }
 
-  void paint(ui.Canvas canvas, ui.Size size, double scale) {
-    canvas.clipRect(ui.Offset.zero & size);
+  void paint(ui.Canvas canvas, ui.Size size, double scale, {ui.Rect? clip}) {
+    canvas.clipRect(clip ?? (ui.Offset.zero & size));
     _draw(canvas, size, scale);
   }
 
@@ -91,6 +92,7 @@ class Drawing {
         3 || 4 || 7 || 8 => _readText(reader, atPoint: tag == 3 || tag == 7, withPaint: tag >= 7),
         5 => _readImage(reader),
         6 => _readLayer(reader),
+        9 => _readMeasuredText(reader),
         _ => throw FormatException('unknown drawing command $tag'),
       };
       draws.add((plusDarker: current.plusDarker, paint: (canvas, size, scale) {
@@ -138,6 +140,31 @@ class Drawing {
       }
       final ink = atPoint ? origin & ui.Size(width, height) : bounds;
       if (paint == null || !paint.paintMasked(canvas, ink, text.font.size, draw)) draw();
+    };
+  }
+
+  _Draw _readMeasuredText(WireReader reader) {
+    final index = reader.i32();
+    if (reader.flag()) {
+      final bounds = ui.Rect.fromLTWH(0, 0, reader.f32(), reader.f32());
+      final withPaint = reader.flag();
+      final text = WireText.read(reader);
+      final painting = TextPainting(text, text.layout(bounds.width + .01, height: bounds.height));
+      _dispose.add(painting.dispose);
+      _paragraphs[index] = (painting, bounds, withPaint ? WirePaint.read(reader, _programs) : null);
+    }
+    final (painting, bounds, paint) = _paragraphs[index] ?? (throw FormatException('unknown measured paragraph $index'));
+    final count = reader.i32();
+    final ui.Path? clip = count == 0 ? null : ui.Path();
+    for (var i = 0; i < count; i++) {
+      clip!.addRect(_rect(reader));
+    }
+    return (canvas, _, scale) {
+      canvas.save();
+      if (clip != null) canvas.clipPath(clip, doAntiAlias: false);
+      void draw() => painting.paint(canvas, scale);
+      if (paint == null || !paint.paintMasked(canvas, bounds, painting.text.font.size, draw)) draw();
+      canvas.restore();
     };
   }
 

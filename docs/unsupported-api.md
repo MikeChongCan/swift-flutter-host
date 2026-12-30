@@ -52,3 +52,5 @@ As measured in [API status](API-STATUS.md), 44 declared view modifiers compile a
 Flutter applies scene transforms to text fields and scroll indicators. Flutter paints those widgets separately, so their pixels cannot be included in a scene shadow, blur, mask, blend or compositing group. The backend reports the affected widget and modifier. Shapes used as clip paths also clip embedded widgets.
 
 The default drawing group uses the same isolated layer as a compositing group. The opaque optimization and linear color modes report missing support. `plusDarker` uses the scene or Canvas backdrop when the renderer owns those pixels. Embedded Flutter layers and some nested effects can prevent this. Canvas reports asynchronous rendering and linear color modes. See the drawing effects guide for the shader asset format and renderer limits. [Drawing effects](drawing-effects.md)
+
+Symbol palettes and variable values depend on which independently drawable layers are available. [System symbol rendering](symbol-rendering.md)

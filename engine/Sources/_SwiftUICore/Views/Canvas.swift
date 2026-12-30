@@ -260,6 +260,8 @@ public struct GraphicsContext {
             resolved.tint = paint.colorValue
             // An explicit shading replaces the source palette, even for a filled symbol.
             resolved.paletteColors = []
+            resolved.renderingMode = .monochrome
+            resolved.hasNonColorSymbolStyles = false
         }
         if !style.isAntialiased { UnsupportedNotes.shared.add("GraphicsContext: image without antialiasing") }
         resolved.isResizable = true
@@ -323,6 +325,11 @@ public struct GraphicsContext {
     public func draw(_ text: ResolvedText, in rect: CGRect) {
         recorder.append(.textBox(text.painted, rect), state: state)
     }
+
+    func record(_ paragraph: MeasuredTextParagraph, clips: [CGRect]?, options: Text.Layout.DrawingOptions) {
+        if !options.isEmpty { UnsupportedNotes.shared.add("Text.Layout.DrawingOptions: Flutter uses fixed glyph positioning precision") }
+        recorder.append(.measuredText(paragraph, clips), state: state)
+    }
 }
 
 /// A change of state replaces the previous state, including when an earlier copy draws again.
@@ -366,6 +373,7 @@ public enum DrawCommand: Equatable, Sendable {
     case stroke(Path, ResolvedPaint, StrokeStyle)
     case text(ResolvedText, CGPoint, UnitPoint)
     case textBox(ResolvedText, CGRect)
+    case measuredText(MeasuredTextParagraph, [CGRect]?)
     case image(ResolvedImage, CGRect)
     case layer([DrawCommand])
 }
@@ -395,6 +403,9 @@ extension Array where Element == DrawCommand {
                     UnsupportedNotes.shared.add("GraphicsContext: mesh and shader text paint require the Flutter renderer")
                 }
                 return .text(text, point.applying(state.transform), anchor)
+            case .measuredText:
+                UnsupportedNotes.shared.add("TextRenderer: measured text drawing requires Flutter")
+                return nil
             case .textBox, .image, .layer:
                 UnsupportedNotes.shared.add("GraphicsContext: text rectangle, image or layer")
                 return nil

@@ -117,6 +117,11 @@ public struct ResolvedTextField: Equatable, Sendable {
     /// Text alignment (`multilineTextAlignment`).
     public var alignment: TextAlignment = .leading
     public var layoutDirection: LayoutDirection = .leftToRight
+    public var writingDirection: LayoutDirection? = nil
+    public var alignmentDirection: LayoutDirection? = nil
+    public var typesettingLocale: String? = nil
+    public var selectionAffinity: TextSelectionAffinity = .automatic
+    public var hasMixedParagraphDirections = false
     /// Soft keyboard (`keyboardType`; UIKeyboardType raw value, 0 = default).
     public var keyboardType = 0
     /// `textInputAutocapitalization`: nil default, 0 never, 1 words, 2 sentences, 3 characters.
@@ -395,6 +400,7 @@ public struct PointerEvent: Sendable {
 @MainActor
 public protocol PlatformServices: AnyObject {
     func measureText(_ text: ResolvedText, proposal: ProposedViewSize) -> CGSize
+    func textLayout(_ text: ResolvedText, size: CGSize) -> TextLayoutMeasurement?
     /// Distance from the top of the text to its first baseline.
     func firstBaseline(of text: ResolvedText) -> CGFloat
     /// Inline images can change the metrics of individual lines as the text wraps.
@@ -428,6 +434,7 @@ public protocol PlatformServices: AnyObject {
 }
 
 extension PlatformServices {
+    public func textLayout(_ text: ResolvedText, size: CGSize) -> TextLayoutMeasurement? { nil }
     public func textBaselines(_ text: ResolvedText, width: CGFloat) -> (first: CGFloat, last: CGFloat)? { nil }
     public func imageBaseline(_ image: ResolvedImage) -> CGFloat? { nil }
     public var defaultTextFont: Font { .defaultFont }
@@ -543,6 +550,9 @@ public protocol RenderBackend: PlatformServices {
     func decodeImage(_ data: Data, scale: CGFloat) -> PlatformImage?
     /// Whether the backend draws cap insets and tiles for bitmap images.
     var supportsImageResizing: Bool { get }
+    var supportsSymbolPaint: Bool { get }
+    /// Whether text shaping accepts per-paragraph direction, locale, and nominal metrics.
+    var supportsTextTypography: Bool { get }
     /// The same cut to `maxPixelSize` on its long side, without holding up the main thread where the backend can.
     func decodeImage(_ data: Data, maxPixelSize: Int?) async -> PlatformImage?
     /// Called before the renderer applies a batch of changes (a commit or an animation frame); every
@@ -584,6 +594,8 @@ extension RenderBackend {
     public func performHapticFeedback(_ feedback: SensoryFeedback) {}
     public func decodeImage(_ data: Data, scale: CGFloat) -> PlatformImage? { nil }
     public var supportsImageResizing: Bool { false }
+    public var supportsSymbolPaint: Bool { false }
+    public var supportsTextTypography: Bool { false }
     public func decodeImage(_ data: Data, maxPixelSize: Int?) async -> PlatformImage? { decodeImage(data, scale: 1) }
     public func readPasteboard() -> [NSItemProvider] { [] }
     public func readPasteboardString() -> String? { nil }

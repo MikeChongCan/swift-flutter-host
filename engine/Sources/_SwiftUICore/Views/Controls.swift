@@ -1008,14 +1008,17 @@ struct _TextInput: View {
         let kind = AnyAttribute.withoutDependencies { view.attribute.value.kind }
         let inputs = inputs.with(path: kind == .editor ? "TextEditor" : kind == .secure ? "SecureField" : "TextField")
         let environment = inputs.environment
+        let path = inputs.path
+        let backend = inputs.host.renderer.backend
         let focus = FocusRequest.Memory()
         let highlighted = TextEditorHighlighting.Memory()
         let content = makeObservedAttribute(inputs.subgraph, of: RenderContent.self, isEqual: { $0 == $1 }) {
             let env = environment.value
             let field = view.attribute.value
+            let typography = env._textTypography
             var resolved = ResolvedTextField(
                 text: field.text.wrappedValue, placeholder: field.prompt, isEnabled: env.isEnabled,
-                font: (env.font ?? .body).resolve(env.dynamicTypeSize), isSecure: field.kind == .secure, isMultiline: field.kind == .editor,
+                font: typography.font(env.font ?? .body, at: env.dynamicTypeSize), isSecure: field.kind == .secure, isMultiline: field.kind == .editor,
                 style: field.kind == .editor ? (env.textEditorStyle == .plain ? .plain : .automatic) : fieldStyle(in: env), wantsFocus: env.focusRequest?.isWanted(focus) ?? false,
                 color: ForegroundStyle()._resolveColor(in: env), wraps: field.kind == .verticalField,
                 isFindEnabled: !env.findDisabled, showsFindNavigator: env.findNavigatorPresented?.wrappedValue ?? false,
@@ -1023,6 +1026,20 @@ struct _TextInput: View {
                 writingTools: env.writingToolsBehavior, showsFormattingControls: env.textInputFormattingControlVisibility == .visible,
                 alignment: env.multilineTextAlignment, layoutDirection: env.layoutDirection
             )
+            let directionSource = resolved.isSecure || resolved.text.isEmpty ? resolved.placeholder : resolved.text
+            let writing = typography.writingDirection(of: directionSource, fallback: env.layoutDirection)
+            resolved.writingDirection = writing
+            resolved.alignmentDirection = typography.alignmentDirection(layout: env.layoutDirection, writing: writing, editable: true)
+            resolved.typesettingLocale = typography.language.identifier
+            resolved.selectionAffinity = typography.affinity
+            resolved.hasMixedParagraphDirections = typography.hasMixedParagraphDirections(directionSource, fallback: env.layoutDirection)
+            if !backend.supportsTextTypography {
+                if resolved.typesettingLocale != nil { backend.reportUnsupported("typesettingLanguage", path: path) }
+                if typography.direction != .default { backend.reportUnsupported("writingDirection", path: path) }
+                if typography.alignment != .default { backend.reportUnsupported("multilineTextAlignment(strategy:)", path: path) }
+                if typography.affinity != .automatic { backend.reportUnsupported("textSelectionAffinity", path: path) }
+                if resolved.font.nominalSize != nil { backend.reportUnsupported("textScale: original line metrics", path: path) }
+            }
             if env.interfaceFamily == .phone {
                 resolved.strikethroughStyle = env.textStrikethrough.map {
                     ResolvedText.LineStyle(pattern: $0.pattern, color: $0.color?.resolve(in: env))
@@ -1107,7 +1124,6 @@ struct _TextInput: View {
         inputs.makePlatformNode(content: content, actions: actions)
         let services = inputs.services
         let tracer = inputs.tracer
-        let path = inputs.path
         return _ViewOutputs(layout: inputs.makeLayoutAttribute {
             let env = environment.value
             let style = fieldStyle(in: env)
@@ -1119,9 +1135,11 @@ struct _TextInput: View {
                 metrics.minSize.height = 34
                 metrics.contentInsets = EdgeInsets(top: 4, leading: 7, bottom: 4, trailing: 7)
             }
-            let font = (env.font ?? .body).resolve(env.dynamicTypeSize)
+            let typography = env._textTypography
+            let font = typography.font(env.font ?? .body, at: env.dynamicTypeSize)
             let black = Color.Resolved(red: 0, green: 0, blue: 0, opacity: 1)
-            let line = ResolvedText(string: "X", font: font, color: black, lineLimit: 1, alignment: .leading, strikethrough: false, underline: false)
+            var line = ResolvedText(string: "X", font: font, color: black, lineLimit: 1, alignment: .leading, strikethrough: false, underline: false)
+            line.typesettingLocale = typography.language.identifier
             var lineHeight = services.measureText(line, proposal: .unspecified).height
             if phoneBorder, kind == .field {
                 // Round the line once, before display-scale snapping.
@@ -1136,6 +1154,9 @@ struct _TextInput: View {
                 // The rendered content carries the (observed) current text.
                 guard case .textField(let field) = content.value else { return ControlLayoutComputer(metrics: metrics, path: path, tracer: tracer) }
                 var text = ResolvedText(string: field.text.isEmpty ? field.placeholder : field.text, font: font, color: black, lineLimit: env.lineLimit, alignment: .leading, strikethrough: false, underline: false)
+                text.typesettingLocale = field.typesettingLocale
+                text.writingDirection = field.writingDirection
+                text.alignmentDirection = field.alignmentDirection
                 if services.measuresTextInPixels { text.minimumLines = env.minimumLineLimit }
                 return VerticalTextFieldLayoutComputer(
                     metrics: metrics, text: text, lineHeight: lineHeight,

@@ -79,6 +79,7 @@ public struct AccessibilityProperties: Equatable, @unchecked Sendable {
     /// Set by `accessibilityElement(children:)`.
     public var children: AccessibilityChildBehavior?
     public var headingLevel: AccessibilityHeadingLevel?
+    public var spellsOutCharacters = false
     public var inputLabels: [String] = []
     public var actions: [AccessibilityActionHandler] = []
     public var respondsToUserInteraction: Bool?
@@ -240,8 +241,6 @@ extension View {
     public func accessibilityDirectTouch(_ isDirectTouchArea: Bool = true, options: AccessibilityDirectTouchOptions = []) -> some View {
         _accessibility { if isDirectTouchArea { $0.addedTraits.insert(.allowsDirectInteraction) } }
     }
-    /// Charts audio graphs are iOS-only; the descriptor is not used on macOS.
-    public func accessibilityChartDescriptor<R>(_ representable: R) -> some View { _unsupported() }
     public func accessibilityScrollStatus(_ status: Text, isEnabled: Bool = true) -> some View { _accessibility { if isEnabled { $0.value = status.plainString } } }
 }
 

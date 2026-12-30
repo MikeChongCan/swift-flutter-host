@@ -87,9 +87,10 @@ void sf_native_timer_cancel(void);
 
 // MARK: Callbacks into Dart
 
-/// Text layout for Swift, called only inside a call from Dart. `text` is one text in the wire format; `width` < 0: unbounded.
+/// Text layout for Swift, called only inside a call from Dart. `text` is one text in the wire format; `width` -1: unbounded.
 /// Fills width, height, first baseline and line height. For text with inline symbols (wire v2)
-/// the fifth float is the last baseline. Returns 0, or another number if Dart failed.
+/// the fifth float is the last baseline. `width` -2 selects the measured paragraph packet
+/// with its own proposal and result capacity. Returns 0, or another number if Dart failed.
 typedef int32_t (*sf_measure_fn)(const uint8_t *text, int32_t length, float width, float *result);
 
 /// The portion of each exclusion that intersects the SwiftView, in logical points.

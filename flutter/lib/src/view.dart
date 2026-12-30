@@ -832,7 +832,8 @@ class SwiftTextFieldState extends State<SwiftTextField> {
     text: widget.content.text,
     selection: widget.content.selectionStart < 0
         ? const TextSelection.collapsed(offset: -1)
-        : TextSelection(baseOffset: widget.content.selectionStart, extentOffset: widget.content.selectionEnd),
+        : TextSelection(baseOffset: widget.content.selectionStart, extentOffset: widget.content.selectionEnd,
+            affinity: widget.content.selectionAffinity ?? TextAffinity.downstream),
   ));
   late final focus = FocusNode();
   /// What Swift knows of this field. The first change is compared with the value that Swift gave.
@@ -863,6 +864,7 @@ class SwiftTextFieldState extends State<SwiftTextField> {
     if (identical(old.content, widget.content)) return;
     final content = widget.content;
     if (content.carriesText) _write(content.text, content.selectionStart, content.selectionEnd, fromApp: true);
+    if (content.selectionAffinity != old.content.selectionAffinity) _known = _prepareAffinity();
     if (content.wantsFocus != old.content.wantsFocus) content.wantsFocus ? focus.requestFocus() : focus.unfocus();
   }
 
@@ -898,12 +900,27 @@ class SwiftTextFieldState extends State<SwiftTextField> {
 
   /// The user changed the text, the selection or the composition. Swift gets it in this call and may answer in it.
   void _edited() {
-    final value = controller.value;
-    if (_isWriting || value == _known) return;
+    if (_isWriting) return;
+    final value = _prepareAffinity();
+    if (value == _known) return;
     _known = value;
     // Flutter clears the composition of a field that has lost the focus. Swift has the text already.
     // A field that Swift has removed stays until the next frame.
     if (focus.hasFocus && _isInScene) widget.host.sendEdit(_id, value);
+  }
+
+  TextEditingValue _prepareAffinity() {
+    final value = controller.value, affinity = widget.content.selectionAffinity;
+    final selection = value.selection;
+    if (affinity == null || !selection.isValid || selection.affinity == affinity) return value;
+    final updated = value.copyWith(selection: selection.copyWith(affinity: affinity));
+    _isWriting = true;
+    try {
+      controller.value = updated;
+    } finally {
+      _isWriting = false;
+    }
+    return updated;
   }
 
   void _write(String text, int start, int end, {required bool fromApp}) {
@@ -918,8 +935,8 @@ class SwiftTextFieldState extends State<SwiftTextField> {
       endedCompositions++;
     }
     final selection = hasSelection
-        ? TextSelection(baseOffset: start, extentOffset: end)
-        : TextSelection.collapsed(offset: caret(current, text, fromApp: fromApp));
+        ? TextSelection(baseOffset: start, extentOffset: end, affinity: widget.content.selectionAffinity ?? current.selection.affinity)
+        : TextSelection.collapsed(offset: caret(current, text, fromApp: fromApp), affinity: widget.content.selectionAffinity ?? current.selection.affinity);
     _isWriting = true;
     try {
       controller.value = _known = TextEditingValue(text: text, selection: selection);
@@ -943,7 +960,7 @@ class SwiftTextFieldState extends State<SwiftTextField> {
   @override
   Widget build(BuildContext context) {
     final content = widget.content, font = content.font;
-    final lines = font.lines();
+    final lines = font.lines(nominalSize: content.nominalSize);
     final ratio = widget.host.scene.pixelRatio;
     // Swift resolves Dynamic Type before laying out both the text and the field.
     final scaler = content.hasResolvedType ? TextScaler.noScaling : MediaQuery.textScalerOf(context);
@@ -954,6 +971,7 @@ class SwiftTextFieldState extends State<SwiftTextField> {
       fontWeight: font.fontWeight,
       fontStyle: font.fontStyle,
       fontFamily: font.family,
+      locale: content.locale,
       fontFeatures: font.features,
       fontVariations: font.variations(scaledSize),
       height: lines == null ? null : lines.pitch / scaledSize,

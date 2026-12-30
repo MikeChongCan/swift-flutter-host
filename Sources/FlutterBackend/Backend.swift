@@ -15,6 +15,7 @@ private enum LayerLimitation: String {
 
 /// A node of Dart's scene. Dart is told to destroy it with the next batch after the last reference is gone.
 final class SceneNode {
+    var spokenSpelling: [Range<Int>] = []
     let id: Int32
     weak var node: RenderNode?
     var kind: Wire.NodeKind
@@ -270,7 +271,7 @@ public final class FlutterBackend: RenderBackend {
         if node.actions.isSliderDrag && node.content == .effect(.tapTarget) { return .gesture }
         return switch node.content {
         case .empty, .effect(.group), .effect(.focusable): .container
-        case .text(let text): text.uniformPaint == nil ? .text : .textWithPaint
+        case .text(let text): text.rendererDrawing != nil ? .textDrawing : text.uniformPaint == nil ? .text : .textWithPaint
         case .color: .color
         case .textField: .textField
         case .button: .button
@@ -381,6 +382,12 @@ public final class FlutterBackend: RenderBackend {
     /// A drawing is a count followed by tagged records. State replaces the previous state.
     /// A layer has its own count and initially uses an identity state.
     private func writeDrawing(_ commands: [DrawCommand], node: RenderNode, ids: [ObjectIdentifier: Int32]) {
+        var paragraphs: [MeasuredTextParagraph: Int] = [:]
+        writeDrawing(commands, node: node, ids: ids, paragraphs: &paragraphs)
+    }
+
+    private func writeDrawing(_ commands: [DrawCommand], node: RenderNode, ids: [ObjectIdentifier: Int32],
+                              paragraphs: inout [MeasuredTextParagraph: Int]) {
         func rect(_ rect: CGRect) {
             operations.point(rect.origin)
             operations.f32(rect.width)
@@ -451,6 +458,24 @@ public final class FlutterBackend: RenderBackend {
                 operations.u8(paint == nil ? 4 : 8)
                 rect(box)
                 writeText(text, with: paint, node: node, standalone: false)
+            case let .measuredText(paragraph, clips):
+                operations.u8(9)
+                if let id = paragraphs[paragraph] {
+                    operations.i32(id)
+                    operations.bool(false)
+                } else {
+                    let id = paragraphs.count
+                    paragraphs[paragraph] = id
+                    operations.i32(id)
+                    operations.bool(true)
+                    operations.f32(paragraph.size.width)
+                    operations.f32(paragraph.size.height)
+                    let paint = paragraph.text.uniformPaint
+                    operations.bool(paint != nil)
+                    writeText(paragraph.text, with: paint, node: node, standalone: false)
+                }
+                operations.i32(clips?.count ?? 0)
+                for clip in clips ?? [] { rect(clip) }
             case let .image(image, box):
                 operations.u8(5)
                 guard [box.origin.x, box.origin.y, box.width, box.height].allSatisfy({ Float($0).isFinite }) else {
@@ -486,7 +511,7 @@ public final class FlutterBackend: RenderBackend {
                 for inset in [caps.leading, caps.top, caps.trailing, caps.bottom] { operations.f32(inset) }
             case .layer(let children):
                 operations.u8(6)
-                writeDrawing(children, node: node, ids: ids)
+                writeDrawing(children, node: node, ids: ids, paragraphs: &paragraphs)
             }
         }
     }
@@ -510,11 +535,16 @@ public final class FlutterBackend: RenderBackend {
         if view.kind == .text || view.displayedNumber != nil { updateDigits(view, node) }
         var drawingIDs: [ObjectIdentifier: Int32] = [:]
         let picture: Picture? = if case .image(let image) = node.content, view.kind != .gesture { self.picture(of: image) } else { nil }
+        let drawing: [DrawCommand]? = switch node.content {
+        case .drawing(let commands) where view.kind == .drawing: commands
+        case .text(let text) where view.kind == .textDrawing: text.rendererDrawing?.commands
+        default: nil
+        }
         if case .data(let file) = picture {
             _ = prepareCanvasImages([file], for: view.id)
             begin(.imageReference, view.id)
-        } else if view.kind == .drawing, case .drawing(let commands) = node.content {
-            drawingIDs = prepareCanvasImages(drawingFiles(commands), for: view.id)
+        } else if let drawing {
+            drawingIDs = prepareCanvasImages(drawingFiles(drawing), for: view.id)
             begin(.content, view.id)
         } else {
             if nodeImages[view.id] != nil { _ = prepareCanvasImages([], for: view.id) }
@@ -577,7 +607,24 @@ public final class FlutterBackend: RenderBackend {
         }
         switch node.content {
         case .text(let text):
-            writeText(text, with: view.kind == .textWithPaint ? text.uniformPaint : nil, node: node, standalone: true)
+            if view.kind == .textDrawing, let custom = text.rendererDrawing {
+                // The source text also supplies the accessible label.
+                operations.text(text)
+                for value in [custom.padding.top, custom.padding.leading, custom.padding.bottom, custom.padding.trailing] {
+                    if !Float(value).isFinite { report("textRenderer: displayPadding must be finite", node) }
+                    operations.f32(Float(value).isFinite ? max(0, value) : 0)
+                }
+                writeDrawing(custom.commands, node: node, ids: drawingIDs)
+            } else {
+                writeText(text, with: view.kind == .textWithPaint ? text.uniformPaint : nil, node: node, standalone: true)
+            }
+            let spelling = text._spellOutRanges
+            if view.spokenSpelling != spelling {
+                view.spokenSpelling = spelling
+                begin(.spokenSpelling, view.id)
+                operations.i32(spelling.count)
+                for range in spelling { operations.i32(range.lowerBound); operations.i32(range.upperBound) }
+            }
         case .color(let color):
             operations.color(color)
         case .textField(let field):
@@ -603,11 +650,21 @@ public final class FlutterBackend: RenderBackend {
             if field.wraps { lines |= Wire.FieldFlag.wraps }
             if field.alignment == .center { lines |= Wire.FieldFlag.center }
             if field.alignment == .trailing { lines |= Wire.FieldFlag.trailing }
-            if field.layoutDirection == .rightToLeft { lines |= Wire.FieldFlag.rightToLeft }
+            let writing = field.writingDirection ?? field.layoutDirection
+            let alignment = field.alignmentDirection ?? writing
+            if writing == .rightToLeft { lines |= Wire.FieldFlag.rightToLeft }
             if field.style == .roundedBorder { lines |= Wire.FieldFlag.roundedBorder }
             if field.style == .squareBorder { lines |= Wire.FieldFlag.squareBorder }
             operations.u8(lines)
             operations.bool(field.wantsFocus)
+            if field.hasMixedParagraphDirections { report("TextField: different writing directions across paragraphs", node) }
+            if alignment != writing || field.typesettingLocale != nil || field.selectionAffinity != .automatic || field.font.nominalSize != nil {
+                begin(.fieldTypography, view.id)
+                operations.bool(alignment == .rightToLeft)
+                operations.u8(field.selectionAffinity == .automatic ? 0 : field.selectionAffinity == .upstream ? 1 : 2)
+                operations.string(field.typesettingLocale ?? "")
+                operations.f32(field.font.nominalSize ?? 0)
+            }
             if field.submitLabel != nil || field.keyboardScheme != nil {
                 begin(.fieldOptions, view.id)
                 operations.u8(field.submitLabel?.rawValue ?? 0)
@@ -956,6 +1013,8 @@ public final class FlutterBackend: RenderBackend {
     }
     public func share(_ items: [Any]) { _presentShare(items) { [weak self] in if $0 == nil { self?.report("share", nil) } } }
     public var supportsImageResizing: Bool { true }
+    public var supportsSymbolPaint: Bool { true }
+    public var supportsTextTypography: Bool { true }
     public func decodeImage(_ data: Data, scale: CGFloat) -> PlatformImage? {
         guard let file = _EncodedImage(data: data, scale: scale) else { report("image data", nil); return nil }
         return PlatformImage(object: file, size: file.size)
@@ -1063,7 +1122,7 @@ public final class FlutterBackend: RenderBackend {
     private struct TextKey: Hashable {
         var text: ResolvedText
         init(_ text: ResolvedText) {
-            self.text = text
+            self.text = text._withoutRendererMetadata()
             // The colour does not change the layout.
             self.text.color = Color.Resolved(red: 0, green: 0, blue: 0)
         }
@@ -1078,6 +1137,7 @@ public final class FlutterBackend: RenderBackend {
         /// Without a limit of the width.
         var ideal: TextSize?
         var limited: [(width: CGFloat, size: TextSize)] = []
+        var layouts: [(size: CGSize, layout: TextLayoutMeasurement)] = []
     }
 
     private func sizes(of text: ResolvedText) -> Sizes {
@@ -1145,6 +1205,23 @@ public final class FlutterBackend: RenderBackend {
     }
 
     public func unroundedTextWidth(_ text: ResolvedText) -> CGFloat { size(text, width: nil).width }
+    public func textLayout(_ text: ResolvedText, size: CGSize) -> TextLayoutMeasurement? {
+        let count = text.string.utf16.count
+        guard count <= LayoutMeasurePacket.maximumCodeUnits else { return nil }
+        let known = sizes(of: text)
+        if let cached = known.layouts.first(where: { $0.size == size }) { return cached.layout }
+        let capacity = LayoutMeasurePacket.capacity(codeUnits: count)
+        var request = ByteWriter()
+        request.f32(size.width)
+        request.f32(size.height)
+        request.f32(textEnvironment.pixelRatio)
+        request.i32(capacity)
+        request.text(text)
+        guard let layout = measurer.layout(request.bytes, capacity: capacity) else { return nil }
+        if known.layouts.count >= 4 { known.layouts.removeFirst() }
+        known.layouts.append((size, layout))
+        return layout
+    }
     public var defaultTextFont: Font { .body }
     public var measuresTextInPixels: Bool { true }
 
@@ -1236,6 +1313,11 @@ struct TextEnvironment: Hashable {
 protocol TextMeasuring: AnyObject {
     /// `width` < 0: unbounded. Nil: it failed.
     func measure(_ text: [UInt8], width: CGFloat) -> TextSize?
+    func layout(_ text: [UInt8], capacity: Int) -> TextLayoutMeasurement?
+}
+
+extension TextMeasuring {
+    func layout(_ text: [UInt8], capacity: Int) -> TextLayoutMeasurement? { nil }
 }
 
 /// Standard style sizes and the baseline distances of two-line text on iOS 27.3.

@@ -1529,7 +1529,7 @@ final class CanvasNodeView: FlippedView, PlatformNodeView {
         guard let context = NSGraphicsContext.current?.cgContext else { return }
         for command in commands.legacyDrawing {
             switch command {
-            case .state, .image, .textBox, .layer: continue
+            case .state, .image, .textBox, .measuredText, .layer: continue
             case let .fill(path, paint):
                 context.addPath(path.cgPath)
                 context.setFillColor(NSColor(paint.colorValue).cgColor)

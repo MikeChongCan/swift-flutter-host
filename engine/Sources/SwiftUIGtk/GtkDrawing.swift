@@ -219,7 +219,7 @@ enum GtkDrawing {
     static func drawCommands(_ commands: [DrawCommand], in cr: Cairo, size: CGSize) {
         for command in commands.legacyDrawing {
             switch command {
-            case .state, .image, .textBox, .layer: continue
+            case .state, .image, .textBox, .measuredText, .layer: continue
             case let .fill(path, paint):
                 cairo_new_path(cr)
                 addPath(cr, path)

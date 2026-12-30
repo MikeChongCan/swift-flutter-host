@@ -8,12 +8,12 @@ Made by `tools/api-status.sh`; do not edit by hand. Compared with the public, no
 
 | | Declared |
 |---|---|
-| View modifiers, by name (`padding`) | **381 of 403 (95%)** |
-| of these, modifiers that compile but **do nothing** | 8, of which 8 are reported to the app |
-| View modifiers, each form (`padding(_:_:)`) | 533 of 556 (96%) |
+| View modifiers, by name (`padding`) | **387 of 403 (96%)** |
+| of these, modifiers that compile but **do nothing** | 4, of which 4 are reported to the app |
+| View modifiers, each form (`padding(_:_:)`) | 539 of 556 (97%) |
 | Views (types that conform to `View`) | **98 of 120 (82%)** |
-| All types and protocols | 601 of 726 (83%) |
-| Their members: functions, properties, initializers | 2727 of 4645 (59%) |
+| All types and protocols | 605 of 726 (83%) |
+| Their members: functions, properties, initializers | 2775 of 4645 (60%) |
 
 A form counts when its name and argument labels are the same. Two forms that differ only in types count as one. Members that the engine gives in another way (for example from a protocol) count as missing, so the last row is a lower limit. The engine is read as built for macOS, plus the UIKit bridge re-exported on Android, Linux and Windows and the types and modifiers specific to other systems.
 
@@ -163,11 +163,11 @@ A form counts when its name and argument labels are the same. Two forms that dif
 
 | Topic | Names declared |
 |---|---|
-| Accessibility | 34 of 39 (87%) |
+| Accessibility | 39 of 39 (100%) |
 | Navigation, tabs, toolbar | 39 of 39 (100%) |
 | Sheets, alerts, menus, files | 34 of 34 (100%) |
 | Lists and scrolling | 41 of 42 (98%) |
-| Text, keyboard, input | 45 of 47 (96%) |
+| Text, keyboard, input | 46 of 47 (98%) |
 | Gestures, focus, drag, hover | 34 of 37 (92%) |
 | Animation and transitions | 13 of 13 (100%) |
 | Drawing and effects | 52 of 54 (96%) |
@@ -177,21 +177,15 @@ A form counts when its name and argument labels are the same. Two forms that dif
 
 ## 4. Not declared
 
-<details><summary>Modifiers, Accessibility: 5</summary>
-
-`accessibilityIgnoresInvertColors`, `speechAdjustedPitch`, `speechAlwaysIncludesPunctuation`, `speechAnnouncementsQueued`, `speechSpellsOutCharacters`
-
-</details>
-
 <details><summary>Modifiers, Lists and scrolling: 1</summary>
 
 `scrollInputBehavior`
 
 </details>
 
-<details><summary>Modifiers, Text, keyboard, input: 2</summary>
+<details><summary>Modifiers, Text, keyboard, input: 1</summary>
 
-`textInputBorderShape`, `textRenderer`
+`textInputBorderShape`
 
 </details>
 
@@ -225,9 +219,9 @@ A form counts when its name and argument labels are the same. Two forms that dif
 
 </details>
 
-<details><summary>Other types: 103</summary>
+<details><summary>Other types: 99</summary>
 
-`AXChartDescriptorRepresentable`, `AccessibilityAttachmentModifier`, `AccessibilityRotorContent`, `Animatable()`, `AnimatableIgnored()`, `AnimatableValues`, `AnyScrollTargetBehavior`, `AssistiveAccess`, `AttributedTextFormatting`, `AttributedTextFormattingDefinition`, `AttributedTextValueConstraint`, `AutomaticPresentationSizing`, `ColorMatrix`, `ControlWidget`, `ControlWidgetConfiguration`, `ControlWidgetConfigurationBuilder`, `ControlWidgetTemplate`, `ControlWidgetTemplateBuilder`, `DefaultToolbarItem`, `DismissBehavior`, `Document`, `DocumentBaseBox`, `DocumentConfiguration`, `DocumentCreationContext`, `DocumentCreationSource`, `DocumentGroupLaunchScene`, `DocumentLaunchGeometryProxy`, `DocumentReadConfiguration`, `DocumentReader`, `EditActions`, `EmptyContent`, `EmptyControlWidgetConfiguration`, `EmptyControlWidgetTemplate`, `EmptyWidgetConfiguration`, `EnvironmentalModifier`, `ExternalNonInteractiveAccessory`, `FetchRequest`, `FetchedResults`, `FileWrapperDocumentReader`, `FillShapeStyle`, `FittedPresentationSizing`, `FixedTextVariant`, `FormPresentationSizing`, `GestureStateGesture`, `GridLayout`, `HandGestureShortcut`, `HierarchicalShapeStyleModifier`, `ImagePaint`, `IndexedIdentifierCollection`, `InterfaceOrientation`, `LimitedAvailabilityConfiguration`, `LinkShapeStyle`, `MaterialActiveAppearance`, `NavigationSplitViewStyleConfiguration`, `PagePresentationSizing`, `PencilDoubleTapGestureValue`, `PencilHoverPose`, `PencilPreferredAction`, `PencilSqueezeGesturePhase`, `PencilSqueezeGestureValue`, `PreferredColorSchemeKey`, `PresentationSizingContext`, `PresentationSizingRoot`, `Preview(_:traits:_:body:)`, `Preview(_:traits:arguments:body:)`, `ReadableDocument`, `RectangleCornerInsets`, `RoundedRectangularShapeCorners`, `SceneAccessoryContent`, `ScrollContentOffsetAdjustmentBehavior`, `ScrollInputBehavior`, `ScrollInputKind`, `ScrollTargetBehaviorProperties`, `ScrollTargetBehaviorPropertiesContext`, `SectionedFetchRequest`, `SectionedFetchResults`, `SelectionShapeStyle`, `ShapeRole`, `SizeDependentTextVariant`, `SpacerSizing`, `State()`, `State(initialValue:)`, `State(wrappedValue:)`, `SymbolEffectTransition`, `SystemFormatStyle`, `TextAttribute`, `TextProxy`, `TextRenderer`, `TextVariantPreference`, `TimeDataSource`, `ToolbarCustomizationBehavior`, `ToolbarCustomizationOptions`, `ToolbarItemVisibilityPriority`, `ToolbarLabelStyle`, `UIHostingSceneDelegate`, `UITraitBridgedEnvironmentKey`, `URLDocumentConfiguration`, `Widget`, `WidgetBundle`, `WidgetBundleBuilder`, `WidgetConfiguration`, `WindowBackgroundShapeStyle`, `WindowManagerRole`
+`AccessibilityAttachmentModifier`, `AccessibilityRotorContent`, `Animatable()`, `AnimatableIgnored()`, `AnimatableValues`, `AnyScrollTargetBehavior`, `AssistiveAccess`, `AttributedTextFormatting`, `AttributedTextFormattingDefinition`, `AttributedTextValueConstraint`, `AutomaticPresentationSizing`, `ColorMatrix`, `ControlWidget`, `ControlWidgetConfiguration`, `ControlWidgetConfigurationBuilder`, `ControlWidgetTemplate`, `ControlWidgetTemplateBuilder`, `DefaultToolbarItem`, `DismissBehavior`, `Document`, `DocumentBaseBox`, `DocumentConfiguration`, `DocumentCreationContext`, `DocumentCreationSource`, `DocumentGroupLaunchScene`, `DocumentLaunchGeometryProxy`, `DocumentReadConfiguration`, `DocumentReader`, `EditActions`, `EmptyContent`, `EmptyControlWidgetConfiguration`, `EmptyControlWidgetTemplate`, `EmptyWidgetConfiguration`, `EnvironmentalModifier`, `ExternalNonInteractiveAccessory`, `FetchRequest`, `FetchedResults`, `FileWrapperDocumentReader`, `FillShapeStyle`, `FittedPresentationSizing`, `FixedTextVariant`, `FormPresentationSizing`, `GestureStateGesture`, `GridLayout`, `HandGestureShortcut`, `HierarchicalShapeStyleModifier`, `ImagePaint`, `IndexedIdentifierCollection`, `InterfaceOrientation`, `LimitedAvailabilityConfiguration`, `LinkShapeStyle`, `MaterialActiveAppearance`, `NavigationSplitViewStyleConfiguration`, `PagePresentationSizing`, `PencilDoubleTapGestureValue`, `PencilHoverPose`, `PencilPreferredAction`, `PencilSqueezeGesturePhase`, `PencilSqueezeGestureValue`, `PreferredColorSchemeKey`, `PresentationSizingContext`, `PresentationSizingRoot`, `Preview(_:traits:_:body:)`, `Preview(_:traits:arguments:body:)`, `ReadableDocument`, `RectangleCornerInsets`, `RoundedRectangularShapeCorners`, `SceneAccessoryContent`, `ScrollContentOffsetAdjustmentBehavior`, `ScrollInputBehavior`, `ScrollInputKind`, `ScrollTargetBehaviorProperties`, `ScrollTargetBehaviorPropertiesContext`, `SectionedFetchRequest`, `SectionedFetchResults`, `SelectionShapeStyle`, `ShapeRole`, `SizeDependentTextVariant`, `SpacerSizing`, `State()`, `State(initialValue:)`, `State(wrappedValue:)`, `SymbolEffectTransition`, `SystemFormatStyle`, `TextVariantPreference`, `TimeDataSource`, `ToolbarCustomizationBehavior`, `ToolbarCustomizationOptions`, `ToolbarItemVisibilityPriority`, `ToolbarLabelStyle`, `UIHostingSceneDelegate`, `UITraitBridgedEnvironmentKey`, `URLDocumentConfiguration`, `Widget`, `WidgetBundle`, `WidgetBundleBuilder`, `WidgetConfiguration`, `WindowBackgroundShapeStyle`, `WindowManagerRole`
 
 </details>
 
@@ -241,9 +235,9 @@ none
 
 The engine takes these and gives the view back unchanged. A debug build shows a banner with their names, a release build logs each one once. A value that asks for what happens anyway, like `navigationBarBackButtonHidden(false)`, is not reported.
 
-<details><summary>Modifiers, reported: 8</summary>
+<details><summary>Modifiers, reported: 4</summary>
 
-`accessibilityChartDescriptor`, `invalidatableContent`, `symbolColorRenderingMode`, `symbolVariableValueMode`, `textScale`, `textSelectionAffinity`, `typesettingLanguage`, `writingDirection`
+`accessibilityIgnoresInvertColors`, `speechAdjustedPitch`, `speechAlwaysIncludesPunctuation`, `speechAnnouncementsQueued`
 
 </details>
 

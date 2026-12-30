@@ -7,8 +7,22 @@ import CoreGraphics
 // the ones with visible behavior on macOS (inspector, onOpenURL, backgroundStyle, ...) are
 // implemented.
 
-public enum SymbolVariableValueMode: Sendable { case color, draw }
-public enum SymbolColorRenderingMode: Sendable { case flat, gradient }
+public enum SymbolVariableValueMode: Hashable, Sendable { case color, draw }
+public enum SymbolColorRenderingMode: Hashable, Sendable { case flat, gradient }
+
+private struct SymbolVariableValueModeKey: EnvironmentKey { static let defaultValue: SymbolVariableValueMode? = nil }
+private struct SymbolColorRenderingModeKey: EnvironmentKey { static let defaultValue: SymbolColorRenderingMode? = nil }
+
+extension EnvironmentValues {
+    var _symbolVariableValueMode: SymbolVariableValueMode? {
+        get { self[SymbolVariableValueModeKey.self] }
+        set { self[SymbolVariableValueModeKey.self] = newValue }
+    }
+    var _symbolColorRenderingMode: SymbolColorRenderingMode? {
+        get { self[SymbolColorRenderingModeKey.self] }
+        set { self[SymbolColorRenderingModeKey.self] = newValue }
+    }
+}
 public enum ContentMarginPlacement: Sendable { case automatic, scrollContent, scrollIndicators }
 public enum HoverEffect: Sendable { case automatic, highlight, lift }
 public enum BadgeProminence: Sendable { case standard, increased, decreased }
@@ -46,15 +60,16 @@ extension EnvironmentValues {
 }
 public enum ButtonRepeatBehavior: Sendable { case automatic, enabled, disabled }
 public enum SpringLoadingBehavior: Sendable { case automatic, enabled, disabled }
-public enum TextScale: Sendable { case `default`, secondary }
+public enum TextScale: Hashable, Sendable { case `default`, secondary }
 public enum Prominence: Sendable { case standard, increased }
 public enum InspectorPlacement: Sendable { case automatic }
 
 extension View {
-    public func typesettingLanguage(_ language: Locale.Language, isEnabled: Bool = true) -> some View { _unsupported(isEnabled) }
+    public func typesettingLanguage(_ language: Locale.Language, isEnabled: Bool = true) -> some View {
+        typesettingLanguage(.explicit(language), isEnabled: isEnabled)
+    }
     public func labelsVisibility(_ visibility: Visibility) -> some View { environment(\.labelsHidden, visibility == .hidden) }
     public func allowsTightening(_ flag: Bool) -> some View { environment(\.allowsTightening, flag) }
-    public func invalidatableContent(_ invalidatable: Bool = true) -> some View { _unsupported(invalidatable) }
     /// Which external URLs and activities the containing window handles when it is open.
     public func handlesExternalEvents(preferring: Set<String>, allowing: Set<String>) -> some View {
         _windowConfiguration { $0.externalEvents = ExternalEventConditions(preferred: preferring, allowed: allowing) }
@@ -82,14 +97,16 @@ extension View {
     public func buttonRepeatBehavior(_ behavior: ButtonRepeatBehavior) -> some View {
         environment(\._buttonRepeats, behavior == .enabled)
     }
-    public func textScale(_ scale: TextScale, isEnabled: Bool = true) -> some View { _unsupported(isEnabled && scale != .default) }
+    public func textScale(_ scale: TextScale, isEnabled: Bool = true) -> some View {
+        transformEnvironment(\._textTypography) { if isEnabled { $0.scale = scale } }
+    }
     /// Radio-group pickers lay their options out in a row.
     public func horizontalRadioGroupLayout() -> some View { environment(\._horizontalRadioGroup, true) }
     public func flipsForRightToLeftLayoutDirection(_ enabled: Bool) -> some View {
         layoutDirectionBehavior(enabled ? .mirrors : .fixed)
     }
-    public func symbolVariableValueMode(_ mode: SymbolVariableValueMode?) -> some View { _unsupported(mode != nil) }
-    public func symbolColorRenderingMode(_ mode: SymbolColorRenderingMode?) -> some View { _unsupported(mode != nil) }
+    public func symbolVariableValueMode(_ mode: SymbolVariableValueMode?) -> some View { environment(\._symbolVariableValueMode, mode) }
+    public func symbolColorRenderingMode(_ mode: SymbolColorRenderingMode?) -> some View { environment(\._symbolColorRenderingMode, mode) }
 
     /// The style `.background` / `BackgroundStyle` resolves to inside this view.
     public func backgroundStyle<S: ShapeStyle>(_ style: S) -> some View {

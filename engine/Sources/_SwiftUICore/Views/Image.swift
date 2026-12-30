@@ -30,8 +30,12 @@ public struct ResolvedImage: Hashable, Sendable {
     public var redactedColor: Color.Resolved? = nil
     /// Symbol rendering (`symbolRenderingMode`); nil is monochrome in the tint.
     public var renderingMode: SymbolRenderingMode? = nil
+    public var symbolColorMode: SymbolColorRenderingMode? = nil
+    public var symbolValueMode: SymbolVariableValueMode? = nil
     /// Hierarchical/palette colors (from `foregroundStyle(_:_:)` levels).
     public var paletteColors: [Color.Resolved] = []
+    public var hasNonColorSymbolStyles = false
+    public var symbolOpacity: Float = 1
     /// Symbol effects to run (`symbolEffect`).
     public var symbolEffects: [_SymbolEffectRequest] = []
     public var contentTransition = ContentTransition.interpolate
@@ -185,8 +189,21 @@ public struct Image: Equatable {
             resolved.layoutDirection = environment.layoutDirection
             let levels = environment.foregroundStyles.count > 1 ? environment.foregroundStyles : []
             resolved.renderingMode = environment.symbolRenderingMode ?? (levels.count > 1 ? .palette : nil)
+            resolved.symbolColorMode = environment._symbolColorRenderingMode
+            resolved.symbolValueMode = environment._symbolVariableValueMode
+            resolved.symbolOpacity = environment.disabledContentOpacity
             if resolved.renderingMode == .palette || resolved.renderingMode == .hierarchical {
-                resolved.paletteColors = levels.isEmpty ? (tint.map { [$0] } ?? []) : levels.compactMap { $0._resolveColor(in: environment) }
+                if levels.isEmpty {
+                    resolved.paletteColors = tint.map { [$0] } ?? []
+                } else {
+                    let paints = levels.map { $0._resolvePaint(in: environment) }
+                    resolved.hasNonColorSymbolStyles = paints.contains { if case .color = $0 { false } else { true } }
+                    resolved.paletteColors = paints.map { paint in
+                        var color = paint.colorValue
+                        color.opacity *= environment.disabledContentOpacity
+                        return color
+                    }
+                }
             }
             if !environment._symbolEffectsRemoved { resolved.symbolEffects = environment._symbolEffects }
             resolved.contentTransition = environment.contentTransition
@@ -211,6 +228,10 @@ extension Image: View {
             let image = view.attribute.value.resolve(in: environment.value)
             if !backend.supportsImageResizing, image.capInsets != EdgeInsets() || image.resizingMode == .tile {
                 backend.reportUnsupported("resizable capInsets or tile", path: path)
+            }
+            if !backend.supportsSymbolPaint, case .system = image.source {
+                if image.symbolColorMode == .gradient { backend.reportUnsupported("symbolColorRenderingMode gradient", path: path) }
+                if image.variableValue != nil { backend.reportUnsupported("variableValue", path: path) }
             }
             return image
         }

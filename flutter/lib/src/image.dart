@@ -9,6 +9,8 @@ import 'package:flutter/services.dart' show AssetBundle, rootBundle;
 import 'material_bounds.dart';
 import 'text.dart';
 
+part 'symbol_paint.dart';
+
 /// A picture of the app's asset catalog.
 class CatalogImage {
   const CatalogImage({required this.size, required this.isTemplate, required this.files});
@@ -296,6 +298,7 @@ class WireSymbol {
       _ink = null;
       _mirror = false;
     }
+    _painting = _weightFlags & 0x4000 == 0 ? null : _SymbolPaint.read(reader);
   }
 
   static const fontFamily = 'packages/swift_host/MaterialSymbolsOutlined';
@@ -303,11 +306,12 @@ class WireSymbol {
   final String glyph;
   final bool isFilled, isResizable;
   final int _weightFlags;
-  int get weight => _weightFlags & 0x7fff;
+  int get weight => _weightFlags & 0x3fff;
   late final ui.Size box;
   late final double baseline;
   late final ui.Rect? _ink;
   late final bool _mirror;
+  late final _SymbolPaint? _painting;
   late final _fit = _fitGlyph();
   final double size;
   final ui.Color color;
@@ -322,7 +326,8 @@ class WireSymbol {
   ({double weight, double em, ui.Offset center})? _fitGlyph() {
     final ink = _ink;
     if (ink == null || ink.isEmpty) return null;
-    final row = (isFilled ? materialBounds['$glyph.fill'] : null) ?? materialBounds[glyph]!;
+    final row = (isFilled ? materialBounds['$glyph.fill'] : null) ?? materialBounds[glyph];
+    if (row == null) return null;
     final targetStroke = materialStroke[(weight ~/ 100).clamp(1, 7) - 1] * size / materialEm;
     var low = 0.0, high = 6.0;
     // Interpolate adjacent rows in 100-unit steps. Ten bisections give sub-unit weight accuracy.
@@ -364,7 +369,35 @@ class WireSymbol {
   }
 
   void paint(ui.Canvas canvas, ui.Size frame) {
-    if (size <= 0 || frame.isEmpty) return;
+    if (size <= 0 || !size.isFinite || frame.isEmpty || !frame.isFinite) return;
+    if (_painting case final painting?) {
+      if (painting.recipe != 0) {
+        if (box.isEmpty) return;
+        final x = isResizable ? frame.width / box.width : 1.0;
+        final y = isResizable ? frame.height / box.height : 1.0;
+        final ink = _ink ?? (ui.Offset.zero & box).deflate(box.shortestSide * 0.12);
+        canvas
+          ..save()
+          ..translate(frame.width / 2, frame.height / 2)
+          ..scale(_mirror ? -x : x, y);
+        painting.paint(canvas, ink.shift(-box.center(ui.Offset.zero)), weight);
+        canvas.restore();
+        return;
+      }
+      final bounds = ui.Offset.zero & frame;
+      canvas.saveLayer(bounds, ui.Paint());
+      _paintGlyph(canvas, frame);
+      final shader = _symbolGradient(bounds, painting.primary.withValues(alpha: 1));
+      canvas
+        ..drawRect(bounds, ui.Paint()..shader = shader..blendMode = ui.BlendMode.srcIn)
+        ..restore();
+      shader.dispose();
+      return;
+    }
+    _paintGlyph(canvas, frame);
+  }
+
+  void _paintGlyph(ui.Canvas canvas, ui.Size frame) {
     final paragraph = this.paragraph;
     if (_fit case final fit?) {
       // A resizable symbol fills the node, as on iOS: Swift sends its ink as the box. `aspectRatio` gives the node the symbol's own shape.
@@ -391,5 +424,6 @@ class WireSymbol {
   void dispose() {
     _paragraph?.dispose();
     _paragraph = null;
+    _painting?.dispose();
   }
 }

@@ -49,6 +49,7 @@ public struct _BlendModeEffect: PlatformEffectModifier, Equatable {
 struct RedactionReasonsKey: EnvironmentKey { static let defaultValue: RedactionReasons = [] }
 
 struct PrivacySensitiveKey: EnvironmentKey { static let defaultValue = false }
+struct InvalidatableContentKey: EnvironmentKey { static let defaultValue = false }
 
 extension EnvironmentValues {
     public var redactionReasons: RedactionReasons {
@@ -61,9 +62,15 @@ extension EnvironmentValues {
         set { self[PrivacySensitiveKey.self] = newValue }
     }
 
+    var _isInvalidatableContent: Bool {
+        get { self[InvalidatableContentKey.self] }
+        set { self[InvalidatableContentKey.self] = newValue }
+    }
+
     /// Whether content here draws as placeholders.
     var _isRedacted: Bool {
         redactionReasons.contains(.placeholder) || (redactionReasons.contains(.privacy) && _isPrivacySensitive)
+            || (redactionReasons.contains(.invalidated) && _isInvalidatableContent)
     }
 }
 
@@ -86,6 +93,10 @@ extension View {
 
     /// Marks content hidden when redacted for privacy (`redacted(reason: .privacy)`).
     public func privacySensitive(_ sensitive: Bool = true) -> some View { environment(\._isPrivacySensitive, sensitive) }
+
+    public func invalidatableContent(_ invalidatable: Bool = true) -> some View {
+        environment(\._isInvalidatableContent, invalidatable)
+    }
 }
 
 /// Resolves the multiplied color in the environment (dynamic colors follow the color scheme).

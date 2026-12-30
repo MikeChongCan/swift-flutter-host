@@ -314,7 +314,7 @@ extension ByteWriter {
             i32(commands.count)
             for command in commands {
                 switch command {
-                case .state, .image, .textBox, .layer: continue
+                case .state, .image, .textBox, .measuredText, .layer: continue
                 case let .fill(path, paint):
                     u8(0); self.path(path); self.paint(paint)
                 case let .stroke(path, paint, style):

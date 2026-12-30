@@ -426,8 +426,10 @@ public struct AttributedTextSelection: Equatable, Sendable {
 }
 
 extension View {
-    /// Which side of a line break the caret prefers; recorded only (AppKit picks it).
-    public func textSelectionAffinity(_ affinity: TextSelectionAffinity) -> some View { _unsupported(affinity != .automatic) }
+    /// Which side of a line break an ambiguous caret prefers.
+    public func textSelectionAffinity(_ affinity: TextSelectionAffinity) -> some View {
+        transformEnvironment(\._textTypography) { $0.affinity = affinity }
+    }
 }
 
 // MARK: - Searchable container

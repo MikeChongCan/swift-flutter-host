@@ -11,6 +11,8 @@ import SwiftUIUIKit
     var isBroken = false
     var fixedWidth: CGFloat = 100
     var metrics: (([UInt8]) -> TextSize)?
+    var measuredLayout: TextLayoutMeasurement?
+    func layout(_ text: [UInt8], capacity: Int) -> TextLayoutMeasurement? { measuredLayout }
     func measure(_ text: [UInt8], width: CGFloat) -> TextSize? {
         count += 1
         widths.append(width)
@@ -42,6 +44,7 @@ struct Batch {
     var customContent: [Int32: [AccessibilityCustomContentEntry]] = [:]
     var hover: Set<Int32> = []
     var help: [Int32: String] = [:]
+    var spelledRanges: [Int32: [Range<Int>]] = [:]
     var keyInterest: Bool?
     var focusable: [Int32: Bool] = [:]
     private(set) var batchCount = 0
@@ -57,6 +60,7 @@ struct Batch {
     var imageData: [Int32: Data] = [:], imageReferences: [Int32: Int32] = [:], imageScales: [Float] = []
     var imageResizes: [[Float]] = [], releasedImages: [Int32] = []
     var symbolGeometry: [[Float]] = []
+    var symbolPaints: [SymbolPaintPacket] = []
     var fieldLines: [Int32: UInt8] = [:]
     var presentations: [[Float]] = []
     var mirrored: [Bool] = []
@@ -64,6 +68,8 @@ struct Batch {
     var hitShapes: [Int32: Bool] = [:]
     var decorations: [String: [Decoration]] = [:]
     var textFlags: [String: UInt8] = [:]
+    var typography: [String: (alignmentRtl: Bool, locale: String, nominal: Float, runs: [TypographyRun])] = [:]
+    var fieldTypography: [Int32: (alignmentRtl: Bool, affinity: UInt8, locale: String, nominal: Float)] = [:]
     var digitActions: [UInt8] = []
     var digitProgress: [Float] = []
     struct Decoration: Equatable {
@@ -77,10 +83,23 @@ struct Batch {
     var children: [Int32: [Int32]] = [:]
     var shapeFills: [Int32: UInt32] = [:]
     var drawingTags: [UInt8] = []
+    var measuredParagraphs: [(id: Int32, isNew: Bool, clips: Int32)] = []
+    var textDrawingInsets: [Float] = []
     var shaderAssets: [String] = []
     var shaderKinds: [UInt8] = []
     var drawingImageRects: [[Float]] = []
     struct Symbol: Equatable { var glyph: String, isFilled = false, weight: UInt16 = 400, size: Float, isResizable = false, color: UInt32 }
+    struct SymbolPaintPacket: Equatable {
+        let recipe, flags, variant: UInt8
+        let value: Float
+        let primary, secondary: UInt32
+        let mark: String
+    }
+    struct TypographyRun: Equatable {
+        let start, end: Int32
+        let locale: String
+        let size: Float
+    }
     struct Shape: Equatable { var elements: Int, size: CGSize, fill: UInt32?, stroke: UInt32?, gradientStops: Int, lineWidth: Float, dashes: [Float] }
     init(_ bytes: [UInt8]) {
         var at = 0
@@ -96,11 +115,16 @@ struct Batch {
         func float() -> Float { Float(bitPattern: integer(UInt32.self)) }
         func readSymbol() {
             let glyph = string(), filled = integer(UInt8.self) == 1, weight = integer(UInt16.self)
-            symbols.append(Symbol(glyph: glyph, isFilled: filled, weight: weight & 0x7FFF,
+            symbols.append(Symbol(glyph: glyph, isFilled: filled, weight: weight & 0x3FFF,
                                   size: float(), isResizable: integer(UInt8.self) == 1, color: integer(UInt32.self)))
             if weight & 0x8000 != 0 {
                 symbolGeometry.append((0..<7).map { _ in float() })
                 mirrored.append(integer(UInt8.self) == 1)
+            }
+            if weight & 0x4000 != 0 {
+                symbolPaints.append(SymbolPaintPacket(recipe: integer(UInt8.self), flags: integer(UInt8.self),
+                    variant: integer(UInt8.self), value: float(), primary: integer(UInt32.self),
+                    secondary: integer(UInt32.self), mark: string()))
             }
         }
         func path() -> Int {
@@ -150,18 +174,24 @@ struct Batch {
             at += 4
             let flags = integer(UInt8.self)
             at += 8
-            let string = string()
-            texts[id] = string
-            textColors[string] = color
-            textFlags[string] = flags
+            let label = string()
+            texts[id] = label
+            textColors[label] = color
+            textFlags[label] = flags
             if flags & 0x80 != 0 {
                 for _ in 0..<integer(Int32.self) { at += 4; readSymbol() }
             }
             if flags & 0x20 != 0 {
-                decorations[string] = (0..<integer(Int32.self)).map { _ in
+                decorations[label] = (0..<integer(Int32.self)).map { _ in
                     Decoration(start: integer(Int32.self), end: integer(Int32.self),
                                lines: integer(UInt8.self), pattern: integer(UInt8.self), color: integer(UInt32.self))
                 }
+            }
+            if flags & 4 != 0 {
+                let rtl = integer(UInt8.self) == 1, locale = string(), size = float()
+                typography[label] = (rtl, locale, size, (0..<integer(Int32.self)).map { _ in
+                    TypographyRun(start: integer(Int32.self), end: integer(Int32.self), locale: string(), size: float())
+                })
             }
         }
         func drawing(_ id: Int32) {
@@ -197,6 +227,17 @@ struct Batch {
                         at += 17
                     }
                 case 6: drawing(id)
+                case 9:
+                    let paragraph = integer(Int32.self), isNew = integer(UInt8.self) != 0
+                    if isNew {
+                        at += 8
+                        let hasPaint = integer(UInt8.self) != 0
+                        readText(id)
+                        if hasPaint { _ = paint() }
+                    }
+                    let clips = integer(Int32.self)
+                    measuredParagraphs.append((paragraph, isNew, clips))
+                    at += 16 * Int(clips)
                 default: Issue.record("unknown drawing command")
                 }
             }
@@ -215,6 +256,7 @@ struct Batch {
                 case .inputTraits:
                     inputTraits[id] = (integer(UInt8.self), integer(UInt8.self), integer(UInt8.self) == 1, string())
                 case .fieldOptions: fieldOptions[id] = (integer(UInt8.self), integer(UInt8.self) == 1)
+                case .fieldTypography: fieldTypography[id] = (integer(UInt8.self) == 1, integer(UInt8.self), string(), float())
                 case .spokenDetails:
                     inputLabels[id] = (0..<integer(Int32.self)).map { _ in string() }
                     customContent[id] = (0..<integer(Int32.self)).map { _ in
@@ -259,6 +301,11 @@ struct Batch {
                     it.priority = float()
                     for _ in 0..<integer(Int32.self) { it.actions.append("\(Wire.AccessibilityAction(rawValue: integer(UInt8.self))!) \(string())") }
                     spoken[id] = it
+                case .spokenSpelling:
+                    spelledRanges[id] = (0..<integer(Int32.self)).map { _ in
+                        let start = Int(integer(Int32.self))
+                        return start..<Int(integer(Int32.self))
+                    }
                 case .frame:
                     origins[id] = CGPoint(x: CGFloat(float()), y: CGFloat(float()))
                     frames[id] = CGSize(width: CGFloat(float()), height: CGFloat(float()))
@@ -344,6 +391,10 @@ struct Batch {
                     case .text, .textWithPaint:
                         readText(id)
                         if kind == .textWithPaint { _ = paint() }
+                    case .textDrawing:
+                        readText(id)
+                        textDrawingInsets = (0..<4).map { _ in float() }
+                        drawing(id)
                     case .drawing: drawing(id)
                     case .texture: textures[id] = (integer(Int32.self), integer(UInt8.self) != 0)
                     case .textField:
@@ -1356,8 +1407,61 @@ struct Batch {
             #expect(batch.symbols.count == 2)
             #expect(batch.symbols.first?.color != 0xff00ff00)
             #expect(batch.symbols.last?.color == 0xff00ff00)
-            #expect(batch.reports.contains("Image: symbolRenderingMode \(mode)"))
+            #expect(batch.symbolPaints.map(\.recipe) == [1])
+            #expect(batch.symbolPaints.map(\.mark) == ["check"])
+            #expect(batch.reports.isEmpty)
         }
+    }
+
+    @Test func symbolPaintModesReachStandaloneAndInlinePictures() {
+        let batch = frame(session(VStack {
+            Image(systemName: "wifi", variableValue: 0.45)
+                .symbolVariableValueMode(.draw)
+            Text("Battery \(Image(systemName: "battery.50percent", variableValue: 0.5))")
+                .symbolVariableValueMode(.color)
+            Image(systemName: "star").symbolColorRenderingMode(.gradient)
+            Image(systemName: "star", variableValue: 0.7).symbolVariableValueMode(.draw)
+            Image(systemName: "checkmark.circle.fill")
+                .foregroundStyle(Color(.sRGB, red: 1, green: 0, blue: 0), Color(.sRGB, red: 0, green: 0, blue: 1))
+                .symbolRenderingMode(.palette)
+        }), 100)
+        #expect(batch.symbolPaints.map(\.recipe) == [3, 4, 0, 1])
+        #expect(batch.symbolPaints.map(\.flags) == [2, 0, 1, 4])
+        #expect(batch.symbolPaints.map(\.value) == [0.45, 0.5, 1, 1])
+        #expect(batch.symbolPaints.last?.primary == 0xffff0000)
+        #expect(batch.symbolPaints.last?.secondary == 0xff0000ff)
+        #expect(batch.reports.contains("Image: variableValue"))
+        #expect(batch.reports.contains("Image: symbolVariableValueMode draw"))
+    }
+
+    @Test func textTypographySeparatesParagraphDirectionAndAlignmentAndCarriesRunLocales() {
+        let arabic = "مرحبا"
+        let batch = frame(session(VStack {
+            Text(verbatim: arabic).writingDirection(strategy: .contentBased)
+                .multilineTextAlignment(strategy: .layoutBased)
+                .typesettingLanguage(Locale.Language(identifier: "ar"))
+            Text(verbatim: "עברית").writingDirection(strategy: .layoutBased)
+            (Text(verbatim: "first").typesettingLanguage(Locale.Language(identifier: "th")).textScale(.secondary)
+                + Text(verbatim: "second").typesettingLanguage(Locale.Language(identifier: "en"), isEnabled: false))
+                .font(.system(size: 30))
+            TextField("Entry", text: .constant(arabic))
+                .multilineTextAlignment(strategy: .layoutBased)
+                .typesettingLanguage(Locale.Language(identifier: "ar"))
+                .textSelectionAffinity(.upstream)
+                .textScale(.secondary)
+        }.environment(\.layoutDirection, .leftToRight)), 100)
+        #expect(batch.textFlags[arabic].map { $0 & 0x44 } == 0x44)
+        #expect(batch.textFlags["עברית"].map { $0 & 0x40 } == 0)
+        #expect(batch.typography[arabic]?.alignmentRtl == false)
+        #expect(batch.typography[arabic]?.locale == "ar")
+        let first = batch.typography["firstsecond"]?.runs.first
+        #expect(first?.start == 0 && first?.end == 5 && first?.locale == "th")
+        #expect(first.map { $0.size > 21 && $0.size < 23 } == true)
+        #expect(batch.typography["firstsecond"]?.runs.count == 1)
+        #expect(batch.fieldTypography.values.first?.affinity == 1)
+        #expect(batch.fieldTypography.values.first?.locale == "ar")
+        #expect(batch.fieldTypography.values.first?.alignmentRtl == false)
+        #expect(batch.fieldTypography.values.first?.nominal == 17)
     }
 
     @Test func explicitLayoutDirectionMirroringUsesTheChosenEnvironmentDirection() {
@@ -1756,6 +1860,7 @@ struct Batch {
             TextField("Third", text: .constant("three"), axis: .vertical)
                 .strikethrough().multilineTextAlignment(.center)
             TextEditor(text: .constant("four")).multilineTextAlignment(.trailing)
+                .writingDirection(strategy: .layoutBased)
                 .environment(\.layoutDirection, .rightToLeft)
         })
         defer { host.tearDown() }
@@ -1907,7 +2012,9 @@ struct Batch {
             Text("both").underline().strikethrough().foregroundStyle(Color.black)
             Text("off").underline(false).strikethrough(false)
         }), 100)
-        #expect(batch.textFlags["😀ABC"] == 0x60)
+        // The Latin text writes left-to-right, aligned within an RTL layout.
+        #expect(batch.textFlags["😀ABC"] == Wire.TextFlag.styledRuns | Wire.TextFlag.typography)
+        #expect(batch.typography["😀ABC"]?.alignmentRtl == true)
         #expect(batch.decorations["😀ABC"] == [
             .init(start: 2, end: 4, lines: 1, pattern: 1, color: 0xFFFF_FFFF),
             .init(start: 4, end: 5, lines: 2, pattern: 0, color: batch.textColors["😀ABC"]!)
@@ -2035,7 +2142,6 @@ struct Batch {
         #expect(batch.reports.isEmpty)
     }
 
-    /// The middles that iOS 27.3 shows. Flutter mixes in sRGB, so Swift sends stops in between.
     @Test func backgroundExtensionSelectsOnlyAvailableEdgesAndCanBeDisabled() {
         var metrics = sf_view_metrics()
         metrics.container = sf_insets(top: 27, left: 0, bottom: 16, right: 0)
@@ -2086,6 +2192,48 @@ struct Batch {
         #expect(batch.reports.isEmpty)
     }
 
+    @Test func measuredTextRendererUsesItsProxyAndReusesAParagraphAcrossSlices() throws {
+        struct Highlight: TextAttribute { let value: Int }
+        struct Renderer: TextRenderer {
+            var displayPadding: EdgeInsets { EdgeInsets(top: 3, leading: 5, bottom: 7, trailing: 9) }
+            func sizeThatFits(proposal: ProposedViewSize, text: TextProxy) -> CGSize {
+                let original = text.sizeThatFits(proposal)
+                return CGSize(width: original.width + 8, height: original.height)
+            }
+            func draw(layout: Text.Layout, in context: inout GraphicsContext) {
+                #expect(layout.count == 1)
+                guard let line = layout.first else { return }
+                #expect(line.typographicBounds.width == 24)
+                #expect(line.origin.y == 13)
+                #expect(line.count == 2)
+                for run in line {
+                    if run[Highlight.self] != nil {
+                        #expect(run[Highlight.self]?.value == 1)
+                        #expect(run.characterIndices[0].distance(to: run.characterIndices[1]) == 1)
+                        for slice in run { context.draw(slice) }
+                    } else {
+                        context.draw(run)
+                    }
+                }
+            }
+        }
+        text.measuredLayout = TextLayoutMeasurement(lines: [.init(origin: CGPoint(x: 0, y: 13), width: 24, ascent: 11, descent: 4, leading: 2)],
+            clusters: (0..<3).map { index in
+                .init(line: 0, range: index..<(index + 1), bounds: CGRect(x: CGFloat(index * 8), y: 2, width: 8, height: 15), direction: .leftToRight)
+            }, isTruncated: false)
+        let value = Text(verbatim: "AB").customAttribute(Highlight(value: 1)).customAttribute(Highlight(value: 9)) + Text(verbatim: "C")
+        let batch = frame(session(value.textRenderer(Renderer())), 100)
+        let id = try #require(batch.kinds.first { $0.value == .textDrawing }?.key)
+        #expect(batch.frames[id]?.width == 108)
+        #expect(batch.texts[id] == "ABC")
+        #expect(batch.textDrawingInsets == [3, 5, 7, 9])
+        #expect(batch.measuredParagraphs.map(\.id) == [0, 0, 0])
+        #expect(batch.measuredParagraphs.map(\.isNew) == [true, false, false])
+        #expect(batch.measuredParagraphs.map(\.clips) == [1, 1, 1])
+        #expect(batch.reports.isEmpty)
+    }
+
+    /// The middles that iOS 27.3 shows. Flutter mixes in sRGB, so Swift sends stops in between.
     @Test func gradientsMixTheirColoursAsOnIOS() throws {
         func color(_ red: Double, _ green: Double, _ blue: Double, _ opacity: Double = 1) -> Color { Color(.sRGB, red: red, green: green, blue: blue, opacity: opacity) }
         func stops(_ gradient: Gradient) -> [(location: Float, color: UInt32)] {

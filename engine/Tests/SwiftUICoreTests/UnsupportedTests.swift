@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 import _SwiftUICore
 import SwiftUIHeadless
@@ -75,10 +76,19 @@ import SwiftUIHeadless
         #expect(host.backend.unsupported.contains("listStyle insetGrouped") && host.texts.contains("a"))
     }
 
-    @Test func whatIsNoViewIsNoted() {
+    @Test func textScaleReportsOnlyUnavailableLineMetricsAtRenderingTime() {
         _ = UnsupportedNotes.shared.take()
-        _ = Text("a").textScale(.default)
-        _ = Text("a").textScale(.secondary)
-        #expect(UnsupportedNotes.shared.take().contains("textScale"))
+        let text = Text("a").textScale(.secondary)
+        #expect(!UnsupportedNotes.shared.take().contains("textScale"))
+        let host = TestHost(VStack {
+            Text("b").textScale(.default)
+            text
+        })
+        #expect(host.backend.unsupported == ["textScale: original line metrics"])
+        let sizes = host.allViews.compactMap { view -> CGFloat? in
+            guard case .text(let value) = view.content else { return nil }
+            return value.font.size
+        }
+        #expect(sizes.count == 2 && sizes[0] > sizes[1])
     }
 }

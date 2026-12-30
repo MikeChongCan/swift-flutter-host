@@ -8,6 +8,8 @@ import 'package:flutter/foundation.dart' show listEquals;
 
 import 'image.dart' show WireSymbol;
 
+part 'text_layout_metrics.dart';
+
 /// Text from Swift. Dart's decoder takes a U+FEFF at the start for a mark and drops it; then every selection behind it would be wrong.
 String decodeText(Uint8List bytes) {
   var start = 0;
@@ -69,9 +71,9 @@ class WireFont {
   bool get usesNativeMetrics => _flags & 2 != 0;
   bool get usesSystemSans => !monospaced && !usesNativeMetrics && size > 0;
 
-  SystemLines? lines({double spacing = 0, double? exactHeight}) {
+  SystemLines? lines({double spacing = 0, double? exactHeight, double nominalSize = 0}) {
     if (usesNativeMetrics || size <= 0) return null;
-    return SystemLines(size, _flags >> 2, spacing, exactHeight);
+    return SystemLines(nominalSize > 0 ? nominalSize : size, _flags >> 2, spacing, exactHeight);
   }
 
   ui.FontWeight get fontWeight => ui.FontWeight.values[(weight ~/ 100 - 1).clamp(0, 8)];
@@ -200,11 +202,22 @@ class _Decoration {
 /// The byte before a text's spacing. Each feature has its own bit; `Wire.TextFlag` in Swift has the same list.
 abstract final class _TextFlag {
   static const alignment = 0x03;
+  static const typography = 0x04;
   static const redacted = 0x08;
   static const exactLineHeight = 0x10;
   static const styledRuns = 0x20;
   static const rightToLeft = 0x40;
   static const symbols = 0x80;
+}
+
+ui.Locale? typesettingLocale(String identifier) {
+  if (identifier.isEmpty) return null;
+  final subtags = identifier.split('-');
+  return ui.Locale.fromSubtags(
+    languageCode: subtags.first,
+    scriptCode: subtags.skip(1).where((part) => part.length == 4).firstOrNull,
+    countryCode: subtags.skip(1).where((part) => part.length == 2 || part.length == 3).firstOrNull,
+  );
 }
 
 /// One text as Swift describes it. Measuring and painting build the same paragraph from it.
@@ -219,6 +232,14 @@ class WireText {
       string = reader.string() {
     symbols = _flags & _TextFlag.symbols == 0 ? const [] : List.generate(reader.i32(), (_) => (reader.i32(), WireSymbol.read(reader)));
     _decorations = _flags & _TextFlag.styledRuns == 0 ? const [] : _Decoration.readAll(reader);
+    if (_flags & _TextFlag.typography != 0) {
+      _alignmentRtl = reader.flag();
+      locale = typesettingLocale(reader.string());
+      _nominalSize = reader.f32();
+      _runTypography = List.generate(reader.i32(), (_) => (
+        start: reader.i32(), end: reader.i32(), locale: typesettingLocale(reader.string()), size: reader.f32(),
+      ));
+    }
   }
 
   final WireFont font;
@@ -228,9 +249,13 @@ class WireText {
   bool get isRedacted => _flags & _TextFlag.redacted != 0;
   /// Swift sends it with each text: a part of a page can have a direction of its own.
   bool get _rtl => _flags & _TextFlag.rightToLeft != 0;
+  bool? _alignmentRtl;
+  ui.Locale? locale;
+  double _nominalSize = 0;
+  List<({int start, int end, ui.Locale? locale, double size})> _runTypography = const [];
   ui.TextAlign get align {
     final value = _flags & _TextFlag.alignment;
-    return const [ui.TextAlign.left, ui.TextAlign.center, ui.TextAlign.right][_rtl ? 2 - value : value];
+    return const [ui.TextAlign.left, ui.TextAlign.center, ui.TextAlign.right][(_alignmentRtl ?? _rtl) ? 2 - value : value];
   }
   late final List<(int, WireSymbol)> symbols;
   late final List<_Decoration> _decorations;
@@ -240,7 +265,8 @@ class WireText {
   bool get _exact => _flags & _TextFlag.exactLineHeight != 0;
   // Native text collapses a pair of lines with negative advance.
   bool _collapsed(ui.Paragraph paragraph) => _exact && (lineSpacing == 0 || (lineSpacing < 0 && paragraph.numberOfLines == 2));
-  late final SystemLines? lines = _exact ? font.lines(exactHeight: lineSpacing) : font.lines(spacing: lineSpacing);
+  late final SystemLines? lines = _exact ? font.lines(exactHeight: lineSpacing, nominalSize: _nominalSize)
+      : font.lines(spacing: lineSpacing, nominalSize: _nominalSize);
 
   ui.Paragraph layout(double width, {double? height}) {
     // SkParagraph discards the lines of centred and right-aligned text at infinite width.
@@ -374,18 +400,24 @@ class WireText {
   _InlineLayout? _inline(ui.Paragraph paragraph) =>
       symbols.isEmpty || lines == null ? null : _InlineLayout(paragraph, lines!, symbols);
 
+  double? _textHeight(double? runSize) {
+    final drawnSize = (runSize ?? 0) > 0 ? runSize! : font.size;
+    return lines == null || drawnSize <= 0 ? null : lines!.pitch / drawnSize;
+  }
+
   ui.Paragraph _build(int limit, {String? fragment, ui.TextAlign? alignment, double? overflowWidth, int offset = 0}) {
-    ui.TextStyle style([_Decoration? line]) => ui.TextStyle(
+    ui.TextStyle style([_Decoration? line, ({int start, int end, ui.Locale? locale, double size})? run]) => ui.TextStyle(
       color: color,
-      fontSize: font.size,
+      fontSize: run != null && run.size > 0 ? run.size : font.size,
+      locale: run == null ? locale : run.locale ?? const ui.Locale('und'),
       // Shape at the font's natural height for nonpositive advances.
-      height: _exact && lineSpacing <= 0 ? null : lines?.multiplier,
+      height: _exact && lineSpacing <= 0 ? null : _textHeight(run?.size),
       fontWeight: line?.weight == null ? font.fontWeight : ui.FontWeight.values[line!.weight! ~/ 100 - 1],
       fontStyle: font.fontStyle,
       fontFamily: font.family,
       letterSpacing: line?.tracking ?? (tracking == 0 ? null : tracking),
       fontFeatures: font.features,
-      fontVariations: font.variations(null, line?.weight),
+      fontVariations: font.variations(run != null && run.size > 0 ? run.size : null, line?.weight),
       decoration: line?.decoration,
       decorationStyle: line?.style,
       decorationColor: line?.color,
@@ -394,31 +426,41 @@ class WireText {
         ui.ParagraphBuilder(ui.ParagraphStyle(
           textAlign: alignment ?? align,
           textDirection: _rtl ? ui.TextDirection.rtl : ui.TextDirection.ltr,
+          locale: locale,
           maxLines: limit > 0 ? limit : null,
           ellipsis: limit > 0 ? '…' : null,
         ))
           ..pushStyle(style());
     final source = fragment ?? string;
-    // A wrapped line or trimmed paragraph is a slice of the original. Intersect
-    // its range with the decorations, leaving inline symbols as placeholders.
+    // Wrapped rows are slices of the original. Merge the two sorted sets of
+    // ranges in their original coordinates, leaving symbols as placeholders.
+    var decorationIndex = 0, typographyIndex = 0;
     void addText(int from, int to) {
-      if (_decorations.isEmpty) {
+      if (_decorations.isEmpty && _runTypography.isEmpty) {
         builder.addText(from == 0 && to == source.length ? source : source.substring(from, to));
         return;
       }
-      var cursor = from;
-      for (final decoration in _decorations) {
-        final start = math.max(cursor, decoration.start - offset);
-        final end = math.min(to, decoration.end - offset);
-        if (end <= start) continue;
-        if (start > cursor) builder.addText(source.substring(cursor, start));
-        builder
-          ..pushStyle(style(decoration))
-          ..addText(source.substring(start, end))
-          ..pop();
-        cursor = end;
+      var cursor = from + offset;
+      final end = to + offset;
+      while (cursor < end) {
+        while (decorationIndex < _decorations.length && _decorations[decorationIndex].end <= cursor) {
+          decorationIndex++;
+        }
+        while (typographyIndex < _runTypography.length && _runTypography[typographyIndex].end <= cursor) {
+          typographyIndex++;
+        }
+        var boundary = end;
+        final decoration = decorationIndex < _decorations.length ? _decorations[decorationIndex] : null;
+        final run = typographyIndex < _runTypography.length ? _runTypography[typographyIndex] : null;
+        final usesDecoration = decoration != null && decoration.start <= cursor;
+        final usesTypography = run != null && run.start <= cursor;
+        if (decoration != null) boundary = math.min(boundary, usesDecoration ? decoration.end : decoration.start);
+        if (run != null) boundary = math.min(boundary, usesTypography ? run.end : run.start);
+        if (usesDecoration || usesTypography) builder.pushStyle(style(usesDecoration ? decoration : null, usesTypography ? run : null));
+        builder.addText(source.substring(cursor - offset, boundary - offset));
+        if (usesDecoration || usesTypography) builder.pop();
+        cursor = boundary;
       }
-      if (cursor < to) builder.addText(source.substring(cursor, to));
     }
 
     var start = 0;
@@ -768,6 +810,7 @@ final measureClock = Stopwatch()..start();
 int measureText(Pointer<Uint8> bytes, int length, double width, Pointer<Float> result) {
   final times = measureTimes, start = times == null ? 0 : measureClock.elapsedMicroseconds;
   try {
+    if (width == _layoutMeasureSelector) return _measureLayout(bytes.asTypedList(length), result);
     final paragraph = _paragraph(bytes.asTypedList(length));
     final constraintWidth = width < 0 ? double.infinity : width;
     paragraph.layout(ui.ParagraphConstraints(width: constraintWidth));

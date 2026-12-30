@@ -21,7 +21,11 @@ struct InlineSymbolTests {
         #expect(text.unsupportedParts.isEmpty)
         var writer = ByteWriter()
         writer.text(text)
-        #expect(writer.bytes[17] == 0xC0)
+        // Neither the emoji nor the symbol sets paragraph direction. The
+        // first strong character is B, while alignment follows the layout.
+        #expect(text.writingDirection == .leftToRight)
+        #expect(text.alignmentDirection == .rightToLeft)
+        #expect(writer.bytes[17] == Wire.TextFlag.symbols | Wire.TextFlag.typography)
         let payload = Array(writer.bytes.dropFirst(30 + text.string.utf8.count))
         payload.withUnsafeBufferPointer {
             var reader = ByteReader($0)

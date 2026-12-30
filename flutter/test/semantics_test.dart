@@ -1,5 +1,5 @@
 import 'dart:io';
-import 'dart:ui' show Tristate;
+import 'dart:ui' show SpellOutStringAttribute, TextRange, Tristate;
 
 import 'package:flutter/foundation.dart' show defaultTargetPlatform, TargetPlatform;
 import 'package:flutter/semantics.dart';
@@ -214,6 +214,27 @@ void main() {
     expect(names, containsAll(['Start', 'Begin', 'Count, Three', 'Note, Quiet']));
     perform(run, SemanticsAction.customAction, CustomSemanticsAction.getIdentifier(const CustomSemanticsAction(label: 'Start')));
     expect(library.events, contains('primary 1'));
+    handle.dispose();
+  });
+
+  testWidgets('spelling ranges survive a combined button label', (tester) async {
+    final handle = tester.ensureSemantics();
+    await show(tester, (writer) => writer
+      ..button(1, [0, 0, 160, 50])
+      ..text(2, [0, 0, 160, 50], 'Code A📘B')
+      ..op(0xae, 2)
+      ..i32(1)
+      ..i32(5)
+      ..i32(9)
+      ..children(0, [1])
+      ..children(1, [2]));
+    final spoken = find1(tester, 'Code A📘B').getSemanticsData().attributedLabel;
+    expect(spoken.attributes.single, isA<SpellOutStringAttribute>());
+    expect(spoken.attributes.single.range, const TextRange(start: 5, end: 9));
+    await change(tester, (writer) => writer
+      ..op(0xae, 2)
+      ..i32(0));
+    expect(find1(tester, 'Code A📘B').getSemanticsData().attributedLabel.attributes, isEmpty);
     handle.dispose();
   });
 
