@@ -587,7 +587,7 @@ class _Placed extends SingleChildRenderObjectWidget {
         child: PassOn(
           accepts: accepts,
           child: _Clipped(
-            shift == Offset.zero ? node.visibleArea : node.visibleArea?.shift(-shift),
+            node.widgetClips, shift,
             child: Stack(
               clipBehavior: Clip.none,
               children: [
@@ -725,13 +725,19 @@ class _UnsupportedBannerState extends State<UnsupportedBanner> {
 
 /// Cuts its child to an area of the scene, also for touches. Without an area it does nothing, but it is there, so the child keeps its state.
 class _Clipped extends StatelessWidget {
-  const _Clipped(this.area, {required this.child});
-  final Path? area;
+  const _Clipped(this.areas, this.shift, {required this.child});
+  final (Path?, Path?) areas;
+  final Offset shift;
   final Widget child;
 
   @override
-  Widget build(BuildContext context) =>
-      ClipPath(clipper: area == null ? null : _Area(area!), clipBehavior: area == null ? Clip.none : Clip.antiAlias, child: child);
+  Widget build(BuildContext context) {
+    Widget clipped(Path? path, Clip mode, Widget child) {
+      final clipper = path == null ? null : _Area(shift == Offset.zero ? path : path.shift(-shift));
+      return ClipPath(clipper: clipper, clipBehavior: path == null ? Clip.none : mode, child: child);
+    }
+    return clipped(areas.$1, Clip.antiAlias, clipped(areas.$2, Clip.hardEdge, child));
+  }
 }
 
 class _Area extends CustomClipper<Path> {

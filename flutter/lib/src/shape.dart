@@ -452,11 +452,7 @@ class WireShape {
     } else {
       mesh.paint(canvas, _isCanvas ? this.path.getBounds() : ui.Offset.zero & size, area);
     }
-    canvas.saveLayer(area, ui.Paint()..blendMode = ui.BlendMode.dstIn..imageFilter = coverage);
-    // Keep the input layer defined beyond the silhouette for the filter sampler.
-    canvas.drawRect(area, ui.Paint()..color = const ui.Color.from(alpha: 1e-4, red: 0, green: 0, blue: 0));
-    canvas.drawPath(path, mask);
-    canvas.restore();
+    ShaderPrograms.maskCoverage(canvas, area, coverage, path, mask);
     canvas.restore();
     return true;
   }

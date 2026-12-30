@@ -52,12 +52,12 @@ extension Transition {
 @MainActor final class TransitionClip: Equatable {
     let path: (CGRect, Double) -> Path
 
-    init?<S: Shape>(active: S, identity: any Shape) {
+    init?<S: Shape>(active: S, identity: any Shape, style: FillStyle = FillStyle()) {
         guard let identity = identity as? S, S.AnimatableData.self != EmptyAnimatableData.self else { return nil }
         path = { rect, progress in
             var shape = active
             shape.animatableData = .interpolate(active.animatableData, identity.animatableData, progress)
-            return shape.path(in: rect)
+            return shape.path(in: rect).withClipStyle(style)
         }
     }
 
@@ -66,6 +66,7 @@ extension Transition {
 
 @MainActor private protocol _TransitionClipSource {
     var transitionShape: any Shape { get }
+    var style: FillStyle { get }
 }
 
 extension _ClipEffect: _TransitionClipSource {
@@ -75,11 +76,13 @@ extension _ClipEffect: _TransitionClipSource {
 @MainActor struct _TransitionParts {
     var effect = AnyTransition.Effect.identity
     var shape: (any Shape)?
+    var clipStyle = FillStyle()
 
     func paired(with identity: Self) -> AnyTransition.Effect {
         var result = effect
         if let shape, let target = identity.shape {
-            result.clip = TransitionClip(active: shape, identity: target)
+            if clipStyle != identity.clipStyle { UnsupportedNotes.shared.add("transition with changing clip fill style") }
+            result.clip = TransitionClip(active: shape, identity: target, style: identity.clipStyle)
         }
         if result.clip == nil && (shape != nil || identity.shape != nil) {
             UnsupportedNotes.shared.add("transition with incompatible or nonanimatable clips")
@@ -129,6 +132,7 @@ extension ModifiedContent: _TransitionEffectSource {
         case let clip as _TransitionClipSource:
             if parts.shape != nil { UnsupportedNotes.shared.add("transition with multiple clips") }
             parts.shape = clip.transitionShape
+            parts.clipStyle = clip.style
         case let report as _UnsupportedModifier:
             if let name = report.name { UnsupportedNotes.shared.add(name) }
         default:

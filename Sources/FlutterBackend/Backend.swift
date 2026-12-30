@@ -826,6 +826,12 @@ public final class FlutterBackend: RenderBackend {
             operations.f32(CGFloat(opacity))
         case .effect(.clip(let path)):
             operations.path(path)
+            if path._usesEvenOddFill || !path._isAntialiased {
+                begin(.clipOptions, view.id)
+                var flags: UInt8 = path._usesEvenOddFill ? 1 : 0
+                if !path._isAntialiased { flags |= path.isRectangularClip ? 6 : 2 }
+                operations.u8(flags)
+            }
         case .platformView(let token) where view.kind == .texture:
             let layer = token.object as! any _TextureLayer
             operations.i32(layer._textureID)

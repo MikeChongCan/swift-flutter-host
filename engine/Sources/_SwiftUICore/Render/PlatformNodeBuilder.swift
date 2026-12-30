@@ -35,7 +35,13 @@ extension _ViewInputs {
         }
         sink.setLabel("render \(path)")
         sink.order = depth
-        sink.onChange = { snapshot in
+        sink.onChange = { [viewPath = path] snapshot in
+            if !renderer.backend.supportsShapeDrawingOptions, case .effect(.clip(let path)) = snapshot.content {
+                if path._usesEvenOddFill { renderer.backend.reportUnsupported("clipShape: even-odd winding", path: viewPath) }
+                if !path._isAntialiased && !path.isRectangularClip {
+                    renderer.backend.reportUnsupported("clipShape: disabling antialiasing", path: viewPath)
+                }
+            }
             renderer.update(node, frame: snapshot.frame, content: snapshot.content)
         }
         sink.isEager = true

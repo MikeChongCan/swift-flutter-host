@@ -23,6 +23,75 @@ void material(Writer writer, int id, double y, int variant, int tint) {
 }
 
 void main() {
+  test('an even-odd clip cuts a hole in the drawing and in the hit region', () async {
+    final writer = Writer();
+    void ring() {
+      writer.i32(10);
+      for (final d in [0.0, 25.0]) {
+        writer..u8(0)..f32s([d, d])..u8(1)..f32s([100 - d, d])..u8(1)..f32s([100 - d, 100 - d])
+          ..u8(1)..f32s([d, 100 - d])..u8(4);
+      }
+    }
+
+    writer
+      ..node(1, 7, [0, 0, 100, 100], ring)
+      ..op(0xb1, 1)..u8(1)
+      ..node(2, 4, [0, 0, 100, 100], () => writer.u8(1))
+      ..node(3, 2, [0, 0, 100, 100], () => writer.u32(red))
+      ..children(0, [1])..children(1, [2])..children(2, [3]);
+    final scene = Scene()..apply(writer.batch(minor: 13));
+    addTearDown(scene.dispose);
+    final pixel = await pixels(scene);
+    expect(pixel(10, 10), red);
+    expect(pixel(50, 50), clear);
+    expect(scene.buttonAt(const Offset(10, 10))?.id, 2);
+    expect(scene.buttonAt(const Offset(50, 50)), isNull);
+    expect(scene.nodes[2]!.widgetClips.$1!.contains(const Offset(50, 50)), isFalse);
+    writer..op(2, 1)..u8(7);
+    ring();
+    scene.apply(writer.batch(minor: 13));
+    expect((await pixels(scene))(50, 50), red);
+    expect(scene.buttonAt(const Offset(50, 50))?.id, 2);
+  });
+
+  test('disabling clip antialiasing preserves translucent child opacity on hard edges', () async {
+    final writer = Writer();
+    writer
+      ..node(1, 7, [0, 0, 100, 100], () => triangle(writer))
+      ..op(0xb1, 1)..u8(2)
+      ..node(2, 2, [0, 0, 100, 100], () => writer.u32(0x80ff0000))
+      ..children(0, [1])..children(1, [2]);
+    final scene = Scene()..apply(writer.batch(minor: 13));
+    addTearDown(scene.dispose);
+    await scene.pendingShaders;
+    final pixel = await pixels(scene);
+    expect(scene.nodes[2]!.widgetClips.$2, isNotNull);
+    expect({for (var y = 0; y < 100; y++) for (var x = 0; x < 100; x++) pixel(x, y) >>> 24}, {0, 128});
+    writer..op(2, 1)..u8(7);
+    triangle(writer);
+    scene.apply(writer.batch(minor: 13));
+    expect(scene.nodes[2]!.widgetClips.$2, isNull);
+    final smooth = await pixels(scene);
+    expect({for (var y = 0; y < 100; y++) for (var x = 0; x < 100; x++) smooth(x, y) >>> 24}.length, greaterThan(2));
+  });
+
+  test('a transformed clip reports a coverage limit and falls back to native clipping', () async {
+    final writer = Writer();
+    writer
+      ..node(1, 7, [0, 0, 100, 100], () => triangle(writer))
+      ..op(0xb1, 1)..u8(2)
+      ..node(2, 2, [0, 0, 100, 100], () => writer.u32(red))
+      ..children(0, [1])..children(1, [2]);
+    final scene = Scene()..apply(writer.batch(minor: 13));
+    addTearDown(scene.dispose);
+    await scene.pendingShaders;
+    final recorder = ui.PictureRecorder();
+    scene.paint(ui.Canvas(recorder)..scale(64));
+    recorder.endRecording().dispose();
+    expect(scene.reports, ui.ImageFilter.isShaderFilterSupported
+        ? contains('clipShape: hard edge exceeds the coverage capture size limit') : isEmpty);
+  });
+
   test('an unsmoothed path has hard pixel edges in shapes and Canvas', () async {
     for (final canvas in [false, true]) {
       for (final color in [red, 0x80ff0000]) {

@@ -95,6 +95,7 @@ struct Batch {
     var drawingTags: [UInt8] = []
     var fillRules: [UInt8] = []
     var shapeFlags: [UInt8] = []
+    var clipOptions: [UInt8] = []
     var measuredParagraphs: [(id: Int32, isNew: Bool, clips: Int32)] = []
     var textDrawingInsets: [Float] = []
     var shaderAssets: [String] = []
@@ -330,6 +331,7 @@ struct Batch {
                 case .frame:
                     origins[id] = CGPoint(x: CGFloat(float()), y: CGFloat(float()))
                     frames[id] = CGSize(width: CGFloat(float()), height: CGFloat(float()))
+                case .clipOptions: clipOptions.append(integer(UInt8.self))
                 case .symbolTransition:
                     let motion = integer(UInt8.self)
                     symbolTransitions.append((id, motion, motion == 0 ? 0 : integer(UInt8.self), motion == 0 ? 1 : float()))
@@ -2574,10 +2576,22 @@ struct Batch {
         #expect(CatalogImage.read(UnsafeBufferPointer(start: nil, count: 0)).isEmpty)
     }
 
-    @Test func anEvenOddFillCarriesTheRuleAndTheUnimplementedClipReports() {
+    @Test func anEvenOddFillAndClipBothCarryTheRule() {
         let batch = frame(session(VStack { Color.red.clipShape(Circle(), style: FillStyle(eoFill: true)); Circle().fill(.red, style: FillStyle(eoFill: true)) }), 100)
-        #expect(batch.reports == ["clipShape"])
+        #expect(batch.reports.isEmpty)
         #expect(batch.shapeFlags == [0x40])
+        #expect(batch.clipOptions == [1])
+    }
+
+    @Test func hardClipsDistinguishRectanglesAndPreserveWinding() {
+        let batch = frame(session(VStack {
+            Color.red.clipped()
+            Color.red.clipShape(Circle(), style: FillStyle(eoFill: true, antialiased: false))
+            Color.blue.cornerRadius(6, antialiased: false)
+            Color.blue.clipped(antialiased: true)
+        }), 100)
+        #expect(batch.reports.isEmpty)
+        #expect(batch.clipOptions == [6, 3, 2])
     }
 
     @Test func unsmoothedFillsAndStrokesKeepIndependentFlags() {

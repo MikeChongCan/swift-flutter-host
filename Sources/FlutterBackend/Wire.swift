@@ -66,6 +66,7 @@ enum Wire {
         case fieldBorderShape = 0xaf
         /// Per-symbol motion on a subtree. Zero restores the normal painting.
         case symbolTransition = 0xb0
+        case clipOptions = 0xb1
     }
 
     /// What Dart can do for a screen reader. It asks for it by the place in the list (Session.Event.accessibilityAction).

@@ -59,6 +59,15 @@ class ShaderPrograms {
     return _coverageFilter;
   }
 
+  /// Threshold the silhouette independently of the alpha of the drawing it clips.
+  static void maskCoverage(ui.Canvas canvas, ui.Rect area, ui.ImageFilter coverage, ui.Path path, ui.Paint mask) {
+    canvas.saveLayer(area, ui.Paint()..blendMode = ui.BlendMode.dstIn..imageFilter = coverage);
+    // Keep the input layer defined beyond the silhouette for the filter sampler.
+    canvas.drawRect(area, ui.Paint()..color = const ui.Color.from(alpha: 1e-4, red: 0, green: 0, blue: 0));
+    canvas.drawPath(path, mask);
+    canvas.restore();
+  }
+
   // Paint validates samplers only in debug mode. Probe through the public
   // binding method so an invalid application asset cannot reach the rasterizer.
   bool requiresImageSampler(ui.FragmentShader shader) {

@@ -267,6 +267,8 @@ class SceneNode {
   ShownImage? shownImage;
 
   WirePath? _clip;
+  bool _hardClip = false, _rectangularClip = false;
+  bool get _needsClipMask => _hardClip && !_rectangularClip && ui.ImageFilter.isShaderFilterSupported;
   ui.Path? hitPath;
   ui.Path? get clip => _clip?.path;
   set clip(ui.Path? value) => _clip = value == null ? null : WirePath.native(value);
@@ -567,9 +569,16 @@ class SceneNode {
   }
 
   /// What the clips around this node leave of the scene, null without any.
-  ui.Path? get visibleArea {
+  ui.Path? get visibleArea => _visibleArea();
+
+  /// Embedded controls can have a smooth outer clip and a hard inner one.
+  /// Keep separate clips so changing an edge never remounts an editor.
+  (ui.Path?, ui.Path?) get widgetClips => (_visibleArea(hard: false), _visibleArea(hard: true));
+
+  ui.Path? _visibleArea({bool? hard}) {
     ui.Path? result;
     for (var node = parent; node != null; node = node.parent) {
+      if (hard != null && hard != node._hardClip) continue;
       final own = node._childClip?.transform(node.toScene.storage);
       if (own != null) result = result == null ? own : ui.Path.combine(ui.PathOperation.intersect, result, own);
     }
@@ -930,6 +939,13 @@ class Scene {
         node.spelledRanges = List.generate(reader.i32(), (_) => ui.TextRange(start: reader.i32(), end: reader.i32()));
       case 0xaf:
         node.field!.borderShape = reader.u8();
+      case 0xb1:
+        final flags = reader.u8();
+        node
+          .._hardClip = flags & 2 != 0
+          .._rectangularClip = flags & 4 != 0;
+        node._clip!.path.fillType = flags & 1 != 0 ? ui.PathFillType.evenOdd : ui.PathFillType.nonZero;
+        if (node._needsClipMask) _shaderPrograms.request(ShaderPrograms.binaryCoverage);
       case 0xb0:
         final motion = reader.u8();
         if (motion == 0) {
@@ -999,6 +1015,8 @@ class Scene {
       .._anchored = null
       .._effect = null
       .._clip = null
+      .._hardClip = false
+      .._rectangularClip = false
       ..hitPath = null
       ..sheetGlassRadius = null
       ..sheetGlassBottomRadius = null
@@ -1457,7 +1475,7 @@ class Scene {
       if (node.backgroundExtension != null || node.scrollEdges != null) {
         trace.add((node.backgroundExtension, node.scrollEdges, node.scrollOffset));
       }
-      if (node.shaderEffects.isNotEmpty || node.shape?.usesShader == true || node.drawing != null || node.textPaint != null) {
+      if (node.shaderEffects.isNotEmpty || node.shape?.usesShader == true || node.drawing != null || node.textPaint != null || node._needsClipMask) {
         trace.add((node.shaderEffects, _shaderRevision));
       }
       if (node.drawsItself) {
@@ -1524,7 +1542,34 @@ class Scene {
         canvas.drawPath(outline.shift(drop), paint);
       }
     }
-    if (outline != null) canvas.clipPath(outline);
+    // Impeller antialiases a path clip even when doAntiAlias is false.
+    // Build an alpha mask around the children. A split around an embedded
+    // control finishes that mask and starts a new one on the new canvas.
+    final coverage = node._needsClipMask && node.children.isNotEmpty ? _shaderPrograms.coverageFilter : null;
+    ui.Rect? clipArea;
+    if (outline != null && coverage != null) {
+      final area = outline.getBounds().inflate(2);
+      final transform = Matrix4.fromFloat64List(canvas.getTransform());
+      final visible = MatrixUtils.transformRect(transform, area).intersect(canvas.getDestinationClipBounds());
+      if (PlusDarkerSurface.canCapture(visible.size, pixelRatio)) {
+        clipArea = area;
+      } else if (!visible.isEmpty) {
+        _shaderPrograms.report('clipShape: hard edge exceeds the coverage capture size limit');
+      }
+    }
+    void clip(ui.Canvas target) {
+      if (outline == null) return;
+      if (clipArea != null) {
+        target
+          ..clipRect(clipArea, doAntiAlias: false)
+          ..saveLayer(clipArea, ui.Paint());
+      } else if (node._rectangularClip) {
+        target.clipRect(outline.getBounds(), doAntiAlias: false);
+      } else {
+        target.clipPath(outline, doAntiAlias: !node._hardClip);
+      }
+    }
+    clip(canvas);
     final isFaded = opacity < 1 && node.drawsItself;
     if (isFaded) {
       canvas.saveLayer(null, ui.Paint()..color = ui.Color.fromRGBO(0, 0, 0, opacity));
@@ -1594,17 +1639,22 @@ class Scene {
       // The source is ordinary scene drawing, even when the content includes a widget.
       void finish(ui.Canvas target) {
         if (mask != null) _paint(target, mask, opacity, childOrigin, lifted, null, inputs);
+        if (clipArea != null) {
+          if (shift != ui.Offset.zero) target.translate(shift.dx, shift.dy);
+          ShaderPrograms.maskCoverage(target, clipArea, coverage!, outline!, ui.Paint());
+          target.restore();
+        }
         for (var i = 0; i < layerCount; i++) { target.restore(); }
         target.restore();
       }
       if (embedded != null) {
         void resume(ui.Canvas target) {
           begin(target);
-          if (outline != null) target.clipPath(outline);
+          clip(target);
           if (node.scroll?.clips == true) target.clipRect(ui.Offset.zero & size);
           target.translate(-node.scrollOffset.dx - shift.dx, -node.scrollOffset.dy - shift.dy);
         }
-        embedded.ancestors.add((resume: resume, finish: finish, isolated: isolated));
+        embedded.ancestors.add((resume: resume, finish: finish, isolated: isolated || clipArea != null));
       }
       for (final child in node.children) {
         if (child != front && child != mask) canvas = _paint(canvas, child, opacity, childOrigin, lifted, embedded, inputs);
@@ -1644,6 +1694,12 @@ class Scene {
     if (contributes) trace.add(null);
     if (split != null) canvas = embedded!.paint(canvas, split);
     if (embedded != null && embedded.ids.contains(node.id)) {
+      for (var ancestor = node.parent; ancestor != null; ancestor = ancestor.parent) {
+        if (ancestor._needsClipMask) {
+          _shaderPrograms.report('clipShape: an embedded widget uses the native hard clip and may retain edge smoothing');
+          break;
+        }
+      }
       // The widget already applies visibleOpacity. Only a held button can
       // further dim it, even when a layer has reset the drawing opacity.
       var visible = node.visibleOpacity;

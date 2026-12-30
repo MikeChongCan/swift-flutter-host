@@ -164,10 +164,31 @@ struct _HitTestingEffect: PlatformEffectModifier, Equatable {
 public struct _ClipEffect<S: Shape>: PlatformEffectModifier {
     static var hasActions: Bool { false }
     let shape: S
+    var style = FillStyle()
     static var pathComponent: String { "clip" }
-    func effect(size: CGSize) -> DisplayEffect { .clip(shape.path(in: CGRect(origin: .zero, size: size))) }
+    func effect(size: CGSize) -> DisplayEffect {
+        .clip(shape.path(in: CGRect(origin: .zero, size: size)).withClipStyle(style))
+    }
     func effect(size: CGSize, environment: Attribute<EnvironmentValues>) -> DisplayEffect {
-        .clip(shape.path(in: CGRect(origin: .zero, size: size), layoutDirection: environment.value.layoutDirection))
+        let path = shape.path(in: CGRect(origin: .zero, size: size), layoutDirection: environment.value.layoutDirection)
+        return .clip(path.withClipStyle(style))
+    }
+}
+
+extension Path {
+    func withClipStyle(_ style: FillStyle) -> Self {
+        var path = self
+        path._usesEvenOddFill = style.isEOFilled
+        path._isAntialiased = style.isAntialiased
+        return path
+    }
+
+    /// An axis-aligned rectangle can go directly to the scissor clip.
+    @_spi(FlutterBackend) public var isRectangularClip: Bool {
+        guard elements.count == 5, case .move(let a) = elements[0],
+              case .line(let b) = elements[1], case .line(let c) = elements[2],
+              case .line(let d) = elements[3], case .closeSubpath = elements[4] else { return false }
+        return a.y == b.y && b.x == c.x && c.y == d.y && d.x == a.x
     }
 }
 
@@ -311,12 +332,16 @@ extension View {
         compositingGroup()._unsupported(opaque || colorMode != .nonLinear)
     }
 
-    public func clipped(antialiased: Bool = false) -> some View { modifier(_ClipEffect(shape: Rectangle())) }
+    public func clipped(antialiased: Bool = false) -> some View {
+        modifier(_ClipEffect(shape: Rectangle(), style: FillStyle(antialiased: antialiased)))
+    }
 
-    public func clipShape<S: Shape>(_ shape: S, style: FillStyle = FillStyle()) -> some View { modifier(_ClipEffect(shape: shape))._unsupported(style.isEOFilled) }
+    public func clipShape<S: Shape>(_ shape: S, style: FillStyle = FillStyle()) -> some View {
+        modifier(_ClipEffect(shape: shape, style: style))
+    }
 
     public func cornerRadius(_ radius: CGFloat, antialiased: Bool = true) -> some View {
-        modifier(_ClipEffect(shape: RoundedRectangle(cornerRadius: radius)))
+        modifier(_ClipEffect(shape: RoundedRectangle(cornerRadius: radius), style: FillStyle(antialiased: antialiased)))
     }
 
     public func scaleEffect(_ scale: CGFloat, anchor: UnitPoint = .center) -> some View {

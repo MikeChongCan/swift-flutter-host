@@ -1031,6 +1031,8 @@ extension Path {
         guard a.elements.count == b.elements.count else { return b }
         func mix(_ p: CGPoint, _ q: CGPoint) -> CGPoint { CGPoint(x: lerp(p.x, q.x, t), y: lerp(p.y, q.y, t)) }
         var result = Path()
+        result._usesEvenOddFill = b._usesEvenOddFill
+        result._isAntialiased = b._isAntialiased
         for (x, y) in zip(a.elements, b.elements) {
             switch (x, y) {
             case let (.move(p), .move(q)): result.move(to: mix(p, q))
