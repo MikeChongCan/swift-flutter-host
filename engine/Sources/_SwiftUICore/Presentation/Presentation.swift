@@ -840,6 +840,7 @@ struct _DialogContent: View {
     let message: AnyView?
     let actions: AnyView
     let vertical: Bool
+    @Environment(\.interfaceFamily) private var family
     @Environment(\.dialogIcon) private var icon
     @Environment(\.dialogSeverity) private var severity
     @Environment(\.dialogSuppression) private var suppression
@@ -865,6 +866,8 @@ struct _DialogContent: View {
             }
             if vertical {
                 VStack(spacing: 6) { actions }.buttonStyle(.bordered).frame(maxWidth: .infinity)
+            } else if family == .phone, let input = PhoneAlertInputs(actions) {
+                input
             } else {
                 HStack(spacing: 8) { actions }
             }
