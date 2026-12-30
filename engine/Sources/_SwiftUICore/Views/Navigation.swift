@@ -4,6 +4,18 @@ import Observation
 import CoreGraphics
 #endif
 
+/// Phone stacks retain covered pages so that going back restores their state.
+private enum NavigationPageCoveredKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    var navigationPageCovered: Bool {
+        get { self[NavigationPageCoveredKey.self] }
+        set { self[NavigationPageCoveredKey.self] = newValue }
+    }
+}
+
 // MARK: - Titles & toolbars (preferences)
 
 /// The window subtitle (`navigationSubtitle`).
@@ -354,6 +366,7 @@ public struct NavigationStack<Root: View>: View {
             .allowsHitTesting(active)
             .modifier(EdgePop(index: index, width: width, direction: direction, pop: pop))
             .accessibilityHidden(!active)
+            .transformEnvironment(\.navigationPageCovered) { $0 = $0 || !active }
             .transformPreference(NavigationBackKey.self) { if !active { $0 = [] } }
             .transformPreference(TabScrollOffsetKey.self) { if !active { $0 = nil } }
             .offset(x: offset)
@@ -685,6 +698,7 @@ public struct NavigationSplitView<Sidebar: View, Content: View, Detail: View>: V
             .background(.background)
             .allowsHitTesting(isTop)
             .accessibilityHidden(!isTop)
+            .transformEnvironment(\.navigationPageCovered) { $0 = $0 || !isTop }
             .transformPreference(NavigationTitleKey.self) { if !isTop { $0 = nil } }
             .transformPreference(ToolbarItemsKey.self) { if !isTop { $0 = [] } }
             .transition(.move(edge: .trailing))

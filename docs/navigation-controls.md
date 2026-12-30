@@ -42,6 +42,10 @@ With a shared `searchable`, the first tab with the search role owns the search U
 
 ## Menus
 
+On a phone, tapping a link behind an open menu or anchored popover dismisses the presentation. Tap again to follow the link. If a navigation push covers the current page, its menus close, including toolbar menus, context menus and submenus. This also applies to a menu that stays open after individual actions. Going back restores the page with its menus closed.
+
+An open popover or sheet keeps its own presentation binding when the stack underneath changes. A popover stays in place while its source page is covered and tracks the source again when the page returns. Menus inside that presentation belong to it.
+
 `menuActionDismissBehavior` can apply to a menu or an individual action. Buttons and picker options normally dismiss the menu. Stepper buttons keep an automatic menu open. `.enabled` and `.disabled` explicitly select the behavior. A context menu on a phone can display a custom preview above its actions. The desktop context menu displays its actions. [Menu action dismissal](https://developer.apple.com/documentation/swiftui/view/menuactiondismissbehavior(_:)) [Context menu previews](https://developer.apple.com/documentation/swiftui/view/contextmenu(menuitems:preview:))
 
 `paletteSelectionEffect` controls selected palette picker options and toggles in a palette control group. The default tints template icons, and adds an outline around icons with their own colors. `.custom` leaves the selection appearance to the label. `.symbolVariant` applies the requested variant to the selected icon. [Palette selection effects](https://developer.apple.com/documentation/swiftui/paletteselectioneffect)

@@ -200,6 +200,9 @@ extension _ViewInputs {
             env.isPresented = true
             env.navigationMatchScope = nil
             env.mountedNavigationTransition = nil
+            // Submenus share the lifecycle of their parent. A presented
+            // sheet or popover owns its menus independently of the stack below.
+            if kind != .menu { env.navigationPageCovered = false }
             if phone {
                 env.phonePresentationID = id
                 env.phoneSheetGlass = false
@@ -222,7 +225,12 @@ extension _ViewInputs {
         }
         // A view's geometry is its place in its scroll view's content, if it is in one.
         let geometry = self.geometry, spaces = coordinateSpaces
-        let frame = Attribute<CGRect>(subgraph, isEqual: { $0 == $1 }) {
+        let frame = Attribute<CGRect>(subgraph, isEqual: { $0 == $1 })
+        frame.setRule { [weak frame] in
+            // An open popover stays in place while its source slides
+            // behind a pushed page. Resume tracking when that page returns.
+            if kind == .popover && presenterEnvironment.value.navigationPageCovered,
+               let last = frame?.peekValue { return last }
             let offset = spaces?.globalOffset() ?? .zero
             return geometry.value.frame.offsetBy(dx: offset.x, dy: offset.y)
         }
@@ -248,10 +256,12 @@ extension _ViewInputs {
         // Observed: `isPresented` often reads a binding into an `@Observable` model (`$model.isShown`), which changes
         // without the presenter's body running again.
         let tabActivity = AnyAttribute.withoutDependencies { presenterEnvironment.value.tabPageActivity }
-        let observer = makeObservedAttribute(subgraph, of: Bool.self, isEqual: { $0 == $1 }) { tabActivity?.value != false && isPresented() }
+        let coveredMenu: @MainActor () -> Bool = { kind == .menu && presenterEnvironment.value.navigationPageCovered }
+        let visible: @MainActor () -> Bool = { tabActivity?.value != false && isPresented() && !coveredMenu() }
+        let observer = makeObservedAttribute(subgraph, of: Bool.self, isEqual: { $0 == $1 }, visible)
         entry.isPresented = { [weak observer] in
             guard let observer, !observer.isDestroyed else { return false }
-            return AnyAttribute.withoutDependencies { tabActivity?.value != false && isPresented() }
+            return AnyAttribute.withoutDependencies(visible)
         }
         if phone {
             // The first snapshot precedes registry.present. Later changes settle
@@ -294,6 +304,9 @@ extension _ViewInputs {
                     if !slide(false, finish) { finish() }
                 } else {
                     registry.remove(id: id)
+                    // Clear the presenter's state as well, or going back
+                    // would reopen the menu on the retained page.
+                    if wasPresented && !presenterEnvironment.isDestroyed && coveredMenu() && isPresented() { dismiss() }
                     if wasPresented && !isPresented() { onDismiss() }
                 }
                 wasPresented = presented

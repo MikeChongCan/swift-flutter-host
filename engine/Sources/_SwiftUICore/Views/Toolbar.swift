@@ -95,6 +95,7 @@ extension ToolbarEntry: Equatable {
             && lhs.spacerSizing == rhs.spacerSizing && lhs.customization == rhs.customization
             && lhs.defaultItemKind == rhs.defaultItemKind
             && lhs.isPhoneToolbarSearch == rhs.isPhoneToolbarSearch
+            && lhs.environment.navigationPageCovered == rhs.environment.navigationPageCovered
             && lhs.environment.toolbarLabelStyle == rhs.environment.toolbarLabelStyle
             && (lhs.environment.windowToolbarLabelSource?.binding == nil) == (rhs.environment.windowToolbarLabelSource?.binding == nil)
     }
