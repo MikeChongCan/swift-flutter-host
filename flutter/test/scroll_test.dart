@@ -233,6 +233,48 @@ void main() {
     await rest(tester);
   });
 
+  void correctOffset() {
+    library.batch((Writer()
+          ..op(2, 1)
+          ..u8(10)
+          ..scroll([200, 20100], bounce: 128, request: 1, offset: [0, offset().dy + 100]))
+        .batch());
+  }
+
+  testWidgets('a row measurement corrects the offset without ending the drag', (tester) async {
+    await show(tester, list(height: 20000));
+    final finger = await drag(tester, const Offset(100, 350), const Offset(0, -150));
+    await frame(tester);
+    final before = offset().dy;
+    correctOffset();
+    await frame(tester);
+    expect(offset().dy, closeTo(before + 100, 0.01));
+    await finger.moveBy(const Offset(0, -30));
+    await frame(tester);
+    expect(offset().dy, closeTo(before + 130, 0.01));
+    expect(sent().last, endsWith(' 1.0'));
+    await finger.up();
+    await rest(tester);
+  });
+
+  testWidgets('a row measurement corrects the offset without ending the fling', (tester) async {
+    await show(tester, list(height: 20000));
+    await tester.flingFrom(const Offset(100, 350), const Offset(0, -150), 2500);
+    await frame(tester);
+    var corrected = 0.0;
+    library.onFrame = () {
+      library.onFrame = null;
+      corrected = offset().dy + 100;
+      correctOffset();
+    };
+    await frame(tester);
+    expect(offset().dy, closeTo(corrected, 0.01));
+    await frame(tester);
+    expect(offset().dy, greaterThan(corrected));
+    expect(sent().last, endsWith(' 1.0'));
+    await rest(tester);
+  });
+
   testWidgets('the first offset is there before anything is painted, also if the content grows', (tester) async {
     await show(tester, list(anchor: [0.5, 1]));
     var steps = 0;

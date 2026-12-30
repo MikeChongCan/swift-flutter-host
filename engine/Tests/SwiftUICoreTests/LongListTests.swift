@@ -47,6 +47,7 @@ struct LongListTests {
                 HStack {
                     Button("First") { reader.scrollTo(0, anchor: .top) }
                     Button("Center") { reader.scrollTo(7_841, anchor: .center) }
+                    Button("Anchor") { reader.scrollTo(7_841, anchor: .top) }
                     Button("Last") { reader.scrollTo(LongListTests.count - 1, anchor: .bottom) }
                 }
                 List {
@@ -128,6 +129,18 @@ struct LongListTests {
         #expect(model.lifetimes.count > 400)
         #expect(retained < 290)
         #expect(peakVisits < 600)
+    }
+
+    @Test func scrollingUpKeepsAnOverlappingMeasuredRowInPlace() throws {
+        let host = TestHost(Screen(model: Model()), size: Self.size, interfaceFamily: .phone)
+        let scroll = try scroll(in: host)
+        host.tap("Anchor")
+        let oldOffset = scroll.contentOffset.y
+        let top = try row(7_841, in: host).absoluteFrame.minY - oldOffset
+        #expect(host.view(withText: "Row 7840") == nil)
+        host.scroll(to: CGPoint(x: 0, y: oldOffset - 2))
+        let next = try row(7_841, in: host).absoluteFrame.minY - scroll.contentOffset.y
+        #expect(abs(next - top - 2) <= 1, "The same row should move two points, moved \(next - top)")
     }
 
     @Test func swipeAndReorderUseDataIndicesAfterAJump() throws {

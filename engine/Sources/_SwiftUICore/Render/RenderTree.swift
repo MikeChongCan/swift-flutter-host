@@ -190,6 +190,8 @@ public struct ResolvedScrollView: Equatable, Sendable {
     public var isRefreshing = false
     public var refreshTitleHeight: CGFloat = 0
     public var animatesScrollRequest = false
+    /// Layout moved the viewport to keep the same row under the pointer.
+    public var correctsScrollLayout = false
     /// Whether dragging the content puts the on-screen keyboard away (`scrollDismissesKeyboard`)
     public var dismissesKeyboard = false
     public var indicatorInsets = EdgeInsets()

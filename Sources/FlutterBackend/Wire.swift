@@ -286,6 +286,7 @@ struct ByteWriter {
         if scroll.snaps { behavior |= 16 }
         if scroll.animatesScrollRequest { behavior |= 32 }
         if scroll.refreshTitleHeight > 0 { behavior |= 64 }
+        if scroll.correctsScrollLayout { behavior |= 128 }
         u8(behavior)
         // From the origin of the scroll view: the margins before the content are in it.
         f32(scroll.contentOrigin.x + scroll.contentSize.width)

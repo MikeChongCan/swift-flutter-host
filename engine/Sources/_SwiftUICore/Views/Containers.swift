@@ -76,6 +76,7 @@ public struct ScrollView<Content: View>: View {
                 refreshTitleHeight: phone && env.refresh != nil && env.phoneBarMode?.value == .large && safeInsets.value.top > 44
                     ? PhoneMetrics.Bar.largeTitleHeight(env.dynamicTypeSize) - PhoneMetrics.inlineBarGap : 0,
                 animatesScrollRequest: currentRequest.animated,
+                correctsScrollLayout: currentRequest.correctsLayout,
                 dismissesKeyboard: configuration.dismissesKeyboard,
                 indicatorInsets: safeInsets.value
             ))
@@ -217,6 +218,18 @@ public struct ScrollView<Content: View>: View {
                 targetsRef.targets?.relinquishDestination()
                 move(to: proposed, refining: false)
             }
+        }
+        targets.correctLayoutOffset = { axis, delta in
+            guard let targets = targetsRef.targets, !targets.hasDestination,
+                  !offset.isDestroyed, axes.value.contains(axis == .vertical ? .vertical : .horizontal),
+                  let previous = offset.peekValue,
+                  previous[axis] >= 0 else { return }
+            var point = previous
+            point[axis] = max(0, previous[axis] + delta)
+            let current = request.peekValue ?? ScrollRequest(id: 0, offset: nil)
+            request.setValue(ScrollRequest(id: current.id + 1, offset: point, correctsLayout: true))
+            scrollNode.node?.contentOffset = point
+            offset.setValue(point)
         }
         targets.scroll = { target, anchor, refining in
             AnyAttribute.withoutDependencies {

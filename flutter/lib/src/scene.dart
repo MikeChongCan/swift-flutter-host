@@ -141,6 +141,7 @@ class ScrollContent {
   bool get isRefreshing => _bounce & 8 != 0;
   bool get snaps => _bounce & 16 != 0;
   bool get animatesRequest => _bounce & 32 != 0;
+  bool get correctsLayout => _bounce & 128 != 0;
 }
 
 /// The directions are physical. Swift resolves leading and trailing before sending them.
@@ -316,7 +317,7 @@ class SceneNode {
   String pictureName = '';
 
   /// Told when Swift has set `scrollOffset`.
-  final requestListeners = <Axis, VoidCallback>{};
+  final requestListeners = <Axis, void Function(bool correctsLayout)>{};
 
   /// Of an opacity node. `opacity` is the one of a transition or an animation.
   double contentOpacity = 1;
@@ -492,10 +493,10 @@ class SceneNode {
     return true;
   }
 
-  void _moveScroll(ui.Offset offset) {
+  void _moveScroll(ui.Offset offset, {bool correctsLayout = false}) {
     scrollOffset = offset;
     for (final listener in requestListeners.values) {
-      listener();
+      listener(correctsLayout);
     }
   }
 
@@ -968,7 +969,7 @@ class Scene {
             node.movers[Axis.horizontal]?.call(scroll.requestedOffset.dx);
             node.movers[Axis.vertical]?.call(scroll.requestedOffset.dy);
           } else {
-            node._moveScroll(scroll.requestedOffset);
+            node._moveScroll(scroll.requestedOffset, correctsLayout: scroll.correctsLayout);
           }
         }
       case NodeKind.unsupported:

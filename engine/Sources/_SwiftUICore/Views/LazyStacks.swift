@@ -9,6 +9,7 @@ struct ScrollRequest: Equatable {
     var id: Int
     var offset: CGPoint?
     var animated = false
+    var correctsLayout = false
 }
 
 /// Views a scroll view can scroll to (`.id` views, list elements, lazy stack rows).
@@ -18,6 +19,7 @@ final class ScrollTargets {
     var userMoved = false
     var visibleRect: (() -> CGRect)?
     var scrollToOffset: ((CGPoint) -> Void)?
+    var correctLayoutOffset: ((Axis, CGFloat) -> Void)?
     typealias Target = (id: AnyHashable?, frame: CGRect)
     private var layouts: [ObjectIdentifier: () -> [Target]] = [:]
 
@@ -443,6 +445,7 @@ extension _ViewInputs {
         }
         let state = LazyStackState(axis: axis, spacing: spacing, rowEstimate: rowEstimate, tracer: tracer)
         let geometry = self.geometry
+        let targets = scrollTargets
         unowned let host = self.host
         func wantedIndices(_ viewport: CGRect) -> [Int] {
             let origin = geometry.peekValue?.origin ?? .zero
@@ -453,6 +456,8 @@ extension _ViewInputs {
             }
             return indices
         }
+        var placedRows: Set<ViewListID> = []
+        var anchor: (position: Int, offset: CGFloat)?
         let container = ViewListContainer(list: list, inputs: self, childAxis: axis, usesFullListPositions: usesFullListPositions) { flat in
             state.setList(flat)
             // Peek (no dependency): the viewport's size depends on this stack's layout. Viewport
@@ -460,7 +465,15 @@ extension _ViewInputs {
             // Until the viewport is known (first pass) nothing is built; the viewport observer
             // re-runs this once layout established it, within the same update.
             guard let current = viewport.peekValue else { return [] }
-            return wantedIndices(current).map { flat[$0] }
+            let wanted = wantedIndices(current)
+            let start = current.origin[axis] - (geometry.peekValue?.origin[axis] ?? 0)
+            if targets != nil, targets?.hasDestination == false, start >= 0,
+               let position = wanted.first(where: { placedRows.contains(flat.ids[$0]) }) {
+                anchor = (position, state.offset(at: position))
+            } else {
+                anchor = nil
+            }
+            return wanted.map { flat[$0] }
         }
         let items = container.items!
         let viewportObserver = Attribute<CGRect>(subgraph, isEqual: { $0 == $1 }) { viewport.value }
@@ -475,7 +488,6 @@ extension _ViewInputs {
         originObserver.isEager = true
         let path = self.path
         let tracer = self.tracer
-        let targets = scrollTargets
         let computer = Attribute<LayoutComputer>(subgraph, isEqual: LayoutComputer.equivalence) {
             let children = items.value.map { item in (index: state.index[item.id] ?? 0, id: item.id, computer: item.outputs.layout.value) }
             return LazyStackComputer(state: state, children: children, crossGuide: crossGuide, path: path, tracer: tracer)
@@ -484,6 +496,14 @@ extension _ViewInputs {
             let engine = computer.value as! LazyStackComputer
             tracer.record(.placement, path)
             let result = engine.place(in: geometry.value)
+            if let anchor, let targets {
+                let delta = state.offset(at: anchor.position) - anchor.offset
+                if abs(delta) >= 0.0001 {
+                    host.enqueueAfterUpdate { targets.correctLayoutOffset?(axis, delta) }
+                }
+            }
+            anchor = nil
+            placedRows = Set(engine.children.map(\.id))
             // Measured sizes may change which rows should be visible: re-filter after this pass.
             let wanted = wantedIndices(viewport.peekValue ?? .zero)
             if wanted.count != engine.children.count || zip(wanted, engine.children).contains(where: { $0 != $1.index }) {
