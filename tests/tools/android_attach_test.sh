@@ -146,6 +146,7 @@ class SwiftHostPlugin {
     static int myTid() { return 1; }
     static int myPid() { return 1; }
   }
+  static String transferClass;
   static class BackgroundTransfers {
     static int count;
     static void attach(Context context) {
@@ -203,6 +204,7 @@ JAVA
     /^public final class/d
     /^  private static String libraryName(/d
     /@Override/d
+    s/"dev.swift_host.BackgroundTransfers"/transferClass/
     p
   }' flutter/android/src/main/java/dev/swift_host/SwiftHostPlugin.java
   sed -n '/^final class SwiftLibraryLoader /,$p' \
@@ -210,6 +212,8 @@ JAVA
     sed 's/^final class SwiftLibraryLoader /static final class SwiftLibraryLoader /'
   cat <<'JAVA'
   public static void main(String[] args) throws Exception {
+    boolean enabled = args[2].equals("enabled");
+    transferClass = enabled ? BackgroundTransfers.class.getName() : "MissingTransfers";
     var activity = new ActivityPluginBinding();
     var initial = new SwiftHostPlugin();
     initial.onAttachedToActivity(activity);
@@ -249,7 +253,7 @@ JAVA
     if (connected != activity) throw new AssertionError("missing owner after rotation");
     select(null);
     if (connected != null) throw new AssertionError("owner after close");
-    if (BackgroundTransfers.count != 1) throw new AssertionError("transfer bridge must attach once per process");
+    if (BackgroundTransfers.count != (enabled ? 1 : 0)) throw new AssertionError("transfer bridge attachment");
     if (folders != 1 || localeWrites != 1 || registrations != 1)
       throw new AssertionError("folder setup " + folders + ", locale setup " + localeWrites + ", native registration " + registrations);
     if (SystemServices.context != second || refreshes != 2)
@@ -285,5 +289,7 @@ JAVA
 }
 JAVA
 } > "$dir/SwiftHostPlugin.java"
-java "$dir/SwiftHostPlugin.java" "$variant" "$dir"
+for transfers in enabled disabled; do
+  java "$dir/SwiftHostPlugin.java" "$variant" "$dir" "$transfers"
+done
 done

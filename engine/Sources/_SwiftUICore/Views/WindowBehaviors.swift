@@ -153,10 +153,10 @@ extension View {
     }
 
     public func toolbar(_ visibility: Visibility, for bars: ToolbarPlacement...) -> some View {
-        _windowConfiguration { if visibility != .automatic { $0.isToolbarHidden = visibility == .hidden } }
+        _toolbarVisibility(visibility, bars: bars)
     }
     public func toolbarVisibility(_ visibility: Visibility, for bars: ToolbarPlacement...) -> some View {
-        _windowConfiguration { if visibility != .automatic { $0.isToolbarHidden = visibility == .hidden } }
+        _toolbarVisibility(visibility, bars: bars)
     }
     public func toolbarBackground(_ visibility: Visibility, for bars: ToolbarPlacement...) -> some View {
         _windowConfiguration { if visibility != .automatic { $0.isToolbarBackgroundHidden = visibility == .hidden } }

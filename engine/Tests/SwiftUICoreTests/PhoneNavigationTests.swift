@@ -47,6 +47,59 @@ struct PhoneNavigationTests {
         #expect(empty.view(withText: "Empty")?.absoluteFrame.minY == top)
     }
 
+    @Test func hiddenNavigationBarReleasesTheRowButKeepsSystemBack() {
+        let host = phone(NavigationStack {
+            NavigationLink("Push") {
+                VStack { Text("Header"); Spacer() }
+                    .navigationTitle("Detail")
+                    .toolbar {
+                        ToolbarItem(placement: .topBarTrailing) { Button("Top") {} }
+                        ToolbarItem(placement: .bottomBar) { Button("Bottom") {} }
+                    }
+                    .toolbar(.hidden, for: .navigationBar)
+            }
+            .navigationTitle("Root")
+        })
+        host.tap("Push")
+        host.finishAnimations()
+        #expect(host.view(withText: "Header")?.absoluteFrame.minY == 62)
+        #expect(host.graph.windowConfiguration.isToolbarHidden == nil)
+        #expect(!host.texts.contains("Detail"))
+        #expect(!host.texts.contains("Top"))
+        #expect(host.texts.contains("Bottom"))
+        #expect(!host.allViews.contains { $0.accessibility?.label == "Back" })
+        #expect(host.graph.canGoBack)
+        #expect(host.graph.handleBack())
+        host.flush()
+        host.finishAnimations()
+        #expect(!host.graph.canGoBack)
+        #expect(host.texts.contains("Root"))
+    }
+
+    @Test func navigationBarVisibilityChangesIndependentlyOfWindowToolbar() {
+        struct Screen: View {
+            @State var hidden = false
+            var body: some View {
+                NavigationStack {
+                    VStack { Text("Content"); Button("Toggle") { hidden.toggle() }; Spacer() }
+                        .navigationTitle("Page")
+                        .navigationBarTitleDisplayMode(.inline)
+                        .toolbarVisibility(hidden ? .hidden : .visible, for: .navigationBar)
+                        .toolbar(.hidden, for: .windowToolbar)
+                }
+            }
+        }
+        let host = phone(Screen(), top: 20)
+        #expect(host.view(withText: "Content")?.absoluteFrame.minY == 74)
+        host.tap("Toggle")
+        #expect(!host.texts.contains("Page"))
+        #expect(host.view(withText: "Content")?.absoluteFrame.minY == 20)
+        host.tap("Toggle")
+        #expect(host.texts.contains("Page"))
+        #expect(host.view(withText: "Content")?.absoluteFrame.minY == 74)
+        #expect(!host.graph.needsUpdate)
+    }
+
     @Test func landscapeUsesAMinimumTopMarginOnlyForVisibleBars() {
         let host = phone(NavigationStack {
             VStack { Text("Body"); Spacer() }.navigationTitle("Page").navigationBarTitleDisplayMode(.inline)

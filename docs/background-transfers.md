@@ -2,6 +2,15 @@
 
 Use `URLSessionConfiguration.background(withIdentifier:)` with a stable, nonempty identifier. Use a download task or a file upload task, then call `resume()`. The Flutter Android host registers the WorkManager bridge when it loads the Swift library. WorkManager runs transfers with the application context and can run before Flutter or Swift starts.
 
+The bridge is included by default. A foreground-only application can set
+`swiftHostBackgroundTransfers=false` in `android/gradle.properties` to omit
+the bridge and its AndroidX WorkManager dependency. This avoids adding the
+startup provider, boot receiver and background service permissions through
+that dependency. Other plugins can still include WorkManager. Leave the
+bridge enabled while the app has pending transfers. With it disabled, using
+a background session logs a diagnostic and fails with `URLError.unsupportedURL`.
+Foreground sessions continue to use the regular transport.
+
 ```swift
 let settings = URLSessionConfiguration.background(withIdentifier: "media-transfer")
 let session = URLSession(configuration: settings, delegate: delegate, delegateQueue: nil)

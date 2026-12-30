@@ -78,7 +78,14 @@ public final class SwiftHostPlugin implements FlutterPlugin, ActivityAware {
     if (!libraryReady) {
       StartupTrace.enableNative();
       SwiftLibraryLoader.load(binding.getApplicationContext(), libraryName(binding.getApplicationContext()));
-      BackgroundTransfers.attach(binding.getApplicationContext());
+      try {
+        Class.forName("dev.swift_host.BackgroundTransfers")
+            .getDeclaredMethod("attach", Context.class).invoke(null, binding.getApplicationContext());
+      } catch (ClassNotFoundException disabled) {
+        // The host opted out. HostNet reports unsupportedURL on background requests.
+      } catch (ReflectiveOperationException error) {
+        throw new IllegalStateException("Cannot attach the background URLSession bridge", error);
+      }
       libraryReady = true;
     }
     startupNetworks = Networks.prepare();

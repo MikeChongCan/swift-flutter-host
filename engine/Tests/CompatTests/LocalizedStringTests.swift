@@ -22,6 +22,13 @@ struct LocalizedStringTests {
         #expect(String(localized: "greeting.key", defaultValue: "Hello \(name)") == "Hello Code")
     }
 
+    @Test func aTranslationCanOmitAndRepeatArguments() {
+        _StringLocalization.lookup = { _, _, _, _ in "%2$@ (100%%), %2$@, %3$.0f" }
+        defer { _StringLocalization.lookup = nil }
+        let count = 1, path = "src", fraction = 2.0
+        #expect(String(localized: "\(count) files in \(path), \(fraction)") == "src (100%), src, 2")
+    }
+
     @Test func lookupTranslates() {
         _StringLocalization.lookup = { _, key, _, _ in
             switch key {

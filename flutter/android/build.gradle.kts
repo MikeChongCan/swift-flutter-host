@@ -29,8 +29,16 @@ kotlin {
 }
 
 dependencies {
-    implementation("androidx.work:work-runtime:2.10.5")
     implementation("com.google.zxing:core:3.5.3")
+}
+
+// WorkManager adds boot receivers, a startup provider and permissions to the
+// final APK. Foreground-only clients can omit that dependency and its bridge.
+if (providers.gradleProperty("swiftHostBackgroundTransfers").orNull != "false") {
+    dependencies { implementation("androidx.work:work-runtime:2.10.5") }
+    androidComponents.onVariants { variant ->
+        variant.sources.java?.addStaticSourceDirectory("src/transfers/java")
+    }
 }
 
 if (providers.gradleProperty("swiftHostOCR").orNull == "true") {
