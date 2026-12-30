@@ -36,6 +36,19 @@ layout(String string, {double width = 65, double height = 100}) {
 }
 
 void main() {
+  test('frame timing counts paragraph layout callbacks from custom renderers', () {
+    final previous = measureTimes;
+    final samples = measureTimes = [];
+    try {
+      layout('A paragraph');
+      expect(samples, hasLength(1));
+      final (start, end) = samples.single;
+      expect(end, greaterThanOrEqualTo(start));
+    } finally {
+      measureTimes = previous;
+    }
+  });
+
   test('paragraph metrics preserve source ranges, wrapping and bidi direction', () {
     final measured = layout('AA\nاب');
     expect(measured.lines, 2);
