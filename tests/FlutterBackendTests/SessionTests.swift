@@ -29,6 +29,7 @@ struct Batch {
     var sheetGlassRadii: [Int32: Float] = [:]
     var scales: [Int32: CGSize] = [:]
     var scheme: UInt8?
+    var editorRuns: [Int32: [(Range<Int>, UInt16)]] = [:]
     var inputTraits: [Int32: (keyboard: UInt8, caps: UInt8, disabled: Bool, hint: String)] = [:]
     var fieldOptions: [Int32: (label: UInt8, dark: Bool)] = [:]
     var inputLabels: [Int32: [String]] = [:]
@@ -175,6 +176,18 @@ struct Batch {
                 case .scheme: scheme = integer(UInt8.self)
                 case .inputTraits:
                     inputTraits[id] = (integer(UInt8.self), integer(UInt8.self), integer(UInt8.self) == 1, string())
+                case .fieldStyles:
+                    at += 8
+                    editorRuns[id] = (0..<integer(Int32.self)).map { _ in
+                        let start = Int(integer(Int32.self)), end = Int(integer(Int32.self))
+                        let flags = integer(UInt16.self)
+                        if flags & 1 != 0 { at += 4 }
+                        if flags & 2 != 0 { at += 4 }
+                        if flags & 128 != 0 { at += 9 }
+                        if flags & 256 != 0 { at += 4 }
+                        if flags & 512 != 0 { at += 4 }
+                        return (start..<end, flags)
+                    }
                 case .fieldOptions: fieldOptions[id] = (integer(UInt8.self), integer(UInt8.self) == 1)
                 case .spokenDetails:
                     inputLabels[id] = (0..<integer(Int32.self)).map { _ in string() }

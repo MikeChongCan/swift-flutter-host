@@ -144,6 +144,9 @@ public struct ResolvedTextField: Equatable, Sendable {
         public var shows: TextEditorRun.Phase
         /// Where the caret turns the preview into the source
         public var block: Range<Int>?
+        public var font: Font.Resolved? = nil
+        public var isUnderlined = false
+        public var tracking: CGFloat? = nil
     }
 
     /// A range of the text drawn in one color.

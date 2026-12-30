@@ -588,6 +588,10 @@ public final class FlutterBackend: RenderBackend {
                 operations.bool(field.isAutocorrectionDisabled)
                 operations.string(field.autofillHint)
             }
+            if !field.isSecure && (!field.foregroundRuns.isEmpty || !field.styleRuns.isEmpty || field.lineSpacing != 0) {
+                begin(.fieldStyles, view.id)
+                operations.editorStyles(field)
+            }
             if let label = field.submitLabel {
                 switch label {
                 case .join, .route, .continue: report("submitLabel: \(label)", node)

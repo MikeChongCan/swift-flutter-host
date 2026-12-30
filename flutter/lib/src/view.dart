@@ -9,6 +9,7 @@ import 'package:flutter/services.dart' show SystemUiOverlayStyle, TextCapitaliza
 import 'package:flutter/widgets.dart';
 
 import 'capture.dart';
+import 'editor.dart';
 import 'host.dart';
 import 'row_gestures.dart';
 import 'sheet_gestures.dart';
@@ -802,7 +803,7 @@ class SwiftTextField extends StatefulWidget {
 }
 
 class SwiftTextFieldState extends State<SwiftTextField> {
-  late final controller = TextEditingController.fromValue(TextEditingValue(
+  late final controller = EditorController(TextEditingValue(
     text: widget.content.text,
     selection: widget.content.selectionStart < 0
         ? const TextSelection.collapsed(offset: -1)
@@ -882,7 +883,7 @@ class SwiftTextFieldState extends State<SwiftTextField> {
 
   void _write(String text, int start, int end, {required bool fromApp}) {
     final current = controller.value;
-    final hasSelection = start >= 0 && end <= text.length;
+    final hasSelection = start >= 0 && end >= start && end <= text.length;
     final composes = current.isComposingRangeValid && !current.composing.isCollapsed;
     // An equal value never touches the input method, except that a value of the app ends a composition.
     final isEqual = current.text == text && (!hasSelection || (current.selection.start == start && current.selection.end == end));
@@ -917,7 +918,8 @@ class SwiftTextFieldState extends State<SwiftTextField> {
   @override
   Widget build(BuildContext context) {
     final content = widget.content, font = content.font;
-    final lines = font.lines();
+    controller.apply(content.isSecure ? null : content.styles, font);
+    final lines = font.lines(spacing: content.styles?.spacing ?? 0);
     final ratio = widget.host.scene.pixelRatio;
     // Swift resolves Dynamic Type before laying out both the text and the field.
     final scaler = content.hasResolvedType ? TextScaler.noScaling : MediaQuery.textScalerOf(context);
@@ -972,6 +974,7 @@ class SwiftTextFieldState extends State<SwiftTextField> {
       selectionControls: null,
       autocorrect: !content.disableCorrection && !content.isSecure,
       enableSuggestions: !content.disableCorrection && !content.isSecure,
+      enableIMEPersonalizedLearning: !content.isSecure,
       autofillHints: content.autofillHint.isEmpty ? null : [content.autofillHint],
       textCapitalization: switch (content.capitalization) {
         1 => TextCapitalization.words,

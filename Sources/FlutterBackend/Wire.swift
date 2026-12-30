@@ -7,7 +7,7 @@ import _SwiftUICore
 enum Wire {
     static let magic: UInt32 = 0x3142_4653 // "SFB1"
     static let major: UInt16 = 2
-    static let minor: UInt16 = 5
+    static let minor: UInt16 = 6
 
     /// The byte before a text's spacing. Each feature has its own bit; `_TextFlag` in text.dart has the same list.
     enum TextFlag {
@@ -56,6 +56,8 @@ enum Wire {
         case scheme = 0x9c, fieldOptions, spokenDetails, keyInterest, focusable, inputTraits, localTransfer
         /// 1/2 capture the last painting before content changes (up/down), 0 samples progress (f32), 3 ends.
         case numericText
+        /// Optional editor attributes follow text field content. All offsets are UTF-16.
+        case fieldStyles = 0xb0
     }
 
     /// What Dart can do for a screen reader. It asks for it by the place in the list (Session.Event.accessibilityAction).
@@ -609,7 +611,8 @@ extension ResolvedTextField {
         switch contentType {
         case "URL": "url"
         case "emailAddress": "email"
-        case "username", "password", "newPassword", "oneTimeCode", "telephoneNumber": contentType ?? ""
+        case "addressCity", "addressState", "countryName", "name", "givenName", "familyName", "nickname", "organizationName", "jobTitle", "fullStreetAddress",
+             "postalCode", "creditCardNumber", "username", "password", "newPassword", "oneTimeCode", "telephoneNumber": contentType ?? ""
         default: ""
         }
     }
@@ -618,8 +621,8 @@ extension ResolvedTextField {
         var parts = font.unsupportedParts
         if keyboardType != 0 && inputKeyboard == 0 { parts.append("keyboardType") }
         if contentType != nil && autofillHint.isEmpty { parts.append("textContentType") }
-        if lineSpacing != 0 { parts.append("lineSpacing") }
-        if !foregroundRuns.isEmpty || !styleRuns.isEmpty { parts.append("styled runs") }
+        if styleRuns.contains(where: { $0.preview != nil || $0.shows != .always }) { parts.append("live editor previews") }
+        for run in styleRuns { if let font = run.font { parts += font.unsupportedParts } }
         if showsLineNumbers { parts.append("line numbers") }
         if showsFindNavigator { parts.append("findNavigator") }
         if showsFormattingControls { parts.append("formatting controls") }

@@ -9,6 +9,7 @@ import 'package:flutter/widgets.dart' show Axis, Matrix4, VoidCallback;
 
 import 'draw_effects.dart';
 import 'drawing.dart';
+import 'editor.dart';
 import 'image.dart';
 import 'semantics.dart';
 import 'services.dart';
@@ -95,6 +96,7 @@ class FieldContent {
   bool disableCorrection = false;
   String autofillHint = '';
   bool? darkKeyboard;
+  EditorStyles? styles;
 }
 
 /// What Swift says of a scroll view. The offset is not in it: that belongs to Flutter.
@@ -831,6 +833,8 @@ class Scene {
       case 0xa0:
         node.wantsFocus = reader.flag();
         _focusable.add(node);
+      case 0xb0:
+        node.field!.styles = EditorStyles.read(reader);
       case 0xa1:
         node.field!
           ..keyboard = reader.u8()

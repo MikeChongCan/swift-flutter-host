@@ -1016,7 +1016,9 @@ struct _TextInput: View {
             }
             #endif
             if let styled = field.styledText {
-                resolved.foregroundRuns = foregroundRuns(of: styled.wrappedValue, in: env)
+                let value = styled.wrappedValue
+                resolved.foregroundRuns = foregroundRuns(of: value, in: env)
+                resolved.styleRuns = styles(of: value, in: env)
             } else if field.kind == .editor, let highlighting = env.textEditorHighlighting {
                 let runs = highlighted.runs(of: resolved.text, by: highlighting)
                 resolved.foregroundRuns = foregroundRuns(of: runs.filter { $0.preview == nil }, in: resolved.text, environment: env)
@@ -1433,8 +1435,7 @@ public struct TextEditor: View {
         self.text = text
         self.selection = selection
     }
-    /// A text editor of an attributed string: its runs' foreground colors are drawn (other attributes aren't). An
-    /// edit keeps the attributes of the text around it; inserted text has none.
+    /// An edit keeps the attributes of the text around it. Inserted text has no attributes.
     public init(text: Binding<AttributedString>) {
         styledText = text
         self.text = Binding(
@@ -1463,17 +1464,15 @@ public struct TextEditor: View {
     /// `old` with its characters replaced by `new`'s: the unchanged start and end keep their attributes.
     static func replacingCharacters(of old: AttributedString, with new: String) -> AttributedString {
         let oldCharacters = old.characters
-        var prefix = 0
         var oldIndex = oldCharacters.startIndex, newIndex = new.startIndex
-        while oldIndex < oldCharacters.endIndex, newIndex < new.endIndex, oldCharacters[oldIndex] == new[newIndex] {
+        while oldIndex < oldCharacters.endIndex, newIndex < new.endIndex, String(oldCharacters[oldIndex]).utf8.elementsEqual(String(new[newIndex]).utf8) {
             oldCharacters.formIndex(after: &oldIndex)
             new.formIndex(after: &newIndex)
-            prefix += 1
         }
         var oldEnd = oldCharacters.endIndex, newEnd = new.endIndex
         while oldEnd > oldIndex, newEnd > newIndex {
             let o = oldCharacters.index(before: oldEnd), n = new.index(before: newEnd)
-            guard oldCharacters[o] == new[n] else { break }
+            guard String(oldCharacters[o]).utf8.elementsEqual(String(new[n]).utf8) else { break }
             oldEnd = o
             newEnd = n
         }
