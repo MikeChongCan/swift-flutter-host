@@ -51,7 +51,7 @@ enum Calls {
         let deadline = fireTimers()
         Session.current?.observeField()
         #if os(Android)
-        Session.current?.saveScene()
+        if let current = Session.current, current.graph._isWindow { current.saveScene() }
         #endif
         return finish(deadline: deadline)
     }

@@ -6,7 +6,12 @@ import Foundation
 
 @_cdecl("sf_check_threads")
 public func sf_check_threads() -> Int32 {
-    (sf_is_process_main_thread() ? 1 : 0) | (Thread.isMainThread ? 2 : 0)
+    let result: Int32 = (sf_is_process_main_thread() ? 1 : 0) | (Thread.isMainThread ? 2 : 0)
+    #if os(Android)
+    // app_setup can register and submit work before the first session.
+    if result == 3 { _ = HostBackgroundTasks.install }
+    #endif
+    return result
 }
 
 /// Runs a call from Dart on the main actor: Dart's thread is the main thread, or `sf_attach` has refused. For the functions of this file
@@ -40,6 +45,10 @@ public func sf_attach(_ info: UnsafePointer<sf_attach_info>) -> UnsafePointer<sf
     // It has pointers of Dart, so the compiler cannot know that only this thread reads it.
     nonisolated(unsafe) let info = info.pointee
     guard let post = info.post, let measure = info.measure else { return nil }
+    let headless = info.phase == 3
+    // A foreground engine may already have claimed the process while the
+    // worker's isolate was starting. A stale Swift session alone isn't proof.
+    if headless && !sf_background_available(info.engine) { return nil }
     let isReady = MainActor.assumeIsolated {
         guard Session.makeScene != nil else { return false }
         // A hot restart ends the isolate without a word: its session is still here.
@@ -59,9 +68,12 @@ public func sf_attach(_ info: UnsafePointer<sf_attach_info>) -> UnsafePointer<sf
         Session.current = Session(
             id: nextSession, measurer: dart, images: images,
             size: CGSize(width: info.metrics.width, height: info.metrics.height), pixelRatio: info.metrics.pixel_ratio,
-            time: info.time, phase: Session.Phase(rawValue: info.phase) ?? .active) { Session.makeScene!(info.scene, $0) }
+            time: info.time, phase: headless ? .background : Session.Phase(rawValue: info.phase) ?? .active) { backend in
+                if headless { return ViewGraph.forBackgroundTask { Session.makeScene!(info.scene, backend) } }
+                return Session.makeScene!(info.scene, backend)
+            }
         #if os(Android)
-        Session.current?.restoreScene(info.scene)
+        if !headless { Session.current?.restoreScene(info.scene) }
         #endif
         Session.current?.setMetrics(info.metrics)
         // What the app started just now. Only then may the pump's thread wait again.

@@ -62,6 +62,10 @@ class FakeLibrary implements NativeLibrary {
 
   @override
   int Function() get checkThreads => () => 3;
+  bool mayStartBackground = false;
+  @override
+  bool Function(int) get backgroundAvailable => (_) => mayStartBackground;
+  int? attachedPhase, attachedScene;
   @override
   double Function() get monotonicTime => () => 0;
   /// The list of pictures that Swift gets, a copy.
@@ -69,6 +73,8 @@ class FakeLibrary implements NativeLibrary {
   @override
   Pointer<NativeRecord> Function(Pointer<AttachInfo>) get attach => (info) {
     sessionID++;
+    attachedPhase = info.ref.phase;
+    attachedScene = info.ref.scene;
     onMetrics?.call(info.ref.metrics);
     images = Uint8List.fromList(info.ref.images.asTypedList(info.ref.imagesLength));
     return _answer();

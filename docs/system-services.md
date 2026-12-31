@@ -13,6 +13,8 @@ These system services work through Flutter and the native host code in `Sources/
 | Photo picker | `PhotosPicker`, `.photosPicker(...)` | System photo picker (document picker fallback) | Native file open dialog |
 | File preview | `.quickLookPreview(_:)` | External app via read-only `ContentProvider` | External app via ShellExecute (programs blocked) |
 | Screen reader announcements | `AccessibilityNotification.Announcement`, `UIAccessibility.post` | Via Flutter `SemanticsService` | Via Flutter `SemanticsService` |
+| Scheduled work | `BGTaskScheduler` | WorkManager, including a cold process | Unavailable |
+| Background transfers | Named `URLSession` | WorkManager downloads and file uploads | Unavailable |
 
 ## Keyboard frame on Android
 
@@ -171,9 +173,41 @@ Either `import OSLog` or `import os` exposes the same `Logger`. On Android, outp
 
 Run `adb shell am start -S -n dev.gate.gate0/.MainActivity --es cold services` with Gate 0 installed. Check `GATE portability DONE 3/3` and the separate `Swift` logcat entry for the portability category. The phone checks Bionic's entry layout, symlink refusal, JSON type identity and log routing.
 
+## Scheduled work on Android
+
+In a project created by `swf new`, set `swiftHostBackgroundTasks=true` in `flutter/app/android/gradle.properties` and rebuild the app. This enables WorkManager for scheduled tasks even when background transfers are disabled. Without an explicit setting, tasks follow `swiftHostBackgroundTransfers`. Projects that set neither property include both bridges. If the task bridge is omitted, submission throws `BGTaskScheduler.Error.unavailable`.
+
+Import `BackgroundTasks`. Register each identifier once during app launch, for example in the application delegate's `didFinishLaunchingWithOptions`. Registration must happen before the first view appears. Android can start the app for a job with no activity or window. A handler registered only in `onAppear` would be missing on that launch.
+
+```swift
+let scheduler = BGTaskScheduler.shared
+scheduler.register(forTaskWithIdentifier: "refresh", using: .main) { task in
+    let work = Task {
+        do {
+            try await refresh()
+            task.setTaskCompleted(success: true)
+        } catch {
+            task.setTaskCompleted(success: false)
+        }
+    }
+    task.expirationHandler = { work.cancel() }
+}
+let request = BGAppRefreshTaskRequest(identifier: "refresh")
+request.earliestBeginDate = Date(timeIntervalSinceNow: 900)
+try await scheduler.submitTaskRequest(request)
+```
+
+Use `submit(_:)` for synchronous submission, which can wait for WorkManager's database. The asynchronous form above takes a snapshot before submitting. A second pending request with the same identifier replaces the first. A running job may enqueue its successor. The scheduler accepts one pending app refresh request and up to ten pending processing requests. Use `pendingTaskRequests()`, `cancel(taskRequestWithIdentifier:)` and `cancelAllTaskRequests()` for the pending requests.
+
+`earliestBeginDate` is a lower bound. WorkManager chooses the actual start time. A `BGProcessingTaskRequest` can require connectivity or external power. The latter maps to Android's charging constraint. The host allows up to 30 seconds for refresh and nine minutes for processing. Android can stop work sooner. Finish each task once and release its resources on expiration. A system process kill can prevent an expiration callback and cause a new attempt. Save progress before irreversible steps and make repeated execution safe. A force-stop prevents work until Android allows the app to run again.
+
+The worker reuses an attached Swift session. If there is none, it starts a Dart isolate that loads the app and runs its launch registration without a window. Main queue work runs through the same Dart calls as a visible session. The worker closes only the engine it started. Standard projects use the library in `dev.swift_host.library`, setup function `app_setup` and scene zero. A custom host can set the application metadata `dev.swift_host.backgroundSetup` and `dev.swift_host.backgroundScene` for a different setup function or scene number.
+
+To check delivery, run Gate 0 with `cold=background-task`. Wait for the replacement, cancellation and refresh results, then `GATE B7 info queued`. Send the activity to the background and end its process without force-stopping the app. Leave the app closed. After a minimum delay of 45 seconds a processing request should start in a different process with zero windows. Check for `GATE B7 DONE 4/4`.
+
 ## Background transfers
 
-Named background URL sessions remain unavailable. [The Android transfer design](background-transfers.md) describes recovery, cancellation, delegate delivery and WorkManager limits. It adds no runtime API.
+Use a named `URLSessionConfiguration.background(withIdentifier:)` for downloads and uploads from files on Android. Recreate the session with the same identifier to recover callbacks. See [background URLSession](background-transfers.md) for supported requests, recovery, cancellation and WorkManager limits.
 
 ## Android sharing
 
