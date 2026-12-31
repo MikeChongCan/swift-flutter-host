@@ -235,6 +235,18 @@ struct MaskBoundsScreen: View {
             }
             .background(Color.black)
             .accessibilityHidden(true)
+
+            // The solid area of an edge mask needs no destination-in layer.
+            Color.white.frame(width: 200, height: 32)
+                .mask {
+                    HStack(spacing: 0) {
+                        Color.white.frame(width: moved ? 108 : 128)
+                        LinearGradient(colors: [.white, .clear], startPoint: .leading, endPoint: .trailing)
+                            .frame(width: 64)
+                        Color.clear
+                    }
+                }
+                .background(Color.black)
             Button("Move masks") { moved.toggle() }
         }
     }

@@ -89,10 +89,16 @@ Future<void> _maskBounds(SwiftHost host, _Check check) async {
     final plate = host.scene.nodes.values.singleWhere((node) =>
         node.kind == NodeKind.color && node.frame.size == const Size(200, 96));
     final origin = _bounds(plate).topLeft;
-    const width = 200, height = 192;
+    const width = 200, height = 244;
     final recorder = ui.PictureRecorder();
     final canvas = Canvas(recorder)..translate(-origin.dx, -origin.dy);
-    host.scene.paint(canvas);
+    final scene = host.scene, previous = scene.profile, stats = SceneProfile();
+    scene.profile = stats;
+    try {
+      scene.paint(canvas);
+    } finally {
+      scene.profile = previous;
+    }
     final picture = recorder.endRecording();
     try {
       final image = await picture.toImage(width, height);
@@ -118,6 +124,18 @@ Future<void> _maskBounds(SwiftHost host, _Check check) async {
           }
         }
         check('$phase-grid', circles == 32, '$circles/32');
+        final edge = moved ? 108 : 128;
+        final fade = [for (final x in [edge - 12, edge + 16, edge + 48, edge + 68]) pixel(x, 228)];
+        check('$phase-fade', near(fade[0], 0xffffff) && near(fade[1], 0xbfbfbf) &&
+            near(fade[2], 0x404040) && near(fade[3], 0), fade);
+
+        // Count source coverage on this recording, independent of GPU allocation.
+        final ratio = scene.pixelRatio;
+        final full = scene.nodes.values.where((node) => node.isMaskSource).fold<int>(0, (sum, node) =>
+            sum + (node.frame.width * ratio).round() * (node.frame.height * ratio).round());
+        final minimumSaving = ((edge - 2) * 32 * ratio * ratio).floor();
+        check('$phase-coverage', stats.maskPixels > 0 && full - stats.maskPixels >= minimumSaving,
+            '${stats.maskPixels}/$full source pixels');
       } finally {
         image.dispose();
       }

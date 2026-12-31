@@ -12,7 +12,7 @@ After `DONE`, stop logcat and repeat with `probe=mask-bounds`, `probe=menu-navig
 
 ## `mask-bounds`
 
-The probe samples the rendered scene before and after **Move masks**. A red strip has a solid left half and a half-bright right half. A blue rectangle moves the other way. Their old positions and the edges outside each mask stay black. All 32 green circles alternate brightness and keep their round outlines. Expect `GATE mask-bounds DONE 8/8`. The probe checks pixels. Measure GPU memory separately.
+The probe samples the rendered scene before and after **Move masks**. A red strip has a solid left half and a half-bright right half. A blue rectangle moves the other way. Their old positions and the edges outside each mask stay black. All 32 green circles alternate brightness and keep their round outlines. A white strip fades to black over 64 pt. Its edge moves 20 pt left. The probe checks the pixels and verifies that the recorded mask sources omit at least the solid strip minus a 2 pt allowance for rounding. Expect `GATE mask-bounds DONE 12/12`. Measure GPU memory separately.
 
 ## `menu-navigation`
 
@@ -54,8 +54,10 @@ standard domain, a named suite and both AppStorage bindings.
 ## `background`
 
 Leave the phone connected to a network with battery above the low threshold.
-The app serves test files on loopback for two real WorkManager jobs. It
-checks the suspended task's ID, cancels it, downloads the expected bytes
+The app first checks that two locally rejected tasks have distinct negative
+IDs and get the expected failure and cancellation callbacks. It serves
+test files on loopback for two real WorkManager jobs. It checks the
+suspended task's ID, cancels it, downloads the expected bytes
 and uploads a file with progress. Each transfer must reach the server
 exactly once. Allow 65 seconds for `GATE background DONE 2/2`. Neither
 request uses an external server.
