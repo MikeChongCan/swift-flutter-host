@@ -52,8 +52,9 @@ struct PhoneListButtons: PreferenceKey {
 /// still lay out normally, so captions and spacers stay where the app put them.
 struct _PhoneListButtonRow: ViewModifier {
     typealias Body = Never
-    private static let highlight = Color.dynamic(Color.rgb(209 / 255, 209 / 255, 214 / 255),
-                                                 Color.rgb(58 / 255, 58 / 255, 60 / 255))
+    static let highlight = Color.dynamic(Color.rgb(209 / 255, 209 / 255, 214 / 255),
+                                         Color.rgb(58 / 255, 58 / 255, 60 / 255))
+    var editSelection: (@MainActor () -> Void)?
 
     static func _makeView(modifier: _GraphValue<Self>, inputs: _ViewInputs,
                           body: @escaping @MainActor (_ViewInputs) -> _ViewOutputs) -> _ViewOutputs {
@@ -68,9 +69,15 @@ struct _PhoneListButtonRow: ViewModifier {
             return .button(appearance)
         }
         var actions = RenderActions()
-        actions.primary = { [weak target] in
-            let button = AnyAttribute.withoutDependencies { target?.value }
-            button?.actions.primary?()
+        actions.primary = { [weak target, weak row = modifier.attribute] in
+            guard let button = AnyAttribute.withoutDependencies({ target?.value }) else { return }
+            // The automatic button is the cell. In multiple selection mode
+            // its tap selects the row, while embedded buttons stay independent.
+            if let select = AnyAttribute.withoutDependencies({ row?.value.editSelection }) {
+                if AnyAttribute.withoutDependencies({ button.appearance.value.isEnabled }) { select() }
+            } else {
+                button.actions.primary?()
+            }
         }
         actions.keyboardShortcut = { [weak target] in
             AnyAttribute.withoutDependencies { target?.value?.actions.keyboardShortcut?() }

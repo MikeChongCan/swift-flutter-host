@@ -8,7 +8,7 @@ adb shell am start -S -W -n dev.gate.gate0/.MainActivity --es cold "$probe"
 adb logcat -v brief GATE:I '*:S'
 ```
 
-After `DONE`, stop logcat and repeat with `probe=mask-bounds`, `probe=menu-navigation`, `probe=row-actions`, `probe=large-title`, `probe=lazy-rows` and `probe=lazy-list` in turn. For the speed APK, use `dev.gate.gate0.speed/dev.gate.gate0.MainActivity` as the component.
+After `DONE`, stop logcat and repeat with `probe=mask-bounds`, `probe=menu-navigation`, `probe=row-actions`, `probe=outline`, `probe=large-title`, `probe=lazy-rows` and `probe=lazy-list` in turn. For the speed APK, use `dev.gate.gate0.speed/dev.gate.gate0.MainActivity` as the component.
 
 ## `mask-bounds`
 
@@ -30,6 +30,15 @@ from Done 2 to Done 3. The probe finds `done-header` again and closes it.
 The second section stays open. With a provider it also checks the three
 Android resource names and click actions. The final heading remains on
 screen for inspection.
+
+## `outline`
+
+The probe taps the label, the space beside it, an embedded **Pin** action and the trailing
+chevron. It switches to selection, enters edit mode, checks the three selection circles,
+taps the first circle and selects a child. It renames the child and taps the automatic
+button on its label and in the empty part of its row. In edit mode both taps change
+selection. After **Done**, **Save** runs once. Expect `GATE outline DONE 13/13`.
+The page should show **None**, **Pins 1**, **Saves 1**, **Books** and **Verse**.
 
 ## `row-actions`
 

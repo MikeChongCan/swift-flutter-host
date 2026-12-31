@@ -119,6 +119,63 @@ For new local storage use [LocalData](local-data.md) on every platform. Off Appl
 
 Check [API status](API-STATUS.md) to see what compiles today and what Flutter draws without a report.
 
+## Editing a collection
+
+A binding to a mutable collection uses the collection's own indices.
+For example, `$contacts[i].name` edits the name at index `i`. When rows can
+move or disappear, pass the collection binding to `ForEach` or `List` and
+give each row a stable identifier. The row binding then follows its item
+across a reorder. A late edit to a removed row cannot overwrite its successor.
+
+On a phone, tapping a row in a list with a selection binding selects the row.
+In edit mode a `Set` binding lets the user toggle several rows. Only selectable
+rows with a matching tag get a selection circle. Entering or leaving edit
+mode clears the selection. An automatic button that fills the cell selects
+that row while editing. Use a borderless button for a separate action.
+Screen readers announce selection on the row title or the full-cell button.
+An embedded action keeps its own label and activation.
+
+In a list without a selection binding, tapping a disclosure label or the
+space beside it expands or collapses the branch. The trailing chevron
+works with either kind of list.
+
+## Editing a tree
+
+`OutlineGroup` accepts a root or a collection. Use `nil` for a leaf and an
+empty collection for a branch that can receive children. A hierarchical
+`List` can edit those children through a binding.
+
+```swift
+struct Folder: Identifiable {
+    let id: Int
+    var name: String
+    var children: [Folder]?
+}
+
+struct Folders: View {
+    @State private var roots = [
+        Folder(id: 1, name: "Books", children: [Folder(id: 2, name: "Poetry")])
+    ]
+
+    var body: some View {
+        List($roots, children: \.children) { $folder in
+            TextField("Name", text: $folder.name)
+        }
+    }
+}
+```
+
+For a model without `Identifiable`, pass an explicit key such as
+`OutlineGroup(roots, id: \.key, children: \.children) { Text($0.name) }`.
+If you wrote the old three-argument generic type explicitly, let Swift
+infer it or use `OutlineGroup<Data, ID, Row, Row, DisclosureGroup<Row, OutlineSubgroupChildren>>`.
+The inferred initializer calls stay the same.
+
+Inside a table's row builder, use `OutlineGroup(roots, children: \.children)`
+to display the hierarchy through the table columns. Supply a `TableRow`
+closure to give each item its own context menu. Child row builders run
+when their parent expands.
+
 ## Receiving publisher values
 
 Use `onReceive` or `SubscriptionView(content:publisher:action:)` with a Combine

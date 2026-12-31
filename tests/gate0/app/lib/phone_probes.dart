@@ -10,6 +10,7 @@ import 'package:flutter/widgets.dart';
 import 'package:swift_host/swift_host.dart';
 
 import 'gate.dart';
+import 'outline_probe.dart';
 
 part 'stress.dart';
 part 'stress_containers.dart';
@@ -27,6 +28,7 @@ final phoneProbes = <String, Future<void> Function()>{
   'stress-rotation': () => _stress('stress-rotation', TestScene.stressRotation, _stressRotation),
   'mask-bounds': () => _run('mask-bounds', TestScene.maskBounds, _maskBounds),
   'menu-navigation': () => _run('menu-navigation', TestScene.menuNavigation, _menuNavigation),
+  'outline': () => _run('outline', TestScene.outline, _outline),
   'section-header': () => _run('section-header', TestScene.sectionHeader, _sectionHeader),
   'row-actions': () => _run('row-actions', TestScene.rowActions, _rowActions),
   'field-bounds': () => _run('field-bounds', TestScene.fieldBounds, _fields),
@@ -214,6 +216,17 @@ Future<void> _menuNavigation(SwiftHost host, _Check check) async {
 
 // Resolve the current semantics node for every tap. A rebuilt title can
 // have a different node number while retaining its public identifier.
+Future<void> _outline(SwiftHost host, _Check check) async {
+  final ratio = WidgetsBinding.instance.platformDispatcher.views.single.devicePixelRatio;
+  await checkOutline(host, check: check, tap: (point, animated) async {
+    final position = point * ratio;
+    await gate.script([{'do': 'touch', 'x': position.dx, 'y': position.dy}]);
+    await gate.frame();
+    if (animated) await wait(260);
+    await gate.frame();
+  });
+}
+
 Future<void> _sectionHeader(SwiftHost host, _Check check) async {
   final binding = WidgetsBinding.instance;
   final semantics = binding.ensureSemantics();

@@ -54,8 +54,8 @@ struct SelectionContext {
     let id: ObjectIdentifier?
     /// The selected values (context menus act on them).
     var current: @MainActor () -> [AnyHashable] = { [] }
-    /// Command-click: adds or removes a value (multiple selection only).
-    var toggle: (@MainActor (AnyHashable) -> Void)?
+    /// A multiple selection only offers an edit control for a matching tag.
+    var toggleAction: (@MainActor (AnyHashable?) -> (@MainActor () -> Void)?)?
 
     static func single<V: Hashable>(_ binding: Binding<V>) -> SelectionContext {
         SelectionContext(
@@ -84,9 +84,12 @@ struct SelectionContext {
             select: { tag in binding.wrappedValue = (tag?.base as? V).map { [$0] } ?? [] },
             id: nil,
             current: { binding.wrappedValue.map { AnyHashable($0) } },
-            toggle: { tag in
-                guard let value = tag.base as? V else { return }
-                if binding.wrappedValue.contains(value) { binding.wrappedValue.remove(value) } else { binding.wrappedValue.insert(value) }
+            toggleAction: { tag in
+                guard let value = tag?.base as? V else { return nil }
+                return {
+                    if binding.wrappedValue.contains(value) { binding.wrappedValue.remove(value) }
+                    else { binding.wrappedValue.insert(value) }
+                }
             }
         )
     }
@@ -349,6 +352,7 @@ struct _ListRowModifier: ViewModifier {
     var isNavigationLink = false
     var outlineLevel = 0
     var disclosure: Binding<Bool>?
+    var showsSelectionControl = false
     var plainFormCell = false
     @Environment(\.tableStripes) private var stripes
     @Environment(\._defaultMinListRowHeight) private var minRowHeight
@@ -438,9 +442,14 @@ struct _ListRowModifier: ViewModifier {
 
     var contentInsets: EdgeInsets {
         var insets = partialInsets.applied(to: rowInsets ?? style.rowInsets)
-        // Outline lists: rows start after the 13pt disclosure column (25pt from the list edge,
-        // 26 in plain lists), 13pt deeper per level.
-        if hasOutline { insets.leading += (style == .plain ? 18 : 9) + CGFloat(outlineLevel) * 13 }
+        if style.isPhone {
+            if showsSelectionControl { insets.leading += 40 }
+            insets.leading += CGFloat(outlineLevel) * 20
+            if disclosure != nil { insets.trailing += 24 }
+        } else if hasOutline {
+            // Desktop reserves a 13pt disclosure column before every outline row.
+            insets.leading += (style == .plain ? 18 : 9) + CGFloat(outlineLevel) * 13
+        }
         return insets
     }
 
@@ -518,19 +527,22 @@ struct _ListFillerStripes: View {
     }
 }
 
-/// The disclosure chevron of an outline row (13pt column left of the row's content).
+/// The disclosure chevron leads a desktop row and trails a phone row.
 struct _OutlineDisclosureButton: View {
     let isExpanded: Binding<Bool>
+    var phone = false
     var body: some View {
         let isExpanded = self.isExpanded
+        let size: CGFloat = phone ? 44 : 13
         Button {
             withAnimation(.easeInOut(duration: 0.2)) { isExpanded.wrappedValue.toggle() }
         } label: {
             Image(systemName: "chevron.right")
-                .font(.system(size: 10, weight: .semibold))
+                .font(.system(size: phone ? 13 : 10, weight: .semibold))
                 .foregroundStyle(.secondary)
                 .rotationEffect(.degrees(isExpanded.wrappedValue ? 90 : 0))
-                .frame(width: 13, height: 13)
+                .flipsForRightToLeftLayoutDirection(phone)
+                .frame(width: size, height: size)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -603,10 +615,15 @@ private func makeListRowModifier(traits: ViewTraits, environment: EnvironmentVal
     let tag = traits.value(TagTraitKey.self)
     let selection = context?.selection
     var select: (@MainActor () -> Void)?
-    if let selection {
-        select = { selection.select(tag) }
+    var showsSelectionControl = false
+    if let selection, !traits.value(SelectionDisabledTraitKey.self) {
+        if context?.style.isPhone == true, let toggle = selection.toggleAction, environment.editMode?.wrappedValue.isEditing == true {
+            select = toggle(tag)
+            showsSelectionControl = select != nil
+        } else {
+            select = { selection.select(tag) }
+        }
     }
-    if traits.value(SelectionDisabledTraitKey.self) { select = nil }
     var delete: (@MainActor () -> Void)?
     let index = traits.value(DeleteIndexTraitKey.self)
     if let action = traits.value(DeleteActionTraitKey.self), let index, !traits.value(DeleteDisabledTraitKey.self) {
@@ -628,6 +645,7 @@ private func makeListRowModifier(traits: ViewTraits, environment: EnvironmentVal
         && traits[ListRowBackgroundTraitKey.self] == nil && traits[SwipeActionsTraitKey.self] == nil
         && traits[DeleteActionTraitKey.self] == nil && traits[MoveActionTraitKey.self] == nil
         && traits[TypeSelectEquivalentTraitKey.self] == nil
+    row.showsSelectionControl = showsSelectionControl
     row.rowInsets = traits.value(ListRowInsetsTraitKey.self)
     row.partialInsets = traits.value(ListRowPartialInsetsTraitKey.self)
     row.separator = traits.value(ListRowSeparatorTraitKey.self)
@@ -658,6 +676,7 @@ public struct List<SelectionValue: Hashable, Content: View>: View {
     @Environment(\.listStyleKind) private var styleKind
     @Environment(\.isSidebarColumn) private var isSidebarColumn
     @Environment(\.interfaceFamily) private var family
+    @Environment(\.editMode) private var editMode
 
     private var style: ResolvedListStyle {
         if family == .phone {
@@ -703,6 +722,9 @@ public struct List<SelectionValue: Hashable, Content: View>: View {
         Group {
             if style.isPhone {
                 _PhoneListScroll(content: content, style: style)
+                    .onChange(of: selection != nil && editMode?.wrappedValue.isEditing == true) { _, _ in
+                        selection?.select(nil)
+                    }
             } else {
                 ScrollView {
                     _ListRows(content: content, accessory: search?.field)
@@ -855,24 +877,25 @@ extension List {
 }
 
 extension List {
-    public init<Data: RandomAccessCollection, RowContent: View>(_ data: Data, selection: Binding<SelectionValue?>, @ViewBuilder rowContent: @escaping (Data.Element) -> RowContent) where Content == ForEach<Data, Data.Element.ID, RowContent>, Data.Element: Identifiable {
+    // Let bound collections use the editable initializer, including when editActions is omitted.
+    @_disfavoredOverload public init<Data: RandomAccessCollection, RowContent: View>(_ data: Data, selection: Binding<SelectionValue?>, @ViewBuilder rowContent: @escaping (Data.Element) -> RowContent) where Content == ForEach<Data, Data.Element.ID, RowContent>, Data.Element: Identifiable {
         self.content = ForEach(data, content: rowContent)
         self.selection = .optional(selection)
     }
 
-    public init<Data: RandomAccessCollection, ID: Hashable, RowContent: View>(_ data: Data, id: KeyPath<Data.Element, ID>, selection: Binding<SelectionValue?>, @ViewBuilder rowContent: @escaping (Data.Element) -> RowContent) where Content == ForEach<Data, ID, RowContent> {
+    @_disfavoredOverload public init<Data: RandomAccessCollection, ID: Hashable, RowContent: View>(_ data: Data, id: KeyPath<Data.Element, ID>, selection: Binding<SelectionValue?>, @ViewBuilder rowContent: @escaping (Data.Element) -> RowContent) where Content == ForEach<Data, ID, RowContent> {
         self.content = ForEach(data, id: id, content: rowContent)
         self.selection = .optional(selection)
     }
 }
 
 extension List where SelectionValue == Never {
-    public init<Data: RandomAccessCollection, RowContent: View>(_ data: Data, @ViewBuilder rowContent: @escaping (Data.Element) -> RowContent) where Content == ForEach<Data, Data.Element.ID, RowContent>, Data.Element: Identifiable {
+    @_disfavoredOverload public init<Data: RandomAccessCollection, RowContent: View>(_ data: Data, @ViewBuilder rowContent: @escaping (Data.Element) -> RowContent) where Content == ForEach<Data, Data.Element.ID, RowContent>, Data.Element: Identifiable {
         self.content = ForEach(data, content: rowContent)
         self.selection = nil
     }
 
-    public init<Data: RandomAccessCollection, ID: Hashable, RowContent: View>(_ data: Data, id: KeyPath<Data.Element, ID>, @ViewBuilder rowContent: @escaping (Data.Element) -> RowContent) where Content == ForEach<Data, ID, RowContent> {
+    @_disfavoredOverload public init<Data: RandomAccessCollection, ID: Hashable, RowContent: View>(_ data: Data, id: KeyPath<Data.Element, ID>, @ViewBuilder rowContent: @escaping (Data.Element) -> RowContent) where Content == ForEach<Data, ID, RowContent> {
         self.content = ForEach(data, id: id, content: rowContent)
         self.selection = nil
     }
