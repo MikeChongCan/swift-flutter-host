@@ -93,7 +93,10 @@ def config():
         app = workspace / "tests/gate0/app"
         flutter = workspace / "flutter"
         if not app.is_dir():
-            app, flutter = workspace / "consumer/app", workspace / "framework/flutter"
+            # The sparse Android archive job runs check-android outside
+            # GITHUB_WORKSPACE, in RUNNER_TEMP/check.
+            root = workspace if (workspace / "consumer/app").is_dir() else temp / "check"
+            app, flutter = root / "consumer/app", root / "framework/flutter"
         files = [("app/pubspec.yaml", app / "pubspec.yaml"),
                  ("app/pubspec.lock", app / "pubspec.lock"),
                  ("flutter/pubspec.yaml", flutter / "pubspec.yaml")]

@@ -92,6 +92,28 @@ class CacheCleanupTests(unittest.TestCase):
         path.write_bytes(data)
         return path
 
+    def test_sparse_checkout_uses_unpacked_android_consumer_for_gradle_key(self):
+        def key():
+            self.output.write_text("", encoding="utf-8")
+            self.cache.config()
+            return self.output.read_text(encoding="utf-8").splitlines()[0]
+
+        expected = key()
+        # The archive job checks out only the actions and versions. check-android
+        # unpacks both inputs under RUNNER_TEMP/check before restoring the cache.
+        root = self.runner_temp / "check"
+        (root / "consumer").mkdir(parents=True)
+        (root / "framework").mkdir()
+        self.app.rename(root / "consumer/app")
+        (self.workspace / "flutter").rename(root / "framework/flutter")
+        self.assertEqual(key(), expected)
+        wrapper = root / "consumer/app" / self.wrapper.relative_to(self.app)
+        wrapper.write_text("distributionUrl=gradle-9.6.0-bin.zip\n", encoding="utf-8")
+        self.assertNotEqual(key(), expected)
+        wrapper.unlink()
+        with self.assertRaisesRegex(ValueError, "missing Gradle wrapper version"):
+            key()
+
     def test_pack_and_restore_modules_without_wrapper_distributions(self):
         current = self.write_gradle_file(
             "wrapper/dists/gradle-9.5.0-all/hash/gradle-9.5.0-all/bin/gradle", b"current"
