@@ -116,18 +116,32 @@ parent's environment, and an older snapshot keeps its original values.
 ### Observation
 
 * `@Observable` reads in a body, a `ForEach` row or `GeometryReader` content use
-  `withObservationTracking`. The graph checks the rule's evaluation stamp on the main actor
+  `withObservationTracking`. On the pinned Swift runtime and Apple OS 27 or later
+  the engine observes `didSet`. Otherwise a frame could read the old value between
+  a background writer's `willSet` and its store, and miss the change. Older Apple
+  systems and compilers before Swift 6.4 only have the leading notification.
+  On those systems make UI model changes on the main actor.
+  The graph checks the rule's evaluation stamp on the main actor
   before invalidating the attribute. A new evaluation, rule replacement or removal retires
-  the old stamp, including for notifications already queued. Each evaluation also reads
+  the old stamp, including for notifications already queued. Each engine observation reads
   a private cancellation key. Releasing its lease publishes a change to that key, which
   ends the one-shot registration even on a model that never changes.
 * Nested tracking merges reads into the enclosing observer. A child must not fire
-  the parent or consume a caller's observation when it disappears. Before starting
-  the child's tracking, the engine records an independent marker in the enclosing
-  read set. The parent keeps the child's lease until its own tracking ends.
-  If an outside reader still holds the marker, the lease skips the private
-  notification. The marker owns no registrar. A retired callback has a stale
-  stamp and only a weak reference to its attribute.
+  the parent or consume a caller's observation when it disappears. The engine
+  marks each read set with its cancellation key. Swift keeps the first copy of
+  a key. A new copy retained on a nested read indicates an intervening app
+  tracker. If the tracker saw the parent's key, the parent uses a second key
+  read after the tracker returns. Engine parents keep their children's leases
+  until their own tracking ends.
+* When the app wraps a graph pull in its own tracker, the graph shares that
+  read set. A second one-shot on a silent model would outlive the app observer.
+  A marker in the caller's set holds a weak, stamped callback. When that set
+  ends, a surviving rule rechecks its inputs on demand. This can cause one
+  recheck if a different property in that set changed. A tracker created
+  inside a body around ordinary model reads keeps its own subscription.
+  If the page goes away inside the app's read, the private registrar survives
+  to the next main queue turn so Swift can finish installing the read first.
+  This keeps no page, rule or lease alive.
 * `ObservableObject`: `objectWillChange` invalidates every observing body (SwiftUI semantics).
   On platforms without Combine, `State/CombineShim.swift` provides `ObservableObject`,
   `@Published`, `AnyCancellable`.

@@ -41,40 +41,63 @@ func makeBodyAttribute<V, Body>(
 /// model never changes. The evaluation owns this key until it is replaced,
 /// invalidated by the model, or destroyed.
 private struct ObservationEnd: Observable, Sendable {
+    static let marker: KeyPath<ObservationEnd, Bool> & Sendable = \Self.[ObservationReader.marker]
     let registrar = ObservationRegistrar()
     var key: Bool { false }
     subscript(_ reader: ObservationReader) -> Bool { false }
     func include(_ reader: ObservationReader) { registrar.access(self, keyPath: \Self.[reader]) }
-    func read() { registrar.access(self, keyPath: \.key) }
-    func cancel() { registrar.willSet(self, keyPath: \.key) }
+    func hasOutsideReader(unique: Bool = false) -> Bool {
+        // A read set keeps the first occurrence of a key. An engine parent
+        // already has its marker. Only an intervening caller keeps a new one.
+        weak var probe: ObservationReader?
+        do {
+            let reader = unique ? ObservationReader({}) : ObservationReader()
+            probe = reader
+            include(reader)
+        }
+        return probe != nil
+    }
+    func read(_ path: KeyPath<Self, Bool>) { registrar.access(self, keyPath: path) }
+    func cancel(_ path: KeyPath<Self, Bool>) { registrar.withMutation(of: self, keyPath: path) {} }
 }
 
 /// Swift merges nested reads into every enclosing observation. Record a
 /// marker in the enclosing read set only. It must not own the registrar
 /// tracked by that same read set, even indirectly through the lease.
 private final class ObservationReader: Hashable, Sendable {
-    static func == (lhs: ObservationReader, rhs: ObservationReader) -> Bool { lhs === rhs }
-    func hash(into hasher: inout Hasher) { hasher.combine(ObjectIdentifier(self)) }
+    static let marker = ObservationReader()
+    private let ended: (@Sendable () -> Void)?
+
+    init(_ ended: (@Sendable () -> Void)? = nil) { self.ended = ended }
+    deinit { ended?() }
+
+    static func == (lhs: ObservationReader, rhs: ObservationReader) -> Bool {
+        lhs === rhs || (lhs.ended == nil && rhs.ended == nil)
+    }
+    func hash(into hasher: inout Hasher) {
+        if ended != nil { hasher.combine(ObjectIdentifier(self)) }
+    }
 }
 
 @MainActor
 private final class ObservationLease {
     static var current: ObservationLease?
     let end = ObservationEnd()
-    private weak var reader: ObservationReader?
-    private var children: [ObservationLease] = []
-
-    init() {
-        let reader = ObservationReader()
-        self.reader = reader
-        end.include(reader)
-        // Retire nested registrations after the parent's read set is gone.
-        Self.current?.children.append(self)
-    }
+    var children: [ObservationLease] = []
+    var sharedMarker = false
 
     deinit {
-        // Never publish into an enclosing observation owned by the caller.
-        if reader == nil { end.cancel() }
+        if sharedMarker {
+            // A page can go away before the caller returns from its read.
+            // Swift installs its callbacks on return. Dropping a registrar
+            // first strands them. A fresh key also detects the same read.
+            if end.hasOutsideReader(unique: true) {
+                DispatchQueue.main.async { [end] in withExtendedLifetime(end) {} }
+            }
+            end.cancel(\.key)
+        } else {
+            end.cancel(ObservationEnd.marker)
+        }
     }
 }
 
@@ -82,18 +105,43 @@ private final class ObservationLease {
 func observingChanges<R>(invalidating attribute: AnyAttribute, _ body: () -> R) -> R {
     let parent = ObservationLease.current
     let lease = ObservationLease()
-    ObservationLease.current = lease
     defer { ObservationLease.current = parent }
-    return withObservationTracking({
+    func read() -> R {
+        lease.end.read(ObservationEnd.marker)
         let result = body()
-        lease.end.read()
+        // Only a caller nested inside the rule also read its marker. Use
+        // a separate cancellation key after that caller has returned.
+        if lease.sharedMarker { lease.end.read(\.key) }
         return result
-    }, onChange: { [stamp = attribute.observeCurrentRule(lease), weak attribute, weak lease,
-                    witness = attribute.graph.observationProbe?.record(attribute)] in
+    }
+    let changed: @Sendable () -> Void = { [stamp = attribute.observeCurrentRule(lease), weak attribute, weak lease,
+                                          witness = attribute.graph.observationProbe?.record(attribute)] in
         defer { withExtendedLifetime(witness) {} }
         // The lease is already gone when its own cancellation key fires.
         if let stamp, lease != nil { invalidateOnMain(attribute, observedAt: stamp) }
-    })
+    }
+    // Once the caller has a copy of this parent's marker, a second child
+    // would see a duplicate in either scope. Share the rest of this read.
+    if parent?.sharedMarker == true || (parent ?? lease).end.hasOutsideReader() {
+        // The caller already tracks the model. A second registration cannot
+        // be cancelled without firing that caller. Recheck a still-live rule
+        // when the caller releases its one-shot read set.
+        parent?.sharedMarker = true
+        lease.sharedMarker = true
+        ObservationLease.current = nil
+        lease.end.include(ObservationReader(changed))
+        return body()
+    }
+    parent?.children.append(lease)
+    ObservationLease.current = lease
+    #if compiler(>=6.4)
+    if #available(macOS 27, iOS 27, tvOS 27, watchOS 27, visionOS 27, *) {
+        // A frame can run after a background willSet but before the new value
+        // is readable. Wait for the write so that frame cannot consume the change.
+        return withObservationTracking(options: .didSet, read) { _ in changed() }
+    }
+    #endif
+    return withObservationTracking(read, onChange: changed)
 }
 
 nonisolated func invalidateOnMain(_ attribute: AnyAttribute?, observedAt stamp: UInt64? = nil) {
