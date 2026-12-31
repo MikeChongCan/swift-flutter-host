@@ -288,3 +288,34 @@ struct MaskBoundsScreen: View {
         }
     }
 }
+
+/// Two independent animations. Only the button changes what a reader hears.
+struct SemanticsIdleScreen: View {
+    @State private var changed = false
+
+    var body: some View {
+        List {
+            HStack(spacing: 16) {
+                ProgressView()
+                RotatingArrow()
+                Text("Working")
+            }
+            Button("Change label") { changed = true }
+                .accessibilityLabel(Text(changed ? "Updated" : "Change label"))
+                .accessibilityIdentifier("change-label")
+        }
+    }
+
+    // Start with the row. A lazy list may mount it after the page appears.
+    private struct RotatingArrow: View {
+        @State private var rotating = false
+
+        var body: some View {
+            Image(systemName: "arrow.up")
+                .rotationEffect(.degrees(rotating ? 360 : 0))
+                .animation(.linear(duration: 1).repeatForever(autoreverses: false), value: rotating)
+                .accessibilityHidden(true)
+                .onAppear { rotating = true }
+        }
+    }
+}

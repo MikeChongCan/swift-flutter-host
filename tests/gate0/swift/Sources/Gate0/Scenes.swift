@@ -5,7 +5,7 @@ import Foundation
 import Observation
 import _SwiftUICore
 
-enum SceneNumber: Int32 { case texts = 0, life, deep, fields, look, services, notify, foundation, activities, media, session2, sheet, sheetNoDate, sheetPlain, longList, audioAuthentication, restoration, transfers, fieldBounds, largeTitle, lazyRows, lazyList, rowActions, menuNavigation, maskBounds, backgroundTask, sectionHeader, stressGrid, stressChart, stressMap, stressChat, stressEditor, stressSheets, stressTabs, stressRotation, restorationEntries, outline, stressLinks, picker }
+enum SceneNumber: Int32 { case texts = 0, life, deep, fields, look, services, notify, foundation, activities, media, session2, sheet, sheetNoDate, sheetPlain, longList, audioAuthentication, restoration, transfers, fieldBounds, largeTitle, lazyRows, lazyList, rowActions, menuNavigation, maskBounds, backgroundTask, sectionHeader, stressGrid, stressChart, stressMap, stressChat, stressEditor, stressSheets, stressTabs, stressRotation, restorationEntries, outline, stressLinks, picker, semanticsIdle }
 
 @MainActor func makeScene(_ number: Int32, _ backend: any RenderBackend) -> ViewGraph {
     switch SceneNumber(rawValue: number) {
@@ -63,6 +63,7 @@ enum SceneNumber: Int32 { case texts = 0, life, deep, fields, look, services, no
         #else
         preconditionFailure("Media gate needs Android")
         #endif
+    case .semanticsIdle: return ViewGraph(rootView: SemanticsIdleScreen(), backend: backend)
     case .picker: return ViewGraph(rootView: PickerChecks(), backend: backend)
     case .activities: return ViewGraph(rootView: ActivityChecks(), backend: backend)
     case .notify:

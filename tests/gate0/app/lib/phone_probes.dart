@@ -19,6 +19,7 @@ part 'stress_drawing.dart';
 part 'stress_text.dart';
 
 final phoneProbes = <String, Future<void> Function()>{
+  'semantics-idle': () => _run('semantics-idle', TestScene.semanticsIdle, _semanticsIdle),
   'stress-links': () => _stress('stress-links', TestScene.stressLinks, _stressLinks),
   'stress-grid': () => _stress('stress-grid', TestScene.stressGrid, _stressGrid),
   'stress-chart': () => _stress('stress-chart', TestScene.stressChart, _stressChart),
@@ -89,6 +90,67 @@ void _visitBounds(RenderView view, void Function(SemanticsNode node, Rect screen
     });
   }
   if (root != null) visit(root, Matrix4.identity(), Rect.zero);
+}
+
+Future<void> _semanticsIdle(SwiftHost host, _Check check) async {
+  final binding = WidgetsBinding.instance;
+  final semantics = binding.ensureSemantics();
+  final view = binding.renderViews.single;
+  SemanticsNode button() {
+    final hits = <SemanticsNode>[];
+    _visitBounds(view, (node, screen, _) {
+      if (node.identifier == 'change-label' && !screen.isEmpty && !node.flagsCollection.isHidden) hits.add(node);
+    });
+    return hits.single;
+  }
+
+  try {
+    await gate.frame();
+    final owner = view.owner!.semanticsOwner!;
+    final target = button();
+    final nodes = host.scene.nodes.values;
+    final spinner = nodes.singleWhere((n) => n.shape?.stroke != null && n.frame.size == const Size.square(20));
+    final arrow = nodes.singleWhere((n) => n.kind == NodeKind.symbol);
+    final viewport = Offset.zero & (view.flutterView.physicalSize / view.flutterView.devicePixelRatio);
+    bool visible(SceneNode node) => node.visibleOpacity > 0 && viewport.overlaps(_bounds(node));
+    check('initial', target.label == 'Change label' && target.getSemanticsData().hasAction(SemanticsAction.tap) &&
+        visible(spinner) && visible(arrow), 'label=${target.label} arc=${_bounds(spinner)} arrow=${_bounds(arrow)}');
+
+    // SemanticsOwner notifies listeners after submitting an update to the
+    // platform. Count submissions, independently of paints and scene batches.
+    var updates = 0, frames = 0, arcs = 0, turns = 0;
+    void count() => updates++;
+    owner.addListener(count);
+    try {
+      var arc = spinner.shape!.path.getBounds(), rotation = arrow.toScene.entry(0, 0);
+      final clock = Stopwatch()..start();
+      while (clock.elapsed < const Duration(seconds: 5)) {
+        await gate.frame();
+        frames++;
+        final next = spinner.shape!.path.getBounds(), angle = arrow.toScene.entry(0, 0);
+        if (next != arc) arcs++;
+        if (angle != rotation) turns++;
+        arc = next;
+        rotation = angle;
+      }
+      check('motion', arcs >= 30 && turns >= 30 && visible(spinner) && visible(arrow),
+          'frames=$frames arcChanges=$arcs rotationChanges=$turns');
+      check('idle', updates == 0, 'updates=$updates ms=${clock.elapsedMilliseconds}');
+      updates = 0;
+      owner.performAction(target.id, SemanticsAction.tap);
+      // Include subsequent animation frames to catch a repeated submission.
+      for (var i = 0; i < 12; i++) {
+        await gate.frame();
+      }
+      final after = button();
+      check('label', updates == 1 && after.id == target.id && after.label == 'Updated' && host.scene.reports.isEmpty,
+          'updates=$updates label=${after.label} reports=${host.scene.reports}');
+    } finally {
+      owner.removeListener(count);
+    }
+  } finally {
+    semantics.dispose();
+  }
 }
 
 Map<String, _EditorBounds> _semanticsBounds(RenderView view) {

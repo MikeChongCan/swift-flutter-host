@@ -10,6 +10,12 @@ adb logcat -v brief GATE:I '*:S'
 
 After `DONE`, stop logcat and repeat with `probe=mask-bounds`, `probe=menu-navigation`, `probe=row-actions`, `probe=outline`, `probe=large-title`, `probe=lazy-rows` and `probe=lazy-list` in turn. For the speed APK, use `dev.gate.gate0.speed/dev.gate.gate0.MainActivity` as the component.
 
+## `semantics-idle`
+
+Start with `cold=semantics-idle`. Leave the screen untouched. The spinner and arrow must both move while the list stays in place. The probe enables semantics, waits for the first tree and then counts Flutter's submissions to the platform for five seconds. It requires at least 30 changes to each drawing and **zero** submissions. It then activates **Change label** through accessibility and checks the next 12 frames. The same button must now read **Updated**, with **one** submission. Expect `GATE semantics-idle DONE 4/4`.
+
+For a separate Android check, watch accessibility events while the drawings keep moving after `DONE`. The window should become idle and a hierarchy dump should finish. The button still displays **Change label** and its accessibility label is **Updated**.
+
 ## `picker`
 
 Use `cold=picker` in a fresh process. No tap or system picker is needed. A private provider supplies the files. Only the document cases use a 1.5 second idle limit. Expect `GATE picker DONE 8/8`.
