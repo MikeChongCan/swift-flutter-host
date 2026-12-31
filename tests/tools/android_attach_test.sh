@@ -12,6 +12,7 @@ for variant in debug packaged; do
   sed -n '/^import /p' "$resources"
   cat <<'JAVA'
 import java.io.File;
+import java.nio.ByteBuffer;
 import java.util.Locale;
 import java.util.ArrayDeque;
 import java.nio.charset.StandardCharsets;
@@ -22,6 +23,36 @@ class SwiftHostPlugin {
   static class FlutterView {
     boolean highlighted = true;
     void setDefaultFocusHighlightEnabled(boolean enabled) { highlighted = enabled; }
+  }
+  static class ViewTreeObserver {
+    interface OnWindowFocusChangeListener { void onWindowFocusChanged(boolean focused); }
+    OnWindowFocusChangeListener listener;
+    void addOnWindowFocusChangeListener(OnWindowFocusChangeListener value) {
+      if (listener != null) throw new AssertionError("duplicate window listener");
+      listener = value;
+    }
+    void removeOnWindowFocusChangeListener(OnWindowFocusChangeListener value) {
+      if (listener != value) throw new AssertionError("wrong window listener");
+      listener = null;
+    }
+  }
+  static class View {
+    boolean focused, served, visible;
+    int requests;
+    final ViewTreeObserver observer = new ViewTreeObserver();
+    final ArrayDeque<Runnable> posted = new ArrayDeque<>();
+    ViewTreeObserver getViewTreeObserver() { return observer; }
+    boolean hasWindowFocus() { return focused; }
+    void post(Runnable task) { posted.add(task); }
+    void removeCallbacks(Runnable task) { posted.remove(task); }
+    void drain() { while (!posted.isEmpty()) posted.remove().run(); }
+    void windowFocus(boolean value) {
+      focused = value;
+      if (observer.listener != null) observer.listener.onWindowFocusChanged(value);
+      // InputMethodManager serves the editor *after* window focus callbacks.
+      served = value;
+      if (!value) visible = false;
+    }
   }
   interface PluginRegistry {
     interface NewIntentListener { boolean onNewIntent(Intent intent); }
@@ -40,10 +71,9 @@ class SwiftHostPlugin {
     Intent getIntent() { return launch; }
     static final int FLUTTER_VIEW_ID = 42;
     FlutterView view;
-    Runnable posted;
+    final View decor = new View();
     FlutterActivity getWindow() { return this; }
-    FlutterActivity getDecorView() { return this; }
-    void post(Runnable task) { posted = task; }
+    View getDecorView() { return decor; }
     FlutterView findViewById(int id) { return id == FLUTTER_VIEW_ID ? view : null; }
   }
   static class Bundle {
@@ -84,7 +114,7 @@ class SwiftHostPlugin {
     FlutterActivity getActivity() { return owner; }
     void createView() {
       owner.view = new FlutterView();
-      if (owner.posted != null) owner.posted.run();
+      owner.decor.drain();
     }
   }
   static ActivityPluginBinding connected;
@@ -226,12 +256,19 @@ cat <<'JAVA'
     boolean isEmpty() { return false; }
     Locale get(int index) { return Locale.forLanguageTag("pt-BR"); }
   }
-  static class FlutterPluginBinding extends Context {
-    FlutterPluginBinding getFlutterEngine() { return this; }
-    FlutterRenderer getRenderer() { return new FlutterRenderer(); }
+  static class FlutterEngine extends Context {
+    static final java.util.Map<Long, FlutterEngine> engines = new java.util.HashMap<>();
+    FlutterEngine() { engines.put(id, this); }
+    static FlutterEngine engineForId(long number) { return engines.get(number); }
+    final TextInputChannel input = new TextInputChannel();
+    TextInputChannel getTextInputChannel() { return input; }
     static long serial;
     final long id = ++serial;
     long getEngineId() { return id; }
+  }
+  static class FlutterPluginBinding extends FlutterEngine {
+    FlutterPluginBinding getFlutterEngine() { return this; }
+    FlutterRenderer getRenderer() { return new FlutterRenderer(); }
     Context getApplicationContext() { return this; }
   }
   static class Looper {
@@ -290,6 +327,7 @@ JAVA
     static void w(String tag, String message) { throw new AssertionError(message); }
     static void i(String tag, String message) { loadedLog = tag + " " + message; }
     static void e(String tag, String message, Throwable error) {}
+    static void e(String tag, String message) { throw new AssertionError(message); }
   }
   static class System {
     static void loadLibrary(String name) {
@@ -308,7 +346,62 @@ JAVA
   }
   static String libraryName(Object context) { return "test"; }
   static int folders, registrations, refreshes, localeWrites;
-  static class TextChannel { static void engineEnded(long id) {} static void register() { registrations++; } }
+  // Exercise the real direct text channel. Only the codec, Flutter's input
+  // plugin and the window are test doubles.
+  static class Handler {
+    Handler(int looper) {}
+    void postAtFrontOfQueue(Runnable task) { throw new AssertionError("unexpected edit"); }
+  }
+  static class MethodCall {
+    final String method;
+    final Object arguments;
+    MethodCall(String name, Object args) { method = name; arguments = args; }
+  }
+  interface MethodChannel {
+    interface Result {
+      void success(Object value);
+      void error(String code, String text, Object details);
+      void notImplemented();
+    }
+  }
+  static class JSONMethodCodec {
+    static final JSONMethodCodec INSTANCE = new JSONMethodCodec();
+    MethodCall decodeMethodCall(ByteBuffer data) {
+      return new MethodCall("TextInput." + StandardCharsets.UTF_8.decode(data), null);
+    }
+    ByteBuffer encodeSuccessEnvelope(Object result) { return ByteBuffer.allocate(1); }
+    ByteBuffer encodeErrorEnvelope(Object code, Object text, Object details) { throw new AssertionError(text); }
+  }
+  static class TextInputChannel {
+    final TextInputChannel parsingMethodHandler = this;
+    View window;
+    boolean client;
+    void onMethodCall(MethodCall call, MethodChannel.Result result) {
+      switch (call.method) {
+        case "TextInput.setClient" -> client = true;
+        case "TextInput.clearClient" -> client = false;
+        case "TextInput.hide" -> window.visible = false;
+        case "TextInput.show" -> {
+          window.requests++;
+          if (client && window.focused && window.served) window.visible = true;
+        }
+      }
+      result.success(null);
+    }
+  }
+  static void text(FlutterEngine engine, String method) {
+    if (TextChannel.send(engine.id, StandardCharsets.UTF_8.encode(method), false) == null)
+      throw new AssertionError("text channel lost its engine");
+  }
+JAVA
+  src=flutter/android/src/main/java
+  sed -n '/^public final class DirectTextInput /,$p' "$src/io/flutter/embedding/engine/systemchannels/DirectTextInput.java" |
+    sed 's/^public final class /static final class /'
+  sed -n '/^final class TextChannel /,$p' "$src/dev/swift_host/TextChannel.java" |
+    sed 's/^final class /static final class /; /@Keep/d; /static void session(/,/^  }/d;
+      s/native void register();/void register() { registrations++; }/;
+      s/native void engineEnded(long engine);/void engineEnded(long engine) {}/'
+  cat <<'JAVA'
   static class Notifications extends Activities { static void sceneReady() {} static void attach(ActivityPluginBinding binding) {} static void refresh(Object context) { refreshes++; } }
 JAVA
   sed -n '/^final class PackageResources /,$p' "$resources" | sed 's/^final class /static final class /'
@@ -346,6 +439,16 @@ JAVA
     a.onAttachedToActivity(activity);
     activity.listener.onRestoreInstanceState(null);
     select(a);
+    activity.createView();
+    View window = first.input.window = activity.owner.decor;
+    text(first, "setClient");
+    text(first, "show");
+    if (window.visible) throw new AssertionError("keyboard before window focus");
+    window.windowFocus(true);
+    window.drain();
+    if (!window.visible) throw new AssertionError("focused field lost its early keyboard request, attempts=" + window.requests);
+    text(first, "clearClient");
+    text(first, "hide");
     if (chosen != (tasks ? first.id : 0)) throw new AssertionError("task engine missing");
     if (SceneState.restore(12) != null) throw new AssertionError("fresh scene reused state");
     Bundle empty = new Bundle();
