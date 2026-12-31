@@ -33,7 +33,9 @@ An app with a custom agent must resolve any manifest conflict in its own applica
 
 `UserDefaults.didChangeNotification` posts once after each `set(_:forKey:)` and `removeObject(forKey:)` call to standard or suite defaults, including repeated writes and removing a missing key. The notification uses the mutated instance as its object and is posted on the writer's thread. Replacing or removing a persistent domain sends one notification. `@AppStorage` also refreshes after writes through a different instance for the same suite. These notifications cover writes in the current process.
 
-On Android the engine redirects Foundation's absolute preferences directory to `Library/Preferences` under the app's private home. A write or removal synchronizes the affected domain before returning, including named suites. Android can kill the process without a last lifecycle callback. A failure to save is logged. Avoid writing large values or updating defaults every frame. A value lost before the fix cannot be recovered from disk.
+On Android the engine redirects Foundation's absolute preferences directory to `Library/Preferences` under the app's private home. Each `UserDefaults.set` writes and syncs the **whole domain on the calling thread**, even when only one key changes. Removals and named suites also sync before returning. Android can kill the process without a final lifecycle callback. The host logs a failure to save. A value lost before the fix cannot be recovered from disk.
+
+Keep large values out of defaults. For a continuous control such as a slider, update local `@State` while the user drags. Save the final value to `@AppStorage` or `UserDefaults` once at the end of the gesture.
 
 An activity and a background process share a file lock while Foundation merges changed keys and saves the result. The engine checks the length of the new file and syncs it before renaming it over the previous file. An interrupted or short write leaves the old file readable. Each setter is separate. Use a database when several updates must commit together. A process with cached defaults can call `synchronize()` to refresh them.
 
@@ -46,6 +48,16 @@ Android Flutter builds and the standalone engine's static builds wrap the Swift 
 For an Android check, launch Gate 0 with the string extra `cold=defaults-write-1234`. Wait for `GATE defaults DONE 2/2`, then kill the process without clearing app data. Launch with `cold=defaults-read-1234`. Expect `GATE defaults DONE 6/6` in a new process. Use a new marker of one to eight digits starting with 1–9 for each pair. Repeat with the other build configuration.
 
 For latency, run a release build of Gate 0 with `cold=defaults-cost`. It prepares separate 5-key and 200-key suites and times 200 changed values in each on the main thread. It then writes through `AppStorage` in the larger suite once per frame for 60 frames. It prints the median, nearest-rank 95th percentile and maximum setter time in milliseconds. Preparation and verification are outside the timer. After each run it reads the file directly and checks every key, including the last change. Expect `GATE defaults-cost DONE 3/3`.
+
+These measurements come from one Pixel 3 XL. The two release builds alternated for three cold starts each. Times are milliseconds per set. Slower storage can take longer.
+
+| Main-thread write | Previous median | Median with locking and replacement | Highest p95 with locking and replacement |
+|---|---:|---:|---:|
+| `UserDefaults`, 5 keys | 0.36 | 0.56 | 0.8 |
+| `UserDefaults`, 200 keys | 2.14 | 2.31 | 3.0 |
+| `AppStorage`, 200 keys, one change per frame | 3.35 | 3.82 | 4.2 |
+
+One write in the 200-key test took 28.6 ms. Both builds rewrote the whole domain. The added median time was 0.17 to 0.47 ms.
 
 The slider count measures missed display intervals across the 60 writes. The test compares consecutive frame timestamps with the display refresh period and includes the interval after the final update. The count includes work elsewhere in those frames. Compare repeated launches on the same device at the same refresh rate.
 
