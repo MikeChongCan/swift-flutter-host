@@ -27,6 +27,7 @@ class MainActivity : FlutterActivity() {
     private var connection: InputConnection? = null
     private var engine = 0
     private var selection = 0
+    private var keyboard: KeyboardProbe? = null
 
     override fun startActivityForResult(intent: Intent, requestCode: Int) {
         val probe = this.intent.getStringExtra("cold") == "picker"
@@ -50,9 +51,24 @@ class MainActivity : FlutterActivity() {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         // The phone's keyboard stays away: the test types through Flutter's own InputConnection and must be the only one.
-        if (intent.getStringExtra("cold") != "session2") {
-            window.addFlags(WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM)
+        when (intent.getStringExtra("cold")) {
+            "late-keyboard" -> {
+                keyboard = KeyboardProbe(findViewById(android.R.id.content), engine)
+                keyboard?.start()
+            }
+            "session2" -> Unit
+            else -> window.addFlags(WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM)
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        if (intent.dataString == "gate-view://late-keyboard") keyboard?.start()
+        super.onNewIntent(intent)
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) keyboard?.check()
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -93,6 +109,10 @@ class MainActivity : FlutterActivity() {
                 "engines" -> result.success(events.takeLast(2).joinToString())
                 "script" -> run(call.arguments as List<Map<String, Any>>, result)
                 "accessibilityNodes" -> result.success(accessibilityNodes(call.arguments<List<Int>>().orEmpty()))
+                "keyboardFocus" -> {
+                    keyboard?.focused(call.arguments as Int)
+                    result.success(null)
+                }
                 "fieldKeyboard" -> {
                     window.clearFlags(WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM)
                     result.success(null)
@@ -149,6 +169,7 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        keyboard?.dispose()
         // In here the engine ends and tells its plugins.
         super.onDestroy()
         events += "end $engine"

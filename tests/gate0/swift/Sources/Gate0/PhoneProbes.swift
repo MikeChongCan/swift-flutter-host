@@ -319,3 +319,27 @@ struct SemanticsIdleScreen: View {
         }
     }
 }
+
+/// A shortcut can open the editor before Android gives this window input focus.
+struct LateKeyboardScreen: View {
+    @State private var draft = ""
+    @State private var links = 0
+    @FocusState private var editing: Bool
+
+    var body: some View {
+        VStack(spacing: 16) {
+            Text("Links \(links)")
+            TextField("Draft", text: $draft)
+                .textFieldStyle(.roundedBorder)
+                .focused($editing)
+            Text(editing ? "Focused" : "Idle")
+            Button("End editing") { editing = false }
+        }
+        .padding()
+        .onOpenURL { url in
+            guard url.absoluteString == "gate-view://late-keyboard" else { return }
+            links += 1
+            editing = true
+        }
+    }
+}

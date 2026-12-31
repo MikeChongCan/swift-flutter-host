@@ -14,6 +14,7 @@ import 'device_audio.dart';
 import 'foreground_http.dart';
 import 'gate.dart';
 import 'http_policy.dart';
+import 'late_keyboard.dart';
 import 'local_network.dart';
 import 'long_list.dart';
 import 'phone_probes.dart';
@@ -47,6 +48,10 @@ Future<void> main() async {
 Future<void> _run() async {
   try {
     final kind = await Gate.cold();
+    if (Platform.isAndroid && kind == 'late-keyboard') {
+      await lateKeyboard();
+      return;
+    }
     if (Platform.isAndroid && kind == 'picker') {
       await gate.show(TestScene.picker);
       gate.result.value = '';

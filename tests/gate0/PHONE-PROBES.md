@@ -10,6 +10,30 @@ adb logcat -v brief GATE:I '*:S'
 
 After `DONE`, stop logcat and repeat with `probe=mask-bounds`, `probe=menu-navigation`, `probe=row-actions`, `probe=outline`, `probe=large-title`, `probe=lazy-rows` and `probe=lazy-list` in turn. For the speed APK, use `dev.gate.gate0.speed/dev.gate.gate0.MainActivity` as the component.
 
+## `late-keyboard`
+
+Use an Android 11 or later phone with a software keyboard enabled. Each VIEW opens **Draft** through SwiftUI's `onOpenURL`. Only that handler sets `@FocusState`. The probe checks the focused editor and reads `WindowInsets.Type.ime()` from the window. A caret alone cannot pass. Expect `focus PASS`, `ime PASS visible=true` and `GATE late-keyboard DONE 2/2` within five seconds of each start.
+
+Start with a cold process.
+
+```sh
+adb shell am start -S -W -n dev.gate.gate0/.MainActivity -a android.intent.action.VIEW -d gate-view://late-keyboard -f 0x10000000 --es cold late-keyboard
+```
+
+After DONE, press Back once to close the keyboard. Keep the process alive and launch again with the flags Android adds to a manifest shortcut.
+
+```sh
+adb shell am start -W -n dev.gate.gate0/.MainActivity -a android.intent.action.VIEW -d gate-view://late-keyboard -f 0x1000c000 --es cold late-keyboard
+```
+
+The PID should stay the same and the engine number should change. A different PID means another cold start. For the same-window comparison, tap **End editing**, wait until the keyboard closes and run the next command. Expect the same PID and engine and the next link number.
+
+```sh
+adb shell am start -W -n dev.gate.gate0/.MainActivity -a android.intent.action.VIEW -d gate-view://late-keyboard -f 0x10000000 --es cold late-keyboard
+```
+
+While the keyboard is visible, switch away and return, then rotate the window. Check that typing still works. Dismiss the keyboard with Back and repeat. It should stay closed even if the cursor remains. Tap **Draft** to reopen it. After **End editing**, leaving and returning must keep it closed.
+
 ## `semantics-idle`
 
 Start with `cold=semantics-idle`. Leave the screen untouched. The spinner and arrow must both move while the list stays in place. The probe enables semantics, waits for the first tree and then counts Flutter's submissions to the platform for five seconds. It requires at least 30 changes to each drawing and **zero** submissions. It then activates **Change label** through accessibility and checks the next 12 frames. The same button must now read **Updated**, with **one** submission. Expect `GATE semantics-idle DONE 4/4`.
