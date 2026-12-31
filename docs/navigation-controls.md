@@ -2,6 +2,10 @@
 
 ## Navigation
 
+An inline phone title stays centered in the bar when it fits. A long title can shift or
+truncate to leave eight points between the text and the adjacent toolbar actions.
+The spacing applies to the title only. Principal controls keep their available width.
+
 In a regular-width phone layout, each visible `NavigationSplitView` column has its own navigation
 bar. Set `navigationBarTitleDisplayMode(.inline)` on the column content to center the title in
 that bar. A nested `NavigationStack` is optional.

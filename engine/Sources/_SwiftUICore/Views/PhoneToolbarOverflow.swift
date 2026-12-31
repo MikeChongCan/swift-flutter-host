@@ -95,6 +95,7 @@ enum PhoneToolbarSlot: LayoutValueKey {
 /// from either side of the bar. The controls stay mounted when space changes.
 struct PhoneToolbarOverflowLayout: Layout {
     let titleLeads: Bool
+    let titleGap: CGFloat
     let hasSuppliedMenu: Bool
     let selection: PhoneToolbarOverflowSelection
     private var stack: HStackLayout { HStackLayout(spacing: 8) }
@@ -131,15 +132,18 @@ struct PhoneToolbarOverflowLayout: Layout {
         let leftFlexes = left.contains(where: \.isSpacer)
         let rightFlexes = right.contains(where: \.isSpacer)
         let centerWidth = groups.center.map { subviews[$0].sizeThatFits(.unspecified).width } ?? 0
-        let spare = max(0, bounds.width - idealLeft - idealRight - centerWidth)
+        // Reserve the title's clearance before a flexible spacer consumes the spare width.
+        let leftGap = left.last?.isSpacer == false ? titleGap : 0
+        let rightGap = right.first?.isSpacer == false ? titleGap : 0
+        let spare = max(0, bounds.width - idealLeft - idealRight - centerWidth - leftGap - rightGap)
         let flexibleShare = leftFlexes && rightFlexes ? spare / 2 : spare
         let leftWidth = min(idealLeft + (leftFlexes ? flexibleShare : 0), max(bounds.width / 2, bounds.width - idealRight))
         let rightWidth = min(idealRight + (rightFlexes ? flexibleShare : 0), bounds.width - leftWidth)
         let leftSize = placeGroup(left, limit: leftWidth, bounds: bounds, alignedRight: false, cache: &leftCache)
         let rightSize = placeGroup(right, limit: rightWidth, bounds: bounds, alignedRight: true, cache: &rightCache)
         if let center = groups.center {
-            placePhoneBarCenter(subviews[center], in: bounds, leftWidth: leftSize.width, rightWidth: rightSize.width,
-                                titleLeads: titleLeads)
+            placePhoneBarCenter(subviews[center], in: bounds, leftWidth: leftSize.width + leftGap,
+                                rightWidth: rightSize.width + rightGap, titleLeads: titleLeads)
         }
     }
 
