@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 import 'dart:ui' show SemanticsAction, Tristate;
 
 import 'package:flutter/foundation.dart' show listEquals;
@@ -10,6 +11,7 @@ import 'package:swift_host/swift_host.dart';
 import 'gate.dart';
 
 final phoneProbes = <String, Future<void> Function()>{
+  'mask-bounds': () => _run('mask-bounds', TestScene.maskBounds, _maskBounds),
   'menu-navigation': () => _run('menu-navigation', TestScene.menuNavigation, _menuNavigation),
   'row-actions': () => _run('row-actions', TestScene.rowActions, _rowActions),
   'field-bounds': () => _run('field-bounds', TestScene.fieldBounds, _fields),
@@ -80,6 +82,54 @@ Map<String, _EditorBounds> _semanticsBounds(RenderView view) {
 Rect _readRect(Object? data) {
   final sides = (data as List).cast<num>();
   return Rect.fromLTRB(sides[0].toDouble(), sides[1].toDouble(), sides[2].toDouble(), sides[3].toDouble());
+}
+
+Future<void> _maskBounds(SwiftHost host, _Check check) async {
+  Future<void> sample(String phase, bool moved) async {
+    final plate = host.scene.nodes.values.singleWhere((node) =>
+        node.kind == NodeKind.color && node.frame.size == const Size(200, 96));
+    final origin = _bounds(plate).topLeft;
+    const width = 200, height = 192;
+    final recorder = ui.PictureRecorder();
+    final canvas = Canvas(recorder)..translate(-origin.dx, -origin.dy);
+    host.scene.paint(canvas);
+    final picture = recorder.endRecording();
+    try {
+      final image = await picture.toImage(width, height);
+      try {
+        final data = (await image.toByteData(format: ui.ImageByteFormat.rawRgba))!;
+        int pixel(int x, int y) => data.getUint32(4 * (y * width + x)) >> 8;
+        bool near(int rgb, int expected) => const [16, 8, 0].every((shift) =>
+            (((rgb >> shift) & 255) - ((expected >> shift) & 255)).abs() <= 6);
+        final red = moved ? 142 : 58, blue = moved ? 56 : 144;
+        final solid = pixel(red - 16, 24), half = pixel(red + 16, 24);
+        check('$phase-alpha', near(solid, 0xff0000) && near(half, 0x800000), [solid, half]);
+        final clear = [pixel(red - 40, 24), pixel(red + 40, 24), pixel(200 - red, 24)];
+        check('$phase-clip', clear.every((p) => near(p, 0)), clear);
+        final offset = [pixel(blue, 72), pixel(200 - blue, 72), pixel(100, 72), pixel(blue, 84)];
+        check('$phase-offset', near(offset.first, 0x0000ff) && offset.skip(1).every((p) => near(p, 0)), offset);
+
+        var circles = 0;
+        for (var row = 0; row < 4; row++) {
+          for (var column = 0; column < 8; column++) {
+            final x = 16 + 24 * column, y = 124 + 20 * row;
+            final expected = (row + column).isEven == moved ? 128 : 255;
+            if (near(pixel(x, y), expected << 8) && near(pixel(x - 8, y), 0)) circles++;
+          }
+        }
+        check('$phase-grid', circles == 32, '$circles/32');
+      } finally {
+        image.dispose();
+      }
+    } finally {
+      picture.dispose();
+    }
+  }
+
+  await sample('initial', false);
+  await _tap(gate.button('Move masks'));
+  await gate.frame();
+  await sample('moved', true);
 }
 
 Future<void> _menuNavigation(SwiftHost host, _Check check) async {

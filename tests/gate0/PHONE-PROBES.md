@@ -8,7 +8,11 @@ adb shell am start -S -W -n dev.gate.gate0/.MainActivity --es cold "$probe"
 adb logcat -v brief GATE:I '*:S'
 ```
 
-After `DONE`, stop logcat and repeat with `probe=menu-navigation`, `probe=row-actions`, `probe=large-title`, `probe=lazy-rows` and `probe=lazy-list` in turn. For the speed APK, use `dev.gate.gate0.speed/dev.gate.gate0.MainActivity` as the component.
+After `DONE`, stop logcat and repeat with `probe=mask-bounds`, `probe=menu-navigation`, `probe=row-actions`, `probe=large-title`, `probe=lazy-rows` and `probe=lazy-list` in turn. For the speed APK, use `dev.gate.gate0.speed/dev.gate.gate0.MainActivity` as the component.
+
+## `mask-bounds`
+
+The probe samples the rendered scene before and after **Move masks**. A red strip has a solid left half and a half-bright right half. A blue rectangle moves the other way. Their old positions and the edges outside each mask stay black. All 32 green circles alternate brightness and keep their round outlines. Expect `GATE mask-bounds DONE 8/8`. The probe checks pixels. Measure GPU memory separately.
 
 ## `menu-navigation`
 

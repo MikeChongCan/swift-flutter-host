@@ -195,3 +195,47 @@ struct MenuNavigationScreen: View {
         }
     }
 }
+
+/// The first offset moves both layers. The second one moves only the mask.
+struct MaskBoundsScreen: View {
+    @State private var moved = false
+
+    var body: some View {
+        VStack(spacing: 20) {
+            ZStack {
+                Color.black
+                Color(red: 1, green: 0, blue: 0).frame(width: 96, height: 28)
+                    .mask {
+                        HStack(spacing: 0) {
+                            Color.white.frame(width: 32)
+                            Color.white.opacity(0.5).frame(width: 32)
+                        }
+                    }
+                    .offset(x: moved ? 42 : -42, y: -24)
+                Color(red: 0, green: 0, blue: 1).frame(width: 156, height: 30)
+                    .mask {
+                        Color.white.frame(width: 34, height: 16)
+                            .offset(x: moved ? -44 : 44)
+                    }
+                    .offset(y: 24)
+            }
+            .frame(width: 200, height: 96)
+
+            // Many small masks on the same frame exercise the cost of each layer.
+            VStack(spacing: 4) {
+                ForEach(0..<4) { row in
+                    HStack(spacing: 4) {
+                        ForEach(0..<8) { column in
+                            Color(red: 0, green: 1, blue: 0).frame(width: 20, height: 16)
+                                .mask { Circle().frame(width: 12, height: 12) }
+                                .opacity(((row + column).isMultiple(of: 2) == moved) ? 0.5 : 1)
+                        }
+                    }
+                }
+            }
+            .background(Color.black)
+            .accessibilityHidden(true)
+            Button("Move masks") { moved.toggle() }
+        }
+    }
+}
