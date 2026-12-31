@@ -9,6 +9,7 @@ import 'package:swift_host/swift_host.dart';
 
 import 'checks.dart';
 import 'cold.dart';
+import 'defaults_cost.dart';
 import 'device_audio.dart';
 import 'gate.dart';
 import 'http_policy.dart';
@@ -53,6 +54,10 @@ Future<void> _run() async {
     final probe = phoneProbes[kind];
     if (Platform.isAndroid && probe != null) {
       await probe();
+      return;
+    }
+    if (Platform.isAndroid && kind == 'defaults-cost') {
+      await profileDefaults(gate.defaultsCost, gate.log, (value) => gate.result.value = 'Slider $value / 60');
       return;
     }
     final defaults = RegExp(r'^defaults-(write|read)-([1-9][0-9]{0,7})$').firstMatch(kind ?? '');

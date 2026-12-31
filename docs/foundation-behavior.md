@@ -45,6 +45,10 @@ Android Flutter builds and the standalone engine's static builds wrap the Swift 
 
 For an Android check, launch Gate 0 with the string extra `cold=defaults-write-1234`. Wait for `GATE defaults DONE 2/2`, then kill the process without clearing app data. Launch with `cold=defaults-read-1234`. Expect `GATE defaults DONE 6/6` in a new process. Use a new marker of one to eight digits starting with 1–9 for each pair. Repeat with the other build configuration.
 
+For latency, run a release build of Gate 0 with `cold=defaults-cost`. It prepares separate 5-key and 200-key suites and times 200 changed values in each on the main thread. It then writes through `AppStorage` in the larger suite once per frame for 60 frames. It prints the median, nearest-rank 95th percentile and maximum setter time in milliseconds. Preparation and verification are outside the timer. After each run it reads the file directly and checks every key, including the last change. Expect `GATE defaults-cost DONE 3/3`.
+
+The slider count measures missed display intervals across the 60 writes. The test compares consecutive frame timestamps with the display refresh period and includes the interval after the final update. The count includes work elsewhere in those frames. Compare repeated launches on the same device at the same refresh rate.
+
 Android clock, time zone and day changes reach Swift through the Flutter host's main-queue drain. `UIApplication.significantTimeChangeNotification` uses `UIApplication.shared` as its object. A local date change also posts `.NSCalendarDayChanged`. The host checks the current date when an activity returns to the foreground, covering an app that was asleep at midnight.
 
 Objective-C key-value observing requires the Objective-C runtime. The AppKit host uses it to follow the window's first responder and title. SwiftUI model observation uses `@Observable` and `ObservableObject`, and `@AppStorage` uses the process's defaults notifications. Android's Foundation has no `NSObject.observe` or `NSKeyValueObservation`. The small `tests/foundation/kvo.swift` example checks this compiler boundary.
