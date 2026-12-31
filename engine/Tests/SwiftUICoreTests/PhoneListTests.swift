@@ -123,6 +123,41 @@ struct PhoneListTests {
         #expect(editor.allViews.contains { $0.accessibility?.actions.contains { $0.kind == .named("Move") } == true })
     }
 
+    @Test func transformedTraitsFollowSurvivingRowsAfterReordering() throws {
+        struct Rows: View {
+            let model: PhoneListRows
+            var body: some View {
+                let reversed = model.names.first == "B"
+                Form {
+                    ForEach(model.names, id: \.self) { name in Text(name) }
+                        .listRowSeparator(.hidden, edges: .top)
+                        .listRowSeparator(reversed ? .hidden : .automatic, edges: .bottom)
+                        .listRowInsets(.leading, reversed ? 32 : 20)
+                }
+            }
+        }
+        let rows = PhoneListRows()
+        rows.names = ["A", "B"]
+        let host = phone(Rows(model: rows))
+        let label = try #require(host.view(withText: "A"))
+        let initial = host.graph.graph.liveAttributeCount
+        let x = label.absoluteFrame.minX
+        for _ in 0..<5 {
+            #expect(separators(host).count == 1)
+            rows.names.reverse()
+            host.flush()
+            #expect(host.view(withText: "A") === label)
+            #expect(label.absoluteFrame.minX == x + 12)
+            #expect(separators(host).isEmpty)
+            rows.names.reverse()
+            host.flush()
+            #expect(host.view(withText: "A") === label)
+            #expect(label.absoluteFrame.minX == x)
+        }
+        let added = host.graph.graph.liveAttributeCount - initial
+        #expect(added == 0, "Retained \(added) attributes after reordering the same rows")
+    }
+
     @Test(arguments: [false, true])
     func footersKeepTheirInsetsAcrossLineCountsAndRowHeights(twoLines: Bool) throws {
         let note = twoLines ? "One\nTwo" : "One"

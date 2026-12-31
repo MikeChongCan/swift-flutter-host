@@ -167,12 +167,22 @@ private final class WrappedViewListElement: DeferredViewListElement {
     }
 }
 
-/// Type-keyed trait values (each an attribute so they can change without restructuring).
-public struct ViewTraits {
-    var values: [ObjectIdentifier: AnyAttribute] = [:]
+/// Trait reads depend on their source attributes, including through transforms.
+protocol ViewTraitValue<Value>: AnyObject {
+    associatedtype Value
+    @MainActor var value: Value { get }
+}
 
-    subscript<K: _ViewTraitKey>(key: K.Type) -> Attribute<K.Value>? {
-        get { values[ObjectIdentifier(key)] as? Attribute<K.Value> }
+extension Attribute: ViewTraitValue {}
+
+public struct ViewTraits {
+    private var values: [ObjectIdentifier: AnyObject] = [:]
+
+    subscript<K: _ViewTraitKey>(key: K.Type) -> (any ViewTraitValue<K.Value>)? {
+        get {
+            guard let value = values[ObjectIdentifier(key)] else { return nil }
+            return value as? any ViewTraitValue<K.Value>
+        }
         set { values[ObjectIdentifier(key)] = newValue }
     }
 

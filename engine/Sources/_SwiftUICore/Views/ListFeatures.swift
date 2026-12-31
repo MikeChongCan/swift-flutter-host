@@ -216,6 +216,24 @@ public struct ListItemTint: Sendable {
     public static let monochrome = ListItemTint(color: .secondary)
 }
 
+/// The element owns this chain. Reordering a list must not register a new
+/// attribute in the parent for every transformed trait of every row.
+private final class TransformedTrait<Key: _ViewTraitKey>: ViewTraitValue {
+    let previous: (any ViewTraitValue<Key.Value>)?
+    let modifier: _GraphValue<_TraitTransformModifier<Key>>
+
+    init(_ previous: (any ViewTraitValue<Key.Value>)?, _ modifier: _GraphValue<_TraitTransformModifier<Key>>) {
+        self.previous = previous
+        self.modifier = modifier
+    }
+
+    @MainActor var value: Key.Value {
+        var result = previous?.value ?? Key.defaultValue
+        modifier.value.transform(&result)
+        return result
+    }
+}
+
 /// Transforms a trait (combining several modifiers writing the same key).
 public struct _TraitTransformModifier<Key: _ViewTraitKey>: ViewModifier {
     let transform: (inout Key.Value) -> Void
@@ -227,14 +245,9 @@ public struct _TraitTransformModifier<Key: _ViewTraitKey>: ViewModifier {
 
     public static func _makeViewList(modifier: _GraphValue<Self>, inputs: _ViewListInputs, body: @escaping @MainActor (_ViewListInputs) -> _ViewListOutputs) -> _ViewListOutputs {
         let content = body(inputs)
-        let list = content.list.mapElements(in: inputs.subgraph) { element, scope in
+        let list = content.list.mapElements(in: inputs.subgraph) { element in
             var copy = element
-            let previous = element.traits[Key.self]
-            copy.traits[Key.self] = Attribute<Key.Value>(scope) {
-                var value = previous?.value ?? Key.defaultValue
-                modifier.attribute.value.transform(&value)
-                return value
-            }
+            copy.traits[Key.self] = TransformedTrait(element.traits[Key.self], modifier)
             return copy
         }
         return _ViewListOutputs(list: list)

@@ -60,7 +60,7 @@ extension ViewList {
             guard let actions = element.traits[SwipeActionsTraitKey.self] else { return element }
             var row = element
             row.make = { placement in
-                let modifier = actions.map(placement.subgraph) { SwipeActionsRegistration.interactions($0) }
+                let modifier = Attribute(placement.subgraph) { SwipeActionsRegistration.interactions(actions.value) }
                 return _ListRowInteractions._makeView(modifier: _GraphValue(modifier), inputs: placement) { element.make($0) }
             }
             return row
