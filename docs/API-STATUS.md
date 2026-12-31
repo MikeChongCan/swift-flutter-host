@@ -11,9 +11,9 @@ Made by `tools/api-status.sh`; do not edit by hand. Compared with the public, no
 | View modifiers, by name (`padding`) | **391 of 403 (97%)** |
 | of these, modifiers that compile but **do nothing** | 4, of which 4 are reported to the app |
 | View modifiers, each form (`padding(_:_:)`) | 543 of 556 (98%) |
-| Views (types that conform to `View`) | **115 of 120 (96%)** |
-| All types and protocols | 665 of 726 (92%) |
-| Their members: functions, properties, initializers | 3087 of 4645 (66%) |
+| Views (types that conform to `View`) | **116 of 120 (97%)** |
+| All types and protocols | 666 of 726 (92%) |
+| Their members: functions, properties, initializers | 3090 of 4645 (67%) |
 
 A form counts when its name and argument labels are the same. Two forms that differ only in types count as one. Members that the engine gives in another way (for example from a protocol) count as missing, so the last row is a lower limit. The engine is read as built for macOS, plus the UIKit bridge re-exported on Android, Linux and Windows and the types and modifiers specific to other systems.
 
@@ -201,9 +201,9 @@ A form counts when its name and argument labels are the same. Two forms that dif
 
 </details>
 
-<details><summary>Views: 5</summary>
+<details><summary>Views: 4</summary>
 
-`DebugReplaceableView`, `DefaultDocumentGroupLaunchActions`, `DocumentLaunchView`, `OutlineSubgroupChildren`, `PresentedWindowContent`
+`DebugReplaceableView`, `DefaultDocumentGroupLaunchActions`, `DocumentLaunchView`, `PresentedWindowContent`
 
 </details>
 

@@ -311,33 +311,6 @@ public struct ControlGroup<Content: View>: View {
     }
 }
 
-public struct OutlineGroup<Data: RandomAccessCollection, ID: Hashable, Leaf: View>: View where Data.Element: Identifiable, Data.Element.ID == ID {
-    let data: Data
-    let children: KeyPath<Data.Element, Data?>
-    let content: (Data.Element) -> Leaf
-
-    public init(_ data: Data, children: KeyPath<Data.Element, Data?>, @ViewBuilder content: @escaping (Data.Element) -> Leaf) {
-        self.data = data
-        self.children = children
-        self.content = content
-    }
-
-    public var body: some View {
-        // In a List each element is a row (nested elements are disclosure groups).
-        _OutlineRowsOrStack(content: ForEach(data) { element in
-            if let nested = element[keyPath: children] {
-                DisclosureGroup {
-                    OutlineGroup(nested, children: children, content: content)
-                } label: {
-                    content(element)
-                }
-            } else {
-                content(element)
-            }
-        })
-    }
-}
-
 /// Compares the wrapped view with `==` to decide whether its body must run again.
 public struct EquatableView<Content: View & Equatable>: View {
     public var content: Content

@@ -149,21 +149,3 @@ extension Shape {
     public func lineIntersection<T: Shape>(_ other: T, eoFill: Bool = false) -> some Shape { _ShapeOperation(first: self, second: other, operation: .lineIntersection, eoFill: eoFill) }
     public func lineSubtraction<T: Shape>(_ other: T, eoFill: Bool = false) -> some Shape { _ShapeOperation(first: self, second: other, operation: .lineSubtraction, eoFill: eoFill) }
 }
-
-// MARK: - Hierarchical lists
-
-extension List where SelectionValue == Never {
-    public init<Data: RandomAccessCollection, RowContent: View>(_ data: Data, children: KeyPath<Data.Element, Data?>, @ViewBuilder rowContent: @escaping (Data.Element) -> RowContent) where Content == OutlineGroup<Data, Data.Element.ID, RowContent>, Data.Element: Identifiable {
-        self.init { OutlineGroup(data, children: children, content: rowContent) }
-    }
-}
-
-extension List {
-    public init<Data: RandomAccessCollection, RowContent: View>(_ data: Data, children: KeyPath<Data.Element, Data?>, selection: Binding<Set<SelectionValue>>?, @ViewBuilder rowContent: @escaping (Data.Element) -> RowContent) where Content == OutlineGroup<Data, Data.Element.ID, RowContent>, Data.Element: Identifiable {
-        self.init(selection: selection) { OutlineGroup(data, children: children, content: rowContent) }
-    }
-
-    public init<Data: RandomAccessCollection, RowContent: View>(_ data: Data, children: KeyPath<Data.Element, Data?>, selection: Binding<SelectionValue?>?, @ViewBuilder rowContent: @escaping (Data.Element) -> RowContent) where Content == OutlineGroup<Data, Data.Element.ID, RowContent>, Data.Element: Identifiable {
-        self.init(selection: selection) { OutlineGroup(data, children: children, content: rowContent) }
-    }
-}

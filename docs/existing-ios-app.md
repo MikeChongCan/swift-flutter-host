@@ -137,6 +137,38 @@ In a list without a selection binding, tapping a disclosure label or the
 space beside it expands or collapses the branch. The trailing chevron
 works with either kind of list.
 
+## Editing a tree
+
+`OutlineGroup` accepts a root or a collection. Use `nil` for a leaf and an
+empty collection for a branch that can receive children. A hierarchical
+`List` can edit those children through a binding.
+
+```swift
+struct Folder: Identifiable {
+    let id: Int
+    var name: String
+    var children: [Folder]?
+}
+
+struct Folders: View {
+    @State private var roots = [
+        Folder(id: 1, name: "Books", children: [Folder(id: 2, name: "Poetry")])
+    ]
+
+    var body: some View {
+        List($roots, children: \.children) { $folder in
+            TextField("Name", text: $folder.name)
+        }
+    }
+}
+```
+
+For a model without `Identifiable`, pass an explicit key such as
+`OutlineGroup(roots, id: \.key, children: \.children) { Text($0.name) }`.
+If you wrote the old three-argument generic type explicitly, let Swift
+infer it or use `OutlineGroup<Data, ID, Row, Row, DisclosureGroup<Row, OutlineSubgroupChildren>>`.
+The inferred initializer calls stay the same.
+
 ## Receiving publisher values
 
 Use `onReceive` or `SubscriptionView(content:publisher:action:)` with a Combine
