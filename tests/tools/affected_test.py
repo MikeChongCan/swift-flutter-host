@@ -33,6 +33,7 @@ class JobSelectionTests(unittest.TestCase):
             "tests/tools/android_background_test.sh": {"prebuilt-android"},
             "tests/tools/android_launcher_test.py": {"prebuilt-android"},
             "tests/tools/android_permission_test.sh": {"prebuilt-android"},
+            "tests/tools/android_notifications_test.sh": {"prebuilt-android"},
             "tests/tools/android_transfers_test.sh": {"prebuilt-android"},
             "tests/tools/NotificationRecurrenceTest.java": {"prebuilt-android"},
             "tests/tools/PackageResourcesTest.java": {"prebuilt-android"},

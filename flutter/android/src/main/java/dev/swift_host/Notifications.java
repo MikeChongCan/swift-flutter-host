@@ -159,7 +159,8 @@ final class Notifications implements PluginRegistry.RequestPermissionsResultList
     store.advance(due, now);
     store.write(context);
     setAlarm(context, store);
-    return new JSONArray(due);
+    // Access may have changed since the event was sent to Swift.
+    return status(context) == 2 ? new JSONArray(due) : new JSONArray();
   }
 
   private static synchronized void showArrival(Context context, JSONObject record) {
@@ -179,8 +180,10 @@ final class Notifications implements PluginRegistry.RequestPermissionsResultList
     if (record.has("at") && !isDeclared(context, Manifest.permission.RECEIVE_BOOT_COMPLETED)) {
       Log.e(TAG, "The app's manifest has no RECEIVE_BOOT_COMPLETED: scheduled notifications are lost when the phone restarts, until the app is opened");
     }
-    // Whether the app is in front is known on the main thread.
-    main.post(() -> refresh(context));
+    // The process can end as soon as add returns. Only foreground delivery
+    // needs a turn on the main thread, never the hand-off to AlarmManager.
+    setAlarm(context, store);
+    if (record.optLong("at") <= System.currentTimeMillis()) main.post(() -> refresh(context));
   }
 
   private static synchronized JSONArray pending(Context context) {
@@ -226,7 +229,7 @@ final class Notifications implements PluginRegistry.RequestPermissionsResultList
     for (JSONObject record : store.pending) isChanged |= moveWithZone(record);
     long now = System.currentTimeMillis();
     ArrayList<JSONObject> due = store.due(now);
-    boolean hasArrivals = !due.isEmpty() && isListening && isInFront();
+    boolean hasArrivals = !due.isEmpty() && isListening && isInFront() && status(context) == 2;
     if (!hasArrivals) {
       for (JSONObject record : due) {
         try {
@@ -259,7 +262,7 @@ final class Notifications implements PluginRegistry.RequestPermissionsResultList
       long before = record.optLong("at");
       // Asked this way round: in the hour that comes twice in autumn, "at" may be the second one.
       if (Instant.ofEpochMilli(before).atZone(zone).toLocalDateTime().withNano(0).equals(wanted)) return false;
-      long at = wanted.atZone(zone).toInstant().toEpochMilli();
+      long at = NotificationRecurrence.timestamp(wanted, zone);
       record.put("at", at);
       return at != before;
     } catch (RuntimeException | JSONException error) {
@@ -277,14 +280,19 @@ final class Notifications implements PluginRegistry.RequestPermissionsResultList
   private static void setAlarm(Context context, Store store) {
     AlarmManager manager = context.getSystemService(AlarmManager.class);
     PendingIntent idle = alarmIntent(context, "IDLE"), window = alarmIntent(context, "WINDOW");
-    manager.cancel(idle);
-    manager.cancel(window);
     manager.cancel(alarm);
     main.removeCallbacks(timer);
-    if (store.pending.isEmpty()) return;
+    if (store.pending.isEmpty()) {
+      manager.cancel(idle);
+      manager.cancel(window);
+      return;
+    }
     long at = Long.MAX_VALUE, now = System.currentTimeMillis();
     for (JSONObject record : store.pending) at = Math.min(at, record.optLong("at") <= now ? now + RETRY : record.optLong("at"));
-    // Within ten minutes while the phone is awake. Always there: Android drops the exact ones without a word if the user takes their permission away.
+    // The same PendingIntents replace their predecessors. Cancelling first
+    // would leave no wake-up if the process ended between the calls.
+    // Keep the window even if exact access is granted. Android drops the
+    // exact alarm when the user revokes access.
     manager.setWindow(AlarmManager.RTC_WAKEUP, at, WINDOW, window);
     if (Build.VERSION.SDK_INT < 31 || manager.canScheduleExactAlarms()) {
       try {
