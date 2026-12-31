@@ -353,19 +353,27 @@ extension _ViewInputs {
     }
 
     /// A list in a unary context: a single static element is built in place; otherwise children
-    /// are stacked with `layout` (vertical stack by default, like SwiftUI).
+    /// are stacked vertically.
     func makeUnary(list: ViewList) -> _ViewOutputs {
-        if let keyed = list.keyedSource {
-            return makeKeyedUnary(keyed)
+        makeUnary(list: list) { inputs, list in
+            inputs.makeLayoutContainer(layout: inputs.constant(_UnaryListLayout()), list: list)
         }
-        return makeUnary(list: list, layout: _UnaryListLayout())
+    }
+
+    /// Delay the fallback layout until the selected branch needs one. An
+    /// overlay stacks its children in depth, an ordinary view vertically.
+    func makeUnary(list: ViewList,
+                   multiple: @escaping @MainActor (_ViewInputs, ViewList) -> _ViewOutputs) -> _ViewOutputs {
+        if let keyed = list.keyedSource { return makeKeyedUnary(keyed, multiple: multiple) }
+        if let element = list.staticSingleElement { return element.make(self) }
+        return multiple(self, list)
     }
 
     /// A keyed list (if/else, Optional, `.id`, AnyView) where one view is expected: the content of
     /// the current key is built in its own subgraph, placed where this view is and measured as
-    /// this view (one view needs no stack; several are stacked like `makeUnary`). Building a
-    /// stack container for every conditional body and overlay was a tenth of a card's attributes.
-    func makeKeyedUnary(_ keyed: any DynamicViewList) -> _ViewOutputs {
+    /// this view. A branch with several children uses the caller’s layout.
+    private func makeKeyedUnary(_ keyed: any DynamicViewList,
+                                multiple: @escaping @MainActor (_ViewInputs, ViewList) -> _ViewOutputs) -> _ViewOutputs {
         let renderer = host.renderer
         let group = renderer.makeGroup(path: path)
         renderer.append(group, to: render.parent)
@@ -399,13 +407,13 @@ extension _ViewInputs {
                 // A menu can select a style which in turn selects a button.
                 if properties != nil, list.nodes.count == 1, case .nested(_, let branch) = list.nodes[0],
                    let nested = branch.keyedSource {
-                    return inputs.makeKeyedUnary(nested)
+                    return inputs.makeKeyedUnary(nested, multiple: multiple)
                 }
                 if list.isStaticallyEmpty {
                     let path = inputs.path, tracer = inputs.tracer
                     return _ViewOutputs(layout: inputs.makeLayoutAttribute { EmptyLayoutComputer(path: path, tracer: tracer) })
                 }
-                return inputs.makeLayoutContainer(layout: inputs.constant(_UnaryListLayout()), list: list)
+                return multiple(inputs, list)
             }
             let content = KeyedUnaryContent(subgraph: subgraph, outputs: outputs)
             state.content = content
