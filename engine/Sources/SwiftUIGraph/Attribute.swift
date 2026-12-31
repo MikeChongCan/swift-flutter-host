@@ -57,6 +57,12 @@ public class AnyAttribute {
         /// `Attribute.onChange`'s `ChangeHandler`.
         var changeHandler: AnyObject?
         var observationStamp: UInt64 = 0
+        var observation: AnyObject?
+
+        func stopObserving() {
+            observationStamp = 0
+            observation = nil
+        }
     }
 
     final func makeExtras() -> Extras {
@@ -68,16 +74,25 @@ public class AnyAttribute {
 
     /// An observable read belongs to this evaluation even when its result
     /// compares equal to the previous result.
-    package final func observeCurrentRule() -> UInt64 {
-        let stamp = AnyAttribute.currentStamp
-        if !isDestroyed && !flags.contains(.reinvalidated) {
-            makeExtras().observationStamp = stamp
+    package final func observeCurrentRule(_ lease: AnyObject) -> UInt64? {
+        guard !isDestroyed, !flags.contains(.reinvalidated), AnyAttribute.currentReader === self else {
+            return nil
         }
+        let stamp = AnyAttribute.currentStamp
+        let extras = makeExtras()
+        extras.stopObserving()
+        extras.observationStamp = stamp
+        extras.observation = lease
         return stamp
     }
 
     package final func invalidate(observedAt stamp: UInt64?) {
-        if let stamp, extras?.observationStamp != stamp { return }
+        if let stamp {
+            guard extras?.observationStamp == stamp else { return }
+            // A real change removes the one-shot after its callback returns.
+            // Avoid publishing a second change inside the first callback.
+            extras?.observationStamp = 0
+        }
         invalidate()
     }
 
@@ -112,6 +127,7 @@ public class AnyAttribute {
     deinit {
         _assumeMainActor {
             guard !flags.contains(.destroyed) else { return }
+            extras?.stopObserving()
             graph.liveAttributeCount -= 1
             for edge in inputs { edge.attribute.removeOutput(self) }
         }
@@ -188,7 +204,7 @@ public class AnyAttribute {
     final func evaluate() {
         flags.insert(.computing)
         // A new branch can return before reaching observation tracking.
-        extras?.observationStamp = 0
+        extras?.stopObserving()
         // Reads are recorded on the graph's read stack (above the reads of the attributes whose
         // rules are running further out), then adopted as this attribute's inputs: re-evaluating
         // with the same inputs allocates nothing.
@@ -378,7 +394,7 @@ public class AnyAttribute {
     public final func destroy() {
         if flags.contains(.destroyed) { return }
         flags.insert(.destroyed)
-        extras?.observationStamp = 0
+        extras?.stopObserving()
         graph.liveAttributeCount -= 1
         flags.remove([.dirty, .forced])
         // An input destroyed already (in a child subgraph, destroyed first) keeps no outputs.
@@ -463,7 +479,7 @@ public final class Attribute<Value>: AnyAttribute {
     }
 
     public func setRule(_ rule: @escaping () -> Value) {
-        extras?.observationStamp = 0
+        extras?.stopObserving()
         self.rule = rule
         if isDestroyed { retireRule() } else { invalidate() }
     }

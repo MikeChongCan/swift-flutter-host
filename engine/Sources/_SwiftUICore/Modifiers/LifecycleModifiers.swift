@@ -135,7 +135,9 @@ public struct _ReceiveModifier<P: Publisher>: ViewModifier where P.Failure == Ne
             active = connection
             // Publishers can call back from any thread. An actor-isolated
             // sink would assert before the queue check below.
+            let witness = host?.graph.observationProbe?.record(source, subscription: true)
             connection.value = publisher.sink { @Sendable [weak connection, weak source, weak host] output in
+                defer { withExtendedLifetime(witness) {} }
                 // Combine does not constrain Output to Sendable. As with
                 // receive(on:), only the destination reads the delivered value.
                 nonisolated(unsafe) let value = output

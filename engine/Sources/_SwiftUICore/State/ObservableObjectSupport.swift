@@ -20,7 +20,9 @@ final class ObjectSubscription {
         if self.object === object, cancellable != nil { return }
         self.object = object
         let owner = context.owner
+        let witness = context.subgraph.graph.observationProbe?.record(owner, subscription: true)
         cancellable = object.objectWillChange.sink { [weak owner] _ in
+            defer { withExtendedLifetime(witness) {} }
             invalidateOnMain(owner)
         }
     }

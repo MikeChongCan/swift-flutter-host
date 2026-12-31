@@ -12,8 +12,44 @@ public protocol AttributeGraphTracer: AnyObject {
     func attributeDidEvaluate(_ attribute: AnyAttribute, changed: Bool)
 }
 
+/// Opt-in lifetime measurements. A callback can still be held by a model
+/// after the graph has destroyed its attribute. Count the two independently.
+@MainActor
+public final class ObservationProbe {
+    package final class Witness: Sendable {}
+    private struct Entry {
+        weak var callback: Witness?
+        weak var owner: AnyAttribute?
+        let subscription: Bool
+    }
+    private var entries: [Entry] = []
+
+    public init() {}
+
+    package func record(_ owner: AnyAttribute?, subscription: Bool = false) -> Witness {
+        let callback = Witness()
+        entries.append(Entry(callback: callback, owner: owner, subscription: subscription))
+        return callback
+    }
+
+    /// The probe keeps neither the callbacks nor the graph alive.
+    public func snapshot() -> (observations: Int, subscriptions: Int, owners: Int, retired: Int) {
+        entries.removeAll { $0.callback == nil }
+        var subscriptions = 0, owners = Set<ObjectIdentifier>(), retired = 0
+        for entry in entries {
+            if entry.subscription { subscriptions += 1 }
+            if let owner = entry.owner {
+                owners.insert(ObjectIdentifier(owner))
+                if owner.isDestroyed { retired += 1 }
+            }
+        }
+        return (entries.count - subscriptions, subscriptions, owners.count, retired)
+    }
+}
+
 @MainActor
 public final class AttributeGraph {
+    public var observationProbe: ObservationProbe?
     public weak var delegate: AttributeGraphDelegate?
     /// Setting a tracer makes the graph record labels (`AnyAttribute.setLabel`).
     public weak var tracer: AttributeGraphTracer? {

@@ -113,9 +113,15 @@ into and then `update()`d.
 * `@Observable` reads in a body, a `ForEach` row or `GeometryReader` content use
   `withObservationTracking`. The graph checks the rule's evaluation stamp on the main actor
   before invalidating the attribute. A new evaluation, rule replacement or removal retires
-  the old stamp, including for notifications already queued. The one-shot API has no
-  cancellation handle. A registrar can retain stale callbacks until a tracked property
-  changes or the model is released. These callbacks hold the attribute weakly.
+  the old stamp, including for notifications already queued. Each evaluation also reads
+  a private cancellation key. Releasing its lease publishes a change to that key, which
+  ends the one-shot registration even on a model that never changes.
+* Nested tracking merges reads into the enclosing observer. A child must not fire
+  the parent or consume a caller's observation when it disappears. Before starting
+  the child's tracking, the engine records the lease as a subscript argument in
+  the enclosing read set. The last reader releases the lease. While the parent
+  still needs this key, the retired child's callback has a stale stamp and only
+  a weak reference to its attribute.
 * `ObservableObject`: `objectWillChange` invalidates every observing body (SwiftUI semantics).
   On platforms without Combine, `State/CombineShim.swift` provides `ObservableObject`,
   `@Published`, `AnyCancellable`.

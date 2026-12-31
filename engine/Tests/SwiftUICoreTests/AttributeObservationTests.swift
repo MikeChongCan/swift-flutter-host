@@ -10,6 +10,93 @@ struct AttributeObservationTests {
         var detail = 0
     }
 
+    @Test func aSilentModelKeepsOnlyTheCurrentObservation() {
+        let graph = AttributeGraph()
+        let scope = Subgraph(graph: graph)
+        let probe = ObservationProbe()
+        graph.observationProbe = probe
+        let model = Model()
+        let output = makeObservedAttribute(scope) { model.value }
+        _ = output.value
+        let warm = probe.snapshot()
+        #expect(warm.observations == 1)
+        for _ in 0..<300 {
+            output.invalidate()
+            _ = output.value
+            let page = scope.makeChild()
+            let row = makeObservedAttribute(page) { model.value + model.detail }
+            _ = row.value
+            page.destroy()
+        }
+        let steady = probe.snapshot()
+        #expect(steady.observations == warm.observations)
+        #expect(steady.owners == 1)
+        #expect(steady.retired == 0)
+        output.setRule { 42 }
+        #expect(probe.snapshot().observations == 0)
+        scope.destroy()
+        #expect(graph.liveAttributeCount == 0)
+        withExtendedLifetime(model) {
+            #expect(probe.snapshot().observations == 0)
+        }
+    }
+
+    @Test func endingAChildDoesNotCancelTheParentOrAccumulateObservations() {
+        let graph = AttributeGraph()
+        let scope = Subgraph(graph: graph)
+        let probe = ObservationProbe()
+        graph.observationProbe = probe
+        let model = Model()
+        let parent = makeObservedAttribute(scope) {
+            let child = scope.makeChild()
+            let value = makeObservedAttribute(child) { model.detail }
+            let result = AnyAttribute.withoutDependencies { value.value }
+            child.destroy()
+            return result + model.value
+        }
+        #expect(parent.value == 0)
+        let warm = probe.snapshot()
+        for _ in 0..<300 {
+            parent.invalidate()
+            _ = parent.value
+        }
+        #expect(probe.snapshot().observations == warm.observations)
+        #expect(!parent.isDirty)
+        model.value = 3
+        #expect(parent.value == 3)
+        scope.destroy()
+        withExtendedLifetime(model) { #expect(probe.snapshot().observations == 0) }
+    }
+
+    @Test func droppingTheGraphRetiresAnUnfiredObservation() {
+        let model = Model()
+        let probe = ObservationProbe()
+        func readOnce() {
+            let graph = AttributeGraph()
+            graph.observationProbe = probe
+            let scope = Subgraph(graph: graph)
+            let output = makeObservedAttribute(scope) { model.detail }
+            #expect(output.value == 0)
+            #expect(probe.snapshot().observations == 1)
+        }
+        readOnce()
+        withExtendedLifetime(model) { #expect(probe.snapshot().observations == 0) }
+    }
+
+    @Test func cancellationLeavesOtherReadersOfTheSamePropertyAlone() {
+        let scope = Subgraph(graph: AttributeGraph())
+        let model = Model()
+        let first = makeObservedAttribute(scope) { model.value }
+        let second = makeObservedAttribute(scope) { model.value }
+        #expect(first.value == second.value)
+        first.setRule { 1 }
+        #expect(first.value == 1)
+        #expect(!second.isDirty)
+        model.value = 2
+        #expect(!first.isDirty)
+        #expect(second.value == 2)
+    }
+
     @Test func aRuleThatStopsReadingAModelDropsItsDependency() {
         let graph = AttributeGraph()
         let scope = Subgraph(graph: graph)

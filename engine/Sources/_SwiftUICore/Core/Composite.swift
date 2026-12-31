@@ -37,13 +37,48 @@ func makeBodyAttribute<V, Body>(
     return attribute
 }
 
-/// Runs `body` with Observation tracking; any tracked `@Observable` property change invalidates
-/// `attribute` (which then re-runs on the next graph update).
+/// A change on a private key retires a one-shot Observation, even if the
+/// model never changes. The evaluation owns this key until it is replaced,
+/// invalidated by the model, or destroyed.
+private struct ObservationEnd: Observable, Sendable {
+    let registrar = ObservationRegistrar()
+    var key: Bool { false }
+    func read() { registrar.access(self, keyPath: \.key) }
+    func cancel() { registrar.willSet(self, keyPath: \.key) }
+}
+
+private final class ObservationLease: Hashable, Sendable {
+    let end = ObservationEnd()
+    static func == (lhs: ObservationLease, rhs: ObservationLease) -> Bool { lhs === rhs }
+    func hash(into hasher: inout Hasher) { hasher.combine(ObjectIdentifier(self)) }
+    deinit { end.cancel() }
+}
+
+/// Swift merges nested reads into *every* enclosing observation. A private
+/// key changed on child teardown alone would also fire the parent's callback.
+/// Record the lease as a subscript argument in the enclosing read set only.
+/// That keeps it until those observers also finish. This registrar never
+/// publishes changes and is independent of the cancellation key.
+private struct EnclosingObservation: Observable {
+    subscript(_ lease: ObservationLease) -> Bool { false }
+    func include(_ lease: ObservationLease) {
+        ObservationRegistrar().access(self, keyPath: \Self.[lease])
+    }
+}
+
 @MainActor
 func observingChanges<R>(invalidating attribute: AnyAttribute, _ body: () -> R) -> R {
-    // Observation requests the callback only if the rule read an observable.
-    withObservationTracking(body, onChange: { [stamp = attribute.observeCurrentRule(), weak attribute] in
-        invalidateOnMain(attribute, observedAt: stamp)
+    let lease = ObservationLease()
+    EnclosingObservation().include(lease)
+    return withObservationTracking({
+        let result = body()
+        lease.end.read()
+        return result
+    }, onChange: { [stamp = attribute.observeCurrentRule(lease), weak attribute, weak lease,
+                    witness = attribute.graph.observationProbe?.record(attribute)] in
+        defer { withExtendedLifetime(witness) {} }
+        // The lease is already gone when its own cancellation key fires.
+        if let stamp, lease != nil { invalidateOnMain(attribute, observedAt: stamp) }
     })
 }
 
