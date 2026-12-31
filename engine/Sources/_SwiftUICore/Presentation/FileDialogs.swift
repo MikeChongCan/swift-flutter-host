@@ -173,18 +173,18 @@ extension View {
 }
 #endif
 
-/// Opens files and links for code outside a view (`openURL` inside one), through the most recently created window's
-/// backend: `NSWorkspace` on the Mac (SwiftUI extension).
+/// Opens files and links outside a view through the newest open window.
+/// Use `openURL` inside a view. On the Mac the backend uses `NSWorkspace`.
 @MainActor
 public enum SystemFiles {
     /// Opens a link in the browser, a file in the app the user has for it.
-    public static func open(_ url: URL) { FileDialogs.backend?.openURL(url) }
+    public static func open(_ url: URL) { ViewGraph._live.last?.renderer.backend.openURL(url) }
     /// Shows a file in its folder in the system's file manager.
-    public static func reveal(_ url: URL) { FileDialogs.backend?.revealFile(url) }
+    public static func reveal(_ url: URL) { ViewGraph._live.last?.renderer.backend.revealFile(url) }
 }
 
-/// File panels for code outside a view (a menu command's helper, a library), shown by the most recently
-/// created window's backend: what `NSOpenPanel` and `NSSavePanel` are on the Mac (SwiftUI extension).
+/// The newest open window shows file panels for code outside a view, such as a menu command.
+/// On the Mac the backend uses `NSOpenPanel` and `NSSavePanel`.
 ///
 /// ```swift
 /// var request = FileDialogRequest(kind: .open, contentTypes: [UTType.folder.identifier], canChooseDirectories: true)
@@ -193,14 +193,25 @@ public enum SystemFiles {
 /// ```
 @MainActor
 public enum FileDialogs {
-    weak static var backend: (any RenderBackend)?
-
-    /// The chosen URLs, or nil when cancelled (or no window can show a panel).
+    /// The chosen URLs, or nil when cancelled, the window closes or no window can show a panel.
     public static func present(_ request: FileDialogRequest) async -> [URL]? {
-        guard let backend else { return nil }
-        return await withCheckedContinuation { continuation in
-            backend.presentFileDialog(request) { continuation.resume(returning: $0) }
+        await withCheckedContinuation { continuation in
+            guard let window = ViewGraph._live.last else { return continuation.resume(returning: nil) }
+            let id = UUID()
+            window.fileDialogs[id] = continuation
+            window.renderer.backend.presentFileDialog(request) { [weak window] urls in
+                window?.fileDialogs.removeValue(forKey: id)?.resume(returning: urls)
+            }
         }
+    }
+}
+
+extension ViewGraph {
+    // The backend drops late picker results after shutdown. Resume each caller
+    // here even if the platform still holds its callback.
+    func cancelFileDialogs() {
+        for dialog in fileDialogs.values { dialog.resume(returning: nil) }
+        fileDialogs.removeAll()
     }
 }
 

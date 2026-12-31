@@ -22,6 +22,8 @@ The `WritableDocument` overloads capture the document's snapshot, give a writer 
 
 `fileMover` accepts a local file or a collection of local files. It asks for the destination folder, checks for collisions and moves the files. It tries to restore earlier moves if a later move fails.
 
+`SystemFiles` and `FileDialogs.present` use the most recently created window that is still open. Closing that window returns `nil` to its waiting file dialog callers. A late choice cannot complete a dialog in another window.
+
 On Android, closing the window cancels an open picker. Once a provider write starts, the host keeps its staged files until the worker returns the result. A new window can open a picker while the previous export finishes.
 
 The host reads from the staged file before it opens an existing document for replacement. A missing file or a directory leaves the document intact. An empty file is a valid export. If the process stops or a write fails after the output opens, the provider can leave a partial document.

@@ -29,6 +29,21 @@ struct FileAndEventOverloadsTests {
         return url
     }
 
+    @Test func fileCommandsUseTheMostRecentOpenWindow() async {
+        let file = URL(fileURLWithPath: "/selection")
+        let first = selectedFiles([file], Text("First"))
+        let second = TestHost(Text("Second"))
+        SystemFiles.open(file)
+        second.graph.tearDown()
+        SystemFiles.open(file)
+        let toolbar = TestHost(graph: { ViewGraph(rootView: Text("Bar"), backend: $0, _isWindow: false) })
+        let urls = await FileDialogs.present(FileDialogRequest(kind: .open, contentTypes: []))
+        #expect(urls == [file])
+        #expect(first.backend.openedURLs == [file])
+        #expect(second.backend.openedURLs == [file])
+        #expect(toolbar.backend.fileDialogs.isEmpty)
+    }
+
     @Test func fileDocumentsUseChosenLocationsAndSeparateCancellation() throws {
         let folder = try tempFolder()
         defer { try? FileManager.default.removeItem(at: folder) }

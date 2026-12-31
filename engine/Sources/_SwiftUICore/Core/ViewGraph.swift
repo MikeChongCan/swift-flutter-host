@@ -15,6 +15,7 @@ public final class ViewGraph: AttributeGraphDelegate {
     public private(set) var hoverTracker: HoverTracker!
     let rootSubgraph: Subgraph
     let sceneValues = SceneValues()
+    var fileDialogs: [UUID: CheckedContinuation<[URL]?, Never>] = [:]
     let safeAreas: Attribute<SafeAreas>
     private var systemAreas = SafeAreas()
     private var hasKeyboardBar = false
@@ -120,7 +121,6 @@ public final class ViewGraph: AttributeGraphDelegate {
         rootEnvironment._pasteboard = PasteboardWriter { [weak backend] items in backend?.writeToPasteboard(items) }
         Pasteboard.general.backend = backend
         TextMeasurer.backend = backend
-        FileDialogs.backend = backend
         ImageDecoder.backend = backend
         rootEnvironment._haptics = HapticPerformer { [weak backend] feedback in backend?.performHapticFeedback(feedback) }
         #if canImport(UniformTypeIdentifiers)
@@ -585,6 +585,7 @@ public final class ViewGraph: AttributeGraphDelegate {
     // Rules can refer to other attributes in the same subgraph. Break those links and
     // cancel owned work even when the host goes away without an explicit tearDown.
     isolated deinit {
+        cancelFileDialogs()
         // No next frame can deliver an animation completion or start a transaction.
         renderer.schedule = { _ in }
         graph.willChangeSource = nil
@@ -601,6 +602,7 @@ public final class ViewGraph: AttributeGraphDelegate {
         rootSubgraph.destroy()
         renderer.commit()
         isTornDown = true
+        cancelFileDialogs()
         let actions = afterUpdate
         afterUpdate.removeAll()
         AnyAttribute.withoutDependencies {
