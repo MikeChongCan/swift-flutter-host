@@ -4,6 +4,10 @@
 
 The collection exporter finishes rendering every file document in a private folder before it publishes any of them. A file that appears in the selected local folder while the app renders the documents causes a collision error. If rendering fails, the exporter leaves the destination alone. Publishing separate files can still stop part way through if the process ends.
 
+On non-Apple platforms `FileWrapper` keeps both children when two additions request the same name. Use the key returned by `addFileWrapper` to look up each child. `matchesContents(of:)` checks directory entries recursively, compares the target of a symbolic link, and uses modification dates and permissions for regular files.
+
+An atomic write prepares the entire directory package in a sibling folder. On Linux and Android 11 or later, replacement of an existing package uses an atomic exchange where the filesystem supports it. Android 9 and 10 lack that API. On a system without exchange support, replacing an existing package throws an error and keeps the old package. A process that dies before cleanup can leave a hidden `.swiftui-write-…` folder beside the package.
+
 The `WritableDocument` overloads capture the document's snapshot, give a writer a private file URL and publish the finished output to the selected location. `FileWrapperDocumentWriter` handles file wrappers. On Apple platforms these overloads require SDK 27 or later for Foundation’s `Subprogress` and `ProgressManager`. The existing `FileDocument` exporters remain available with SDK 26. Android and other non-Apple targets use Foundation’s `Progress`. This support covers explicit exports. The existing `DocumentGroup` still uses the `FileDocument` and `ReferenceFileDocument` opening and autosave model.
 
 `fileMover` accepts a local file or a collection of local files. It asks for the destination folder, checks for collisions and moves the files. It tries to restore earlier moves if a later move fails.

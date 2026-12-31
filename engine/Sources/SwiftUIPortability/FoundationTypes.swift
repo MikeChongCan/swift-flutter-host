@@ -400,11 +400,13 @@ open class FileWrapper: NSObject, @unchecked Sendable {
 
     public init(url: URL, options: ReadingOptions = []) throws {
         let manager = FileManager.default
-        var isDirectory: ObjCBool = false
-        guard manager.fileExists(atPath: url.path, isDirectory: &isDirectory) else { throw CocoaError(.fileReadNoSuchFile) }
-        if let destination = try? manager.destinationOfSymbolicLink(atPath: url.path) {
+        let attributes = try manager.attributesOfItem(atPath: url.path)
+        fileAttributes = Dictionary(uniqueKeysWithValues: attributes.map { ($0.key.rawValue, $0.value) })
+        let type = attributes[.type] as? FileAttributeType
+        if type == .typeSymbolicLink {
+            let destination = try manager.destinationOfSymbolicLink(atPath: url.path)
             kind = .symbolicLink(URL(fileURLWithPath: destination))
-        } else if isDirectory.boolValue {
+        } else if type == .typeDirectory {
             var children: [String: FileWrapper] = [:]
             for name in try manager.contentsOfDirectory(atPath: url.path) {
                 children[name] = try FileWrapper(url: url.appendingPathComponent(name), options: options)
@@ -430,7 +432,13 @@ open class FileWrapper: NSObject, @unchecked Sendable {
     @discardableResult
     open func addFileWrapper(_ child: FileWrapper) -> String {
         guard case .directory(var children) = kind else { return "" }
-        let name = child.preferredFilename ?? child.filename ?? UUID().uuidString
+        let preferred = child.preferredFilename ?? child.filename ?? UUID().uuidString
+        var name = preferred
+        var index = 1
+        while children[name] != nil {
+            name = "\(index)-\(preferred)"
+            index += 1
+        }
         children[name] = child
         kind = .directory(children)
         return name
@@ -454,12 +462,33 @@ open class FileWrapper: NSObject, @unchecked Sendable {
     }
 
     open func matchesContents(of url: URL) -> Bool {
-        guard let other = try? FileWrapper(url: url) else { return false }
-        return regularFileContents == other.regularFileContents
+        let manager = FileManager.default
+        guard let attributes = try? manager.attributesOfItem(atPath: url.path),
+              let type = attributes[.type] as? FileAttributeType else { return false }
+        switch kind {
+        case .regular:
+            // FileWrapper compares metadata. Do not read a second copy of the document.
+            guard type == .typeRegular,
+                  let modified = fileAttributes[FileAttributeKey.modificationDate.rawValue] as? Date else { return false }
+            let permissions = fileAttributes[FileAttributeKey.posixPermissions.rawValue] as? NSNumber
+            return modified == attributes[.modificationDate] as? Date && permissions == attributes[.posixPermissions] as? NSNumber
+        case .symbolicLink(let target):
+            guard type == .typeSymbolicLink,
+                  let path = try? manager.destinationOfSymbolicLink(atPath: url.path) else { return false }
+            return target == URL(fileURLWithPath: path)
+        case .directory(let children):
+            guard type == .typeDirectory,
+                  let names = try? manager.contentsOfDirectory(atPath: url.path) else { return false }
+            return names.count == children.count && names.allSatisfy { name in
+                children[name]?.matchesContents(of: url.appendingPathComponent(name)) == true
+            }
+        }
     }
 
     open func read(from url: URL, options: ReadingOptions = []) throws {
-        kind = try FileWrapper(url: url, options: options).kind
+        let replacement = try FileWrapper(url: url, options: options)
+        kind = replacement.kind
+        fileAttributes = replacement.fileAttributes
     }
 
     open func write(to url: URL, options: WritingOptions = [], originalContentsURL: URL?) throws {
@@ -468,14 +497,56 @@ open class FileWrapper: NSObject, @unchecked Sendable {
         case .regular(let data):
             try data.write(to: url, options: options.contains(.atomic) ? .atomic : [])
         case .directory(let children):
-            try manager.createDirectory(at: url, withIntermediateDirectories: true)
+            let atomic = options.contains(.atomic)
+            let folder = atomic ? url.deletingLastPathComponent()
+                .appendingPathComponent(".swiftui-write-" + UUID().uuidString, isDirectory: true) : url
+            try manager.createDirectory(at: folder, withIntermediateDirectories: true)
+            defer { if atomic { try? manager.removeItem(at: folder) } }
             for (name, child) in children {
-                try child.write(to: url.appendingPathComponent(name), options: options, originalContentsURL: nil)
+                try child.write(to: folder.appendingPathComponent(name), options: options.subtracting(.atomic), originalContentsURL: nil)
+            }
+            if atomic {
+                if manager.fileExists(atPath: url.path) {
+                    try Self.exchangePackage(folder, with: url)
+                } else {
+                    try manager.moveItem(at: folder, to: url)
+                }
             }
         case .symbolicLink(let destination):
             try manager.createSymbolicLink(at: url, withDestinationURL: destination)
         }
         if options.contains(.withNameUpdating) { filename = url.lastPathComponent }
+    }
+
+    // A remove followed by a rename can lose the last complete document
+    // if the app dies between them. Exchange two directory entries instead.
+    private static func exchangePackage(_ folder: URL, with destination: URL) throws {
+        let unsupported = CocoaError(.featureUnsupported, userInfo: [
+            NSLocalizedDescriptionKey: "This system cannot atomically replace an existing file package."
+        ])
+        #if os(Linux) || os(Android)
+        #if os(Android)
+        // Bionic only exposes renameat2 from API 30. Do not try a syscall
+        // on older Android versions where seccomp can end the process.
+        guard android_get_device_api_level() >= 30 else { throw unsupported }
+        #endif
+        typealias Rename = @convention(c) (Int32, UnsafePointer<CChar>, Int32, UnsafePointer<CChar>, UInt32) -> Int32
+        guard let symbol = dlsym(nil, "renameat2") else { throw unsupported }
+        let exchange = unsafeBitCast(symbol, to: Rename.self)
+        let result = try folder.withUnsafeFileSystemRepresentation { source in
+            try destination.withUnsafeFileSystemRepresentation { target in
+                guard let source, let target else { throw CocoaError(.fileWriteInvalidFileName) }
+                return exchange(AT_FDCWD, source, AT_FDCWD, target, 2 /* RENAME_EXCHANGE */)
+            }
+        }
+        if result != 0 {
+            let code = errno
+            if code == ENOSYS || code == EOPNOTSUPP || code == EINVAL { throw unsupported }
+            throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
+        }
+        #else
+        throw unsupported
+        #endif
     }
 }
 /// Inline Markdown styling of an attributed string's runs (Apple's Foundation declares it; swift-foundation

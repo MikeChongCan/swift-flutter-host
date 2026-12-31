@@ -8,6 +8,106 @@ import Testing
 /// What apps use of Apple's Foundation and Dispatch and the ones here lack.
 @Suite(.serialized)
 struct FoundationTests {
+    private func package(_ text: String) -> FileWrapper {
+        FileWrapper(directoryWithFileWrappers: [
+            "folder": FileWrapper(directoryWithFileWrappers: [
+                "note": FileWrapper(regularFileWithContents: Data(text.utf8)),
+            ]),
+        ])
+    }
+
+    @Test func aPackageKeepsChildrenWithTheSamePreferredName() throws {
+        let folder = FileWrapper(directoryWithFileWrappers: [:])
+        let first = folder.addRegularFile(withContents: Data([1]), preferredFilename: "note.txt")
+        let second = folder.addRegularFile(withContents: Data([2]), preferredFilename: "note.txt")
+        #expect(first != second)
+        #expect(folder.fileWrappers?[first]?.regularFileContents == Data([1]))
+        #expect(folder.fileWrappers?[second]?.regularFileContents == Data([2]))
+        #expect(folder.fileWrappers?[second]?.preferredFilename == "note.txt")
+    }
+
+    @Test func packageComparisonChecksNestedContentsAndNames() throws {
+        let location = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: location) }
+        try package("one").write(to: location, originalContentsURL: nil)
+        let file = try FileWrapper(url: location, options: .immediate)
+        #expect(file.matchesContents(of: location))
+        #expect(!package("two").matchesContents(of: location))
+        try Data().write(to: location.appendingPathComponent("extra"))
+        #expect(!file.matchesContents(of: location))
+    }
+
+    @Test func packageComparisonUsesTheDatesOfRegularFiles() throws {
+        let manager = FileManager.default
+        let location = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? manager.removeItem(at: location) }
+        try package("one").write(to: location, originalContentsURL: nil)
+        let note = location.appendingPathComponent("folder/note")
+        let date = Date(timeIntervalSince1970: 1_500_000_000)
+        try manager.setAttributes([.modificationDate: date], ofItemAtPath: note.path)
+        let file = try FileWrapper(url: location, options: .immediate)
+        let regular = try FileWrapper(url: note, options: .immediate)
+        try manager.setAttributes([.modificationDate: date.addingTimeInterval(60)], ofItemAtPath: note.path)
+        #expect(!regular.matchesContents(of: note))
+        #expect(!file.matchesContents(of: location))
+        try regular.read(from: note, options: .immediate)
+        #expect(regular.matchesContents(of: note))
+        try Data("two".utf8).write(to: note)
+        try manager.setAttributes([.modificationDate: date], ofItemAtPath: note.path)
+        #expect(file.matchesContents(of: location))
+    }
+
+    @Test func failedAtomicPackageWritePublishesNothing() throws {
+        let location = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: location) }
+        let invalid = FileWrapper(directoryWithFileWrappers: [
+            String(repeating: "x", count: 512): FileWrapper(regularFileWithContents: Data([1])),
+        ])
+        #expect(throws: (any Error).self) {
+            try invalid.write(to: location, options: .atomic, originalContentsURL: nil)
+        }
+        #expect(!FileManager.default.fileExists(atPath: location.path))
+    }
+
+    #if os(Linux) || os(Android)
+    @Test func packageComparisonChecksTheDestinationOfLinks() throws {
+        let manager = FileManager.default
+        let root = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? manager.removeItem(at: root) }
+        try manager.createDirectory(at: root, withIntermediateDirectories: false)
+        let link = root.appendingPathComponent("link")
+        let first = root.appendingPathComponent("first")
+        let second = root.appendingPathComponent("second")
+        try Data([1]).write(to: first)
+        try Data([1]).write(to: second)
+        try manager.createSymbolicLink(at: link, withDestinationURL: first)
+        let item = try FileWrapper(url: link)
+        #expect(item.matchesContents(of: link))
+        try manager.removeItem(at: link)
+        try manager.createSymbolicLink(at: link, withDestinationURL: second)
+        #expect(!item.matchesContents(of: link))
+    }
+
+    @Test func atomicPackageReplacementRemovesOldChildren() throws {
+        let location = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: location) }
+        try package("old").write(to: location, originalContentsURL: nil)
+        try Data([2]).write(to: location.appendingPathComponent("removed"))
+        #if os(Android)
+        if android_get_device_api_level() < 30 {
+            #expect(throws: CocoaError.self) {
+                try package("new").write(to: location, options: .atomic, originalContentsURL: nil)
+            }
+            #expect(try Data(contentsOf: location.appendingPathComponent("folder/note")) == Data("old".utf8))
+            return
+        }
+        #endif
+        try package("new").write(to: location, options: .atomic, originalContentsURL: nil)
+        #expect(!FileManager.default.fileExists(atPath: location.appendingPathComponent("removed").path))
+        #expect(try Data(contentsOf: location.appendingPathComponent("folder/note")) == Data("new".utf8))
+    }
+    #endif
+
     @Test func awaitingAnItemSelectsTheValueOverload() async throws {
         let provider = NSItemProvider(object: "plain text")
         #expect(provider.hasItemConformingToTypeIdentifier(UTType.text.identifier))
