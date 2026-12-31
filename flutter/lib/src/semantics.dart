@@ -84,16 +84,18 @@ typedef Deed = (HostEvent, int, double);
 /// The system names of symbols only describe a control if it has no
 /// text or explicit label. Decide before computing spelling offsets.
 class _SpokenWords {
-  final parts = <(String, List<ui.TextRange>)>[];
+  final parts = <(String, List<ui.TextRange>, String?)>[];
   bool _onlySymbols = true;
 
-  void add(String text, List<ui.TextRange> spelling, {bool symbol = false}) {
+  String? get soleIdentifier => parts.map((part) => part.$3).nonNulls.where((id) => id.isNotEmpty).singleOrNull;
+
+  void add(String text, List<ui.TextRange> spelling, {bool symbol = false, String? identifier}) {
     if (symbol && !_onlySymbols) return;
     if (!symbol && _onlySymbols) {
       parts.clear();
       _onlySymbols = false;
     }
-    parts.add((text, spelling));
+    parts.add((text, spelling, identifier));
   }
 
   String get label => parts.map((word) => word.$1).join(', ');
@@ -118,6 +120,7 @@ class SpokenElement {
   /// It is scrolled away. A screen reader can bring it back.
   bool isScrolledAway = false;
   String label = '';
+  String? _titleIdentifier;
   List<ui.TextRange> labelSpelling = const [];
   final childHints = <String>[];
   final childDetails = <WireAccessibility>[];
@@ -170,7 +173,7 @@ class SpokenElement {
     if (node.scroll != null && node.kind == NodeKind.scroll) _scrolls(config, host);
     if (said != null) {
       if (said.value case final value?) config.value = value;
-      if (said.identifier case final identifier?) config.identifier = identifier;
+      if (said.identifier ?? _titleIdentifier case final identifier?) config.identifier = identifier;
     }
     final deeds = [...node.deeds, ...others];
     VoidCallback? run(Deed? deed) => deed == null ? null : () => host.send(deed.$1, deed.$2, deed.$3);
@@ -442,15 +445,24 @@ class _Reader {
               actions: stop.childDetails, transferNodes: stop.transferChildren);
         }
         final own = node.ownName;
-        // A disclosure heading uses its title as the button name. Embedded
-        // buttons supply named actions and only name the heading if it has
-        // no other label.
-        if (own == null && combines && node.isRealButton && said?.adds(Trait.header) == true && others.isNotEmpty) {
-          final title = _SpokenWords();
-          for (final child in node.children) {
-            _collect(child, title, null, withControls: false);
+        // Only the merged title can name a disclosure heading. A button in
+        // the title can still supply a fallback label, never its identifier.
+        final heading = combines && node.isRealButton && said?.adds(Trait.header) == true;
+        if (heading) {
+          var title = words;
+          if (others.isNotEmpty) {
+            title = _SpokenWords();
+            for (final child in node.children) {
+              _collect(child, title, null, withControls: false);
+            }
+            if (title.parts.isNotEmpty) words = title;
+            // A named action has no identifier slot. Identified buttons
+            // remain separate targets with their own bounds and activation.
+            bool separate(SceneNode other) => other.isRealButton && other.accessibility?.identifier?.isNotEmpty == true;
+            stop.children = _sorted([for (final other in others.where(separate)) ..._elements(other, around, takesTouches)]);
+            others.removeWhere(separate);
           }
-          if (title.parts.isNotEmpty) words = title;
+          if (said?.identifier == null) stop._titleIdentifier = title.soleIdentifier;
         }
         final name = own ?? words.label;
         stop.label = [if (name.isNotEmpty) name, ...details].join(', ');
@@ -459,7 +471,7 @@ class _Reader {
         } else {
           var offset = 0;
           final ranges = <ui.TextRange>[];
-          for (final (part, spelling) in words.parts) {
+          for (final (part, spelling, _) in words.parts) {
             for (final range in spelling) {
               ranges.add(ui.TextRange(start: offset + range.start, end: offset + range.end));
             }
@@ -602,7 +614,7 @@ class _Reader {
     if (own != null) {
       if (own.trim().isNotEmpty) {
         final implicitSymbol = node.kind == NodeKind.symbol && (node.accessibility?.label ?? '').isEmpty;
-        words.add(own, node._spelling(own), symbol: implicitSymbol);
+        words.add(own, node._spelling(own), symbol: implicitSymbol, identifier: node.accessibility?.identifier);
       }
     } else if (!(node.accessibility?.ignoresChildren ?? false)) {
       for (final child in node.children) {

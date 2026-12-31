@@ -230,6 +230,83 @@ void main() {
     handle.dispose();
   });
 
+  testWidgets('a disclosure heading uses its sole title identifier across rebuilds', (tester) async {
+    final handle = tester.ensureSemantics();
+    await show(tester, (w) => w
+      ..button(1, [0, 0, 240, 44])
+      ..says(1, added: _header, children: 3)
+      ..text(2, [8, 12, 80, 20], 'Done 2')
+      ..says(2, identifier: 'done-header')
+      ..children(1, [2])
+      ..children(0, [1]));
+    final closed = find1(tester, 'Done 2');
+    expect(closed.getSemanticsData().identifier, 'done-header');
+    perform(closed, SemanticsAction.tap);
+    expect(library.events.last, 'primary 1');
+    await change(tester, (w) => w
+      ..text(3, [8, 12, 80, 20], 'Done 3')
+      ..says(3, identifier: 'done-header')
+      ..text(4, [8, 54, 80, 20], 'Row')
+      ..children(1, [3])
+      ..children(0, [1, 4]));
+    final open = find1(tester, 'Done 3');
+    expect(open.getSemanticsData().identifier, 'done-header');
+    expect(labels(tester), ['Done 3', 'Row']);
+    await change(tester, (w) => w.says(3, identifier: 'another-title'));
+    expect(find1(tester, 'Done 3').getSemanticsData().identifier, 'another-title');
+    await change(tester, (w) => w.says(3));
+    expect(find1(tester, 'Done 3').getSemanticsData().identifier, isEmpty);
+    handle.dispose();
+  });
+
+  testWidgets('a disclosure heading and its identified button keep separate targets', (tester) async {
+    final handle = tester.ensureSemantics();
+    await show(tester, (w) => w
+      ..button(1, [0, 0, 240, 44])
+      ..says(1, added: _header, children: 3)
+      ..text(2, [8, 12, 80, 20], 'Queued')
+      ..says(2, identifier: 'queue-title')
+      ..button(3, [120, 0, 44, 44])
+      ..says(3, identifier: 'pin-action')
+      ..text(4, [4, 12, 36, 20], 'Pin')
+      ..children(3, [4])
+      ..children(1, [2, 3])
+      ..children(0, [1]));
+    final heading = find1(tester, 'Queued');
+    expect(heading.getSemanticsData().identifier, 'queue-title');
+    final pin = find1(tester, 'Pin');
+    expect(pin.getSemanticsData().identifier, 'pin-action');
+    perform(pin, SemanticsAction.tap);
+    expect(library.events.last, 'primary 3');
+    perform(heading, SemanticsAction.tap);
+    expect(library.events.last, 'primary 1');
+    await change(tester, (w) => w.says(2));
+    expect(find1(tester, 'Queued').getSemanticsData().identifier, isEmpty);
+    expect(find1(tester, 'Pin').getSemanticsData().identifier, 'pin-action');
+    handle.dispose();
+  });
+
+  testWidgets('a disclosure heading prefers its own identifier and rejects ambiguous titles', (tester) async {
+    final handle = tester.ensureSemantics();
+    await show(tester, (w) => w
+      ..button(1, [0, 0, 240, 44])
+      ..says(1, added: _header, identifier: 'own-heading', children: 3)
+      ..text(2, [8, 12, 80, 20], 'In progress')
+      ..says(2, identifier: 'first')
+      ..text(3, [90, 12, 40, 20], '3')
+      ..children(1, [2, 3])
+      ..children(0, [1]));
+    String identifier() => find1(tester, 'In progress, 3').getSemanticsData().identifier;
+    expect(identifier(), 'own-heading');
+    await change(tester, (w) => w
+      ..says(1, added: _header, children: 3)
+      ..says(3, identifier: 'second'));
+    expect(identifier(), isEmpty);
+    await change(tester, (w) => w.says(2));
+    expect(identifier(), 'second');
+    handle.dispose();
+  });
+
   testWidgets('a disclosure heading offers its inner button as a named action', (tester) async {
     final handle = tester.ensureSemantics();
     await show(tester, (w) => w

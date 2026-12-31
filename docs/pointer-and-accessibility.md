@@ -8,6 +8,13 @@ A mouse or trackpad entering a view sends `onHover(true)`. Moving within it send
 
 Generic views can return `ModifiedContent<Content, AccessibilityAttachmentModifier>` for a chain of accessibility labels, traits and actions. The last enabled label, value, hint or identifier overrides earlier ones. A screen reader can keep the same action across updates. The action uses the latest view state even when the view has no explicit label or value. For example, when a sheet gains a larger detent, the same increase action can expand it. A removed action stops responding.
 
+On a phone an expandable `Section` heading exposes one button across the
+header. Give the title an `accessibilityIdentifier` to locate that button
+while the section is open or closed. The heading's own identifier takes
+precedence. When several title children have identifiers, the heading
+inherits none. A button with its own identifier stays a separate target.
+Other buttons in the title are named actions on the heading.
+
 In a `List`, an accessibility identifier on a `DisclosureGroup` identifies the header.
 Expanded rows keep their own labels, identifiers and actions. Hiding the group from
 accessibility also hides its rows.
