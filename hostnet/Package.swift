@@ -27,7 +27,9 @@ let package = Package(
     ],
     targets: [
         .target(name: "CCurlHost", cSettings: curlHostCheck, linkerSettings: [
-            .linkedLibrary("curl", .when(platforms: [.linux])),
+            .linkedLibrary(":libcurl.so.4", .when(platforms: [.linux])),
+            // Static FoundationNetworking also autolinks -lcurl in the caller.
+            .unsafeFlags(["-L", Context.packageDirectory + "/Support/Linux/Curl"], .when(platforms: [.linux])),
             // Direct SwiftPM clients do not use the Android app toolset.
             .unsafeFlags(["-Xlinker", "--wrap=CFURLSessionCurlHostIsEqual"], .when(platforms: [.android, .linux])),
         ]),

@@ -1,0 +1,2 @@
+/* GNU ld script. Resolve Swift's -lcurl to the installed runtime. */
+INPUT ( libcurl.so.4 )

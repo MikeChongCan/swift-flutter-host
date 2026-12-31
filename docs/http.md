@@ -56,8 +56,13 @@ Swift 6.4.4 leaks a libcurl URL handle or its parts when FoundationNetworking co
 and excludes the user information and port. A malformed URL, missing host or allocation failure returns
 false. The helper frees the host with `curl_free` and the handle with `curl_url_cleanup`.
 
-Linux builds need the libcurl development package. Shared FoundationNetworking resolves the original
-name in the app. Static links use `--wrap`. Before upgrading Swift, run `tests/foundation/check-curl-host`
+On Linux, `HostNet` and the engine use the installed `libcurl.so.4`. Shared FoundationNetworking
+resolves the original name in the app. Static Swift links use `--wrap` and also request `-lcurl`.
+The text linker script in `hostnet/Support/Linux/Curl` directs that request to the same runtime.
+The separate `PinnedHTTPS` product and the allocation test still need the libcurl development
+package. Building every target in `hostnet` includes `PinnedHTTPS`.
+
+Before upgrading Swift, run `tests/foundation/check-curl-host`
 on Linux with and without the replacement. Check the Android SDK's `lib_CFURLSessionInterface.a` for
 each ABI. The build checks the compiler version in `hostnet/Package.swift` and the Android library
 hashes in `tools/android-link.py`. Remove the replacement and guards when the SDK releases all parts.

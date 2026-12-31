@@ -4,8 +4,8 @@
 #endif
 #include <string.h>
 
-#ifdef __ANDROID__
-// The Swift Android SDK supplies libcurl without its headers.
+// The Swift Android SDK and Linux systems with only the curl runtime
+// provide the URL API without the development headers.
 typedef struct Curl_URL CURLU;
 enum { CURLUE_OK = 0, CURLUPART_URL = 0, CURLUPART_HOST = 5 };
 CURLU *curl_url(void);
@@ -13,9 +13,9 @@ int curl_url_set(CURLU *, int, const char *, unsigned);
 int curl_url_get(const CURLU *, int, char **, unsigned);
 void curl_url_cleanup(CURLU *);
 void curl_free(void *);
-#else
-#include <curl/curl.h>
-#endif
+
+// Use the same libcurl as FoundationNetworking. Linux links libcurl.so.4
+// directly. Android gets curl from the Swift SDK.
 
 // Static FoundationNetworking calls the wrapper. Its shared library calls
 // the original name through the PLT. A weak alias lets the SDK's strong
