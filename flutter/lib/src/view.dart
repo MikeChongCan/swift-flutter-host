@@ -631,10 +631,13 @@ class _GlassImage {
     final sx = width / page.size.width, sy = height / page.size.height;
     final recorder = ui.PictureRecorder();
     final bounds = Rect.fromLTWH(0, 0, width.toDouble(), height.toDouble());
+    final pageBounds = Offset.zero & page.size;
+    // Keep one transform from saveLayer through restore. Applying the scale
+    // inside the layer makes Impeller scale an already reduced blur twice.
     final canvas = Canvas(recorder, bounds)
-      ..saveLayer(bounds, ui.Paint()..imageFilter = ui.ImageFilter.blur(sigmaX: 15 * sx, sigmaY: 15 * sy, tileMode: ui.TileMode.clamp))
-      ..drawRect(bounds, ui.Paint()..color = page.color)
-      ..scale(sx, sy);
+      ..scale(sx, sy)
+      ..saveLayer(pageBounds, ui.Paint()..imageFilter = ui.ImageFilter.blur(sigmaX: 15, sigmaY: 15, tileMode: ui.TileMode.clamp))
+      ..drawRect(pageBounds, ui.Paint()..color = page.color);
     for (final picture in page.pictures) {
       canvas.drawPicture(picture);
     }

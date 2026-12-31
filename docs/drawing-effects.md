@@ -15,6 +15,10 @@ Linear, radial, angular, elliptical and mesh gradients draw into shapes and Canv
 
 Shapes support drop and inner shadows. Canvas shadow filters also support `shadowOnly`, `shadowAbove`, inverted alpha and separate compositing. An inverted `shadowAbove` using `sourceAtop` creates an inner shadow. `plusDarker` as a shadow filter's internal blend mode reports a limitation. Canvas still reports asynchronous and opaque rendering options, linear color modes, blur dithering and unsupported image shading.
 
+## Sheet backdrops
+
+An opaque host can cache a reduced image of the page behind a sheet. The cache draws the page and its blur in the same coordinate space, so the blur keeps the same radius as a live backdrop on Impeller. Text fields, live textures and other independently painted content still use a live backdrop.
+
 ## Edge masks
 
 A plain mask made from an opaque strip and a fading edge can use a smaller source layer. The renderer draws the masked content into its own layer before clearing pixels outside the visible fills. This preserves filtered and antialiased pixels cast in from beyond the mask. Destination-in then applies only along the remaining edge with one physical pixel of overlap. Masks with groups, transforms, shadows or paths extending outside the fill frame keep the general compositing path.
