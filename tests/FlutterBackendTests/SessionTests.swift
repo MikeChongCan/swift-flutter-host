@@ -557,6 +557,36 @@ struct Batch {
         return session.takeAnswer()?.answer
     }
 
+    @Test(arguments: [Edge.Set.leading, .bottom])
+    func sectionMarginsKeepMarkedText(edge: Edge.Set) throws {
+        struct Notes: View {
+            let edge: Edge.Set
+            @State private var title = ""
+            var body: some View {
+                _SwiftUICore.Form {
+                    Section {
+                        TextField("Title", text: $title)
+                    }.listSectionMargins(edge, title.isEmpty ? nil : 42)
+                }
+            }
+        }
+        let host = session(Notes(edge: edge))
+        defer { host.tearDown() }
+        let field = try #require(frame(host, 100).fields.first)
+        host.handle(.focusGained, node: field, a: 0)
+        _ = host.takeAnswer()
+        #expect(edit(host, field, 1, "ni", composing: true) == nil)
+        let adjusted = frame(host, 100.016)
+        #expect(!adjusted.destroyed.contains(field))
+        #expect(host.field?.id == field)
+        #expect(edit(host, field, 2, "你") == nil)
+        #expect(host.field?.observed.text == "你")
+        #expect(edit(host, field, 3, "") == nil)
+        _ = frame(host, 100.032)
+        #expect(host.field?.id == field)
+        #expect(host.stats.refused_edits == 0 && host.stats.order_errors == 0)
+    }
+
     @Test func aClearIsAnsweredBeforeTheNextKey() throws {
         let session = session(Form()), first = frame(session, 100)
         let field = try #require(first.fields.first), send = try #require(first.buttons.first)

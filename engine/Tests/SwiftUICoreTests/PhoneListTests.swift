@@ -158,6 +158,35 @@ struct PhoneListTests {
         #expect(added == 0, "Retained \(added) attributes after reordering the same rows")
     }
 
+    @Test func changingSectionMarginsKeepsTheEditingField() throws {
+        struct Notes: View {
+            let rows: PhoneListRows
+            var body: some View {
+                Form {
+                    Section {
+                        TextField("Title", text: .constant("Draft"))
+                        Text("Next")
+                    }
+                    .listSectionMargins(.leading, rows.names.isEmpty ? nil : 42)
+                }
+            }
+        }
+        let rows = PhoneListRows()
+        let host = phone(Notes(rows: rows))
+        let field = try #require(host.allViews.first { if case .textField = $0.content { return true }; return false })
+        let original = field.absoluteFrame
+        #expect(cells(host).first?.absoluteFrame.minX == 16)
+        rows.names = ["A"]
+        host.flush()
+        #expect(cells(host).first?.absoluteFrame.minX == 42)
+        #expect(host.allViews.contains { $0 === field })
+        #expect(field.absoluteFrame.minX == original.minX + 26)
+        rows.names = []
+        host.flush()
+        #expect(host.allViews.contains { $0 === field })
+        #expect(field.absoluteFrame == original)
+    }
+
     @Test(arguments: [false, true])
     func footersKeepTheirInsetsAcrossLineCountsAndRowHeights(twoLines: Bool) throws {
         let note = twoLines ? "One\nTwo" : "One"
