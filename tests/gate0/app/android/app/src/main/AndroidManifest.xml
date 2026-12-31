@@ -57,6 +57,7 @@
             android:name="flutterEmbedding"
             android:value="2" />
         <activity android:name=".CoverActivity" android:exported="false" android:theme="@style/NormalTheme" />
+        <provider android:name="dev.swift_host.PickerProbe" android:authorities="${applicationId}.picker" android:exported="false" />
         <meta-data android:name="dev.swift_host.library" android:value="gate0" />
         <meta-data android:name="dev.swift_host.backgroundSetup" android:value="gate0_setup" />
         <meta-data android:name="dev.swift_host.backgroundScene" android:value="25" />

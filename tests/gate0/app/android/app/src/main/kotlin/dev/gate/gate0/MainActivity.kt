@@ -14,6 +14,7 @@ import android.view.WindowManager
 import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
+import dev.swift_host.PickerProbe
 import dev.swift_host.StartupTrace
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.android.FlutterView
@@ -25,6 +26,15 @@ private const val REPLACE = "dev.gate.gate0.REPLACE"
 class MainActivity : FlutterActivity() {
     private var connection: InputConnection? = null
     private var engine = 0
+    private var selection = 0
+
+    override fun startActivityForResult(intent: Intent, requestCode: Int) {
+        if (this.intent.getStringExtra("cold") == "picker" && intent.action == Intent.ACTION_OPEN_DOCUMENT) {
+            PickerProbe.choose(this, requestCode, selection++)
+        } else {
+            super.startActivityForResult(intent, requestCode)
+        }
+    }
 
     /** Its engine goes on until the next one has attached. */
     private var previous: MainActivity? = null

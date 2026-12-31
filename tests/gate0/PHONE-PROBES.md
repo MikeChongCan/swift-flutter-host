@@ -10,6 +10,12 @@ adb logcat -v brief GATE:I '*:S'
 
 After `DONE`, stop logcat and repeat with `probe=mask-bounds`, `probe=menu-navigation`, `probe=row-actions`, `probe=outline`, `probe=large-title`, `probe=lazy-rows` and `probe=lazy-list` in turn. For the speed APK, use `dev.gate.gate0.speed/dev.gate.gate0.MainActivity` as the component.
 
+## `picker`
+
+Use `cold=picker` in a fresh process. No tap or system picker is needed. A private provider supplies the files. Only this probe uses a 1.5 second idle limit. Expect `GATE picker DONE 7/7`.
+
+The second import must return before the first open times out. The blocked open, read and query each produce one expected `open failed` log. A four-byte file takes over two seconds and succeeds because a byte arrives every 700 ms. The next input throws on close after EOF. Its bytes must still match. The final check looks for leftover files from the three failed batches.
+
 ## `mask-bounds`
 
 The probe samples the rendered scene before and after **Move masks**. A red strip has a solid left half and a half-bright right half. A blue rectangle moves the other way. Their old positions and the edges outside each mask stay black. All 32 green circles alternate brightness and keep their round outlines. A white strip fades to black over 64 pt. Its edge moves 20 pt left. The probe checks the pixels and verifies that the recorded mask sources omit at least the solid strip minus a 2 pt allowance for rounding. Expect `GATE mask-bounds DONE 12/12`. Measure GPU memory separately.

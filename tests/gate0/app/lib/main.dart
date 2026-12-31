@@ -47,6 +47,11 @@ Future<void> main() async {
 Future<void> _run() async {
   try {
     final kind = await Gate.cold();
+    if (Platform.isAndroid && kind == 'picker') {
+      await gate.show(TestScene.picker);
+      gate.result.value = '';
+      return;
+    }
     if (Platform.isAndroid && kind == 'background-task') {
       await gate.show(TestScene.backgroundTask);
       gate.result.value = '';
