@@ -12,9 +12,11 @@ After `DONE`, stop logcat and repeat with `probe=mask-bounds`, `probe=menu-navig
 
 ## `picker`
 
-Use `cold=picker` in a fresh process. No tap or system picker is needed. A private provider supplies the files. Only this probe uses a 1.5 second idle limit. Expect `GATE picker DONE 7/7`.
+Use `cold=picker` in a fresh process. No tap or system picker is needed. A private provider supplies the files. Only the document cases use a 1.5 second idle limit. Expect `GATE picker DONE 8/8`.
 
-The second import must return before the first open times out. The blocked open, read and query each produce one expected `open failed` log. A four-byte file takes over two seconds and succeeds because a byte arrives every 700 ms. The next input throws on close after EOF. Its bytes must still match. The final check looks for leftover files from the three failed batches.
+The second import must return before the first open times out. The blocked open, read and query each produce one expected `open failed` log. A four-byte file takes over two seconds and succeeds because a byte arrives every 700 ms. The next input throws on close after EOF. Its bytes must still match. The cleanup check looks for leftover files from the three failed batches.
+
+The photo picker returns twelve different PNGs in one selection. The provider delays each open while a Swift task group calls `loadTransferable` for all twelve items. Expect `GATE picker photos PASS 12/12 distinct images`.
 
 ## `mask-bounds`
 

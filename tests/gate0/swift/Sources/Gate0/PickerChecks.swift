@@ -1,14 +1,18 @@
 import CHost
 import Foundation
 import Observation
+import SwiftUIPhotosUI
+import SwiftUIUIKit
 import UniformTypeIdentifiers
 import _SwiftUICore
 
 /// The Android activity supplies the choices through a private document provider.
 @MainActor @Observable
 private final class PickerRun {
-    let cases = ["open", "second", "read", "query", "slow", "close", "cleanup"]
+    let cases = ["open", "second", "read", "query", "slow", "close", "cleanup", "photos"]
     var presenting = false
+    var choosingPhotos = false
+    var photos: [PhotosPickerItem] = []
     var current = ""
     var outcomes: [String: Bool] = [:]
     private var started: [String: ContinuousClock.Instant] = [:]
@@ -19,9 +23,9 @@ private final class PickerRun {
         for key in cases {
             current = key
             started[key] = .now
-            presenting = true
+            if key == "photos" { choosingPhotos = true } else { presenting = true }
             let until = ContinuousClock.now + .seconds(7)
-            while presenting || (key != "open" && outcomes[key] == nil) || (key == "second" && outcomes["open"] == nil) {
+            while presenting || choosingPhotos || (key != "open" && outcomes[key] == nil) || (key == "second" && outcomes["open"] == nil) {
                 if .now >= until {
                     sf_log("GATE picker \(key) FAIL missing dismissal or result")
                     outcomes[key] = false
@@ -34,6 +38,23 @@ private final class PickerRun {
             do { try await Task.sleep(for: .milliseconds(120)) } catch { return }
         }
         done()
+    }
+
+    func load(_ items: [PhotosPickerItem]) async {
+        let images = await withTaskGroup(of: Data?.self) { group in
+            for item in items {
+                group.addTask { try? await item.loadTransferable(type: Data.self) }
+            }
+            var copies = Set<Data>()
+            for await data in group {
+                if let data { copies.insert(data) }
+            }
+            return copies
+        }
+        let valid = images.filter { UIImage(data: $0) != nil }.count
+        let ok = items.count == 12 && valid == 12 && outcomes["photos"] == nil
+        outcomes["photos"] = ok
+        sf_log("GATE picker photos \(ok ? "PASS" : "FAIL") \(valid)/12 distinct images")
     }
 
     func answer(_ key: String, _ result: Result<[URL], any Error>?) {
@@ -77,6 +98,10 @@ struct PickerChecks: View {
             run.answer(key, $0)
         } onCancellation: {
             run.answer(key, nil)
+        }
+        .photosPicker(isPresented: $model.choosingPhotos, selection: $model.photos, maxSelectionCount: 12, matching: .images)
+        .onChange(of: model.photos) { _, items in
+            Task { await run.load(items) }
         }
         .task { await run.run() }
     }

@@ -57,10 +57,8 @@ final class MediaPicker implements PluginRegistry.ActivityResultListener {
 
   static void endWithoutChoice() {
     dismissOpenPicker();
-    for (Map.Entry<Integer, ProviderRead<byte[]>> entry : loading.entrySet()) {
-      entry.getValue().cancel();
-      picked(entry.getKey(), null);
-    }
+    ProviderRead.cancelAll(loading.values());
+    for (int id : loading.keySet()) picked(id, null);
     loading.clear();
   }
 
@@ -156,7 +154,7 @@ final class MediaPicker implements PluginRegistry.ActivityResultListener {
       picked(id, null);
       return true;
     }
-    ProviderRead<byte[]> read = new ProviderRead<>();
+    ProviderRead<byte[]> read = ProviderRead.forMetadata();
     loading.put(id, read);
     read.start(() -> metadata(read, uris)).thenAccept(values -> Activities.main.post(() -> {
       if (loading.remove(id, read)) picked(id, values);

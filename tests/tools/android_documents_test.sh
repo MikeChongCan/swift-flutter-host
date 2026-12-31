@@ -83,7 +83,13 @@ class Writes {
     static void close(JSONArray values) { throw new AssertionError(); }
     static void clear() {}
   }
-  static class Log { static void w(String tag, String text) { System.out.println(text); } }
+  static class Log {
+    static final AtomicInteger exhausted = new AtomicInteger();
+    static void w(String tag, String text) {
+      if (text.contains("readers are blocked")) exhausted.incrementAndGet();
+      System.out.println(text);
+    }
+  }
   static class Activities {
     static final Activities listener = new Activities();
     static final Queue worker = new Queue(), main = new Queue();
@@ -100,7 +106,7 @@ JAVA
 sed -n '/^  static ActivityPluginBinding owner;/,/^  static void showApp(/{ /^  static void showApp(/!p; }
         /^  static void attach(/,/^  private static boolean impact(/{ /native void result/d; /private static boolean impact/!p; }
         /^  static boolean start(/,$p' "$src/Activities.java" | sed 's/@Override //'
-grep -q 'this(60_000)' "$src/ProviderRead.java"
+grep -q 'IDLE_MILLIS = 60_000;' "$src/ProviderRead.java"
 sed -n '/^class ProviderRead/,$p' "$src/ProviderRead.java" | sed 's/^class ProviderRead/static class ProviderRead/;s/60_000/450/'
 cat <<'JAVA'
   static class MediaPicker {
@@ -162,6 +168,8 @@ cat <<'JAVA'
   }
   static volatile CountDownLatch entered, release, closed;
   static volatile CancellationSignal waiting;
+  static final AtomicInteger active = new AtomicInteger(), peak = new AtomicInteger();
+  static final List<String> queried = new CopyOnWriteArrayList<>();
   static boolean strict, outputFails;
   static File cache;
   static void hold() {
@@ -179,6 +187,7 @@ cat <<'JAVA'
     File getCacheDir() { return cache; }
     String getType(Uri uri) { return "text/plain"; }
     Cursor query(Uri uri, String[] columns, Object a, Object b, Object c, CancellationSignal... signals) {
+      queried.add(uri.label());
       if ("query".equals(uri.label())) {
         waiting = signals.length == 0 ? null : signals[0];
         hold();
@@ -193,6 +202,7 @@ cat <<'JAVA'
       String key = uri.label();
       if (key.equals("export")) return Files.newInputStream(output);
       if (key.equals("open")) hold();
+      if (key.equals("slow")) peak.accumulateAndGet(active.incrementAndGet(), Math::max);
       return new InputStream() {
         int index;
         final CountDownLatch onClose = closed;
@@ -209,6 +219,7 @@ cat <<'JAVA'
           return 1;
         }
         public void close() throws IOException {
+          if (key.equals("slow")) active.decrementAndGet();
           if (!key.equals("ok")) onClose.countDown();
           if (key.equals("close")) throw new IOException("closed after EOF");
         }
@@ -272,6 +283,29 @@ cat <<'JAVA'
     closed = new CountDownLatch(1);
     waiting = null;
   }
+  static void films() throws Exception {
+    ExecutorService callers = Executors.newFixedThreadPool(12);
+    CountDownLatch ready = new CountDownLatch(12);
+    List<Future<Boolean>> copies = new ArrayList<>();
+    for (int i = 0; i < 12; i++) {
+      Path file = cache.toPath().resolve("film-" + i);
+      copies.add(callers.submit(() -> {
+        ready.countDown();
+        if (!ready.await(3, TimeUnit.SECONDS)) return false;
+        return MediaPicker.copy(item("slow").toString().getBytes(), file.toString().getBytes())
+            && Files.readString(file).equals("ABCD");
+      }));
+    }
+    callers.shutdown();
+    int ok = 0;
+    for (var copy : copies) if (copy.get(6, TimeUnit.SECONDS)) ok++;
+    check(ok == 12 && peak.get() == 4 && active.get() == 0, "healthy media " + ok + "/12, peak " + peak);
+  }
+  static void occupy(int count) throws Exception {
+    entered = new CountDownLatch(count);
+    for (int i = 0; i < count; i++) new ProviderRead<Boolean>(7000).start(() -> { hold(); return true; });
+    check(entered.await(2, TimeUnit.SECONDS), "occupy readers");
+  }
   static void probe(String key) throws Exception {
     reset();
     Activities.worker.live = true;
@@ -322,20 +356,107 @@ cat <<'JAVA'
         Documents.receive(drop, item("ok"), 0);
         return Documents.receive(drop, item("fail"), 1);
       }).get(3, TimeUnit.SECONDS) == null && empty(), "partial drop");
-    } else if (key.equals("bounded")) {
-      // The provider ignores both interrupt and close. There must be no queue of blocked callers.
+    } else if (key.equals("films")) {
+      films();
+    } else if (key.equals("metadata-priority")) {
+      occupy(4);
+      MediaPicker.choose(1, "ok");
+      await(() -> !MediaPicker.choices.isEmpty(), "metadata behind films");
+      check(MediaPicker.choices.equals(List.of("1:[ok]")), "metadata rejected during copies");
+    } else if (key.equals("fifo")) {
+      occupy(3);
+      CountDownLatch gate = new CountDownLatch(1), running = new CountDownLatch(1);
+      new ProviderRead<Boolean>(7000).start(() -> { running.countDown(); gate.await(); return true; });
+      check(running.await(2, TimeUnit.SECONDS), "fourth reader");
+      List<Integer> order = new CopyOnWriteArrayList<>();
+      List<CompletableFuture<Integer>> jobs = new ArrayList<>();
+      for (int i = 0; i < 6; i++) {
+        int next = i;
+        jobs.add(new ProviderRead<Integer>(200).start(() -> { order.add(next); return next; }));
+      }
+      Thread.sleep(300); // The queue wait exceeds the idle limit.
+      check(order.isEmpty() && jobs.stream().noneMatch(Future::isDone), "waiting consumed the idle budget");
+      gate.countDown();
+      for (int i = 0; i < jobs.size(); i++) check(Objects.equals(jobs.get(i).get(2, TimeUnit.SECONDS), i), "queued result");
+      check(order.equals(List.of(0, 1, 2, 3, 4, 5)), "queue order " + order);
+    } else if (key.equals("waiting-cancel")) {
+      occupy(4);
+      pick(31, "never");
+      Thread.sleep(90);
+      Activities.main.drain();
+      check(replies.isEmpty(), "fifth failed before cancellation");
+      Activities.cancelPending();
+      Activities.cancelPending();
+      check(answer(31).equals("[]") && empty(), "cancel while waiting");
+      release.countDown();
+      pick(32, "ok");
+      copied(32, "ok");
+      Thread.sleep(70);
+      Activities.main.drain();
+      check(replies.size() == 2 && queried.equals(List.of("ok")) && empty(), "cancelled work reached the provider");
+    } else if (key.equals("session-cancel")) {
       entered = new CountDownLatch(4);
+      for (int id = 31; id < 35; id++) pick(id, "read");
+      check(entered.await(2, TimeUnit.SECONDS), "session readers");
+      for (int id = 35; id < 43; id++) pick(id, "never");
+      Activities.cancelPending();
+      for (int id = 31; id < 43; id++) check(answer(id).equals("[]"), "session cancellation");
+      pick(43, "ok");
+      copied(43, "ok");
+      release.countDown();
+      await(Writes::empty, "session files");
+      Activities.main.drain();
+      check(replies.size() == 13 && !queried.contains("never"), "a cancellation started the next request");
+    } else if (key.equals("abrupt")) {
+      // FutureTask catches throwables. An exited worker must not retain an alarm
+      // that could charge its slot again after another request took it.
+      var abrupt = new ProviderRead<Boolean>(7000).start(() -> { throw new AssertionError("provider stopped"); });
+      check(abrupt.get(1, TimeUnit.SECONDS) == null, "worker exited with no answer");
+    } else if (key.equals("replacement")) {
+      // Neither interrupt nor close unblocks these reads. Never release them.
+      entered = new CountDownLatch(4);
+      long began = System.nanoTime();
       for (int id = 31; id < 35; id++) pick(id, "read");
       check(entered.await(2, TimeUnit.SECONDS), "four readers");
       pick(35, "ok");
-      check(answer(35).equals("error"), "unbounded readers");
+      copied(35, "ok");
+      check(System.nanoTime() - began >= 400_000_000, "fifth ran before a slot was free");
       for (int id = 31; id < 35; id++) check(answer(id).equals("error"), "missing timeout");
-      check(empty(), "abandoned files under pressure");
+      check(empty() && replies.size() == 5 && Log.exhausted.get() == 0, "abandoned files or false exhaustion");
+    } else if (key.equals("last-reader")) {
+      entered = new CountDownLatch(7);
+      for (int id = 31; id < 38; id++) pick(id, "read");
+      check(entered.await(2, TimeUnit.SECONDS), "seven stuck threads");
+      for (int id = 31; id < 38; id++) check(answer(id).equals("error"), "missing timeout");
+      CountDownLatch running = new CountDownLatch(1), gate = new CountDownLatch(1);
+      new ProviderRead<Boolean>(7000).start(() -> { running.countDown(); gate.await(); return true; });
+      check(running.await(2, TimeUnit.SECONDS), "last worker did not start");
+      pick(38, "ok");
+      Thread.sleep(80);
+      Activities.main.drain();
+      check(replies.size() == 7 && !queried.contains("ok"), "last worker busy but still healthy");
+      gate.countDown();
+      copied(38, "ok");
+      check(Log.exhausted.get() == 0 && empty(), "false hard limit");
+    } else if (key.equals("bounded")) {
+      entered = new CountDownLatch(8);
+      for (int id = 31; id < 39; id++) pick(id, "read");
+      pick(39, "never");
+      check(entered.await(2, TimeUnit.SECONDS), "eight stuck threads");
+      for (int id = 31; id <= 39; id++) check(answer(id).equals("error"), "unanswered on exhaustion");
+      check(Log.exhausted.get() > 0 && empty(), "missing capacity error or cleanup");
+      int warnings = Log.exhausted.get();
+      pick(40, "never");
+      check(answer(40).equals("error") && Log.exhausted.get() > warnings, "hard limit not enforced");
+      check(!queried.contains("never"), "ninth reader started");
+      MediaPicker.choose(1, "ok");
+      await(() -> !MediaPicker.choices.isEmpty(), "metadata during exhaustion");
+      check(MediaPicker.choices.equals(List.of("1:[ok]")), "exhaustion crossed pools");
       release.countDown();
       Thread.sleep(100);
-      pick(36, "ok");
-      copied(36, "ok");
-      check(replies.size() == 6 && empty(), "leaked worker or late result");
+      pick(41, "ok");
+      copied(41, "ok");
+      check(replies.size() == 11 && empty(), "leaked worker or late result");
     } else if (key.equals("long")) {
       pick(31, "read");
       check(entered.await(2, TimeUnit.SECONDS), "first read");
@@ -461,7 +582,8 @@ JAVA
 javac -d "$out" "$out/Writes.java"
 java -cp "$out" Writes "$out"
 status=0
-for caseName in second close media metadata receive fail output cancel queued query open read zero slow bounded long; do
+for caseName in second close media metadata receive fail output cancel queued query open read zero slow long \
+    films metadata-priority fifo waiting-cancel session-cancel abrupt replacement last-reader bounded; do
   mkdir "$out/$caseName"
   java -cp "$out" Writes "$out/$caseName" "$caseName" || status=1
 done

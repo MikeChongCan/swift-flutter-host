@@ -61,10 +61,8 @@ final class Activities implements PluginRegistry.ActivityResultListener {
 
   static void cancelPending() {
     finish(pending, new JSONArray());
-    for (Map.Entry<Integer, ProviderRead<JSONArray>> entry : imports.entrySet()) {
-      entry.getValue().cancel();
-      reply(entry.getKey(), new JSONArray());
-    }
+    ProviderRead.cancelAll(imports.values());
+    for (int id : imports.keySet()) reply(id, new JSONArray());
     imports.clear();
   }
 

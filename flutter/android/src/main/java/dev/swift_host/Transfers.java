@@ -159,7 +159,7 @@ final class Transfers implements View.OnDragListener, PluginRegistry.NewIntentLi
   }
 
   void endSession() {
-    for (ProviderRead<?> read : reads) read.cancel();
+    ProviderRead.cancelAll(reads);
     reads.clear();
     if (ready) context.getContentResolver().unregisterContentObserver(dragTiming);
     ready = false;

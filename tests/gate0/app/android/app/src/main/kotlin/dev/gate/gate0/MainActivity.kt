@@ -29,7 +29,13 @@ class MainActivity : FlutterActivity() {
     private var selection = 0
 
     override fun startActivityForResult(intent: Intent, requestCode: Int) {
-        if (this.intent.getStringExtra("cold") == "picker" && intent.action == Intent.ACTION_OPEN_DOCUMENT) {
+        val probe = this.intent.getStringExtra("cold") == "picker"
+        if (probe && intent.type == "image/*") {
+            // Both the photo picker and its document fallback use this type.
+            Handler(Looper.getMainLooper()).post {
+                onActivityResult(requestCode, Activity.RESULT_OK, PickerProbe.photos(this))
+            }
+        } else if (probe && intent.action == Intent.ACTION_OPEN_DOCUMENT) {
             PickerProbe.choose(this, requestCode, selection++)
         } else {
             super.startActivityForResult(intent, requestCode)

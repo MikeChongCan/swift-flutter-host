@@ -7,6 +7,7 @@ import android.content.ContentValues;
 import android.content.Intent;
 import android.database.Cursor;
 import android.database.MatrixCursor;
+import android.graphics.Bitmap;
 import android.net.Uri;
 import android.os.ParcelFileDescriptor;
 import android.os.SystemClock;
@@ -32,6 +33,15 @@ public final class PickerProbe extends ContentProvider {
   private static CountDownLatch entered;
   private static volatile boolean opening, closed;
   private static String prefix;
+
+  public static Intent photos(Activity activity) {
+    Uri root = Uri.parse("content://" + activity.getPackageName() + ".picker/");
+    ClipData photos = ClipData.newRawUri("photos", Uri.withAppendedPath(root, "photo-0"));
+    for (int i = 1; i < 12; i++) photos.addItem(new ClipData.Item(Uri.withAppendedPath(root, "photo-" + i)));
+    Intent data = new Intent();
+    data.setClipData(photos);
+    return data;
+  }
 
   public static void choose(Activity activity, int code, int index) {
     if (index == 0) {
@@ -68,7 +78,7 @@ public final class PickerProbe extends ContentProvider {
     String key = uri.getLastPathSegment();
     if ("query".equals(key)) SystemClock.sleep(IDLE * 2);
     MatrixCursor cursor = new MatrixCursor(new String[]{OpenableColumns.DISPLAY_NAME});
-    cursor.addRow(new Object[]{prefix + key + ".txt"});
+    cursor.addRow(new Object[]{prefix + key + (key.startsWith("photo-") ? ".png" : ".txt")});
     return cursor;
   }
 
@@ -86,6 +96,8 @@ public final class PickerProbe extends ContentProvider {
 
   @Override public ParcelFileDescriptor openFile(Uri uri, String mode) throws FileNotFoundException {
     String key = uri.getLastPathSegment();
+    boolean photo = key.startsWith("photo-");
+    if (photo) SystemClock.sleep(350); // Keep the first copies busy while Swift submits the rest.
     if ("open".equals(key)) {
       opening = true;
       entered.countDown();
@@ -104,6 +116,12 @@ public final class PickerProbe extends ContentProvider {
       ParcelFileDescriptor[] pipe = ParcelFileDescriptor.createPipe();
       pipes.execute(() -> {
         try (OutputStream out = new ParcelFileDescriptor.AutoCloseOutputStream(pipe[1])) {
+          if (photo) {
+            Bitmap image = Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888);
+            image.eraseColor(0xff000000 | Integer.parseInt(key.substring(6)) * 0x111111);
+            image.compress(Bitmap.CompressFormat.PNG, 100, out);
+            return;
+          }
           for (int i = 0; i < bytes.length; i++) {
             if (i == 1 && "read".equals(key)) SystemClock.sleep(IDLE * 2);
             if (i > 0 && "slow".equals(key)) SystemClock.sleep(700);
@@ -120,7 +138,9 @@ public final class PickerProbe extends ContentProvider {
   }
 
   @Override public boolean onCreate() { return true; }
-  @Override public String getType(Uri uri) { return "text/plain"; }
+  @Override public String getType(Uri uri) {
+    return uri.getLastPathSegment().startsWith("photo-") ? "image/png" : "text/plain";
+  }
   @Override public Uri insert(Uri uri, ContentValues values) { throw new UnsupportedOperationException(); }
   @Override public int update(Uri uri, ContentValues values, String s, String[] a) { throw new UnsupportedOperationException(); }
   @Override public int delete(Uri uri, String s, String[] a) { throw new UnsupportedOperationException(); }
