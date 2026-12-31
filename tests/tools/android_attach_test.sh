@@ -442,7 +442,8 @@ C
   echo '    return JNI_ERR;'
   echo '}'
 } > "$dir/load.c"
-cc -shared -fPIC -I"$jdk/include" -I"$jdk/include/$(uname -s | tr A-Z a-z)" "$dir/load.c" -o "$dir/load.so"
+platform=$(uname -s | tr '[:upper:]' '[:lower:]')
+cc -shared -fPIC -I"$jdk/include" -I"$jdk/include/$platform" "$dir/load.c" -o "$dir/load.so"
 cat > "$dir/Load.java" <<'JAVA'
 class Load {
   public static void main(String[] args) { System.load(args[0]); }
