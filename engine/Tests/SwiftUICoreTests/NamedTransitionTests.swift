@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 import SwiftUIHeadless
-@testable import _SwiftUICore
+@_spi(FlutterBackend) @testable import _SwiftUICore
 
 @MainActor
 struct NamedTransitionTests {
@@ -48,6 +48,45 @@ struct NamedTransitionTests {
         host.flush()
         host.advance(by: 0.5)
         #expect(abs(fill.presentation.offset.height + 15) < 0.1)
+    }
+
+    @Test func aReplacementSlidesBothIdentitiesTogetherAfterSlowLayout() throws {
+        struct Page: View {
+            let model: AnimModel
+            var body: some View {
+                ZStack {
+                    if model.show {
+                        Color.blue.frame(width: 100, height: 30)
+                            .id(model.other)
+                            .transition(.slide)
+                    }
+                }
+                .animation(.linear(duration: 1), value: model.other)
+            }
+        }
+        let model = AnimModel()
+        let host = TestHost(Page(model: model), interfaceFamily: .phone)
+        let old = try #require(host.allViews.first { $0.isFill })
+        model.other = 1
+        host.flush()
+        let new = try #require(host.allViews.first { $0.isFill && $0 !== old })
+        let renderer = host.graph.renderer
+        #expect(renderer.hasNewEntrances)
+        renderer.submittedEntrances(at: 0.12, interval: 1.0 / 60)
+        host.advance(by: 0.08)
+        #expect(old.presentation.offset.width == 0)
+        host.advance(by: 0.06)
+        #expect(old.presentation.offset.width != 0)
+        #expect(abs(abs(old.presentation.offset.width - new.presentation.offset.width) - 100) < 0.001)
+        host.finishAnimations()
+        #expect(!host.allViews.contains { $0 === old })
+        #expect(new.presentation.isIdentity)
+
+        withAnimation(.linear(duration: 1)) { model.show = false }
+        host.flush()
+        #expect(!renderer.hasNewEntrances)
+        host.advance(by: 0.5)
+        #expect(abs(abs(new.presentation.offset.width) - 50) < 0.001)
     }
 
     @Test func newDescendantMovesWithItsGeometryGroup() throws {
