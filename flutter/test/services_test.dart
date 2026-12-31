@@ -58,6 +58,30 @@ void main() {
     expect(host.scene.reports, isEmpty);
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
+  testWidgets('a replacement in a listener discards the old batch of platform requests', (tester) async {
+    late SwiftHost replacement;
+    host.addListener(() {
+      replacement = SwiftHost.attach(library);
+      addTearDown(replacement.close);
+    });
+    await send(tester, (writer) {
+      haptic(writer, 0);
+      writer
+        ..op(10, 0)
+        ..u8(1)
+        ..string('Old page');
+    });
+    expect(SwiftHostBinding.host, same(replacement));
+    expect(haptics, isEmpty);
+    expect(spoken, isEmpty);
+    final fresh = Writer();
+    haptic(fresh, 1);
+    library.batch(fresh.batch());
+    replacement.drain();
+    await tester.pump();
+    expect(haptics, ['HapticFeedbackType.mediumImpact']);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
   testWidgets('Windows has no haptics: that is reported once', (tester) async {
     await send(tester, (writer) {
       haptic(writer, 0);

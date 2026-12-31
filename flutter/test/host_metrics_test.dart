@@ -187,6 +187,31 @@ void main() {
     expect(await host.didPopRoute(), isFalse);
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
+  testWidgets('leaving the activity cancels Back and ignores a late commit after resume', (tester) async {
+    attach();
+    await tester.pumpWidget(SwiftView(host));
+    host.didChangeAppLifecycleState(AppLifecycleState.resumed);
+    library.canGoBack = true;
+    host.drain();
+    library.events.clear();
+    final swipe = PredictiveBackEvent.fromMap({'touchOffset': [2.0, 50.0], 'swipeEdge': 0, 'progress': 0.35});
+    expect(host.handleStartBackGesture(swipe), isTrue);
+    for (final state in [
+      AppLifecycleState.inactive, AppLifecycleState.hidden, AppLifecycleState.paused, AppLifecycleState.detached,
+      AppLifecycleState.paused, AppLifecycleState.hidden, AppLifecycleState.inactive, AppLifecycleState.resumed,
+    ]) {
+      host.didChangeAppLifecycleState(state);
+    }
+    host.handleCommitBackGesture();
+    expect(host.canGoBack, isTrue);
+    expect(library.events, [
+      'preview 0.0 0.35 0.0', 'preview 2.0 0.0 0.0',
+      'phase 1 1', 'phase 1 2', 'phase 1 1', 'phase 1 0',
+    ]);
+    expect(await host.didPopRoute(), isTrue);
+    expect(host.canGoBack, isFalse);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
   testWidgets('the status icons follow the visible Swift bar', (tester) async {
     attach();
     await tester.pumpWidget(SwiftView(host));

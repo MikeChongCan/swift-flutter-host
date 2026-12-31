@@ -10,7 +10,7 @@ On Android 14 or newer, enable the back callback on the main activity with
 `android:enableOnBackInvokedCallback="true"`. With gesture navigation, the top
 page follows a swipe from either physical edge. The previous page comes into
 view. Cancelling restores the position. Only a commit changes the path. A
-changed path or a new presentation invalidates the preview. A button or an
+changed path, a new presentation or leaving the active scene cancels the preview. A button or an
 action without a page preview still uses the ordinary Back callback. Reduce
 Motion keeps the pages in place until the commit.
 

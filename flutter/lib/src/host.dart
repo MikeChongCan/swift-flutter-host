@@ -688,6 +688,8 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
       } else {
         _show();
       }
+      // A listener may have replaced this session while applying the batch.
+      if (_isClosed) return;
       final requests = [...scene.services];
       scene.services.clear();
       requests.forEach(_perform);
@@ -895,6 +897,7 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
     // disconnects the pump. Only close or replacement ends this graph.
     final phase = _phaseOf(state);
     if (phase == _phase) return;
+    if (phase != 0) handleCancelBackGesture();
     _phase = phase;
     if (phase == 2) transfers.hide();
     systemGestures.setActive(phase == 0);
