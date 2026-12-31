@@ -21,6 +21,12 @@ enum Restart {
             named.set(["values": [true, false]], forKey: key)
         case "domain":
             standard.setPersistentDomain(["item": "new"], forName: suite + ".domain")
+        case "large", "interrupted":
+            signal(SIGXFSZ, CommandLine.arguments[1] == "interrupted" ? SIG_DFL : SIG_IGN)
+            let value = String(repeating: "large", count: 4096)
+            standard.set(value, forKey: key)
+            named.set(value, forKey: key)
+            standard.setPersistentDomain(["new": value], forName: suite + ".domain")
         case "read":
             guard standard.integer(forKey: key) == 37,
                   standard.persistentDomain(forName: "dev.gate.preferences")?[key] as? Int == 37,
@@ -34,6 +40,35 @@ enum Restart {
             named.set(nil, forKey: key)
         case "reset":
             standard.removePersistentDomain(forName: suite + ".domain")
+        case "concurrent":
+            let name = CommandLine.arguments[2]
+            // Both processes open both domains before the first write.
+            _ = standard.object(forKey: key)
+            _ = named.object(forKey: key)
+            for i in 0..<12 {
+                print("ready")
+                fflush(nil)
+                guard readLine() == "write" else { exit(3) }
+                standard.set(i + 1, forKey: "\(name)-\(i)")
+                named.set(i + 1, forKey: "\(name)-\(i)")
+                standard.setPersistentDomain(["\(name)-\(i)": i + 1], forName: suite + ".domain")
+            }
+        case "check-concurrent":
+            let final = standard.persistentDomain(forName: suite + ".domain") ?? [:]
+            guard final.count == 1, final.values.first as? Int == 12 else {
+                print("Expected one complete replacement, got \(final.keys.sorted())")
+                exit(1)
+            }
+            for name in ["activity", "worker"] {
+                for i in 0..<12 {
+                    let id = "\(name)-\(i)"
+                    guard standard.integer(forKey: id) == i + 1, named.integer(forKey: id) == i + 1 else {
+                        print("Lost \(id) in standard or suite")
+                        exit(1)
+                    }
+                }
+            }
+            return
         case "empty":
             guard standard.object(forKey: key) == nil, named.object(forKey: key) == nil,
                   standard.persistentDomain(forName: suite + ".domain")?["item"] == nil

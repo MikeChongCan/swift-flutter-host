@@ -62,7 +62,7 @@ if [ -n "$RELEASE" ] && [ -z "$SWIFTUI_FULL_RUNTIME" ]; then
 {
   "schemaVersion": "1.0",
   "swiftCompiler": { "extraCLIOptions": [
-    "-static-stdlib", "-Osize", "-Xfrontend", "-function-sections", "-Xfrontend", "-internalize-at-link",
+    "-static-stdlib", "-DSWIFTUI_STATIC_RUNTIME", "-Osize", "-Xfrontend", "-function-sections", "-Xfrontend", "-internalize-at-link",
     "-Xfrontend", "-conditional-runtime-records", "-Xllvm", "-enable-machine-outliner=always",
     "-Xclang-linker", "-static-libstdc++"
   ] },

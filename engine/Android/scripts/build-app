@@ -73,10 +73,10 @@ fi
 # can't start: Swift symbols nothing staged defines.
 NM="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/darwin-x86_64/bin/llvm-nm"
 if [ "$CONFIG" = release ] && [ -z "$SWIFTUI_FULL_RUNTIME" ]; then
-  hooks=(__wrap_CFURLCreateWithFileSystemPathRelativeToBase __wrap_CFPreferencesSetAppValue __wrap__CFProcessNameString)
+  hooks=(__wrap_CFURLCreateWithFileSystemPathRelativeToBase __wrap_CFPreferencesSetAppValue __wrap_CFPreferencesAppSynchronize __wrap_CFURLWriteDataAndPropertiesToResource __wrap__CFProcessNameString)
   nm_flags=()
 else
-  hooks=(CFURLCreateWithFileSystemPathRelativeToBase CFPreferencesSetAppValue)
+  hooks=(CFURLCreateWithFileSystemPathRelativeToBase CFPreferencesSetAppValue CFPreferencesAppSynchronize CFURLWriteDataAndPropertiesToResource)
   nm_flags=(-D)
 fi
 for symbol in "${hooks[@]}"; do

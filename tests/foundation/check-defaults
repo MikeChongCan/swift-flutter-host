@@ -36,20 +36,34 @@ writer-thread: true
 EXPECTED
 for optimization in -Onone -O; do
     swiftc -swift-version 6 -DFOUNDATION_DEFAULTS_TEST -static-stdlib -use-ld=lld "$optimization" \
-        tests/foundation/defaults/main.swift Sources/FlutterBackend/AndroidDefaults.swift "$probe_dir/preferences.o" "${flags[@]}" -o "$probe_dir/probe"
+        tests/foundation/defaults/main.swift engine/Sources/SwiftUIPortability/AndroidDefaults.swift "$probe_dir/preferences.o" "${flags[@]}" -o "$probe_dir/probe"
     XDG_CONFIG_HOME="$probe_dir" "$probe_dir/probe" > "$probe_dir/actual"
     diff -u "$probe_dir/expected" "$probe_dir/actual"
     swiftc -parse-as-library -swift-version 6 -DFOUNDATION_DEFAULTS_TEST -static-stdlib -use-ld=lld "$optimization" \
-        tests/foundation/defaults/restart.swift Sources/FlutterBackend/AndroidDefaults.swift "$probe_dir/preferences.o" "${flags[@]}" -o "$probe_dir/restart"
+        tests/foundation/defaults/restart.swift engine/Sources/SwiftUIPortability/AndroidDefaults.swift "$probe_dir/preferences.o" "${flags[@]}" -o "$probe_dir/restart"
     mkdir "$probe_dir/$optimization"
     HOME="$probe_dir/$optimization" XDG_CONFIG_HOME="$probe_dir/$optimization" \
         SWIFT_HOST_APPLICATION_ID=dev.gate.preferences python3 - "$probe_dir/restart" <<'PY'
-import os, signal, subprocess, sys
+import os, resource, select, signal, subprocess, sys
 from pathlib import Path
 root = Path(os.environ["HOME"])
 for executable in ("app_process64", "app_process32", "worker"):
     os.link(sys.argv[1], root / executable)
+def limit_file_size(limit):
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    resource.setrlimit(resource.RLIMIT_FSIZE, (limit, limit))
 for mode in ("paths", "standard", "suite", "domain", "read", "remove", "clear", "reset", "empty"):
+    if mode == "read":
+        # Interrupt the first file write. Then simulate the short write
+        # from a full filesystem without terminating the second process.
+        for name, limit, expected in (("interrupted", 0, signal.SIGXFSZ), ("large", 128, signal.SIGKILL)):
+            run = subprocess.run([root / "app_process64", name], preexec_fn=lambda: limit_file_size(limit), timeout=10,
+                                 stderr=subprocess.PIPE, text=True)
+            if run.returncode != -expected:
+                sys.exit(f"Unexpected short-write exit {run.returncode}: {run.stderr}")
+            if name == "large" and run.stderr.count("Cannot persist UserDefaults change") < 3:
+                sys.exit("UserDefaults failed to report all three write failures")
+            subprocess.run([root / "worker", "read"], timeout=10, check=True)
     executable = {"read": "worker", "remove": "app_process32"}.get(mode, "app_process64")
     status = subprocess.run([root / executable, mode], timeout=10).returncode
     expected = 0 if mode in ("paths", "read", "empty") else -signal.SIGKILL
@@ -57,6 +71,25 @@ for mode in ("paths", "standard", "suite", "domain", "read", "remove", "clear", 
         sys.exit(f"UserDefaults restart {mode}: expected {expected}, got {status}")
     if mode == "standard" and not (root / "dev.gate.preferences.plist").is_file():
         sys.exit("UserDefaults used the executable name instead of the application ID")
+writers = [subprocess.Popen([root / executable, "concurrent", name],
+                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+           for executable, name in (("app_process64", "activity"), ("worker", "worker"))]
+try:
+    for _ in range(12):
+        for p in writers:
+            if not select.select([p.stdout], [], [], 10)[0] or p.stdout.readline().strip() != "ready":
+                sys.exit("UserDefaults writer failed to reach barrier")
+        for p in writers:
+            print("write", file=p.stdin, flush=True)
+    for p in writers:
+        if p.wait(timeout=10) != -signal.SIGKILL:
+            sys.exit("UserDefaults writer exited unexpectedly")
+finally:
+    for p in writers:
+        if p.poll() is None:
+            p.kill()
+            p.wait()
+subprocess.run([root / "app_process32", "check-concurrent"], timeout=10, check=True)
 PY
     echo "UserDefaults restart $optimization passed"
 done

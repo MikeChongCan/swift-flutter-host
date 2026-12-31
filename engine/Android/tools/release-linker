@@ -20,6 +20,12 @@ for arg in "$@"; do
   esac
 done
 "$LLD" "$ICU" "${args[@]}" --gc-sections -z nostart-stop-gc --icf=all -O2 --pack-dyn-relocs=android+relr \
-  --use-android-relr-tags --wrap=CFURLCreateWithFileSystemPathRelativeToBase --wrap=CFPreferencesSetAppValue --wrap=_CFProcessNameString \
+  --use-android-relr-tags --wrap=CFURLCreateWithFileSystemPathRelativeToBase --wrap=_CFProcessNameString \
+  --wrap=CFPreferencesSetAppValue --wrap=CFPreferencesAppSynchronize --wrap=CFURLWriteDataAndPropertiesToResource \
+  '--wrap=$s10Foundation12UserDefaultsC3set_6forKeyyypSg_SStF' \
+  '--wrap=$s10Foundation12UserDefaultsC3set_6forKeyy0A10Essentials3URLVSg_SStF' \
+  '--wrap=$s10Foundation12UserDefaultsC12removeObject6forKeyySS_tF' \
+  '--wrap=$s10Foundation12UserDefaultsC19setPersistentDomain_7forNameySDySSypG_SStF' \
+  '--wrap=$s10Foundation12UserDefaultsC22removePersistentDomain7forNameySS_tF' \
   --wrap=CFURLSession_multi_setopt_sf --undefined-version -z defs \
   "--version-script=$HERE/../scripts/exports.map" -lssl -lcrypto -lz -lc++_static -lc++abi

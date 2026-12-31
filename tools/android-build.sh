@@ -11,7 +11,7 @@ android_build_config() {
   tools=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
   . "$tools/android-abi.sh"
   android_configure_abi "$tools/.." || return 1
-  use=(-Xcc -DSWIFTUI_STATIC_RUNTIME)
+  use=(-Xcc -DSWIFTUI_STATIC_RUNTIME -Xswiftc -DSWIFTUI_STATIC_RUNTIME)
   # Each Android app links the framework into one shared object. Let LLD
   # discard unreferenced Swift functions after localizing their symbols.
   # Splitting alone still marks each public function SHF_GNU_RETAIN.

@@ -5,12 +5,16 @@
       "--wrap=CFURLCreateWithFileSystemPathRelativeToBase",
       "--wrap=CFPreferencesSetAppValue",
       "--wrap=CFBundleCopyResourcesDirectoryURL",
+      "--wrap=CFPreferencesAppSynchronize",
+      "--wrap=CFURLWriteDataAndPropertiesToResource",
       "--wrap=_CFProcessNameString",
       "--wrap=$s10Foundation10UnitLengthC5milesACvgZ",
       "--wrap=$s20FoundationEssentials3URLV0A0E17setResourceValuesyyAD011URLResourceF0VKF",
       "--wrap=$s20FoundationEssentials3URLV0A0E14resourceValues7forKeysAD011URLResourceE0VShyAD0H3KeyVG_tKF",
       "--wrap=$s10Foundation12UserDefaultsC3set_6forKeyyypSg_SStF",
       "--wrap=$s10Foundation12UserDefaultsC3set_6forKeyy0A10Essentials3URLVSg_SStF",
+      "--wrap=$s10Foundation12UserDefaultsC19setPersistentDomain_7forNameySDySSypG_SStF",
+      "--wrap=$s10Foundation12UserDefaultsC22removePersistentDomain7forNameySS_tF",
       "--wrap=$s10Foundation12UserDefaultsC12removeObject6forKeyySS_tF"
     ]
   }
