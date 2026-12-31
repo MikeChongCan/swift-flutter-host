@@ -435,12 +435,23 @@ class _Reader {
       if (said?.ignoresChildren ?? false) {
         stop.label = node.ownName ?? '';
       } else {
-        final words = _SpokenWords(), details = <String>[];
+        var words = _SpokenWords();
+        final details = <String>[];
         for (final child in node.children) {
           _collect(child, words, others, withControls: combines, details: details, hints: stop.childHints,
               actions: stop.childDetails, transferNodes: stop.transferChildren);
         }
         final own = node.ownName;
+        // A disclosure heading uses its title as the button name. Embedded
+        // buttons supply named actions and only name the heading if it has
+        // no other label.
+        if (own == null && combines && node.isRealButton && said?.adds(Trait.header) == true && others.isNotEmpty) {
+          final title = _SpokenWords();
+          for (final child in node.children) {
+            _collect(child, title, null, withControls: false);
+          }
+          if (title.parts.isNotEmpty) words = title;
+        }
         final name = own ?? words.label;
         stop.label = [if (name.isNotEmpty) name, ...details].join(', ');
         if (own != null) {

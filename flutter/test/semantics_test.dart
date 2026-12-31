@@ -230,6 +230,37 @@ void main() {
     handle.dispose();
   });
 
+  testWidgets('a disclosure heading offers its inner button as a named action', (tester) async {
+    final handle = tester.ensureSemantics();
+    await show(tester, (w) => w
+      ..button(1, [0, 0, 240, 44])
+      ..says(1, added: _header, children: 3)
+      ..text(2, [8, 12, 80, 20], 'Sketches')
+      ..button(3, [100, 6, 48, 32])
+      ..text(4, [6, 6, 36, 20], 'Pin')
+      ..children(3, [4])
+      ..children(1, [2, 3])
+      ..button(5, [0, 50, 240, 44])
+      ..says(5, added: _header, children: 3)
+      ..button(6, [8, 6, 56, 32])
+      ..says(6, label: 'Assign')
+      ..children(5, [6])
+      ..children(0, [1, 5]));
+    expect(labels(tester), ['Sketches', 'Assign']);
+    for (final (title, action, target, child) in [('Sketches', 'Pin', 1, 3), ('Assign', 'Assign', 5, 6)]) {
+      final node = find1(tester, title);
+      final data = node.getSemanticsData();
+      expect(data.flagsCollection.isButton && data.flagsCollection.isHeader, isTrue);
+      perform(node, SemanticsAction.tap);
+      expect(library.events.last, 'primary $target');
+      final id = data.customSemanticsActionIds!.single;
+      expect(CustomSemanticsAction.getAction(id)!.label, action);
+      perform(node, SemanticsAction.customAction, id);
+      expect(library.events.last, 'primary $child');
+    }
+    handle.dispose();
+  });
+
   testWidgets('implicit symbol names are fallbacks for both buttons and combined labels', (tester) async {
     final handle = tester.ensureSemantics();
     await show(tester, (writer) => writer

@@ -65,8 +65,10 @@ An explicit `.listSectionMargins` value replaces the default card margin on that
 The list uses section identities and mounted row backgrounds without loading neighbouring offscreen rows.
 At the top of a list, measuring new rows above a retained row leaves the scroll offset at zero.
 Farther down, measuring rows just above the viewport keeps the visible row in place.
-Expandable sidebar sections use the primary label color for their headings and keep the disclosure
-control. Other headings use the secondary label.
+Expandable sidebar sections use the primary label color. Other headings use the secondary label.
+With `Section(isExpanded:)`, tapping the title, the space beside it or the chevron toggles the
+section. The phone target is at least 44 points high. A button in a custom header keeps its own tap.
+Screen readers expose the heading as a button and offer the inner button as a named action.
 A visible bottom toolbar reserves ten points below its controls, inside the safe area.
 
 ## Form rows

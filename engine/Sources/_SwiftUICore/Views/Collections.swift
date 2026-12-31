@@ -1129,20 +1129,44 @@ struct _ListSectionHeader<Content: View>: View {
     let isExpanded: Binding<Bool>?
     @Environment(\.listContext) private var context
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.defaultMinListHeaderHeight) private var headerHeight
 
     var body: some View {
-        // A sidebar or a phone list exposes the section's expansion control.
-        if let isExpanded, context?.style.isSidebar == true || context?.style.isPhone == true {
+        if let style = context?.style, style.isPhone {
+            if let isExpanded {
+                // One button owns the padded header. Hit testing still visits
+                // controls in the label before falling back to this button.
+                Button {
+                    Self.toggle(isExpanded)
+                } label: {
+                    HStack {
+                        styled
+                        Spacer()
+                        chevron(isExpanded.wrappedValue).accessibilityHidden(true)
+                    }
+                    .padding(.horizontal, style.rowInsets.leading)
+                    .padding(.vertical, 8)
+                    .frame(maxWidth: .infinity, minHeight: max(PhoneMetrics.tapHeight, headerHeight ?? 0), alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityElement(children: .combine)
+                .accessibilityAddTraits([.isButton, .isHeader])
+            } else {
+                styled
+                    .accessibilityAddTraits(.isHeader)
+                    .padding(.horizontal, style.rowInsets.leading)
+                    .padding(.vertical, 8)
+                    .frame(maxWidth: .infinity, minHeight: headerHeight ?? PhoneMetrics.headerHeight, alignment: .leading)
+            }
+        } else if let isExpanded, context?.style.isSidebar == true {
             HStack {
                 styled
                 Spacer()
                 Button {
-                    withAnimation(.easeInOut(duration: 0.2)) { isExpanded.wrappedValue.toggle() }
+                    Self.toggle(isExpanded)
                 } label: {
-                    Image(systemName: isExpanded.wrappedValue ? "chevron.down" : "chevron.right")
-                        .font(.system(size: 10, weight: .semibold))
-                        .frame(width: 13, height: 13)
-                        .contentShape(Rectangle())
+                    chevron(isExpanded.wrappedValue).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(isExpanded.wrappedValue ? "Collapse" : "Expand")
@@ -1150,6 +1174,16 @@ struct _ListSectionHeader<Content: View>: View {
         } else {
             styled
         }
+    }
+
+    private static func toggle(_ expanded: Binding<Bool>) {
+        withAnimation(.easeInOut(duration: 0.2)) { expanded.wrappedValue.toggle() }
+    }
+
+    private func chevron(_ expanded: Bool) -> some View {
+        Image(systemName: expanded ? "chevron.down" : "chevron.right")
+            .font(.system(size: 10, weight: .semibold))
+            .frame(width: 13, height: 13)
     }
 
     private var headerStyle: HierarchicalShapeStyle {
