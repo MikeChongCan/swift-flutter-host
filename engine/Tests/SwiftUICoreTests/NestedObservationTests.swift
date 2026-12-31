@@ -85,4 +85,58 @@ struct NestedObservationTests {
         outer.number = 1
         #expect(count.value == 1)
     }
+
+    @Test(arguments: [false, true])
+    func endingAnExternalObservationReleasesItsRetiredChildReads(insideParent: Bool) {
+        let graph = AttributeGraph()
+        let probe = ObservationProbe()
+        graph.observationProbe = probe
+        let model = Model()
+        let selection = Model()
+        let count = Counter()
+        for index in 0..<100 {
+            let page = Subgraph(graph: graph)
+            let child = makeObservedAttribute(page) { model.number }
+            let sibling = makeObservedAttribute(page) { model.number }
+            func read() -> Int {
+                withObservationTracking {
+                    child.value + sibling.value + selection.number
+                } onChange: {
+                    MainActor.assumeIsolated { count.value += 1 }
+                }
+            }
+            let result = insideParent ? makeObservedAttribute(page, read).value : read()
+            #expect(result == index)
+            page.destroy()
+            #expect(count.value == index)
+            selection.number += 1
+            #expect(count.value == index + 1)
+        }
+        withExtendedLifetime(model) { #expect(probe.snapshot().observations == 0) }
+    }
+
+    @Test func liveChildRearmsWhenTheEnclosingReadEnds() {
+        let scope = Subgraph(graph: AttributeGraph())
+        let model = Model()
+        let selection = Model()
+        let count = Counter()
+        let child = makeObservedAttribute(scope) { model.number }
+        let result = withObservationTracking {
+            child.value + selection.number
+        } onChange: {
+            MainActor.assumeIsolated { count.value += 1 }
+        }
+        #expect(result == 0)
+        selection.number += 1
+        #expect(count.value == 1)
+        #expect(child.value == 0)
+        selection.number += 1
+        #expect(!child.isDirty)
+        model.number = 5
+        #expect(child.value == 5)
+        model.number = 6
+        #expect(child.value == 6)
+        #expect(count.value == 1)
+        scope.destroy()
+    }
 }
