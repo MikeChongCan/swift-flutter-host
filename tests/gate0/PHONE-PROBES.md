@@ -88,6 +88,7 @@ Run each name as a separate cold start. Start recording process and GL memory be
 
 | Cold name | What the probe checks | Maximum live attributes | Expected |
 | --- | --- | ---: | --- |
+| stress-links | Reopen a shelf by link, push detail, search, scroll a settings form and resume the same host | 12,000 | 7/7 |
 | stress-grid | Scroll through 200 distinct PNGs, check colors, jump to both ends and bound decoded RGBA bytes to the largest images fitting the viewport plus five lines | 5,000 | 10/10 |
 | stress-chat | Read 1,000 variable-height bubbles, scroll in both directions, retain a reaction, append while reading and find the new reply | 4,000 | 13/13 |
 | stress-chart | Render four series with 960 readings, zoom to 320 and compare the restored pixels | 600 | 7/7 |
@@ -102,6 +103,35 @@ On the phone the rotation probe changes the size sent across the bridge. It leav
 The probe logs the time to mount separately. For the subsequent UI frames, the 95th percentile must be at most 250 ms and each frame at most 1.5 s. These limits catch stalls. The timer covers the UI thread from the Swift host frame start through Flutter draw submission. GPU completion and process memory need separate device measurements. Each probe requires an empty report list and verifies that the view graph, its storage and a page lifetime token have all been released after closing.
 
 On Linux with the pinned Swift and Flutter toolchains run `tests/gate0/check-stress.sh` from the checkout root. The default phone is 402×874 at 3×. To change it, set `GATE0_TEST_VIEW=320x520x2`. The instrumented tester counts canvas layers in the retained Flutter picture tree, checks device-space bounds against a calibrated clipped layer and reports peak requested and clipped area. It rejects missing or uninspected nested recordings, unbounded layers, more than four screens of requested or clipped layer area, more than eight layers plus one per 32×32 pt, or more than 64 scene nodes plus one per 12×12 pt. These counters exclude work internal to the GPU driver and pictures recorded outside Flutter's binding.
+
+### Link and lifecycle memory
+
+Allow three minutes for `stress-links` on a phone. Record native heap, Java heap
+and GL memory throughout, using one process. Each cycle opens two URLs through
+the host's link handler, taps a row and goes back, edits a search field twice,
+checks the highlighted matches, dismisses the keyboard and leaves search.
+It reopens the first URL, visits a 96-row form, drags it and goes back.
+The driver delivers inactive, paused, inactive and resumed to the mounted
+host. It exercises the callbacks without asking Android to relaunch the app.
+
+The app keeps its observable catalog alive. It warms up three cycles and
+checks the following twelve. Compare `resume` readings for the same page.
+From the end of warm-up none of the live counts may increase. A destination,
+publisher subscription or retired attribute left at home fails the run.
+Expect `flat PASS`, `detached PASS` with five zeros and `DONE 7/7`.
+For 300 measured cycles on the linked Linux host, run
+`GATE0_LINK_CYCLES=300 tests/gate0/check-stress.sh`. The ordinary linked
+suite uses three measured cycles. The Swift regression always runs 300.
+
+`callbacks` counts live observation closures, including the private cancellation
+key. `owners` counts distinct surviving attributes behind the weak references.
+`render` counts Swift render nodes and `nodes` counts decoded scene nodes.
+`environment` counts entries in the window's root environment. Layout, image,
+picture and semantics counts measure handles retained by the host. The linked
+tester separately counts Flutter pictures in the composited tree using
+`framePictures`. `ffi` and `bytes` cover live native buffers allocated by the
+host package. A mounted host keeps one view metrics buffer. These counters do
+not measure allocator pools, VM caches, GPU memory or process RSS.
 
 ## `package-bundle`
 

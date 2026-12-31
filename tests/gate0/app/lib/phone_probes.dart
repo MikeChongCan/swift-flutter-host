@@ -13,11 +13,13 @@ import 'gate.dart';
 import 'outline_probe.dart';
 
 part 'stress.dart';
+part 'stress_links.dart';
 part 'stress_containers.dart';
 part 'stress_drawing.dart';
 part 'stress_text.dart';
 
 final phoneProbes = <String, Future<void> Function()>{
+  'stress-links': () => _stress('stress-links', TestScene.stressLinks, _stressLinks),
   'stress-grid': () => _stress('stress-grid', TestScene.stressGrid, _stressGrid),
   'stress-chart': () => _stress('stress-chart', TestScene.stressChart, _stressChart),
   'stress-map': () => _stress('stress-map', TestScene.stressMap, _stressMap),

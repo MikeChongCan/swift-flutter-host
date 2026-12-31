@@ -211,6 +211,7 @@ class _Frame {
 class StressMetrics {
   StressMetrics(this.host);
   final SwiftHost host;
+  int framePictures = 0, _peakPictures = 0;
   int _samples = 0, _missing = 0, _nested = 0, _unbounded = 0;
   int _peakRequested = 0, _peakVisible = 0, _peakLayers = 0, _nodes = 0, _images = 0, _fields = 0;
   int _decoded = 0, _glass = 0, _overCount = 0, _overNodes = 0;
@@ -222,6 +223,8 @@ class StressMetrics {
     if (viewport.isEmpty || !viewport.isFinite) throw StateError('Invalid test viewport $viewport');
     final frame = _Frame()..visit(view.debugLayer!, Matrix4.identity(), viewport);
     _samples++;
+    framePictures = frame.pictures;
+    _peakPictures = math.max(_peakPictures, framePictures);
     _missing += frame.missing + (frame.pictures == 0 ? 1 : 0);
     _nested = math.max(_nested, frame.nested);
     _unbounded += frame.unbounded;
@@ -249,7 +252,7 @@ class StressMetrics {
     final scene = host.scene, stats = scene.profile;
     final recording = stats?.recording.elapsedMicroseconds ?? 0;
     check('host-paint', _samples > 0 && _missing == 0 && _nested == 0 && recording > 0,
-        'samples=$_samples missing=$_missing peakNestedPictures=$_nested sceneRecordingUs=$recording '
+        'samples=$_samples missing=$_missing peakPictures=$_peakPictures peakNestedPictures=$_nested sceneRecordingUs=$recording '
         'paragraphs=${stats?.paragraphs} liveBlurs=${stats?.liveBlurs}');
     check('host-layers', _unbounded == 0 && _overCount == 0,
         'peakSaveLayers=$_peakLayers unbounded=$_unbounded overCount=$_overCount');

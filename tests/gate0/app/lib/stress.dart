@@ -20,6 +20,7 @@ Future<void> _stress(String name, TestScene scene, Future<void> Function(SwiftHo
   final micros = <int>[];
   var peak = 0, last = 0;
   final attributeLimit = switch (scene) {
+    TestScene.stressLinks => 12000,
     TestScene.stressGrid => 5000,
     TestScene.stressMap || TestScene.stressChat => 4000,
     TestScene.stressSheets || TestScene.stressTabs => 2400,
@@ -72,6 +73,10 @@ Future<void> _stress(String name, TestScene scene, Future<void> Function(SwiftHo
     final attributes = gate.stressSample(0);
     final retained = gate.stressSample(1);
     check('released', attributes == 0 && retained == 0, 'attributes=$attributes retained=$retained (graph=1 storage=2 page=4)');
+    if (scene == TestScene.stressLinks) {
+      final kept = [for (var key = 3; key <= 7; key++) gate.stressSample(key)];
+      check('detached', kept.every((n) => n == 0), 'observers,subscriptions,owners,retired,pages=$kept');
+    }
     gate.log('GATE $name DONE $passed/$total');
   }
 }

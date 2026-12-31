@@ -51,6 +51,7 @@ void main() {
   final scenes = phoneProbes.keys.where((name) => name.startsWith('stress-'));
   for (final key in [...scenes, 'stress-rotation-bridge']) {
     final bridge = key == 'stress-rotation-bridge';
+    final links = key == 'stress-links';
     testWidgets('Gate 0 $key', (tester) async {
       SwiftHostBinding.acceptTestBinding();
       final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
@@ -101,17 +102,29 @@ void main() {
         stressResult = null;
         gate.close();
       });
+      if (links) {
+        stressLinkCycles = int.parse(Platform.environment['GATE0_LINK_CYCLES'] ?? '3');
+        addTearDown(() => stressLinkCycles = null);
+        // Bring the test vsync clock into Swift's monotonic time domain
+        // before mounting the first navigation destination.
+        await tester.pump(Duration(seconds: gate.native.monotonicTime().ceil() + 1));
+      }
       await tester.pumpWidget(const TestView());
       var done = false;
       final result = phoneProbes[bridge ? 'stress-rotation' : key]!().whenComplete(() => done = true);
       final metrics = StressMetrics(gate.host);
-      for (var i = 0; !done && i < 9000; i++) {
+      if (links) {
+        stressFramePictures = () => metrics.framePictures;
+        addTearDown(() => stressFramePictures = null);
+      }
+      final frameLimit = links ? (stressLinkCycles! + 4) * 280 : 9000;
+      for (var i = 0; !done && i < frameLimit; i++) {
         while (taps.isNotEmpty) {
           await tester.tapAt(taps.removeAt(0));
         }
         // Let real codecs and Swift's monotonic animation clock advance.
-        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
-        await tester.pump(const Duration(milliseconds: 16));
+        if (!links) await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
+        await tester.pump(Duration(milliseconds: links ? 48 : 16));
         if (gate.shown.value != null) metrics.sample();
       }
       expect(done, isTrue, reason: 'No DONE from $key');
@@ -124,6 +137,6 @@ void main() {
       await tester.pump();
       expect(failures, isEmpty);
     }, variant: TargetPlatformVariant.only(TargetPlatform.android),
-        skip: Platform.environment['GATE0_LIBRARY'] == null, timeout: const Timeout(Duration(minutes: 4)));
+        skip: Platform.environment['GATE0_LIBRARY'] == null, timeout: Timeout(Duration(minutes: links ? 30 : 4)));
   }
 }
