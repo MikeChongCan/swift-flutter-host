@@ -139,6 +139,9 @@ parent's environment, and an older snapshot keeps its original values.
   ends, a surviving rule rechecks its inputs on demand. This can cause one
   recheck if a different property in that set changed. A tracker created
   inside a body around ordinary model reads keeps its own subscription.
+  If the page goes away inside the app's read, the private registrar survives
+  to the next main queue turn so Swift can finish installing the read first.
+  This keeps no page, rule or lease alive.
 * `ObservableObject`: `objectWillChange` invalidates every observing body (SwiftUI semantics).
   On platforms without Combine, `State/CombineShim.swift` provides `ObservableObject`,
   `@Published`, `AnyCancellable`.

@@ -46,12 +46,12 @@ private struct ObservationEnd: Observable, Sendable {
     var key: Bool { false }
     subscript(_ reader: ObservationReader) -> Bool { false }
     func include(_ reader: ObservationReader) { registrar.access(self, keyPath: \Self.[reader]) }
-    func hasOutsideReader() -> Bool {
+    func hasOutsideReader(unique: Bool = false) -> Bool {
         // A read set keeps the first occurrence of a key. An engine parent
         // already has its marker. Only an intervening caller keeps a new one.
         weak var probe: ObservationReader?
         do {
-            let reader = ObservationReader()
+            let reader = unique ? ObservationReader({}) : ObservationReader()
             probe = reader
             include(reader)
         }
@@ -87,8 +87,17 @@ private final class ObservationLease {
     var sharedMarker = false
 
     deinit {
-        if sharedMarker { end.cancel(\.key) }
-        else { end.cancel(ObservationEnd.marker) }
+        if sharedMarker {
+            // A page can go away before the caller returns from its read.
+            // Swift installs its callbacks on return. Dropping a registrar
+            // first strands them. A fresh key also detects the same read.
+            if end.hasOutsideReader(unique: true) {
+                DispatchQueue.main.async { [end] in withExtendedLifetime(end) {} }
+            }
+            end.cancel(\.key)
+        } else {
+            end.cancel(ObservationEnd.marker)
+        }
     }
 }
 

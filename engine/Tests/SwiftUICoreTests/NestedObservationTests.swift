@@ -1,3 +1,4 @@
+import Dispatch
 import Observation
 import Testing
 @testable import _SwiftUICore
@@ -138,5 +139,33 @@ struct NestedObservationTests {
         #expect(child.value == 6)
         #expect(count.value == 1)
         scope.destroy()
+    }
+
+    @Test func removingThePageInsideTheAppReadReleasesTheCaller() async {
+        final class Lifetime: Sendable {}
+        weak var kept: Lifetime?
+        let graph = AttributeGraph()
+        let probe = ObservationProbe()
+        graph.observationProbe = probe
+        func read() {
+            let page = Subgraph(graph: graph)
+            let child = makeObservedAttribute(page) { 42 }
+            let lifetime = Lifetime()
+            kept = lifetime
+            withObservationTracking {
+                #expect(child.value == 42)
+                page.destroy()
+            } onChange: {
+                withExtendedLifetime(lifetime) {}
+                Issue.record("Removing a page published a change")
+            }
+        }
+        read()
+        #expect(graph.liveAttributeCount == 0)
+        await withCheckedContinuation { continuation in
+            DispatchQueue.main.async { continuation.resume() }
+        }
+        #expect(kept == nil)
+        #expect(probe.snapshot().observations == 0)
     }
 }
