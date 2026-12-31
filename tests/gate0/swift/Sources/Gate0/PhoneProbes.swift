@@ -115,6 +115,36 @@ private struct CounterFace: ButtonStyle {
     }
 }
 
+struct SectionHeaderScreen: View {
+    @State private var open = true
+    @State private var extra = true
+    @State private var pins = 0
+
+    var body: some View {
+        VStack {
+            Text(open ? "Open" : "Closed")
+            Text(extra ? "Visible" : "Hidden")
+            Text("Pins \(pins)")
+            List {
+                Section(isExpanded: $open) {
+                    Text("Watercolour")
+                } header: {
+                    Text("Finished")
+                }
+                Section(isExpanded: $extra) {
+                    Text("Sketchbook")
+                } header: {
+                    HStack {
+                        Text("Waiting")
+                        Button("Pin") { pins += 1 }
+                    }
+                }
+            }
+            .listStyle(.sidebar)
+        }
+    }
+}
+
 struct RowActionsScreen: View {
     @State private var finished = false
     @State private var pinned = false

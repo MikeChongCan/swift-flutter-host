@@ -46,11 +46,53 @@ struct PhoneSidebarTests {
         #expect(lines[0].minX == first.minX && lines[0].maxX == 354)
         #expect(lines[0].minY > first.maxY && lines[0].maxY < second.minY)
         #expect(!host.texts.contains("Archive"))
-        let expand = try #require(host.allViews.first { $0.accessibility?.label == "Expand" })
-        expand.node?.actions.primary?()
+        let header = try #require(host.allViews.first { $0.accessibility?.traits.contains(.isHeader) == true &&
+            $0.allDescendants.contains { $0.text == "Folders" } })
+        #expect(header.node?.actions.primary != nil)
+        header.node?.actions.primary?()
         host.flush()
         host.finishAnimations()
         #expect(host.texts.contains("Archive"))
+    }
+
+    @Test(arguments: [CGFloat(12), 68])
+    func sectionButtonOwnsThePaddedHeadingAndKeepsInnerActions(minimum: CGFloat) throws {
+        struct Library: View {
+            @State var open = true
+            @State var pinned = false
+            var body: some View {
+                List {
+                    Section(isExpanded: $open) {
+                        Text("Drawing")
+                    } header: {
+                        HStack {
+                            Text("Sketches")
+                            Button(pinned ? "Unpin" : "Pin") { pinned.toggle() }
+                        }
+                    }
+                    Section("Other") { Text("Study") }
+                }.listStyle(.sidebar)
+            }
+        }
+        let host = TestHost(Library().environment(\.defaultMinListHeaderHeight, minimum),
+                            size: CGSize(width: 402, height: 874), interfaceFamily: .phone)
+        let header = try #require(host.allViews.first { $0.node?.actions.primary != nil &&
+            $0.allDescendants.contains { $0.text == "Sketches" } })
+        #expect(header.absoluteFrame.minX == 16 && header.absoluteFrame.maxX == 386)
+        #expect(header.absoluteFrame.height >= max(44, minimum))
+        #expect(header.accessibility?.traits.contains([.isHeader, .isButton]) == true)
+        #expect(header.accessibility?.children == .combine)
+        #expect(header.allDescendants.filter { $0.node?.actions.primary != nil }.count == 1)
+        #expect(host.allViews.allSatisfy { $0.node?.actions.primary == nil || !$0.allDescendants.contains { $0.text == "Other" } })
+        host.tap("Pin")
+        host.finishAnimations()
+        #expect(host.texts.contains("Unpin") && host.texts.contains("Drawing"))
+        host.tap("Sketches")
+        host.finishAnimations()
+        #expect(host.texts.contains("Unpin") && !host.texts.contains("Drawing"))
+        host.tap("Sketches")
+        host.finishAnimations()
+        #expect(host.texts.contains("Drawing"))
     }
 
     @Test(arguments: [ColorScheme.light, .dark])

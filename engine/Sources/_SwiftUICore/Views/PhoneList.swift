@@ -183,7 +183,6 @@ struct _PhoneListRow: ViewModifier {
     @Environment(\.isPhoneSheet) var isSheet
     @Environment(\.phoneSheetGlass) private var glass
     @Environment(\._defaultMinListRowHeight) var minimumHeight
-    @Environment(\.defaultMinListHeaderHeight) var headerHeight
     @Environment(\.tableStripes) var stripes
 
     @Environment(\.phoneBarMode) private var barMode
@@ -245,10 +244,6 @@ struct _PhoneListRow: ViewModifier {
         switch row.role {
         case .header:
             content
-                .accessibilityAddTraits(.isHeader)
-                .padding(.horizontal, row.style.rowInsets.leading)
-                .padding(.vertical, 8)
-                .frame(maxWidth: .infinity, minHeight: headerHeight ?? PhoneMetrics.headerHeight, alignment: .leading)
                 .overlay(alignment: .trailing) {
                     if let actions = row.sectionActions {
                         actions.buttonStyle(.borderless).labelStyle(.iconOnly).padding(.horizontal, row.style.rowInsets.trailing)
