@@ -292,8 +292,9 @@ JNIEXPORT jint JNI_OnLoad(JavaVM *javaVM, void *reserved) {
     sui_java_vm = javaVM;
     redirectOutput();
     JNIEnv *e = env();
+    // Only the standalone Kotlin host ships Native. Flutter loads the same bridge without it.
     jclass native = (*e)->FindClass(e, "dev/v57/swiftui/Native");
-    if (!native) { check(e); return JNI_VERSION_1_6; }
+    if (!native) { (*e)->ExceptionClear(e); return JNI_VERSION_1_6; }
     static const JNINativeMethod methods[] = {
         {"runMain", "(Ljava/lang/String;)Z", (void *)runMain},
         {"createHost", "(Ldev/v57/swiftui/HostView;FI)J", (void *)createHost},

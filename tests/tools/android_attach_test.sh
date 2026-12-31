@@ -425,3 +425,31 @@ for transfers in enabled disabled; do
 done
 done
 bash tests/tools/android_entries_test.sh
+
+# Flutter apps omit the standalone Kotlin host. Run the real JNI class lookup
+# on a JVM without it. Reaching the native registration table must fail here.
+bridge=engine/Sources/CSwiftUIAndroid/bridge.c
+jdk=$(java -XshowSettings:properties -version 2>&1 | sed -n 's/^ *java.home = //p')
+{
+  echo '#include <jni.h>'
+  sed -n '/^static void check(/,/^}/p' "$bridge"
+  cat <<'C'
+JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved) {
+    JNIEnv *e;
+    if ((*vm)->GetEnv(vm, (void **)&e, JNI_VERSION_1_6) != JNI_OK) return JNI_ERR;
+C
+  sed -n '/^    jclass native = /,/^    static const JNINativeMethod /{ /static const/!p; }' "$bridge"
+  echo '    return JNI_ERR;'
+  echo '}'
+} > "$dir/load.c"
+cc -shared -fPIC -I"$jdk/include" -I"$jdk/include/$(uname -s | tr A-Z a-z)" "$dir/load.c" -o "$dir/load.so"
+cat > "$dir/Load.java" <<'JAVA'
+class Load {
+  public static void main(String[] args) { System.load(args[0]); }
+}
+JAVA
+if ! java -Xcheck:jni "$dir/Load.java" "$dir/load.so" > "$dir/load.log" 2>&1 ||
+    grep -Eq 'ClassNotFoundException|NoClassDefFoundError|dev[./]v57[./]swiftui[./]Native' "$dir/load.log"; then
+  cat "$dir/load.log" >&2
+  exit 1
+fi
