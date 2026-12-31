@@ -141,6 +141,20 @@ import _SwiftUICore
         #expect(changes == 1)
         withExtendedLifetime(backend) {}
     }
+
+    @Test func aPostedScreenChangeDoesNotUseTheRetiredWindow() async {
+        // Linux's Swift Testing main actor is not the layout thread.
+        let old = FlutterBackend(measurer: NoText())
+        var changes = 0
+        old.system.screenChanged = { changes += 1; return true }
+        old.sessionEnded = true
+        AccessibilityNotification.ScreenChanged().post()
+        AccessibilityNotification.Announcement("Previous page").post()
+        await withCheckedContinuation { done in DispatchQueue.main.async { done.resume() } }
+        #expect(changes == 0)
+        #expect(!old.hasServices)
+        withExtendedLifetime(old) {}
+    }
     #endif
 
     @Test func hapticsAreThoseOfIOS() {
@@ -378,6 +392,64 @@ extension ServiceTests {
         try await requests.answer(1, ["https://example.org/done"])
         #expect(answers == ["demo://return?test=1#end", "cancel"])
         withExtendedLifetime(host) {}
+    }
+
+    @Test func retainedBackendCannotPresentInTheNextActivityOrConsumeLateChoices() async throws {
+        let old = Host(), requests = Requests(old)
+        var choices: [String] = []
+        old.backend.presentMediaPicker(MediaPickerRequest()) { _ in choices.append("old photo") }
+        try #require(old.backend.systemActivity("share", options: [:]) { _ in choices.append("old share") })
+        let photo = try #require(old.pickers.first)
+        old.session.tearDown()
+        let current = Host(), next = Requests(current)
+        defer { current.session.tearDown() }
+        try #require(current.backend.systemActivity("share", options: [:]) { _ in choices.append("new share") })
+
+        // An asynchronous export can finish staging after a replacement.
+        let started = old.backend.systemActivity("write", options: [:]) { _ in }
+        if started { try await requests.answer(1, []) }
+        #expect(!started)
+        #expect(requests.sent.count == 1)
+        photo.done(nil)
+        try await requests.answer(0, ["chosen"])
+        try await next.answer(0, ["chosen"])
+        #expect(choices == ["new share"])
+    }
+
+    @Test func detachedServicesCannotActOnTheNextWindow() throws {
+        let old = Host()
+        old.text = "previous"
+        old.session.tearDown()
+        let current = Host()
+        defer { current.session.tearDown() }
+        let link = try #require(URL(string: "demo://current"))
+        let file = URL(fileURLWithPath: "/document")
+        var opened: [Bool] = []
+        old.backend.openURL(link) { opened.append($0) }
+        old.backend.previewFile(file) { opened.append($0) }
+        old.backend.presentMediaPicker(MediaPickerRequest()) { _ in Issue.record("Late picker") }
+        old.backend.writeToPasteboard(["stale"])
+        #expect(old.backend.readPasteboardString() == nil)
+        #expect(old.text == "previous")
+        #expect(old.pickers.isEmpty)
+        #expect(old.opened.isEmpty)
+        #expect(opened == [false, false])
+        current.backend.openURL(link)
+        current.backend.writeToPasteboard(["current"])
+        #expect(current.opened == ["demo://current"])
+        #expect(current.backend.readPasteboardString() == "current")
+    }
+
+    @Test func aRetiredWebSessionCancelsButAStagedFileGetsItsFinalResult() async throws {
+        let old = Host(), requests = Requests(old)
+        var returned: [[String]?] = []
+        try #require(old.backend.systemActivity("web", options: [:]) { returned.append($0) })
+        try #require(old.backend.systemActivity("write", options: [:]) { returned.append($0) })
+        old.session.tearDown()
+        try await requests.answer(0, ["demo://return"])
+        try await requests.answer(1, ["content://example/file"])
+        try await requests.answer(0, ["demo://return"])
+        #expect(returned == [[], ["content://example/file"]])
     }
 }
 

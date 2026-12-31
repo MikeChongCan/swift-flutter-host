@@ -17,13 +17,19 @@ func activityResult(_ id: Int32, _ bytes: UnsafePointer<UInt8>?, _ size: Int32) 
 
 extension FlutterBackend {
     public func systemActivity(_ name: String, options: [String: [String]], completion: @escaping @MainActor ([String]?) -> Void) -> Bool {
+        guard !sessionEnded else { return false }
         var request = options
         request["action"] = [name]
         guard let bytes = try? JSONEncoder().encode(request), let size = Int32(exactly: bytes.count) else { return false }
         Activities.last = Activities.last == .max ? 1 : Activities.last + 1
         let id = Activities.last
         Activities.waiting[id] = { [weak self] values in
-            guard self != nil || name == "web" || name == "write" else { return }
+            // A staged move needs its final result for commit or undo. Web
+            // sessions need to release their one active request on cancellation.
+            if self?.sessionEnded != false && name != "write" {
+                if name == "web" { completion([]) }
+                return
+            }
             if values == nil { HostLog.write("error: \(name) failed") }
             completion(values)
         }

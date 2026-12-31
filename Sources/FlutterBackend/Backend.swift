@@ -142,13 +142,18 @@ public final class FlutterBackend: RenderBackend {
             case .announcement(let text), .pageScrolled(let text):
                 // Apple lets every thread post.
                 let announce: @MainActor @Sendable () -> Void = {
-                    if let self { self.announce(text) } else { HostLog.write("error: an announcement after the end of its session is lost") }
+                    guard let self, !self.sessionEnded else {
+                        HostLog.write("error: an announcement after the end of its session is lost")
+                        return
+                    }
+                    self.announce(text)
                 }
                 if Thread.isMainThread { MainActor.assumeIsolated(announce) } else { DispatchQueue.main.async(execute: announce) }
             case .layoutChanged: UnsupportedNotes.shared.add("AccessibilityNotification.LayoutChanged")
             case .screenChanged:
                 let changed: @MainActor @Sendable () -> Void = {
-                    if self?.system.screenChanged() != true { UnsupportedNotes.shared.add("AccessibilityNotification.ScreenChanged") }
+                    guard let self, !self.sessionEnded else { return }
+                    if !self.system.screenChanged() { UnsupportedNotes.shared.add("AccessibilityNotification.ScreenChanged") }
                 }
                 if Thread.isMainThread { MainActor.assumeIsolated(changed) } else { DispatchQueue.main.async(execute: changed) }
             }
@@ -972,6 +977,7 @@ public final class FlutterBackend: RenderBackend {
 
     // MARK: Services
 
+    var sessionEnded = false
     var system = SystemServices.native
     /// Not in a batch yet: they are asked for between the steps, and go to Dart with the answer to the call that is running.
     private var services: [DartService] = []
@@ -980,6 +986,7 @@ public final class FlutterBackend: RenderBackend {
     public func openURL(_ url: URL) { openURL(url) { _ in } }
 
     public func openURL(_ url: URL, completion: @escaping @MainActor (Bool) -> Void) {
+        guard !sessionEnded else { return completion(false) }
         // One letter is a drive of Windows, which would start a program from there.
         guard let scheme = url.scheme?.lowercased(), scheme.count > 1 else {
             HostLog.write("error: openURL needs a link with a scheme")
@@ -1002,6 +1009,7 @@ public final class FlutterBackend: RenderBackend {
     }
 
     public func previewFile(_ file: URL, completion: @escaping @MainActor (Bool) -> Void) {
+        guard !sessionEnded else { return completion(false) }
         guard file.isFileURL else {
             HostLog.write("error: quickLookPreview needs a file")
             return completion(false)
@@ -1018,9 +1026,10 @@ public final class FlutterBackend: RenderBackend {
     }
 
     public func presentMediaBatch(_ request: MediaPickerRequest, completion: @escaping @MainActor ([PickedMedia]?) -> Void) {
+        guard !sessionEnded else { return }
         let answer = system.pickMedia(request) { [weak self] media in
             // The scene that asked is gone after a hot restart.
-            if self != nil { completion(media) }
+            if self?.sessionEnded == false { completion(media) }
         }
         if answer == .missing { report("photosPicker", nil) }
         if answer == .failed { HostLog.write("error: the system shows no picker for photos") }
@@ -1029,6 +1038,7 @@ public final class FlutterBackend: RenderBackend {
 
     /// Only text goes to other apps.
     public func writeToPasteboard(_ items: [Any]) {
+        guard !sessionEnded else { return }
         let texts = items.compactMap { item -> String? in
             switch item {
             case let text as String: text
@@ -1048,6 +1058,7 @@ public final class FlutterBackend: RenderBackend {
     }
 
     public func readPasteboardString() -> String? {
+        guard !sessionEnded else { return nil }
         let (answer, text) = system.readText()
         if answer == .missing { report("pasteboard, read", nil) }
         return answer == .done ? text : nil

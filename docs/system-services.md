@@ -330,6 +330,8 @@ A root view can use `@UIApplicationDelegateAdaptor` even when the host creates t
 
 Each hosted window is the key window of its own connected scene. A disconnected scene leaves `UIApplication.connectedScenes` immediately and has no key window, even if the app still holds its window object.
 
+When a session ends, its window can no longer open a link, present a picker, change the clipboard or move accessibility focus. The host discards late choices and treats a late browser reply as cancellation. A file write already in progress still receives its result so a move can finish or roll back.
+
 The host maps resumed to `active`, inactive to `inactive`, and hidden, paused or detached to `background`. The SwiftUI environment uses these phases. Configure a `UISceneDelegate` or `UIWindowSceneDelegate` in `application(_:configurationForConnecting:options:)` to receive connection, foreground, active, resignation, background and disconnect callbacks. Without a scene delegate the application delegate receives the app transitions. Observers can use the corresponding `UIApplication` and `UIScene` notifications in either case.
 
 Android can kill a process in the background without a final callback. Save changes when the scene enters the background or earlier. A disconnected window has an unattached scene. An activity configuration change can happen without disconnecting the scene.
