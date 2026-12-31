@@ -6,6 +6,8 @@ The collection exporter finishes rendering every file document in a private fold
 
 On non-Apple platforms `FileWrapper` keeps both children when two additions request the same name. Use the key returned by `addFileWrapper` to look up each child. `matchesContents(of:)` checks directory entries recursively, compares the target of a symbolic link, and uses modification dates and permissions for regular files.
 
+On Linux and Android, `FileWrapper(url:options:)` and `read(from:options:)` throw `CocoaError.fileReadNoSuchFile` when the file or its parent directory is missing. The error names the requested file. A failed reload leaves the previous contents intact.
+
 An atomic `FileWrapper` write builds and syncs a complete package beside the destination. On Linux and on Android 11 (API 30) or later, the writer exchanges directories in one operation when the filesystem supports it. Android 9 and 10 (API 28 and 29) use the recovery procedure below. The minimum Android API is 28. A missing exchange function or a filesystem that rejects exchange also selects this procedure.
 
 1. Move the previous package to a hidden backup under `.swiftui-packages-v1` in the same parent.

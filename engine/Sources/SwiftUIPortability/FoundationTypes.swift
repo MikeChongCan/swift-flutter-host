@@ -399,7 +399,16 @@ open class FileWrapper: NSObject, @unchecked Sendable {
     }
 
     public init(url: URL, options: ReadingOptions = []) throws {
-        let access = try PackageReplacement(url)
+        let access: PackageReplacement
+        do {
+            access = try PackageReplacement(url)
+        } catch let error as POSIXError where error.code == .ENOENT {
+            // Opening the parent for locking can fail before FileManager
+            // looks up the item. Keep the same read error for either path.
+            throw CocoaError(.fileReadNoSuchFile, userInfo: [
+                NSFilePathErrorKey: url.path, NSUnderlyingErrorKey: error,
+            ])
+        }
         defer { access.unlock() }
         let manager = FileManager.default
         let attributes = try manager.attributesOfItem(atPath: url.path)

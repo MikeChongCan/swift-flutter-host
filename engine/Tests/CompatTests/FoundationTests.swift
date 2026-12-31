@@ -8,6 +8,24 @@ import Testing
 /// What apps use of Apple's Foundation and Dispatch and the ones here lack.
 @Suite(.serialized)
 struct FoundationTests {
+    @Test func missingParentReportsTheRequestedFileAsMissing() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let url = root.appendingPathComponent("missing/note")
+        let previous = FileWrapper(regularFileWithContents: Data("original".utf8))
+        for reload in [false, true] {
+            do {
+                if reload { try previous.read(from: url) }
+                else { _ = try FileWrapper(url: url) }
+                Issue.record("Read succeeded without a parent directory")
+            } catch let error as CocoaError {
+                #expect(error.code == .fileReadNoSuchFile)
+                #expect(error.filePath == url.path)
+            }
+        }
+        #expect(previous.regularFileContents == Data("original".utf8))
+        #expect(!FileManager.default.fileExists(atPath: root.path))
+    }
+
     private func package(_ text: String) -> FileWrapper {
         FileWrapper(directoryWithFileWrappers: [
             "folder": FileWrapper(directoryWithFileWrappers: [
