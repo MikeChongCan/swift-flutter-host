@@ -44,26 +44,30 @@ private struct ZIP {
         let file = try FileHandle(forWritingTo: archive)
         defer { try? file.close() }
         var zip = ZIP(output: file)
-        try zip.appendContents(of: directory, prefix: "", excluding: staging.resolvingSymlinksInPath().path)
+        try zip.appendTree(directory, prefix: "", excluding: staging.resolvingSymlinksInPath().path)
         try zip.finish()
         try file.close()
     }
 
-    private mutating func appendContents(of directory: URL, prefix: String, excluding staging: String) throws {
+    private mutating func appendTree(_ item: URL, prefix: String, excluding staging: String) throws {
+        guard item.resolvingSymlinksInPath().path != staging else { return }
         let files = FileManager.default
-        for name in try files.contentsOfDirectory(atPath: directory.path).sorted() {
-            let child = directory.appendingPathComponent(name)
-            guard child.resolvingSymlinksInPath().path != staging else { continue }
-            let type = try files.attributesOfItem(atPath: child.path)[.type] as? FileAttributeType
-            guard type == .typeRegular || type == .typeDirectory, !name.contains("\\"), !name.contains(":") else {
-                throw CocoaError(.featureUnsupported, userInfo: [
-                    NSLocalizedDescriptionKey: "ZIP snapshots require regular files, directories and portable names"
-                ])
+        let type = try files.attributesOfItem(atPath: item.path)[.type] as? FileAttributeType
+        let name = item.lastPathComponent
+        guard type == .typeRegular || type == .typeDirectory,
+              !name.isEmpty, name != ".", name != "..", !name.contains("/"), !name.contains("\\"), !name.contains(":") else {
+            throw CocoaError(.featureUnsupported, userInfo: [
+                NSLocalizedDescriptionKey: "ZIP snapshots require regular files, directories and portable names"
+            ])
+        }
+        // Include the coordinated directory itself, even when it is empty.
+        let isDirectory = type == .typeDirectory
+        let entry = prefix + name + (isDirectory ? "/" : "")
+        try append(item, name: entry, isDirectory: isDirectory)
+        if isDirectory {
+            for child in try files.contentsOfDirectory(atPath: item.path).sorted() {
+                try appendTree(item.appendingPathComponent(child), prefix: entry, excluding: staging)
             }
-            let isDirectory = type == .typeDirectory
-            let entryName = prefix + name + (isDirectory ? "/" : "")
-            try append(child, name: entryName, isDirectory: isDirectory)
-            if isDirectory { try appendContents(of: child, prefix: entryName, excluding: staging) }
         }
     }
 

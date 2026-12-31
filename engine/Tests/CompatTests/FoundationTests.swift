@@ -74,7 +74,8 @@ struct FoundationTests {
         }
         let archive = try #require(data)
         #expect(error == nil && archive.starts(with: [0x50, 0x4b, 3, 4]) && archive.suffix(22).starts(with: [0x50, 0x4b, 5, 6]))
-        for entry in [Data("nested/café.txt".utf8), Data("empty/".utf8), bytes] { #expect(archive.range(of: entry) != nil) }
+        let prefix = root.lastPathComponent + "/"
+        for entry in [Data((prefix + "nested/café.txt").utf8), Data((prefix + "empty/").utf8), bytes] { #expect(archive.range(of: entry) != nil) }
         let archivePath = try #require(snapshot).path
         #expect(!files.fileExists(atPath: archivePath))
 
