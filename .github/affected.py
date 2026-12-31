@@ -67,7 +67,9 @@ PATH_JOBS = (
     (("flutter/",), ARCHIVES | {"dart"}),  # Both archives ship the Flutter package.
     (("tests/gate0/",), CONSUMER | {"dart", "windows"}),
     (("tests/prebuilt/",), CONSUMER),
-    (("tests/backup/", "tests/system-gestures/", "tests/tools/android_network_test.sh", "tests/tools/android_attach_test.sh"), {"prebuilt-android"}),
+    (("tests/backup/", "tests/system-gestures/", "tests/tools/android_network_test.sh", "tests/tools/android_attach_test.sh",
+      "tests/tools/android_background_test.sh", "tests/tools/android_launcher_test.py", "tests/tools/android_permission_test.sh",
+      "tests/tools/android_transfers_test.sh", "tests/tools/NotificationRecurrenceTest.java"), {"prebuilt-android"}),
     (("tools/android-link.py", "tools/android-icu.c", "tools/android-dex"), ANDROID | {"tools"}),
     (("tests/hello/", "tools/apk-size"), {"use-android", "tools"}),
     (("tests/tools/",), {"tools"}),
