@@ -38,7 +38,19 @@ class SwiftView extends StatefulWidget {
   State<SwiftView> createState() => _SwiftViewState();
 }
 
-class _SwiftViewState extends State<SwiftView> {
+class _SwiftViewState extends State<SwiftView> with WidgetsBindingObserver {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didChangeLocales(List<Locale>? locales) {
+    // The window's fallback Directionality and Localizations wrap the scene listener.
+    setState(() {});
+  }
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -56,6 +68,7 @@ class _SwiftViewState extends State<SwiftView> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     widget.host.setStandaloneView(false, owner: this);
     super.dispose();
   }
