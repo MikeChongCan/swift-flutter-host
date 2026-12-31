@@ -3,21 +3,18 @@ import Foundation
 import FoundationNetworking
 
 extension URLSession {
-    func foregroundUpload(
-        _ request: URLRequest, delegate: URLSessionTaskDelegate?,
-        make: (URLSession, URLRequest, @escaping @Sendable (Data?, URLResponse?, Error?) -> Void) -> URLSessionUploadTask
-    ) async throws -> (Data, URLResponse) {
-        let session = delegate.map {
-            URLSession(configuration: configuration, delegate: $0, delegateQueue: delegateQueue,
-                       stream: nil, reportsInvalidation: false)
-        } ?? self
-        defer { if session !== self { session.finishTasksAndInvalidate() } }
-        let result = Later<(Data, URLResponse)>()
-        let task = make(session, initial(request)) { data, response, error in
+    func foregroundRequest<Body: Sendable>(
+        _ delegate: URLSessionTaskDelegate?,
+        make: (@escaping @Sendable (Body?, URLResponse?, Error?) -> Void) -> URLSessionTask
+    ) async throws -> (Body, URLResponse) {
+        let result = Later<(Body, URLResponse)>()
+        let task = make { data, response, error in
             if let error { result.set(.failure(error)) }
             else if let data, let response { result.set(.success((data, response))) }
             else { result.set(.failure(URLError(.badServerResponse))) }
         }
+        if let delegate { forwarder.register(task, policy: delegate) }
+        defer { if delegate != nil { forwarder.remove(task) } }
         return try await result.get(from: task)
     }
 }
