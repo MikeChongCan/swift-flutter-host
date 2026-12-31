@@ -84,6 +84,25 @@ async fn serve(stream: TcpStream) -> std::io::Result<()> {
                 full(out, "200 OK", "", &method, b"ok").await?
             }
             "/big" => full(out, "200 OK", "", &method, &(0..number("n")).map(|n| n as u8).collect::<Vec<_>>()).await?,
+            "/ordered" => {
+                out.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 8388608\r\n\r\n").await?;
+                for value in 0..=255 {
+                    out.write_all(&[value; 32768]).await?;
+                }
+            }
+            "/partial" => {
+                out.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 4194304\r\n\r\n").await?;
+                for _ in 0..16 {
+                    out.write_all(&[89; 65536]).await?;
+                }
+                sleep(pause).await;
+                if number("finish") != 0 {
+                    for _ in 16..64 {
+                        out.write_all(&[90; 65536]).await?;
+                    }
+                }
+                return Ok(());
+            }
             "/stream" | "/stream-gzip" => {
                 let packed = path == "/stream-gzip";
                 let encoding = if packed { "Content-Encoding: gzip\r\n" } else { "" };

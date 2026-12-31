@@ -123,6 +123,8 @@ final class Forwarder: NSObject, FoundationNetworking.URLSessionDataDelegate,
     private var rejected: Set<Int> = []
     private var uploads: [Int: Upload] = [:]
     private var requests: [Int: Request] = [:]
+    private var downloads: [Int: ForegroundDownload] = [:]
+    private var ordering: SessionQueue?
 
     init(delegate: URLSessionDelegate?) { self.delegate = delegate }
 
@@ -146,8 +148,33 @@ final class Forwarder: NSObject, FoundationNetworking.URLSessionDataDelegate,
         _ = lock.withLock { requests.removeValue(forKey: task.taskIdentifier) }
     }
 
+    var orderedQueue: SessionQueue? { lock.withLock { ordering } }
+
+    func orderDownloads(on queue: OperationQueue) {
+        guard !(queue is SessionQueue) else { return }
+        lock.withLock {
+            if ordering == nil { ordering = SessionQueue(self, queue) }
+        }
+    }
+
+    func makeDownload(_ data: URLSessionDataTask, handler: ForegroundDownload.Completion?) -> URLSessionDownloadTask {
+        let download = ForegroundDownload(data, handler: handler)
+        lock.withLock { downloads[data.taskIdentifier] = download }
+        return download
+    }
+
+    var hasDownloads: Bool { lock.withLock { !downloads.isEmpty } }
+    var currentDownloads: [Int: ForegroundDownload] { lock.withLock { downloads } }
+
+    private func visible(_ task: URLSessionTask) -> URLSessionTask {
+        lock.withLock { downloads[task.taskIdentifier] ?? task }
+    }
+
     private func observer(_ task: URLSessionTask) -> URLSessionTaskDelegate? {
-        lock.withLock { requests[task.taskIdentifier]?.policy ?? (delegate as? URLSessionTaskDelegate) }
+        if let download = task as? ForegroundDownload, let observer = download.delegate as? URLSessionTaskDelegate {
+            return observer
+        }
+        return lock.withLock { requests[task.taskIdentifier]?.policy ?? (delegate as? URLSessionTaskDelegate) }
     }
 
     func completeUpload(_ task: URLSessionUploadTask, expected: Int64,
@@ -174,6 +201,10 @@ final class Forwarder: NSObject, FoundationNetworking.URLSessionDataDelegate,
     func urlSession(_ transport: FoundationNetworking.URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse, completionHandler: @escaping @Sendable (URLSession.ResponseDisposition) -> Void) {
         let session = transport as! URLSession
         let id = dataTask.taskIdentifier
+        if let download = lock.withLock({ downloads[id] }) {
+            download.beginResponse()
+            return completionHandler(.allow)
+        }
         let cancelled = lock.withLock {
             pending[id] = Pending()
             decisions += 1
@@ -210,6 +241,10 @@ final class Forwarder: NSObject, FoundationNetworking.URLSessionDataDelegate,
     func urlSession(_ transport: FoundationNetworking.URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
         let session = transport as! URLSession
         let id = dataTask.taskIdentifier
+        if let download = lock.withLock({ downloads[id] }) {
+            download.append(data, session: session, observer: observer(download))
+            return
+        }
         let allowed = lock.withLock {
             if pending[id] != nil { pending[id]?.pieces.append(data); return false }
             return !rejected.contains(id)
@@ -234,6 +269,11 @@ final class Forwarder: NSObject, FoundationNetworking.URLSessionDataDelegate,
     func urlSession(_ transport: FoundationNetworking.URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
         let session = transport as! URLSession
         let id = task.taskIdentifier
+        if let download = lock.withLock({ downloads[id] }) {
+            download.finish(session, observer: observer(download), error: error)
+            _ = lock.withLock { downloads.removeValue(forKey: id) }
+            return
+        }
         let result: Error?? = lock.withLock {
             if pending[id] != nil {
                 pending[id]?.finished = true
@@ -272,7 +312,7 @@ final class Forwarder: NSObject, FoundationNetworking.URLSessionDataDelegate,
 
     func urlSession(_ transport: FoundationNetworking.URLSession, task: URLSessionTask, didSendBodyData count: Int64, totalBytesSent sent: Int64, totalBytesExpectedToSend expected: Int64) {
         let session = transport as! URLSession
-        notifyUploadProgress(session, task, count: count, sent: sent, expected: expected)
+        notifyUploadProgress(session, visible(task), count: count, sent: sent, expected: expected)
     }
 
     private func notifyUploadProgress(_ session: URLSession, _ task: URLSessionTask, count: Int64, sent: Int64, expected: Int64) {
@@ -308,6 +348,7 @@ final class Forwarder: NSObject, FoundationNetworking.URLSessionDataDelegate,
     func urlSession(_ transport: FoundationNetworking.URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
                     completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
         let session = transport as! URLSession
+        let task = visible(task)
         let proposed = URLSession.redirect(request, from: response.url)
         let decide: @Sendable (URLRequest?) -> Void = { [self] answer in
             // FoundationNetworking withdraws a redirect on cancellation.
@@ -334,6 +375,7 @@ final class Forwarder: NSObject, FoundationNetworking.URLSessionDataDelegate,
     func urlSession(_ transport: FoundationNetworking.URLSession, task: URLSessionTask, didReceive challenge: URLAuthenticationChallenge,
                     completionHandler: @escaping @Sendable (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
         let session = transport as! URLSession
+        let task = visible(task)
         guard let taskDelegate = observer(task) else { return urlSession(session, didReceive: challenge, completionHandler: completionHandler) }
         taskDelegate.urlSession(session, task: task, didReceive: challenge, completionHandler: completionHandler)
     }
@@ -341,12 +383,14 @@ final class Forwarder: NSObject, FoundationNetworking.URLSessionDataDelegate,
     func urlSession(_ transport: FoundationNetworking.URLSession, task: URLSessionTask, willBeginDelayedRequest request: URLRequest,
                     completionHandler: @escaping @Sendable (URLSession.DelayedRequestDisposition, URLRequest?) -> Void) {
         let session = transport as! URLSession
+        let task = visible(task)
         guard let taskDelegate = observer(task) else { return completionHandler(.continueLoading, nil) }
         taskDelegate.urlSession(session, task: task, willBeginDelayedRequest: request, completionHandler: completionHandler)
     }
 
     func urlSession(_ transport: FoundationNetworking.URLSession, task: URLSessionTask, needNewBodyStream completionHandler: @escaping @Sendable (InputStream?) -> Void) {
         let session = transport as! URLSession
+        let task = visible(task)
         guard let taskDelegate = observer(task) else { return completionHandler(nil) }
         taskDelegate.urlSession(session, task: task, needNewBodyStream: completionHandler)
     }
@@ -354,6 +398,7 @@ final class Forwarder: NSObject, FoundationNetworking.URLSessionDataDelegate,
     func urlSession(_ transport: FoundationNetworking.URLSession, dataTask: URLSessionDataTask, willCacheResponse proposedResponse: CachedURLResponse,
                     completionHandler: @escaping @Sendable (CachedURLResponse?) -> Void) {
         let session = transport as! URLSession
+        if lock.withLock({ downloads[dataTask.taskIdentifier] != nil }) { return completionHandler(nil) }
         guard let dataDelegate = observer(dataTask) as? URLSessionDataDelegate else { return completionHandler(proposedResponse) }
         dataDelegate.urlSession(session, dataTask: dataTask, willCacheResponse: proposedResponse, completionHandler: completionHandler)
     }

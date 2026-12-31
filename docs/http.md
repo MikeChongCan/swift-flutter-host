@@ -68,6 +68,16 @@ and `dataTaskPublisher`.
   A slow reader does not slow the server down. Unread bytes wait in memory. Use a download task for a large file.
 - In a foreground configuration, setting `waitsForConnectivity` to `true` logs an unsupported-setting diagnostic. Android background transfers wait for WorkManager's network constraints.
 
+### Interrupted foreground downloads
+
+HostNet writes incoming data to a private file. Task lists and callbacks show the same download task. Cancellation, a failed transfer or a failed write discards the partial file. A write error takes precedence over the cancellation it causes. If a suspended request restarts with a fresh response, the download starts again at byte zero. FoundationNetworking cannot produce resume data for a cancelled task.
+
+The first time a process opens a download file, HostNet checks its own temporary directory for abandoned `download-<UUID>.partial` files. Creation and recovery use a directory lock. An active transfer holds a separate lock on its file. Recovery skips locked files, symbolic links and unrelated names. A successful download leaves this directory before the caller receives it. Recovery never removes a completed file or guesses which generic `.tmp` files belong to older versions of FoundationNetworking. Android background transfers use their own [delivery ledger](background-transfers.md).
+
+While a download is active, HostNet slows incoming work when 64 callbacks are outstanding. This is a soft limit. The transport stops waiting after 2 ms so that a callback can use it. Keep callbacks short. A blocked or suspended queue can still accumulate data.
+
+If the app supplies a delegate queue, HostNet starts forwarding callbacks in order when the session creates its first foreground download. This keeps file chunks in wire order even on a concurrent queue. Callbacks still run on the supplied queue and its concurrency setting stays unchanged. From then on, `session.delegateQueue` returns HostNet's serial forwarding queue. Keep the original reference to manage the supplied queue. Sessions that never create a foreground download keep their original queue.
+
 ### Server trust
 
 Ordinary HostNet sessions use the certificate validation provided by FoundationNetworking. Raw FoundationNetworking cannot provide a server trust challenge. For connections that **require a certificate pin**, use the separate `PinnedHTTPS` product in this package on Android or Linux. Import it alongside Foundation in the file that implements the delegate. Keep this file in a target without the automatic HostNet import, or qualify overlapping names with `PinnedHTTPS.`. This separation prevents unsupported methods from falling back to a transport that cannot call the verifier.
@@ -80,6 +90,8 @@ For discovery, permission and TLS on a byte stream see [Network on Android](netw
 
 ## Checks
 On Linux use `hostnet-check 18080 only=portable-policy,bytes,stream,cancel,upload,upload-completion,streamed-upload,download,moved-download,redirect-late,decision-cancel,decision-order,cancel-race,dropped-stream,owned-callbacks,owned-identities,owned-finish,owned-stream,owned-requests,release-delegate`. Run `python3 tests/sockets.py .build/debug/hostnet-check` from `hostnet` to test TCP and the WebSocket protocol against local peers, including verified TLS. The other checks exercise the Windows transport. `portable-policy` uses a local HTTP 302 from `127.0.0.1` to `localhost`, verifies that the destination is reachable, then checks that neither the vetoed request nor its Authorization header reaches there. It also checks cancellation through a response policy.
+
+With the local example server running on port 18080, run `python3 tests/downloads.py .build/debug/hostnet-check 18080` from `hostnet` on Linux. It checks interrupted transfers, disk write failure, cancellation, pause and resume, concurrent callbacks, and recovery while another process still owns a partial file.
 
 With Gate 0's Android artifacts built, run `tools/dev-android-phone gate0 <artifact directory>`. The `http-policy` check runs the redirect and byte-stream checks plus uploads, a WebSocket, and WorkManager transfers inside the app on the phone.
 

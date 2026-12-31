@@ -32,11 +32,14 @@ public final class URLSession: FoundationNetworking.URLSession, @unchecked Senda
         authorization = keys.first.flatMap { headers[$0] as? String }
         for key in keys { settings.httpAdditionalHeaders?.removeValue(forKey: key) }
         forwarder = Forwarder(delegate: delegate)
-        super.init(configuration: settings, delegate: forwarder, delegateQueue: delegateQueue)
+        super.init(configuration: settings, delegate: forwarder, delegateQueue: delegateQueue ?? SessionQueue(forwarder))
 #if os(Android)
         background?.start(self)
 #endif
     }
+
+    // Leave a caller's queue unchanged unless this session downloads to disk.
+    public override var delegateQueue: OperationQueue { forwarder.orderedQueue ?? super.delegateQueue }
 
     static func redirect(_ request: URLRequest, from source: URL?) -> URLRequest {
         func port(_ url: URL) -> Int? {
@@ -121,7 +124,6 @@ public final class URLSession: FoundationNetworking.URLSession, @unchecked Senda
             return try await answer.get(from: task)
         }
 #endif
-        guard let delegate else { return try await super.download(for: initial(request)) }
         return try await foregroundRequest(delegate) { reply in
             downloadTask(with: request) { file, response, error in
                 guard let file, let response, error == nil else { return reply(nil, response, error) }
@@ -162,7 +164,22 @@ public final class URLSession: FoundationNetworking.URLSession, @unchecked Senda
 #if os(Android)
         if let background { return background.enumerate(completionHandler) }
 #endif
-        super.getAllTasks { [self] tasks in completionHandler(tasks + socketTasks.active) }
+        let downloads = forwarder.currentDownloads
+        super.getAllTasks { [self] tasks in
+            let current = forwarder.currentDownloads
+            let visible: [URLSessionTask] = tasks.map { task in
+                downloads[task.taskIdentifier] ?? current[task.taskIdentifier] ?? task
+            }
+            completionHandler(visible + socketTasks.active)
+        }
+    }
+
+    public override func getTasksWithCompletionHandler(_ completionHandler: @escaping @Sendable
+        ([URLSessionDataTask], [URLSessionUploadTask], [URLSessionDownloadTask]) -> Void) {
+        getAllTasks { tasks in
+            completionHandler(tasks.compactMap { $0 as? URLSessionDataTask }.filter { !($0 is URLSessionUploadTask) },
+                              tasks.compactMap { $0 as? URLSessionUploadTask }, tasks.compactMap { $0 as? URLSessionDownloadTask })
+        }
     }
 
     func transportInvalidated(_ error: Error?) {
@@ -273,7 +290,7 @@ public final class URLSession: FoundationNetworking.URLSession, @unchecked Senda
             return background.make(requestWithHeaders(request), file: nil, uploading: false, completion: .delegate) as! URLSessionDownloadTask
         }
 #endif
-        return super.downloadTask(with: initial(request))
+        return foregroundDownload(request, handler: nil)
     }
 
     public override func downloadTask(with url: URL) -> URLSessionDownloadTask {
@@ -286,12 +303,14 @@ public final class URLSession: FoundationNetworking.URLSession, @unchecked Senda
             return background.make(requestWithHeaders(request), file: nil, uploading: false, completion: .file(completionHandler)) as! URLSessionDownloadTask
         }
 #endif
-        return super.downloadTask(with: initial(request)) { file, response, error in
-            Self.deliverDownload(file) { completionHandler(file, response, error) }
-        }
+        return foregroundDownload(request, handler: completionHandler)
     }
 
-    // FoundationNetworking leaves the file in the temporary directory.
+    private func foregroundDownload(_ request: URLRequest, handler: ForegroundDownload.Completion?) -> URLSessionDownloadTask {
+        forwarder.orderDownloads(on: super.delegateQueue)
+        return forwarder.makeDownload(super.dataTask(with: initial(request)), handler: handler)
+    }
+
     // The recipient can move it and put a different file at the same path.
     static func deliverDownload(_ file: URL?, _ receive: () -> Void) {
         func identity(_ url: URL) -> (UInt64, UInt64)? {
