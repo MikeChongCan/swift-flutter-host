@@ -157,6 +157,7 @@ public final class URLSession: FoundationNetworking.URLSession, @unchecked Senda
 
     public override func invalidateAndCancel() {
         guard self !== Self.instance else { return }
+        (delegate as? Forwarder)?.cancelResponses()
 #if os(Android)
         background?.invalidate(cancel: true)
 #endif

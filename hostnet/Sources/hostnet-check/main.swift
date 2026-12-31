@@ -40,6 +40,16 @@ final class Recorder: NSObject, URLSessionDataDelegate, URLSessionDownloadDelega
     var follow: @Sendable (URLRequest) -> URLRequest? = { $0 }
     var onRedirect: @Sendable (URLSessionTask) -> Void = { _ in }
     var newBody: @Sendable () -> InputStream? = { nil }
+    var deferDecision = false
+    typealias Decision = @Sendable (URLSession.ResponseDisposition) -> Void
+    let decision = Box<Decision?>(nil)
+    func takeDecision() async throws -> Decision {
+        for _ in 0..<250 {
+            if let answer = decision.with({ value in defer { value = nil }; return value }) { return answer }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        throw Failed(description: "missing response decision")
+    }
     var disposition = URLSession.ResponseDisposition.allow
     var onData: @Sendable (URLSessionDataTask) -> Void = { _ in }
     func note(_ text: String) { calls.with { $0.append(text) } }
@@ -61,7 +71,8 @@ final class Recorder: NSObject, URLSessionDataDelegate, URLSessionDownloadDelega
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
                     completionHandler: @escaping @Sendable (URLSession.ResponseDisposition) -> Void) {
         note("response \((response as! HTTPURLResponse).statusCode)")
-        completionHandler(disposition)
+        if deferDecision { decision.with { $0 = completionHandler } }
+        else { completionHandler(disposition) }
     }
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) { self.data.with { $0.append(data) }; onData(dataTask) }
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytesWritten: Int64, totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
@@ -530,6 +541,47 @@ check("timeouts") {
     try await expect(total == .timedOut, "\(String(describing: total))")
     return "idle \(idleTime), whole request"
 }
+#if !os(Windows)
+check("decision-cancel") {
+    var failures: [String] = []
+    for mode in ["stream", "buffered", "task"] {
+        let delegate = Recorder(), session = fresh({ _ in }, delegate)
+        delegate.deferDecision = true
+        let task = session.dataTask(with: url(mode == "buffered" ? "/echo" : "/stream?n=12&ms=60"))
+        task.resume()
+        let allow = try await delegate.takeDecision()
+        // The short reply can finish on the wire before the decision.
+        if mode == "buffered" { try await Task.sleep(for: .milliseconds(50)) }
+        if mode == "task" {
+            task.cancel()
+            session.finishTasksAndInvalidate()
+        } else { session.invalidateAndCancel() }
+        try await Task.sleep(for: .milliseconds(50))
+        let ended = delegate.done.now
+        allow(.allow)
+        for _ in 0..<250 where !delegate.done.now { try await Task.sleep(for: .milliseconds(10)) }
+        if ended || delegate.calls.now != ["response 200", "end -999", "invalid"] || !delegate.data.now.isEmpty {
+            failures.append("\(mode) ended early \(ended), \(delegate.calls.now), bytes \(delegate.data.now.count)")
+        }
+    }
+    try await expect(failures.isEmpty, failures.joined(separator: ", "))
+    return "late approval cannot release bytes after cancellation"
+}
+check("decision-order") {
+    let delegate = Recorder(), session = fresh({ _ in }, delegate)
+    delegate.deferDecision = true
+    session.dataTask(with: url("/echo")).resume()
+    session.finishTasksAndInvalidate()
+    let allow = try await delegate.takeDecision()
+    try await Task.sleep(for: .milliseconds(50))
+    delegate.note("answer")
+    allow(.allow)
+    for _ in 0..<250 where !delegate.done.now { try await Task.sleep(for: .milliseconds(10)) }
+    let calls = delegate.calls.now
+    try await expect(calls == ["response 200", "answer", "end 0", "invalid"] && !delegate.data.now.isEmpty, "\(calls)")
+    return "finish waits for the response decision, body and task completion"
+}
+#endif
 check("cancel") {
     let clock = ContinuousClock()
     let work = Task { try await URLSession.shared.data(from: url("/delay?ms=5000")) }

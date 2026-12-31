@@ -115,6 +115,9 @@ final class Forwarder: NSObject, FoundationNetworking.URLSessionDataDelegate,
     }
     private let lock = NSLock()
     private var pending: [Int: Pending] = [:]
+    private var cancelling = false
+    private var decisions = 0
+    private var invalidation: (@Sendable () -> Void)?
     private var rejected: Set<Int> = []
     private var uploads: [Int: Upload] = [:]
     private var hasAnswer = false
@@ -127,20 +130,42 @@ final class Forwarder: NSObject, FoundationNetworking.URLSessionDataDelegate,
         lock.withLock { uploads[task.taskIdentifier] = Upload(answer: completion, expected: expected) }
     }
 
+    // The transport can finish while the app still decides whether to
+    // accept a response. The decision must still arrive before invalidation.
+    func cancelResponses() {
+        lock.withLock { cancelling = true }
+    }
+
+    private func answered() {
+        let notify = lock.withLock { () -> (@Sendable () -> Void)? in
+            decisions -= 1
+            guard decisions == 0 else { return nil }
+            defer { invalidation = nil }
+            return invalidation
+        }
+        notify?()
+    }
+
     func urlSession(_ transport: FoundationNetworking.URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse, completionHandler: @escaping @Sendable (URLSession.ResponseDisposition) -> Void) {
         let session = transport as! URLSession
         let id = dataTask.taskIdentifier
-        lock.withLock { pending[id] = Pending() }
+        let cancelled = lock.withLock {
+            pending[id] = Pending()
+            decisions += 1
+            return cancelling
+        }
         let decide: @Sendable (URLSession.ResponseDisposition) -> Void = { [self] disposition in
-            let decision = portableResponseDisposition(disposition)
             session.delegateQueue.addOperation { [self] in
-                let held = lock.withLock {
-                    let held = pending.removeValue(forKey: id)
-                    if decision == .cancel && held?.finished == false { rejected.insert(id) }
+                var decision = portableResponseDisposition(disposition)
+                let held = lock.withLock { () -> Pending? in
+                    guard let held = pending.removeValue(forKey: id) else { return nil }
+                    if cancelling || (held.error as? URLError)?.code == .cancelled { decision = .cancel }
+                    if decision == .cancel && !held.finished { rejected.insert(id) }
                     if decision == .allow { hasAnswer = true }
                     return held
                 }
                 guard let held else { return }
+                defer { answered() }
                 if decision == .allow {
                     stream?.begin(response)
                     for data in held.pieces { deliver(session, dataTask, data) }
@@ -151,6 +176,7 @@ final class Forwarder: NSObject, FoundationNetworking.URLSessionDataDelegate,
                 if held.finished { finish(session, dataTask, decision == .allow ? held.error : URLError(.cancelled)) }
             }
         }
+        if cancelled { return decide(.cancel) }
         if lock.withLock({ uploads[id] != nil }) { return decide(.allow) }
         guard let dataDelegate else { return decide(.allow) }
         dataDelegate.urlSession(session, dataTask: dataTask, didReceive: response, completionHandler: decide)
@@ -207,7 +233,14 @@ final class Forwarder: NSObject, FoundationNetworking.URLSessionDataDelegate,
 
     func urlSession(_ transport: FoundationNetworking.URLSession, didBecomeInvalidWithError error: Error?) {
         let session = transport as! URLSession
-        if stream == nil && reportsInvalidation { session.transportInvalidated(error) }
+        guard stream == nil && reportsInvalidation else { return }
+        let notify: @Sendable () -> Void = { session.transportInvalidated(error) }
+        let ready = lock.withLock {
+            if decisions == 0 { return true }
+            invalidation = notify
+            return false
+        }
+        if ready { notify() }
     }
 
     func urlSession(_ transport: FoundationNetworking.URLSession, task: URLSessionTask, didSendBodyData count: Int64, totalBytesSent sent: Int64, totalBytesExpectedToSend expected: Int64) {
@@ -249,10 +282,19 @@ final class Forwarder: NSObject, FoundationNetworking.URLSessionDataDelegate,
                     completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
         let session = transport as! URLSession
         let proposed = URLSession.redirect(request, from: response.url)
-        guard let taskDelegate else { return completionHandler(proposed) }
-        taskDelegate.urlSession(session, task: task, willPerformHTTPRedirection: response, newRequest: proposed) { answer in
-            completionHandler(answer.map { URLSession.redirect($0, from: response.url) })
+        let decide: @Sendable (URLRequest?) -> Void = { [self] answer in
+            // FoundationNetworking withdraws a redirect on cancellation.
+            // Prepare the answer first, then read the task state only once.
+            let next = answer.map { URLSession.redirect($0, from: response.url) }
+            guard !lock.withLock({ cancelling }) else { return }
+            switch task.state {
+            case .running, .suspended: completionHandler(next)
+            default: break
+            }
         }
+        guard let taskDelegate else { return decide(proposed) }
+        taskDelegate.urlSession(session, task: task, willPerformHTTPRedirection: response,
+                                newRequest: proposed, completionHandler: decide)
     }
 
     func urlSession(_ transport: FoundationNetworking.URLSession, didReceive challenge: URLAuthenticationChallenge,
