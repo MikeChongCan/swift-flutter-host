@@ -1,6 +1,6 @@
 #!/bin/sh
-# Run the activity and document methods on the JVM. Hold the file worker
-# until the activity is gone. The provider writes an ordinary scratch file.
+# Run the activity, document and media paths on the JVM. Only the Android
+# boundaries and the clock interval are substituted. Use real files and threads.
 set -eu
 cd "$(dirname "$0")/../.."
 src=flutter/android/src/main/java/dev/swift_host
@@ -11,25 +11,35 @@ cat <<'JAVA'
 import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
+import java.security.MessageDigest;
 import java.util.*;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.*;
+import java.util.function.*;
 
 class Writes {
   static Path input, output;
   static final List<String> replies = new ArrayList<>();
-  static class Queue extends ArrayDeque<Runnable> {
-    void execute(Runnable task) { add(task); }
+  static final List<Integer> dismissed = new ArrayList<>();
+  static class Queue extends ConcurrentLinkedQueue<Runnable> {
+    final ExecutorService jobs = Executors.newSingleThreadExecutor();
+    boolean live;
+    void execute(Runnable task) { if (live) jobs.execute(task); else add(task); }
     void post(Runnable task) { add(task); }
+    void postDelayed(Runnable task, int ms) { add(task); }
     void drain() { while (!isEmpty()) remove().run(); }
   }
   static class JSONObject {
     final String action;
+    JSONObject() { this(""); }
     JSONObject(String text) { action = text; }
-    JSONArray optJSONArray(String key) { return null; }
+    JSONObject put(String key, String value) { return key.equals("name") ? new JSONObject(value) : this; }
+    JSONArray optJSONArray(String key) { return strict ? new JSONArray().put("true") : null; }
     JSONArray getJSONArray(String key) {
       return new JSONArray().put(switch (key) {
         case "action" -> action;
         case "files" -> input.toString();
-        case "folder" -> "false";
+        case "folder" -> Boolean.toString(strict);
         case "destination" -> "content://test/document";
         default -> throw new AssertionError(key);
       });
@@ -37,36 +47,49 @@ class Writes {
   }
   static class JSONArray extends ArrayList<String> {
     JSONArray put(String value) { add(value); return this; }
+    JSONArray put(JSONObject item) { return put(item.action); }
     String getString(int index) { return get(index); }
     int length() { return size(); }
     boolean getBoolean(int index) { return Boolean.parseBoolean(get(index)); }
     boolean optBoolean(int index) { return getBoolean(index); }
   }
-  static class ActivityPluginBinding { Object getActivity() { return this; } }
+  static class Activity { static final int RESULT_OK = -1; }
+  static class ActivityPluginBinding {
+    Object getActivity() { return this; }
+    void addActivityResultListener(Object l) {}
+    void removeActivityResultListener(Object l) {}
+    void addRequestPermissionsResultListener(Object l) {}
+    void removeRequestPermissionsResultListener(Object l) {}
+  }
   static class SwiftHostPlugin { static ActivityPluginBinding activeActivity() { return new ActivityPluginBinding(); } }
   static class Shortcuts {
     static boolean set(Object a, JSONObject b) { throw new AssertionError(); }
     static void listen(int id) { throw new AssertionError(); }
   }
   static class CameraOutput {
+    static Object permission;
     static boolean available(Object a) { return false; }
-    static void complete(boolean ok) { throw new AssertionError(); }
-    static void begin(Object a, int id) { throw new AssertionError(); }
+    static JSONArray complete(boolean ok) { return new JSONArray(); }
+    static void begin(Object a, int id) { Activities.finish(id, new JSONArray().put("camera")); }
   }
   static class ShareTarget {
-    static void prepare(int id, JSONObject options) { throw new AssertionError(); }
+    static void prepare(int id, JSONObject options) {
+      Activities.main.post(() -> Activities.finish(id, new JSONArray().put("share")));
+    }
     static void clear() {}
   }
   static class WebTab {
-    static void launch(Object a, int id, JSONObject options) { throw new AssertionError(); }
+    static void launch(Object a, int id, JSONObject options) { Activities.finish(id, new JSONArray().put("web")); }
     static void close(JSONArray values) { throw new AssertionError(); }
     static void clear() {}
   }
-  static class Log { static void w(String tag, String text) { throw new AssertionError(text); } }
+  static class Log { static void w(String tag, String text) { System.out.println(text); } }
   static class Activities {
+    static final Activities listener = new Activities();
     static final Queue worker = new Queue(), main = new Queue();
     static boolean impact(JSONObject o) { return false; }
     static void result(int id, byte[] values) {
+      if (id < 0) { dismissed.add(-id); return; }
       replies.add(id + ":" + (values == null ? "error" : new String(values, StandardCharsets.UTF_8)));
       // FileDialogs removes the temporary export when Swift receives the result.
       if (id == 21 || id == 23) {
@@ -74,39 +97,325 @@ class Writes {
       }
     }
 JAVA
-sed -n '/^  static ActivityPluginBinding owner;/,/^  static String action;/p
-        /^  static void cancelPending(/,/^  }/p
-        /^  static void finish(/,/^  static int code(/p
-        /^  static boolean start(/,/^  }/p' "$src/Activities.java"
+sed -n '/^  static ActivityPluginBinding owner;/,/^  static void showApp(/{ /^  static void showApp(/!p; }
+        /^  static void attach(/,/^  private static boolean impact(/{ /native void result/d; /private static boolean impact/!p; }
+        /^  static boolean start(/,$p' "$src/Activities.java" | sed 's/@Override //'
+grep -q 'this(60_000)' "$src/ProviderRead.java"
+sed -n '/^class ProviderRead/,$p' "$src/ProviderRead.java" | sed 's/^class ProviderRead/static class ProviderRead/;s/60_000/450/'
 cat <<'JAVA'
-  }
+  static class MediaPicker {
+    static final List<String> choices = new ArrayList<>();
+    static void picked(int id, byte[] data) {
+      choices.add(id + ":" + (data == null ? "none" : new String(data, StandardCharsets.UTF_8)));
+    }
+    static void choose(int id, String name) {
+      open = id;
+      check(new MediaPicker().onActivityResult(FIRST_CODE + id, Activity.RESULT_OK, new Intent(name)), "photo picker");
+    }
+JAVA
+sed -n '/^  private static final int FIRST_CODE/,/^  private MediaPicker()/p
+        /^  static void endWithoutChoice()/,/^  private static native void picked(/{ /native void picked(/!p; }
+        /^  public boolean onActivityResult(/,$p' "$src/MediaPicker.java" | sed 's/@Nullable//g;s/@Keep//g'
+cat <<'JAVA'
   record Uri(String value) {
     static Uri parse(String value) { return new Uri(value); }
+    String getScheme() { return value.split(":")[0]; }
+    String getAuthority() { return "test"; }
+    String label() { return value.substring(value.lastIndexOf('/') + 1); }
     public String toString() { return value; }
   }
-  static class OpenedFiles { static String type(String name) { throw new AssertionError(); } }
+  static Uri item(String name) { return Uri.parse("content://test/" + name); }
+  interface ClipData {
+    int getItemCount();
+    Intent getItemAt(int index);
+  }
+  record Intent(String... names) implements ClipData {
+    Uri getData() { return item(names[0]); }
+    Intent getClipData() { return this; }
+    public int getItemCount() { return names.length; }
+    public Intent getItemAt(int index) { return new Intent(names[index]); }
+    Uri getUri() { return getData(); }
+  }
+  static class OpenedFiles { static String type(String name) { return "text/plain"; } }
+  static class OpenableColumns { static String DISPLAY_NAME = "name"; }
+  static class Document {
+    static String COLUMN_DOCUMENT_ID = "id", COLUMN_MIME_TYPE = "type", COLUMN_DISPLAY_NAME = "name", MIME_TYPE_DIR = "dir";
+  }
   static class DocumentsContract {
-    static String getTreeDocumentId(Uri target) { throw new AssertionError(); }
-    static Uri buildDocumentUriUsingTree(Uri target, String id) { throw new AssertionError(); }
-    static Uri createDocument(Object resolver, Uri parent, String type, String name) { throw new AssertionError(); }
+    static String getTreeDocumentId(Uri target) { return "root"; }
+    static String getDocumentId(Uri target) { return target.label(); }
+    static Uri buildDocumentUriUsingTree(Uri target, String id) { return item(id); }
+    static Uri buildChildDocumentsUriUsingTree(Uri target, String id) { return item("list"); }
+    static Uri createDocument(Object resolver, Uri parent, String type, String name) { return item(name); }
+  }
+  static class SystemServices { static final ContentResolver context = new ContentResolver(); }
+  static class CancellationSignal {
+    volatile boolean cancelled;
+    void cancel() { cancelled = true; }
+  }
+  record Cursor(Uri uri) implements Closeable {
+    public void close() {}
+    boolean moveToFirst() { return true; }
+    boolean moveToNext() { return false; }
+    boolean isNull(int index) { return false; }
+    String getString(int index) { return uri.label(); }
+  }
+  static volatile CountDownLatch entered, release, closed;
+  static volatile CancellationSignal waiting;
+  static boolean strict, outputFails;
+  static File cache;
+  static void hold() {
+    var latch = release;
+    entered.countDown();
+    while (true) try { latch.await(); return; } catch (InterruptedException ignored) {}
+  }
+  record AssetFileDescriptor(InputStream stream) implements Closeable {
+    InputStream createInputStream() throws IOException { return stream; }
+    public void close() throws IOException { stream.close(); }
+  }
+  static class ContentResolver {
+    static final String SCHEME_CONTENT = "content";
+    ContentResolver getContentResolver() { return this; }
+    File getCacheDir() { return cache; }
+    String getType(Uri uri) { return "text/plain"; }
+    Cursor query(Uri uri, String[] columns, Object a, Object b, Object c, CancellationSignal... signals) {
+      if ("query".equals(uri.label())) {
+        waiting = signals.length == 0 ? null : signals[0];
+        hold();
+      }
+      return new Cursor(uri);
+    }
+    AssetFileDescriptor openAssetFileDescriptor(Uri uri, String mode, CancellationSignal signal) throws IOException {
+      waiting = signal;
+      return new AssetFileDescriptor(openInputStream(uri));
+    }
+    InputStream openInputStream(Uri uri) throws IOException {
+      String key = uri.label();
+      if (key.equals("export")) return Files.newInputStream(output);
+      if (key.equals("open")) hold();
+      return new InputStream() {
+        int index;
+        final CountDownLatch onClose = closed;
+        public int read() { throw new AssertionError("expected block reads"); }
+        @Override public int read(byte[] bytes, int start, int length) throws IOException {
+          if (index == 4) return -1;
+          if (index == 1) {
+            if (key.equals("read")) hold();
+            if (key.equals("fail")) throw new IOException("read failed");
+            if (key.equals("zero")) return 0;
+          }
+          if (key.equals("slow")) try { Thread.sleep(165); } catch (InterruptedException e) { throw new IOException(e); }
+          bytes[start] = (byte)('A' + index++);
+          return 1;
+        }
+        public void close() throws IOException {
+          if (!key.equals("ok")) onClose.countDown();
+          if (key.equals("close")) throw new IOException("closed after EOF");
+        }
+      };
+    }
+    OutputStream openOutputStream(Uri uri, String mode) throws IOException {
+      if (!mode.equals("wt")) throw new AssertionError(mode);
+      return new FilterOutputStream(Files.newOutputStream(output)) {
+        public void close() throws IOException {
+          super.close();
+          if (outputFails) throw new IOException("commit failed");
+        }
+      };
+    }
   }
   static class Documents {
     static void pick(int id, String kind, JSONObject options) {}
-    static JSONArray verifiedFolderCopy(Uri folder, JSONArray files) { throw new AssertionError(); }
-    static Documents resolver() { return new Documents(); }
-    OutputStream openOutputStream(Uri uri, String mode) throws IOException {
-      if (!mode.equals("wt")) throw new AssertionError(mode);
-      return Files.newOutputStream(output);
-    }
 JAVA
-sed -n '/^  static .* write(/,/^  }/p
-        /^  private static void write(/,/^  }/p' "$src/Documents.java"
+sed -n '/^  private static ContentResolver resolver()/,$p' "$src/Documents.java"
 cat <<'JAVA'
-  }
   static void start(int id, String action) {
     if (!Activities.start(id, action.getBytes(StandardCharsets.UTF_8))) throw new AssertionError(action);
   }
+  static void check(boolean ok, String label) {
+    if (!ok) throw new AssertionError(label + " pending=" + Activities.pending + " replies=" + replies);
+  }
+  static void pick(int id, String... names) {
+    start(id, "open");
+    check(Activities.listener.onActivityResult(Activities.code(id), -1, new Intent(names)), "missed choice");
+  }
+  static void await(BooleanSupplier ready, String label) throws Exception {
+    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
+    while (!ready.getAsBoolean()) {
+      check(System.nanoTime() < deadline, "timeout " + label);
+      Thread.sleep(4);
+      Activities.main.drain();
+    }
+  }
+  static String answer(int id) throws Exception {
+    await(() -> replies.stream().anyMatch(s -> s.startsWith(id + ":")), "answer " + id);
+    return replies.stream().filter(s -> s.startsWith(id + ":")).findFirst().get().split(":", 2)[1];
+  }
+  static void copied(int id, String... names) throws Exception {
+    String result = answer(id);
+    check(result.startsWith("["), "copy failed");
+    String[] paths = result.substring(1, result.length() - 1).split(", ");
+    check(paths.length == names.length, "missing item");
+    for (int i = 0; i < paths.length; i++) {
+      Path path = Path.of(paths[i]);
+      check(path.getFileName().toString().equals(names[i]) && Files.readString(path).equals("ABCD"), "wrong data");
+    }
+    Documents.remove(new File(paths[0]).getParentFile().getParentFile());
+  }
+  static boolean empty() {
+    File[] batches = new File(cache, "swift-import").listFiles();
+    return batches == null || batches.length == 0;
+  }
+  static void reset() {
+    entered = new CountDownLatch(1);
+    release = new CountDownLatch(1);
+    closed = new CountDownLatch(1);
+    waiting = null;
+  }
+  static void probe(String key) throws Exception {
+    reset();
+    Activities.worker.live = true;
+    var binding = new ActivityPluginBinding();
+    Activities.attach(binding);
+    if (key.equals("media")) {
+      byte[] path = output.toString().getBytes();
+      Files.deleteIfExists(output);
+      check(MediaPicker.copy(item("close").toString().getBytes(), path) &&
+            Files.readString(output).equals("ABCD"), "photo close");
+      Files.delete(output);
+      check(!MediaPicker.copy(item("fail").toString().getBytes(), path) && !Files.exists(output), "partial photo");
+      check(!CompletableFuture.supplyAsync(() -> MediaPicker.copy(item("read").toString().getBytes(), path))
+          .get(3, TimeUnit.SECONDS) && !Files.exists(output), "photo read did not time out");
+      release.countDown();
+    } else if (key.equals("metadata")) {
+      MediaPicker.choose(1, "query");
+      check(entered.await(2, TimeUnit.SECONDS), "first photo query");
+      MediaPicker.choose(2, "ok");
+      await(() -> !MediaPicker.choices.isEmpty(), "second photo");
+      check(MediaPicker.choices.equals(List.of("2:[ok]")), "second photo blocked");
+      MediaPicker.endWithoutChoice();
+      release.countDown();
+      Thread.sleep(75);
+      Activities.main.drain();
+      check(MediaPicker.choices.equals(List.of("2:[ok]", "1:none")), "late metadata");
+    } else if (key.equals("output")) {
+      Files.writeString(input, "nonempty");
+      outputFails = true;
+      check(Documents.write(new JSONObject("write")) == null, "provider close was ignored");
+      strict = true;
+      check(Documents.write(new JSONObject("write")) == null, "move accepted failed close");
+      outputFails = false;
+      check(Documents.write(new JSONObject("write")) != null, "verified write");
+    } else if (key.equals("close") || key.equals("slow")) {
+      long began = System.nanoTime();
+      pick(31, "ok", key);
+      copied(31, "ok", key);
+      check(closed.getCount() == 0, "source was never closed");
+      if (key.equals("slow")) check(System.nanoTime() - began > 450_000_000, "short transfer");
+    } else if (key.equals("receive")) {
+      ProviderRead<File> share = new ProviderRead<>();
+      File file = share.start(() -> Documents.receive(share, item("close"), 0)).get(3, TimeUnit.SECONDS);
+      check(file != null && Files.readString(file.toPath()).equals("ABCD"), "shared close");
+      Documents.remove(file.getParentFile().getParentFile());
+      ProviderRead<File> drop = new ProviderRead<>();
+      check(drop.start(() -> {
+        Documents.receive(drop, item("ok"), 0);
+        return Documents.receive(drop, item("fail"), 1);
+      }).get(3, TimeUnit.SECONDS) == null && empty(), "partial drop");
+    } else if (key.equals("bounded")) {
+      // The provider ignores both interrupt and close. There must be no queue of blocked callers.
+      entered = new CountDownLatch(4);
+      for (int id = 31; id < 35; id++) pick(id, "read");
+      check(entered.await(2, TimeUnit.SECONDS), "four readers");
+      pick(35, "ok");
+      check(answer(35).equals("error"), "unbounded readers");
+      for (int id = 31; id < 35; id++) check(answer(id).equals("error"), "missing timeout");
+      check(empty(), "abandoned files under pressure");
+      release.countDown();
+      Thread.sleep(100);
+      pick(36, "ok");
+      copied(36, "ok");
+      check(replies.size() == 6 && empty(), "leaked worker or late result");
+    } else if (key.equals("long")) {
+      pick(31, "read");
+      check(entered.await(2, TimeUnit.SECONDS), "first read");
+      // Writing bytes does not update the enclosing directory's modification time.
+      File root = new File(cache, "swift-import");
+      File active = root.listFiles()[0], old = new File(root, "abandoned");
+      check(active.setLastModified(1) && old.mkdir() && old.setLastModified(1), "age batches");
+      pick(32, "ok");
+      copied(32, "ok");
+      check(active.exists() && !old.exists(), "pruned an active batch or kept an abandoned one");
+      release.countDown();
+      answer(31);
+      pick(33, "ok");
+      copied(33, "ok");
+      copied(31, "read");
+    } else if (key.equals("second")) {
+      pick(31, "read");
+      check(entered.await(2, TimeUnit.SECONDS), "first read");
+      check(Activities.pending == 0, "picker still owns a window while reading");
+      check(!Activities.listener.onActivityResult(Activities.code(31), -1, new Intent("ok")), "replayed result");
+      start(32, "open");
+      Activities.detach(binding);
+      Activities.attach(new ActivityPluginBinding());
+      check(Activities.listener.onActivityResult(Activities.code(32), -1, new Intent("ok")), "selection after rotation");
+      copied(32, "ok");
+      check(replies.size() == 1 && dismissed.equals(List.of(31, 32)), "second did not finish independently");
+      Files.writeString(input, "export while importing");
+      start(33, "write");
+      check(answer(33).equals("[content://test/document]") && Files.readString(output).equals("export while importing"),
+          "write stuck behind reader");
+      int next = 34;
+      for (String operation : List.of("share", "camera", "web")) {
+        start(next, operation);
+        check(answer(next++).equals("[" + operation + "]"), operation + " stuck behind reader");
+      }
+      release.countDown();
+      copied(31, "read");
+      check(replies.size() == 6, "second reply repeated");
+    } else if (key.equals("cancel") || key.equals("queued")) {
+      boolean queued = key.equals("queued");
+      pick(31, queued ? "ok" : "read");
+      if (queued) {
+        for (int i = 0; i < 200 && Activities.main.isEmpty(); i++) Thread.sleep(5);
+        check(!Activities.main.isEmpty(), "completion not queued");
+      } else check(entered.await(2, TimeUnit.SECONDS), "first read");
+      Activities.cancelPending();
+      Activities.cancelPending();
+      check(answer(31).equals("[]"), "no cancellation");
+      start(32, "open");
+      release.countDown();
+      await(Writes::empty, "abandoned batch");
+      check(Activities.pending == 32, "old result stole new presentation");
+      Activities.cancelPending();
+      check(answer(32).equals("[]") && replies.size() == 2, "late success");
+    } else {
+      long began = System.nanoTime();
+      pick(31, "ok", key);
+      check(answer(31).equals("error") && empty(), "expected error and no partial batch");
+      if (!key.equals("fail")) check(System.nanoTime() - began >= 400_000_000, "early timeout");
+      if (key.equals("open") || key.equals("query")) {
+        await(() -> waiting != null && waiting.cancelled, "provider cancellation");
+      } else check(closed.await(2, TimeUnit.SECONDS), "blocked source left open");
+      pick(32, "ok");
+      copied(32, "ok");
+      release.countDown();
+      if (key.equals("open")) check(closed.await(2, TimeUnit.SECONDS), "late source left open");
+      Thread.sleep(75);
+      Activities.main.drain();
+      check(replies.size() == 2 && empty(), "late bytes or duplicate result");
+    }
+    System.out.println("PASS " + key);
+  }
   public static void main(String[] args) throws Exception {
+    cache = new File(args[0]);
+    if (args.length > 1) {
+      input = cache.toPath().resolve("export");
+      output = cache.toPath().resolve("document");
+      try { probe(args[1]); } catch (Throwable failure) { failure.printStackTrace(); System.exit(1); }
+      System.exit(0);
+    }
     String content = "new content".repeat(4000);
     input = Files.writeString(Path.of(args[0], "export"), content);
     output = Files.writeString(Path.of(args[0], "document"), "saved content");
@@ -151,3 +460,9 @@ JAVA
 } >"$out/Writes.java"
 javac -d "$out" "$out/Writes.java"
 java -cp "$out" Writes "$out"
+status=0
+for caseName in second close media metadata receive fail output cancel queued query open read zero slow bounded long; do
+  mkdir "$out/$caseName"
+  java -cp "$out" Writes "$out/$caseName" "$caseName" || status=1
+done
+exit "$status"

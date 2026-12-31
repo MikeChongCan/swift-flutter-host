@@ -16,16 +16,14 @@ import androidx.annotation.Keep;
 import androidx.annotation.Nullable;
 import io.flutter.embedding.engine.plugins.activity.ActivityPluginBinding;
 import io.flutter.plugin.common.PluginRegistry;
-import java.io.FileOutputStream;
-import java.io.InputStream;
-import java.io.OutputStream;
+import java.io.File;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.util.HashMap;
 import java.util.LinkedHashSet;
+import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import org.json.JSONArray;
-import org.json.JSONException;
 import org.json.JSONObject;
 
 /**
@@ -45,7 +43,7 @@ final class MediaPicker implements PluginRegistry.ActivityResultListener {
   private static int open;
   private static int openLimit;
 
-  private static final ExecutorService worker = Executors.newSingleThreadExecutor();
+  private static final Map<Integer, ProviderRead<byte[]>> loading = new HashMap<>();
 
   private MediaPicker() {}
 
@@ -58,6 +56,15 @@ final class MediaPicker implements PluginRegistry.ActivityResultListener {
   }
 
   static void endWithoutChoice() {
+    dismissOpenPicker();
+    for (Map.Entry<Integer, ProviderRead<byte[]>> entry : loading.entrySet()) {
+      entry.getValue().cancel();
+      picked(entry.getKey(), null);
+    }
+    loading.clear();
+  }
+
+  private static void dismissOpenPicker() {
     int id = open;
     open = 0;
     if (id != 0) picked(id, null);
@@ -73,7 +80,7 @@ final class MediaPicker implements PluginRegistry.ActivityResultListener {
     ActivityPluginBinding activity = SwiftHostPlugin.activeActivity();
     if (activity == null) return false;
     // Android shows one picker at a time. The one before gets no answer any more, for example when the system has ended it.
-    endWithoutChoice();
+    dismissOpenPicker();
     int code = FIRST_CODE + id % CODES;
     if (hasPicker() && show(activity, photoPicker(images, videos, limit, ordered), code)) {
       open = id;
@@ -149,9 +156,11 @@ final class MediaPicker implements PluginRegistry.ActivityResultListener {
       picked(id, null);
       return true;
     }
-    ContentResolver resolver = SystemServices.context.getContentResolver();
-    // The queries go to the system or the document provider.
-    worker.execute(() -> finish(id, resolver, uris));
+    ProviderRead<byte[]> read = new ProviderRead<>();
+    loading.put(id, read);
+    read.start(() -> metadata(read, uris)).thenAccept(values -> Activities.main.post(() -> {
+      if (loading.remove(id, read)) picked(id, values);
+    }));
     return true;
   }
 
@@ -159,18 +168,14 @@ final class MediaPicker implements PluginRegistry.ActivityResultListener {
     if (uri != null && ContentResolver.SCHEME_CONTENT.equals(uri.getScheme())) uris.add(uri);
   }
 
-  private static void finish(int id, ContentResolver resolver, Set<Uri> uris) {
-    byte[] result = null;
-    try {
-      JSONArray entries = new JSONArray();
-      for (Uri uri : uris) {
-        entries.put(new JSONObject().put("url", uri.toString()).put("type", type(resolver, uri)).put("name", name(resolver, uri)));
-      }
-      result = entries.toString().getBytes(StandardCharsets.UTF_8);
-    } catch (JSONException error) {
-      Log.w("swift_host", "photosPicker: could not encode selection");
+  private static byte[] metadata(ProviderRead<?> read, Set<Uri> uris) throws Exception {
+    ContentResolver resolver = SystemServices.context.getContentResolver();
+    JSONArray entries = new JSONArray();
+    for (Uri uri : uris) {
+      read.progress();
+      entries.put(new JSONObject().put("url", uri.toString()).put("type", type(resolver, uri)).put("name", name(read, uri)));
     }
-    picked(id, result);
+    return entries.toString().getBytes(StandardCharsets.UTF_8);
   }
 
   @Nullable
@@ -183,8 +188,8 @@ final class MediaPicker implements PluginRegistry.ActivityResultListener {
   }
 
   @Nullable
-  private static String name(ContentResolver resolver, Uri uri) {
-    try (Cursor cursor = resolver.query(uri, new String[] {OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+  private static String name(ProviderRead<?> read, Uri uri) throws IOException {
+    try (Cursor cursor = read.query(uri, new String[] {OpenableColumns.DISPLAY_NAME})) {
       return cursor != null && cursor.moveToFirst() ? cursor.getString(0) : null;
     } catch (RuntimeException error) {
       return null;
@@ -195,16 +200,10 @@ final class MediaPicker implements PluginRegistry.ActivityResultListener {
   @Keep
   static boolean copy(byte[] url, byte[] path) {
     Uri uri = Uri.parse(new String(url, StandardCharsets.UTF_8));
-    try (InputStream in = SystemServices.context.getContentResolver().openInputStream(uri);
-        OutputStream out = new FileOutputStream(new String(path, StandardCharsets.UTF_8))) {
-      if (in == null) return false;
-      byte[] buffer = new byte[1 << 16];
-      for (int count = in.read(buffer); count >= 0; count = in.read(buffer)) out.write(buffer, 0, count);
+    ProviderRead<Boolean> read = new ProviderRead<>();
+    return Boolean.TRUE.equals(read.start(() -> {
+      read.copy(uri, new File(new String(path, StandardCharsets.UTF_8)));
       return true;
-    } catch (Exception error) {
-      // Without the address: it can be private.
-      Log.w("swift_host", "a photo or video cannot be read: " + error.getClass().getSimpleName());
-      return false;
-    }
+    }).join());
   }
 }

@@ -25,18 +25,17 @@ import io.flutter.plugin.common.PluginRegistry;
 import java.io.IOException;
 import java.util.ArrayDeque;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import java.util.function.Consumer;
 
 /** One channel per Flutter engine. The activity is owned by the selected session.
  * Swift receives all events through Dart on its UI thread. */
 final class Transfers implements View.OnDragListener, PluginRegistry.NewIntentListener {
   private static final String TAG = "SwiftHost";
   private static final String LONG_PRESS_TIMEOUT = "long_press_timeout";
-  private static final ExecutorService files = Executors.newSingleThreadExecutor();
   private static final Handler main = new Handler(Looper.getMainLooper());
   private final MethodChannel channel;
   private final Context context;
@@ -45,7 +44,7 @@ final class Transfers implements View.OnDragListener, PluginRegistry.NewIntentLi
   private String source;
   private Drag drag;
   private boolean ready;
-  private int session;
+  private final HashSet<ProviderRead<?>> reads = new HashSet<>();
   private final ArrayDeque<Map<String, Object>> shares = new ArrayDeque<>();
   private final ContentObserver dragTiming = new ContentObserver(main) {
     @Override public void onChange(boolean selfChange) {
@@ -160,7 +159,8 @@ final class Transfers implements View.OnDragListener, PluginRegistry.NewIntentLi
   }
 
   void endSession() {
-    session++;
+    for (ProviderRead<?> read : reads) read.cancel();
+    reads.clear();
     if (ready) context.getContentResolver().unregisterContentObserver(dragTiming);
     ready = false;
     shares.clear();
@@ -186,25 +186,29 @@ final class Transfers implements View.OnDragListener, PluginRegistry.NewIntentLi
     if (!registered) return false;
     try {
       TransferItems items = TransferItems.fromIntent(intent);
-      int generation = session;
-      files.execute(() -> {
-        try {
-          Map<String, Object> args = new HashMap<>();
-          args.put("token", UUID.randomUUID().toString());
-          args.put("items", items.read(context));
-          if (items.subject != null) args.put("subject", items.subject);
-          main.post(() -> {
-            if (session != generation) { Log.w(TAG, "Share ended with its Swift session"); return; }
-            shares.add(args);
-            sendShares();
-          });
-        } catch (Exception error) { Log.e(TAG, "Could not read shared content", error); }
+      receive(items, null, values -> {
+        if (values == null) return;
+        Map<String, Object> args = new HashMap<>();
+        args.put("token", UUID.randomUUID().toString());
+        args.put("items", values);
+        if (items.subject != null) args.put("subject", items.subject);
+        shares.add(args);
+        sendShares();
       });
       return true;
     } catch (IOException | RuntimeException error) {
       Log.e(TAG, "Invalid share", error);
       return false;
     }
+  }
+
+  private void receive(TransferItems items, DragAndDropPermissions access, Consumer<List<Map<String, String>>> reply) {
+    ProviderRead<List<Map<String, String>>> read = new ProviderRead<>();
+    reads.add(read);
+    read.start(() -> items.read(context, read)).thenAccept(values -> main.post(() -> {
+      if (access != null) access.release();
+      if (reads.remove(read)) reply.accept(values);
+    }));
   }
 
   private void sendShares() {
@@ -265,21 +269,12 @@ final class Transfers implements View.OnDragListener, PluginRegistry.NewIntentLi
           DragAndDropPermissions access = owner.getActivity().requestDragAndDropPermissions(event);
           current.dropping = true;
           channel.invokeMethod("pending", args);
-          files.execute(() -> {
-            try {
-              List<Map<String, String>> items = incoming.read(context);
-              main.post(() -> {
-                if (drag != current) return;
-                args.put("items", items);
-                channel.invokeMethod("drop", args);
-                drag = null;
-              });
-            } catch (Exception error) {
-              Log.e(TAG, "Could not read drop", error);
-              main.post(() -> end(current, false));
-            } finally {
-              if (access != null) access.release();
-            }
+          receive(incoming, access, items -> {
+            if (drag != current) return;
+            if (items == null) { end(current, false); return; }
+            args.put("items", items);
+            channel.invokeMethod("drop", args);
+            drag = null;
           });
           return true;
         } catch (IOException | RuntimeException error) {

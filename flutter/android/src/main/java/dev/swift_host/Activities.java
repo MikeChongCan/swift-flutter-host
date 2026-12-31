@@ -10,6 +10,8 @@ import androidx.annotation.Keep;
 import io.flutter.embedding.engine.plugins.activity.ActivityPluginBinding;
 import io.flutter.plugin.common.PluginRegistry;
 import java.nio.charset.StandardCharsets;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import org.json.JSONArray;
@@ -24,6 +26,7 @@ final class Activities implements PluginRegistry.ActivityResultListener {
   static ActivityPluginBinding owner;
   static int pending;
   static String action;
+  private static final Map<Integer, ProviderRead<JSONArray>> imports = new HashMap<>();
 
   static void showApp(Activity from) {
     ActivityPluginBinding binding = SwiftHostPlugin.activeActivity();
@@ -58,6 +61,11 @@ final class Activities implements PluginRegistry.ActivityResultListener {
 
   static void cancelPending() {
     finish(pending, new JSONArray());
+    for (Map.Entry<Integer, ProviderRead<JSONArray>> entry : imports.entrySet()) {
+      entry.getValue().cancel();
+      reply(entry.getKey(), new JSONArray());
+    }
+    imports.clear();
   }
 
   static native void result(int id, byte[] values);
@@ -125,7 +133,6 @@ final class Activities implements PluginRegistry.ActivityResultListener {
         result(id, "[]".getBytes(StandardCharsets.UTF_8));
         return true;
       }
-      if (pending != 0) return false;
       if ("write".equals(command)) {
         // The provider uses the application context. A window can close
         // during the copy. Swift must keep the staged files until it ends.
@@ -135,6 +142,7 @@ final class Activities implements PluginRegistry.ActivityResultListener {
         });
         return true;
       }
+      if (pending != 0) return false;
       action = command;
       owner = binding;
       pending = id;
@@ -164,6 +172,10 @@ final class Activities implements PluginRegistry.ActivityResultListener {
   }
 
   @Override public boolean onActivityResult(int request, int status, Intent data) {
+    return received(request, status, data, new ProviderRead<>());
+  }
+
+  static boolean received(int request, int status, Intent data, ProviderRead<JSONArray> read) {
     int id = pending;
     if (id == 0 || request != code(id)) return false;
     if ("camera".equals(action)) {
@@ -172,9 +184,20 @@ final class Activities implements PluginRegistry.ActivityResultListener {
     }
     // Even successful choices can return RESULT_CANCELED. Let the chosen-component broadcast arrive.
     if ("share".equals(action)) main.postDelayed(() -> finish(id, new JSONArray()), 400);
-    else if (status == Activity.RESULT_OK && data != null) {
+    else if (status == Activity.RESULT_OK && data != null && ("open".equals(action) || "folder".equals(action))) {
       String kind = action;
-      worker.execute(() -> Documents.read(id, kind, data));
+      pending = 0;
+      owner = null;
+      imports.put(id, read);
+      // Request IDs are positive. A negative ID dismisses the dialog without consuming its answer.
+      result(-id, null);
+      read.start(() -> Documents.read(read, kind, data)).thenAccept(values -> main.post(() -> {
+        if (imports.remove(id, read)) reply(id, values);
+      }));
+    } else if (status == Activity.RESULT_OK && data != null) {
+      // Save panels return grants only. Swift will stage the export before asking us to write.
+      try { finish(id, Documents.destinations(data)); }
+      catch (Exception error) { finish(id, null); }
     } else finish(id, new JSONArray());
     return true;
   }

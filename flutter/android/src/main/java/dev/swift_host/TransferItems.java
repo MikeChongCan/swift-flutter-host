@@ -74,38 +74,32 @@ final class TransferItems {
   }
 
   /** Called on an I/O thread while the activity still holds the read grant. */
-  List<Map<String, String>> read(Context context) throws IOException {
+  List<Map<String, String>> read(Context context, ProviderRead<?> read) throws Exception {
     List<Map<String, String>> items = new ArrayList<>();
-    File batch = null;
-    try {
-      for (ClipData.Item entry : source) {
-        Map<String, String> item = new LinkedHashMap<>();
-        Uri uri = entry.getUri();
-        if (uri != null && "content".equals(uri.getScheme())) {
-          if (batch == null) batch = Documents.newBatch();
-          File file = Documents.receive(uri, batch, items.size());
-          String type = context.getContentResolver().getType(uri);
-          if (type == null || type.contains("*")) type = fallback;
-          if (type == null || type.contains("*")) type = OpenedFiles.type(file.getName());
-          item.put("mime", type);
-          item.put("file", file.getPath());
-        } else if (uri != null && ("https".equalsIgnoreCase(uri.getScheme()) || "http".equalsIgnoreCase(uri.getScheme()))) {
-          item.put("mime", "text/uri-list");
-          item.put("link", uri.toString());
-        } else if (entry.getText() != null) {
-          item.put("mime", "text/plain");
-          item.put("text", entry.getText().toString());
-        } else {
-          throw new IOException("Unsupported clip item");
-        }
-        items.add(item);
+    for (ClipData.Item entry : source) {
+      Map<String, String> item = new LinkedHashMap<>();
+      Uri uri = entry.getUri();
+      if (uri != null && "content".equals(uri.getScheme())) {
+        File file = Documents.receive(read, uri, items.size());
+        read.progress();
+        String type = context.getContentResolver().getType(uri);
+        if (type == null || type.contains("*")) type = fallback;
+        if (type == null || type.contains("*")) type = OpenedFiles.type(file.getName());
+        item.put("mime", type);
+        item.put("file", file.getPath());
+      } else if (uri != null && ("https".equalsIgnoreCase(uri.getScheme()) || "http".equalsIgnoreCase(uri.getScheme()))) {
+        item.put("mime", "text/uri-list");
+        item.put("link", uri.toString());
+      } else if (entry.getText() != null) {
+        item.put("mime", "text/plain");
+        item.put("text", entry.getText().toString());
+      } else {
+        throw new IOException("Unsupported clip item");
       }
-      if (items.isEmpty()) throw new IOException("Empty clip");
-      return items;
-    } catch (IOException | RuntimeException error) {
-      if (batch != null) Documents.remove(batch);
-      throw error;
+      items.add(item);
     }
+    if (items.isEmpty()) throw new IOException("Empty clip");
+    return items;
   }
 
   static ClipData export(Context context, List<Map<String, String>> items) throws IOException {

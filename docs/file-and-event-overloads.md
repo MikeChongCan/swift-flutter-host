@@ -26,7 +26,7 @@ The `WritableDocument` overloads capture the document's snapshot, give a writer 
 
 `SystemFiles` and `FileDialogs.present` use the most recently created window that is still open. Closing that window returns `nil` to its waiting file dialog callers. A late choice cannot complete a dialog in another window.
 
-On Android, closing the window cancels an open picker. Once a provider write starts, the host keeps its staged files until the worker returns the result. A new window can open a picker while the previous export finishes.
+On Android, closing the app window cancels its open picker and any undelivered imports. Closing just the picker releases the presentation binding while the host [copies the selection](system-services.md#android-documents). A later completion belongs to the original request and cannot dismiss a new picker. Once a provider write starts, the host keeps its staged files until the worker returns the result. A new window can open a picker while the previous export finishes.
 
 The host reads from the staged file before it opens an existing document for replacement. A missing file or a directory leaves the document intact. An empty file is a valid export. If the process stops or a write fails after the output opens, the provider can leave a partial document.
 

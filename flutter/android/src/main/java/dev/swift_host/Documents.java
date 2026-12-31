@@ -50,34 +50,28 @@ final class Documents {
     return value;
   }
 
-  private static void copy(Uri uri, File file) throws IOException {
-    if (!"content".equals(uri.getScheme())) throw new IOException();
-    try (InputStream input = resolver().openInputStream(uri)) {
-      if (input == null) throw new IOException();
-      Files.copy(input, file.toPath());
-    }
-  }
-
-  private static File tree(Uri root, String id, File parent, int depth) throws IOException {
+  private static File tree(ProviderRead<?> read, Uri root, String id, File parent, int depth) throws Exception {
     if (depth > 64) throw new IOException();
     Uri item = DocumentsContract.buildDocumentUriUsingTree(root, id);
-    File folder = new File(parent, displayName(item));
+    File folder = new File(parent, displayName(item, read));
     if (!folder.mkdir()) throw new IOException();
     Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(root, id);
     String[] columns = {Document.COLUMN_DOCUMENT_ID, Document.COLUMN_MIME_TYPE, Document.COLUMN_DISPLAY_NAME};
-    try (Cursor c = resolver().query(children, columns, null, null, null)) {
+    try (Cursor c = read.query(children, columns)) {
       if (c == null) throw new IOException();
       while (c.moveToNext()) {
+        read.progress();
         String child = c.getString(0);
-        if (Document.MIME_TYPE_DIR.equals(c.getString(1))) tree(root, child, folder, depth + 1);
-        else copy(DocumentsContract.buildDocumentUriUsingTree(root, child), new File(folder, name(c.getString(2))));
+        if (Document.MIME_TYPE_DIR.equals(c.getString(1))) tree(read, root, child, folder, depth + 1);
+        else read.copy(DocumentsContract.buildDocumentUriUsingTree(root, child), new File(folder, name(c.getString(2))));
       }
     }
     return folder;
   }
 
-  private static String displayName(Uri uri) throws IOException {
-    try (Cursor c = resolver().query(uri, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+  private static String displayName(Uri uri, ProviderRead<?> read) throws IOException {
+    String[] columns = {OpenableColumns.DISPLAY_NAME};
+    try (Cursor c = read == null ? resolver().query(uri, columns, null, null, null) : read.query(uri, columns)) {
       if (c == null || !c.moveToFirst()) throw new IOException();
       return name(c.getString(0));
     }
@@ -94,55 +88,52 @@ final class Documents {
     cache.mkdirs();
     File[] old = cache.listFiles();
     if (old != null) for (File entry : old)
-      if (entry.lastModified() < System.currentTimeMillis() - 86400000L) remove(entry);
+      if (!ProviderRead.copying(entry) && entry.lastModified() < System.currentTimeMillis() - 86400000L) remove(entry);
     return Files.createTempDirectory(cache.toPath(), "pick").toFile();
   }
 
-  static File receive(Uri uri, File directory, int index) throws IOException {
+  static File receive(ProviderRead<?> read, Uri uri, int index) throws Exception {
     if (!"content".equals(uri.getScheme())) throw new IOException("A shared file must have a content URI");
-    File parent = new File(directory, Integer.toString(index));
+    File parent = new File(read.batch(), Integer.toString(index));
     if (!parent.mkdir()) throw new IOException();
     String label = "attachment";
-    try (Cursor c = resolver().query(uri, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+    try (Cursor c = read.query(uri, new String[]{OpenableColumns.DISPLAY_NAME})) {
       if (c != null && c.moveToFirst() && !c.isNull(0)) label = name(c.getString(0));
     }
     File file = new File(parent, label);
-    copy(uri, file);
+    read.copy(uri, file);
     return file;
   }
 
-  static void read(int id, String kind, Intent data) {
-    File batch = null;
-    try {
-      LinkedHashSet<Uri> selected = new LinkedHashSet<>();
-      if (data.getData() != null) selected.add(data.getData());
-      if (data.getClipData() != null)
-        for (int i = 0; i < data.getClipData().getItemCount(); i++) selected.add(data.getClipData().getItemAt(i).getUri());
-      if (selected.isEmpty()) throw new IOException();
-      JSONArray values = new JSONArray();
-      for (Uri uri : selected) {
-        if (!"content".equals(uri.getScheme())) throw new IOException();
-        if (kind.equals("save") || kind.equals("exportFolder")) {
-          values.put(uri.toString());
-          continue;
-        }
-        if (batch == null) {
-          batch = newBatch();
-        }
-        File parent = new File(batch, Integer.toString(values.length()));
-        if (!parent.mkdir()) throw new IOException();
-        if (kind.equals("folder")) values.put(tree(uri, DocumentsContract.getTreeDocumentId(uri), parent, 0).getPath());
-        else {
-          File file = new File(parent, displayName(uri));
-          copy(uri, file);
-          values.put(file.getPath());
-        }
+  private static LinkedHashSet<Uri> selection(Intent data) throws IOException {
+    LinkedHashSet<Uri> selected = new LinkedHashSet<>();
+    if (data.getData() != null) selected.add(data.getData());
+    if (data.getClipData() != null)
+      for (int i = 0; i < data.getClipData().getItemCount(); i++) selected.add(data.getClipData().getItemAt(i).getUri());
+    if (selected.isEmpty()) throw new IOException();
+    for (Uri uri : selected) if (uri == null || !"content".equals(uri.getScheme())) throw new IOException();
+    return selected;
+  }
+
+  static JSONArray destinations(Intent data) throws IOException {
+    JSONArray values = new JSONArray();
+    for (Uri uri : selection(data)) values.put(uri.toString());
+    return values;
+  }
+
+  static JSONArray read(ProviderRead<?> read, String kind, Intent data) throws Exception {
+    JSONArray values = new JSONArray();
+    for (Uri uri : selection(data)) {
+      File parent = new File(read.batch(), Integer.toString(values.length()));
+      if (!parent.mkdir()) throw new IOException();
+      if (kind.equals("folder")) values.put(tree(read, uri, DocumentsContract.getTreeDocumentId(uri), parent, 0).getPath());
+      else {
+        File file = new File(parent, displayName(uri, read));
+        read.copy(uri, file);
+        values.put(file.getPath());
       }
-      Activities.main.post(() -> Activities.finish(id, values));
-    } catch (Exception error) {
-      if (batch != null) remove(batch);
-      Activities.main.post(() -> Activities.finish(id, null));
     }
+    return values;
   }
 
   static JSONArray write(JSONObject options) {
@@ -215,7 +206,7 @@ final class Documents {
       String displayName = source.getName();
       Uri document = DocumentsContract.createDocument(resolver(), parent, OpenedFiles.type(displayName), displayName);
       if (document == null || !"content".equals(document.getScheme()) || !tree.getAuthority().equals(document.getAuthority())) throw new IOException();
-      if (!ids.add(DocumentsContract.getDocumentId(document)) || !displayName.equals(displayName(document))) {
+      if (!ids.add(DocumentsContract.getDocumentId(document)) || !displayName.equals(displayName(document, null))) {
         throw new FileAlreadyExistsException("");
       }
       write(source, document);
