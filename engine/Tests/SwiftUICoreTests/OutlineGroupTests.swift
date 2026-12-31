@@ -183,4 +183,71 @@ struct OutlineGroupTests {
         #expect(tree.folders[0].children?.first?.name == "Updated!")
         #expect(keyed.texts.contains("Updated!"))
     }
+
+    @Test func tableRowsFromARootAreBuiltOnlyAsTheirParentsExpand() throws {
+        let root = Tree().items[0]
+        var visited: Set<Int> = []
+        let group: OutlineGroup<[Item], Int, TableRow<Item>, TableRow<Item>, TableRow<Item>> =
+            OutlineGroup(root, children: \.children) { item in
+                let _ = visited.insert(item.id)
+                TableRow(item).contextMenu { Button("Show") {} }
+            }
+        let rows = Table<Item>.entries(group)
+        #expect(visited == [3])
+        #expect(rows.count == 1 && rows.first?.contextMenu != nil)
+        let host = TestHost(Table(of: Item.self) {
+            TableColumn("Name") { Text($0.name) }
+        } rows: {
+            group
+        })
+        #expect(host.texts.contains("Root") && !host.texts.contains("Child"))
+        #expect(visited == [3])
+        try toggle(host, "Expand row")
+        #expect(visited == [3, 4])
+        #expect(host.texts.contains("Child"))
+        try toggle(host, "Collapse row")
+        #expect(!host.texts.contains("Child"))
+    }
+
+    @Test func tableDistinguishesLeavesFromEmptyFolders() throws {
+        let data = [Item(id: 1, name: "Empty", children: []), Item(id: 2, name: "Leaf")]
+        let host = TestHost(Table(of: Item.self) {
+            TableColumn("Name") { Text($0.name) }
+        } rows: {
+            OutlineGroup(data, children: \.children)
+        })
+        #expect(host.texts.contains("Empty") && host.texts.contains("Leaf"))
+        #expect(host.allViews.filter { $0.accessibility?.label == "Expand row" }.count == 1)
+        try toggle(host, "Expand row")
+        #expect(host.allViews.filter { $0.accessibility?.label == "Collapse row" }.count == 1)
+        let root = OutlineGroup(data[0], children: \.children)
+        #expect(Table<Item>.entries(root).first?.value.name == "Empty")
+        let collection = OutlineGroup(data, children: \.children) { TableRow($0) }
+        #expect(Table<Item>.entries(collection).map(\.value.id) == [1, 2])
+    }
+
+    @Test func tableUsesTheSuppliedKeyAndStopsAtAnAncestor() throws {
+        struct Folder: Identifiable {
+            var id: Int
+            var key: Int
+            var name: String
+            var children: [Folder]?
+        }
+        let loop = Folder(id: 3, key: 10, name: "Cycle")
+        let child = Folder(id: 2, key: 11, name: "Folder", children: [loop])
+        let parent = Folder(id: 1, key: 10, name: "First", children: [child])
+        let single = OutlineGroup(parent, id: \.key, children: \.children) { TableRow($0) }
+        let declared = Table<Folder>.entries(single)
+        #expect(declared.map(\.rowID) == [10])
+        #expect(declared.first?.outlineChildren?().map(\.rowID) == [11])
+        let host = TestHost(Table(of: Folder.self) {
+            TableColumn("Name") { Text($0.name) }
+        } rows: {
+            OutlineGroup([parent], id: \.key, children: \.children) { TableRow($0) }
+        })
+        try toggle(host, "Expand row")
+        #expect(host.texts.contains("Folder"))
+        try toggle(host, "Expand row")
+        #expect(!host.texts.contains("Cycle"))
+    }
 }

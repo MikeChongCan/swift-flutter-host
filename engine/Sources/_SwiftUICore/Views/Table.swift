@@ -145,8 +145,14 @@ public struct TableRowEntry<Value> {
     var contextMenu: AnyView?
     var header: AnyView?
     var children: [TableRowEntry<Value>] = []
+    var outlineID: AnyHashable?
+    var outlineChildren: (@MainActor () -> [TableRowEntry<Value>])?
     var expansion: Binding<Bool>?
     var depth = 0
+}
+
+extension TableRowEntry where Value: Identifiable {
+    var rowID: AnyHashable { outlineID ?? AnyHashable(value.id) }
 }
 
 @MainActor @preconcurrency
@@ -393,7 +399,7 @@ public struct Table<Value: Identifiable>: View {
     @Environment(\.tableStripes) private var stripes
     @Environment(\.selectionMenu) private var selectionMenu
     @Environment(\.self) private var environment
-    @State private var expandedRows: Set<Value.ID> = []
+    @State private var expandedRows: Set<AnyHashable> = []
 
     init(rows: [TableRowEntry<Value>], columns: [TableColumn<Value>], selection: SelectionContext?, sort: TableSortState?) {
         self.rows = rows
@@ -453,14 +459,18 @@ public struct Table<Value: Identifiable>: View {
         for root in roots {
             var row = root
             row.depth = depth
-            if row.expansion == nil, !row.children.isEmpty {
-                let id = row.value.id
+            if row.expansion == nil, row.outlineChildren != nil || !row.children.isEmpty {
+                let id = row.rowID
                 row.expansion = Binding(get: { expandedRows.contains(id) }, set: { expanded in
                     if expanded { expandedRows.insert(id) } else { expandedRows.remove(id) }
                 })
             }
             result.append(row)
-            if row.expansion?.wrappedValue == true { result.append(contentsOf: visibleRows(row.children, depth: depth + 1)) }
+            if row.expansion?.wrappedValue == true {
+                var children = row.children
+                if let nested = row.outlineChildren { children.append(contentsOf: nested()) }
+                result.append(contentsOf: visibleRows(children, depth: depth + 1))
+            }
         }
         return result
     }
@@ -489,7 +499,7 @@ public struct Table<Value: Identifiable>: View {
 
     private func rowStack(_ rows: [TableRowEntry<Value>]) -> some View {
         LazyVStack(spacing: 0) {
-            ForEach(Array(rows.enumerated()), id: \.element.value.id) { offset, entry in
+            ForEach(Array(rows.enumerated()), id: \.element.rowID) { offset, entry in
                 row(offset: offset, entry: entry)
             }
         }
@@ -498,7 +508,7 @@ public struct Table<Value: Identifiable>: View {
     private func row(offset: Int, entry: TableRowEntry<Value>) -> some View {
         _TableRowView(
             cells: cells(for: entry),
-            id: AnyHashable(entry.value.id),
+            id: entry.rowID,
             isStriped: showsStripes && offset % 2 == 1,
             isBordered: isBordered,
             selection: selection,

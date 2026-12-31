@@ -169,6 +169,11 @@ If you wrote the old three-argument generic type explicitly, let Swift
 infer it or use `OutlineGroup<Data, ID, Row, Row, DisclosureGroup<Row, OutlineSubgroupChildren>>`.
 The inferred initializer calls stay the same.
 
+Inside a table's row builder, use `OutlineGroup(roots, children: \.children)`
+to display the hierarchy through the table columns. Supply a `TableRow`
+closure to give each item its own context menu. Child row builders run
+when their parent expands.
+
 ## Receiving publisher values
 
 Use `onReceive` or `SubscriptionView(content:publisher:action:)` with a Combine

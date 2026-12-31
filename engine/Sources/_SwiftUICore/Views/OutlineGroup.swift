@@ -134,3 +134,64 @@ extension OutlineGroup: View where Leaf: View, Parent == Leaf, Subgroup == Discl
         })
     }
 }
+
+extension OutlineGroup {
+    public init<Node: Identifiable>(_ data: Data, children: KeyPath<Node, Data?>)
+    where Node == Data.Element, ID == Node.ID, Parent == TableRow<Node>, Leaf == Parent, Subgroup == Parent {
+        self.init(roots: { Level(data) }, id: \.id, children: children, content: TableRow.init)
+    }
+
+    public init<Node: Identifiable>(_ root: Node, children: KeyPath<Node, Data?>)
+    where Node == Data.Element, ID == Node.ID, Parent == TableRow<Node>, Leaf == Parent, Subgroup == Parent {
+        self.init(roots: { Level(CollectionOfOne(root)) }, id: \.id, children: children, content: TableRow.init)
+    }
+}
+
+extension OutlineGroup: TableRowContent where Data.Element: Identifiable, ID == Data.Element.ID,
+    Leaf: TableRowContent, Leaf.TableRowValue == Data.Element, Parent == Leaf, Subgroup == Leaf {
+    public typealias TableRowValue = Data.Element
+
+    public init(_ data: Data, children: KeyPath<Data.Element, Data?>,
+                @TableRowBuilder<Data.Element> content: @escaping (Data.Element) -> Leaf) {
+        self.init(data, id: \.id, children: children, content: content)
+    }
+
+    public init<Node>(_ root: Node, children: KeyPath<Node, Data?>,
+                      @TableRowBuilder<Node> content: @escaping (Node) -> Leaf) where Node == Data.Element {
+        self.init(root, id: \.id, children: children, content: content)
+    }
+
+    public init(_ data: Data, id: KeyPath<Data.Element, ID>, children: KeyPath<Data.Element, Data?>,
+                @TableRowBuilder<Data.Element> content: @escaping (Data.Element) -> Leaf) {
+        self.init(roots: { Level(data) }, id: id, children: children, content: content)
+    }
+
+    public init<Node>(_ root: Node, id: KeyPath<Node, ID>, children: KeyPath<Node, Data?>,
+                      @TableRowBuilder<Node> content: @escaping (Node) -> Leaf) where Node == Data.Element {
+        self.init(roots: { Level(CollectionOfOne(root)) }, id: id, children: children, content: content)
+    }
+
+    public func _tableRows(into rows: inout [TableRowEntry<Data.Element>]) {
+        append(roots(), ancestors: [], to: &rows)
+    }
+
+    private func append(_ level: Level, ancestors: Set<ID>, to rows: inout [TableRowEntry<Data.Element>]) {
+        for node in level {
+            let id = identify(node)
+            guard !ancestors.contains(id) else { continue }
+            let start = rows.count
+            content(node)._tableRows(into: &rows)
+            guard start < rows.count else { continue }
+            // As with DisclosureTableRow, the first label row owns the disclosure.
+            rows[start].outlineID = AnyHashable(id)
+            if let nested = children(node) {
+                // Defer user row builders until the branch becomes visible.
+                rows[start].outlineChildren = {
+                    var result: [TableRowEntry<Data.Element>] = []
+                    append(nested, ancestors: ancestors.union([id]), to: &result)
+                    return result
+                }
+            }
+        }
+    }
+}

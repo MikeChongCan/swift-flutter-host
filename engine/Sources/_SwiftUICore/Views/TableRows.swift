@@ -24,18 +24,7 @@ public struct TableOutlineGroupContent<Data: RandomAccessCollection>: TableRowCo
     }
 
     public func _tableRows(into rows: inout [TableRowEntry<Data.Element>]) {
-        var ancestors: Set<Data.Element.ID> = []
-        for value in data { if let entry = row(value, ancestors: &ancestors) { rows.append(entry) } }
-    }
-
-    private func row(_ value: Data.Element, ancestors: inout Set<Data.Element.ID>) -> TableRowEntry<Data.Element>? {
-        guard ancestors.insert(value.id).inserted else { return nil }
-        defer { ancestors.remove(value.id) }
-        var entry = TableRowEntry(value: value)
-        if let children = value[keyPath: children] {
-            for child in children { if let row = row(child, ancestors: &ancestors) { entry.children.append(row) } }
-        }
-        return entry
+        OutlineGroup(data, children: children)._tableRows(into: &rows)
     }
 }
 
