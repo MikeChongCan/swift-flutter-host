@@ -108,6 +108,11 @@ only depends on the keys it reads), `@ObservedObject`/`@StateObject`/`@Environme
 subscribe `objectWillChange` to the body attribute, user `DynamicProperty` structs are recursed
 into and then `update()`d.
 
+A window replaces its root environment after each change of scene phase, appearance
+or window preferences. Keep one entry per key there so the current root cannot retain
+the history of prior values. Child views still share the unmodified tail of their
+parent's environment, and an older snapshot keeps its original values.
+
 ### Observation
 
 * `@Observable` reads in a body, a `ForEach` row or `GeometryReader` content use

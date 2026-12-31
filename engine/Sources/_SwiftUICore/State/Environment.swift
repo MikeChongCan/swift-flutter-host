@@ -61,6 +61,24 @@ public struct EnvironmentValues: CustomStringConvertible {
         head = Node(key: key, value: value, next: head)
     }
 
+    /// A window updates the same list for its entire lifetime. Keep the newest
+    /// entry for each key, sharing the unchanged tail with existing snapshots.
+    /// Ordinary view modifiers still push a single node onto their parent.
+    mutating func compactRoot() {
+        var seen = Set<ObjectIdentifier>()
+        var entries: [Node] = []
+        var node = head
+        while let current = node {
+            if seen.insert(current.key).inserted { entries.append(current) }
+            node = current.next
+        }
+        var tail: Node?
+        for entry in entries.reversed() {
+            tail = entry.next === tail ? entry : Node(key: entry.key, value: entry.value, next: tail)
+        }
+        head = tail
+    }
+
     public subscript<K: EnvironmentKey>(key: K.Type) -> K.Value {
         get { (lookup(ObjectIdentifier(key)) as? K.Value) ?? K.defaultValue }
         set { store(ObjectIdentifier(key), newValue) }
@@ -74,15 +92,18 @@ public struct EnvironmentValues: CustomStringConvertible {
 
     private enum ObjectKey<T> {}
 
-    public var description: String {
+    /// Number of stored nodes, including any shadowed entries, for diagnostics.
+    public var _entryCount: Int {
         var count = 0
         var node = head
         while let current = node {
             count += 1
             node = current.next
         }
-        return "EnvironmentValues(\(count) entries)"
+        return count
     }
+
+    public var description: String { "EnvironmentValues(\(_entryCount) entries)" }
 }
 
 extension EnvironmentValues: _GraphComparable {

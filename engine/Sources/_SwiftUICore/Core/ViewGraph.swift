@@ -141,6 +141,7 @@ public final class ViewGraph: AttributeGraphDelegate {
             if let backend { backend.presentFileDialog(request, completion: completion) } else { completion(nil) }
         }
         systemScheme = rootEnvironment.colorScheme
+        rootEnvironment.compactRoot()
         self.environment = Attribute(rootSubgraph, value: rootEnvironment)
         externalEventWindow.graph = self
         graph.delegate = self
@@ -226,6 +227,7 @@ public final class ViewGraph: AttributeGraphDelegate {
                 let scheme = configuration.preferredColorScheme ?? systemScheme
                 guard values.colorScheme != scheme else { return }
                 values.colorScheme = scheme
+                values.compactRoot()
                 self.environment.setValue(values)
             }
         }
@@ -330,6 +332,7 @@ public final class ViewGraph: AttributeGraphDelegate {
             systemScheme = values.colorScheme
             if let scheme = windowConfiguration.preferredColorScheme { values.colorScheme = scheme }
         }
+        values.compactRoot()
         environment.setValue(values)
     }
 
