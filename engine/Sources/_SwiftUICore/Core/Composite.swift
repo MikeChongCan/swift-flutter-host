@@ -41,17 +41,19 @@ func makeBodyAttribute<V, Body>(
 /// `attribute` (which then re-runs on the next graph update).
 @MainActor
 func observingChanges<R>(invalidating attribute: AnyAttribute, _ body: () -> R) -> R {
-    withObservationTracking(body, onChange: { [weak attribute] in
-        invalidateOnMain(attribute)
+    // Observation requests the callback only if the rule read an observable.
+    withObservationTracking(body, onChange: { [stamp = attribute.observeCurrentRule(), weak attribute] in
+        invalidateOnMain(attribute, observedAt: stamp)
     })
 }
 
-nonisolated func invalidateOnMain(_ attribute: AnyAttribute?) {
+nonisolated func invalidateOnMain(_ attribute: AnyAttribute?, observedAt stamp: UInt64? = nil) {
     guard let attribute else { return }
+    // Check on delivery. The rule can change while a notification is queued.
     if isOnMainQueue {
-        MainActor.assumeIsolated { attribute.invalidate() }
+        MainActor.assumeIsolated { attribute.invalidate(observedAt: stamp) }
     } else {
-        DispatchQueue.main.async { attribute.invalidate() }
+        DispatchQueue.main.async { attribute.invalidate(observedAt: stamp) }
     }
 }
 

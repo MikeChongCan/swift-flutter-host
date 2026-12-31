@@ -107,9 +107,12 @@ into and then `update()`d.
 
 ### Observation
 
-* `@Observable`: body (and `ForEach` row closures, `GeometryReader` content) run inside
-  `withObservationTracking`; `onChange` invalidates exactly that attribute → only views that read
-  the changed property re-run.
+* `@Observable` reads in a body, a `ForEach` row or `GeometryReader` content use
+  `withObservationTracking`. The graph checks the rule's evaluation stamp on the main actor
+  before invalidating the attribute. A new evaluation, rule replacement or removal retires
+  the old stamp, including for notifications already queued. The one-shot API has no
+  cancellation handle. A registrar can retain stale callbacks until a tracked property
+  changes or the model is released. These callbacks hold the attribute weakly.
 * `ObservableObject`: `objectWillChange` invalidates every observing body (SwiftUI semantics).
   On platforms without Combine, `State/CombineShim.swift` provides `ObservableObject`,
   `@Published`, `AnyCancellable`.

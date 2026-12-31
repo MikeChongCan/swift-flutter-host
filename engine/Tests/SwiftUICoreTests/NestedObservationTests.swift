@@ -1,0 +1,67 @@
+import Observation
+import Testing
+@testable import _SwiftUICore
+
+@MainActor
+struct NestedObservationTests {
+    @Observable final class Model { var number = 0 }
+    @MainActor private final class Counter { var value = 0 }
+
+    @Test func childReevaluationRespectsTheParentsEqualityCutoff() {
+        let graph = AttributeGraph()
+        let scope = Subgraph(graph: graph)
+        let inner = Model()
+        let outer = Model()
+        let child = makeObservedAttribute(scope) { inner.number }
+        var calls = 0
+        let parent = makeObservedAttribute(scope) {
+            calls += 1
+            return child.value + outer.number
+        }
+        #expect(parent.value == 0)
+        for _ in 0..<8 {
+            child.invalidate()
+            #expect(parent.value == 0)
+        }
+        #expect(calls == 1)
+        outer.number = 7
+        #expect(parent.value == 7)
+        #expect(calls == 2)
+    }
+
+    @Test func removingTheChildDoesNotConsumeTheParentSubscription() {
+        let graph = AttributeGraph()
+        let scope = Subgraph(graph: graph)
+        let childScope = scope.makeChild()
+        let inner = Model()
+        let outer = Model()
+        let child = makeObservedAttribute(childScope) { inner.number }
+        let parent = makeObservedAttribute(scope) {
+            _ = AnyAttribute.withoutDependencies { child.value }
+            return outer.number
+        }
+        #expect(parent.value == 0)
+        childScope.destroy()
+        #expect(!parent.isDirty)
+        outer.number = 5
+        #expect(parent.value == 5)
+    }
+
+    @Test func retiringAnAttributeIsInvisibleToAnExternalObservation() {
+        let scope = Subgraph(graph: AttributeGraph())
+        let inner = Model()
+        let outer = Model()
+        let count = Counter()
+        let child = makeObservedAttribute(scope) { inner.number }
+        let result = withObservationTracking {
+            child.value + outer.number
+        } onChange: {
+            MainActor.assumeIsolated { count.value += 1 }
+        }
+        #expect(result == 0)
+        scope.destroy()
+        #expect(count.value == 0)
+        outer.number = 1
+        #expect(count.value == 1)
+    }
+}

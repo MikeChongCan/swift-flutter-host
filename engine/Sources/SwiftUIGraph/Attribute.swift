@@ -56,6 +56,7 @@ public class AnyAttribute {
         var label: String?
         /// `Attribute.onChange`'s `ChangeHandler`.
         var changeHandler: AnyObject?
+        var observationStamp: UInt64 = 0
     }
 
     final func makeExtras() -> Extras {
@@ -63,6 +64,21 @@ public class AnyAttribute {
         let made = Extras()
         extras = made
         return made
+    }
+
+    /// An observable read belongs to this evaluation even when its result
+    /// compares equal to the previous result.
+    package final func observeCurrentRule() -> UInt64 {
+        let stamp = AnyAttribute.currentStamp
+        if !isDestroyed && !flags.contains(.reinvalidated) {
+            makeExtras().observationStamp = stamp
+        }
+        return stamp
+    }
+
+    package final func invalidate(observedAt stamp: UInt64?) {
+        if let stamp, extras?.observationStamp != stamp { return }
+        invalidate()
     }
 
     /// Ordering key for eager attributes. Lower orders are updated first (parents before children).
@@ -171,6 +187,8 @@ public class AnyAttribute {
 
     final func evaluate() {
         flags.insert(.computing)
+        // A new branch can return before reaching observation tracking.
+        extras?.observationStamp = 0
         // Reads are recorded on the graph's read stack (above the reads of the attributes whose
         // rules are running further out), then adopted as this attribute's inputs: re-evaluating
         // with the same inputs allocates nothing.
@@ -360,6 +378,7 @@ public class AnyAttribute {
     public final func destroy() {
         if flags.contains(.destroyed) { return }
         flags.insert(.destroyed)
+        extras?.observationStamp = 0
         graph.liveAttributeCount -= 1
         flags.remove([.dirty, .forced])
         // An input destroyed already (in a child subgraph, destroyed first) keeps no outputs.
@@ -444,6 +463,7 @@ public final class Attribute<Value>: AnyAttribute {
     }
 
     public func setRule(_ rule: @escaping () -> Value) {
+        extras?.observationStamp = 0
         self.rule = rule
         if isDestroyed { retireRule() } else { invalidate() }
     }
