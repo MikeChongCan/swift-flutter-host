@@ -51,6 +51,17 @@ and `dataTaskPublisher`.
 
 ## Android and Linux
 
+Swift 6.4.4 leaks a libcurl URL handle or its parts when FoundationNetworking compares a host.
+`CCurlHost` replaces just `CFURLSessionCurlHostIsEqual` at link time. The host match is case-sensitive
+and excludes the user information and port. A malformed URL, missing host or allocation failure returns
+false. The helper frees the host with `curl_free` and the handle with `curl_url_cleanup`.
+
+Linux builds need the libcurl development package. Shared FoundationNetworking resolves the original
+name in the app. Static links use `--wrap`. Before upgrading Swift, run `tests/foundation/check-curl-host`
+on Linux with and without the replacement. Check the Android SDK's `lib_CFURLSessionInterface.a` for
+each ABI. The build checks the compiler version in `hostnet/Package.swift` and the Android library
+hashes in `tools/android-link.py`. Remove the replacement and guards when the SDK releases all parts.
+
 - A foreground download task lends its temporary file to the completion handler or download delegate. Read or move it before returning. The host removes that file after delivery. A file moved to a new location and a different file put at the original name both stay. With `await session.download`, the caller owns the returned file and must remove it.
 - Async uploads from Data and files use the native upload task with a delegate. The adapter reports bytes sent from the transport. An uploaded file must exist and be readable. A normal file upload sends `application/octet-stream` unless the request specifies a content type.
 - `streamTask(withHostName:port:)` opens a TCP connection. Queue reads and writes on the task, close either side of the connection, or call `startSecureConnection()` to use system-verified TLS. `captureStreams()` and removing TLS are unavailable.

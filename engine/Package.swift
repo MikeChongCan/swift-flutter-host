@@ -15,6 +15,7 @@ import PackageDescription
 //   SwiftUIWinUI      Windows backend (Swift renderer + C# WinUI 3 host, see Windows/).
 
 let nonApple: [Platform] = [.android, .linux, .windows]
+let curlHost = Target.Dependency.product(name: "CCurlHost", package: "hostnet", condition: .when(platforms: [.android, .linux]))
 
 /// Set when cross-compiling from macOS (`Android/scripts/swift-android` does): a manifest can't see the
 /// destination platform, and the stand-ins below must exist then. The AppKit tests are left out.
@@ -77,6 +78,7 @@ let package = Package(
         // Foundation/CoreGraphics types missing from swift-corelibs-foundation, and shared localization parsing.
         .target(
             name: "SwiftUIPortability", dependencies: [
+                curlHost,
                 .target(name: "CPluralRules", condition: .when(platforms: [.android, .linux])),
                 .target(name: "CAndroidPreferences", condition: .when(platforms: [.android])),
             ] + standIns("CoreGraphics", "CoreTransferable", "UniformTypeIdentifiers"),
@@ -239,7 +241,7 @@ if standIns {
         // UserNotifications: SwiftUIUserNotifications under Apple's module name.
         .target(name: "UserNotifications", dependencies: ["SwiftUIUserNotifications"]),
         .target(name: "COpenCombineHelpers"),
-        .target(name: "Combine", dependencies: ["COpenCombineHelpers"], exclude: ["LICENSE-OpenCombine.txt"],
+        .target(name: "Combine", dependencies: ["COpenCombineHelpers", curlHost], exclude: ["LICENSE-OpenCombine.txt"],
                 swiftSettings: [.swiftLanguageMode(.v5)]),
         // A module with a type `Query`, as an app has one: SwiftUI must not have it too.
         .target(name: "OwnQuery", path: "Tests/OwnQuery"),

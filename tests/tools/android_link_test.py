@@ -6,6 +6,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 import subprocess
+import sys
 
 
 link = runpy.run_path(str(Path(__file__).resolve().parents[2] / "tools/android-link.py"))
@@ -27,6 +28,20 @@ def package(items):
         struct.pack_into("<II", table, 4 + i * 8, offsets[i], len(table))
         table.extend(name.encode().ljust(32, b"."))
     return bytes(header + table)
+
+
+class FoundationTest(unittest.TestCase):
+    def test_changed_curl_helper_stops_the_build(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            library = root / "swift-resources/usr/lib/swift_static-aarch64/android/lib_CFURLSessionInterface.a"
+            library.parent.mkdir(parents=True)
+            library.write_bytes(b"other SDK")
+            result = subprocess.run([sys.executable, link["__file__"], "--foundation", root / "out", root, "aarch64"],
+                                    capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("CFURLSessionCurlHostIsEqual", result.stderr)
+            self.assertFalse((root / "out/links.json").exists())
 
 
 class DataTest(unittest.TestCase):

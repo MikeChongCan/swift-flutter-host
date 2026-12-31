@@ -3,6 +3,7 @@
   "linker": {
     "extraCLIOptions": [
       "--wrap=CFURLCreateWithFileSystemPathRelativeToBase",
+      "--wrap=CFURLSessionCurlHostIsEqual",
       "--wrap=CFPreferencesSetAppValue",
       "--wrap=CFBundleCopyResourcesDirectoryURL",
       "--wrap=CFPreferencesAppSynchronize",

@@ -10,6 +10,24 @@ import subprocess
 import sys
 
 
+def check_curl_host(sdk, arch):
+    # An archive consumer can select an Android SDK independently of the
+    # host compiler. Check the small library that defines the helper.
+    checked = {
+        "aarch64": "382a6b86c2a0040163444fc8355d6a4c88a1c223d179bc63010495c301f70919",
+        "armv7": "83daa8d76a13343da3cd5c2619eb7cde29caa1bd4f8ac5e2cc2bbba23bfdb48b",
+        "x86_64": "2c1375726caeab9075384326a475482d7cc68eedffa783042d17d8f6ec2cb556",
+    }
+    path = sdk / f"swift-resources/usr/lib/swift_static-{arch}/android/lib_CFURLSessionInterface.a"
+    try:
+        actual = hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError as error:
+        sys.exit(f"error: cannot check CFURLSessionCurlHostIsEqual for {arch}: {error}")
+    if actual != checked.get(arch):
+        sys.exit(f"error: unexpected {path} (SHA-256 {actual}). Use the Swift 6.4.4 Android SDK. "
+                 "Before upgrading, recheck CFURLSessionCurlHostIsEqual and remove CCurlHost if the SDK now frees the URL.")
+
+
 def foundation_toolset(folder):
     """Check the resolved symbols, including linker settings from app packages."""
     # With both --wrap and the old --defsym, LLD makes the wrapper call
@@ -151,7 +169,8 @@ def icu_objects(args):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) == 3 and sys.argv[1] == "--foundation":
+    if len(sys.argv) == 5 and sys.argv[1] == "--foundation":
+        check_curl_host(Path(sys.argv[3]), sys.argv[4])
         foundation_toolset(Path(sys.argv[2]))
         sys.exit(0)
     parser = argparse.ArgumentParser(description=__doc__)

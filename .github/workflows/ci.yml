@@ -143,6 +143,7 @@ jobs:
       - run: swift test --package-path data
       - run: tests/foundation/check-defaults
       - run: tests/foundation/check-bundles
+      - run: tests/foundation/check-curl-host
       - run: tests/foundation/check-no-link
       - run: tests/foundation/check-packages
       # Android uses the same FoundationNetworking task APIs. Gate 0 also exercises the Android plugin.

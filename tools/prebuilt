@@ -96,7 +96,7 @@ def android_libraries(products, out):
     os.makedirs(work)
     os.makedirs(out + "/lib")
     # Live JNI and C entry points must stay visible when an app links the archive.
-    bridges = {"CSecurityAndroid", "CAndroidMedia", "CHostNet", "CPluralRules", "CAndroidPreferences"}
+    bridges = {"CSecurityAndroid", "CAndroidMedia", "CHostNet", "CPluralRules", "CAndroidPreferences", "CCurlHost"}
     visible = [m for m in modules if m in bridges or os.path.isdir(os.path.join(root, "Sources", m))]
     if "FlutterBackend" not in visible: fail("FlutterBackend is not among the modules of Sources/")
     linked = []
@@ -148,6 +148,11 @@ def system_libraries(target, modules):
                 if setting["tool"] != "linker": continue
                 systems = (setting.get("condition") or {}).get("platformNames")
                 if systems and target.split("-")[0] not in systems: continue
+                # A direct SwiftPM client and the app toolset both wrap the curl helper.
+                # Only skip an option the archive consumer is already guaranteed to get.
+                if target in ANDROID_ABIS and "unsafeFlags" in setting["kind"]:
+                    supplied = json.loads(read(os.path.join(root, "tools", "android-foundation-links.json")))["linker"]["extraCLIOptions"]
+                    if any(setting["kind"]["unsafeFlags"]["_0"] == ["-Xlinker", flag] for flag in supplied): continue
                 if list(setting["kind"]) != ["linkedLibrary"]: fail(f"a linker setting of {item['name']} that this script does not know: {setting}")
                 names.append(setting["kind"]["linkedLibrary"]["_0"])
     if not names: fail("no system libraries found in the packages")

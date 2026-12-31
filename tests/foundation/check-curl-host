@@ -1,0 +1,9 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/curl-host"
+for mode in shared static; do
+    args=(--scratch-path ".build-$mode" --product curl-host-check)
+    if [ "$mode" = static ]; then args+=(--static-swift-stdlib); fi
+    swift build "${args[@]}"
+    "$(swift build "${args[@]}" --show-bin-path)/curl-host-check" "$mode"
+done
