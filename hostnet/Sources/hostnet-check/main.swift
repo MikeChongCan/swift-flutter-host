@@ -35,6 +35,7 @@ final class Recorder: NSObject, URLSessionDataDelegate, URLSessionDownloadDelega
     let calls = Box<[String]>([])
     let data = Box(Data())
     let done = Box(false)
+    let downloadURL = Box<URL?>(nil)
     let totalSent = Box<Int64>(0)
     var follow: @Sendable (URLRequest) -> URLRequest? = { $0 }
     var onRedirect: @Sendable (URLSessionTask) -> Void = { _ in }
@@ -67,6 +68,7 @@ final class Recorder: NSObject, URLSessionDataDelegate, URLSessionDownloadDelega
         if totalBytesWritten == totalBytesExpectedToWrite { note("wrote \(totalBytesWritten)") }
     }
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
+        downloadURL.with { $0 = location }
         note("file \((try? Data(contentsOf: location).count) ?? -1)")
     }
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
@@ -585,13 +587,51 @@ check("download") {
     let (file, _) = try await URLSession.shared.download(from: url("/big?n=1000000"))
     try await expect(try Data(contentsOf: file).count == 1_000_000, "size")
     try FileManager.default.removeItem(at: file)
-    let seen = Box<(URL?, Int)>((nil, 0))
-    URLSession.shared.downloadTask(with: url("/big?n=5000")) { file, _, _ in seen.with { $0 = (file, (try? Data(contentsOf: file!).count) ?? -1) } }.resume()
-    for _ in 0..<200 where seen.now.0 == nil { try await Task.sleep(for: .milliseconds(10)) }
-    try await Task.sleep(for: .milliseconds(50))
-    try await expect(seen.now.1 == 5000 && !FileManager.default.fileExists(atPath: seen.now.0!.path), "\(seen.now)")
-    return "async and handler"
+    let seen: (URL?, Int) = await withCheckedContinuation { done in
+        URLSession.shared.downloadTask(with: url("/big?n=5000")) { file, _, _ in
+            done.resume(returning: (file, file.flatMap { try? Data(contentsOf: $0).count } ?? -1))
+        }.resume()
+    }
+    guard let result = seen.0 else { throw Failed(description: "missing completion file") }
+    defer { try? FileManager.default.removeItem(at: result) }
+    let delegate = Recorder(), session = fresh({ _ in }, delegate)
+    session.downloadTask(with: url("/big?n=5000")).resume()
+    try await delegate.end(session)
+    guard let location = delegate.downloadURL.now else { throw Failed(description: "missing delegate file") }
+    defer { try? FileManager.default.removeItem(at: location) }
+    // The system can finish removing its files just after invalidation.
+    for _ in 0..<100 {
+        if !FileManager.default.fileExists(atPath: result.path) && !FileManager.default.fileExists(atPath: location.path) { break }
+        try await Task.sleep(for: .milliseconds(10))
+    }
+    let handlerKept = FileManager.default.fileExists(atPath: result.path)
+    let delegateKept = FileManager.default.fileExists(atPath: location.path)
+    try await expect(seen.1 == 5000 && delegate.calls.now.contains("file 5000") && !handlerKept && !delegateKept,
+                     "handler file stayed \(handlerKept), delegate file stayed \(delegateKept), \(delegate.calls.now)")
+    return "async keeps its file, handler and delegate release theirs on return"
 }
+#if !os(Windows)
+check("moved-download") {
+    let delegate = Recorder(), session = fresh({ _ in }, delegate)
+    let saved = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: saved) }
+    let source = Box<URL?>(nil)
+    session.downloadTask(with: url("/big?n=5000")) { file, _, _ in
+        guard let file else { return }
+        do {
+            try FileManager.default.moveItem(at: file, to: saved)
+            try Data("another".utf8).write(to: file)
+            source.with { $0 = file }
+        } catch { print(error) }
+    }.resume()
+    try await delegate.end(session)
+    guard let original = source.now else { throw Failed(description: "file move failed") }
+    defer { try? FileManager.default.removeItem(at: original) }
+    try await expect(try Data(contentsOf: original) == Data("another".utf8) && Data(contentsOf: saved).count == 5000,
+                     "a moved file or replacement was removed")
+    return "the recipient can move the download and reuse its old name"
+}
+#endif
 check("cancel-race") {
     // Cancelled at any moment: each task ends once, nothing comes after its end, no file stays.
     func files() -> Int { ((try? FileManager.default.contentsOfDirectory(atPath: FileManager.default.temporaryDirectory.path)) ?? []).filter { $0.hasPrefix("Download_") }.count }

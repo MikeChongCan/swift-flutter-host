@@ -292,7 +292,26 @@ public final class URLSession: FoundationNetworking.URLSession, @unchecked Senda
             return background.make(requestWithHeaders(request), file: nil, uploading: false, completion: .file(completionHandler)) as! URLSessionDownloadTask
         }
 #endif
-        return super.downloadTask(with: initial(request), completionHandler: completionHandler)
+        return super.downloadTask(with: initial(request)) { file, response, error in
+            Self.deliverDownload(file) { completionHandler(file, response, error) }
+        }
+    }
+
+    // FoundationNetworking leaves the file in the temporary directory.
+    // The recipient can move it and put a different file at the same path.
+    static func deliverDownload(_ file: URL?, _ receive: () -> Void) {
+        func identity(_ url: URL) -> (UInt64, UInt64)? {
+            guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
+                  attributes[.type] as? FileAttributeType == .typeRegular,
+                  let device = attributes[.systemNumber] as? NSNumber,
+                  let number = attributes[.systemFileNumber] as? NSNumber else { return nil }
+            return (device.uint64Value, number.uint64Value)
+        }
+        let before = file.flatMap(identity)
+        receive()
+        guard let file, let before, let after = identity(file), before == after else { return }
+        do { try FileManager.default.removeItem(at: file) }
+        catch { NSLog("Cannot remove the temporary URLSession download") }
     }
 
     public override func downloadTask(with url: URL, completionHandler: @escaping @Sendable (URL?, URLResponse?, Error?) -> Void) -> URLSessionDownloadTask {

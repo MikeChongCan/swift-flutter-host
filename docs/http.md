@@ -51,6 +51,7 @@ and `dataTaskPublisher`.
 
 ## Android and Linux
 
+- A foreground download task lends its temporary file to the completion handler or download delegate. Read or move it before returning. The host removes that file after delivery. A file moved to a new location and a different file put at the original name both stay. With `await session.download`, the caller owns the returned file and must remove it.
 - Async uploads from Data and files use the native upload task with a delegate. The adapter reports bytes sent from the transport. An uploaded file must exist and be readable. A normal file upload sends `application/octet-stream` unless the request specifies a content type.
 - `streamTask(withHostName:port:)` opens a TCP connection. Queue reads and writes on the task, close either side of the connection, or call `startSecureConnection()` to use system-verified TLS. `captureStreams()` and removing TLS are unavailable.
 - `webSocketTask(with:)` supports text and binary messages, fragmented input, subprotocol negotiation, ping/pong and close frames over `ws` or `wss`. The client verifies the upgrade and enforces `maximumMessageSize`. It rejects redirects, extensions and live authentication. Android enforces the app's cleartext network policy. Stream and WebSocket socket tasks require the Flutter Android host's JNI registration.
@@ -78,7 +79,7 @@ Requests run on a worker with a fresh curl easy handle and an OpenSSL-compatible
 For discovery, permission and TLS on a byte stream see [Network on Android](network-android.md).
 
 ## Checks
-On Linux use `hostnet-check 18080 only=portable-policy,bytes,stream,cancel,upload,upload-completion,streamed-upload`. Run `python3 tests/sockets.py .build/debug/hostnet-check` from `hostnet` to test TCP and the WebSocket protocol against local peers, including verified TLS. The other checks exercise the Windows transport. `portable-policy` uses a local HTTP 302 from `127.0.0.1` to `localhost`, verifies that the destination is reachable, then checks that neither the vetoed request nor its Authorization header reaches there. It also checks cancellation through a response policy.
+On Linux use `hostnet-check 18080 only=portable-policy,bytes,stream,cancel,upload,upload-completion,streamed-upload,download,moved-download`. Run `python3 tests/sockets.py .build/debug/hostnet-check` from `hostnet` to test TCP and the WebSocket protocol against local peers, including verified TLS. The other checks exercise the Windows transport. `portable-policy` uses a local HTTP 302 from `127.0.0.1` to `localhost`, verifies that the destination is reachable, then checks that neither the vetoed request nor its Authorization header reaches there. It also checks cancellation through a response policy.
 
 With Gate 0's Android artifacts built, run `tools/dev-android-phone gate0 <artifact directory>`. The `http-policy` check runs the redirect and byte-stream checks plus uploads, a WebSocket, and WorkManager transfers inside the app on the phone.
 

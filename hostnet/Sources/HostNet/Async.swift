@@ -230,7 +230,9 @@ final class Forwarder: NSObject, FoundationNetworking.URLSessionDataDelegate,
 
     func urlSession(_ transport: FoundationNetworking.URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
         let session = transport as! URLSession
-        downloads?.urlSession(session, downloadTask: downloadTask, didFinishDownloadingTo: location)
+        URLSession.deliverDownload(location) {
+            downloads?.urlSession(session, downloadTask: downloadTask, didFinishDownloadingTo: location)
+        }
     }
 
     func urlSession(_ transport: FoundationNetworking.URLSession, downloadTask: URLSessionDownloadTask, didWriteData count: Int64, totalBytesWritten written: Int64, totalBytesExpectedToWrite expected: Int64) {
