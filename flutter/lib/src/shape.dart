@@ -7,6 +7,7 @@ import 'package:flutter/widgets.dart' show Matrix4;
 
 import 'draw_effects.dart';
 import 'image_paint.dart';
+import 'layer_bounds.dart';
 import 'mesh.dart';
 import 'shader.dart';
 import 'text.dart';
@@ -172,7 +173,10 @@ class WirePaint {
     final paint = ui.Paint();
     if (_mesh == null && !applyTo(paint, bounds.size, pathBounds: bounds)) return _image != null;
     final area = bounds.inflate(margin);
-    canvas.saveLayer(area, ui.Paint());
+    canvas
+      ..save()
+      ..clipRect(area, doAntiAlias: false)
+      ..saveLayer(area, ui.Paint());
     if (_mesh case final mesh?) {
       mesh.paint(canvas, bounds, area);
     } else {
@@ -181,8 +185,7 @@ class WirePaint {
     }
     canvas.saveLayer(area, ui.Paint()..blendMode = ui.BlendMode.dstIn);
     mask();
-    canvas.restore();
-    canvas.restore();
+    canvas..restore()..restore()..restore();
     return true;
   }
 
@@ -337,6 +340,8 @@ class WireShape {
   ui.Path get path => _outline.path;
   late final ui.Rect? _pathBounds = (fill ?? stroke)?._usesPathBounds == true ? path.getBounds() : null;
   bool get usesShader => _needsCoverageFilter || fill?._fragment != null || stroke?._fragment != null;
+  bool get isSingleDraw => !usesShader && fill?._mesh == null && stroke?._mesh == null &&
+      (fill == null || stroke == null || lineWidth <= 0);
   bool get _needsCoverageFilter => !antialiased && ui.ImageFilter.isShaderFilterSupported;
   final bool _isCanvas;
 
@@ -360,7 +365,17 @@ class WireShape {
     stroke?.dispose();
   }
 
-  bool isFilledAt(ui.Offset position, ui.Size size) => fill?.isVisible == true && _outline.inSize(pathSize, size).path.contains(position);
+  WirePath outlineAt(ui.Size size) => _outline.inSize(pathSize, size);
+
+  ui.Rect paintBounds(ui.Size size) {
+    final bounds = outlineAt(size).path.getBounds();
+    if (stroke == null || lineWidth <= 0) return bounds;
+    final limit = join == ui.StrokeJoin.miter ? miterLimit : 1.0;
+    final end = cap == ui.StrokeCap.square ? math.sqrt2 : 1.0;
+    return bounds.inflate(lineWidth * math.max(limit, end) / 2);
+  }
+
+  bool isFilledAt(ui.Offset position, ui.Size size) => fill?.isVisible == true && outlineAt(size).path.contains(position);
 
   ui.Color? solidFillAt(ui.Offset position, ui.Size size) =>
       fill?.solidColor != null && isFilledAt(position, size) ? fill!.solidColor : null;
@@ -371,11 +386,11 @@ class WireShape {
       return;
     }
     void source() => paint(canvas, size, pixelRatio: pixelRatio);
-    final bounds = _outline.inSize(pathSize, size).path.getBounds().inflate(lineWidth * math.max(1, miterLimit) / 2);
-    canvas.saveLayer(bounds, ui.Paint());
-    source();
-    shadow.paint(canvas, bounds, source, inverted: true, blend: ui.BlendMode.srcATop);
-    canvas.restore();
+    final bounds = paintBounds(size);
+    paintLayer(canvas, layerArea(canvas, size, bounds), ui.Paint(), () {
+      source();
+      shadow.paint(canvas, bounds, source, inverted: true, blend: ui.BlendMode.srcATop);
+    });
   }
 
   void paint(ui.Canvas canvas, ui.Size size, {
@@ -446,14 +461,17 @@ class WireShape {
       ..strokeCap = paint.strokeCap
       ..strokeJoin = paint.strokeJoin
       ..strokeMiterLimit = paint.strokeMiterLimit;
-    canvas.saveLayer(area, restore);
+    canvas
+      ..save()
+      ..clipRect(visible, doAntiAlias: false)
+      ..saveLayer(visible, restore);
     if (mesh == null) {
       canvas.drawRect(area, paint..style = ui.PaintingStyle.fill..blendMode = ui.BlendMode.srcOver);
     } else {
       mesh.paint(canvas, _isCanvas ? this.path.getBounds() : ui.Offset.zero & size, area);
     }
     ShaderPrograms.maskCoverage(canvas, area, coverage, path, mask);
-    canvas.restore();
+    canvas..restore()..restore();
     return true;
   }
 
@@ -463,9 +481,13 @@ class WireShape {
     final area = isStroke ? path.getBounds().inflate(lineWidth * math.max(1, miterLimit) / 2) : path.getBounds();
     canvas.save();
     if (shadow != null) {
-      canvas.saveLayer(area, shadow.layerPaint..color = ui.Color.fromRGBO(0, 0, 0, opacity));
-      canvas.save();
+      final cast = area.inflate(3 * shadow.radius);
+      canvas
+        ..clipRect(cast, doAntiAlias: false)
+        ..saveLayer(cast, shadow.layerPaint..color = ui.Color.fromRGBO(0, 0, 0, opacity))
+        ..save();
     }
+    canvas.clipRect(area, doAntiAlias: false);
     if (!isStroke) canvas.clipPath(path, doAntiAlias: antialiased);
     final restore = ui.Paint()
       ..blendMode = paint.blendMode

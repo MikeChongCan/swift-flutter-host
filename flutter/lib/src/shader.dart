@@ -210,11 +210,15 @@ class WireShaderEffect {
     return bounds.isEmpty ? null : shader.imageFilter(bounds, _use);
   }
 
+  ui.Rect area(ui.Size size) => ui.Rect.fromLTRB(-_padding.dx, -_padding.dy, size.width + _padding.dx, size.height + _padding.dy);
+
   void begin(ui.Canvas canvas, ui.Size size, double opacity, ui.ImageFilter filter) {
-    final area = ui.Rect.fromLTRB(-_padding.dx, -_padding.dy, size.width + _padding.dx, size.height + _padding.dy);
-    canvas.saveLayer(area, ui.Paint()..imageFilter = filter..color = ui.Color.fromRGBO(0, 0, 0, opacity));
+    final bounds = area(size);
+    canvas
+      ..clipRect(bounds, doAntiAlias: false)
+      ..saveLayer(bounds, ui.Paint()..imageFilter = filter..color = ui.Color.fromRGBO(0, 0, 0, opacity));
     // Force a full layer even when only a small part of the view has ink. This
     // also lets a distortion shader sample transparently outside the source.
-    canvas.drawRect(area, ui.Paint()..color = const ui.Color.from(alpha: 1e-4, red: 0, green: 0, blue: 0));
+    canvas.drawRect(bounds, ui.Paint()..color = const ui.Color.from(alpha: 1e-4, red: 0, green: 0, blue: 0));
   }
 }

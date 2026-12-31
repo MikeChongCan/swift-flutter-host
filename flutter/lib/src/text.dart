@@ -601,6 +601,34 @@ typedef _PlacedText = ({_TextRow row, ui.Offset origin});
 /// whole points. Where baselines would drift, reuse the paragraph's own breaks
 /// and horizontal positions and draw each line without clipping its accents.
 class TextPainting {
+  // Paragraph layout bounds omit glyph overhang and can use different
+  // baselines from TextPainting. Include both sets of baselines and overhang.
+  ui.Rect paintBounds(double scale) {
+    final dy = text.paintOffset(paragraph, scale);
+    ui.Rect? ink;
+    for (final line in paragraph.computeLineMetrics()) {
+      final native = line.baseline + dy;
+      final adjusted = text.lines?.baseline(scale, line.lineNumber) ?? native;
+      final area = ui.Rect.fromLTRB(
+        line.left, math.min(native, adjusted) - line.ascent,
+        line.left + line.width, math.max(native, adjusted) + line.descent,
+      ).inflate(math.max(text.font.size, line.height));
+      ink = ink?.expandToInclude(area) ?? area;
+    }
+    if (text.symbols.isNotEmpty) {
+      var margin = text.font.size;
+      for (final (_, symbol) in text.symbols) {
+        margin = math.max(margin, math.max(symbol.box.longestSide, symbol.size));
+      }
+      final range = ui.TextRange(start: 0, end: text.string.length);
+      for (final box in selectionLayout(scale).boxes(range)) {
+        final area = box.inflate(margin);
+        ink = ink?.expandToInclude(area) ?? area;
+      }
+    }
+    return ink ?? ui.Rect.zero;
+  }
+
   TextPainting(this.text, this.paragraph);
 
   final WireText text;

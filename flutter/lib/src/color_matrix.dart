@@ -1,6 +1,6 @@
 part of 'drawing.dart';
 
-class _ColorMatrix implements _Filter {
+class _ColorMatrix extends _Filter {
   _ColorMatrix.read(WireReader reader, this._programs)
     : _flags = reader.u8(), _values = List.generate(20, (_) => reader.f32()) {
     if (_isPremultiplied && ui.ImageFilter.isShaderFilterSupported) {
@@ -46,7 +46,10 @@ class _ColorMatrix implements _Filter {
   }
 
   @override
-  void paint(ui.Canvas canvas, ui.Size size, void Function() source) {
+  ui.Rect? bounds(ui.Rect? source) => _values[19] > 0 ? null : source;
+
+  @override
+  void paint(ui.Canvas canvas, ui.Size size, ui.Rect? input, ui.Rect? output, void Function() source) {
     final paint = ui.Paint();
     if (_isPremultiplied) {
       final filter = _premultipliedFilter();
@@ -58,13 +61,18 @@ class _ColorMatrix implements _Filter {
     } else {
       paint.colorFilter = _matrix;
     }
-    if (_isLinear) canvas.saveLayer(null, ui.Paint()..colorFilter = const ui.ColorFilter.linearToSrgbGamma());
-    canvas.saveLayer(null, paint);
-    if (_isLinear) canvas.saveLayer(null, ui.Paint()..colorFilter = const ui.ColorFilter.srgbToLinearGamma());
-    source();
-    if (_isLinear) canvas.restore();
-    canvas.restore();
-    if (_isLinear) canvas.restore();
+    final area = layerArea(canvas, size, output);
+    if (_isLinear) {
+      paintLayer(canvas, area, ui.Paint()..colorFilter = const ui.ColorFilter.linearToSrgbGamma(), () {
+        canvas
+          ..saveLayer(area, paint)
+          ..saveLayer(area, ui.Paint()..colorFilter = const ui.ColorFilter.srgbToLinearGamma());
+        source();
+        canvas..restore()..restore();
+      });
+    } else {
+      paintLayer(canvas, area, paint, source);
+    }
   }
 
   void dispose() {

@@ -1,5 +1,6 @@
 import 'dart:ui' as ui;
 
+import 'layer_bounds.dart';
 import 'text.dart';
 
 // Fitted to the alpha step response at two radii.
@@ -29,11 +30,18 @@ class DropShadow {
   void paint(ui.Canvas canvas, ui.Rect bounds, void Function() source, {bool inverted = false, ui.BlendMode blend = ui.BlendMode.srcOver}) {
     canvas.save();
     canvas.translate(offset.dx, offset.dy);
-    canvas.saveLayer(null, layerPaint..blendMode = blend);
+    final extent = bounds.inflate(radius * 3 + (inverted ? offset.distance : 0));
+    final area = layerArea(canvas, bounds.size, extent);
+    if (area.isEmpty) {
+      canvas.restore();
+      return;
+    }
+    canvas
+      ..clipRect(area, doAntiAlias: false)
+      ..saveLayer(area, layerPaint..blendMode = blend);
     if (inverted) {
-      final area = bounds.inflate(radius * 3 + offset.distance);
-      canvas.drawRect(area, ui.Paint()..color = const ui.Color(0xffffffff));
-      canvas.saveLayer(area, ui.Paint()..blendMode = ui.BlendMode.dstOut);
+      canvas.drawRect(extent, ui.Paint()..color = const ui.Color(0xffffffff));
+      canvas.saveLayer(extent.intersect(canvas.getLocalClipBounds()), ui.Paint()..blendMode = ui.BlendMode.dstOut);
       source();
       canvas.restore();
     } else {
