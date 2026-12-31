@@ -2243,7 +2243,7 @@ struct _ViewThatFitsLayout: Layout, Equatable {
 
 extension View {
     public func searchable(text: Binding<String>, placement: SearchFieldPlacement = .automatic, prompt: Text? = nil) -> some View {
-        _Searchable(content: self, text: text, isPresented: nil, prompt: prompt?.plainString ?? "Search", placement: placement)
+        _Searchable(content: self, text: text, isPresented: nil, promptText: prompt, placement: placement)
     }
 
     @_disfavoredOverload public func searchable<S: StringProtocol>(text: Binding<String>, placement: SearchFieldPlacement = .automatic, prompt: S) -> some View {
@@ -2256,7 +2256,7 @@ extension View {
 
     /// `isPresented` follows (and drives) whether the search field is active.
     public func searchable(text: Binding<String>, isPresented: Binding<Bool>, placement: SearchFieldPlacement = .automatic, prompt: Text? = nil) -> some View {
-        _Searchable(content: self, text: text, isPresented: isPresented, prompt: prompt?.plainString ?? "Search", placement: placement)
+        _Searchable(content: self, text: text, isPresented: isPresented, promptText: prompt, placement: placement)
     }
 
     @_disfavoredOverload public func searchable<S: StringProtocol>(text: Binding<String>, isPresented: Binding<Bool>, placement: SearchFieldPlacement = .automatic, prompt: S) -> some View {

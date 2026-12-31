@@ -236,7 +236,7 @@ extension View {
         text: Binding<String>, tokens: Binding<C>, placement: SearchFieldPlacement = .automatic,
         prompt: Text? = nil, @ViewBuilder token: @escaping @MainActor (C.Element) -> Token
     ) -> some View where C.Element: Identifiable {
-        _Searchable(content: self, text: text, isPresented: nil, prompt: prompt?.plainString ?? "Search",
+        _Searchable(content: self, text: text, isPresented: nil, promptText: prompt,
                     placement: placement, tokens: SearchTokens(tokens: tokens) { token($0.wrappedValue) })
     }
 
@@ -244,7 +244,7 @@ extension View {
         text: Binding<String>, tokens: Binding<C>, suggestedTokens: Binding<C>, placement: SearchFieldPlacement = .automatic,
         prompt: Text? = nil, @ViewBuilder token: @escaping @MainActor (C.Element) -> Token
     ) -> some View where C.Element: Identifiable {
-        _Searchable(content: self, text: text, isPresented: nil, prompt: prompt?.plainString ?? "Search",
+        _Searchable(content: self, text: text, isPresented: nil, promptText: prompt,
                     placement: placement, tokens: SearchTokens(tokens: tokens, suggested: suggestedTokens) { token($0.wrappedValue) })
     }
 
@@ -252,7 +252,7 @@ extension View {
         text: Binding<String>, editableTokens: Binding<C>, placement: SearchFieldPlacement = .automatic,
         prompt: Text? = nil, @ViewBuilder token: @escaping @MainActor (Binding<C.Element>) -> Token
     ) -> some View where C.Element: Identifiable {
-        _Searchable(content: self, text: text, isPresented: nil, prompt: prompt?.plainString ?? "Search",
+        _Searchable(content: self, text: text, isPresented: nil, promptText: prompt,
                     placement: placement, tokens: SearchTokens(tokens: editableTokens, label: token))
     }
 
@@ -260,7 +260,7 @@ extension View {
         text: Binding<String>, tokens: Binding<C>, isPresented: Binding<Bool>, placement: SearchFieldPlacement = .automatic,
         prompt: Text? = nil, @ViewBuilder token: @escaping @MainActor (C.Element) -> Token
     ) -> some View where C.Element: Identifiable {
-        _Searchable(content: self, text: text, isPresented: isPresented, prompt: prompt?.plainString ?? "Search",
+        _Searchable(content: self, text: text, isPresented: isPresented, promptText: prompt,
                     placement: placement, tokens: SearchTokens(tokens: tokens) { token($0.wrappedValue) })
     }
 
@@ -268,7 +268,7 @@ extension View {
         text: Binding<String>, tokens: Binding<C>, suggestedTokens: Binding<C>, isPresented: Binding<Bool>,
         placement: SearchFieldPlacement = .automatic, prompt: Text? = nil, @ViewBuilder token: @escaping @MainActor (C.Element) -> Token
     ) -> some View where C.Element: Identifiable {
-        _Searchable(content: self, text: text, isPresented: isPresented, prompt: prompt?.plainString ?? "Search",
+        _Searchable(content: self, text: text, isPresented: isPresented, promptText: prompt,
                     placement: placement, tokens: SearchTokens(tokens: tokens, suggested: suggestedTokens) { token($0.wrappedValue) })
     }
 
@@ -276,7 +276,7 @@ extension View {
         text: Binding<String>, editableTokens: Binding<C>, isPresented: Binding<Bool>, placement: SearchFieldPlacement = .automatic,
         prompt: Text? = nil, @ViewBuilder token: @escaping @MainActor (Binding<C.Element>) -> Token
     ) -> some View where C.Element: Identifiable {
-        _Searchable(content: self, text: text, isPresented: isPresented, prompt: prompt?.plainString ?? "Search",
+        _Searchable(content: self, text: text, isPresented: isPresented, promptText: prompt,
                     placement: placement, tokens: SearchTokens(tokens: editableTokens, label: token))
     }
 
@@ -460,7 +460,7 @@ struct _Searchable<Content: View>: View {
     let content: Content
     let text: Binding<String>
     let isPresented: Binding<Bool>?
-    let prompt: String
+    let promptText: Text?
     var placement: SearchFieldPlacement = .automatic
     var tokens: SearchTokens? = nil
     @FocusState private var isFieldFocused: Bool
@@ -470,6 +470,8 @@ struct _Searchable<Content: View>: View {
     @Environment(\.searchFocusRequest) private var externalFocus
     @Environment(\.isSidebarColumn) private var isSidebarColumn
     @Environment(\.self) private var environment
+
+    private var prompt: String { promptText?.plainString(locale: environment.locale) ?? "Search" }
 
     var body: some View {
         Group {
@@ -484,6 +486,7 @@ struct _Searchable<Content: View>: View {
 
     @ViewBuilder private var desktop: some View {
         let text = self.text
+        let prompt = self.prompt
         let isFocused = externalFocus?.isFocused() ?? isFieldFocused
         let isActive = isFocused || !text.wrappedValue.isEmpty || (isPresented?.wrappedValue ?? false)
         let focus = $isFieldFocused

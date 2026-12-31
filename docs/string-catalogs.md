@@ -18,6 +18,12 @@ Keep that generated directory out of version control. A separate Gradle
 builder needs both this directory and `jniLibs/`. The `android-apk` tool
 compares the staged resource archive with the copy in the finished APK.
 
+Swift Build 6.4.4 can warn that there is no rule to process an `.xcstrings`
+file even when you use `.copy`. Look for `Swift package assets:` in the
+build output. Inspect the ZIP under `assets/swift-host-bundles/` in the
+APK and check that the table is at the root of the expected `.bundle`.
+Verify a translation in a second language on the device.
+
 At first launch the plugin expands the archive in private storage excluded
 from backups. Later launches reuse the installed version. When present, this
 directory is the main bundle's resource directory so the generated

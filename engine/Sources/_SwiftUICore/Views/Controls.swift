@@ -1247,6 +1247,7 @@ public struct TextField<Label: View>: View {
     var promptText: Text?
     var axis: Axis = .horizontal
     @Environment(\.interfaceFamily) private var family
+    @Environment(\.locale) private var locale
     @Environment(\.isInForm) private var isInForm
     @Environment(\.labelsHidden) private var labelsHidden
     @Environment(\.textInputSuggestions) private var suggestions
@@ -1263,7 +1264,6 @@ public struct TextField<Label: View>: View {
 
     /// Phone forms use the same prompt as standalone fields.
     private var phoneTitle: Text? { title ?? (labelView?.storage.anyView as? Text) }
-    var prompt: String { promptText?.plainString ?? (family == .phone ? phoneTitle : title)?.plainString ?? "" }
 
     public init(text: Binding<String>, prompt: Text? = nil, @ViewBuilder label: () -> Label) {
         self.init(text: text, title: nil, label: AnyView(label()), prompt: prompt)
@@ -1290,22 +1290,24 @@ public struct TextField<Label: View>: View {
     }
 
     public var body: some View {
+        let placeholder = promptText?.plainString(locale: locale)
         if family == .phone && (labelView == nil || phoneTitle != nil) {
-            input(prompt)
-                ._named(after: phoneTitle)
+            let caption = phoneTitle?.plainString(locale: locale)
+            input(placeholder ?? caption ?? "")
+                ._named(after: caption.map(Text.init(verbatim:)))
         } else if isInForm && !labelsHidden {
             // Grouped form row: the title labels the row; the borderless field's text is trailing.
             _FormLabeledRow {
                 if let labelView { labelView } else if let title { title }
             } control: {
-                input(promptText?.plainString ?? "")
+                input(placeholder ?? "")
                     .textFieldStyle(.plain)
                     .multilineTextAlignment(.trailing)
             }
         } else if suggestions != nil {
-            input(prompt)
+            input(placeholder ?? title?.plainString(locale: locale) ?? "")
         } else {
-            _TextInput(text: text, prompt: prompt, kind: axis == .vertical ? .verticalField : .field)
+            _TextInput(text: text, prompt: placeholder ?? title?.plainString(locale: locale) ?? "", kind: axis == .vertical ? .verticalField : .field)
         }
     }
 }
@@ -1384,6 +1386,7 @@ public struct SecureField<Label: View>: View {
     var labelView: AnyView?
     var promptText: Text?
     @Environment(\.interfaceFamily) private var family
+    @Environment(\.locale) private var locale
     @Environment(\.isInForm) private var isInForm
     @Environment(\.labelsHidden) private var labelsHidden
 
@@ -1395,26 +1398,27 @@ public struct SecureField<Label: View>: View {
     }
 
     private var phoneTitle: Text? { title ?? (labelView?.storage.anyView as? Text) }
-    var prompt: String { promptText?.plainString ?? (family == .phone ? phoneTitle : title)?.plainString ?? "" }
 
     public init(text: Binding<String>, prompt: Text? = nil, @ViewBuilder label: () -> Label) {
         self.init(text: text, title: nil, label: AnyView(label()), prompt: prompt)
     }
 
     public var body: some View {
+        let placeholder = promptText?.plainString(locale: locale)
         if family == .phone && (labelView == nil || phoneTitle != nil) {
-            _TextInput(text: text, prompt: prompt, kind: .secure)
-                ._named(after: phoneTitle)
+            let caption = phoneTitle?.plainString(locale: locale)
+            _TextInput(text: text, prompt: placeholder ?? caption ?? "", kind: .secure)
+                ._named(after: caption.map(Text.init(verbatim:)))
         } else if isInForm && !labelsHidden {
             _FormLabeledRow {
                 if let labelView { labelView } else if let title { title }
             } control: {
-                _TextInput(text: text, prompt: promptText?.plainString ?? "", kind: .secure)
+                _TextInput(text: text, prompt: placeholder ?? "", kind: .secure)
                     .textFieldStyle(.plain)
                     .multilineTextAlignment(.trailing)
             }
         } else {
-            _TextInput(text: text, prompt: prompt, kind: .secure)
+            _TextInput(text: text, prompt: placeholder ?? title?.plainString(locale: locale) ?? "", kind: .secure)
         }
     }
 }
@@ -1528,7 +1532,7 @@ public struct TextEditor: View {
             })
     }
     public var body: some View {
-        let input = _TextInput(text: text, prompt: prompt?.plainString ?? "", kind: .editor, selection: selection,
+        let input = _TextInput(text: text, prompt: prompt?.plainString(locale: environment.locale) ?? "", kind: .editor, selection: selection,
                                styledText: styledText, styledSelection: styledSelection)
         if let style = environment[style: TextEditorStyleConfiguration.self] {
             style.make(TextEditorStyleConfiguration(content: input))

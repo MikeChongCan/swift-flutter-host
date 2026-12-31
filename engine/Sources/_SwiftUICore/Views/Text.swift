@@ -639,15 +639,16 @@ public struct Text: Equatable {
 
     public var plainString: String { plainString(at: nil) }
 
-    private func plainString(at date: Date?) -> String {
+    // Native text inputs need just the characters, resolved in the owning view's locale.
+    func plainString(at date: Date? = nil, locale: Locale? = nil) -> String {
         switch storage {
         case .verbatim(let string): return string
-        case .concatenated(let parts): return parts.map { $0.plainString(at: date) }.joined()
-        case .localized, .localizedResource: return expanded.plainString(at: date)
+        case .concatenated(let parts): return parts.map { $0.plainString(at: date, locale: locale) }.joined()
+        case .localized, .localizedResource: return expanded(locale: locale).plainString(at: date, locale: locale)
         case .image: return ""
         case let .date(value, style): return Text.format(value, style: style, now: date ?? Date())
-        case .formatted(let value): return value.string(in: _AppLocale.lookupLocale ?? .autoupdatingCurrent)
-        case .liveFormat(let value): return value.text(date ?? Date(), _AppLocale.lookupLocale ?? .autoupdatingCurrent).plainString
+        case .formatted(let value): return value.string(in: locale ?? _AppLocale.lookupLocale ?? .autoupdatingCurrent)
+        case .liveFormat(let value): return value.text(date ?? Date(), locale ?? _AppLocale.lookupLocale ?? .autoupdatingCurrent).plainString(locale: locale)
         case let .timerInterval(range, pauseTime, countsDown, showsHours):
             let now = min(max(pauseTime ?? date ?? Date(), range.lowerBound), range.upperBound)
             let elapsed = countsDown ? range.upperBound.timeIntervalSince(now) : now.timeIntervalSince(range.lowerBound)

@@ -8,6 +8,11 @@ An independent app assignment replaces the composition immediately.
 Empty fields, including secure fields, draw their prompts with the field font
 and placeholder color, independent of the surrounding Flutter text decoration.
 
+A localized prompt follows the locale of its view, including when the text
+comes from a package bundle. Changing the language updates the placeholder
+and the field's accessibility label. The search editor keeps its query and
+focus. Use `Text(verbatim:)` for a prompt that should stay unchanged.
+
 The wire uses UTF-16 offsets for the caret, selections and attributed runs.
 This also applies to text with emoji and combining marks. Plain-text `State`
 bindings and their key-path projections keep the exact Unicode scalars committed
