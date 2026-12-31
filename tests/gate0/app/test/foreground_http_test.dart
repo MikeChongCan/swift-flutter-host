@@ -26,6 +26,17 @@ void main() {
   });
 
   final path = Platform.environment['GATE0_LIBRARY'];
+  test('600 redirect decisions race cancellation without following an already cancelled request', () async {
+    final lines = <String>[];
+    final passed = await redirectRace(DynamicLibrary.open(path!), lines.add);
+    printOnFailure(lines.join('\n'));
+    expect(passed, 3);
+    expect(lines.first, contains('Swift=600 sources=600'));
+    expect(lines.first, contains('earlyHits=0'));
+    expect(lines.first, contains('errors=[]'));
+    expect(lines.last, 'GATE redirect-race DONE 3/3');
+  }, skip: path == null || !Platform.isLinux, timeout: const Timeout(Duration(minutes: 1)));
+
   test('eight threads create and retire 8192 download files and safely reuse a descriptor', () async {
     final lines = <String>[];
     final passed = await downloadFileProbe(DynamicLibrary.open(path!), lines.add);

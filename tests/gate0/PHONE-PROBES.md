@@ -84,6 +84,19 @@ Keep the `step` and `errno` lines on any creation error. The linked Linux suite
 runs this same probe. Run `foreground-http` in a separate process to check
 the network and delegate paths as well.
 
+## `redirect-race`
+
+Allow one minute for `GATE redirect-race DONE 3/3`. A loopback server redirects
+300 data tasks and 300 downloads. Another thread cancels each task before,
+during or shortly after the delegate approves the redirect. For 200 requests
+the delegate waits for cancellation before approving. None of those targets
+may receive a request. The other targets can receive a request before
+cancellation and deliberately send no response.
+
+Expect `Swift=600 sources=600`, `earlyHits=0` and `errors=[]`. Each task must
+receive one redirect and one cancellation callback, followed by a single
+session invalidation. A crash or a missing DONE line fails the run.
+
 ## `foreground-http`
 
 Allow 90 seconds for `GATE foreground-http DONE 100/100`. The app starts

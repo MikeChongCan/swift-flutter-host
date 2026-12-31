@@ -145,3 +145,74 @@ Future<void> checkDownloadFiles() async {
   final passed = await downloadFileProbe(gate.library, gate.log);
   gate.result.value = 'GATE download-files DONE $passed/3';
 }
+
+const _redirectCount = 600;
+
+Future<int> redirectRace(DynamicLibrary library, void Function(String) log) async {
+  final clock = Stopwatch()..start();
+  final sources = <int>{};
+  final targets = <int>{};
+  final errors = <String>[];
+  var result = 0;
+  HttpServer? server;
+  try {
+    final check = library.lookupFunction<Int32 Function(Int32), int Function(int)>('gate0_redirect_race');
+    final loopback = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    server = loopback;
+    loopback.listen((request) async {
+      final parts = request.uri.pathSegments;
+      final id = parts.length == 2 ? int.tryParse(parts.last) : null;
+      final response = request.response;
+      if (request.method != 'GET' || id == null || id < 0 || id >= _redirectCount) {
+        errors.add('unexpected request');
+        response.statusCode = HttpStatus.badRequest;
+      } else if (parts.first == 'source') {
+        if (!sources.add(id)) errors.add('duplicate source $id');
+        response.statusCode = HttpStatus.found;
+        response.headers.set(HttpHeaders.locationHeader, 'http://127.0.0.1:${loopback.port}/target/$id');
+      } else if (parts.first == 'target') {
+        if (!sources.contains(id) || !targets.add(id)) errors.add('unexpected target $id');
+        // Never race a successful response against the cancellation. Closing
+        // the server below releases any target connections still in flight.
+        response.done.ignore();
+        return;
+      } else {
+        errors.add('unexpected path');
+        response.statusCode = HttpStatus.notFound;
+      }
+      try {
+        await response.close();
+      } catch (error) {
+        errors.add('${error.runtimeType}');
+      }
+    }, onError: (Object error) => errors.add('${error.runtimeType}'));
+    result = check(loopback.port);
+    while (result == 0 && clock.elapsed < const Duration(seconds: 55)) {
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      result = check(0);
+    }
+  } catch (error) {
+    errors.add('${error.runtimeType}');
+  } finally {
+    await server?.close(force: true);
+  }
+
+  final early = targets.where((id) => id % 3 == 0).length;
+  final complete = sources.length == _redirectCount && errors.isEmpty;
+  final checks = {
+    'sources': complete,
+    'callbacks': result == _redirectCount,
+    'cancel-before-answer': complete && result == _redirectCount && early == 0,
+  };
+  final passed = checks.values.where((ok) => ok).length;
+  log('GATE redirect-race info Swift=$result sources=${sources.length} targets=${targets.length} '
+      'earlyHits=$early ms=${clock.elapsedMilliseconds} errors=$errors');
+  checks.forEach((name, ok) => log('GATE redirect-race $name ${ok ? "PASS" : "FAIL"}'));
+  log('GATE redirect-race DONE $passed/3');
+  return passed;
+}
+
+Future<void> checkRedirectRace() async {
+  final passed = await redirectRace(gate.library, gate.log);
+  gate.result.value = 'GATE redirect-race DONE $passed/3';
+}

@@ -79,6 +79,10 @@ Future<void> _run() async {
       await checkDownloadFiles();
       return;
     }
+    if (Platform.isAndroid && kind == 'redirect-race') {
+      await checkRedirectRace();
+      return;
+    }
     if (Platform.isAndroid && kind == 'foreground-http') {
       await checkForegroundHTTP();
       return;
