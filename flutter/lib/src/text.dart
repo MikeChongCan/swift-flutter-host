@@ -1009,9 +1009,10 @@ int measureText(Pointer<Uint8> bytes, int length, double width, Pointer<Float> r
     } finally {
       if (!identical(effective, paragraph)) effective.dispose();
     }
-    times?.add((start, measureClock.elapsedMicroseconds));
     return 0;
   } catch (_) {
     return 1;
+  } finally {
+    times?.add((start, measureClock.elapsedMicroseconds));
   }
 }

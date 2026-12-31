@@ -1,5 +1,5 @@
 // ignore: deprecated_member_use
-import 'package:flutter/material.dart' show MaterialApp;
+import 'package:flutter/material.dart' show MaterialApp, ThemeData;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -9,7 +9,15 @@ import 'drawing.dart';
 import 'fake_library.dart';
 import 'writer.dart';
 
-void _write(Writer writer, {String? text, bool create = false, bool secure = false, bool styled = false}) {
+void _write(
+  Writer writer, {
+  String? text,
+  bool create = false,
+  bool secure = false,
+  bool multiline = true,
+  bool dark = false,
+  bool styled = false,
+}) {
   if (create) writer.op(1, 1);
   writer
     ..op(2, 1)
@@ -24,10 +32,10 @@ void _write(Writer writer, {String? text, bool create = false, bool secure = fal
     ..u8(0)
     ..u8(0)
     ..u8(0)
-    ..u32(0xff000000)
+    ..u32(dark ? 0xffffffff : 0xff000000)
     ..u8(1)
     ..u8(secure ? 1 : 0)
-    ..u8(secure ? 0 : 1)
+    ..u8(!secure && multiline ? 1 : 0)
     ..u8(0);
   if (styled) {
     writer
@@ -58,14 +66,22 @@ void main() {
   late SwiftHost host;
   late SwiftTextFieldState state;
 
-  Future<void> show(WidgetTester tester, String initial, {bool secure = false, bool styled = false, bool underMaterialApp = false}) async {
+  Future<void> show(
+    WidgetTester tester,
+    String initial, {
+    bool secure = false,
+    bool multiline = true,
+    bool styled = false,
+    Brightness? appearance,
+  }) async {
     final writer = Writer();
-    _write(writer, create: true, text: initial, secure: secure, styled: styled);
+    _write(writer, create: true, text: initial, secure: secure, styled: styled,
+        multiline: multiline, dark: appearance == Brightness.dark);
     library = FakeLibrary(writer.batch(minor: 6));
     host = SwiftHost.attach(library);
     addTearDown(host.close);
     final view = SwiftView(host);
-    await tester.pumpWidget(underMaterialApp ? MaterialApp(home: view) : view);
+    await tester.pumpWidget(appearance == null ? view : MaterialApp(theme: ThemeData(brightness: appearance), home: view));
     state = tester.state<SwiftTextFieldState>(find.byType(SwiftTextField));
     state.focus.requestFocus();
     await tester.pump();
@@ -115,25 +131,34 @@ void main() {
     expect(editor.style.height! * 17, closeTo(24 * 2444 / 2048 + 3, .001));
   });
 
-  for (final secure in [true, false]) {
-    testWidgets('an empty ${secure ? 'secure' : 'plain'} field ignores the MaterialApp fallback decoration', (tester) async {
-      await show(tester, '', secure: secure, underMaterialApp: true);
-      final prompt = find.descendant(of: find.text('Write'), matching: find.byType(RichText));
-      void checkPrompt() {
-        final style = tester.widget<RichText>(prompt).text.style!;
-        expect(style.decoration?.contains(TextDecoration.underline) ?? false, isFalse);
-        expect(style.color, const Color(0x4D3C3C43));
-        expect(style.fontSize, 17);
-      }
+  for (final kind in ['TextField', 'SecureField', 'TextEditor']) {
+    for (final appearance in Brightness.values) {
+      testWidgets('$kind prompt ignores MaterialApp fallback decoration in ${appearance.name} mode', (tester) async {
+        final secure = kind == 'SecureField';
+        final multiline = kind == 'TextEditor';
+        await show(tester, '', secure: secure, multiline: multiline, appearance: appearance);
+        final editor = tester.widget<EditableText>(find.byType(EditableText));
+        expect(editor.obscureText, secure);
+        expect(editor.maxLines, multiline ? null : 1);
+        expect(editor.keyboardAppearance, appearance);
 
-      checkPrompt();
-      tester.testTextInput.enterText('a');
-      await tester.pump();
-      expect(prompt, findsNothing);
-      tester.testTextInput.enterText('');
-      await tester.pump();
-      checkPrompt();
-    });
+        final prompt = find.descendant(of: find.text('Write'), matching: find.byType(RichText));
+        void checkPrompt() {
+          final style = tester.widget<RichText>(prompt).text.style!;
+          expect(style.decoration?.contains(TextDecoration.underline) ?? false, isFalse);
+          expect(style.color, appearance == Brightness.dark ? const Color(0x4DEBEBF5) : const Color(0x4D3C3C43));
+          expect(style.fontSize, 17);
+        }
+
+        checkPrompt();
+        tester.testTextInput.enterText('a');
+        await tester.pump();
+        expect(prompt, findsNothing);
+        tester.testTextInput.enterText('');
+        await tester.pump();
+        checkPrompt();
+      });
+    }
   }
 
   testWidgets('secure input prevents learning, correction, suggestions and copying', (tester) async {

@@ -138,6 +138,31 @@ void main() {
     await tester.pump();
   }
 
+  testWidgets('frame counters distinguish cached text, retained glass and live blur', (tester) async {
+    final writer = Writer();
+    _text(writer, 1, [20, 20, 160, 50], 'Hello');
+    writer.children(0, [1]);
+    await show(tester, writer);
+    final scene = host.scene;
+    final stats = scene.profile = SceneProfile();
+    expect(scene.dataImageBytes, 0);
+    expect(scene.shaderRequests, 0);
+    _text(writer, 2, [20, 70, 160, 50], 'World');
+    writer
+      ..node(3, 0x96, [0, 0, 360, 240], () => writer.f32s([200, 18, 18]))
+      ..children(0, [1, 2, 3]);
+    await update(tester, writer);
+    expect(stats.paragraphs, 1);
+    expect(scene.nodes[2]!.paragraph, isNotNull);
+    expect(stats.paragraphs, 1);
+    expect(stats.glassBytes, 180 * 180 * 4);
+    expect(stats.liveBlurs, 0);
+    await tester.pumpWidget(view(external: true));
+    expect(stats.liveBlurs, greaterThan(0));
+    expect(stats.glassBytes, 0);
+    expect(stats.recording.isRunning || stats.layout.isRunning, isFalse);
+  });
+
   testWidgets('glass blurs real text, a loaded image, a shape, and dimmed content', (tester) async {
     final assets = _MemoryFiles({'split.png': (await tester.runAsync(_splitPng))!});
     await tester.runAsync(() async {

@@ -411,7 +411,16 @@ class SceneNode {
     }
     // Swift rounds sizes up to a pixel. The rest is for the rounding of numbers only: with more, a word that was measured on the next line
     // fits on this one.
-    return text == null ? null : _painting ??= TextPainting(text, text.layout(frame.width + 0.01, height: frame.height));
+    if (text == null) return null;
+    if (_painting != null) return _painting;
+    final stats = _scene?.profile;
+    stats?.paragraphs++;
+    stats?.layout.start();
+    try {
+      return _painting = TextPainting(text, text.layout(frame.width + 0.01, height: frame.height));
+    } finally {
+      stats?.layout.stop();
+    }
   }
 
   void _forgetParagraph() {
@@ -617,6 +626,21 @@ class SceneNode {
   }
 }
 
+/// Optional counters for a frame probe. Attach before the first paint and
+/// difference cumulative values at frame boundaries. No text or images retained.
+class SceneProfile {
+  /// Recording includes any uncached paragraph layouts made while painting.
+  final recording = Stopwatch(), layout = Stopwatch();
+  int paragraphs = 0, effectLayers = 0, liveBlurs = 0;
+
+  /// Source-layer clip area inside mask frames, in estimated physical pixels.
+  /// Actual driver allocation depends on the renderer and hardware.
+  int maskPixels = 0;
+
+  /// Current decoded RGBA estimate for retained sheet backdrops.
+  int glassBytes = 0;
+}
+
 /// The nodes as of the last batch. Batches of hidden steps are applied like all others and painted with the next visible frame.
 class Scene {
   Scene({this.images = ImageCatalog.empty});
@@ -624,6 +648,18 @@ class Scene {
   static const magic = 0x31424653, major = 2;
 
   final ImageCatalog images;
+  SceneProfile? profile;
+
+  /// Decoded in-memory data images only. Asset images use Flutter's cache.
+  int get dataImageBytes => _dataImages.values.fold(0, (sum, picture) {
+    final image = picture.image;
+    return image == null ? sum : sum + image.width * image.height * 4;
+  });
+
+  /// Distinct fragment assets requested, including pending and failed loads.
+  /// This cannot measure graphics driver pipeline compilation.
+  int get shaderRequests => _shaderPrograms.requestCount;
+
   final _dataImages = <int, EncodedPicture>{};
   final _plusDarkerNodes = <SceneNode>{};
   int _shaderRevision = 0;
@@ -1489,6 +1525,51 @@ class Scene {
     return (shift, ui.Size(_edge(origin.dx + size.width) - left, _edge(origin.dy + size.height) - top));
   }
 
+  // Destination-in clears everything outside the source and leaves the
+  // opaque part alone. Clear overflow on the completed destination and
+  // limit the source layer to the remaining edge. A recording canvas can
+  // have an unbounded clip. Use only proven bounds of simple filled leaves.
+  (ui.Rect, ui.Rect)? _maskEdge(SceneNode mask, ui.Offset origin) {
+    if (mask.totalOpacity != 1 || mask.isTransformed || mask.frame.topLeft != ui.Offset.zero ||
+        mask.offsetX != 0 || mask.offsetY != 0 || mask.transferRoles & 4 != 0) return null;
+    ui.Rect? bounds, solid;
+    for (final child in mask.children) {
+      if (child.children.isNotEmpty || child.isTransformed || child.shadow != null ||
+          child.layer != null || child.shaderEffects.isNotEmpty || child.clip != null) return null;
+      final color = child.color;
+      if (child.kind == NodeKind.color) {
+        if (color!.a == 0) continue;
+      } else if (child.kind == NodeKind.shape) {
+        final shape = child.shape!;
+        if (shape.usesShader || shape.stroke != null || shape.pathSize.isEmpty) return null;
+        final path = shape.path.getBounds();
+        if (path.left < 0 || path.top < 0 || path.right > shape.pathSize.width || path.bottom > shape.pathSize.height) return null;
+      } else {
+        return null;
+      }
+      final position = child.frame.topLeft + ui.Offset(child.offsetX, child.offsetY);
+      final (shift, size) = _snap(origin + position, child.frame.size);
+      if (size.isEmpty) continue;
+      final rect = (position + shift) & size;
+      bounds = bounds?.expandToInclude(rect) ?? rect;
+      if (child.kind == NodeKind.color && color!.a == 1 && child.totalOpacity == 1 && child.transferRoles & 4 == 0) {
+        solid = rect;
+      }
+    }
+    if (solid == null || bounds == null) return null;
+    // Keep a physical pixel of overlap for rounding at the join.
+    final edge = 1 / pixelRatio;
+    if (solid.left == bounds.left && solid.right == bounds.right && solid.height > edge) {
+      if (solid.top == bounds.top) return (bounds, ui.Rect.fromLTRB(bounds.left, solid.bottom - edge, bounds.right, bounds.bottom));
+      if (solid.bottom == bounds.bottom) return (bounds, ui.Rect.fromLTRB(bounds.left, bounds.top, bounds.right, solid.top + edge));
+    }
+    if (solid.top == bounds.top && solid.bottom == bounds.bottom && solid.width > edge) {
+      if (solid.left == bounds.left) return (bounds, ui.Rect.fromLTRB(solid.right - edge, bounds.top, bounds.right, bounds.bottom));
+      if (solid.right == bounds.right) return (bounds, ui.Rect.fromLTRB(bounds.left, bounds.top, solid.left + edge, bounds.bottom));
+    }
+    return null;
+  }
+
   static void _paintUnsupported(ui.Canvas canvas, SceneNode node) {
     const red = ui.Color(0xFFCC0000);
     canvas.drawRect(
@@ -1535,6 +1616,7 @@ class Scene {
         WireShaderEffect.prepare(node.shaderEffects, node.frame.size);
     final layerCount = (node.layer?.active == true ? 1 : 0) + shaderFilters.length;
     final isolated = layerCount > 0;
+    if (isolated) profile?.effectLayers += layerCount;
     if (_glassFrame[node.id] case final glass?) {
       final drawGlass = embedded?.paintGlass;
       if (drawGlass != null && embedded!.canSplitEffects) {
@@ -1565,12 +1647,20 @@ class Scene {
     if (origin != null && (node.drawsItself || node._clip != null || node.backgroundExtension != null || node.kind == NodeKind.scroll)) {
       (shift, size) = _snap(origin, size);
     }
+    final mask = node.layer?.kind == LayerKind.mask && node.children.lastOrNull?.isMaskSource == true ? node.children.last : null;
+    final edge = mask != null && origin != null ? _maskEdge(mask, origin) : null;
     void begin(ui.Canvas target) {
       target.save();
       if (node.isTransformed) {
         target.transform(node.toParent.storage);
       } else {
         target.translate(position.dx + shift.dx, position.dy + shift.dy);
+      }
+      if (node.isMaskSource && profile != null) {
+        final visible = target.getLocalClipBounds().intersect(ui.Offset.zero & size);
+        if (!visible.isEmpty) {
+          profile!.maskPixels += (visible.width * pixelRatio).round() * (visible.height * pixelRatio).round();
+        }
       }
       node.layer?.begin(target, size, inheritedOpacity);
       if (shaderFilters.isNotEmpty) WireShaderEffect.beginAll(target, shaderFilters, size, inheritedOpacity);
@@ -1758,12 +1848,23 @@ class Scene {
     if (node.children.isNotEmpty) {
       if (shift != ui.Offset.zero) canvas.translate(-shift.dx, -shift.dy);
       final childOrigin = origin == null ? null : origin - node.scrollOffset;
-      final last = node.children.last;
-      final mask = node.layer?.kind == LayerKind.mask && last.isMaskSource ? last : null;
       // Each picture of a masked subtree must end with its own alpha source.
       // The source is ordinary scene drawing, even when the content includes a widget.
       void finish(ui.Canvas target) {
-        if (mask != null) _paint(target, mask, opacity, childOrigin, lifted, null, inputs);
+        if (mask != null) {
+          if (edge != null) {
+            // Let shadows, filters and antialiased transforms finish drawing
+            // before clearing the transparent area of the isolated layer.
+            target..save()
+              ..clipRect(edge.$1, clipOp: ui.ClipOp.difference, doAntiAlias: false)
+              ..drawColor(const ui.Color(0), ui.BlendMode.clear)
+              ..restore()
+              ..save()
+              ..clipRect(edge.$2, doAntiAlias: false);
+          }
+          _paint(target, mask, opacity, childOrigin, lifted, null, inputs);
+          if (edge != null) target.restore();
+        }
         if (clipArea != null) {
           if (shift != ui.Offset.zero) target.translate(shift.dx, shift.dy);
           ShaderPrograms.maskCoverage(target, clipArea, coverage!, outline!, ui.Paint());
