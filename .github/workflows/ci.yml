@@ -212,6 +212,7 @@ jobs:
       - run: bash tests/tools/android_permission_test.sh
       - run: bash tests/tools/android_notifications_test.sh
       - run: bash tests/tools/android_transfers_test.sh
+      - run: bash tests/tools/android_documents_test.sh
       - run: bash tests/tools/android_network_test.sh
       - name: Notification dates across calendar and time zone changes
         run: |
