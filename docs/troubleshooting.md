@@ -11,6 +11,10 @@ Prebuilt `.swiftmodule` files can only be read by the exact Swift compiler that 
 - Install **Swift 6.4.4** from [swift.org](https://www.swift.org/install).
 - On a Mac, Xcode's bundled Swift does **not** work. Set `TOOLCHAINS` to the swift.org toolchain's bundle identifier and put its `usr/bin` directory first in `PATH` (see [Get started on Android](get-started-android.mdoc)).
 
+## Undefined accessibility symbols after a framework update
+
+If the linker mentions an opaque return type for `accessibilityLabel`, `accessibilityHint` or `accessibilityAction`, a cached object may still reference the old return type. These modifiers now return a concrete accessibility attachment. Rebuild the app and its dependent targets with a fresh SwiftPM scratch directory. For a Swift package, `swift test --scratch-path .build-fresh` checks the clean build while preserving the previous cache.
+
 ## Linux: missing shared libraries or `Invalid manifest` with linker errors
 
 **Errors:**
