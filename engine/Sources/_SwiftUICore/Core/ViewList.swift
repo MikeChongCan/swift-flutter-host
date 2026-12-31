@@ -235,6 +235,8 @@ public struct ViewList {
     /// A keyed list (if/else, Optional, `.id`, AnyView): one dynamic node whose value changes
     /// exactly when its key does (its content is then built anew).
     var isKeyed = false
+    /// On the value of a keyed list, nested mappings live only as long as this key.
+    var branchSubgraph: Subgraph?
 
     init(nodes: [Node]) { self.nodes = nodes }
     init(element: ViewListElement) { self.nodes = [.element(element)] }
@@ -282,8 +284,9 @@ public struct ViewList {
         }
     }
 
-    /// Applies `wrap` to every element (used by modifiers in a list context). Dynamic sub-lists get
-    /// a mapping attribute created once, here.
+    /// Applies `wrap` to every element. A modifier can outlive many switches of a
+    /// conditional. Create the nested mapping attributes in the selected branch
+    /// so switching away also drops their factories and captured values.
     @MainActor
     func mapElements(in subgraph: Subgraph, _ wrap: @escaping @MainActor (ViewListElement) -> ViewListElement) -> ViewList {
         mapElements(in: subgraph) { element, _ in wrap(element) }
@@ -301,12 +304,14 @@ public struct ViewList {
                 return .nested(component, list.mapElements(in: subgraph, wrap))
             case .dynamic(let component, let attribute):
                 let mapped = Attribute<ViewList>(subgraph, isEqual: ViewList.isStructurallyEqual) {
-                    attribute.value.mapElements(in: subgraph, wrap)
+                    let value = attribute.value
+                    return value.mapElements(in: value.branchSubgraph ?? subgraph, wrap)
                 }
                 return .dynamic(component, mapped)
             }
         })
         mapped.isKeyed = isKeyed
+        mapped.branchSubgraph = branchSubgraph
         return mapped
     }
 

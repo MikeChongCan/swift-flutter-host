@@ -42,3 +42,40 @@ struct LazyBranchTests {
         check(AnyView(child), AnyView(EmptyView()))
     }
 }
+
+extension LazyBranchTests {
+    @Test func revisitingModifiedBranchesReleasesTheirNestedLists() {
+        struct Screen: View {
+            let second: Bool
+            let title: String
+            var body: some View {
+                VStack {
+                    Group {
+                        if second {
+                            Text(title).id(1)
+                        } else {
+                            Text("First").id(0)
+                        }
+                    }
+                    .padding(4)
+                    .opacity(0.8)
+                }
+            }
+        }
+        let host = TestHost(Screen(second: false, title: ""))
+        func show(_ second: Bool, _ title: String) {
+            host.graph.setRootView(Screen(second: second, title: title))
+            host.flush()
+            #expect(host.texts == [second ? title : "First"])
+        }
+        show(true, "Second")
+        show(false, "")
+        let count = host.graph.graph.liveAttributeCount
+        for index in 1...12 {
+            show(true, "Open \(index)")
+            show(true, "Edit \(index)")
+            show(false, "")
+        }
+        #expect(host.graph.graph.liveAttributeCount == count)
+    }
+}

@@ -32,7 +32,9 @@ func makeKeyedList<Key: Hashable>(
             state.key = current
             state.list = AnyAttribute.withoutDependencies { build(current, inputs.with(subgraph: subgraph)) }
         }
-        return ViewList(nodes: [.nested(component(current), state.list!)])
+        var value = ViewList(nodes: [.nested(component(current), state.list!)])
+        value.branchSubgraph = state.subgraph
+        return value
     }
     attribute.setLabel("keyed list \(inputs.path)")
     var list = ViewList(nodes: [.dynamic(nil, attribute)])

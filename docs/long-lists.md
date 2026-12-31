@@ -4,6 +4,8 @@ A lazy list keeps an identity and size index for its data. A lookup indexes the 
 
 Both `List` and `LazyVStack` can defer a fixed set of `ForEach` siblings, such as a button followed by a divider. For plain tuples the index keeps the ordered item IDs and the number of siblings per item. It derives individual slot IDs and row factories as the viewport requests them. Each sibling keeps its own position and state during animated edits. The item stays alive while any sibling is visible. A button resolves its style when the control appears. A leading `AnyView`, a group with optional children or a conditional can contribute a different number of rows for each item, including zero. The list resolves those rows individually.
 
+When a conditional switches branches, it also releases the list mappings for the previous branch. For example, a modifier on a group containing two alternative lists can stay mounted while the contents change. Edits within the active branch still reach the same rows.
+
 A distant jump uses estimated sizes for rows that the list has yet to measure. As those rows enter the viewport, the list uses their measured size. A jump with an explicit `scrollTo` anchor keeps the named row on that anchor as layout resolves. When a row enters above an overlapping row during a scroll, the viewport adjusts by the change in measured size. Flutter continues the drag or fling through the adjustment.
 
 Move and delete callbacks get offsets in their `ForEach` data. A selection `tag` can use a different value from the data identifier.
