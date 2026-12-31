@@ -106,11 +106,6 @@ class _SpokenWords {
 
 List<ui.TextRange> _entireWord(String text) => text.isEmpty ? const [] : [ui.TextRange(start: 0, end: text.length)];
 
-AttributedString _spelledText(String text, List<ui.TextRange> ranges) => AttributedString(text, attributes: [
-  for (final range in ranges)
-    if (range.start >= 0 && range.end > range.start && range.end <= text.length) ui.SpellOutStringAttribute(range: range),
-]);
-
 /// One stop of a screen reader, or a group of them.
 class SpokenElement {
   SpokenElement(this.node, this.rect);
@@ -152,7 +147,11 @@ class SpokenElement {
   bool get isEnabled => node.isEnabled && !(_said?.isDisabled ?? false);
   bool? get isOn => _said?.isOn ?? innerIsOn;
 
-  SemanticsConfiguration _configuration(SwiftHost host) {
+  /// A standalone configuration. Mounted stops reuse their annotations.
+  SemanticsConfiguration configuration(SwiftHost host, double order) =>
+      _configuration(host, _StableAnnotations(), order);
+
+  SemanticsConfiguration _configuration(SwiftHost host, _StableAnnotations annotations, double order) {
     final config = SemanticsConfiguration(), said = _said;
     config
       ..isSemanticBoundary = true
@@ -205,11 +204,6 @@ class SpokenElement {
       config.label = '$spoken, ${config.value}';
       config.value = '';
     }
-    final spellsOut = said?.spellsOut == true;
-    final labelRanges = spellsOut ? _entireWord(config.label) : labelSpelling;
-    if (labelRanges.isNotEmpty) config.attributedLabel = _spelledText(config.label, labelRanges);
-    if (spellsOut && config.hint.isNotEmpty) config.attributedHint = _spelledText(config.hint, _entireWord(config.hint));
-    if (spellsOut && config.value.isNotEmpty) config.attributedValue = _spelledText(config.value, _entireWord(config.value));
     // Flutter's names say where the content goes, SwiftUI's which end comes nearer.
     if (own(SpokenAction.scrollBottom) case final scroll?) config.onScrollUp = scroll;
     if (own(SpokenAction.scrollTop) case final scroll?) config.onScrollDown = scroll;
@@ -252,6 +246,7 @@ class SpokenElement {
       }
     }
     if (named.isNotEmpty) config.customSemanticsActions = named;
+    annotations._prepare(config, this, order);
     return config;
   }
 
@@ -297,6 +292,8 @@ extension on SceneNode {
       (kind, name, (HostEvent.accessibilityAction, id, index.toDouble())),
   ];
   bool get _isSilent => isMaskSource || totalOpacity <= 0 || (accessibility?.isHidden ?? false);
+  bool get _unnamedPicture => isPicture && ownName!.isEmpty && accessibility?.customContent.isNotEmpty != true &&
+      accessibility?.inputLabels.isNotEmpty != true && !hasSpokenTransferPoint;
 
   /// What it is called without its children. Null: it says nothing by itself.
   String? get ownName {
@@ -341,6 +338,14 @@ extension on SceneNode {
   }
 
   bool get hasSpokenTransferPoint => spokenDragPoint != null || spokenDropPoint != null;
+}
+
+/// Include clipped and off-screen stops. Moving them may bring them into
+/// view even though a reader cannot reach them at their current position.
+bool canMoveSpokenElement(SceneNode node) {
+  if (node._isSilent || node._unnamedPicture) return false;
+  return node.kind == NodeKind.textField || node.isOneStop || node.isGroup || node.gesture?.hasMenu == true ||
+      node.hasSpokenTransferPoint || node.children.any(canMoveSpokenElement);
 }
 
 /// What a screen reader finds in a scene, in its order: that of the views in Swift, unless the app gives priorities.
@@ -406,8 +411,7 @@ class _Reader {
   void _visit(SceneNode node, _Surroundings around, List<SpokenElement> result) {
     if (node._isSilent) return;
     // A picture without a name is decoration.
-    if (node.isPicture && node.ownName!.isEmpty && node.accessibility?.customContent.isNotEmpty != true &&
-        node.accessibility?.inputLabels.isNotEmpty != true && !node.hasSpokenTransferPoint) return;
+    if (node._unnamedPicture) return;
     final matrix = around.matrix.multiplied(node.toParent), bounds = MatrixUtils.transformRect(matrix, Offset.zero & node.frame.size);
     final takesTouches = around.takesTouches && node.kind != NodeKind.untouchable;
     final tap = !takesTouches ? null : node.kind == NodeKind.button ? (node.takesTap ? node._tap : null) : around.tap;
@@ -656,16 +660,17 @@ class _Reader {
   }
 }
 
-/// Flutter compares sort keys and custom callbacks by identity. Reuse them
+/// Flutter compares sort keys, spelling attributes and custom callbacks by identity. Reuse them
 /// while their meaning to a reader is unchanged so updateWith can compare
 /// the actual annotations, bounds and children. Keep this state only for
 /// stops still in the tree, including the editor's own semantics boundary.
-mixin _StableAnnotations {
+mixin class _StableAnnotations {
   OrdinalSortKey? _key;
   String? _identifier;
+  Map<ui.TextRange, ui.SpellOutStringAttribute>? _spelling;
   Map<CustomSemanticsAction, VoidCallback> _targets = const {}, _dispatch = const {};
 
-  void _prepare(SemanticsConfiguration config, double order) {
+  void _prepare(SemanticsConfiguration config, SpokenElement stop, double order) {
     // Flutter does not compare identifier on its own. A changed identifier
     // needs a fresh key too, without replacing the focused SemanticsNode.
     if (_key?.order != order || _identifier != config.identifier) {
@@ -673,6 +678,22 @@ mixin _StableAnnotations {
       _identifier = config.identifier;
     }
     config.sortKey = _key;
+    final spellsOut = stop._said?.spellsOut == true;
+    if (spellsOut || stop.labelSpelling.isNotEmpty) {
+      final previous = _spelling;
+      final current = _spelling = <ui.TextRange, ui.SpellOutStringAttribute>{};
+      AttributedString spell(String text, List<ui.TextRange> ranges) => AttributedString(text, attributes: [
+        for (final range in ranges)
+          if (range.start >= 0 && range.end > range.start && range.end <= text.length)
+            current.putIfAbsent(range, () => previous?[range] ?? ui.SpellOutStringAttribute(range: range)),
+      ]);
+      final ranges = spellsOut ? _entireWord(config.label) : stop.labelSpelling;
+      if (ranges.isNotEmpty) config.attributedLabel = spell(config.label, ranges);
+      if (spellsOut && config.hint.isNotEmpty) config.attributedHint = spell(config.hint, _entireWord(config.hint));
+      if (spellsOut && config.value.isNotEmpty) config.attributedValue = spell(config.value, _entireWord(config.value));
+    } else {
+      _spelling = null;
+    }
     final actions = config.customSemanticsActions;
     if (actions.isEmpty) {
       _targets = _dispatch = const {};
@@ -699,6 +720,20 @@ class _FieldTag extends SemanticsTag {
   int get hashCode => node.hashCode;
 }
 
+/// A widget rebuild can be for paint alone. Flutter still reports its own
+/// child changes, including focus, text edits and layout, independently.
+abstract class _RenderReader extends RenderProxyBox {
+  _RenderReader(this.host) : _revision = host.scene.spokenRevision;
+  final SwiftHost host;
+  int _revision;
+
+  void updateScene() {
+    if (_revision == host.scene.spokenRevision) return;
+    _revision = host.scene.spokenRevision;
+    markNeedsSemanticsUpdate();
+  }
+}
+
 /// Around the widget of a text field. What a screen reader does not find is left out.
 class FieldSemantics extends SingleChildRenderObjectWidget {
   const FieldSemantics(this.host, this.node, {super.key, required super.child});
@@ -709,12 +744,11 @@ class FieldSemantics extends SingleChildRenderObjectWidget {
   RenderObject createRenderObject(BuildContext context) => _RenderFieldSemantics(host, node);
 
   @override
-  void updateRenderObject(BuildContext context, _RenderFieldSemantics renderObject) => renderObject.markNeedsSemanticsUpdate();
+  void updateRenderObject(BuildContext context, _RenderFieldSemantics renderObject) => renderObject.updateScene();
 }
 
-class _RenderFieldSemantics extends RenderProxyBox {
-  _RenderFieldSemantics(this.host, this.node);
-  final SwiftHost host;
+class _RenderFieldSemantics extends _RenderReader {
+  _RenderFieldSemantics(super.host, this.node);
   final SceneNode node;
 
   @override
@@ -746,12 +780,11 @@ class FieldStop extends SingleChildRenderObjectWidget {
   RenderObject createRenderObject(BuildContext context) => _RenderFieldStop(host, node);
 
   @override
-  void updateRenderObject(BuildContext context, _RenderFieldStop renderObject) => renderObject.markNeedsSemanticsUpdate();
+  void updateRenderObject(BuildContext context, _RenderFieldStop renderObject) => renderObject.updateScene();
 }
 
-class _RenderFieldStop extends RenderProxyBox with _StableAnnotations {
-  _RenderFieldStop(this.host, this.node);
-  final SwiftHost host;
+class _RenderFieldStop extends _RenderReader with _StableAnnotations {
+  _RenderFieldStop(super.host, this.node);
   final SceneNode node;
 
   @override
@@ -764,28 +797,16 @@ class _RenderFieldStop extends RenderProxyBox with _StableAnnotations {
       ..textDirection = host.scene.textDirection
       ..isEnabled = node.field?.isEnabled ?? true;
     final label = said?.spokenLabel(stop?.label ?? '') ?? stop?.label ?? '';
-    if (label.isNotEmpty) {
-      if (said?.spellsOut == true) {
-        config.attributedLabel = _spelledText(label, _entireWord(label));
-      } else {
-        config.label = label;
-      }
-    }
+    if (label.isNotEmpty) config.label = label;
     if (stop?.isScrolledAway ?? false) config.isHidden = true;
-    if (said?.spokenHint case final hint? when hint.isNotEmpty) {
-      if (said?.spellsOut == true) {
-        config.attributedHint = _spelledText(hint, _entireWord(hint));
-      } else {
-        config.hint = hint;
-      }
-    }
+    if (said?.spokenHint case final hint? when hint.isNotEmpty) config.hint = hint;
     if (said?.identifier case final identifier?) config.identifier = identifier;
     if (node.hasSpokenTransferPoint && (node.field?.isEnabled ?? true)) {
       final actions = <CustomSemanticsAction, VoidCallback>{};
       addSpokenTransferActions(host, node, actions);
       if (actions.isNotEmpty) config.customSemanticsActions = actions;
     }
-    if (stop != null) _prepare(config, stop._order);
+    if (stop != null) _prepare(config, stop, stop._order);
   }
 }
 
@@ -799,16 +820,15 @@ class SceneSemantics extends SingleChildRenderObjectWidget {
 
   /// The host has told its listeners of a change.
   @override
-  void updateRenderObject(BuildContext context, _RenderSceneSemantics renderObject) => renderObject.markNeedsSemanticsUpdate();
+  void updateRenderObject(BuildContext context, _RenderSceneSemantics renderObject) => renderObject.updateScene();
 }
 
 class _SceneStop extends SemanticsNode with _StableAnnotations {
   _SceneStop({required super.showOnScreen});
 }
 
-class _RenderSceneSemantics extends RenderProxyBox {
-  _RenderSceneSemantics(this.host);
-  final SwiftHost host;
+class _RenderSceneSemantics extends _RenderReader {
+  _RenderSceneSemantics(super.host);
 
   /// By Swift's number of the node, so a reader stays where it is when something changes.
   Map<int, _SceneStop> _nodes = {};
@@ -853,8 +873,7 @@ class _RenderSceneSemantics extends RenderProxyBox {
       final result = used[id] = _nodes[id] ?? _SceneStop(showOnScreen: () => host.scene.nodes[id]?.reveal());
       result.rect = element.rect;
       final inner = element.children.map(make).nonNulls.toList();
-      final annotations = element._configuration(host);
-      result._prepare(annotations, element._order);
+      final annotations = element._configuration(host, result, element._order);
       result.updateWith(config: annotations, childrenInInversePaintOrder: inner);
       return result;
     }

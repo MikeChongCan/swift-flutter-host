@@ -724,10 +724,10 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
         }
       }
       if (scene.onlySheetMotion && !backChanged) {
-        scene.changed();
         scene.sheetMotion.value++;
       } else {
-        _show();
+        // Scene.apply already invalidated any affected reader stops.
+        notifyListeners();
       }
       // A listener may have replaced this session while applying the batch.
       if (_isClosed) return;
@@ -790,7 +790,9 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
     final now = native.monotonicTime();
     if (now - time > 0.1) time = now;
     scene.pixelRatio = _metrics.pixelRatio;
-    scene.textDirection = _metrics.isRtl ? TextDirection.rtl : TextDirection.ltr;
+    final direction = _metrics.isRtl ? TextDirection.rtl : TextDirection.ltr;
+    final directionChanged = scene.textDirection != direction;
+    scene.textDirection = direction;
     // Send only changes, before layout. A missing radius is distinct from zero.
     if (_sentDisplayCorner != _metrics.displayCorner) {
       _sentDisplayCorner = _metrics.displayCorner;
@@ -805,7 +807,7 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
     step();
     _anchorScrolls(step);
     // Often no batch comes, because the same rows are only somewhere else.
-    if (hasMoved && !_isClosed) _show();
+    if ((hasMoved || directionChanged) && !_isClosed) _show();
   }
 
   void drain() => _call(() => native.drain(session));

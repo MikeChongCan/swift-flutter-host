@@ -908,6 +908,9 @@ class Scene {
   /// What a screen reader finds. Made when one asks, from the scene as it was last shown.
   List<SpokenElement> get spoken => _spoken ??= spokenElements(this);
   List<SpokenElement>? _spoken;
+  int get spokenRevision => _spokenRevision;
+  int _spokenRevision = 0;
+  final _decorations = <SceneNode>{};
 
   /// The text fields among them.
   Map<int, SpokenElement> get spokenFields => _spokenFields ??= {
@@ -920,8 +923,22 @@ class Scene {
 
   /// Something has changed or moved.
   void changed() {
+    if (_spoken == null) return;
+    _spokenRevision++;
     _spoken = null;
     _spokenFields = null;
+    _decorations.clear();
+  }
+
+  /// Check only a moving branch, once per projection for decorations.
+  /// Everything that can give it a new stop invalidates the projection.
+  void _moved(SceneNode node) {
+    if (_spoken == null || _decorations.contains(node)) return;
+    if (canMoveSpokenElement(node)) {
+      changed();
+    } else {
+      _decorations.add(node);
+    }
   }
 
   Iterable<SceneNode> get fields => nodes.values.where((node) => node.kind == NodeKind.textField && !node.inMaskSource);
@@ -950,6 +967,11 @@ class Scene {
   void _operation(WireReader reader) {
     final op = reader.u8(), id = reader.i32();
     if (onlySheetMotion && (op != 6 || id != singleSheet?.id)) onlySheetMotion = false;
+    // By default a batch can change what a reader finds. Content, frame
+    // and transition updates below can often keep the same projection.
+    // Spoken drag actions depend on hit testing even a decorative layer.
+    if (_spoken != null && (op != 2 && op != 3 && op != 6 && op != 0xa3 && op != 0xb2 ||
+        _dragSources.isNotEmpty || _dropTargets.isNotEmpty)) changed();
     if (op == 0x70) {
       _dataImages[id] = EncodedPicture(reader.bytes(), () => loadedImages.value++, (error) => onImageError('data', error));
       return;
@@ -965,11 +987,28 @@ class Scene {
     final node = nodes[id] ?? (throw FormatException('operation $op on the unknown node $id'));
     switch (op) {
       case 2 || 0x72:
+        final kind = node.kind, visible = node.totalOpacity > 0;
         _content(node, reader, fromData: op == 0x72);
+        if (_spoken == null) break;
+        if (kind != node.kind || visible != (node.totalOpacity > 0)) {
+          changed();
+          break;
+        }
+        switch (kind) {
+          case NodeKind.color || NodeKind.shape || NodeKind.drawing || NodeKind.opacity ||
+              NodeKind.symbol || NodeKind.image || NodeKind.texture:
+            // Names and accessibility annotations have their own operations.
+            break;
+          case NodeKind.transform || NodeKind.projection:
+            _moved(node);
+          default:
+            changed();
+        }
       case 0x73:
         node.image!.readResize(reader);
       case 3:
         final frame = ui.Rect.fromLTWH(reader.f32(), reader.f32(), reader.f32(), reader.f32());
+        if (frame != node.frame) _moved(node);
         node.frame = frame;
         if (node._anchored != null) node._updateAnchor();
       case 4:
@@ -999,15 +1038,25 @@ class Scene {
         _systemGestureNodes.remove(node);
         _plusDarkerNodes.remove(node);
       case 6:
+        final opacity = reader.f32(), sx = reader.f32(), sy = reader.f32(), ax = reader.f32(), ay = reader.f32();
+        final dx = reader.f32(), dy = reader.f32(), angle = reader.f32();
+        if (_spoken != null) {
+          if ((node.totalOpacity > 0) != (opacity * node.contentOpacity > 0)) {
+            changed();
+          } else if (node.scaleX != sx || node.scaleY != sy || node.anchorX != ax || node.anchorY != ay ||
+              node.offsetX != dx || node.offsetY != dy || node.degrees != angle) {
+            _moved(node);
+          }
+        }
         node
-          ..opacity = reader.f32()
-          ..scaleX = reader.f32()
-          ..scaleY = reader.f32()
-          ..anchorX = reader.f32()
-          ..anchorY = reader.f32()
-          ..offsetX = reader.f32()
-          ..offsetY = reader.f32()
-          ..degrees = reader.f32();
+          ..opacity = opacity
+          ..scaleX = sx
+          ..scaleY = sy
+          ..anchorX = ax
+          ..anchorY = ay
+          ..offsetX = dx
+          ..offsetY = dy
+          ..degrees = angle;
         if (onlySheetMotion && (node.opacity != 1 || node.isTransformed || node.offsetX != 0)) onlySheetMotion = false;
       case 7:
         reports.add(reader.string());

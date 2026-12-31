@@ -225,6 +225,7 @@ void main() {
         });
         final row = find1(tester, 'Download');
         expect(row.value, 'In progress');
+        final projection = host.scene.spoken;
         var updates = 0;
         void count() => updates++;
         final owner = row.owner!..addListener(count);
@@ -236,15 +237,16 @@ void main() {
         }
         owner.removeListener(count);
         expect(updates, 0);
+        expect(host.scene.spoken, same(projection));
         expect(find1(tester, 'Download'), same(row));
       });
     }
   }
 
   testWidgets('reader changes arrive in the same frame, equivalent configurations stay quiet', (tester) async {
-    var label = 'Item', value = 'One', identifier = 'first', priority = 0.0;
+    var label = 'Item', value = 'One', identifier = 'first', priority = 0.0, flags = 0;
     var actions = [(3, 'Pin'), (3, 'Share')];
-    void describe(Writer w) => w.says(1, label: label, value: value, identifier: identifier, actions: actions, priority: priority);
+    void describe(Writer w) => w.says(1, label: label, value: value, identifier: identifier, actions: actions, priority: priority, flags: flags);
     await show(tester, (w) {
       w..text(1, [0, 0, 80, 40], 'Item')..text(2, [0, 40, 80, 40], 'Other')..children(0, [1, 2]);
       describe(w);
@@ -284,6 +286,9 @@ void main() {
     priority = -1;
     await check();
     expect(labels(tester), ['Other', 'Result']);
+    await check(changed: false);
+    flags = 4;
+    await check();
     await check(changed: false);
     owner.removeListener(count);
   });
@@ -337,6 +342,31 @@ void main() {
     expect(updates, 2);
     expect(find1(tester, 'Moving').rect, item.rect);
     owner.removeListener(count);
+  });
+
+  testWidgets('motion brings clipped content back and a decoration can acquire a label', (tester) async {
+    await show(tester, (w) => w
+      ..node(1, 7, [0, 0, 120, 80], () => w.rectangle(0, 0, 120, 80))
+      ..node(2, 0x60, [0, 0, 80, 40], () => w.f32s([0, 0, 1, 1, 0, .5, .5]))
+      ..symbol(3, [0, 0, 40, 40], '')
+      ..children(0, [1])
+      ..children(1, [2])
+      ..children(2, [3]));
+    final silent = host.scene.spoken;
+    Future<void> move(double x, double opacity) => change(tester, (w) => w
+      ..op(6, 2)..f32s([opacity, 1, 1, .5, .5, x, 0, 0]));
+    await move(140, 1);
+    expect(host.scene.spoken, same(silent));
+    await change(tester, (w) => w..op(9, 3)..string('Star'));
+    expect(labels(tester), isEmpty);
+    await move(100, 1);
+    expect(find1(tester, 'Star').rect, const Rect.fromLTWH(100, 0, 20, 40));
+    await move(30, 0);
+    expect(labels(tester), isEmpty);
+    await move(20, .5);
+    expect(find1(tester, 'Star').rect, const Rect.fromLTWH(20, 0, 40, 40));
+    await change(tester, (w) => w..op(3, 2)..f32s([10, 5, 80, 40]));
+    expect(find1(tester, 'Star').rect, const Rect.fromLTWH(30, 5, 40, 40));
   });
 
   testWidgets('a vanishing edge is reported once and never enters the semantics tree', (tester) async {
