@@ -44,6 +44,11 @@ Future<void> main() async {
 Future<void> _run() async {
   try {
     final kind = await Gate.cold();
+    if (Platform.isAndroid && kind == 'background-task') {
+      await gate.show(TestScene.backgroundTask);
+      gate.result.value = '';
+      return;
+    }
     final probe = phoneProbes[kind];
     if (Platform.isAndroid && probe != null) {
       await probe();
