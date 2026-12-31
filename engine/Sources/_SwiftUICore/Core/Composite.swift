@@ -46,7 +46,7 @@ private struct ObservationEnd: Observable, Sendable {
     subscript(_ reader: ObservationReader) -> Bool { false }
     func include(_ reader: ObservationReader) { registrar.access(self, keyPath: \Self.[reader]) }
     func read() { registrar.access(self, keyPath: \.key) }
-    func cancel() { registrar.willSet(self, keyPath: \.key) }
+    func cancel() { registrar.withMutation(of: self, keyPath: \.key) {} }
 }
 
 /// Swift merges nested reads into every enclosing observation. Record a
@@ -84,16 +84,25 @@ func observingChanges<R>(invalidating attribute: AnyAttribute, _ body: () -> R) 
     let lease = ObservationLease()
     ObservationLease.current = lease
     defer { ObservationLease.current = parent }
-    return withObservationTracking({
+    func read() -> R {
         let result = body()
         lease.end.read()
         return result
-    }, onChange: { [stamp = attribute.observeCurrentRule(lease), weak attribute, weak lease,
-                    witness = attribute.graph.observationProbe?.record(attribute)] in
+    }
+    let changed: @Sendable () -> Void = { [stamp = attribute.observeCurrentRule(lease), weak attribute, weak lease,
+                                          witness = attribute.graph.observationProbe?.record(attribute)] in
         defer { withExtendedLifetime(witness) {} }
         // The lease is already gone when its own cancellation key fires.
         if let stamp, lease != nil { invalidateOnMain(attribute, observedAt: stamp) }
-    })
+    }
+    #if compiler(>=6.4)
+    if #available(macOS 27, iOS 27, tvOS 27, watchOS 27, visionOS 27, *) {
+        // A frame can run after a background willSet but before the new value
+        // is readable. Wait for the write so that frame cannot consume the change.
+        return withObservationTracking(options: .didSet, read) { _ in changed() }
+    }
+    #endif
+    return withObservationTracking(read, onChange: changed)
 }
 
 nonisolated func invalidateOnMain(_ attribute: AnyAttribute?, observedAt stamp: UInt64? = nil) {
