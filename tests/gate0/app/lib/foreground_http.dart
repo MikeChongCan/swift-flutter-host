@@ -112,3 +112,36 @@ Future<void> checkForegroundHTTP() async {
   final passed = await foregroundHTTP(gate.library, gate.log);
   gate.result.value = 'GATE foreground-http DONE $passed/$_rounds';
 }
+
+Future<int> downloadFileProbe(DynamicLibrary library, void Function(String) log) async {
+  final clock = Stopwatch()..start();
+  var flags = 0;
+  var files = 0;
+  try {
+    final check = library.lookupFunction<Int32 Function(Int32), int Function(int)>('gate0_download_files');
+    var result = check(1);
+    while (result == 0 && clock.elapsed < const Duration(seconds: 55)) {
+      await Future<void>.delayed(const Duration(milliseconds: 25));
+      result = check(0);
+    }
+    files = check(-1);
+    if (result > 0) flags = result;
+    if (result == 0) log('GATE download-files info timeout');
+  } catch (error) {
+    log('GATE download-files info ${error.runtimeType}');
+  }
+  const checks = ['parallel', 'descriptor-reuse', 'cleanup'];
+  var passed = 0;
+  for (var index = 0; index < checks.length; index++) {
+    final ok = flags & (1 << index) != 0;
+    if (ok) passed++;
+    log('GATE download-files ${checks[index]} ${ok ? "PASS" : "FAIL"} files=$files ms=${clock.elapsedMilliseconds}');
+  }
+  log('GATE download-files DONE $passed/3');
+  return passed;
+}
+
+Future<void> checkDownloadFiles() async {
+  final passed = await downloadFileProbe(gate.library, gate.log);
+  gate.result.value = 'GATE download-files DONE $passed/3';
+}

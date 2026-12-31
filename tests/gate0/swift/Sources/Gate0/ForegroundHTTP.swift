@@ -16,7 +16,7 @@ private typealias ForegroundHTTPSession = URLSession
 private typealias ForegroundHTTPDownloadDelegate = URLSessionDownloadDelegate
 #endif
 
-private final class ForegroundHTTPState<Value: Sendable>: @unchecked Sendable {
+final class ForegroundHTTPState<Value: Sendable>: @unchecked Sendable {
     private let lock = NSLock()
     private var value: Value
 
@@ -32,9 +32,13 @@ private struct ForegroundHTTPFailure: Error {
     init(_ detail: String) { self.detail = detail }
 }
 
-private func foregroundHTTPError(_ error: Error) -> String {
+func foregroundHTTPError(_ error: Error) -> String {
     if let failure = error as? ForegroundHTTPFailure { return failure.detail }
     let error = error as NSError
+    if let cause = error.userInfo[NSUnderlyingErrorKey] as? NSError, cause.domain == NSPOSIXErrorDomain {
+        let step = cause.userInfo[NSDebugDescriptionErrorKey] as? String ?? "unknown"
+        return "\(error.domain) \(error.code) step=\(step) errno=\(cause.code)"
+    }
     return "\(error.domain) \(error.code)"
 }
 
@@ -179,6 +183,7 @@ private func checkForegroundHTTPRound(port: Int32, round: Int32) async -> Int32 
                 return record
             }
         }
+        try first.completion?.get()
         guard first.received == half, first.completion == nil, first.download == nil else {
             throw ForegroundHTTPFailure("expected an unfinished download with \(half) bytes, got \(first.received)")
         }
@@ -267,7 +272,7 @@ private let foregroundHTTPRun = ForegroundHTTPState(ForegroundHTTPRun())
 
 // Count the top-level files too. A partial lives in HostNet's private
 // subdirectory but a successfully delivered temporary file lives outside it.
-private struct ForegroundHTTPFiles {
+struct ForegroundHTTPFiles {
     let total: Int
     let deliveries: Set<String>
     let partials: Set<String>

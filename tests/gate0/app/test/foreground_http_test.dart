@@ -26,6 +26,15 @@ void main() {
   });
 
   final path = Platform.environment['GATE0_LIBRARY'];
+  test('eight threads create and retire 8192 download files and safely reuse a descriptor', () async {
+    final lines = <String>[];
+    final passed = await downloadFileProbe(DynamicLibrary.open(path!), lines.add);
+    printOnFailure(lines.join('\n'));
+    expect(passed, 3);
+    expect(lines.first, contains('files=8192'));
+    expect(lines.last, 'GATE download-files DONE 3/3');
+  }, skip: path == null || !Platform.isLinux, timeout: const Timeout(Duration(minutes: 1)));
+
   test('100 rounds of delegated downloads, byte streams, redirect cancellation, interruption and resume', () async {
     final library = DynamicLibrary.open(path!);
     final lines = <String>[];

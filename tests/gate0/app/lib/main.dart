@@ -75,6 +75,10 @@ Future<void> _run() async {
       gate.moveUndo();
       return;
     }
+    if (Platform.isAndroid && kind == 'download-files') {
+      await checkDownloadFiles();
+      return;
+    }
     if (Platform.isAndroid && kind == 'foreground-http') {
       await checkForegroundHTTP();
       return;

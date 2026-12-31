@@ -71,6 +71,19 @@ Keep its app data. Launch `defaults-read-41207` in a new process. Expect
 the release app. The read checks the last unsynchronized changes to the
 standard domain, a named suite and both AppStorage bindings.
 
+## `download-files`
+
+Allow one minute. Eight threads each create 1,024 real foreground download
+files. Half are abandoned after a write. The rest are published, read back
+and removed. A separate check gives a newly closed descriptor number to a
+different owner, releases the old download and verifies that the descriptor
+still belongs to the new owner. The probe never replaces an open descriptor.
+
+Expect `workers=8`, `files=8192`, `filesLeft=0` and `GATE download-files DONE 3/3`.
+Keep the `step` and `errno` lines on any creation error. The linked Linux suite
+runs this same probe. Run `foreground-http` in a separate process to check
+the network and delegate paths as well.
+
 ## `foreground-http`
 
 Allow 90 seconds for `GATE foreground-http DONE 100/100`. The app starts
