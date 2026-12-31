@@ -544,6 +544,25 @@ check("timeouts") {
     return "idle \(idleTime), whole request"
 }
 #if !os(Windows)
+check("release-delegate") {
+    let calls: Box<[String]>
+    weak var held: Recorder?
+    let session: URLSession
+    do {
+        let policy = Recorder()
+        calls = policy.calls
+        held = policy
+        session = URLSession(configuration: .ephemeral, delegate: policy, delegateQueue: nil)
+    }
+    try await expect(held != nil, "delegate released before invalidation")
+    _ = try await session.data(from: url("/echo"))
+    session.finishTasksAndInvalidate()
+    for _ in 0..<150 where held != nil { try await Task.sleep(for: .milliseconds(10)) }
+    let released = held == nil
+    withExtendedLifetime(session) {}
+    try await expect(released && calls.now == ["invalid"], "released \(released), calls \(calls.now)")
+    return "a retained invalid session releases its delegate"
+}
 check("decision-cancel") {
     var failures: [String] = []
     for mode in ["stream", "buffered", "task"] {

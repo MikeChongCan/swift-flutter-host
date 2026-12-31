@@ -96,7 +96,7 @@ extension URLSession {
 /// decision returns. Keep these events private until the policy allows them.
 final class Forwarder: NSObject, FoundationNetworking.URLSessionDataDelegate,
                                FoundationNetworking.URLSessionDownloadDelegate, @unchecked Sendable {
-    private let delegate: URLSessionDelegate?
+    private var delegate: URLSessionDelegate?
     // FoundationNetworking can skip a task-only delegate on redirect.
     // The session delegate routes events by the native task identifier.
     private struct Request {
@@ -126,6 +126,18 @@ final class Forwarder: NSObject, FoundationNetworking.URLSessionDataDelegate,
 
     init(delegate: URLSessionDelegate?) { self.delegate = delegate }
 
+    var policy: URLSessionDelegate? { lock.withLock { delegate } }
+
+    // Socket and background tasks can outlive the native transport. Drop
+    // the last reference only when the session delivers its final event.
+    func invalidate(_ session: URLSession, error: Error?) {
+        let recipient = lock.withLock {
+            defer { delegate = nil }
+            return delegate
+        }
+        recipient?.urlSession(session, didBecomeInvalidWithError: error)
+    }
+
     func register(_ task: URLSessionTask, policy: URLSessionTaskDelegate?, stream: ByteStream? = nil) {
         lock.withLock { requests[task.taskIdentifier] = Request(policy: policy, stream: stream) }
     }
@@ -135,7 +147,7 @@ final class Forwarder: NSObject, FoundationNetworking.URLSessionDataDelegate,
     }
 
     private func observer(_ task: URLSessionTask) -> URLSessionTaskDelegate? {
-        lock.withLock { requests[task.taskIdentifier]?.policy } ?? (delegate as? URLSessionTaskDelegate)
+        lock.withLock { requests[task.taskIdentifier]?.policy ?? (delegate as? URLSessionTaskDelegate) }
     }
 
     func completeUpload(_ task: URLSessionUploadTask, expected: Int64,
@@ -315,7 +327,7 @@ final class Forwarder: NSObject, FoundationNetworking.URLSessionDataDelegate,
     func urlSession(_ transport: FoundationNetworking.URLSession, didReceive challenge: URLAuthenticationChallenge,
                     completionHandler: @escaping @Sendable (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
         let session = transport as! URLSession
-        guard let delegate else { return completionHandler(.performDefaultHandling, nil) }
+        guard let delegate = policy else { return completionHandler(.performDefaultHandling, nil) }
         delegate.urlSession(session, didReceive: challenge, completionHandler: completionHandler)
     }
 

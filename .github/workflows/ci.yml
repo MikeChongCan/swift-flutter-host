@@ -152,7 +152,7 @@ jobs:
           swift build
           rust/target/release/examples/server 18080 &
           sleep 1
-          .build/debug/hostnet-check 18080 only=portable-policy,bytes,stream,cancel,upload,upload-completion,streamed-upload,download,moved-download,redirect-late,decision-cancel,decision-order,cancel-race,dropped-stream,owned-callbacks,owned-identities,owned-finish,owned-stream,owned-requests
+          .build/debug/hostnet-check 18080 only=portable-policy,bytes,stream,cancel,upload,upload-completion,streamed-upload,download,moved-download,redirect-late,decision-cancel,decision-order,cancel-race,dropped-stream,owned-callbacks,owned-identities,owned-finish,owned-stream,owned-requests,release-delegate
           python3 tests/sockets.py .build/debug/hostnet-check
           scratch=$(mktemp -d)
           trap 'rm -rf "$scratch"' EXIT

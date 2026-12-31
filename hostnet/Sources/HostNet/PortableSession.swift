@@ -8,7 +8,7 @@ public final class URLSession: FoundationNetworking.URLSession, @unchecked Senda
     private static let instance = URLSession(configuration: .default)
     public override class var shared: URLSession { instance }
 
-    let policy: URLSessionDelegate?
+    var policy: URLSessionDelegate? { forwarder.policy }
     let forwarder: Forwarder
     private let authorization: String?
     private let socketTasks = ExtraSessionTasks()
@@ -31,7 +31,6 @@ public final class URLSession: FoundationNetworking.URLSession, @unchecked Senda
         let keys = headers.keys.filter { ($0 as? String)?.lowercased() == "authorization" }
         authorization = keys.first.flatMap { headers[$0] as? String }
         for key in keys { settings.httpAdditionalHeaders?.removeValue(forKey: key) }
-        self.policy = delegate
         forwarder = Forwarder(delegate: delegate)
         super.init(configuration: settings, delegate: forwarder, delegateQueue: delegateQueue)
 #if os(Android)
@@ -170,14 +169,14 @@ public final class URLSession: FoundationNetworking.URLSession, @unchecked Senda
 #if os(Android)
         if background != nil { return }
 #endif
-        if let event = socketTasks.transportEnded(error) { policy?.urlSession(self, didBecomeInvalidWithError: event.error) }
+        if let event = socketTasks.transportEnded(error) { forwarder.invalidate(self, error: event.error) }
     }
 
     func completeSocketTask(_ task: URLSessionTask, error: Error?) {
         delegateQueue.addOperation { [self] in
             let observer = (task.delegate as? URLSessionTaskDelegate) ?? (policy as? URLSessionTaskDelegate)
             observer?.urlSession(self, task: task, didCompleteWithError: error)
-            if let event = socketTasks.remove(task) { policy?.urlSession(self, didBecomeInvalidWithError: event.error) }
+            if let event = socketTasks.remove(task) { forwarder.invalidate(self, error: event.error) }
         }
     }
 
