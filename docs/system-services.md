@@ -328,6 +328,8 @@ step requires the same process. The other restored starts require a new one.
 
 A root view can use `@UIApplicationDelegateAdaptor` even when the host creates the view directly. The delegate receives the launch calls once, before the first window connects. A new activity that keeps the same Flutter engine keeps that window. Another Swift session disconnects the old window.
 
+Each hosted window is the key window of its own connected scene. A disconnected scene leaves `UIApplication.connectedScenes` immediately and has no key window, even if the app still holds its window object.
+
 The host maps resumed to `active`, inactive to `inactive`, and hidden, paused or detached to `background`. The SwiftUI environment uses these phases. Configure a `UISceneDelegate` or `UIWindowSceneDelegate` in `application(_:configurationForConnecting:options:)` to receive connection, foreground, active, resignation, background and disconnect callbacks. Without a scene delegate the application delegate receives the app transitions. Observers can use the corresponding `UIApplication` and `UIScene` notifications in either case.
 
 Android can kill a process in the background without a final callback. Save changes when the scene enters the background or earlier. A disconnected window has an unattached scene. An activity configuration change can happen without disconnecting the scene.

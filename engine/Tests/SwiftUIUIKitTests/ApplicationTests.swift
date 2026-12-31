@@ -105,6 +105,9 @@ extension Shared {
             }
             UIWindow.disconnect(from: host.graph)
             UIWindow.disconnect(from: host.graph)
+            #expect(UIApplication.shared.connectedScenes.isEmpty)
+            #expect(UIWindow.of(host.graph).windowScene?.keyWindow == nil)
+            #expect(!UIWindow.of(host.graph).isKeyWindow)
             center.removeObserver(appObserver)
             center.removeObserver(sceneObserver)
             #expect(heard == [

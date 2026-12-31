@@ -109,8 +109,11 @@ open class UIWindow: UIView {
                                                    UIResponder.keyboardFrameEndUserInfoKey: end])
     }
 
-    /// The newest window has the keyboard.
-    open var isKeyWindow: Bool { graph != nil && graph === ViewGraph._live.last }
+    /// Each connected scene has one host window, including in split screen.
+    open var isKeyWindow: Bool {
+        guard let graph, let windowScene, windowScene.activationState != .unattached else { return false }
+        return ViewGraph._live.contains { $0 === graph }
+    }
 
     private weak var firstResponder: UIResponder?
 
@@ -282,5 +285,10 @@ extension UIWindow {
 
 extension UIApplication {
     /// A scene for each window.
-    public var connectedScenes: Set<UIScene> { Set(ViewGraph._live.compactMap { UIWindow.of($0).windowScene }) }
+    public var connectedScenes: Set<UIScene> {
+        Set(ViewGraph._live.compactMap { graph in
+            guard let scene = UIWindow.of(graph).windowScene, scene.activationState != .unattached else { return nil }
+            return scene
+        })
+    }
 }

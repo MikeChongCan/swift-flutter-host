@@ -108,9 +108,12 @@ extension Shared {
             let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
             #expect(scenes.count == 2)
             #expect(Set(scenes.map(\.session.persistentIdentifier)).count == 2)
-            let keys = scenes.flatMap(\.windows).filter(\.isKeyWindow), key = try #require(keys.first)
-            #expect(key.bounds.size == CGSize(width: 500, height: 200) && key === UIWindow.of(second.graph))
-            #expect(key.windowScene?.keyWindow === key && UIWindow.of(first.graph).windowScene?.keyWindow == nil)
+            let keys = scenes.flatMap(\.windows).filter(\.isKeyWindow)
+            #expect(keys.count == 2)
+            let firstKey = UIWindow.of(first.graph)
+            let key = UIWindow.of(second.graph)
+            #expect(firstKey.windowScene?.keyWindow === firstKey)
+            #expect(key.bounds.size == CGSize(width: 500, height: 200) && key.windowScene?.keyWindow === key)
             #expect(key.windowScene?.activationState == .foregroundActive)
             #expect(key.traitCollection.userInterfaceStyle == .light)
             second.graph.setEnvironment { ($0.colorScheme, $0.scenePhase) = (.dark, .background) }
