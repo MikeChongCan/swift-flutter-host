@@ -123,10 +123,11 @@ parent's environment, and an older snapshot keeps its original values.
   ends the one-shot registration even on a model that never changes.
 * Nested tracking merges reads into the enclosing observer. A child must not fire
   the parent or consume a caller's observation when it disappears. Before starting
-  the child's tracking, the engine records the lease as a subscript argument in
-  the enclosing read set. The last reader releases the lease. While the parent
-  still needs this key, the retired child's callback has a stale stamp and only
-  a weak reference to its attribute.
+  the child's tracking, the engine records an independent marker in the enclosing
+  read set. The parent keeps the child's lease until its own tracking ends.
+  If an outside reader still holds the marker, the lease skips the private
+  notification. The marker owns no registrar. A retired callback has a stale
+  stamp and only a weak reference to its attribute.
 * `ObservableObject`: `objectWillChange` invalidates every observing body (SwiftUI semantics).
   On platforms without Combine, `State/CombineShim.swift` provides `ObservableObject`,
   `@Published`, `AnyCancellable`.

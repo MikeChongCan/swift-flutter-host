@@ -47,6 +47,27 @@ struct NestedObservationTests {
         #expect(parent.value == 5)
     }
 
+    @Test func anExternalReadDoesNotOwnItsOwnCancellationKey() {
+        final class Lifetime: Sendable {}
+        weak var kept: Lifetime?
+        func read() {
+            let scope = Subgraph(graph: AttributeGraph())
+            let inner = Model()
+            let child = makeObservedAttribute(scope) { inner.number }
+            let lifetime = Lifetime()
+            kept = lifetime
+            _ = withObservationTracking {
+                child.value
+            } onChange: {
+                withExtendedLifetime(lifetime) {}
+                Issue.record("Destroying the child changed the external observation")
+            }
+            scope.destroy()
+        }
+        read()
+        #expect(kept == nil)
+    }
+
     @Test func retiringAnAttributeIsInvisibleToAnExternalObservation() {
         let scope = Subgraph(graph: AttributeGraph())
         let inner = Model()

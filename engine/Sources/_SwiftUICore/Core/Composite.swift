@@ -43,33 +43,47 @@ func makeBodyAttribute<V, Body>(
 private struct ObservationEnd: Observable, Sendable {
     let registrar = ObservationRegistrar()
     var key: Bool { false }
+    subscript(_ reader: ObservationReader) -> Bool { false }
+    func include(_ reader: ObservationReader) { registrar.access(self, keyPath: \Self.[reader]) }
     func read() { registrar.access(self, keyPath: \.key) }
     func cancel() { registrar.willSet(self, keyPath: \.key) }
 }
 
-private final class ObservationLease: Hashable, Sendable {
-    let end = ObservationEnd()
-    static func == (lhs: ObservationLease, rhs: ObservationLease) -> Bool { lhs === rhs }
+/// Swift merges nested reads into every enclosing observation. Record a
+/// marker in the enclosing read set only. It must not own the registrar
+/// tracked by that same read set, even indirectly through the lease.
+private final class ObservationReader: Hashable, Sendable {
+    static func == (lhs: ObservationReader, rhs: ObservationReader) -> Bool { lhs === rhs }
     func hash(into hasher: inout Hasher) { hasher.combine(ObjectIdentifier(self)) }
-    deinit { end.cancel() }
 }
 
-/// Swift merges nested reads into *every* enclosing observation. A private
-/// key changed on child teardown alone would also fire the parent's callback.
-/// Record the lease as a subscript argument in the enclosing read set only.
-/// That keeps it until those observers also finish. This registrar never
-/// publishes changes and is independent of the cancellation key.
-private struct EnclosingObservation: Observable {
-    subscript(_ lease: ObservationLease) -> Bool { false }
-    func include(_ lease: ObservationLease) {
-        ObservationRegistrar().access(self, keyPath: \Self.[lease])
+@MainActor
+private final class ObservationLease {
+    static var current: ObservationLease?
+    let end = ObservationEnd()
+    private weak var reader: ObservationReader?
+    private var children: [ObservationLease] = []
+
+    init() {
+        let reader = ObservationReader()
+        self.reader = reader
+        end.include(reader)
+        // Retire nested registrations after the parent's read set is gone.
+        Self.current?.children.append(self)
+    }
+
+    deinit {
+        // Never publish into an enclosing observation owned by the caller.
+        if reader == nil { end.cancel() }
     }
 }
 
 @MainActor
 func observingChanges<R>(invalidating attribute: AnyAttribute, _ body: () -> R) -> R {
+    let parent = ObservationLease.current
     let lease = ObservationLease()
-    EnclosingObservation().include(lease)
+    ObservationLease.current = lease
+    defer { ObservationLease.current = parent }
     return withObservationTracking({
         let result = body()
         lease.end.read()
