@@ -58,8 +58,9 @@ struct PresentationFeatureTests {
                     .fileDialogBrowserOptions([.includeHiddenFiles])
             }
         }
-        let host = TestHost(Screen().environment(\._fileDialogs, FileDialogPresenter { request, completion in
+        let host = TestHost(Screen().environment(\._fileDialogs, FileDialogPresenter { request, dismiss, completion in
             requests.append(request)
+            dismiss()
             completion(nil)
         }))
         host.flush()
@@ -67,6 +68,43 @@ struct PresentationFeatureTests {
         let options = requests.first?.options
         #expect(options?.message == "Pick a note" && options?.confirmationLabel == "Use")
         #expect(options?.defaultDirectory?.path == "/tmp" && options?.showsHiddenFiles == true)
+    }
+
+    @Test func fileImporterCanReopenWhileAProviderCopies() throws {
+        struct Screen: View {
+            @State private var showing = false
+            @State private var file = ""
+            var body: some View {
+                VStack {
+                    Button(showing ? "Picking" : "Import") { showing = true }
+                    Text(file)
+                }.fileImporter(isPresented: $showing, allowedContentTypes: [.text]) { result in
+                    file = (try? result.get().lastPathComponent) ?? "error"
+                }
+            }
+        }
+        var dismissals: [@MainActor () -> Void] = []
+        var results: [@MainActor ([URL]?) -> Void] = []
+        let host = TestHost(Screen().environment(\._fileDialogs, FileDialogPresenter { _, dismiss, completion in
+            dismissals.append(dismiss)
+            results.append(completion)
+        }))
+        host.tap("Import")
+        host.flush()
+        try #require(dismissals.count == 1)
+        dismissals[0]()
+        host.flush()
+        try #require(host.texts.contains("Import"))
+        host.tap("Import")
+        host.flush()
+        try #require(dismissals.count == 2)
+        results[0]([URL(fileURLWithPath: "/first")])
+        host.flush()
+        #expect(host.texts.contains("Picking") && host.texts.contains("first"))
+        dismissals[1]()
+        results[1](nil)
+        host.flush()
+        #expect(host.texts.contains("Import") && host.texts.contains("first"))
     }
 
     /// A sheet's toolbar actions show along its bottom edge (as on macOS), follow its state, and stay out of the

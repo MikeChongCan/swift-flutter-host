@@ -137,8 +137,9 @@ public final class ViewGraph: AttributeGraphDelegate {
             if let backend { backend.presentMediaBatch(request, completion: completion) } else { completion(nil) }
         }
         #endif
-        rootEnvironment._fileDialogs = FileDialogPresenter(backend: backend) { [weak backend] request, completion in
-            if let backend { backend.presentFileDialog(request, completion: completion) } else { completion(nil) }
+        rootEnvironment._fileDialogs = FileDialogPresenter(backend: backend) { [weak backend] request, dismiss, completion in
+            guard let backend else { dismiss(); completion(nil); return }
+            backend.presentFileDialog(request, onDismiss: dismiss, completion: completion)
         }
         systemScheme = rootEnvironment.colorScheme
         rootEnvironment.compactRoot()

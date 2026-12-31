@@ -555,6 +555,8 @@ public protocol RenderBackend: PlatformServices {
     func revealFile(_ url: URL)
     /// Shows a native open/save panel; `completion` gets the chosen URLs, or nil when cancelled.
     func presentFileDialog(_ request: FileDialogRequest, completion: @escaping @MainActor ([URL]?) -> Void)
+    /// A provider can still be copying the selection when the system panel closes.
+    func presentFileDialog(_ request: FileDialogRequest, onDismiss: @escaping @MainActor () -> Void, completion: @escaping @MainActor ([URL]?) -> Void)
     /// Shows a file in the system's viewer or in the app that the user has for it (`quickLookPreview`). `completion`: whether it was opened.
     func previewFile(_ file: URL, completion: @escaping @MainActor (Bool) -> Void)
     #if canImport(UniformTypeIdentifiers)
@@ -640,6 +642,12 @@ extension RenderBackend {
     public func usesHostEvent(_ name: String, path: ViewPath) {}
     public func presentFileDialog(_ request: FileDialogRequest, completion: @escaping @MainActor ([URL]?) -> Void) {
         completion(nil)
+    }
+    public func presentFileDialog(_ request: FileDialogRequest, onDismiss: @escaping @MainActor () -> Void, completion: @escaping @MainActor ([URL]?) -> Void) {
+        presentFileDialog(request) { urls in
+            onDismiss()
+            completion(urls)
+        }
     }
 }
 

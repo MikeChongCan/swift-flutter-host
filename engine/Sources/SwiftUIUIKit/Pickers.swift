@@ -17,7 +17,7 @@ extension UIDocumentPickerDelegate {
 
 public enum UIDocumentPickerMode: Int, Sendable { case `import`, open }
 
-/// Opens the system's file dialog when it appears, as `fileImporter` does, and closes its sheet after the answer, as on iOS. A backend without one reports that, and the picker counts as cancelled.
+/// Closes with the system panel. Copying a provider file can outlive the panel.
 open class UIDocumentPickerViewController: UIViewController, SystemController {
     private var request: FileDialogRequest
     private var isAsking = false
@@ -61,10 +61,12 @@ open class UIDocumentPickerViewController: UIViewController, SystemController {
     func show(using backend: any RenderBackend) {
         guard !isAsking else { return }
         isAsking = true
-        backend.presentFileDialog(request) { [self] urls in
+        backend.presentFileDialog(request, onDismiss: { [self] in
             isAsking = false
-            if let urls, !urls.isEmpty { delegate?.documentPicker(self, didPickDocumentsAt: urls) } else { delegate?.documentPickerWasCancelled(self) }
             closeSheet?()
+        }) { [self, delegate] urls in
+            // Keep this presentation's delegate alive if closing the sheet released its coordinator.
+            if let urls, !urls.isEmpty { delegate?.documentPicker(self, didPickDocumentsAt: urls) } else { delegate?.documentPickerWasCancelled(self) }
         }
     }
 }

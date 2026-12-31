@@ -6,11 +6,11 @@ import UniformTypeIdentifiers
 /// Environment hook to the backend's native file panels.
 public struct FileDialogPresenter: @unchecked Sendable {
     weak var backend: (any RenderBackend)? = nil
-    let present: @MainActor (FileDialogRequest, @escaping @MainActor ([URL]?) -> Void) -> Void
+    let present: @MainActor (FileDialogRequest, @escaping @MainActor () -> Void, @escaping @MainActor ([URL]?) -> Void) -> Void
 }
 
 private struct FileDialogsKey: EnvironmentKey {
-    static let defaultValue = FileDialogPresenter { _, completion in completion(nil) }
+    static let defaultValue = FileDialogPresenter { _, dismiss, completion in dismiss(); completion(nil) }
 }
 
 extension EnvironmentValues {
@@ -37,8 +37,7 @@ struct _FileDialogModifier: ViewModifier {
             request.options = options
             if request.options.confirmationLabel == nil { request.options.confirmationLabel = confirmationLabel }
             let presenter = dialogs
-            presenter.present(request) { urls in
-                binding.wrappedValue = false
+            presenter.present(request, { binding.wrappedValue = false }) { urls in
                 completion(urls, presenter.backend)
             }
         }

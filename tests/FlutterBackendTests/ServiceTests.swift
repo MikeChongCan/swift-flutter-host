@@ -328,6 +328,84 @@ extension ServiceTests {
             activityResult(try #require(sent.indices.contains(index) ? sent[index].id : nil), bytes, Int32(bytes.count))
             await withCheckedContinuation { waiting in DispatchQueue.main.async { waiting.resume() } }
         }
+
+        func dismiss(_ index: Int) async throws {
+            let request = try #require(sent.indices.contains(index) ? sent[index] : nil)
+            activityResult(-request.id, nil, 0)
+            await withCheckedContinuation { waiting in DispatchQueue.main.async { waiting.resume() } }
+        }
+    }
+
+    @MainActor @Observable fileprivate final class Imports {
+        var showing = false
+        var answers: [String] = []
+    }
+
+    private struct Importing: View {
+        @Bindable var files: Imports
+
+        var body: some View {
+            Text("Choose")
+                .fileImporter(isPresented: $files.showing, allowedContentTypes: [.text], allowsMultipleSelection: true) { result in
+                    files.answers.append((try? result.get().first?.lastPathComponent) ?? "error")
+                } onCancellation: {
+                    files.answers.append("cancel")
+                }
+        }
+    }
+
+    @Test func dismissingThePickerLetsTheSameImporterOpenBeforeItsCopyFinishes() async throws {
+        let files = Imports(), host = Host(Importing(files: files)), requests = Requests(host)
+        defer { host.session.tearDown() }
+        func open() {
+            files.showing = true
+            _ = host.frame()
+        }
+        open()
+        try await requests.dismiss(0)
+        try #require(!files.showing && files.answers.isEmpty)
+        _ = host.frame()
+        open()
+        try #require(requests.sent.count == 2)
+        try await requests.dismiss(0)
+        try await requests.answer(0, ["/first"])
+        #expect(files.showing && files.answers == ["first"])
+        try await requests.dismiss(1)
+        _ = host.frame()
+        open()
+        try await requests.dismiss(2)
+        try await requests.answer(2, ["/third"])
+        activityResult(requests.sent[1].id, nil, 0) // provider timed out
+        try await requests.answer(1, ["/late"])
+        #expect(!files.showing && files.answers == ["first", "third", "error"])
+        _ = host.frame()
+        open()
+        try await requests.answer(3, [])
+        #expect(!files.showing && files.answers == ["first", "third", "error", "cancel"])
+    }
+
+    @Test func anEarlierDocumentCopyCannotCloseASecondController() async throws {
+        final class Delegate: NSObject, UIDocumentPickerDelegate {
+            var answers: [String] = []
+            func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+                answers.append(contentsOf: urls.map(\.lastPathComponent))
+            }
+            func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) { answers.append("cancel") }
+        }
+        let host = Host(), requests = Requests(host), delegate = Delegate()
+        defer { host.session.tearDown() }
+        _ = UIApplication.shared.connectedScenes
+        let root = try #require((host.session.graph._window as? UIWindow)?.rootViewController)
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.text])
+        picker.delegate = delegate
+        root.present(picker, animated: false)
+        try await requests.dismiss(0)
+        try #require(root.presentedViewController == nil)
+        root.present(picker, animated: false)
+        try await requests.answer(0, ["/old"])
+        #expect(root.presentedViewController === picker && delegate.answers == ["old"])
+        try await requests.answer(1, [])
+        #expect(root.presentedViewController == nil && delegate.answers == ["old", "cancel"])
     }
 
     @Test func shareAnImageWithTheDefaultLabel() async throws {

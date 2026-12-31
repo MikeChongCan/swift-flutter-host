@@ -15,7 +15,7 @@ extension FlutterBackend {
         }
     }
 
-    func documents(_ request: FileDialogRequest, completion: @escaping @MainActor ([URL]?) -> Void) -> Bool {
+    func documents(_ request: FileDialogRequest, onDismiss: @escaping @MainActor () -> Void, completion: @escaping @MainActor ([URL]?) -> Void) -> Bool {
         let folder = request.canChooseDirectories
         let saving = request.kind == .save || request.exportsFolder
         if request.options != FileDialogOptions() { UnsupportedNotes.shared.add("file dialog options") }
@@ -33,7 +33,7 @@ extension FlutterBackend {
         }
         let action = folder ? (saving ? "exportFolder" : "folder") : (saving ? "save" : "open")
         let options = ["mime": types, "name": [name], "multiple": [String(request.allowsMultipleSelection)]]
-        return systemActivity(action, options: options) { values in
+        return systemActivity(action, options: options, onDismiss: onDismiss) { values in
             guard let values else { return completion([]) }
             if values.isEmpty { return completion(nil) }
             if saving { completion(values.compactMap { URL(string: $0) }) }

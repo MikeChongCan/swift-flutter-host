@@ -1102,8 +1102,12 @@ public final class FlutterBackend: RenderBackend {
 
     public func revealFile(_ url: URL) { report("revealFile", nil) }
     public func presentFileDialog(_ request: FileDialogRequest, completion: @escaping @MainActor ([URL]?) -> Void) {
-        if documents(request, completion: completion) { return }
+        presentFileDialog(request, onDismiss: {}, completion: completion)
+    }
+    public func presentFileDialog(_ request: FileDialogRequest, onDismiss: @escaping @MainActor () -> Void, completion: @escaping @MainActor ([URL]?) -> Void) {
+        if documents(request, onDismiss: onDismiss, completion: completion) { return }
         report("file dialog", nil)
+        onDismiss()
         completion(nil)
     }
     public func share(_ items: [Any]) { _presentShare(items) { [weak self] in if $0 == nil { self?.report("share", nil) } } }
