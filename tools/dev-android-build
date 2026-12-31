@@ -45,6 +45,7 @@ if [ "$2" = swift ]; then
     trap - EXIT
   fi
   compile "$scratch" "$out"
+  python3 tools/android-bundles.py pack "$products" "$out/resources"
   if [ "$name" = gate0 ]; then
     clean=$(mktemp -d "$work/clean.XXXXXXXX")
     trap 'rm -rf "$clean"' EXIT
@@ -65,7 +66,14 @@ hash() { if command -v sha256sum >/dev/null; then sha256sum; else shasum -a 256;
 apk=$out/app-debug.apk
 stamp=$apk.sha256
 test -s "$out/libc++_shared.so"
-key=$({ cat apk-inputs "$out/libc++_shared.so" && flutter --version --machine; } | hash)
+assets=$out/resources/android/app/src/main/assets/swift-host-bundles
+key=$({
+  cat apk-inputs "$out/libc++_shared.so"
+  for archive in "$assets"/*.zip; do
+    if [ -f "$archive" ]; then basename "$archive"; fi
+  done
+  flutter --version --machine
+} | hash)
 if [ -f "$apk" ] && [ -f "$stamp" ] && [ "$(cat "$out/key" 2>/dev/null)" = "$key" ] && [ "$(hash < "$apk")" = "$(cat "$stamp")" ]; then
   echo "Unchanged Android host, skipping Gradle"
   exit 0
@@ -91,6 +99,10 @@ mv "$gradle.tmp" "$gradle"
 libs=$app/android/app/src/main/jniLibs/arm64-v8a
 mkdir -p "$libs"
 cp "$out/$lib" "$out/libc++_shared.so" "$libs/"
+if [ -d "$assets" ]; then
+  mkdir -p "$app/android/app/src/main/assets"
+  cp -R "$assets" "$app/android/app/src/main/assets/"
+fi
 tools/android-apk "$app" debug
 built=$app/build/app/outputs/flutter-apk/app-debug.apk
 aapt=$(find "$ANDROID_HOME/build-tools" -name aapt | sort -V | tail -1)

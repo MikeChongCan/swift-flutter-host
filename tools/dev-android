@@ -19,7 +19,7 @@ def snapshot(name, destination):
     base = APPS[name]
     paths = ["Package.swift", "Sources", "engine", "hostnet", "flutter", "cli/versions.env",
              "tools/android-build.sh", "tools/android-abi.sh", "tools/android-foundation-links.json", "tools/android-link.py",
-             "tools/android-check", "tools/android-apk", "tools/dev-android-build",
+             "tools/android-bundles.py", "tools/android-check", "tools/android-apk", "tools/dev-android-build",
              base + "/app", base + "/swift"]
     if name == "todo":
         paths += ["examples/todo/Packages", "tools/prebuilt-modules/Package.resolved"]

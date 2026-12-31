@@ -112,6 +112,7 @@ jobs:
       - run: sudo apt-get -qq update && sudo apt-get -qq install -y librsvg2-bin
       - run: python3 tests/tools/apk_size_test.py
       - run: python3 tests/tools/android_link_test.py
+      - run: python3 tests/tools/android_bundles_test.py
       - run: python3 tests/tools/android_dex_test.py
       - run: python3 tests/tools/dev_android_test.py
       - run: python3 tests/tools/image_assets_test.py
@@ -140,6 +141,7 @@ jobs:
       - run: swift test --package-path addons/PostHog
       - run: swift test --package-path data
       - run: tests/foundation/check-defaults
+      - run: tests/foundation/check-bundles
       - run: tests/foundation/check-no-link
       # Android uses the same FoundationNetworking task APIs. Gate 0 also exercises the Android plugin.
       - name: Web requests

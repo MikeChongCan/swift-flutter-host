@@ -35,6 +35,7 @@ class JobSelectionTests(unittest.TestCase):
             "tests/tools/android_permission_test.sh": {"prebuilt-android"},
             "tests/tools/android_transfers_test.sh": {"prebuilt-android"},
             "tests/tools/NotificationRecurrenceTest.java": {"prebuilt-android"},
+            "tests/tools/PackageResourcesTest.java": {"prebuilt-android"},
             "tests/backup/BackupPolicyTest.java": {"prebuilt-android"},
             "tests/system-gestures/GestureExclusionRegionTest.java": {"prebuilt-android"},
             "tests/hello/baseline-bytes": {"use-android", "consumer", "prebuilt-android", "tools"},

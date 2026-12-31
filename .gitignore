@@ -12,6 +12,7 @@ build/
 local.properties
 GeneratedPluginRegistrant.java
 jniLibs/
+**/android/app/src/main/assets/swift-host-bundles/
 captures/
 target/
 /examples/todo/flutter/framework/

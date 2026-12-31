@@ -4,7 +4,7 @@ cd "$(dirname "$0")/../.."
 probe_dir=$(mktemp -d)
 trap 'rm -rf "$probe_dir"' EXIT
 flags=()
-while read -r flag; do flags+=(-Xlinker "$flag"); done < <(awk -F\" '/UserDefaults|--wrap=_?CF/ {print $2}' tools/android-foundation-links.json)
+while read -r flag; do flags+=(-Xlinker "$flag"); done < <(awk -F\" '/UserDefaults|--wrap=CFURL|--wrap=CFPreferences|--wrap=_CFProcess/ {print $2}' tools/android-foundation-links.json)
 clang -Werror -Wall -DFOUNDATION_DEFAULTS_TEST -DSWIFTUI_STATIC_RUNTIME -c \
     engine/Sources/CAndroidPreferences/preferences.c -o "$probe_dir/preferences.o"
 cat > "$probe_dir/expected" <<'EXPECTED'

@@ -17,3 +17,4 @@ done
 flutter build apk "--$mode" --target-platform "$android_flutter" "$@"
 ls -l build/app/outputs/flutter-apk/
 SWF_ANDROID_ABI=$android_abi "$tools/android-check" "build/app/outputs/flutter-apk/$apk"
+python3 "$tools/android-bundles.py" verify . "build/app/outputs/flutter-apk/$apk"

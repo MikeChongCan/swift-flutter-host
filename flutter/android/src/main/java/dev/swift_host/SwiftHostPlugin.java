@@ -215,6 +215,9 @@ public final class SwiftHostPlugin implements FlutterPlugin, ActivityAware {
   /** Set the app's private directories and locale before Swift starts. */
   private static void setProcessEnvironment(Context context) {
     try {
+      java.io.File resources = PackageResources.install(context.getNoBackupFilesDir(),
+          context.getAssets().list(PackageResources.DIRECTORY), context.getAssets()::open);
+      if (resources != null) Os.setenv("SWIFT_HOST_PACKAGE_RESOURCES", resources.getAbsolutePath(), true);
       String home = context.getFilesDir().getAbsolutePath();
       Os.setenv("SWIFT_HOST_APPLICATION_ID", context.getPackageName(), true);
       Os.setenv("SWIFT_HOST_NO_BACKUP", context.getNoBackupFilesDir().getAbsolutePath(), true);
@@ -223,7 +226,7 @@ public final class SwiftHostPlugin implements FlutterPlugin, ActivityAware {
       Os.setenv("TMPDIR", context.getCacheDir().getAbsolutePath(), false);
       LocaleList locales = context.getResources().getConfiguration().getLocales();
       if (!locales.isEmpty()) Os.setenv("SWIFT_HOST_LOCALE", locales.get(0).toLanguageTag(), true);
-    } catch (ErrnoException error) {
+    } catch (ErrnoException | java.io.IOException error) {
       throw new IllegalStateException(error);
     }
   }

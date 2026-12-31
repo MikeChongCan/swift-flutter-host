@@ -2,7 +2,37 @@
 
 On Android and Linux, the framework reads the `.strings` and `.stringsdict` tables that Xcode makes from a String Catalog. It can also read a version 1.0 `.xcstrings` file in the root of a bundle's resource directory. Use one file per table, such as `Localizable.xcstrings` or `Messages.xcstrings`. The framework uses the compiled entry first if the bundle contains both forms.
 
-On Linux, a Swift package can declare `.copy("Localizable.xcstrings")` and pass `.module` as the bundle. The Android Swift build copies native libraries into the app. To use separate catalog files on Android, the app must ship the bundle, make it available on disk and pass its URL or `Bundle` to the localized string API.
+## Swift package resources
+
+For a raw table at `Sources/Library/Resources/Localizable.xcstrings`, put
+`resources: [.copy("Resources/Localizable.xcstrings")]` on the `Library` target.
+Copy the file itself so it lands at the root of the resource bundle. Xcode can
+keep processing the original catalog for the iPhone target. Use the package
+bundle at the call site, for example `Text("departure", bundle: .module)`.
+
+Linux uses the resource directory next to the built product. With Android
+tools that include `tools/android-bundles.py`, run `android-swift` after each
+resource edit. It reads the Swift Build plan and packages the bundles of the
+linked targets under `app/android/app/src/main/assets/swift-host-bundles/`.
+Keep that generated directory out of version control. A separate Gradle
+builder needs both this directory and `jniLibs/`. The `android-apk` tool
+compares the staged resource archive with the copy in the finished APK.
+
+At first launch the plugin expands the archive in private storage excluded
+from backups. Later launches reuse the installed version. When present, this
+directory is the main bundle's resource directory so the generated
+`Bundle.module` accessor finds its own bundle. The app's bundle URL and
+identity stay the same. This path serves ordinary Swift package files. For
+`.xcassets` images follow [Pictures and symbols](images-and-symbols.md).
+
+**The published v0.3.0 Android archive only copies native libraries.** A
+successful link with that version can leave the package bundle on the build
+host. The generated `Bundle.module` accessor can then terminate the app on
+first use. Upgrade the tools, Flutter plugin and native framework together
+for automatic delivery. If the app already installs a bundle itself, pass
+its on-device URL or `Bundle` explicitly.
+
+## Choosing a translation
 
 The portable reader accepts strings, cardinal plurals, plural substitutions and the `other` device variant. An unrecognized catalog version or a variation with no supported default writes a diagnostic. Android and Linux use the Foundation ICU data for decimal plural forms. Plural selection keeps the full precision of whole numbers. An explicit `zero` form applies to an integer zero.
 

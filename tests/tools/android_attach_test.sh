@@ -4,8 +4,12 @@ set -eu
 cd "$(dirname "$0")/../.."
 dir=$(mktemp -d)
 trap 'rm -rf "$dir"' EXIT
+resources=flutter/android/src/main/java/dev/swift_host/PackageResources.java
+javac -encoding UTF-8 -d "$dir" "$resources" tests/tools/PackageResourcesTest.java
+LC_ALL=C.UTF-8 java -cp "$dir" dev.swift_host.PackageResourcesTest "$dir"
 for variant in debug packaged; do
 {
+  sed -n '/^import /p' "$resources"
   cat <<'JAVA'
 import java.io.File;
 import java.util.Locale;
@@ -128,12 +132,25 @@ class SwiftHostPlugin {
     static final int FLAG_DEBUGGABLE = 2;
     int flags = FLAG_DEBUGGABLE;
   }
+  static File noBackup;
+  static class Assets {
+    String[] list(String name) { return new String[] {"a".repeat(64) + ".zip"}; }
+    InputStream open(String name) throws IOException {
+      var output = new java.io.ByteArrayOutputStream();
+      try (var zip = new java.util.zip.ZipOutputStream(output)) {
+        zip.putNextEntry(new ZipEntry("Notes_Routes.bundle/Record.txt"));
+        zip.write(7);
+      }
+      return new java.io.ByteArrayInputStream(output.toByteArray());
+    }
+  }
   static class Context {
+    Assets getAssets() { return new Assets(); }
     final ApplicationInfo info = new ApplicationInfo();
     ApplicationInfo getApplicationInfo() { return info; }
     String getPackageName() { return "dev.gate.preferences"; }
     File getFilesDir() { return new File("."); }
-    File getNoBackupFilesDir() { return new File("no-backup"); }
+    File getNoBackupFilesDir() { return noBackup; }
     File getCacheDir() { return new File("cache"); }
     Resources getResources() { return new Resources(); }
   }
@@ -191,13 +208,14 @@ JAVA
     static void prepare(Object context) {}
     static void watch(Object context) {}
   }
-  static String overridePath, environment, loadedLog, localeTag, applicationId;
+  static String overridePath, environment, loadedLog, localeTag, applicationId, resourcesPath;
   static int packagedLoads, overrideLoads;
   static boolean rejectOverride;
   static class ErrnoException extends Exception {}
   static class Os {
     static void setenv(String name, String value, boolean replace) throws ErrnoException {
       if (name.equals("HOME")) folders++;
+      if (name.equals("SWIFT_HOST_PACKAGE_RESOURCES")) resourcesPath = value;
       if (name.equals("SWIFT_HOST_APPLICATION_ID")) applicationId = value;
       if (name.equals("SWIFT_HOST_LOCALE")) {
         localeWrites++;
@@ -214,6 +232,8 @@ JAVA
     static void loadLibrary(String name) {
       if (!"dev.gate.preferences".equals(applicationId)) throw new AssertionError("defaults domain missing at native load");
       if (!"pt-BR".equals(localeTag)) throw new AssertionError("locale missing at native load");
+      if (!new File(resourcesPath, "Notes_Routes.bundle/Record.txt").isFile())
+        throw new AssertionError("Swift package resources missing at native load");
       packagedLoads++;
     }
     static void load(String path) {
@@ -228,6 +248,7 @@ JAVA
   static class TextChannel { static void engineEnded(long id) {} static void register() { registrations++; } }
   static class Notifications extends Activities { static void attach(ActivityPluginBinding binding) {} static void refresh(Object context) { refreshes++; } }
 JAVA
+  sed -n '/^final class PackageResources /,$p' "$resources" | sed 's/^final class /static final class /'
   sed -n '/^public final class SwiftHostPlugin /,/^  private static String libraryName(/ {
     /^public final class/d
     /^  private static String libraryName(/d
@@ -241,6 +262,7 @@ JAVA
     sed 's/^final class SwiftLibraryLoader /static final class SwiftLibraryLoader /'
   cat <<'JAVA'
   public static void main(String[] args) throws Exception {
+    noBackup = new File(args[1], "no-backup");
     boolean enabled = args[2].equals("enabled");
     boolean tasks = args[3].equals("enabled");
     taskClass = tasks ? BackgroundTasks.class.getName() : "MissingTasks";

@@ -38,6 +38,10 @@ for lib in "$libs"/*.so; do
       echo "error: $name has no verified UserDefaults link. Remove -Xlinker --defsym=__real_CFURLCreateWithFileSystemPathRelativeToBase=CFURLCreateWithFileSystemPathRelativeToBase from Package.swift if present and rebuild with the current Android tools."
       failed=1
     fi
+    if ! grep -Fxq __wrap_CFBundleCopyResourcesDirectoryURL "$work/exports"; then
+      echo "error: $name lacks the Swift package resource hook. Rebuild with the matching Android framework and tools."
+      failed=1
+    fi
     for hook in __wrap_CFURLCreateWithFileSystemPathRelativeToBase __wrap_CFPreferencesSetAppValue __wrap__CFProcessNameString; do
       if ! grep -Fxq "$hook" "$work/exports"; then
         echo "error: $name lacks the UserDefaults hook $hook"

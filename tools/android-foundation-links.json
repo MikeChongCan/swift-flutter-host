@@ -4,6 +4,7 @@
     "extraCLIOptions": [
       "--wrap=CFURLCreateWithFileSystemPathRelativeToBase",
       "--wrap=CFPreferencesSetAppValue",
+      "--wrap=CFBundleCopyResourcesDirectoryURL",
       "--wrap=_CFProcessNameString",
       "--wrap=$s10Foundation10UnitLengthC5milesACvgZ",
       "--wrap=$s20FoundationEssentials3URLV0A0E17setResourceValuesyyAD011URLResourceF0VKF",
