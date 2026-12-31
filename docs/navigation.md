@@ -27,6 +27,14 @@ state and supplies it to a new graph for the same scene. Ordinary `@State`
 does not survive process death. Use a file or database for large data or
 anything needed after a force stop, task removal, or clearing the app's data.
 
+For a typed path, store the array of Codable values. For a mixed
+`NavigationPath`, save its optional `codable` representation and reopen it
+with `NavigationPath(saved)`. A non-Codable element makes the representation
+nil. Register a `navigationDestination(for:)` for each stored type. Use
+module-level types with stable names and encodings. Local and private types
+can have different runtime names in another process. When a type or its
+encoding changes, migrate the saved representation or start a new path.
+
 Set `android:launchMode="singleTop"` on the Flutter launcher activity. When
 that activity is at the top of its retained task, Android opens the same activity
 record even if the original launch came from a link or a test intent. After the

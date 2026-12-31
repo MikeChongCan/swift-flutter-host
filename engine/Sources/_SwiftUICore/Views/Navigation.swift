@@ -92,6 +92,57 @@ public struct NavigationPath: Equatable {
     public mutating func removeLast(_ k: Int = 1) { elements.removeLast(Swift.min(k, elements.count)) }
 }
 
+// The app supplies the concrete type when it registers a destination.
+// Keep the encoded element until then, including across an additional save.
+private struct SavedDestination: Hashable, CustomStringConvertible {
+    let typeName: String
+    let json: String
+    var description: String { typeName }
+}
+
+extension NavigationPath {
+    public struct CodableRepresentation: Codable, Equatable {
+        fileprivate let elements: [AnyHashable]
+        fileprivate init(_ elements: [AnyHashable]) { self.elements = elements }
+
+        public init(from decoder: any Decoder) throws {
+            var input = try decoder.unkeyedContainer()
+            var values: [AnyHashable] = []
+            while !input.isAtEnd {
+                let name = try input.decode(String.self)
+                let value = try input.decode(String.self)
+                values.append(SavedDestination(typeName: name, json: value))
+            }
+            elements = values.reversed()
+        }
+
+        public func encode(to encoder: any Encoder) throws {
+            // SwiftUI stores the top page first, one type name and one JSON string per page.
+            var output = encoder.unkeyedContainer()
+            let json = JSONEncoder()
+            for element in elements.reversed() {
+                if let saved = element.base as? SavedDestination {
+                    try output.encode(saved.typeName)
+                    try output.encode(saved.json)
+                } else if let value = element.base as? any Encodable {
+                    try output.encode(String(reflecting: type(of: element.base)))
+                    try output.encode(String(decoding: json.encode(value), as: UTF8.self))
+                } else {
+                    throw EncodingError.invalidValue(element, .init(codingPath: encoder.codingPath,
+                                                                   debugDescription: "Cannot encode navigation value"))
+                }
+            }
+        }
+    }
+
+    public var codable: CodableRepresentation? {
+        guard elements.allSatisfy({ $0.base is SavedDestination || $0.base is any Codable }) else { return nil }
+        return CodableRepresentation(elements)
+    }
+
+    public init(_ codable: CodableRepresentation) { elements = codable.elements }
+}
+
 /// Destination builders registered by `.navigationDestination(for:)`, keyed by value type.
 /// A prefilled path can evaluate its ForEach items before the root installs its
 /// modifiers. Observe registration so a missing builder is retried in that update.
@@ -105,15 +156,24 @@ final class NavigationDestinations {
         let style: NavigationTransitionStyle
     }
 
-    var builders: [ObjectIdentifier: Attribute<(Any) -> AnyView>] = [:]
+    var builders: [ObjectIdentifier: (type: Any.Type, body: Attribute<(Any) -> AnyView>)] = [:]
     @ObservationIgnored var direct: [AnyHashable: AnyView] = [:]
     private var transitions: [Int: TransitionRecord] = [:]
 
     func view(for value: AnyHashable) -> AnyView? {
         if let direct = direct[value] { return direct }
         let base = value.base
+        if let saved = base as? SavedDestination {
+            guard let builder = builders.values.first(where: { String(reflecting: $0.type) == saved.typeName }) else { return nil }
+            guard let type = builder.type as? any Decodable.Type,
+                  let decoded = try? JSONDecoder().decode(type, from: Data(saved.json.utf8)) else {
+                UnsupportedNotes.shared.add("NavigationPath: cannot decode a saved destination")
+                return nil
+            }
+            return builder.body.value(decoded)
+        }
         let key = ObjectIdentifier(type(of: base))
-        return builders[key]?.value(base)
+        return builders[key]?.body.value(base)
     }
 
     func transition(for value: AnyHashable, at index: Int) -> NavigationTransitionStyle {
@@ -536,7 +596,7 @@ public struct _NavigationDestinationModifier<D: Hashable, Destination: View>: Vi
             return { value in AnyView(make(value as! D)) }
         }
         if let context = AnyAttribute.withoutDependencies({ environment.value.navigationContext }) {
-            context.destinations.builders[ObjectIdentifier(D.self)] = builder
+            context.destinations.builders[ObjectIdentifier(D.self)] = (D.self, builder)
         }
         return body(inputs)
     }
