@@ -126,6 +126,14 @@ parent's environment, and an older snapshot keeps its original values.
   the old stamp, including for notifications already queued. Each engine observation reads
   a private cancellation key. Releasing its lease publishes a change to that key, which
   ends the one-shot registration even on a model that never changes.
+* The lease starts before the body, even when it reads no model. Swift evaluates
+  the lazy `onChange` argument after it finishes collecting reads. Adding the key
+  there leaves the body's registration on the model and can notify an enclosing
+  app observer on removal. In a test with 1,000 removals on a quiet model, all
+  1,000 late registrations survived until a model write. Reading the key with
+  the body left none. This has a fixed cost. In alternating Mac release runs,
+  forcing an empty body took a median 1.92 µs with the current lifetime checks
+  and 0.18 µs before leases. These timings exclude layout and rendering.
 * Nested tracking merges reads into the enclosing observer. A child must not fire
   the parent or consume a caller's observation when it disappears. The engine
   marks each read set with its cancellation key. Swift keeps the first copy of
