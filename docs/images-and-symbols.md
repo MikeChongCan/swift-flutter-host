@@ -2,10 +2,12 @@
 
 ## Asset catalog pictures (`Image("name")`)
 
-Xcode asset catalogs (`.xcassets`) are converted into files that Flutter can load with `tools/image-assets`:
+For a prebuilt archive, run this from the folder containing `framework/` and `app/`.
+Here `Art/` contains one or more `.xcassets` directories. From a source checkout
+the same tool is `tools/image-assets`.
 
 ```sh
-tools/image-assets <folder with .xcassets> <flutter-app>/assets/swift_images
+framework/tools/image-assets Art app/assets/swift_images
 ```
 
 The tool writes the image files and an `index.json` with each picture's size in points, scale files, and template intent.
@@ -18,7 +20,7 @@ The tool writes the image files and an `index.json` with each picture's size in 
        - assets/swift_images/
    ```
 
-2. Load the catalog before attaching Swift, because Swift needs image sizes before its first layout:
+2. Use `Future<void> main() async` and load the catalog before attaching Swift. Swift needs image sizes before its first layout.
 
    ```dart
    final images = await ImageCatalog.load();

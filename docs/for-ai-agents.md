@@ -1,13 +1,13 @@
 # For AI agents
 
-Instructions for an AI coding agent building a small Android arm64 release APK from a SwiftUI view using the **prebuilt canary archive**, on a clean **Linux x64** computer or a **Mac with an Apple chip**.
+Instructions for an AI coding agent building a small Android arm64 release APK from a SwiftUI view using the **prebuilt Android archive**, on a clean **Linux x64** computer or a **Mac with an Apple chip**.
 
 ## Rules
 
 1. **Check before installing.** Inspect what is already installed (`swift --version`, `flutter --version`, `java -version`, `$ANDROID_HOME`, `$ANDROID_NDK_HOME`, `$SWIFT_SDKS`). **Ask the user before installing anything system-wide** (including Ubuntu `apt-get` packages).
-2. **Ask before accepting licences and extra downloads.** `sdkmanager` requires accepting Google's Android SDK licence terms, and Gradle then downloads Android Build-Tools 36, Platform 36, and Platform-Tools automatically. Get the user's approval for those terms and downloads before running them.
+2. **Ask before accepting licences and extra downloads.** `sdkmanager` requires accepting Google's Android SDK licence terms. The setup command downloads Android Build-Tools 36, Platform 36, Platform-Tools and the NDK. Get the user's approval for those terms and downloads before running them.
 3. **Exact versions only.** Prebuilt Swift modules work only with the exact compiler release that built them. On a Mac, Xcode's Swift does not work.
-4. **Never hide unsupported APIs.** If a SwiftUI view, modifier, or third-party SDK is missing or reported, tell the user plainly. If you write a temporary stand-in function, call `UnsupportedNotes.shared.add("<name>")` (see [SDKs of other companies](other-sdks.md)).
+4. **Never hide unsupported APIs.** If a SwiftUI view, modifier, or third-party SDK is missing or reported, tell the user plainly. Keep vendor integrations in the app and report any missing behavior. See [SDKs of other companies](other-sdks.md).
 5. **Be honest about what you checked.** Never claim the app ran on a phone unless you actually installed and ran it on a device and observed the output. State clearly what passed (for example: Swift built, `android-check` passed, release APK built, not run on a phone).
 6. **Do not compile the framework.** When using a prebuilt archive, do not add `swift-flutter-host` to `Package.swift` or clone the engine to compile it.
 
@@ -15,38 +15,41 @@ Instructions for an AI coding agent building a small Android arm64 release APK f
 
 All install commands, download URLs, SHA-256 checksums, `PATH` exports, Ubuntu 24.04 system packages, Java 17, Flutter 3.50.1, `ANDROID_HOME` command-line tools, Swift 6.4.4, Swift Android SDK 6.4.4, and Android NDK `30.0.16248370` are in [Get started on Android](get-started-android.mdoc#set-up-the-tools). Follow that section instead of guessing tool versions or paths.
 
-## 1. Workspace layout and canary archive
+## 1. Workspace layout and archive
 
 Keep `framework/`, `swift/`, and `app/` side by side in one workspace directory, and run all commands below from that parent directory:
 
 ```text
 workspace/
-├── framework/   # unpacked prebuilt canary archive
+├── framework/   # unpacked Android archive
 ├── swift/       # Swift package with your SwiftUI view
 └── app/         # Flutter Android host app
 ```
 
-Download both the archive and `SHA256SUMS` from the `canary` release and verify the checksum:
+Use the release the user requested. For an exact v0.3.0 build, run this in a fresh workspace. For a moving build use `tag=canary`. The tag may contain a leading `v`. The archive file name omits it.
 
 ```sh
-base=https://github.com/MikeChongCan/swift-flutter-host/releases/download/canary
-archive=swift-flutter-host-canary-android-arm64-swift6.4.4.tar.gz
-curl -fsSL -O "$base/$archive"
-curl -fsSL -O "$base/SHA256SUMS"
-shasum -a 256 -c SHA256SUMS --ignore-missing
+(
+  set -eu
+  tag=v0.3.0
+  version=${tag#v}
+  base=https://github.com/MikeChongCan/swift-flutter-host/releases/download/$tag
+  archive=swift-flutter-host-$version-android-arm64-swift6.4.4.tar.gz
+  curl -fLsS -O "$base/$archive"
+  curl -fLsS -O "$base/SHA256SUMS"
+  awk -v file="$archive" '$2 == file { print }' SHA256SUMS > android.sha256
+  if command -v sha256sum >/dev/null; then
+    sha256sum -c android.sha256
+  else
+    shasum -a 256 -c android.sha256
+  fi
+  mkdir framework
+  tar xzf "$archive" --strip-components 1 -C framework
+  cat framework/manifest.json
+)
 ```
 
-(On Linux without `shasum`, use `sha256sum -c --ignore-missing SHA256SUMS`.)
-
-**If the checksum fails:** `canary` is replaced whenever `main` passes CI and may have changed while you were downloading. Download **both** `$archive` and `SHA256SUMS` again and re-verify before unpacking.
-
-Unpack into `framework/`:
-
-```sh
-mkdir -p framework
-tar xzf "$archive" --strip-components 1 -C framework
-cat framework/manifest.json
-```
+Stop on a checksum failure. If canary changed during the download, fetch both files again. Record the version and commit from the manifest for the handoff. Keep the Flutter plugin, native framework and tools from the same archive.
 
 ## 2. Reference model in the repository
 
@@ -54,7 +57,9 @@ CI builds a consumer app from `tests/prebuilt/` (`tests/prebuilt/make-consumer`,
 
 ## 3. Minimal app layout
 
-For a new small app with library name `myapp`:
+Use `myapp` for the library product and manifest value, `MyApp` for the Swift target and `myapp_setup` for the C entry point in both Swift and Dart. Avoid calling any module `Android` because the SDK uses that name.
+
+For a port, follow [An existing iOS app](existing-ios-app.md#android-bridge-package) for a separate bridge target, localized resources, asset loading and notification permissions. With the published v0.3.0 tools, a successful Swift build can leave package resources on the build host. Check [String Catalogs](string-catalogs.md#swift-package-resources) before using `Bundle.module`.
 
 ### `swift/Package.swift`
 
@@ -129,7 +134,7 @@ public func myapp_setup() {
 Create a Flutter Android project (`flutter create --platforms=android app`), then make these changes:
 
 1. **Delete `app/test/widget_test.dart`** (generated by `flutter create`; it references the template `MyApp` and will not compile once `main.dart` is replaced).
-2. **`app/pubspec.yaml`**: add `swift_host`:
+2. Add `swift_host` under the existing `dependencies` key in `app/pubspec.yaml`. Keep the other dependencies.
    ```yaml
    dependencies:
      flutter:
@@ -137,7 +142,7 @@ Create a Flutter Android project (`flutter create --platforms=android app`), the
      swift_host:
        path: ../framework/flutter
    ```
-3. **`app/android/app/build.gradle.kts`**: set `minSdk = 28` and `ndkVersion = "30.0.16248370"` (Java 17 for `compileOptions` and `jvmTarget`). Note: a default Flutter release build signs with the debug key and uses `com.example.app`; remind the user to change both before publishing.
+3. **`app/android/app/build.gradle.kts`**: set `minSdk = 28` and `ndkVersion = "30.0.16248370"` with the generated Java 17 compile options. Flutter 3.50.1 can generate a file without a separate Kotlin `jvmTarget` setting. The default release uses the debug key and `com.example.app`. Change both before publishing.
 4. **`app/android/app/src/main/AndroidManifest.xml`**: inside `<application>`, add:
    ```xml
    <meta-data android:name="dev.swift_host.library" android:value="myapp" />
@@ -164,11 +169,17 @@ Run from the parent folder above `framework/`, `swift/`, and `app/`:
 ```sh
 framework/tools/android-swift swift app
 framework/tools/android-apk app release
-unzip -l app/build/app/outputs/flutter-apk/app-release.apk | grep lib/arm64-v8a/libmyapp.so
+apk=app/build/app/outputs/flutter-apk/app-release.apk
+unzip -l "$apk" | grep lib/arm64-v8a/libmyapp.so
+framework/tools/android-dex --transfers "$apk"
+(cd app && flutter analyze --no-pub)
 ```
 
 - `android-swift` builds `libmyapp.so`, copies it and `libc++_shared.so` into `app/android/app/src/main/jniLibs/arm64-v8a/`, strips them, and runs `android-check`.
 - `android-apk` runs `flutter pub get`, builds `app-release.apk` for `android-arm64`, and runs `android-check` on the APK to verify every needed symbol exists in packed libraries or Android 9 system libraries.
+
+- `android-dex` checks the final manifest and DEX after shrinking. `--transfers` matches the default manual app. With `swiftHostBackgroundTransfers=false` and no background tasks use `--foreground-only`. The CLI starter sets this property. Inspect the release manifest for permissions needed by the app, including `POST_NOTIFICATIONS` for local reminders and `INTERNET` for network requests.
+- Record the APK path, ABI and checksum separately from any device evidence. On a phone, cold launch, check the first interactive view, edit data, restart and check persistence. For a translated app check a second language.
 
 ## More pages
 

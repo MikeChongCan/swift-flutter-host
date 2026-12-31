@@ -32,6 +32,100 @@ first use. Upgrade the tools, Flutter plugin and native framework together
 for automatic delivery. If the app already installs a bundle itself, pass
 its on-device URL or `Bundle` explicitly.
 
+## One table with v0.3.0
+
+Only for an app pinned to v0.3.0, here is a working alternative for one raw
+catalog used by `Text`. Use the [bridge package](existing-ios-app.md#android-bridge-package)
+with an Android copy of `AppViews`. Replace the resource declaration on that
+target with `exclude: ["Resources"]` to avoid SwiftPM generating a second
+accessor. Keep iOS unchanged.
+
+Copy the file after each edit. Add `- assets/Localizable.xcstrings` underneath
+`flutter` → `assets` in `app/pubspec.yaml`.
+
+```sh
+mkdir -p app/assets
+cp swift/Sources/AppViews/Resources/Localizable.xcstrings app/assets/
+```
+
+Add `swift/Sources/AppViews/AndroidResources.swift` in the Android copy.
+The initializer creates a real, file-backed bundle before the first view
+reads the optional `.module` argument of `Text`.
+
+```swift
+import Foundation
+
+public enum AppResources {
+    static let directory = FileManager.default.temporaryDirectory
+        .appendingPathComponent("AppViews.bundle", isDirectory: true)
+
+    public static func install(_ catalog: Data) throws {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let table = directory.appendingPathComponent("Localizable.xcstrings")
+        if (try? Data(contentsOf: table)) != catalog {
+            try catalog.write(to: table, options: .atomic)
+        }
+        guard Bundle.module != nil else { throw CocoaError(.fileReadUnknown) }
+    }
+}
+
+extension Bundle {
+    static let module = Bundle(url: AppResources.directory)
+}
+```
+
+In `MobileBridge/Exports.swift` keep the imports and replace the setup function.
+
+```swift
+@_cdecl("myapp_setup")
+public func myapp_setup(_ bytes: UnsafePointer<UInt8>, _ size: Int32) -> Int32 {
+    do {
+        try AppResources.install(Data(bytes: bytes, count: Int(size)))
+    } catch {
+        print("Could not load the language catalog. \(error)")
+        return 0
+    }
+    MainActor.assumeIsolated {
+        Session.makeScene = { _, backend in
+            ViewGraph(rootView: RootView(), backend: backend)
+        }
+    }
+    return 1
+}
+```
+
+The Dart and Swift signatures must change together. Add
+`import 'package:flutter/services.dart';` to the host app, use
+`Future<void> main() async` and replace the original lookup and call with
+the following lines after opening `native` and before `SwiftHost.attach`.
+The `swift_host` package provides `allocate` and `free`.
+
+```dart
+final setup = native.library.lookupFunction<
+  Int32 Function(Pointer<Uint8>, Int32), int Function(Pointer<Uint8>, int)
+>('myapp_setup');
+final catalog = await rootBundle.load('assets/Localizable.xcstrings');
+final bytes = allocate<Uint8>(catalog.lengthInBytes);
+try {
+  bytes.asTypedList(catalog.lengthInBytes).setAll(0, Uint8List.sublistView(catalog));
+  if (setup(bytes, catalog.lengthInBytes) != 1) {
+    runApp(const Directionality(
+      textDirection: TextDirection.ltr,
+      child: Text('Could not load the language catalog.'),
+    ));
+    return;
+  }
+} finally {
+  free(bytes);
+}
+```
+
+Rebuild both halves and make sure the APK contains
+`assets/flutter_assets/assets/Localizable.xcstrings`. When upgrading to
+automatic bundle delivery, restore the resource declaration, remove the
+Android-only helper and the Flutter copy, and return to the original
+zero-argument setup in Swift and Dart together.
+
 ## Choosing a translation
 
 The portable reader accepts strings, cardinal plurals, plural substitutions and the `other` device variant. An unrecognized catalog version or a variation with no supported default writes a diagnostic. Android and Linux use the Foundation ICU data for decimal plural forms. Plural selection keeps the full precision of whole numbers. An explicit `zero` form applies to an integer zero.

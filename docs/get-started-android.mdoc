@@ -24,6 +24,8 @@ On Ubuntu 24.04 x64, install the system libraries, C/C++ development packages, a
 sudo apt-get update && sudo apt-get install -y \
   curl git unzip xz-utils python3 binutils \
   libc6-dev libstdc++-13-dev libncurses6 libxml2 openjdk-17-jdk-headless
+export JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64
+export PATH="$JAVA_HOME/bin:$PATH"
 ```
 
 Install Swift 6.4.4 and put its `usr/bin` directory in `PATH`:
@@ -99,7 +101,9 @@ unzip -q cmdline-tools.zip -d "$ANDROID_HOME/cmdline-tools"
 mv "$ANDROID_HOME/cmdline-tools/cmdline-tools" "$ANDROID_HOME/cmdline-tools/latest"
 ```
 
-Next, install Swift's Android SDK 6.4.4 and Android NDK `30.0.16248370`. Note that `sdkmanager` requires accepting Google's Android SDK licence terms, and Gradle will automatically download Android Build-Tools 36, Platform 36, and Platform-Tools during the APK build.
+The download command above is for Linux. On a Mac use the Mac command-line tools ZIP from the linked page. If you already have an SDK, check for `cmdline-tools/latest/bin/sdkmanager` under `ANDROID_HOME`.
+
+Install the Swift Android SDK, Android NDK, platform and build tools. Review the Android SDK licence prompts in `sdkmanager`. Selecting these packages up front also installs the tools for checking the release APK.
 
 ```sh
 mkdir -p "$HOME/swift-sdks"
@@ -107,12 +111,14 @@ curl -fsSL -o sdk.tar.gz \
   https://download.swift.org/swift-6.4.4-release/android-sdk/swift-6.4.4-RELEASE/swift-6.4.4-RELEASE_android.artifactbundle.tar.gz
 echo "02cbb6152920de71709c135d21e4b6797ee136825f834ed68396246f4a20f770  sdk.tar.gz" | shasum -a 256 -c
 tar xzf sdk.tar.gz -C "$HOME/swift-sdks"
-"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;30.0.16248370"
+"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;30.0.16248370" "platforms;android-36" "build-tools;36.0.0" "platform-tools"
 export SWIFT_SDKS="$HOME/swift-sdks"
 export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/30.0.16248370"
 ```
 
 (On Linux without `shasum`, use `sha256sum -c`.)
+
+Keep these exports in the shell that runs the build. Check `java -version` and the Java binary in `flutter doctor -v` if several JDKs are installed. Both builds use JDK 17.
 
 Confirm `swift --version` prints `Swift version 6.4.4 (swift-6.4.4-RELEASE)` and `flutter --version` prints `Flutter 3.50.1`.
 
@@ -127,21 +133,36 @@ With a prebuilt archive, Swift compiles only your app's files. See [Prebuilt fra
 Keep `framework/`, `swift/`, and `app/` side by side in one workspace directory, and run all build commands from that parent directory.
 
 {% steps %}
-1. **Download and check the archive.** Download `swift-flutter-host-canary-android-arm64-swift6.4.4.tar.gz` (or a tagged version) and `SHA256SUMS` from [GitHub Releases](https://github.com/MikeChongCan/swift-flutter-host/releases), verify the checksum, and unpack into `framework/`:
+1. **Download and check one release.** Start in an empty workspace. The example pins [v0.3.0](https://github.com/MikeChongCan/swift-flutter-host/releases/tag/v0.3.0). The release tag has a leading `v` and the file name uses just the number. For the latest passing build change the line to `tag=canary`.
 
    ```sh
-   shasum -a 256 -c SHA256SUMS --ignore-missing
-   mkdir -p framework
-   tar xzf swift-flutter-host-canary-android-arm64-swift6.4.4.tar.gz --strip-components 1 -C framework
+   (
+     set -eu
+     tag=v0.3.0
+     version=${tag#v}
+     base=https://github.com/MikeChongCan/swift-flutter-host/releases/download/$tag
+     archive=swift-flutter-host-$version-android-arm64-swift6.4.4.tar.gz
+     curl -fLsS -O "$base/$archive"
+     curl -fLsS -O "$base/SHA256SUMS"
+     awk -v file="$archive" '$2 == file { print }' SHA256SUMS > android.sha256
+     if command -v sha256sum >/dev/null; then
+       sha256sum -c android.sha256
+     else
+       shasum -a 256 -c android.sha256
+     fi
+     mkdir framework
+     tar xzf "$archive" --strip-components 1 -C framework
+     cat framework/manifest.json
+   )
    ```
 
-   (On Linux without `shasum`, use `sha256sum -c --ignore-missing SHA256SUMS`.) If the checksum of `canary` fails, `canary` was replaced during your download; download both files again.
+   Continue only after the file checks out and `manifest.json` shows the expected version and commit. Use a fresh folder when changing releases. If a canary checksum fails, download both files again together. See [String Catalogs](string-catalogs.md#swift-package-resources) before using `Bundle.module` on v0.3.0.
 
-2. **Create your Swift package (`swift/`).** Make a dynamic library target and do **not** add `swift-flutter-host` to `Package.swift`; the archive's tools add it automatically. See `tests/prebuilt/gate0-Package.swift` and [For AI agents](for-ai-agents.md) for a complete minimal example, including the `@_cdecl` setup function that sets `Session.makeScene`.
+2. **Create your Swift package (`swift/`).** Use a dynamic library product with an app-specific target such as `MyApp`. The Android SDK already defines the module `Android`. Leave the framework out of `Package.swift` because the archive tools supply it. See `tests/prebuilt/gate0-Package.swift` and [For AI agents](for-ai-agents.md) for a complete minimal example, including the `@_cdecl` setup function that sets `Session.makeScene`.
 
 3. **Configure the Flutter app (`app/`).** Start from `flutter create --platforms=android app` (or use `tests/gate0/app` as a reference):
    - Delete `app/test/widget_test.dart` created by `flutter create` (it references Flutter's template `MyApp` and fails to compile once `main.dart` is replaced).
-   - In `app/pubspec.yaml`, add `swift_host: { path: ../framework/flutter }`.
+   - In `app/pubspec.yaml`, add `swift_host: { path: ../framework/flutter }` under the existing `dependencies:` key.
    - In `app/android/app/build.gradle.kts`, set `minSdk = 28` and `ndkVersion = "30.0.16248370"`.
    - In `app/android/app/src/main/AndroidManifest.xml`, add `<meta-data android:name="dev.swift_host.library" android:value="myapp" />` inside `<application>`.
    - In `app/lib/main.dart`, call `SwiftHostBinding.ensureInitialized()`, open your library with `NativeLibrary.open('myapp')`, call your Swift setup function, attach with `SwiftHost.attach(native)`, and pass `SwiftView(host)` to `runApp`.
@@ -151,9 +172,11 @@ Keep `framework/`, `swift/`, and `app/` side by side in one workspace directory,
    ```sh
    framework/tools/android-swift swift app
    framework/tools/android-apk app release
+   framework/tools/android-dex --transfers app/build/app/outputs/flutter-apk/app-release.apk
    ```
 
    `android-swift` builds your `.so` library, copies it and `libc++_shared.so` into `app/android/app/src/main/jniLibs/arm64-v8a/`, strips debug symbols, and runs `android-check`. `android-apk` builds `app/build/app/outputs/flutter-apk/app-release.apk` for `android-arm64` and runs `android-check` on the APK to verify every needed symbol exists in packed libraries or Android 9 system libraries.
+   The last command checks the merged manifest and the constructors needed at launch after shrinking. The manual Flutter template includes background transfers by default. If you choose `swiftHostBackgroundTransfers=false` in `app/android/gradle.properties` and use no background tasks, replace `--transfers` with `--foreground-only`.
 {% /steps %}
 
 By default, a Flutter release APK is signed with the debug key and uses the application ID `com.example.app`. Change both before publishing.

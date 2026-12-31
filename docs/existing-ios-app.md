@@ -9,6 +9,101 @@ Put your models, state, business logic, and SwiftUI views in one or more Swift p
 - Your Xcode project imports those packages and compiles them with Apple's SwiftUI.
 - Your Android and Windows build compiles the same packages into a dynamic library loaded by a Flutter host app.
 
+## Android bridge package
+
+Start with the [Android workspace](get-started-android.mdoc#build-a-small-app-with-the-prebuilt-archive).
+Keep the iPhone app entry point, signing and Xcode project on the Apple side.
+The example uses a shared Swift package with one target, `AppViews`, whose
+`RootView` and initializer are public. Keep `import SwiftUI` in those views.
+
+1. For a first build, copy the package's `Sources/AppViews` into
+   `swift/Sources/AppViews`. Keep dependencies and Swift language mode consistent
+   with the original package. Put the Android entry point in
+   `swift/Sources/MobileBridge/Exports.swift`. The SDK owns the module name
+   `Android`. Using it for the bridge can cause a circular dependency with
+   `Foundation`.
+2. Use this `swift/Package.swift` with the prebuilt framework. The example has
+   one string catalog and uses an archive with `tools/android-bundles.py`.
+   If there are no resources, omit `resources` and `defaultLocalization`.
+   For the published v0.3.0 archive follow the
+   [single-table instructions](string-catalogs.md#one-table-with-v030).
+
+```swift
+// swift-tools-version: 6.2
+import PackageDescription
+
+let package = Package(
+    name: "Mobile",
+    defaultLocalization: "en",
+    products: [.library(name: "myapp", type: .dynamic, targets: ["MobileBridge"])],
+    targets: [
+        .target(name: "AppViews", resources: [.copy("Resources/Localizable.xcstrings")]),
+        .target(name: "MobileBridge", dependencies: ["AppViews"])
+    ]
+)
+```
+
+For a package you maintain in place, use a local package dependency instead
+of copying sources. If the package at `../Shared` exposes the `AppViews`
+library, add `dependencies: [.package(path: "../Shared")]` to `Package`,
+remove the local `AppViews` target and give `MobileBridge` the dependency
+`.product(name: "AppViews", package: "Shared")`. The resource declaration then
+belongs to the shared package.
+
+Use the following entry point in `Exports.swift`. The manifest's
+`dev.swift_host.library` and Dart's `NativeLibrary.open` both use the product
+name `myapp`. The symbol looked up in Dart is `myapp_setup`. Follow the
+[Flutter host app example](for-ai-agents.md#flutter-host-app-app) for those edits.
+
+```swift
+import AppViews
+import FlutterBackend
+import SwiftUI
+
+@_cdecl("myapp_setup")
+public func myapp_setup() {
+    MainActor.assumeIsolated {
+        Session.makeScene = { _, backend in
+            ViewGraph(rootView: RootView(), backend: backend)
+        }
+    }
+}
+```
+
+### Images, translations and permissions
+
+Run `framework/tools/image-assets Art app/assets/swift_images` from the
+workspace parent if `Art/` contains your `.xcassets` directory. Add the
+exported directory to `app/pubspec.yaml` and make Dart's entry point
+`Future<void> main() async`. Pass `images: await ImageCatalog.load()`
+to `SwiftHost.attach`. See [Pictures and symbols](images-and-symbols.md).
+
+Use `Text("departure", bundle: .module)` for a key supplied by the package.
+If a second language works in the package alone but the iPhone app stays
+in English, check that the app declares the supported languages. For an
+app with translations entirely inside packages, check `CFBundleLocalizations`
+and `CFBundleAllowMixedLocalizations` in the app's Info.plist.
+
+For local reminders, put the permissions below directly under `<manifest>`
+in `app/android/app/src/main/AndroidManifest.xml`. Include the second permission
+when the app restores pending reminders after reboot.
+
+```xml
+<uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+<uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+```
+
+Request authorization with `UNUserNotificationCenter` when the user enables
+reminders. For network requests declare `android.permission.INTERNET` in this
+same release manifest. See [Android version requirements](android-versions.md)
+for permission prompts and delivery limits.
+
+Run `framework/tools/android-swift swift app` followed by
+`framework/tools/android-apk app release`. Check the release on a phone.
+Open the list and detail form, edit a record, dismiss the sheet, search for
+the edit and relaunch. Check the saved data, an image and a second language.
+Test both granting and denying reminder permission separately.
+
 ## Keeping `import SwiftUI` unchanged
 
 View files keep `import SwiftUI` as written for iOS. On Android and Windows, the framework's `SwiftUI` umbrella module re-exports:
@@ -81,7 +176,8 @@ This includes a binding whose getter reads an immutable snapshot and whose sette
 
 Opening a submenu keeps its parent menu mounted, including in context menus. Back closes the top
 submenu. Choosing a button inside the submenu runs its action and closes the menu chain.
-Mobile menus show item titles even when the presenting toolbar shows only icons. An explicit
+Mobile menus show item titles even when the presenting toolbar shows only icons.
+An item without an icon starts at the leading inset, even when another item has a leading icon. An explicit
 `.labelStyle(.iconOnly)` on a menu item still hides its title.
 
 In a grouped form, `LabeledContent` keeps the leading label and trailing value in separate columns.
@@ -104,7 +200,7 @@ When a file needs different code on Apple platforms versus Android and Windows:
 | `@main struct MyApp: App` | Flutter owns the process and window. In your Android/Windows bridge target, export a `@_cdecl` setup function that sets `Session.makeScene` to return `ViewGraph(rootView: YourRootView(), backend: backend)`. |
 | `URLSession` | Add `-Xfrontend -import-module -Xfrontend HostNet` to your target's Swift settings. If a file imports `SwiftUI` and uses `URLSession`, add one file with `import HostNet; typealias URLSession = HostNet.URLSession`. See [Web requests on Windows](http.md). |
 | Third-party SDKs (analytics, payments, crash reports, ads) | Not part of this framework. Create a target with the same module name in your Android/Windows package, implement what you need, and report anything not yet wired with `UnsupportedNotes.shared.add(...)`. See [SDKs of other companies](other-sdks.md) and [addons/PostHog](../addons/PostHog/README.md). |
-| `.xcassets` pictures | Export them with `tools/image-assets`, list the output folder in `pubspec.yaml`, and pass `images: await ImageCatalog.load()` to `SwiftHost.attach`. See [Pictures and symbols](images-and-symbols.md). |
+| `.xcassets` pictures | Export them with `framework/tools/image-assets` from an archive or `tools/image-assets` from a checkout, list the output folder in `pubspec.yaml`, and pass `images: await ImageCatalog.load()` to `SwiftHost.attach`. See [Pictures and symbols](images-and-symbols.md). |
 | `UIViewRepresentable` and `UIViewControllerRepresentable` | The [UIKit bridge](uikit-bridge.md) mounts supported controls, layers and subviews, including SwiftUI content in a hosting controller. It preserves coordinators, layout, updates and teardown. Check the bridge guide for unsupported UIKit features. Embedded Flutter widgets (`@FlutterView`) are designed in [Embedded Flutter views](flutter-views.md), not built yet. |
 | `NWConnection` TLS and `SecureEnclave` on Android | Need the engine's Java backend, which is not in a Flutter app, so they return errors. Use `URLSession` for HTTPS (see [Prebuilt framework](prebuilt.md)). |
 | System services (clipboard, links, haptics, photo picker, file preview) | Work through Flutter and native host hooks, with platform limits documented in [System services](system-services.md). |

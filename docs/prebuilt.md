@@ -5,7 +5,7 @@ Swift compiles only your files.
 
 | Release | Content |
 |---|---|
-| `v1.2.3` | Stable. Its files never change. |
+| `v0.3.0` | Stable. Its files never change. |
 | `canary` | The newest state of `main` that passed all checks. It is replaced again and again. |
 
 | File | For apps on | Your computer |
@@ -43,13 +43,9 @@ line, check for an older copy of the library in `jniLibs`.
 
 ## Use it
 
-Download the archive and `SHA256SUMS` from the same release, check and unpack them:
+Take the archive and `SHA256SUMS` from the same release. For example, the [v0.3.0 release](https://github.com/MikeChongCan/swift-flutter-host/releases/tag/v0.3.0) contains `swift-flutter-host-0.3.0-android-arm64-swift6.4.4.tar.gz`. See [the complete download and verification commands](get-started-android.mdoc#build-a-small-app-with-the-prebuilt-archive). They work with `sha256sum` or `shasum` and verify the selected file before extraction.
 
-```sh
-shasum -a 256 -c SHA256SUMS --ignore-missing
-```
-
-The first line of `SHA256SUMS` names the commit. If a check of canary fails, it was replaced during your download: load both files again.
+The first line of `SHA256SUMS` names the commit. Check it against `manifest.json` in the extracted directory. A canary can change during a download. In that case get both files again. Start with an empty directory to avoid mixing an older plugin or tools with a new native library.
 
 1. Your `Package.swift` has a dynamic library with your code. It does **not** name the framework; the tools add it.
 2. Your Flutter app takes the Dart package from the archive: `swift_host: { path: <archive>/flutter }` in `pubspec.yaml`.
@@ -79,7 +75,9 @@ The Android build tools select the ABI from the archive manifest. For a source b
 `SWF_ANDROID_ABI=armeabi-v7a` for both commands. Source builds default to `arm64-v8a`. Each command builds one ABI.
 For a CLI project, select the archive with `swf framework android --abi x86_64` or `swf framework android --abi armeabi-v7a`, then run `swf build android`.
 
-`tools/image-assets` copies the pictures of Xcode asset catalogs into the Flutter app (needs Python; see its first lines).
+For Xcode images use `framework/tools/image-assets` from the workspace parent. See [Pictures and symbols](images-and-symbols.md) for the Flutter asset list and startup code.
+
+If the archive contains `tools/android-bundles.py`, the Android build also stages SwiftPM resource bundles and checks the packaged copy. The published v0.3.0 tools leave these resources on the build host. See [Swift package resources](string-catalogs.md#swift-package-resources) for the release-specific steps.
 
 On Windows the app's `CMakeLists.txt` must install the folder `windows/swift-libraries`. See `tests/gate0/app` for a complete app, and
 [http.md](https://github.com/MikeChongCan/swift-flutter-host/blob/main/docs/http.md) for the flag that gives your files `URLSession`. If a file
@@ -153,7 +151,7 @@ Once all checks pass, `tools/publish-release` uploads everything to one hidden d
 
 - A push to `main` replaces `canary` with the draft. For a moment there is no
   canary, but never one with files of two commits. An older commit never replaces a newer one.
-- A pushed tag such as `v1.2.3` publishes a normal release with this version. If it exists already, the job fails and changes nothing.
+- A pushed tag such as `v0.3.0` publishes a normal release with this version. If it exists already, the job fails and changes nothing.
 
 On Windows SwiftPM 6.4.4 plans the build of the archive in about 5 seconds, but in about one of five runs in minutes, once in 53. The cause is in
 SwiftPM. During planning only, the Windows source build in CI and `tools/prebuilt` stop Swift after three minutes
