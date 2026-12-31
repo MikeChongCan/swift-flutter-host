@@ -147,7 +147,7 @@ class SceneLayer {
     _ => true,
   };
 
-  void begin(ui.Canvas canvas, ui.Size size, double opacity) {
+  void begin(ui.Canvas canvas, ui.Size size, double opacity, ui.Rect area) {
     if (!active) return;
     final paint = ui.Paint()
       ..color = ui.Color.fromRGBO(0, 0, 0, opacity)
@@ -158,6 +158,9 @@ class SceneLayer {
         sigmaX: sigma, sigmaY: sigma, tileMode: opaque ? ui.TileMode.clamp : ui.TileMode.decal,
       );
     }
-    canvas.saveLayer(null, paint);
+    // saveLayer's bounds are a hint. Constrain the actual render pass too.
+    canvas
+      ..clipRect(area, doAntiAlias: false)
+      ..saveLayer(area, paint);
   }
 }

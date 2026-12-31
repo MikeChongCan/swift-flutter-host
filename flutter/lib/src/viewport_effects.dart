@@ -79,12 +79,12 @@ class ScrollEdgeEffects {
       };
       final sigma = band.hard ? 5.0 : 8.0;
       final sample = box.inflate(sigma * 3).intersect(viewport);
-      canvas.saveLayer(sample, ui.Paint());
-      canvas.save();
-      canvas.clipRect(sample);
+      canvas
+        ..save()
+        ..clipRect(sample, doAntiAlias: false)
+        ..saveLayer(sample, ui.Paint());
       canvas.saveLayer(sample, ui.Paint()..imageFilter = ui.ImageFilter.blur(sigmaX: sigma, sigmaY: sigma, tileMode: ui.TileMode.clamp));
       contents(canvas);
-      canvas.restore();
       canvas.restore();
       final tint = ui.Paint()..color = color.withValues(alpha: band.hard ? .83 : .57);
       canvas.drawRect(box, tint);
@@ -94,8 +94,7 @@ class ScrollEdgeEffects {
         mask.shader = ui.Gradient.linear(outer, inner, [const ui.Color(0xff000000), const ui.Color(0x00000000)]);
       }
       canvas.drawRect(box, mask);
-      canvas.restore();
-      canvas.restore();
+      canvas..restore()..restore()..restore();
     }
   }
 }

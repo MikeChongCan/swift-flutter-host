@@ -13,6 +13,7 @@ import 'editor.dart';
 import 'glass.dart';
 import 'image.dart';
 import 'image_paint.dart';
+import 'layer_bounds.dart';
 import 'semantics.dart';
 import 'services.dart';
 import 'shader.dart';
@@ -20,6 +21,7 @@ import 'shape.dart';
 import 'text.dart';
 import 'viewport_effects.dart';
 
+part 'scene_bounds.dart';
 part 'scene_system_gestures.dart';
 
 enum NodeKind {
@@ -1596,7 +1598,8 @@ class Scene {
   /// `around` is the opacity of everything around the node. Like SwiftUI, an opacity fades each part of what is in it by itself, so
   /// where two of them overlap the lower one shines through the upper one.
   ui.Canvas _paint(ui.Canvas canvas, SceneNode node, double around, ui.Offset? parentOrigin,
-      Map<SceneNode, SceneNode>? lifted, _EmbeddedChildren? embedded, List<Object?>? Function()? inputs, {bool preview = false, bool isPlusDarkerSource = false}) {
+      Map<SceneNode, SceneNode>? lifted, _EmbeddedChildren? embedded, List<Object?>? Function()? inputs,
+      {bool preview = false, bool isPlusDarkerSource = false, _MaskClip? colorMask}) {
     if (!preview && node.transferRoles & 4 != 0) return canvas;
     final isHeld = node.dimsWhenHeld && node.takesTap && identical(node, heldButton.value);
     final inheritedOpacity = around * node.totalOpacity * (isHeld ? node.heldOpacity : 1);
@@ -1614,9 +1617,6 @@ class Scene {
     }
     final shaderFilters = node.shaderEffects.isEmpty ? const <(WireShaderEffect, ui.ImageFilter)>[] :
         WireShaderEffect.prepare(node.shaderEffects, node.frame.size);
-    final layerCount = (node.layer?.active == true ? 1 : 0) + shaderFilters.length;
-    final isolated = layerCount > 0;
-    if (isolated) profile?.effectLayers += layerCount;
     if (_glassFrame[node.id] case final glass?) {
       final drawGlass = embedded?.paintGlass;
       if (drawGlass != null && embedded!.canSplitEffects) {
@@ -1636,19 +1636,24 @@ class Scene {
     }
     final split = node.kind == NodeKind.sheet ? embedded?.splitSheet : null;
     if (split != null) canvas = embedded!.paint(canvas, split);
-    final opacity = isolated ? 1.0 : inheritedOpacity;
     // Record the card at rest. Its layer supplies the presentation offset.
     final position = node.frame.topLeft + ui.Offset(node.offsetX, split == null ? node.offsetY : 0);
     // Snap the two edges in scene coordinates, once. A fractional parent must
     // not move all its descendants. Rotated or scaled subtrees keep their transform.
     final origin = parentOrigin == null || node.isTransformed ? null : parentOrigin + position;
-    var size = node.frame.size;
-    var shift = ui.Offset.zero;
-    if (origin != null && (node.drawsItself || node._clip != null || node.backgroundExtension != null || node.kind == NodeKind.scroll)) {
-      (shift, size) = _snap(origin, size);
-    }
+    final (shift, size) = _paintPlacement(node, origin);
     final mask = node.layer?.kind == LayerKind.mask && node.children.lastOrNull?.isMaskSource == true ? node.children.last : null;
-    final edge = mask != null && origin != null ? _maskEdge(mask, origin) : null;
+    final maskClip = mask == null ? null : _maskClip(node, mask, origin, inheritedOpacity);
+    // When a color fills a shape, draw that outline directly inside the
+    // color's rectangle. Circles then use drawCircle without a stencil pass.
+    final fill = maskClip?.shape != null && node.children.length == 2 &&
+        node.children.first.kind == NodeKind.color && !node.children.first.isTransformed ? maskClip : null;
+    final edge = mask != null && maskClip == null && origin != null ? _maskEdge(mask, origin) : null;
+    final useLayer = node.layer?.active == true && (maskClip == null || maskClip.group);
+    final layerCount = (useLayer ? 1 : 0) + shaderFilters.length;
+    final isolated = layerCount > 0;
+    final opacity = isolated ? 1.0 : inheritedOpacity;
+    if (isolated) profile?.effectLayers += layerCount;
     void begin(ui.Canvas target) {
       target.save();
       if (node.isTransformed) {
@@ -1662,7 +1667,21 @@ class Scene {
           profile!.maskPixels += (visible.width * pixelRatio).round() * (visible.height * pixelRatio).round();
         }
       }
-      node.layer?.begin(target, size, inheritedOpacity);
+      if (maskClip != null && fill == null) {
+        final rect = maskClip.rect;
+        if (maskClip.shape case final shape?) {
+          target.clipPath(shape.outlineAt(rect.size).path.shift(rect.topLeft));
+        } else {
+          target.clipRect(rect, doAntiAlias: origin == null);
+        }
+      }
+      if (useLayer) {
+        // dstIn must also erase transparent gaps. Its clip is the completed
+        // destination, already bounded in the parent's coordinates.
+        final area = node.isMaskSource ? target.getLocalClipBounds() :
+            layerArea(target, size, _localBounds(node, origin)?.shift(-shift));
+        node.layer!.begin(target, size, inheritedOpacity, area);
+      }
       if (shaderFilters.isNotEmpty) WireShaderEffect.beginAll(target, shaderFilters, size, inheritedOpacity);
     }
     begin(canvas);
@@ -1674,11 +1693,12 @@ class Scene {
         ? null : _symbolFrame(node);
     final trace = inputs?.call();
     final front = lifted?[node];
-    final contributes = trace != null && (node.drawsItself || node._clip != null || node.backgroundExtension != null || isolated ||
+    final contributes = trace != null && (node.drawsItself || node._clip != null || node.backgroundExtension != null || isolated || maskClip != null ||
         node.shadow != null || node.scroll?.clips == true || front?.gesture?.isMoving == true);
     if (contributes) {
       trace.add((node.kind, size, inheritedOpacity, node._clip, node.shadow, node.layer,
           node.scroll?.clips, front?.frame, origin == null ? node.toScene : origin + shift));
+      if (maskClip != null) trace.add(maskClip);
       if (node.backgroundExtension != null || node.scrollEdges != null) {
         trace.add((node.backgroundExtension, node.scrollEdges, node.scrollOffset));
       }
@@ -1720,11 +1740,13 @@ class Scene {
           canvas.drawRect(ui.Offset.zero & extent, paint);
         }
       } else {
-        canvas.saveLayer(null, shadow.layerPaint);
-        for (final child in node.children) {
-          _paint(canvas, child, opacity, origin, lifted, null, inputs);
-        }
-        canvas.restore();
+        final sourceBounds = _childrenBounds(node, origin);
+        final area = layerArea(canvas, size, sourceBounds?.inflate(3 * shadow.radius));
+        paintLayer(canvas, area, shadow.layerPaint, () {
+          for (final child in node.children) {
+            _paint(canvas, child, opacity, origin, lifted, null, inputs);
+          }
+        });
       }
       canvas.restore();
     }
@@ -1778,10 +1800,14 @@ class Scene {
       }
     }
     clip(canvas);
-    final isFaded = opacity < 1 && node.drawsItself;
+    final isFaded = opacity < 1 && node.drawsItself && !node.singleDraw;
     if (isFaded) {
-      canvas.saveLayer(null, ui.Paint()..color = ui.Color.fromRGBO(0, 0, 0, opacity));
-      if (node.kind == NodeKind.text) _keepGlyphs(canvas, (ui.Offset.zero & size).inflate(node.text!.font.size));
+      final area = layerArea(canvas, size, _leafBounds(node, size));
+      canvas
+        ..save()
+        ..clipRect(area, doAntiAlias: false)
+        ..saveLayer(area, ui.Paint()..color = ui.Color.fromRGBO(0, 0, 0, opacity));
+      if (node.kind == NodeKind.text) _keepGlyphs(canvas, area);
       if (node.kind == NodeKind.symbol) _keepGlyphs(canvas, (ui.Offset.zero & size).inflate(size.shortestSide / 2));
     }
     switch (node.kind) {
@@ -1793,9 +1819,8 @@ class Scene {
             canvas.drawRect(rect.intersect(ui.Offset.zero & size), highlight);
           }
         }
-        if (node.textRendererPadding case final padding?) {
-          final clip = ui.Rect.fromLTRB(-padding.left, -padding.top, size.width + padding.right, size.height + padding.bottom);
-          node.drawing!.paint(canvas, size, pixelRatio, clip: clip, symbolFrame: symbolFrame);
+        if (node.textRendererPadding != null) {
+          node.drawing!.paint(canvas, size, pixelRatio, clip: node.drawingClip(size), symbolFrame: symbolFrame);
           break;
         }
         final target = node.painting!;
@@ -1813,7 +1838,17 @@ class Scene {
           target.paint(canvas, pixelRatio, symbolFrame);
         }
       case NodeKind.color:
-        canvas.drawRect(ui.Offset.zero & size, ui.Paint()..color = node.color!);
+        final color = node.color!;
+        final paint = ui.Paint()..color = opacity < 1 ? color.withValues(alpha: color.a * opacity) : color;
+        if (colorMask == null) {
+          canvas.drawRect(ui.Offset.zero & size, paint);
+        } else {
+          final offset = colorMask.rect.topLeft - position - shift;
+          canvas
+            ..clipRect(ui.Offset.zero & size, doAntiAlias: origin == null)
+            ..translate(offset.dx, offset.dy);
+          colorMask.shape!.outlineAt(colorMask.rect.size).draw(canvas, paint);
+        }
       case NodeKind.unsupported:
         // Swift has logged it. A release build shows nothing.
         if (kDebugMode) _paintUnsupported(canvas, node);
@@ -1821,14 +1856,14 @@ class Scene {
         if (node.innerShadow) {
           node.shape!.paintWithInnerShadow(canvas, size, node.shadow!, pixelRatio: pixelRatio);
         } else {
-          node.shape!.paint(canvas, size, pixelRatio: pixelRatio);
+          node.shape!.paint(canvas, size, opacity: isFaded ? 1 : opacity, pixelRatio: pixelRatio);
         }
       case NodeKind.drawing:
         node.drawing!.paint(canvas, size, pixelRatio, symbolFrame: symbolFrame);
       case NodeKind.image:
         final picture = node.image!;
         final image = picture.id == null ? node.shownImage?.image : encodedImage(picture.id!);
-        if (image != null) picture.paint(canvas, size, image, scale: node.shownImage?.scale ?? picture.scale);
+        if (image != null) picture.paint(canvas, size, image, scale: node.shownImage?.scale ?? picture.scale, opacity: isFaded ? 1 : opacity);
       case NodeKind.symbol:
         node.symbol!.paint(canvas, size, symbolFrame);
       case NodeKind.container:
@@ -1844,14 +1879,14 @@ class Scene {
         if (node.scroll!.clips) canvas.clipRect(ui.Offset.zero & size);
         canvas.translate(-node.scrollOffset.dx, -node.scrollOffset.dy);
     }
-    if (isFaded) canvas.restore();
+    if (isFaded) canvas..restore()..restore();
     if (node.children.isNotEmpty) {
       if (shift != ui.Offset.zero) canvas.translate(-shift.dx, -shift.dy);
       final childOrigin = origin == null ? null : origin - node.scrollOffset;
       // Each picture of a masked subtree must end with its own alpha source.
       // The source is ordinary scene drawing, even when the content includes a widget.
       void finish(ui.Canvas target) {
-        if (mask != null) {
+        if (mask != null && maskClip == null) {
           if (edge != null) {
             // Let shadows, filters and antialiased transforms finish drawing
             // before clearing the transparent area of the isolated layer.
@@ -1883,7 +1918,9 @@ class Scene {
         embedded.ancestors.add((resume: resume, finish: finish, isolated: isolated || clipArea != null));
       }
       for (final child in node.children) {
-        if (child != front && child != mask) canvas = _paint(canvas, child, opacity, childOrigin, lifted, embedded, inputs);
+        if (child != front && child != mask) {
+          canvas = _paint(canvas, child, opacity, childOrigin, lifted, embedded, inputs, colorMask: fill);
+        }
       }
       if (front != null && front != mask) canvas = _paint(canvas, front, opacity, childOrigin, lifted, embedded, inputs);
       if (node.scrollEdges case final edges? when node.scroll != null) {
@@ -1909,7 +1946,12 @@ class Scene {
     }
     if (node.kind == NodeKind.scroll && node.visibleIndicators.isNotEmpty && node.hasMaskAncestor) {
       begin(canvas);
-      if (opacity < 1) canvas.saveLayer(null, ui.Paint()..color = ui.Color.fromRGBO(0, 0, 0, opacity));
+      if (opacity < 1) {
+        final viewport = ui.Offset.zero & size;
+        canvas
+          ..clipRect(viewport, doAntiAlias: false)
+          ..saveLayer(viewport, ui.Paint()..color = ui.Color.fromRGBO(0, 0, 0, opacity));
+      }
       for (final axis in node.visibleIndicators) {
         node.indicatorPainters[axis]?.call(canvas, size);
       }

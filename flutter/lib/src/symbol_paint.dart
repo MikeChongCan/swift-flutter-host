@@ -20,13 +20,16 @@ class SymbolFrame {
     if (visibility <= 0) return;
     if (visibility >= 1) return paint();
     final scale = 1 + (motion == 2 ? 0.5 : -0.8) * (1 - visibility);
+    final area = bounds.inflate(bounds.longestSide);
     canvas
-      ..saveLayer(bounds.inflate(bounds.longestSide), ui.Paint()..color = ui.Color.fromRGBO(0, 0, 0, visibility))
+      ..save()
+      ..clipRect(area, doAntiAlias: false)
+      ..saveLayer(area, ui.Paint()..color = ui.Color.fromRGBO(0, 0, 0, visibility))
       ..translate(bounds.center.dx, bounds.center.dy)
       ..scale(scale)
       ..translate(-bounds.center.dx, -bounds.center.dy);
     paint();
-    canvas.restore();
+    canvas..restore()..restore();
   }
 }
 
@@ -225,12 +228,12 @@ class _SymbolPaint {
     final markInk = ui.Rect.fromLTRB(edge(0), -edge(3), edge(2), -edge(1));
     final unit = bounds.shortestSide * 0.53 / markInk.longestSide;
     final fit = _mark ??= _layoutMark(markInk, unit, weight);
-    if (_gradient) canvas.saveLayer(bounds, ui.Paint());
+    if (_gradient) canvas..save()..clipRect(bounds, doAntiAlias: false)..saveLayer(bounds, ui.Paint());
     canvas.drawParagraph(fit.paragraph, bounds.center + fit.offset);
     if (_gradient) {
       final shader = _symbolGradient(bounds, primary.withValues(alpha: 1));
       canvas.drawRect(bounds, ui.Paint()..shader = shader..blendMode = ui.BlendMode.srcIn);
-      canvas.restore();
+      canvas..restore()..restore();
       shader.dispose();
     }
   }

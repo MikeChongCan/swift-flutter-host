@@ -92,7 +92,7 @@ jobs:
       - run: flutter analyze
       - run: flutter test
         if: ${{ !cancelled() }} # also when analyze found something
-      - run: flutter test --enable-impeller test/faded_text_test.dart test/canvas_outline_test.dart test/draw_effects_test.dart test/mask_overflow_test.dart test/sheet_backdrop_test.dart test/drawing_test.dart test/advanced_drawing_test.dart test/viewport_effects_test.dart test/text_renderer_test.dart test/text_typography_test.dart test/image_test.dart test/shape_drawing_options_test.dart test/image_paint_test.dart test/color_matrix_test.dart # phones draw with Impeller
+      - run: flutter test --enable-impeller test/faded_text_test.dart test/canvas_outline_test.dart test/draw_effects_test.dart test/mask_overflow_test.dart test/layer_bounds_test.dart test/canvas_layer_bounds_test.dart test/sheet_backdrop_test.dart test/drawing_test.dart test/advanced_drawing_test.dart test/viewport_effects_test.dart test/text_renderer_test.dart test/text_typography_test.dart test/image_test.dart test/shape_drawing_options_test.dart test/image_paint_test.dart test/color_matrix_test.dart # phones draw with Impeller
         if: ${{ !cancelled() && matrix.path == 'flutter' }}
 
   tools:

@@ -636,6 +636,7 @@ class _GlassImage {
     // inside the layer makes Impeller scale an already reduced blur twice.
     final canvas = Canvas(recorder, bounds)
       ..scale(sx, sy)
+      ..clipRect(pageBounds, doAntiAlias: false)
       ..saveLayer(pageBounds, ui.Paint()..imageFilter = ui.ImageFilter.blur(sigmaX: 15, sigmaY: 15, tileMode: ui.TileMode.clamp))
       ..drawRect(pageBounds, ui.Paint()..color = page.color);
     for (final picture in page.pictures) {

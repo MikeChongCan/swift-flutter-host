@@ -174,9 +174,10 @@ class WireImage {
   final ui.Color? tint;
 
   /// Fills the node: Swift has made it as large as the picture, or as large as a `resizable` one shall be.
-  void paint(ui.Canvas canvas, ui.Size size, ui.Image image, {double scale = 1}) {
+  void paint(ui.Canvas canvas, ui.Size size, ui.Image image, {double scale = 1, double opacity = 1}) {
     if (size.isEmpty || !size.isFinite || !scale.isFinite || scale <= 0) return;
     final paint = ui.Paint()..filterQuality = ui.FilterQuality.medium;
+    if (opacity < 1) paint.color = ui.Color.fromRGBO(0, 0, 0, opacity);
     if (tint case final tint?) paint.colorFilter = ui.ColorFilter.mode(tint, ui.BlendMode.srcIn);
     final bounds = ui.Offset.zero & size;
     if (caps == EdgeInsets.zero) {
@@ -402,11 +403,12 @@ class WireSymbol {
         return;
       }
       final bounds = ui.Offset.zero & frame;
-      canvas.saveLayer(bounds, ui.Paint());
+      canvas..save()..clipRect(bounds, doAntiAlias: false)..saveLayer(bounds, ui.Paint());
       _paintGlyph(canvas, frame);
       final shader = _symbolGradient(bounds, painting.primary.withValues(alpha: 1));
       canvas
         ..drawRect(bounds, ui.Paint()..shader = shader..blendMode = ui.BlendMode.srcIn)
+        ..restore()
         ..restore();
       shader.dispose();
       return;

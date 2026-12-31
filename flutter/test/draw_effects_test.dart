@@ -231,7 +231,10 @@ void main() {
         final scene = Scene()..profile = profile..apply(w.batch(minor: 2));
         final pixel = await pixels(scene, bounds: const Rect.fromLTWH(0, 0, 100, 100));
         scene.dispose();
-        expect(profile.maskPixels, 22 * (grouped ? 76 : 22));
+        // The filtered destination covers only the last 51 or 53 rows
+        // of the 76-row mask. The edge path still needs just 22 rows.
+        final rows = grouped ? (shadow ? 51 : 53) : 22;
+        expect(profile.maskPixels, 22 * rows);
         return pixel;
       }
       final actual = await draw(false), full = await draw(true);

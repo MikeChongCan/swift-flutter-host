@@ -19,7 +19,11 @@ Shapes support drop and inner shadows. Canvas shadow filters also support `shado
 
 An opaque host can cache a reduced image of the page behind a sheet. The cache draws the page and its blur in the same coordinate space, so the blur keeps the same radius as a live backdrop on Impeller. Text fields, live textures and other independently painted content still use a live backdrop.
 
-## Edge masks
+## Offscreen layers and masks
+
+SwiftUI frames can be smaller than their contents. For opacity, blend groups, blur, shadows and masks the renderer follows the painted paths, glyphs and Canvas commands through transforms and clips. It includes filter halos, rounds out for pixel coverage and clips the render pass before saving the layer. The active clip supplies the limit when the output has no finite bound, such as a projection through infinity or a filter that makes transparent pixels visible.
+
+A single opaque fill can clip the drawing directly. A color masked by a circle draws the circle in that color. Overlapping fills share a bounded group when the antialiased edge or opacity must apply once. With a translucent mask, the destination-in operation covers the whole visible intersection so it also clears gaps between the mask's fills.
 
 A plain mask made from an opaque strip and a fading edge can use a smaller source layer. The renderer draws the masked content into its own layer before clearing pixels outside the visible fills. This preserves filtered and antialiased pixels cast in from beyond the mask. Destination-in then applies only along the remaining edge with one physical pixel of overlap. Masks with groups, transforms, shadows or paths extending outside the fill frame keep the general compositing path.
 
