@@ -21,7 +21,7 @@ How much of the SwiftUI API is done: [docs/API-STATUS.md](docs/API-STATUS.md).
 - Known limit: timers can be late on a busy PC ([docs/windows-limits.md](docs/windows-limits.md)).
 
 ## Gate 1
-- Use `tools/share <app> --markdown` to count app source. The [example](examples/todo/README.md#shared-code) shares 67.3% of its source after excluding generated files and tests. It was written for this framework.
+- Use `tools/share <app> --markdown` to count app source. The [example](examples/todo/README.md#shared-code) shares 67.4% of its source after excluding generated files and tests. It was written for this framework.
 - Close the gaps in the API that real apps use. What is missing is reported: compiler message, banner in debug builds, log in release builds.
 - **Flutter widgets inside SwiftUI views,** typed on both sides and checked by the compilers ([docs/flutter-views.md](docs/flutter-views.md)).
 

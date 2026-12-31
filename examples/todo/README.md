@@ -56,8 +56,8 @@ From the repository root run `tools/share examples/todo --markdown`. The count e
 | Packages/TodoCore/Tests | — | — | — | — | 160 |
 | Packages/TodoUI | 404 | — | — | — | — |
 | apple | — | 42 | — | — | — |
-| flutter | — | — | 300 | — | — |
+| flutter | — | — | 299 | — | — |
 | generated.txt files | — | — | — | 670 | — |
-| Total | 704 | 42 | 300 | 670 | 160 |
+| Total | 704 | 42 | 299 | 670 | 160 |
 
-Shared code: 67.3% of app source lines (excluding generated files and tests).
+Shared code: 67.4% of app source lines (excluding generated files and tests).
