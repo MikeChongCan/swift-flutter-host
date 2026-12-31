@@ -805,7 +805,7 @@ class Scene {
     final pressedBounds = button == null || !button.takesTap
         ? null
         : MatrixUtils.transformRect(button.toScene, ui.Offset.zero & button.frame.size);
-    void visit(SceneNode node, int presentation, double opacity) {
+    void visit(SceneNode node, int presentation, double opacity, bool inButton) {
       if (node.isMaskSource || opacity <= 0) return;
       final visible = opacity * node.totalOpacity;
       final scope = node.kind == NodeKind.sheet ? node.id : presentation;
@@ -814,15 +814,15 @@ class Scene {
         final bounds = path.getBounds();
         if (node.hasFiniteBounds(bounds) && !bounds.isEmpty) {
           members.add((id: node.id, effect: glass, path: path, clip: node.visibleArea, opacity: visible,
-              progress: node.opacity.clamp(0.0, 1.0), presentation: scope,
+              progress: node.opacity.clamp(0.0, 1.0), presentation: scope, inButton: inButton,
               pressed: glass.interactive && pressedBounds?.overlaps(bounds) == true));
         }
       }
       for (final child in node.children) {
-        visit(child, scope, visible);
+        visit(child, scope, visible, inButton || node.kind == NodeKind.button);
       }
     }
-    visit(root, 0, 1);
+    visit(root, 0, 1, false);
     return glassSurfaces(members);
   }
   // Only a single, vertically translated card can reuse the page below.
