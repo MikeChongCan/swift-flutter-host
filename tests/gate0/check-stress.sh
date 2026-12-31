@@ -14,4 +14,4 @@ test -f "$GATE0_LIBRARY"
 cd "$here/app"
 flutter pub get
 flutter test --no-pub --enable-impeller --concurrency=1 --reporter expanded \
-  test/section_header_test.dart test/stress_test.dart
+  test/section_header_test.dart test/restoration_entries_test.dart test/stress_test.dart

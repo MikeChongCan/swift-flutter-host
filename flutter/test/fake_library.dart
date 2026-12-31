@@ -10,6 +10,7 @@ class FakeLibrary implements NativeLibrary {
   FakeLibrary(this._next);
   Uint8List? _next;
   final events = <String>[];
+  final linkOrigins = <double>[];
   bool canGoBack = false;
   bool handlesKeys = true;
   bool acceptsDrag = true;
@@ -127,6 +128,7 @@ class FakeLibrary implements NativeLibrary {
       return _answer();
     }
     if (event == -70 || event == -71) {
+      if (event == -71) linkOrigins.add(a);
       final text = utf8.decode(data.asTypedList(length));
       events.add(event == -70 ? 'key $node $a $b $c $text' : 'link $text');
       return _answer()..ref.flags |= handlesKeys ? 16 : 0;

@@ -12,7 +12,7 @@ import 'package:swift_host/swift_host.dart';
 import 'missing.dart';
 import 'verdict.dart';
 
-enum TestScene { texts, life, deep, fields, look, services, notify, foundation, activities, media, session2, sheet, sheetNoDate, sheetPlain, longList, audioAuthentication, restoration, transfers, fieldBounds, largeTitle, lazyRows, lazyList, rowActions, menuNavigation, maskBounds, backgroundTask, sectionHeader, stressGrid, stressChart, stressMap, stressChat, stressEditor, stressSheets, stressTabs, stressRotation }
+enum TestScene { texts, life, deep, fields, look, services, notify, foundation, activities, media, session2, sheet, sheetNoDate, sheetPlain, longList, audioAuthentication, restoration, transfers, fieldBounds, largeTitle, lazyRows, lazyList, rowActions, menuNavigation, maskBounds, backgroundTask, sectionHeader, stressGrid, stressChart, stressMap, stressChat, stressEditor, stressSheets, stressTabs, stressRotation, restorationEntries }
 
 typedef StartSourcesNative = Pointer<NativeRecord> Function(Int32, Int32, Double, Int32);
 typedef StartSources = Pointer<NativeRecord> Function(int, int, double, int);

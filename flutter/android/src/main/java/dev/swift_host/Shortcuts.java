@@ -25,8 +25,8 @@ public final class Shortcuts extends Activity {
     deliver();
   }
 
-  private static void deliver() {
-    if (listening == 0 || taps.isEmpty()) return;
+  static void deliver() {
+    if (listening == 0 || taps.isEmpty() || !SceneState.canDeliver()) return;
     Activities.result(listening, taps.remove().toString().getBytes(StandardCharsets.UTF_8));
     listening = 0;
   }
@@ -55,7 +55,8 @@ public final class Shortcuts extends Activity {
     super.onCreate(state);
     try {
       String action = getIntent().getAction();
-      if (state != null || action == null || !action.startsWith(PREFIX)) return;
+      if (state != null || (getIntent().getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0 ||
+          action == null || !action.startsWith(PREFIX)) return;
       ShortcutManager manager = getSystemService(ShortcutManager.class);
       for (ShortcutInfo item : manager.getDynamicShortcuts()) {
         if (!item.getId().equals(action)) continue;

@@ -138,7 +138,15 @@ final class Notifications implements PluginRegistry.RequestPermissionsResultList
     return text.getBytes(StandardCharsets.UTF_8);
   }
 
+  static void sceneReady() {
+    synchronized (Notifications.class) {
+      if (!isListening) return;
+    }
+    event(WAITING);
+  }
+
   private static synchronized JSONArray takeAnswers(Context context) throws IOException {
+    if (!SceneState.canDeliver()) return new JSONArray();
     Store store = Store.read(context);
     JSONArray list = new JSONArray(store.answers);
     if (!store.answers.isEmpty()) {

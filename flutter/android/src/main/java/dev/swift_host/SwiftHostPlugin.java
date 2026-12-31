@@ -52,6 +52,7 @@ public final class SwiftHostPlugin implements FlutterPlugin, ActivityAware {
       AudioPlayback.endSession();
       selected.capture.endSession();
       selected.transfers.endSession();
+      selected.sceneState.endSession();
       Shortcuts.listen(0);
     }
     if (next == null) {
@@ -124,7 +125,7 @@ public final class SwiftHostPlugin implements FlutterPlugin, ActivityAware {
   public void onAttachedToActivity(@NonNull ActivityPluginBinding binding) {
     StartupTrace.mark("activity_attach");
     activity = binding;
-    binding.addOnSaveStateListener(sceneState);
+    sceneState.observe(binding);
     // FlutterActivity attaches plugins before installing its content view.
     // Let Flutter draw focus on individual controls, not the Android surface.
     binding.getActivity().getWindow().getDecorView().post(() -> {
@@ -142,6 +143,7 @@ public final class SwiftHostPlugin implements FlutterPlugin, ActivityAware {
     Notifications.attach(binding);
     capture.attach(binding);
     transfers.attach(binding);
+    sceneState.connect(transfers);
     systemGestures.attach(binding.getActivity());
     SystemTimeZone.attach(binding);
   }
@@ -159,7 +161,10 @@ public final class SwiftHostPlugin implements FlutterPlugin, ActivityAware {
         capture.cancelPermission();
       }
     }
-    if (activity != null) activity.removeOnSaveStateListener(sceneState);
+    if (activity != null) {
+      activity.removeOnSaveStateListener(sceneState);
+      activity.removeOnNewIntentListener(sceneState);
+    }
     activity = null;
   }
 
@@ -181,6 +186,7 @@ public final class SwiftHostPlugin implements FlutterPlugin, ActivityAware {
       Networks.detach(activity);
       Notifications.detach(activity);
       capture.detach(activity);
+      sceneState.disconnect();
       transfers.detach(activity);
       systemGestures.detach();
       SystemTimeZone.detach(activity);

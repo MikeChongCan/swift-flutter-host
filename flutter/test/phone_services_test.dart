@@ -10,6 +10,51 @@ import 'writer.dart';
 void main() {
   setUp(SwiftHostBinding.acceptTestBinding);
 
+  testWidgets('a push during startup survives both async setup and the first standalone mount', (tester) async {
+    tester.platformDispatcher.defaultRouteNameTestValue = 'demo://initial';
+    addTearDown(tester.platformDispatcher.clearDefaultRouteNameTestValue);
+    Future<void> push(String uri) async {
+      await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+        SystemChannels.navigation.name,
+        SystemChannels.navigation.codec.encodeMethodCall(MethodCall('pushRouteInformation', {'location': uri})),
+        (_) {},
+      );
+    }
+
+    await push('demo://before?c=1#part');
+    final library = FakeLibrary(null);
+    final host = SwiftHost.attach(library);
+    addTearDown(host.close);
+    await push('demo://after');
+    await push('demo://after');
+    await tester.pumpWidget(SwiftView(host));
+    await tester.pump();
+    expect(library.events.where((e) => e.startsWith('link ')), [
+      'link demo://initial', 'link demo://before?c=1#part', 'link demo://after', 'link demo://after',
+    ]);
+    expect(library.linkOrigins, [1, 0, 0, 0]);
+  });
+
+  testWidgets('an embedded view leaves startup routes to the embedding', (tester) async {
+    tester.platformDispatcher.defaultRouteNameTestValue = 'demo://initial';
+    addTearDown(tester.platformDispatcher.clearDefaultRouteNameTestValue);
+    final library = FakeLibrary(null);
+    final host = SwiftHost.attach(library);
+    addTearDown(host.close);
+    final route = RouteInformation(uri: Uri.parse('demo://during'));
+    expect(await host.didPushRouteInformation(route), isFalse);
+    await tester.pumpWidget(WidgetsApp(
+      color: const Color(0xff123456),
+      initialRoute: '/',
+      onGenerateRoute: (_) => PageRouteBuilder<void>(pageBuilder: (_, _, _) => SwiftView(host)),
+    ));
+    await tester.pump();
+    expect(await host.didPushRouteInformation(route), isFalse);
+    expect(library.linkOrigins, isEmpty);
+    expect(host.openURL(route.uri.toString()), isTrue);
+    expect(library.linkOrigins, [0]);
+  });
+
   testWidgets('links keep the full URI and ignore ordinary routes', (tester) async {
     final library = FakeLibrary(null);
     final host = SwiftHost.attach(library);

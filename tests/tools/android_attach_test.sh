@@ -13,6 +13,7 @@ for variant in debug packaged; do
   cat <<'JAVA'
 import java.io.File;
 import java.util.Locale;
+import java.util.ArrayDeque;
 
 class SwiftHostPlugin {
   @interface NonNull {}
@@ -21,7 +22,21 @@ class SwiftHostPlugin {
     boolean highlighted = true;
     void setDefaultFocusHighlightEnabled(boolean enabled) { highlighted = enabled; }
   }
+  interface PluginRegistry {
+    interface NewIntentListener { boolean onNewIntent(Intent intent); }
+  }
+  static class Intent {
+    static final int FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY = 0x100000;
+    static final String ACTION_SEND = "send", ACTION_SEND_MULTIPLE = "multiple";
+    final String action;
+    final int flags;
+    Intent(String action, int flags) { this.action = action; this.flags = flags; }
+    String getAction() { return action; }
+    int getFlags() { return flags; }
+  }
   static class FlutterActivity {
+    Intent launch;
+    Intent getIntent() { return launch; }
     static final int FLUTTER_VIEW_ID = 42;
     FlutterView view;
     Runnable posted;
@@ -45,6 +60,15 @@ class SwiftHostPlugin {
     interface OnSaveInstanceStateListener {
       void onSaveInstanceState(Bundle state);
       void onRestoreInstanceState(Bundle state);
+    }
+    PluginRegistry.NewIntentListener entries;
+    void addOnNewIntentListener(PluginRegistry.NewIntentListener value) {
+      if (entries != null) throw new AssertionError("duplicate listener");
+      entries = value;
+    }
+    void removeOnNewIntentListener(PluginRegistry.NewIntentListener value) {
+      if (entries != value) throw new AssertionError("wrong entry listener");
+      entries = null;
     }
     OnSaveInstanceStateListener listener;
     void addOnSaveStateListener(OnSaveInstanceStateListener value) {
@@ -104,7 +128,11 @@ class SwiftHostPlugin {
     static void endSession() {}
     static void detach(ActivityPluginBinding binding) {}
   }
-  static class Transfers extends Capture { Transfers(FlutterPluginBinding binding) { super(binding); } }
+  static class Transfers extends Capture implements PluginRegistry.NewIntentListener {
+    final java.util.List<Intent> received = new java.util.ArrayList<>();
+    Transfers(FlutterPluginBinding binding) { super(binding); }
+    public boolean onNewIntent(Intent intent) { received.add(intent); return true; }
+  }
   static class SystemGestureExclusions {
     FlutterActivity owner;
     boolean disposed;
@@ -127,7 +155,7 @@ class SwiftHostPlugin {
     void endSession() {}
     void dispose() {}
   }
-  static class Shortcuts { static void listen(int id) {} }
+  static class Shortcuts { static void listen(int id) {} static void deliver() {} }
   static class ApplicationInfo {
     static final int FLAG_DEBUGGABLE = 2;
     int flags = FLAG_DEBUGGABLE;
@@ -246,7 +274,7 @@ JAVA
   static String libraryName(Object context) { return "test"; }
   static int folders, registrations, refreshes, localeWrites;
   static class TextChannel { static void engineEnded(long id) {} static void register() { registrations++; } }
-  static class Notifications extends Activities { static void attach(ActivityPluginBinding binding) {} static void refresh(Object context) { refreshes++; } }
+  static class Notifications extends Activities { static void sceneReady() {} static void attach(ActivityPluginBinding binding) {} static void refresh(Object context) { refreshes++; } }
 JAVA
   sed -n '/^final class PackageResources /,$p' "$resources" | sed 's/^final class /static final class /'
   sed -n '/^public final class SwiftHostPlugin /,/^  private static String libraryName(/ {
@@ -278,18 +306,31 @@ JAVA
     var a = new SwiftHostPlugin();
     var b = new SwiftHostPlugin();
     a.onAttachedToEngine(first);
+    var original = new Intent(Intent.ACTION_SEND, 0);
+    activity.owner.launch = original;
     a.onAttachedToActivity(activity);
+    activity.listener.onRestoreInstanceState(null);
     select(a);
     if (chosen != (tasks ? first.id : 0)) throw new AssertionError("task engine missing");
     if (SceneState.restore(12) != null) throw new AssertionError("fresh scene reused state");
+    Bundle empty = new Bundle();
+    activity.listener.onSaveInstanceState(empty);
+    if (activity.entries == null) throw new AssertionError("no early entry listener");
+    if (!a.transfers.received.isEmpty()) throw new AssertionError("original share before restoration");
+    SceneState.ready();
+    SceneState.ready();
+    if (!a.transfers.received.equals(java.util.List.of(original))) throw new AssertionError("fresh share lost or repeated");
     SceneState.update(new byte[] {7});
-    activeScene().receivedShare = true;
     Bundle saved = new Bundle();
     activity.listener.onSaveInstanceState(saved);
     b.onAttachedToEngine(second);
     var next = new ActivityPluginBinding();
+    next.owner.launch = original;
     b.onAttachedToActivity(next);
     next.listener.onRestoreInstanceState(saved);
+    var incoming = new Intent(Intent.ACTION_SEND_MULTIPLE, 0);
+    if (next.entries == null || !next.entries.onNewIntent(incoming)) throw new AssertionError("early new share lost");
+    if (next.entries.onNewIntent(new Intent("view", 0))) throw new AssertionError("stole a Flutter route");
     if (connected != activity) throw new AssertionError("plugin stole services before Swift attached");
     if (a.systemGestures.owner != activity.owner || b.systemGestures.owner != null)
       throw new AssertionError("gesture region moved before Swift selected its engine");
@@ -297,8 +338,12 @@ JAVA
     if (chosen != (tasks ? second.id : 0)) throw new AssertionError("task engine did not change");
     if (a.systemGestures.owner != null || b.systemGestures.owner != next.owner)
       throw new AssertionError("gesture region did not follow the selected engine");
-    if (!activeScene().receivedShare) throw new AssertionError("would replay a delivered share");
     if (SceneState.restore(12)[0] != 7) throw new AssertionError("lost scene during process recreation");
+    if (!b.transfers.received.isEmpty()) throw new AssertionError("new share before restoration");
+    SceneState.ready();
+    if (!b.transfers.received.equals(java.util.List.of(incoming))) throw new AssertionError("wrong restored share");
+    next.entries.onNewIntent(incoming);
+    if (b.transfers.received.size() != 2) throw new AssertionError("deduplicated a real second share");
     SceneState.update(new byte[] {8});
     a.onDetachedFromActivity();
     a.onDetachedFromEngine(first);
@@ -308,11 +353,13 @@ JAVA
       throw new AssertionError("late detach removed another engine's gesture exclusions");
     b.onDetachedFromActivityForConfigChanges();
     if (b.systemGestures.owner != null) throw new AssertionError("stale gesture region during rotation");
-    if (next.listener != null) throw new AssertionError("old listener survived rotation");
+    if (next.listener != null || next.entries != null) throw new AssertionError("old listener survived rotation");
     b.onReattachedToActivityForConfigChanges(activity);
     activity.listener.onRestoreInstanceState(saved);
+    if (b.transfers.received.size() != 2) throw new AssertionError("rotation replayed a share");
     if (SceneState.restore(12)[0] != 8) throw new AssertionError("rotation overwrote newer state");
-    if (SceneState.restore(13) != null) throw new AssertionError("another scene reused state");
+    if (!java.util.Arrays.equals(SceneState.restore(13), new byte[0]))
+      throw new AssertionError("another scene reused state or replayed the launch intent");
     if (connected != activity) throw new AssertionError("missing owner after rotation");
     if (b.systemGestures.owner != activity.owner) throw new AssertionError("no gesture owner after rotation");
     select(null);
@@ -326,6 +373,21 @@ JAVA
     if (SystemServices.context != second || refreshes != 2)
       throw new AssertionError("second engine did not attach");
     if (packagedLoads != 1 || overrideLoads != 0) throw new AssertionError("missing override did not use the packaged library");
+    for (boolean history : new boolean[] {false, true}) {
+      var restored = new SwiftHostPlugin();
+      restored.onAttachedToEngine(new FlutterPluginBinding());
+      var resumed = new ActivityPluginBinding();
+      resumed.owner.launch = new Intent(Intent.ACTION_SEND, history ? Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY : 0);
+      restored.onAttachedToActivity(resumed);
+      resumed.listener.onRestoreInstanceState(history ? null : empty);
+      select(restored);
+      if (!java.util.Arrays.equals(SceneState.restore(12), new byte[0]))
+        throw new AssertionError("empty restoration would replay the old route");
+      SceneState.ready();
+      if (!restored.transfers.received.isEmpty()) throw new AssertionError("old share replayed");
+      select(null);
+      restored.onDetachedFromActivity();
+    }
     Context context = new Context() {
       @Override public File getFilesDir() { return new File(args[1]); }
     };
@@ -362,3 +424,4 @@ for transfers in enabled disabled; do
   done
 done
 done
+bash tests/tools/android_entries_test.sh

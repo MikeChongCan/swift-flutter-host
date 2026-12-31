@@ -16,6 +16,7 @@ import 'local_network.dart';
 import 'long_list.dart';
 import 'phone_probes.dart';
 import 'restarts.dart';
+import 'restoration_entries.dart';
 import 'sheet_profile.dart';
 import 'typing.dart';
 import 'verdict.dart';
@@ -75,6 +76,10 @@ Future<void> _run() async {
     if (Platform.isAndroid && kind == 'transfers') {
       await gate.show(TestScene.transfers);
       gate.result.value = '';
+      return;
+    }
+    if (Platform.isAndroid && kind == 'restore-entries') {
+      await restorationEntries();
       return;
     }
     if (Platform.isAndroid && kind == 'restore') {

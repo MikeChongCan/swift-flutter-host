@@ -69,6 +69,18 @@ On Android, enable Flutter's built-in deep linking on the app's activity and add
 
 For HTTPS links, use a verified Android App Link and publish the matching Digital Asset Links file. A standalone `SwiftView` takes the initial route and subsequent Flutter route updates that contain a scheme. An embedding with its own router should forward incoming URLs to `host.openURL(uri.toString())` once.
 
+On Android, call `SwiftHostBinding.ensureInitialized()` before asynchronous
+startup work. The binding keeps incoming routes until a standalone view mounts.
+When Android recreates a saved task, Flutter can supply the original launch
+route again. The host ignores that route and delivers new pushes in order after
+restoring the scene. Opening the same URL twice gives two calls. Leave Flutter
+deep linking enabled and let Flutter handle `onNewIntent` for links.
+
+Incoming shares, shortcut taps and notification responses wait for the first
+window update. A headless worker cannot drain them. Android can recreate the
+separate browser callback activity too. A callback belongs only to a live web
+authentication session. If the process died, the app must start a new session.
+
 On Windows, register the application's protocol in the package manifest or installer. Pass the activation URI to Dart on launch and forward later activations to the running instance. Call `host.openURL(uri.toString())` on the UI isolate after `SwiftHost.attach`. The host does not register a protocol or start a second instance on its own.
 
 ## Navigation bars on phones
@@ -285,6 +297,22 @@ For the Android `restore` scene, tap Prepare restoration and check Item 42. Go
 Home, let Android kill the background process, and reopen the task from Recents.
 Check for Item 42, Saved draft and `GATE restore DONE 1/1`. Rotation in the
 same process cannot pass this check.
+
+To check new entries on a phone, start Gate 0 with a fresh MAIN launcher
+intent and `--es cold restore-entries`. Wait for `GATE entries-prepare DONE 2/2`.
+After each step go Home, wait for the activity to stop, end only the background
+process and verify that it has exited. Leave the task in Recents.
+
+1. Open `gate-view://a` with VIEW on the main activity. Expect
+   `GATE entries-link-a DONE 2/2` and Page a.
+2. Open `gate-view://b` the same way. The gate checks Page b, rotates the phone
+   window and recreates the activity. Wait for both `GATE entries-link-b DONE 4/4`
+   and `GATE entries-recreate DONE 2/2` before going Home.
+3. Start from the launcher icon. Expect Page b with zero deliveries and
+   `GATE entries-launcher DONE 2/2`.
+
+Each restored start checks its previous page and process ID. The recreation
+step requires the same process. The other restored starts require a new one.
 
 ## Android app and scene lifecycle
 

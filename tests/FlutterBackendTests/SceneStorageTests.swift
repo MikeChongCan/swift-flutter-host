@@ -1,3 +1,4 @@
+import CHost
 import Foundation
 import Testing
 @testable import FlutterBackend
@@ -74,5 +75,51 @@ extension SessionTests {
         _ = frame(host, 101)
         owner.path?.wrappedValue = Data()
         #expect(host.graph.takeSceneStorage(limit: 512)?.isEmpty == false)
+    }
+}
+
+private struct EntryPage: View {
+    @SceneStorage("entry") var page = "home"
+    let record: (String) -> Void
+
+    var body: some View {
+        Text(page)
+            .onAppear { record("appear \(page)") }
+            .onOpenURL { url in
+                record("open \(url.absoluteString)")
+                page = url.host ?? "invalid"
+            }
+    }
+}
+
+extension SessionTests {
+    @Test func launchRouteBelongsOnlyToTheOriginalSceneAndNewLinksFollowRestoration() throws {
+        var events: [String] = []
+        func run(_ state: Data?, links: [String], expected: [String], page: String) -> Data? {
+            events = []
+            let host = session(EntryPage { events.append($0) })
+            let previous = Session.current
+            Session.current = host
+            defer { Session.current = previous; host.tearDown() }
+            if let state { host.graph.restoreSceneStorage(state) }
+            // Flutter gives a recreated isolate the original launch route again.
+            // Subsequent onNewIntent deliveries are distinct, even for identical URLs.
+            for (index, link) in (["demo://first"] + links).enumerated() {
+                let bytes = Array(link.utf8)
+                _ = sf_event(host.id, 0, -71, index == 0 ? 1 : 0, 0, 0, bytes, Int32(bytes.count))
+            }
+            #expect(events.isEmpty)
+            let first = frame(host, 100)
+            let batch = frame(host, 101)
+            #expect(events == expected)
+            #expect((batch.texts.isEmpty ? first : batch).texts.values.contains(page))
+            return host.graph.takeSceneStorage(limit: 8192)
+        }
+        let first = try #require(run(nil, links: [], expected: ["appear home", "open demo://first"], page: "first"))
+        let next = try #require(run(first, links: ["demo://a"], expected: ["appear first", "open demo://a"], page: "a"))
+        let last = try #require(run(next, links: ["demo://b", "demo://b"],
+                                   expected: ["appear a", "open demo://b", "open demo://b"], page: "b"))
+        #expect(run(last, links: [], expected: ["appear b"], page: "b") == nil)
+        #expect(run(Data(), links: [], expected: ["appear home"], page: "home") == nil)
     }
 }

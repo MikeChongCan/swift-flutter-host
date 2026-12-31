@@ -141,16 +141,11 @@ final class Transfers implements View.OnDragListener, PluginRegistry.NewIntentLi
 
   void attach(ActivityPluginBinding binding) {
     owner = binding;
-    binding.addOnNewIntentListener(this);
     Activity activity = binding.getActivity();
     activity.getWindow().getDecorView().post(() -> {
       if (owner != binding) return;
       view = activity.findViewById(FlutterActivity.FLUTTER_VIEW_ID);
       if (view != null) view.setOnDragListener(this);
-      SceneState state = SwiftHostPlugin.activeScene();
-      Intent intent = activity.getIntent();
-      if (state != null && !state.receivedShare && intent != null &&
-          (intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0) onNewIntent(intent);
     });
   }
 
@@ -159,7 +154,6 @@ final class Transfers implements View.OnDragListener, PluginRegistry.NewIntentLi
     if (source != null && view != null) view.cancelDragAndDrop();
     if (drag != null && !drag.dropping) end(drag, false);
     if (view != null) view.setOnDragListener(null);
-    binding.removeOnNewIntentListener(this);
     view = null;
     owner = null;
     source = null;
@@ -192,8 +186,6 @@ final class Transfers implements View.OnDragListener, PluginRegistry.NewIntentLi
     if (!registered) return false;
     try {
       TransferItems items = TransferItems.fromIntent(intent);
-      SceneState state = SwiftHostPlugin.activeScene();
-      if (state != null) state.receivedShare = true;
       int generation = session;
       files.execute(() -> {
         try {

@@ -1,7 +1,7 @@
 import Foundation
 import Observation
 import Testing
-@testable import _SwiftUICore
+@_spi(FlutterBackend) @testable import _SwiftUICore
 import SwiftUIHeadless
 
 @MainActor @Observable
@@ -99,5 +99,50 @@ struct BoundNavigationTests {
         screen.flush()
         screen.finishAnimations()
         #expect(!screen.graph.canGoBack)
+    }
+}
+
+extension BoundNavigationTests {
+    @Test func restoredNavigationRegistersTheNewHandlerBeforeTheNextLink() throws {
+        struct Root: View {
+            @SceneStorage("path") var path: [String] = []
+            let log: (String) -> Void
+            var body: some View {
+                NavigationStack(path: $path) {
+                    Text("Home")
+                        .navigationDestination(for: String.self) { Text("Showing \($0)") }
+                }
+                .onAppear { log("appear \(path.last ?? "home")") }
+                .onOpenURL { url in
+                    log("open \(url.absoluteString)")
+                    path = [url.host!]
+                }
+            }
+        }
+        var events: [String] = []
+        func start(_ state: Data) -> TestHost {
+            TestHost(interfaceFamily: .phone) { backend in
+                let graph = ViewGraph(rootView: Root { events.append($0) }, backend: backend)
+                graph.restoreSceneStorage(state)
+                return graph
+            }
+        }
+        _ = UnsupportedNotes.shared.take()
+        // Android saved the activity but this scene had no values yet.
+        let empty = start(Data())
+        #expect(!UnsupportedNotes.shared.take().contains { $0.contains("unrecognized saved state") })
+        #expect(AppRuntime.handleOpenURLs([URL(string: "demo://one")!]))
+        empty.flush()
+        empty.finishAnimations()
+        let state = try #require(empty.graph.takeSceneStorage(limit: 8192))
+        empty.graph.tearDown()
+        let restored = start(state)
+        defer { restored.graph.tearDown() }
+        #expect(restored.texts.contains("Showing one"))
+        #expect(AppRuntime.handleOpenURLs([URL(string: "demo://two")!]))
+        restored.flush()
+        restored.finishAnimations()
+        #expect(restored.texts.contains("Showing two"))
+        #expect(events == ["appear home", "open demo://one", "appear one", "open demo://two"])
     }
 }

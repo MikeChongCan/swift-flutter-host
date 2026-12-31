@@ -35,3 +35,34 @@ struct RestorationCheck: View {
         }
     }
 }
+
+/// The page and visit number survive the process. The delivery log must not.
+struct RestorationEntries: View {
+    @SceneStorage("visit") private var visit = 0
+    @SceneStorage("previous") private var previous: Int32 = 0
+    @SceneStorage("route") private var path: [String] = []
+    @State private var origin = ""
+    @State private var links: [String] = []
+
+    var body: some View {
+        VStack {
+            Text(origin)
+            Text("Links \(links.count)")
+            Text(links.last ?? "None")
+            NavigationStack(path: $path) {
+                Text("Page home")
+                    .navigationDestination(for: String.self) { Text("Page \($0)") }
+            }
+        }.onAppear {
+            guard origin.isEmpty else { return }
+            origin = "Start \(visit) \(previous) \(path.last ?? "home")"
+            previous = ProcessInfo.processInfo.processIdentifier
+            visit += 1
+        }.onOpenURL { url in
+            let link = url.absoluteString
+            links.append(origin.isEmpty ? "early" : link)
+            path = [url.host ?? "missing"]
+            sf_log("GATE entries info delivery \(links.count) \(origin) \(link)")
+        }
+    }
+}

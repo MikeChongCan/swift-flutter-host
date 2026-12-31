@@ -10,7 +10,7 @@
 // The plugin's class dev.swift_host.TextChannel registers itself from the main thread. Everything here runs there.
 static JavaVM *vm;
 static jclass channel_class, scene_class;
-static jmethodID restore_method, save_method;
+static jmethodID restore_method, save_method, ready_method;
 static jmethodID send_method, flush_method, session_method;
 static uint8_t *reply_bytes;
 static jsize reply_capacity;
@@ -37,6 +37,8 @@ JNIEXPORT void JNICALL Java_dev_swift_1host_TextChannel_register(JNIEnv *env, jc
     if (!restore_method) return;
     save_method = (*env)->GetStaticMethodID(env, scene_class, "update", "([B)V");
     if (!save_method) return;
+    ready_method = (*env)->GetStaticMethodID(env, scene_class, "ready", "()V");
+    if (!ready_method) return;
     if (!channel_class) channel_class = (*env)->NewGlobalRef(env, class);
     send_method = method;
     flush_method = flush;
@@ -54,17 +56,27 @@ bool sf_select_engine(int64_t engine) {
     return false;
 }
 
-int32_t sf_restore_scene(int32_t scene, uint8_t *bytes, int32_t capacity) {
+int32_t sf_restore_scene(int32_t scene, uint8_t *bytes, int32_t capacity, bool *restored) {
     JNIEnv *env = NULL;
     if (!vm || (*vm)->GetEnv(vm, (void **)&env, JNI_VERSION_1_6) != JNI_OK) return -1;
     jbyteArray state = (*env)->CallStaticObjectMethod(env, scene_class, restore_method, (jint)scene);
     if ((*env)->ExceptionCheck(env)) { (*env)->ExceptionClear(env); return -1; }
+    *restored = state != NULL;
     if (!state) return 0;
     jsize length = (*env)->GetArrayLength(env, state);
     if (length > 0 && length <= capacity) (*env)->GetByteArrayRegion(env, state, 0, length, (jbyte *)bytes);
     (*env)->DeleteLocalRef(env, state);
     if ((*env)->ExceptionCheck(env)) { (*env)->ExceptionClear(env); return -1; }
     return length <= capacity ? length : -1;
+}
+
+bool sf_scene_ready(void) {
+    JNIEnv *env = NULL;
+    if (!vm || (*vm)->GetEnv(vm, (void **)&env, JNI_VERSION_1_6) != JNI_OK) return false;
+    (*env)->CallStaticVoidMethod(env, scene_class, ready_method);
+    if (!(*env)->ExceptionCheck(env)) return true;
+    (*env)->ExceptionClear(env);
+    return false;
 }
 
 bool sf_save_scene(const uint8_t *bytes, int32_t length) {

@@ -89,6 +89,7 @@ extension SceneStorage: _GraphComparable {
 }
 
 @MainActor final class SceneValues {
+    private(set) var restored = false
     private var entries = [String: any StoredSceneEntry]()
     private var saved = [String: Data]()
     private var dirty = false
@@ -117,6 +118,9 @@ extension SceneStorage: _GraphComparable {
     }
 
     func restore(_ data: Data) {
+        // The activity can be recreated even if the app never wrote a scene value.
+        restored = true
+        if data.isEmpty { return }
         guard let state = try? PropertyListDecoder().decode(Snapshot.self, from: data), state.version == 1 else {
             UnsupportedNotes.shared.add("SceneStorage: unrecognized saved state")
             return
@@ -147,6 +151,7 @@ extension SceneStorage: _GraphComparable {
 }
 
 extension ViewGraph {
+    @_spi(FlutterBackend) public var hasRestoredScene: Bool { sceneValues.restored }
     @_spi(FlutterBackend) public func restoreSceneStorage(_ bytes: Data) { sceneValues.restore(bytes) }
     @_spi(FlutterBackend) public func takeSceneStorage(limit: Int) -> Data? { sceneValues.takeChanges(limit: limit) }
 }

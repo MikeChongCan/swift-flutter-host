@@ -9,11 +9,12 @@ extension Session {
 
     func restoreScene(_ scene: Int32) {
         var state = Data(count: Self.sceneLimit)
+        var restored = false
         let length = state.withUnsafeMutableBytes { buffer in
-            sf_restore_scene(scene, buffer.bindMemory(to: UInt8.self).baseAddress, Int32(buffer.count))
+            sf_restore_scene(scene, buffer.bindMemory(to: UInt8.self).baseAddress, Int32(buffer.count), &restored)
         }
         if length < 0 { UnsupportedNotes.shared.add("SceneStorage: cannot restore activity state") }
-        if length > 0 { graph.restoreSceneStorage(state.prefix(Int(length))) }
+        if restored { graph.restoreSceneStorage(state.prefix(max(0, Int(length)))) }
     }
 
     func saveScene() {

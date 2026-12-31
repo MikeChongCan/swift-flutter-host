@@ -132,6 +132,9 @@ public final class Session {
             if first {
                 hasUpdatedGraph = true
                 sf_startup_mark("swift_graph_first_update_end")
+                if graph._isWindow && !sf_scene_ready() {
+                    UnsupportedNotes.shared.add("cannot deliver Android scene entries")
+                }
             }
             #endif
         }
@@ -212,7 +215,10 @@ public final class Session {
         return handledKey
     }
 
-    func openLink(_ text: String) {
+    func openLink(_ text: String, initial: Bool = false) {
+        // Android's initial route describes the original intent even when a
+        // different intent brought this task back. New pushes are never deduplicated.
+        if initial && graph.hasRestoredScene { return }
         guard let url = URL(string: text), url.scheme != nil else {
             HostLog.write("error: incoming link needs a valid URL with a scheme")
             return

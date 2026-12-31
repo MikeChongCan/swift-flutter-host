@@ -138,7 +138,7 @@ public func sf_event(_ session: Int32, _ node: Int32, _ type: Int32, _ a: Double
             } else if type == -72 {
                 Session.current?.setLocale(string)
             } else {
-                Session.current?.openLink(string)
+                Session.current?.openLink(string, initial: a == 1)
             }
         }
     }

@@ -1,6 +1,7 @@
 package dev.swift_host;
 
 import android.app.Activity;
+import android.content.Intent;
 import android.os.Bundle;
 
 /**
@@ -13,7 +14,9 @@ public final class NotificationActivity extends Activity {
   @Override
   protected void onCreate(Bundle state) {
     super.onCreate(state);
-    if (state == null) Notifications.open(this, getIntent().getStringExtra(NOTIFICATION), getIntent().getStringExtra(BUTTON));
+    if (state == null && (getIntent().getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0) {
+      Notifications.open(this, getIntent().getStringExtra(NOTIFICATION), getIntent().getStringExtra(BUTTON));
+    }
     finish();
   }
 }

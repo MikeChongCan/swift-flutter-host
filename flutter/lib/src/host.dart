@@ -26,10 +26,24 @@ enum HostEvent {
 /// Flutter's binding, with two changes: Swift's step runs in the frame before widgets are built, and messages for the input method go
 /// there by a direct call.
 class SwiftHostBinding extends WidgetsFlutterBinding {
-  SwiftHostBinding._();
+  SwiftHostBinding._() { _startListening(); }
   static SwiftHost? host;
   static NativeLibrary? library;
   static bool _isCreated = false;
+  static _StartupLinks? _startup;
+
+  static void _startListening() {
+    if (_startup != null || defaultTargetPlatform != TargetPlatform.android) return;
+    final links = _startup = _StartupLinks();
+    WidgetsBinding.instance.addObserver(links);
+  }
+
+  static _StartupLinks? _takeLinks() {
+    final links = _startup;
+    if (links != null) WidgetsBinding.instance.removeObserver(links);
+    _startup = null;
+    return links;
+  }
 
   static void ensureInitialized() {
     if (_isCreated) return;
@@ -47,7 +61,11 @@ class SwiftHostBinding extends WidgetsFlutterBinding {
 
   /// Widget tests have a binding of their own. Without this one no frame calls Swift, and text input goes Flutter's way.
   @visibleForTesting
-  static void acceptTestBinding() => _isCreated = true;
+  static void acceptTestBinding() {
+    _isCreated = true;
+    _takeLinks();
+    _startListening();
+  }
 
   /// After all tickers, so scroll offsets are final; before the build, so real widgets appear in the same frame (plan, rule 7).
   @override
@@ -59,6 +77,19 @@ class SwiftHostBinding extends WidgetsFlutterBinding {
 
   @override
   BinaryMessenger createBinaryMessenger() => _DirectTextMessenger(super.createBinaryMessenger());
+}
+
+// Android can push a new URI while main() still awaits assets or native setup.
+// Leave the route available to an embedding's own router until a standalone
+// SwiftView takes ownership. An embedded SwiftView discards the buffer.
+class _StartupLinks with WidgetsBindingObserver {
+  final links = <String>[];
+
+  @override
+  Future<bool> didPushRouteInformation(RouteInformation routeInformation) async {
+    if (routeInformation.uri.hasScheme) links.add(routeInformation.uri.toString());
+    return false;
+  }
 }
 
 /// Flutter posts messages to Android's main looper. A key that Android handles before the post is made on the old text (plan, rule 21).
@@ -197,6 +228,7 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
   bool _hasView = false, _canGoBack = false;
   bool _previewingBack = false;
   final _standaloneViews = <Object>{};
+  _StartupLinks? _startup;
   bool get _standalone => _standaloneViews.isNotEmpty;
   bool get canGoBack => _canGoBack;
   Timer? _timer;
@@ -289,6 +321,7 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
     // Only now it is known that the library has this version of the interface.
     SwiftHostBinding.library = native;
     SwiftHostBinding.host = this;
+    _startup = SwiftHostBinding._takeLinks();
     if (_background) {
       _tasks.setMethodCallHandler((call) async {
         if (call.method != 'shutdown') throw MissingPluginException();
@@ -304,7 +337,7 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
     binding.addObserver(this);
     didChangeLocales(binding.platformDispatcher.locales);
     final initial = binding.platformDispatcher.defaultRouteName;
-    if (Uri.tryParse(initial)?.hasScheme == true) openURL(initial);
+    if (defaultTargetPlatform != TargetPlatform.android && Uri.tryParse(initial)?.hasScheme == true) openURL(initial);
     binding.scheduleFrame();
   }
 
@@ -397,6 +430,22 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
       _standaloneViews.remove(view);
     }
     if (!_standalone) handleCancelBackGesture();
+    final startup = _startup;
+    if (startup != null) {
+      _startup = null;
+      if (standalone) {
+        // setStandaloneView runs during build. Wait until that frame has
+        // installed the handlers, before calling into the app.
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (_isClosed || !_standalone) return;
+          final initial = WidgetsBinding.instance.platformDispatcher.defaultRouteName;
+          if (Uri.tryParse(initial)?.hasScheme == true) _textEvent(-71, 0, 1, 0, 0, initial);
+          for (final link in startup.links) {
+            openURL(link);
+          }
+        });
+      }
+    }
     if (_standalone != wasStandalone) {
       _advertiseBack();
       _ensureKeyFocus();
@@ -458,8 +507,11 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
   Future<bool> didPopRoute() async => _standalone && handleBack();
 
   @override
-  Future<bool> didPushRouteInformation(RouteInformation routeInformation) async =>
-      _standalone && openURL(routeInformation.uri.toString());
+  Future<bool> didPushRouteInformation(RouteInformation routeInformation) async {
+    final startup = _startup;
+    if (startup != null) return startup.didPushRouteInformation(routeInformation);
+    return _standalone && openURL(routeInformation.uri.toString());
+  }
 
   /// For an embedding that receives links itself, including a Windows protocol launch.
   bool openURL(String url) {

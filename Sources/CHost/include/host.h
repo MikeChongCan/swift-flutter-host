@@ -137,7 +137,8 @@ SF_FOR_DART void sf_text_channel_flush(void);
 bool sf_select_engine(int64_t engine);
 #ifdef __ANDROID__
 /// The saved state of the selected Flutter activity. Called only during a Dart call.
-int32_t sf_restore_scene(int32_t scene, uint8_t *bytes, int32_t capacity);
+int32_t sf_restore_scene(int32_t scene, uint8_t *bytes, int32_t capacity, bool *restored);
+bool sf_scene_ready(void);
 bool sf_save_scene(const uint8_t *bytes, int32_t length);
 #endif
 
@@ -305,7 +306,7 @@ typedef struct {
 //   const sf_record *sf_timers(int32_t session)
 //   const sf_record *sf_event(int32_t session, int32_t node, int32_t type, double a, double b, double c, const uint8_t *text, int32_t length)
 //     -70: hardware key. Focused node or 0, key scalar, modifiers, phase and UTF-8 characters.
-//     -71: incoming URL as UTF-8. Node and numbers are unused.
+//     -71: incoming URL as UTF-8. a = 1 for the Android launch route, 0 for a new delivery.
 //     -72: primary Flutter locale as a UTF-8 language tag.
 //     -73: frame submitted, a = monotonic time, b = display interval (seconds).
 //   const sf_record *sf_edit(int32_t session, int32_t node, int64_t sequence, const uint8_t *text, int32_t length, int32_t start, int32_t end, int32_t composing)
