@@ -37,6 +37,13 @@ private enum TitleOffsetKey: PreferenceKey {
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
 }
 
+enum PhoneScrollBackgroundKey: PreferenceKey {
+    static let defaultValue: CGRect? = nil
+    static func reduce(value: inout CGRect?, nextValue: () -> CGRect?) {
+        if value == nil { value = nextValue() }
+    }
+}
+
 extension EnvironmentValues {
     var phoneBarMode: Attribute<PhoneBarMode>? { self[PhoneBarModeKey.self] }
 
@@ -117,6 +124,7 @@ extension View {
 private struct PhoneBarInputs {
     let landscapeMargin: Attribute<CGFloat>
     let grouped: Attribute<Bool>?
+    let scrollBackgroundCoversPage: Attribute<Bool>?
     let title: Attribute<Text?>?
     let items: Attribute<[ToolbarEntry]>?
     let options: Attribute<PhoneBarOptions>?
@@ -155,6 +163,7 @@ struct _PhoneNavigationLevel: View {
         let reserved = Attribute<EdgeInsets>(graph, value: EdgeInsets(top: initial), isEqual: { $0 == $1 })
         let geometry = inputs.makeChildGeometry()
         var child = inputs.child(geometry: geometry).requesting(NavigationTitleKey.self)
+            .requesting(PhoneScrollBackgroundKey.self)
             .requesting(PhoneGroupedListKey.self).requesting(ToolbarItemsKey.self).requesting(NavigationBarOptionsKey.self).requesting(ScrollOffsetKey.self)
             .requesting(PhoneToolbarConfigurationKey.self).requesting(PhoneSearchPresentationKey.self)
         child.environment = inputs.environment.map(graph) { environment in
@@ -184,9 +193,13 @@ struct _PhoneNavigationLevel: View {
             guard let width = size.width, let height = size.height, width > height else { return 0 }
             return max(0, 24 - host.safeAreas.value.container.top)
         }
+        let scrollBackground = content.preferences.attribute(for: PhoneScrollBackgroundKey.self, in: graph)
         let source = PhoneBarInputs(
             landscapeMargin: landscapeMargin,
             grouped: content.preferences.attribute(for: PhoneGroupedListKey.self, in: graph),
+            scrollBackgroundCoversPage: scrollBackground?.map(graph, isEqual: { $0 == $1 }) { frame in
+                frame?.contains(globalLayoutFrame(inputs.geometry.value, spaces: inputs.coordinateSpaces)) == true
+            },
             title: content.preferences.attribute(for: NavigationTitleKey.self, in: graph),
             items: content.preferences.attribute(for: ToolbarItemsKey.self, in: graph),
             options: content.preferences.attribute(for: NavigationBarOptionsKey.self, in: graph),
@@ -255,6 +268,7 @@ struct _PhoneNavigationLevel: View {
             preferences[NavigationBarOptionsKey.self] = inputs.constant(NavigationBarOptionsKey.defaultValue)
         }
         if inputs.requests(ScrollOffsetKey.self) { preferences[ScrollOffsetKey.self] = inputs.constant(nil) }
+        if inputs.requests(PhoneScrollBackgroundKey.self) { preferences[PhoneScrollBackgroundKey.self] = inputs.constant(nil) }
         if inputs.requests(TabScrollOffsetKey.self) {
             preferences[TabScrollOffsetKey.self] = Attribute(graph, isEqual: { $0 == $1 }) { source.offset?.value?.y }
         }
@@ -348,10 +362,13 @@ private struct _PhoneNavigationBar: View {
         // A refresh reserves space above the large title, while a normal
         // bounce leaves the navigation bar where it is.
         let offset = source.offset?.value?.y ?? 0
+        // At the large-title edge the scroll background already paints behind
+        // both rows. Let that single fill show through until content moves under them.
+        let atEdge = large && offset == 0 && source.scrollBackgroundCoversPage?.value == true
         // A floating sheet blurs the page beneath the sheet. Its own rows still
         // move in front of that blur. Cover them as they enter the bar's gap.
         let ground = _PhoneNavigationLevel.pageBackground(grouped: source.grouped?.value == true, sheet: isSheet,
-                                                          custom: customBackground)
+                                                          custom: customBackground || atEdge)
         let background = glass ? ground.opacity(Double(min(1, max(0, offset / PhoneMetrics.inlineBarGap)))) : ground
         // Retain inline clearance when the title scrolls away. The
         // viewport keeps the expanded origin so scrolling does not jump.
@@ -407,6 +424,8 @@ private struct _PhoneNavigationBar: View {
                 if large, let title {
                     titleLabel(title, menu: titleMenu, size: 34, weight: .bold)
                         .accessibilityHidden(collapsed)
+                        // Descenders can reach into the retained inline gap. Keep its backing painted.
+                        .opacity(collapsed ? 0 : 1)
                         .padding(.top, 14)
                         .padding(.bottom, 7)
                         .frame(maxWidth: .infinity, minHeight: height, alignment: .leading)

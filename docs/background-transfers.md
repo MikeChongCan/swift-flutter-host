@@ -29,6 +29,10 @@ session.downloadTask(with: request).resume()
 
 Keep the session and its delegate while the app is running. Recreate the session with the same identifier to recover pending tasks and callbacks after the process restarts. Use only one live session for an identifier. `getAllTasks` returns the original task IDs and includes tasks waiting for WorkManager constraints. IDs are unique within the app's transfer ledger.
 
+The ledger assigns positive IDs. A task rejected before insertion gets a negative ID unique within
+the live session. Its delegate can match the failure or cancellation to the original task. These
+local failures have no WorkManager job to recover after a restart.
+
 ## Transfer policy
 
 - Downloads use GET or HEAD. Uploads use a staged file and POST, PUT, DELETE or OPTIONS. The worker uses the TLS and cleartext policy of the Android app, with any Authorization or Cookie fields explicitly set in the request. A transfer that requires a live authentication decision fails. Custom protocol handlers, live challenges, cookie-jar updates and app-supplied server trust are available only through their foreground APIs.
@@ -47,6 +51,10 @@ When the app reopens the named session, pending delegate events run on its deleg
 Background data tasks, in-memory uploads and raw stream or WebSocket tasks fail with an unsupported-URL error. Reopen the app and attach the named session to receive Swift callbacks. A force-stop prevents work until Android allows the app to run again. Clearing app data or uninstalling removes its ledger.
 
 ## Checks
+
+`tests/foundation/check-no-link` checks ID assignment on Linux. On Android, Gate 0 creates two
+rejected tasks before resuming one and cancelling the other. The download check verifies both
+delegate errors by task ID before starting a real transfer.
 
 Gate 0's `cold=background` checks a download and an upload. Each must reach the local server once. Expect `GATE background DONE 2/2`. The full `http-policy` case uses loopback to check durable task enumeration, pre-start cancellation, download and file upload with progress. On a phone, separately interrupt the worker during transfer and result publication. Reopen the session, reboot, force-stop and switch networks. Check stable IDs, cancellation, safe range restart, playback of a pending completion and the absence of repeated uploads. Keep the app's normal loopback and network security policy in production.
 

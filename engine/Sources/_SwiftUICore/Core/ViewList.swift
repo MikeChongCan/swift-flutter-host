@@ -639,8 +639,22 @@ final class ViewListContainer {
                 }
                 return role
             }
-            return ListItemPosition(index: index, count: flat.count, previous: role(index - 1), next: role(index + 1),
-                                    first: flat.elements[0].listRole)
+            var position = ListItemPosition(index: index, count: flat.count, previous: role(index - 1), next: role(index + 1),
+                                            first: flat.elements[0].listRole)
+            if let context = inputs.environment.value.listContext, context.style.usesPhoneCards {
+                // Follow viewport changes without materializing a deferred neighbour.
+                _ = self.items.value
+                func clear(_ i: Int) -> Bool {
+                    guard let traits = live[flat.ids[i]]?.traits,
+                          let fill = traits.value(ListRowBackgroundTraitKey.self)?.storage.anyView as? Color,
+                          fill == .clear else { return false }
+                    if let tag = traits.value(TagTraitKey.self), context.selection?.isSelected(tag) == true { return false }
+                    return true
+                }
+                if position.previous == .row && clear(index - 1) { position.clearAbove = true }
+                if position.next == .row && clear(index + 1) { position.clearBelow = true }
+            }
+            return position
         }
         let items = self.items.value
         guard let index = indexByID[id] else { return ListItemPosition() }
@@ -676,6 +690,9 @@ struct ListItemPosition: Equatable {
     var next: ListElementRole?
     /// The container's first element (list stripes count from a leading header).
     var first: ListElementRole?
+    /// A transparent neighbour ends the visible card without ending the section.
+    var clearAbove = false
+    var clearBelow = false
 }
 
 /// A container child, for views that depend on where it sits (list rows, split panes): they make

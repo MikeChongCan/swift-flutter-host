@@ -41,7 +41,7 @@ func makeSecondaryLayer<Secondary: View>(
 
     var primaryInputs = inputs
     primaryInputs.render = _RenderInputs(parent: primaryGroup, origin: inputs.render.origin)
-    let primary = body(primaryInputs)
+    var primary = body(primaryInputs)
 
     let secondaryPath = inputs.path.appending(component)
     let secondaryGeometry = inputs.makeChildGeometry(label: "geometry \(secondaryPath)")
@@ -56,10 +56,13 @@ func makeSecondaryLayer<Secondary: View>(
     let primaryLayout = primary.layout
     let secondaryLayout = secondaryOutputs.layout
     let tracer = inputs.tracer
-    secondaryGeometry.setRule {
+    func layerBounds() -> ViewGeometry {
         let base = geometry.value
         let edges = ignoresSafeAreaEdges?.value ?? []
-        let placed = edges.isEmpty ? base : base.expanded(by: inputs.safeAreaExpansion(for: base, edges: edges))
+        return edges.isEmpty ? base : base.expanded(by: inputs.safeAreaExpansion(for: base, edges: edges))
+    }
+    secondaryGeometry.setRule {
+        let placed = layerBounds()
         let proposal = ProposedViewSize(placed.size)
         let content = secondaryLayout.value
         let size = content.sizeThatFits(proposal)
@@ -75,6 +78,17 @@ func makeSecondaryLayer<Secondary: View>(
         return result
     }
     secondaryGeometry.onChange = { _ in tracer.record(.geometry, secondaryPath) }
+    // Only a solid color on the vertical viewport itself can supply the page
+    // background. A row or a scroller inside the viewport belongs to its content.
+    if placement == .below, Secondary.self == _ShapeView<Rectangle, Color>.self,
+       inputs.scrollViewport == nil, inputs.requests(PhoneScrollBackgroundKey.self),
+       primary.preferences[ScrollOffsetKey.self] != nil {
+        primary.preferences[PhoneScrollBackgroundKey.self] = Attribute<CGRect?>(inputs.subgraph, isEqual: { $0 == $1 }) {
+            guard ignoresSafeAreaEdges?.value.contains(.top) == true,
+                  let scroll = primaryLayout.value as? ScrollViewComputer, scroll.axes.contains(.vertical) else { return nil }
+            return globalLayoutFrame(layerBounds(), spaces: inputs.coordinateSpaces)
+        }
+    }
     if secondaryOutputs.preferences.isEmpty { return primary }
     let ordered = placement == .below ? [secondaryOutputs.preferences, primary.preferences] : [primary.preferences, secondaryOutputs.preferences]
     return _ViewOutputs(layout: primary.layout, preferences: PreferenceOutputs.combine(ordered, keys: inputs.preferenceKeys, subgraph: inputs.subgraph))

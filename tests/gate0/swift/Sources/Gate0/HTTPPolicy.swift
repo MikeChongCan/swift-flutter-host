@@ -63,6 +63,33 @@ private final class UploadProgress: NSObject, URLSessionTaskDelegate, Sendable {
     }
 }
 
+private final class RefusedTasks: NSObject, URLSessionTaskDelegate, Sendable {
+    private let replies = AsyncStream<(Int, URLError.Code?)>.makeStream()
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        replies.continuation.yield((task.taskIdentifier, (error as? URLError)?.code))
+    }
+
+    func check(_ session: URLSession, at address: URL) async -> Bool {
+        defer { replies.continuation.finish() }
+        // Both creations fail locally before either delegate callback can run.
+        var invalid = URLRequest(url: address)
+        invalid.httpBody = Data([1])
+        let download = session.downloadTask(with: invalid)
+        let upload = session.uploadTask(with: URLRequest(url: address), from: Data([2]))
+        let a = download.taskIdentifier, b = upload.taskIdentifier
+        guard a < 0, b < 0, a != b else { return false }
+        var pending: [Int: URLError.Code] = [a: .unsupportedURL, b: .cancelled]
+        download.resume()
+        upload.cancel()
+        for await (id, code) in replies.stream {
+            guard let expected = pending.removeValue(forKey: id), code == expected else { return false }
+            if pending.isEmpty { return true }
+        }
+        return false
+    }
+}
+
 private func taskIDs(_ session: URLSession) async -> [Int] {
     await withCheckedContinuation { next in
         session.getAllTasks { next.resume(returning: $0.map(\.taskIdentifier)) }
@@ -158,7 +185,12 @@ private func checkHTTPPolicy(_ port: Int32, backgroundOnly: Bool) async -> Int32
     await check(13) {
         let settings = URLSessionConfiguration.background(withIdentifier: "gate0-download-" + UUID().uuidString)
         let address = URL(string: "\(base)/policy-download?case=background-download")!
-        let first = URLSession(configuration: settings)
+        let refused = RefusedTasks()
+        let first = URLSession(configuration: settings, delegate: refused, delegateQueue: nil)
+        guard await refused.check(first, at: address) else {
+            first.invalidateAndCancel()
+            return false
+        }
         let task = first.downloadTask(with: address)
         let id = task.taskIdentifier
         let listed = await taskIDs(first)
