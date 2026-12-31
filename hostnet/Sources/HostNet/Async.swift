@@ -321,7 +321,16 @@ final class Forwarder: NSObject, FoundationNetworking.URLSessionDataDelegate,
         }
         guard let taskDelegate = observer(task) else { return decide(proposed) }
         taskDelegate.urlSession(session, task: task, willPerformHTTPRedirection: response,
-                                newRequest: proposed, completionHandler: decide)
+                                newRequest: proposed) { answer in
+            // Corelibs queues cancel() on the task. Reading state here can
+            // still report .running and sending the answer can start the next
+            // request or hit a withdrawn redirect. A balanced hold orders the
+            // decision after that task's pending work, preserving any holds
+            // the delegate itself established.
+            task.suspend()
+            task.resume()
+            decide(answer)
+        }
     }
 
     func urlSession(_ transport: FoundationNetworking.URLSession, didReceive challenge: URLAuthenticationChallenge,

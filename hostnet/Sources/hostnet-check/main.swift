@@ -479,9 +479,9 @@ check("redirect-changed") {
     return "another body, no body, never a file, the session's secrets stay"
 }
 check("redirect-late") {
-    var recorder = Recorder(), session = fresh({ _ in }, recorder)
-    #if os(Windows)
-    // Suspended while it is asked: the next request waits. Apple's goes on.
+    #if os(Windows) || os(Linux) || os(Android)
+    // The bridge must leave a suspension owned by the delegate intact.
+    let recorder = Recorder(), session = fresh({ _ in }, recorder)
     recorder.onRedirect = { $0.suspend() }
     let task = session.dataTask(with: url("/to?to=/echo"))
     task.resume()
@@ -490,15 +490,60 @@ check("redirect-late") {
     task.resume()
     try await recorder.end(session)
     try await expect(recorder.calls.now == ["redirect 302", "response 200", "end 0", "invalid"], "\(recorder.calls.now)")
-    recorder = Recorder()
-    session = fresh({ _ in }, recorder)
     #endif
-    // Cancelled while it is asked: nothing comes after the end.
-    recorder.onRedirect = { $0.cancel() }
-    session.dataTask(with: url("/to?to=/echo")).resume()
-    try await recorder.end(session)
-    try await expect(recorder.calls.now == ["redirect 302", "end -999", "invalid"], "\(recorder.calls.now)")
-    return "suspended and cancelled inside the question"
+
+    let ledger = fresh { $0.timeoutIntervalForRequest = 3 }
+    defer { ledger.finishTasksAndInvalidate() }
+    func targetHits() async throws -> Int {
+        let (data, response) = try await ledger.data(from: url("/policy-ledger"))
+        let counts = text(data).split(separator: " ").compactMap { Int($0) }
+        guard (response as? HTTPURLResponse)?.statusCode == 200, counts.count == 3 else {
+            throw Failed(description: "could not read the redirect target ledger")
+        }
+        return counts[1]
+    }
+
+    let target = url("/policy-target")
+    let source = url("/to?to=\(target.absoluteString)")
+    let beforeControl = try await targetHits()
+    let (control, _) = try await ledger.data(from: target)
+    let hitsBefore = try await targetHits()
+    try await expect(text(control) == "reachable" && hitsBefore == beforeControl + 1,
+                     "the redirect target did not count the control request")
+    // A cancelled callback alone does not prove the target was never reached.
+    let rounds = 100
+    var invalidCallbacks: [String] = []
+    for round in 1...rounds {
+        let recorder = Recorder(), session = fresh({ $0.timeoutIntervalForRequest = 3 }, recorder)
+        recorder.onRedirect = { $0.cancel() }
+        let proposedTarget = Box<URL?>(nil)
+        recorder.follow = { proposal in
+            proposedTarget.with { $0 = proposal.url }
+            return proposal
+        }
+        session.dataTask(with: source).resume()
+        // Let task cancellation produce the completion before invalidating the session.
+        let deadline = ContinuousClock.now + .seconds(4)
+        while !recorder.calls.now.contains(where: { $0.hasPrefix("end ") }) && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(2))
+        }
+        try await recorder.end(session)
+        let calls = recorder.calls.now
+        if proposedTarget.now != target || calls != ["redirect 302", "end -999", "invalid"] {
+            invalidCallbacks.append("round \(round) target matched \(proposedTarget.now == target) \(calls)")
+        }
+    }
+    let hits = try await targetHits() - hitsBefore
+    try await expect(invalidCallbacks.isEmpty,
+                     "\(invalidCallbacks.count)/\(rounds) rounds had invalid callbacks: \(Array(invalidCallbacks.prefix(3)))")
+    #if canImport(Darwin)
+    // The native comparison can send the approved request before cancel()
+    // takes effect. HostNet also guarantees that it never reaches the target.
+    return "\(rounds) native cancellation callbacks, \(hits) requests reached the redirect target"
+    #else
+    try await expect(hits == 0, "\(hits) requests reached the redirect target after cancellation")
+    return "\(rounds) redirect cancellations completed once without reaching the server target"
+    #endif
 }
 check("cookies") {
     let session = fresh(), other = fresh(), never = fresh { $0.httpCookieAcceptPolicy = .never }
