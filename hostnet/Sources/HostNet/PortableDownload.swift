@@ -76,6 +76,8 @@ final class ForegroundDownload: URLSessionDownloadTask, @unchecked Sendable {
     typealias Completion = @Sendable (URL?, URLResponse?, Error?) -> Void
     private let transport: URLSessionDataTask
     private let lock = NSLock()
+    private let controls = NSLock()
+    private var cancelled = false
     private var file: DownloadFile?
     private var failure: Error?
     private var received: Int64 = 0
@@ -107,9 +109,22 @@ final class ForegroundDownload: URLSessionDownloadTask, @unchecked Sendable {
         get { transport.taskDescription }
         set { transport.taskDescription = newValue }
     }
-    override func resume() { transport.resume() }
-    override func suspend() { transport.suspend() }
-    override func cancel() { transport.cancel() }
+    // Corelibs suspend synchronously schedules a later stopLoading. A
+    // concurrent cancel must not queue its state change between those two
+    // steps. Keep the controls separate from file and callback state.
+    override func resume() {
+        controls.withLock { if !cancelled { transport.resume() } }
+    }
+    override func suspend() {
+        controls.withLock { if !cancelled { transport.suspend() } }
+    }
+    override func cancel() {
+        controls.withLock {
+            guard !cancelled else { return }
+            cancelled = true
+            transport.cancel()
+        }
+    }
     override func cancel(byProducingResumeData completionHandler: @escaping (Data?) -> Void) {
         cancel()
         NSLog("FoundationNetworking does not supply download resume data")
@@ -144,7 +159,7 @@ final class ForegroundDownload: URLSessionDownloadTask, @unchecked Sendable {
             lock.withLock {
                 failure = error as? URLError ?? URLError(.cannotWriteToFile, userInfo: [NSUnderlyingErrorKey: error])
             }
-            transport.cancel()
+            cancel()
         }
     }
 

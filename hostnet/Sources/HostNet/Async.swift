@@ -92,6 +92,29 @@ extension URLSession {
     }
 }
 #else
+// Swift 6.4.4 queues cancellation and the redirect reply on the native
+// task's serial queue. Its public state getter uses a different queue.
+// Locate the immutable queue once on an idle task, then inspect only that
+// field on a live task. Never copy a concurrently changing stored property.
+private enum RedirectQueue {
+    static let index = Mirror(reflecting: URLSessionTask()).children.enumerated()
+        .first { $0.element.label == "workQueue" }?.offset
+
+    static func of(_ task: URLSessionTask) -> DispatchQueue? {
+        guard let index else { return nil }
+        var mirror: Mirror? = Mirror(reflecting: task)
+        while let current = mirror {
+            if current.subjectType == URLSessionTask.self {
+                guard let field = current.children.dropFirst(index).first,
+                      field.label == "workQueue" else { return nil }
+                return field.value as? DispatchQueue
+            }
+            mirror = current.superclassMirror
+        }
+        return nil
+    }
+}
+
 /// Corelibs may deliver data and even finish the task before a response
 /// decision returns. Keep these events private until the policy allows them.
 final class Forwarder: NSObject, FoundationNetworking.URLSessionDataDelegate,
@@ -159,7 +182,11 @@ final class Forwarder: NSObject, FoundationNetworking.URLSessionDataDelegate,
 
     func makeDownload(_ data: URLSessionDataTask, handler: ForegroundDownload.Completion?) -> URLSessionDownloadTask {
         let download = ForegroundDownload(data, handler: handler)
-        lock.withLock { downloads[data.taskIdentifier] = download }
+        let cancelled = lock.withLock {
+            downloads[data.taskIdentifier] = download
+            return cancelling
+        }
+        if cancelled { download.cancel() }
         return download
     }
 
@@ -185,7 +212,13 @@ final class Forwarder: NSObject, FoundationNetworking.URLSessionDataDelegate,
     // The transport can finish while the app still decides whether to
     // accept a response. The decision must still arrive before invalidation.
     func cancelResponses() {
-        lock.withLock { cancelling = true }
+        // Close the wrappers' controls before the native session can
+        // cancel their transports directly. Never hold the map lock here.
+        let active = lock.withLock {
+            cancelling = true
+            return downloads
+        }
+        for download in active.values { download.cancel() }
     }
 
     private func answered() {
@@ -348,30 +381,30 @@ final class Forwarder: NSObject, FoundationNetworking.URLSessionDataDelegate,
     func urlSession(_ transport: FoundationNetworking.URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
                     completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
         let session = transport as! URLSession
+        guard let queue = RedirectQueue.of(task) else {
+            NSLog("HostNet cannot order the redirect on this FoundationNetworking runtime. Cancelling the request.")
+            visible(task).cancel()
+            return
+        }
         let task = visible(task)
         let proposed = URLSession.redirect(request, from: response.url)
         let decide: @Sendable (URLRequest?) -> Void = { [self] answer in
-            // FoundationNetworking withdraws a redirect on cancellation.
-            // Prepare the answer first, then read the task state only once.
             let next = answer.map { URLSession.redirect($0, from: response.url) }
-            guard !lock.withLock({ cancelling }) else { return }
-            switch task.state {
-            case .running, .suspended: completionHandler(next)
-            default: break
+            // Cancel first marks the task, then queues withdrawal of the
+            // redirect. If it ran first, skip the answer. If it arrives
+            // during this block, withdrawal cannot be enqueued until after
+            // the reply. Never change a suspension owned by the caller.
+            queue.async { [self] in
+                guard !lock.withLock({ cancelling }) else { return }
+                switch task.state {
+                case .running, .suspended: completionHandler(next)
+                default: break
+                }
             }
         }
         guard let taskDelegate = observer(task) else { return decide(proposed) }
         taskDelegate.urlSession(session, task: task, willPerformHTTPRedirection: response,
-                                newRequest: proposed) { answer in
-            // Corelibs queues cancel() on the task. Reading state here can
-            // still report .running and sending the answer can start the next
-            // request or hit a withdrawn redirect. A balanced hold orders the
-            // decision after that task's pending work, preserving any holds
-            // the delegate itself established.
-            task.suspend()
-            task.resume()
-            decide(answer)
-        }
+                                newRequest: proposed, completionHandler: decide)
     }
 
     func urlSession(_ transport: FoundationNetworking.URLSession, didReceive challenge: URLAuthenticationChallenge,

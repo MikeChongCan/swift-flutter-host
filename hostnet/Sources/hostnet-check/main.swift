@@ -37,6 +37,7 @@ final class Recorder: NSObject, URLSessionDataDelegate, URLSessionDownloadDelega
     let done = Box(false)
     let downloadURL = Box<URL?>(nil)
     let totalSent = Box<Int64>(0)
+    let completions = Box<[Int]>([])
     var follow: @Sendable (URLRequest) -> URLRequest? = { $0 }
     let redirectContext = Box<[(ObjectIdentifier, ObjectIdentifier?)]>([])
     var onRedirect: @Sendable (URLSessionTask) -> Void = { _ in }
@@ -85,6 +86,7 @@ final class Recorder: NSObject, URLSessionDataDelegate, URLSessionDownloadDelega
         note("file \((try? Data(contentsOf: location).count) ?? -1)")
     }
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        completions.with { $0.append(task.taskIdentifier) }
         note("end \((error as? URLError)?.code.rawValue ?? 0)")
     }
     func end(_ session: URLSession) async throws {
@@ -850,7 +852,7 @@ if let trial = CommandLine.arguments.first(where: { $0.hasPrefix("partial=") }) 
 }
 #endif
 #if os(Linux) || os(Android)
-check("redirect-race") {
+func raceRedirects(suspending: Bool) async throws -> String {
     // Every request reaches the redirect decision. Race approval against a
     // separate thread, with a slow target so success cannot win by accident.
     let count = 600
@@ -860,10 +862,11 @@ check("redirect-race") {
     recorder.onRedirect = { task in
         _ = redirects.with { $0.insert(task.taskIdentifier) }
         DispatchQueue.global().async { task.cancel() }
+        if suspending { task.suspend() }
     }
     let source = url("/to?to=/delay?ms=1500")
     for index in 0..<count {
-        if index.isMultiple(of: 2) { session.downloadTask(with: source).resume() }
+        if suspending || index.isMultiple(of: 2) { session.downloadTask(with: source).resume() }
         else { session.dataTask(with: source).resume() }
         if index % 12 == 11 { try await Task.sleep(for: .milliseconds(2)) }
     }
@@ -871,10 +874,32 @@ check("redirect-race") {
     let calls = recorder.calls.now
     let cancelled = calls.filter { $0 == "end -999" }.count
     try await expect(redirects.now.count == count && cancelled == count &&
+                     Set(recorder.completions.now) == redirects.now &&
                      calls.filter { $0 == "redirect 302" }.count == count &&
                      calls.count == 2 * count + 1 && calls.last == "invalid",
                      "\(redirects.now.count) redirected, \(cancelled) cancelled, \(calls.count) callbacks")
     return "\(count) approvals raced with cancellation on another thread"
+}
+check("redirect-race") { try await raceRedirects(suspending: false) }
+check("download-controls") {
+    let result = try await raceRedirects(suspending: true)
+    // Invalidation can also cancel the native transport directly.
+    for _ in 0..<30 {
+        let recorder = Recorder(), session = fresh({ _ in }, recorder)
+        recorder.onRedirect = { [weak session] task in
+            guard let session else { return }
+            DispatchQueue.global().async { session.invalidateAndCancel() }
+            task.suspend()
+            task.resume()
+        }
+        session.downloadTask(with: url("/to?to=/delay?ms=1500")).resume()
+        let deadline = ContinuousClock.now + .seconds(4)
+        while !recorder.done.now && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(2))
+        }
+        try await expect(recorder.calls.now == ["redirect 302", "end -999", "invalid"], "\(recorder.calls.now)")
+    }
+    return result + ", 30 invalidations raced with suspension and resumption"
 }
 #endif
 check("cancel-race") {

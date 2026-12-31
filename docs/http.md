@@ -68,6 +68,14 @@ and `dataTaskPublisher`.
   A slow reader does not slow the server down. Unread bytes wait in memory. Use a download task for a large file.
 - In a foreground configuration, setting `waitsForConnectivity` to `true` logs an unsupported-setting diagnostic. Android background transfers wait for WorkManager's network constraints.
 
+### Redirects and task controls
+
+Cancelling before a redirect answer prevents the next request. If the delegate suspends a task, only the caller resumes it. The host submits the answer on the same serial queue that FoundationNetworking uses to cancel the task. Reading the public task state on the delegate queue can miss a cancellation that is already waiting.
+
+On Swift 6.4.4 the task's queue is an internal field called `workQueue`. HostNet looks it up by name and type with Swift reflection. If the runtime lacks that field, the host logs the problem and cancels the redirect. When upgrading Swift, check the queue ordering and run `hostnet-check 18080 only=redirect-late,redirect-race,download-controls` against the local test server.
+
+HostNet serializes `suspend()`, `resume()` and `cancel()` on its foreground download tasks, including cancellation by session invalidation. Data tasks, uploads and byte streams expose FoundationNetworking tasks directly. On those tasks, use one serial queue for your controls, including `invalidateAndCancel()`. Swift 6.4.4 can crash in `stopLoading()` if another thread cancels a task during `suspend()`. For a task that can also be cancelled by an async caller, avoid suspending it directly.
+
 ### Interrupted foreground downloads
 
 HostNet writes incoming data to a private file. Task lists and callbacks show the same download task. Cancellation, a failed transfer or a failed write discards the partial file. A write error takes precedence over the cancellation it causes. If a suspended request restarts with a fresh response, the download starts again at byte zero. FoundationNetworking cannot produce resume data for a cancelled task.

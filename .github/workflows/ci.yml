@@ -154,6 +154,7 @@ jobs:
           rust/target/release/examples/server 18080 &
           sleep 1
           .build/debug/hostnet-check 18080 only=portable-policy,bytes,stream,cancel,upload,upload-completion,streamed-upload,download,moved-download,redirect-late,decision-cancel,decision-order,cancel-race,dropped-stream,owned-callbacks,owned-identities,owned-finish,owned-stream,owned-requests,release-delegate
+          .build/debug/hostnet-check 18080 only=redirect-race,download-controls
           python3 tests/downloads.py .build/debug/hostnet-check 18080
           python3 tests/sockets.py .build/debug/hostnet-check
           scratch=$(mktemp -d)
