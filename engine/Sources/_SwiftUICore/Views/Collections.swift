@@ -581,9 +581,12 @@ extension ViewList {
                     row.moveTarget?.listID = id
                     row.role = element.traits.value(ListElementRoleKey.self)
                     row.position = position?.value ?? ListItemPosition()
-                    row.hasOutline = hasOutline?.value ?? false
+                    // Desktop reserves a list-wide disclosure column. On a phone the root
+                    // header has level zero and unrelated rows have no level at all.
+                    let level = element.traits.value(OutlineLevelTraitKey.self)
+                    row.hasOutline = row.style.isPhone ? level != nil : (hasOutline?.value ?? false)
                     row.isNavigationLink = element.traits.value(PhoneListLinkKey.self)
-                    row.outlineLevel = element.traits.value(OutlineLevelTraitKey.self) ?? 0
+                    row.outlineLevel = level ?? 0
                     row.disclosure = element.traits.value(OutlineDisclosureTraitKey.self)
                     if row.style.isPhone, row.sectionMargins != _PartialEdgeInsets() {
                         row.outerMargins = phoneListDefaultMargins(grouped: row.style.usesPhoneCards, in: placement.host)

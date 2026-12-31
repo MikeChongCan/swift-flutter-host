@@ -4,6 +4,10 @@
 
 A phone list under a large navigation title starts at the bottom of the title band. A visible first section header occupies its usual band. When a conditional header contains no views, including inside `Group` or `AnyView`, the first row starts at the same position as an unheaded section. Expandable sections keep the disclosure control when the header content is empty.
 
+On a phone, only rows in a disclosure hierarchy reserve space for its indicators.
+Other rows keep their leading edge when you add, expand, or remove a group.
+Desktop lists align rows with a shared disclosure column.
+
 Use `listSectionMargins` on a section in a phone list. It replaces the chosen outer margins around the section’s header, rows, and footer. Other edges keep the list style’s defaults. A `nil` amount restores the default for those edges. Row padding remains controlled by `listRowInsets`. [List section margins](https://developer.apple.com/documentation/swiftui/view/listsectionmargins(_:_:))
 
 `sectionIndexLabel` adds a section to the phone list’s trailing index. Tapping or dragging through the index jumps to a section, including one whose rows the lazy list has yet to mount. `listSectionIndexVisibility(.hidden)` hides the index while keeping ordinary scrolling. [Section index](https://developer.apple.com/documentation/swiftui/view/listsectionindexvisibility(_:))
