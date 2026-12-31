@@ -379,6 +379,7 @@ private struct _PhoneNavigationBar: View {
             let dimmed = source.dimmed.value
             VStack(spacing: 0) {
                 let leadingTitle = titleLeads && !principal.isEmpty ? title : nil
+                let titleGap: CGFloat = collapsed && title != nil && principal.isEmpty ? 8 : 0
                 let center = HStack(spacing: 8) {
                     if !principal.isEmpty {
                         PhoneBarItems(items: principal, dimmed: dimmed)
@@ -389,6 +390,7 @@ private struct _PhoneNavigationBar: View {
                 Group {
                     if prioritizesActions || usesFlexibleSpacing {
                         AnyLayout(PhoneToolbarOverflowLayout(titleLeads: titleLeads && principal.isEmpty,
+                                                             titleGap: titleGap,
                                                              hasSuppliedMenu: !suppliedOverflow.isEmpty, selection: overflow)) {
                             if let back {
                                 backButton(back, dimmed: dimmed).layoutValue(key: PhoneToolbarSlot.self, value: .leading(nil))
@@ -402,7 +404,7 @@ private struct _PhoneNavigationBar: View {
                             PhoneBarItems(items: trailing, dimmed: dimmed, adaptiveSide: .trailing)
                         }
                     } else {
-                        PhoneBarLayout(titleLeads: titleLeads && principal.isEmpty) {
+                        PhoneBarLayout(titleLeads: titleLeads && principal.isEmpty, titleGap: titleGap) {
                             HStack(spacing: 8) {
                                 if let back { backButton(back, dimmed: dimmed) }
                                 PhoneBarItems(items: leading, dimmed: dimmed)
@@ -509,6 +511,7 @@ private struct _PhoneNavigationBar: View {
 /// between the two action groups when either side needs more room.
 private struct PhoneBarLayout: Layout {
     let titleLeads: Bool
+    let titleGap: CGFloat
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Void) -> CGSize {
         let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
@@ -526,8 +529,8 @@ private struct PhoneBarLayout: Layout {
         let rightWidth = min(idealRight, bounds.width - leftWidth)
         left.place(at: CGPoint(x: bounds.minX, y: bounds.midY), anchor: .leading, proposal: ProposedViewSize(width: leftWidth, height: bounds.height))
         right.place(at: CGPoint(x: bounds.maxX, y: bounds.midY), anchor: .trailing, proposal: ProposedViewSize(width: rightWidth, height: bounds.height))
-        placePhoneBarCenter(subviews[1], in: bounds, leftWidth: leftWidth, rightWidth: rightWidth,
-                            titleLeads: titleLeads)
+        placePhoneBarCenter(subviews[1], in: bounds, leftWidth: leftWidth > 0 ? leftWidth + titleGap : 0,
+                            rightWidth: rightWidth > 0 ? rightWidth + titleGap : 0, titleLeads: titleLeads)
     }
 }
 
