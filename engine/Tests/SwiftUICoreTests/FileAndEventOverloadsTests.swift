@@ -60,6 +60,42 @@ struct FileAndEventOverloadsTests {
         }
     }
 
+    private struct BatchDocument: FileDocument {
+        static var readableContentTypes: [UTType] { [.plainText] }
+        let otherWriter: URL?
+        let fail: Bool
+        init(otherWriter: URL? = nil, fail: Bool = false) {
+            self.otherWriter = otherWriter
+            self.fail = fail
+        }
+        init(configuration: ReadConfiguration) throws { self.init() }
+        func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
+            // Another writer publishes its version while this document renders.
+            if let otherWriter { try Data("concurrent".utf8).write(to: otherWriter, options: .atomic) }
+            if fail { throw CocoaError(.fileWriteOutOfSpace) }
+            return FileWrapper(regularFileWithContents: Data("export".utf8))
+        }
+    }
+
+    @Test func batchExportKeepsFilesPublishedWhilePreparingDocuments() throws {
+        for fail in [false, true] {
+            let folder = try tempFolder()
+            defer { try? FileManager.default.removeItem(at: folder) }
+            let target = folder.appendingPathComponent("Untitled 1.txt")
+            let second = folder.appendingPathComponent("Untitled 2.txt")
+            let other = BatchDocument(otherWriter: target, fail: fail)
+            let documents = fail ? [BatchDocument(), other] : [other, BatchDocument()]
+            let panel = Panel()
+            _ = selectedFiles([folder], Text("Export").fileExporter(
+                isPresented: panel.binding, documents: documents, contentTypes: [.plainText],
+                onCompletion: { panel.multiple = $0 }))
+            let result = try #require(panel.multiple)
+            #expect(throws: CocoaError.self) { try result.get() }
+            #expect(try String(contentsOf: target, encoding: .utf8) == "concurrent")
+            #expect(!FileManager.default.fileExists(atPath: second.path))
+        }
+    }
+
     @Test func transferableExportsTheRegisteredBytes() async throws {
         let folder = try tempFolder()
         defer { try? FileManager.default.removeItem(at: folder) }

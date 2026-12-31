@@ -2,6 +2,8 @@
 
 `fileExporter` accepts a file document, a collection of file documents, a transferable item or a collection of transferable items. The single-item variants ask for a file, while collection variants ask for a folder. Transferable exports use the registered type representations. Android's document picker uses a `content://` destination, so the host copies staged files through the document provider and returns the provider's URLs. Completion receives the selected destination or a write error. Cancelling calls `onCancellation` and clears the presentation binding.
 
+The collection exporter finishes rendering every file document in a private folder before it publishes any of them. A file that appears in the selected local folder while the app renders the documents causes a collision error. If rendering fails, the exporter leaves the destination alone. Publishing separate files can still stop part way through if the process ends.
+
 The `WritableDocument` overloads capture the document's snapshot, give a writer a private file URL and publish the finished output to the selected location. `FileWrapperDocumentWriter` handles file wrappers. On Apple platforms these overloads require SDK 27 or later for Foundation’s `Subprogress` and `ProgressManager`. The existing `FileDocument` exporters remain available with SDK 26. Android and other non-Apple targets use Foundation’s `Progress`. This support covers explicit exports. The existing `DocumentGroup` still uses the `FileDocument` and `ReferenceFileDocument` opening and autosave model.
 
 `fileMover` accepts a local file or a collection of local files. It asks for the destination folder, checks for collisions and moves the files. It tries to restore earlier moves if a later move fails.

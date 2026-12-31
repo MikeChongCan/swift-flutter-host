@@ -41,10 +41,20 @@ extension View {
                 return onCompletion(.failure(CocoaError(.fileWriteUnknown)))
             }
             exportFiles(using: backend, to: destination, folder: true, write: { folder in
-                let targets = documents.indices.map { index in
-                    addingExtension(type.preferredFilenameExtension, to: folder.appendingPathComponent("Untitled \(index + 1)"))
+                // Finish rendering in private before checking the user's folder
+                // for collisions. A document provider already gets a scratch folder.
+                let manager = FileManager.default
+                let provider = destination.scheme == "content"
+                let staging = provider ? folder : manager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+                if !provider { try manager.createDirectory(at: staging, withIntermediateDirectories: false) }
+                defer { if !provider { try? manager.removeItem(at: staging) } }
+                let files = try documents.enumerated().map { index, document in
+                    let target = addingExtension(type.preferredFilenameExtension,
+                                                 to: staging.appendingPathComponent("Untitled \(index + 1)"))
+                    try write(document, as: type, to: target)
+                    return target
                 }
-                return try writeNewFiles(targets) { index, target in try write(documents[index], as: type, to: target) }
+                return provider ? files : try copyNewFiles(files, to: folder)
             }, completion: onCompletion)
         })
     }
@@ -220,10 +230,7 @@ func publishStagedFiles(_ sources: [URL], to destination: URL, folder: Bool, bac
                         completion: @escaping @MainActor (Result<[URL], any Error>) -> Void) {
     let manager = FileManager.default
     exportFiles(using: backend, to: destination, folder: folder, write: { location in
-        if folder {
-            let targets = sources.map { location.appendingPathComponent($0.lastPathComponent) }
-            return try writeNewFiles(targets) { index, target in try manager.copyItem(at: sources[index], to: target) }
-        }
+        if folder { return try copyNewFiles(sources, to: location) }
         guard let source = sources.first else { throw CocoaError(.fileWriteUnknown) }
         if manager.fileExists(atPath: location.path) {
             try FileWrapper(url: source).write(to: location, options: .atomic, originalContentsURL: nil)
@@ -264,13 +271,14 @@ private func write<D: FileDocument>(_ document: D, as type: UTType, to url: URL)
     try document.fileWrapper(configuration: configuration).write(to: url, options: .atomic, originalContentsURL: nil)
 }
 
-private func writeNewFiles(_ targets: [URL], write: (Int, URL) throws -> Void) throws -> [URL] {
+private func copyNewFiles(_ sources: [URL], to folder: URL) throws -> [URL] {
     let manager = FileManager.default
+    let targets = sources.map { folder.appendingPathComponent($0.lastPathComponent) }
     for target in targets where manager.fileExists(atPath: target.path) { throw CocoaError(.fileWriteFileExists) }
     var created: [URL] = []
     do {
-        for (index, target) in targets.enumerated() {
-            try write(index, target)
+        for (source, target) in zip(sources, targets) {
+            try manager.copyItem(at: source, to: target)
             created.append(target)
         }
         return created
