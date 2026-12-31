@@ -27,6 +27,22 @@ def files(directory):
     return [file for file in directory.rglob('*') if file.is_file()]
 
 
+for scenario in ('not-directory', 'public-directory'):
+    with tempfile.TemporaryDirectory() as name:
+        root = Path(name)
+        folder = root / f'swift-host-downloads-{os.getuid()}'
+        if scenario == 'not-directory':
+            folder.write_bytes(b'keep')
+        else:
+            folder.mkdir()
+            folder.chmod(0o755)
+        run(root, scenario)
+        if scenario == 'not-directory':
+            assert folder.read_bytes() == b'keep'
+        else:
+            assert not list(folder.iterdir())
+
+
 for scenario in ('ordered', 'queued', 'resume', 'cut', 'task', 'session', 'async', 'handler', 'disk'):
     with tempfile.TemporaryDirectory() as name:
         root = Path(name)

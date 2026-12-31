@@ -1,5 +1,6 @@
 #if os(Linux)
 import Foundation
+import Glibc
 
 // tests/downloads.py gives each run an isolated temporary directory. It
 // interrupts one process while the server holds the rest of a four MiB file.
@@ -37,6 +38,22 @@ func checkPartialDownload(_ mode: String) async throws -> String {
         return mode
     }
     let session = fresh({ _ in }, observer)
+    if mode == "not-directory" || mode == "public-directory" {
+        do {
+            _ = try await session.download(from: url("/big?n=0"))
+            throw Failed(description: "download unexpectedly used an invalid directory")
+        } catch let error as URLError {
+            let cause = error.userInfo[NSUnderlyingErrorKey] as? NSError
+            let step = cause?.userInfo[NSDebugDescriptionErrorKey] as? String
+            let isFile = mode == "not-directory"
+            try await expect(error.code == .cannotCreateFile && cause?.domain == NSPOSIXErrorDomain &&
+                             cause?.code == Int(isFile ? ENOTDIR : EACCES) &&
+                             step == (isFile ? "open-directory" : "directory-mode"),
+                             "\(error.code) step=\(step ?? "missing") errno=\(cause?.code ?? -1)")
+        }
+        try await observer.end(session)
+        return mode
+    }
     if mode == "recover" {
         let (zero, _) = try await session.download(from: url("/big?n=0"))
         defer { try? FileManager.default.removeItem(at: zero) }

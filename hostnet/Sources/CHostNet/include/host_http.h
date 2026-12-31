@@ -3,6 +3,7 @@
 #define HOST_HTTP_H
 #include <stdbool.h>
 #include <stddef.h>
+#include "download_file.h"
 #include <stdint.h>
 
 typedef struct sf_http_client sf_http_client;

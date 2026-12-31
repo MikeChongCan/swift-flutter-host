@@ -72,6 +72,8 @@ and `dataTaskPublisher`.
 
 HostNet writes incoming data to a private file. Task lists and callbacks show the same download task. Cancellation, a failed transfer or a failed write discards the partial file. A write error takes precedence over the cancellation it causes. If a suspended request restarts with a fresh response, the download starts again at byte zero. FoundationNetworking cannot produce resume data for a cancelled task.
 
+HostNet opens the private directory before trying to create it. If a directory or file operation prevents creation, the task returns `URLError.cannotCreateFile`. Its `NSUnderlyingErrorKey` contains a POSIX error with the operation in `NSDebugDescriptionErrorKey`. The log includes the step and error number without the path. An owner mismatch reports `EPERM` and excessive directory permissions report `EACCES`.
+
 The first time a process opens a download file, HostNet checks its own temporary directory for abandoned `download-<UUID>.partial` files. Creation and recovery use a directory lock. An active transfer holds a separate lock on its file. Recovery skips locked files, symbolic links and unrelated names. A successful download leaves this directory before the caller receives it. Recovery never removes a completed file or guesses which generic `.tmp` files belong to older versions of FoundationNetworking. Android background transfers use their own [delivery ledger](background-transfers.md).
 
 While a download is active, HostNet slows incoming work when 64 callbacks are outstanding. This is a soft limit. The transport stops waiting after 2 ms so that a callback can use it. Keep callbacks short. A blocked or suspended queue can still accumulate data.

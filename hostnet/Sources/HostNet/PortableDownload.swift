@@ -1,6 +1,7 @@
 #if canImport(FoundationNetworking) && !os(Windows)
 import Foundation
 import FoundationNetworking
+import CHostNet
 #if os(Android)
 import Android
 #else
@@ -180,34 +181,28 @@ final class ForegroundDownload: URLSessionDownloadTask, @unchecked Sendable {
 /// Create and lock under the directory lock. A second process can never
 /// observe a live partial between those two operations. The file lock lasts
 /// through the rename. Only unfinished files ever have a managed name.
-private final class DownloadFile {
+@_spi(HostNetTesting) public final class DownloadFile {
     private static let root = FileManager.default.temporaryDirectory
         .appendingPathComponent("swift-host-downloads-\(getuid())", isDirectory: true)
     private static let prefix = "download-", suffix = ".partial"
     private let partial = root.appendingPathComponent(prefix + UUID().uuidString + suffix)
-    let handle: FileHandle
+    public let handle: FileHandle
 
-    init() throws {
-        let path = Self.root.path
-        guard mkdir(path, 0o700) == 0 || errno == EEXIST else { throw URLError(.cannotCreateFile) }
-        let folder = open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW)
-        guard folder >= 0 else { throw URLError(.cannotCreateFile) }
+    private static func descriptor(_ result: hostnet_download_result) throws -> Int32 {
+        guard result.descriptor < 0 else { return result.descriptor }
+        let step = String(cString: result.step)
+        let cause = NSError(domain: NSPOSIXErrorDomain, code: Int(result.error),
+                            userInfo: [NSDebugDescriptionErrorKey: step])
+        NSLog("HostNet download cannot create file step=\(step) errno=\(result.error)")
+        throw URLError(.cannotCreateFile, userInfo: [NSUnderlyingErrorKey: cause])
+    }
+
+    public init() throws {
+        let folder = try Self.descriptor(hostnet_download_directory(Self.root.path))
         defer { _ = close(folder) }
-        var info = stat()
-        guard fstat(folder, &info) == 0, info.st_uid == getuid(), info.st_mode & 0o077 == 0 else {
-            throw URLError(.cannotCreateFile)
-        }
-        while flock(folder, LOCK_EX) != 0 {
-            if errno != EINTR { throw URLError(.cannotCreateFile) }
-        }
         _ = Self.recover
-        let fd = open(partial.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
-        guard fd >= 0 else { throw URLError(.cannotCreateFile) }
-        guard flock(fd, LOCK_EX | LOCK_NB) == 0 else {
-            _ = unlink(partial.path)
-            _ = close(fd)
-            throw URLError(.cannotCreateFile)
-        }
+        let fd = try Self.descriptor(hostnet_download_create(folder, partial.lastPathComponent))
+        // The only owner of a successfully locked file is its FileHandle.
         handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
     }
 
@@ -215,7 +210,7 @@ private final class DownloadFile {
         if handle.fileDescriptor >= 0 { Self.discard(partial, descriptor: handle.fileDescriptor) }
     }
 
-    func publish() throws -> URL {
+    public func publish() throws -> URL {
         let final = Self.root.deletingLastPathComponent().appendingPathComponent(UUID().uuidString + ".tmp")
         do {
             try FileManager.default.moveItem(at: partial, to: final)
