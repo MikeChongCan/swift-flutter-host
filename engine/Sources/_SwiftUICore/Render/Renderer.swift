@@ -305,7 +305,7 @@ public final class RenderNode {
 final class TransitionStart {
     private var time: Double
     private var firstInterval: Double?
-    private(set) var awaitingSubmission: Bool
+    fileprivate(set) var awaitingSubmission: Bool
 
     init(_ time: Double, awaitingSubmission: Bool = false, firstInterval: Double? = nil) {
         self.time = time
@@ -668,6 +668,18 @@ public final class Renderer {
         var movedContent = !needsChildSync.isEmpty || !removed.isEmpty
         if !movedContent { for node in pending where node.needsFrame { movedContent = true; break } }
 
+        // Only changes in this commit and the same animation scope share a start.
+        // Older additive layers keep their own clocks. A removal waits for
+        // submission only when an insertion joins it in the next pass.
+        var starts: [ObjectIdentifier?: TransitionStart] = [:]
+        func start(for node: RenderNode) -> TransitionStart {
+            let scope = node.animationScope.map(ObjectIdentifier.init)
+            if let existing = starts[scope] { return existing }
+            let start = TransitionStart(now)
+            starts[scope] = start
+            return start
+        }
+
         // 0. Removals: top-level removed platform views may stay as "ghosts" while a removal
         //    transition runs.
         matchedFrames.removeAll()
@@ -692,7 +704,7 @@ public final class Renderer {
                 record.node.transitionAnimation = TransitionAnimation(
                     from: record.node.presentation,
                     to: RenderPresentation(effect: transition.removal, size: record.node.frame.size),
-                    animation: animation, start: TransitionStart(now), isRemoval: true, clip: transition.removal.clip,
+                    animation: animation, start: start(for: record.node), isRemoval: true, clip: transition.removal.clip,
                     blurRadius: transition.removal.blurRadius, group: group
                 )
                 animating[ObjectIdentifier(record.node)] = record.node
@@ -703,9 +715,6 @@ public final class Renderer {
 
         // 1. Structure: create views for new platform nodes and sync child lists, top-down.
         var created: [ObjectIdentifier: Bool] = [:]
-        // Only changes in this commit and the same animation scope share a start.
-        // Older additive layers keep their own clocks.
-        var entrances: [ObjectIdentifier?: TransitionStart] = [:]
         while !needsChildSync.isEmpty {
             // Each container's depth once (a walk to the root), not in every comparison.
             var byDepth: [(depth: Int, node: RenderNode)] = []
@@ -766,10 +775,9 @@ public final class Renderer {
                                 backend.setPresentation(of: child.handle!, node: child)
                                 if let clip { updateClip(clip, of: child, progress: 0) }
                                 if blurRadius > 0 { updateBlur(blurRadius, of: child) }
-                                let scope = child.animationScope.map(ObjectIdentifier.init)
-                                let start = entrances[scope] ?? TransitionStart(now, awaitingSubmission: true)
-                                entrances[scope] = start
-                                child.transitionAnimation = TransitionAnimation(from: active, to: .identity, animation: animation, start: start,
+                                let entrance = start(for: child)
+                                entrance.awaitingSubmission = true
+                                child.transitionAnimation = TransitionAnimation(from: active, to: .identity, animation: animation, start: entrance,
                                                                                isRemoval: false, clip: clip,
                                                                                blurRadius: blurRadius, group: group)
                                 animating[ObjectIdentifier(child)] = child
@@ -815,7 +823,7 @@ public final class Renderer {
                 node.animation = NodeAnimation(
                     fromFrame: node.frame, fromContent: node.content, toFrame: node.targetFrame, toContent: node.targetContent,
                     animation: animation, start: now, group: group ?? interrupted?.group, previous: interrupted,
-                    entrance: entrances[node.animationScope.map(ObjectIdentifier.init)]
+                    entrance: starts[node.animationScope.map(ObjectIdentifier.init)]
                 )
                 animating[ObjectIdentifier(node)] = node
                 if contentChanged, !RenderContent.canInterpolate(node.content, node.targetContent) {

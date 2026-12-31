@@ -8,7 +8,7 @@
 
 `IdentityTransition`, `OpacityTransition`, `ScaleTransition`, `OffsetTransition`, `MoveTransition`, `SlideTransition`, `PushTransition` and `AsymmetricTransition` work in generic transition code and as erased transitions. Moves resolve against the presented view size. Push fades while entering and leaving through opposite edges.
 
-In Flutter, a new view and the layout changes in the same animation scope start together when the host submits their first frame. The first step uses at most one display interval. On a phone push, the previous page stays under the incoming page even after a slow layout. Animations already running keep their original timing.
+When Flutter submits the first frame of an insertion, the transition starts together with removals and layout changes in the same animation scope. A removal by itself can start immediately. The first step uses at most one display interval. On a phone push, the previous page stays under the incoming page even after a slow layout. Animations already running keep their original timing.
 
 `BlurReplaceTransition` animates blur, opacity and scale on one surface for the transitioning subtree. In the Flutter renderer, the active endpoint has an 8-point Gaussian blur and the settled endpoint has no filter. The normal scale range is 0.8 to 1.0. The `upUp` removal ends at 1.2. These constants describe this renderer. A backend without compositing reports blur and keeps the other effects. A custom clip combined with transition blur also reports and keeps the clip.
 
