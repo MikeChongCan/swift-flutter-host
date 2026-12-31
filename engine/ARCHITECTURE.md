@@ -131,14 +131,19 @@ parent's environment, and an older snapshot keeps its original values.
   there leaves the body's registration on the model and can notify an enclosing
   app observer on removal. In a test with 1,000 removals on a quiet model, all
   1,000 late registrations survived until a model write. Reading the key with
-  the body left none. This has a fixed cost. In alternating Mac release runs,
-  forcing an empty body took a median 1.92 µs with the current lifetime checks
-  and 0.18 µs before leases. These timings exclude layout and rendering.
+  the body left none. This has a fixed cost. In 18 alternating pairs of Mac
+  release runs, keeping a spare key path reduced the median time to
+  force an empty body from 1.91 µs to 1.37 µs. An earlier run before leases
+  measured 0.18 µs. These timings exclude layout and rendering.
 * Nested tracking merges reads into the enclosing observer. A child must not fire
   the parent or consume a caller's observation when it disappears. The engine
-  marks each read set with its cancellation key. Swift keeps the first copy of
-  a key. A new copy retained on a nested read indicates an intervening app
-  tracker. If the tracker saw the parent's key, the parent uses a second key
+  marks each read set with its cancellation key. The tested Swift runtimes
+  keep the first equal key path by reference. If a nested read keeps another
+  path for the same key, an app tracker intervened. The main actor keeps one
+  spare path only when it can prove sole ownership after the read. Otherwise
+  it drops the path and checks a weak reference. This path carries no
+  registrar, callback or model. Each evaluation still gets its own lease.
+  If the tracker saw the parent's key, the parent uses a second key
   read after the tracker returns. Engine parents keep their children's leases
   until their own tracking ends.
 * When the app wraps a graph pull in its own tracker, the graph shares that

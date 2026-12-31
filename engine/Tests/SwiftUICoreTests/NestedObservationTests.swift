@@ -116,6 +116,34 @@ struct NestedObservationTests {
         withExtendedLifetime(model) { #expect(probe.snapshot().observations == 0) }
     }
 
+    @Test func anArmedAppObservationLeavesTheNextRuleIndependent() {
+        let scope = Subgraph(graph: AttributeGraph())
+        let first = Model()
+        let second = Model()
+        let count = Counter()
+        let wrapped = makeObservedAttribute(scope) { first.number }
+        let plain = makeObservedAttribute(scope) { second.number }
+        let result = withObservationTracking {
+            wrapped.value
+        } onChange: {
+            MainActor.assumeIsolated { count.value += 1 }
+        }
+        #expect(result == 0)
+
+        // The app still holds its first read. This rule must install its own.
+        #expect(plain.value == 0)
+        #expect(!plain.isDirty)
+        second.number = 2
+        #expect(plain.isDirty)
+        #expect(plain.value == 2)
+        #expect(count.value == 0)
+        first.number = 1
+        #expect(count.value == 1)
+        #expect(wrapped.value == 1)
+        #expect(!plain.isDirty)
+        scope.destroy()
+    }
+
     @Test func liveChildRearmsWhenTheEnclosingReadEnds() {
         let scope = Subgraph(graph: AttributeGraph())
         let model = Model()

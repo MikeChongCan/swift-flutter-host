@@ -46,12 +46,32 @@ private struct ObservationEnd: Observable, Sendable {
     var key: Bool { false }
     subscript(_ reader: ObservationReader) -> Bool { false }
     func include(_ reader: ObservationReader) { registrar.access(self, keyPath: \Self.[reader]) }
-    func hasOutsideReader(unique: Bool = false) -> Bool {
+    @MainActor private static var spare: KeyPath<ObservationEnd, Bool>?
+
+    @MainActor func hasOutsideReader() -> Bool {
         // A read set keeps the first occurrence of a key. An engine parent
         // already has its marker. Only an intervening caller keeps a new one.
+        weak var probe: KeyPath<ObservationEnd, Bool>?
+        do {
+            var path = Self.spare ?? \Self.[ObservationReader()]
+            Self.spare = nil
+            read(path)
+            if isKnownUniquelyReferenced(&path) {
+                // No reader took this key. It carries no callback or registrar.
+                Self.spare = path
+                return false
+            }
+            // A temporary can also prevent a uniqueness proof. Drop the
+            // local reference before checking whether the read set kept it.
+            probe = path
+        }
+        return probe != nil
+    }
+
+    func hasPendingReader() -> Bool {
         weak var probe: ObservationReader?
         do {
-            let reader = unique ? ObservationReader({}) : ObservationReader()
+            let reader = ObservationReader({})
             probe = reader
             include(reader)
         }
@@ -91,7 +111,7 @@ private final class ObservationLease {
             // A page can go away before the caller returns from its read.
             // Swift installs its callbacks on return. Dropping a registrar
             // first strands them. A fresh key also detects the same read.
-            if end.hasOutsideReader(unique: true) {
+            if end.hasPendingReader() {
                 DispatchQueue.main.async { [end] in withExtendedLifetime(end) {} }
             }
             end.cancel(\.key)
