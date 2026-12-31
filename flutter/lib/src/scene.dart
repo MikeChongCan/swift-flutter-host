@@ -14,6 +14,7 @@ import 'glass.dart';
 import 'image.dart';
 import 'image_paint.dart';
 import 'layer_bounds.dart';
+import 'live_resources.dart';
 import 'semantics.dart';
 import 'services.dart';
 import 'shader.dart';
@@ -651,6 +652,39 @@ class Scene {
 
   final ImageCatalog images;
   SceneProfile? profile;
+
+  // Attached render objects contribute resources that the wire scene does not
+  // own. These readers run only when a caller asks for a snapshot.
+  final renderResourceReaders = <void Function(LiveResources)>{};
+  int _dragPictures = 0, _dragImages = 0;
+
+  LiveResources liveResources() {
+    final live = LiveResources()..dragPictures = _dragPictures..dragImages = _dragImages;
+    for (final encoded in _dataImages.values) {
+      if (encoded.image case final image?) live.images.add(image);
+    }
+    if (_shaderPrograms.retainedSamplerProbe case final image?) live.images.add(image);
+    for (final node in nodes.values) {
+      // Inspect the cached paragraph directly. The painting getter lays out text.
+      if (node._painting case final painting?) live.paragraphs.addAll(painting.retainedParagraphs);
+      if (node._digits?.previous case final painting?) live.paragraphs.addAll(painting.retainedParagraphs);
+      if (node.symbol case final symbol?) live.paragraphs.addAll(symbol.retainedParagraphs);
+      if (node.drawing case final drawing?) {
+        live.paragraphs.addAll(drawing.retainedParagraphs);
+        live.images.addAll(drawing.retainedImages);
+      }
+      if (node.shownImage?.image case final image?) live.images.add(image);
+      for (final asset in node._paintAssets?.values ?? const <ShownImage?>[]) {
+        if (asset?.image case final image?) live.images.add(image);
+      }
+      if (node.shape case final shape?) live.images.addAll(shape.retainedCrops);
+      if (node.textPaint?.retainedCrop case final image?) live.images.add(image);
+    }
+    for (final read in renderResourceReaders) {
+      read(live);
+    }
+    return live;
+  }
 
   /// Decoded in-memory data images only. Asset images use Flutter's cache.
   int get dataImageBytes => _dataImages.values.fold(0, (sum, picture) {
@@ -1447,16 +1481,20 @@ class Scene {
     final canvas = ui.Canvas(recorder)..scale(ratio);
     paintDrag(canvas, ui.Offset(size.width / 2, size.height - 8), source);
     final picture = recorder.endRecording();
+    _dragPictures++;
     try {
       final image = await picture.toImage((size.width * ratio).ceil(), (size.height * ratio).ceil());
+      _dragImages++;
       try {
         final data = await image.toByteData(format: ui.ImageByteFormat.png);
         return data?.buffer.asUint8List();
       } finally {
         image.dispose();
+        _dragImages--;
       }
     } finally {
       picture.dispose();
+      _dragPictures--;
     }
   }
 

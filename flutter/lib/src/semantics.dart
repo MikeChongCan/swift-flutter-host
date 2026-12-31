@@ -6,6 +6,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 
 import 'host.dart';
+import 'live_resources.dart';
 import 'scene.dart';
 import 'services.dart';
 import 'text.dart';
@@ -776,6 +777,23 @@ class _RenderSceneSemantics extends RenderProxyBox {
 
   /// By Swift's number of the node, so a reader stays where it is when something changes.
   Map<int, SemanticsNode> _nodes = {};
+  SemanticsNode? _root;
+
+  @override
+  void attach(PipelineOwner owner) {
+    super.attach(owner);
+    host.scene.renderResourceReaders.add(_readResources);
+  }
+
+  @override
+  void detach() {
+    host.scene.renderResourceReaders.remove(_readResources);
+    super.detach();
+  }
+
+  void _readResources(LiveResources live) {
+    if (_root case final root?) live.addSemanticsTree(root);
+  }
 
   @override
   void describeSemanticsConfiguration(SemanticsConfiguration config) {
@@ -807,12 +825,14 @@ class _RenderSceneSemantics extends RenderProxyBox {
     final elements = host.scene.spoken.map(make).nonNulls.toList();
     _nodes = used;
     node.updateWith(config: config, childrenInInversePaintOrder: [...elements, ...others]);
+    _root = node;
   }
 
   @override
   void clearSemantics() {
     super.clearSemantics();
     _nodes = {};
+    _root = null;
   }
 }
 

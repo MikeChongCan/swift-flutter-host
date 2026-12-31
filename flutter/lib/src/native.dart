@@ -202,25 +202,34 @@ class NativeLibrary {
   late final flushTextInput = library.lookupFunction<Void Function(), void Function()>('sf_text_channel_flush');
 
   void log(String line) {
-    final bytes = utf8.encode(line), text = allocate<Uint8>(bytes.length + 1);
-    text.asTypedList(bytes.length + 1)
-      ..setAll(0, bytes)
-      ..[bytes.length] = 0;
-    _log(text);
-    free(text);
+    final bytes = utf8.encode(line), length = bytes.length + 1;
+    final text = libraryBuffers.reserve<Uint8>(length);
+    try {
+      text.asTypedList(length)
+        ..setAll(0, bytes)
+        ..[bytes.length] = 0;
+      _log(text);
+    } finally {
+      libraryBuffers.release(text, length);
+    }
   }
 
   /// The reply, or null if the message must go Flutter's way. `isInEdit`: the input method's edit that Dart handles now must end first.
   ByteData? sendTextInput(ByteData message, {required bool isInEdit}) {
-    final text = allocate<Uint8>(message.lengthInBytes), reply = allocate<Pointer<Uint8>>(sizeOf<Pointer<Uint8>>());
+    final length = message.lengthInBytes;
+    final text = libraryBuffers.reserve<Uint8>(length);
     try {
-      text.asTypedList(message.lengthInBytes).setAll(0, Uint8List.sublistView(message));
-      final length = _sendText(PlatformDispatcher.instance.engineId ?? 0, text, message.lengthInBytes, isInEdit, reply);
-      if (length < 0) return null;
-      return ByteData.sublistView(Uint8List.fromList(length == 0 ? const [] : reply.value.asTypedList(length)));
+      final reply = libraryBuffers.reserve<Pointer<Uint8>>(sizeOf<Pointer<Uint8>>());
+      try {
+        text.asTypedList(length).setAll(0, Uint8List.sublistView(message));
+        final received = _sendText(PlatformDispatcher.instance.engineId ?? 0, text, length, isInEdit, reply);
+        if (received < 0) return null;
+        return ByteData.sublistView(Uint8List.fromList(received == 0 ? const [] : reply.value.asTypedList(received)));
+      } finally {
+        libraryBuffers.release(reply, sizeOf<Pointer<Uint8>>());
+      }
     } finally {
-      free(text);
-      free(reply);
+      libraryBuffers.release(text, length);
     }
   }
 }
@@ -228,23 +237,23 @@ class NativeLibrary {
 extension NativeStats on NativeLibrary {
   /// A copy: it stays as it is.
   PumpStats pumpStats() {
-    final stats = allocate<PumpStats>(sizeOf<PumpStats>());
+    final stats = libraryBuffers.reserve<PumpStats>(sizeOf<PumpStats>());
     try {
       readPumpStats(stats);
       return Struct.create<PumpStats>(_copy(stats, sizeOf<PumpStats>()));
     } finally {
-      free(stats);
+      libraryBuffers.release(stats, sizeOf<PumpStats>());
     }
   }
 
   /// A copy, as `pumpStats`.
   SessionStats sessionStats() {
-    final stats = allocate<SessionStats>(sizeOf<SessionStats>());
+    final stats = libraryBuffers.reserve<SessionStats>(sizeOf<SessionStats>());
     try {
       readSessionStats(stats);
       return Struct.create<SessionStats>(_copy(stats, sizeOf<SessionStats>()));
     } finally {
-      free(stats);
+      libraryBuffers.release(stats, sizeOf<SessionStats>());
     }
   }
 }
@@ -255,20 +264,20 @@ String? _androidDebugLibraryPath(String name) {
   // Java publishes the path after JNI registration. Platform.environment can cache an older snapshot.
   final getenv = _process.lookupFunction<Pointer<Uint8> Function(Pointer<Uint8>), Pointer<Uint8> Function(Pointer<Uint8>)>('getenv');
   final bytes = utf8.encode('SWIFT_HOST_DEBUG_LIBRARY_$name');
-  final key = allocate<Uint8>(bytes.length + 1);
+  final length = bytes.length + 1, key = libraryBuffers.reserve<Uint8>(length);
   try {
-    key.asTypedList(bytes.length + 1)
+    key.asTypedList(length)
       ..setAll(0, bytes)
       ..[bytes.length] = 0;
     final value = getenv(key);
     if (value == nullptr) return null;
-    var length = 0;
-    while (value[length] != 0) {
-      length++;
+    var end = 0;
+    while (value[end] != 0) {
+      end++;
     }
-    return utf8.decode(value.asTypedList(length));
+    return utf8.decode(value.asTypedList(end));
   } finally {
-    free(key);
+    libraryBuffers.release(key, length);
   }
 }
 
@@ -283,3 +292,26 @@ Pointer<T> allocate<T extends NativeType>(int bytes) {
 }
 
 void free(Pointer<NativeType> memory) => _free(memory.cast());
+
+/// Package-owned calls know both ends of each allocation. Count them without
+/// retaining pointers or looking up arbitrary callers of allocate/free.
+class NativeBuffers {
+  int _count = 0, _bytes = 0;
+  int get count => _count;
+  int get bytes => _bytes;
+
+  Pointer<T> reserve<T extends NativeType>(int bytes) {
+    final memory = allocate<T>(bytes);
+    _count++;
+    _bytes += bytes == 0 ? 1 : bytes;
+    return memory;
+  }
+
+  void release(Pointer<NativeType> memory, int bytes) {
+    free(memory);
+    _count--;
+    _bytes -= bytes == 0 ? 1 : bytes;
+  }
+}
+
+final libraryBuffers = NativeBuffers();

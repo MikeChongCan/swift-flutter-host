@@ -324,6 +324,11 @@ class WireSymbol {
 
   ui.Paragraph get paragraph => _paragraph ??= _layout();
 
+  Iterable<ui.Paragraph> get retainedParagraphs sync* {
+    if (_paragraph case final paragraph?) yield paragraph;
+    if (_painting?._mark case final mark?) yield mark.paragraph;
+  }
+
   /// Fit the visible outline, whose centre can differ from the em centre on both axes.
   /// Adjusting wght also changes that outline. Solve for the original stroke width
   /// in points after fitting, bounded by the two ends of the font's weight axis.

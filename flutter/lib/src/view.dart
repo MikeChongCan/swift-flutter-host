@@ -8,7 +8,7 @@ import 'package:flutter/gestures.dart';
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart' show AdaptiveTextSelectionToolbar, MaterialLocalizations, materialTextSelectionHandleControls;
 import 'package:flutter_localizations/flutter_localizations.dart';
-import 'package:flutter/rendering.dart' show BackdropFilterLayer, BoxParentData, LayerHandle, OffsetLayer, PipelineOwner, RenderProxyBox, RenderShiftedBox, RenderStack;
+import 'package:flutter/rendering.dart' show BackdropFilterLayer, BoxParentData, ContainerLayer, Layer, LayerHandle, OffsetLayer, PictureLayer, PipelineOwner, RenderProxyBox, RenderShiftedBox, RenderStack;
 import 'package:flutter/services.dart' show LogicalKeyboardKey, SystemUiOverlayStyle, TextCapitalization, TextInputAction;
 import 'package:flutter/widgets.dart';
 
@@ -17,6 +17,7 @@ import 'editor.dart';
 import 'glass.dart';
 import 'host.dart';
 import 'hover.dart';
+import 'live_resources.dart';
 import 'row_gestures.dart';
 import 'sheet_gestures.dart';
 import 'scene.dart';
@@ -344,15 +345,35 @@ class _RenderSceneCanvas extends RenderStack {
     super.attach(owner);
     _repaint.addListener(markNeedsPaint);
     scene.sheetMotion.addListener(_move);
+    scene.renderResourceReaders.add(_readResources);
   }
 
   @override
   void detach() {
+    scene.renderResourceReaders.remove(_readResources);
     scene.sheetMotion.removeListener(_move);
     _clearSlices();
     _discardUnused({});
     _repaint.removeListener(markNeedsPaint);
     super.detach();
+  }
+
+  void _readResources(LiveResources live) {
+    for (final glass in _glass.values) {
+      if (glass._image case final image?) live.images.add(image);
+    }
+    void visit(Layer layer) {
+      if (layer is PictureLayer) {
+        if (layer.picture case final picture?) live.pictures.add(picture);
+      } else if (layer is ContainerLayer) {
+        for (var child = layer.firstChild; child != null; child = child.nextSibling) {
+          visit(child);
+        }
+      }
+    }
+    for (final slice in _slices) {
+      if (slice.layer case final layer?) visit(layer);
+    }
   }
 
   @override

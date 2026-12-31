@@ -43,9 +43,30 @@ class Drawing {
     yield* _dataIds.map(_encoded);
   }
 
-  final _dispose = <void Function()>[];
+  final _texts = <TextPainting>[];
+  final _symbols = <WireSymbol>[];
+  final _imagePaints = <WireImagePaint>[];
+  final _matrices = <_ColorMatrix>[];
   final _paragraphs = <int, (TextPainting, ui.Rect, WirePaint?)>{};
   late final _Command _draw;
+
+  Iterable<ui.Paragraph> get retainedParagraphs sync* {
+    for (final text in _texts) {
+      yield* text.retainedParagraphs;
+    }
+    for (final symbol in _symbols) {
+      yield* symbol.retainedParagraphs;
+    }
+  }
+
+  Iterable<ui.Image> get retainedImages sync* {
+    for (final asset in _assets.values) {
+      if (asset?.image case final image?) yield image;
+    }
+    for (final paint in _imagePaints) {
+      if (paint.retainedCrop case final image?) yield image;
+    }
+  }
 
   void refreshImages() {
     for (final name in _assets.keys) {
@@ -57,9 +78,10 @@ class Drawing {
     for (final image in _assets.values) {
       image?.dispose();
     }
-    for (final release in _dispose) {
-      release();
-    }
+    for (final text in _texts) { text.dispose(); }
+    for (final symbol in _symbols) { symbol.dispose(); }
+    for (final paint in _imagePaints) { paint.dispose(); }
+    for (final matrix in _matrices) { matrix.dispose(); }
   }
 
   ui.Rect paintBounds(ui.Size size, double scale, ui.Rect clip) =>
@@ -80,9 +102,7 @@ class Drawing {
       final tag = reader.u8();
       if (tag == 0) {
         state = _State.read(reader, _programs);
-        for (final matrix in state.filters.whereType<_ColorMatrix>()) {
-          _dispose.add(matrix.dispose);
-        }
+        _matrices.addAll(state.filters.whereType<_ColorMatrix>());
         continue;
       }
       final current = state;
@@ -156,7 +176,7 @@ class Drawing {
     final paint = withPaint ? WirePaint.read(reader, _programs, _readImagePaint) : null;
     final paragraph = atPoint ? text.layout(double.infinity) : text.layout(bounds.width + .01, height: bounds.height);
     final painting = TextPainting(text, paragraph);
-    _dispose.add(painting.dispose);
+    _texts.add(painting);
     final width = paragraph.longestLine;
     final height = text.lines?.paragraphHeight(paragraph) ?? paragraph.height;
     final origin = atPoint ? bounds.topLeft - ui.Offset(bounds.width * width, bounds.height * height) : bounds.topLeft;
@@ -182,7 +202,7 @@ class Drawing {
       final withPaint = reader.flag();
       final text = WireText.read(reader);
       final painting = TextPainting(text, text.layout(bounds.width + .01, height: bounds.height));
-      _dispose.add(painting.dispose);
+      _texts.add(painting);
       _paragraphs[index] = (painting, bounds, withPaint ? WirePaint.read(reader, _programs, _readImagePaint) : null);
     }
     final (painting, bounds, paint) = _paragraphs[index] ?? (throw FormatException('unknown measured paragraph $index'));
@@ -211,7 +231,7 @@ class Drawing {
     final paint = WireImagePaint.read(reader, _programs.report,
         asset: (name) => _assets[name], encoded: _encoded,
         usesAsset: (name) => _assets.putIfAbsent(name, () => null), usesEncoded: _dataIds.add);
-    _dispose.add(paint.dispose);
+    _imagePaints.add(paint);
     return paint;
   }
 
@@ -221,7 +241,7 @@ class Drawing {
     if (kind == 3) return (bounds: (_, _) => ui.Rect.zero, paint: (_, _, _, _) {});
     if (kind == 0) {
       final symbol = WireSymbol.read(reader);
-      _dispose.add(symbol.dispose);
+      _symbols.add(symbol);
       return (
         bounds: (_, _) => bounds.inflate(math.max(bounds.longestSide, symbol.size)),
         paint: (canvas, size, scale, frame) {

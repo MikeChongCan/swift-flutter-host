@@ -156,10 +156,12 @@ void main() {
     expect(scene.nodes[2]!.paragraph, isNotNull);
     expect(stats.paragraphs, 1);
     expect(stats.glassBytes, 180 * 180 * 4);
+    expect(host.debugMetrics.images, 1);
     expect(stats.liveBlurs, 0);
     await tester.pumpWidget(view(external: true));
     expect(stats.liveBlurs, greaterThan(0));
     expect(stats.glassBytes, 0);
+    expect(host.debugMetrics.images, 0);
     expect(stats.recording.isRunning || stats.layout.isRunning, isFalse);
   });
 

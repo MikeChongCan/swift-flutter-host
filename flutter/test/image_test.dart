@@ -291,6 +291,7 @@ void main() {
       final decoded = scene.encodedImage(1);
       expect(decoded, isNotNull);
       expect(scene.loadedImages.value, 1);
+      expect(scene.liveResources().images, {decoded});
       final at = await pixels(scene);
       expect(at(2, 5), red);
       expect(at(27, 5), blue);
@@ -310,6 +311,7 @@ void main() {
             ..op(0x71, 1))
           .batch());
       expect(scene.encodedImage(1), isNull);
+      expect(scene.liveResources().images, isEmpty);
     });
 
     test('a scale of two makes a 20 pixel pattern repeat every 10 points', () async {

@@ -34,6 +34,7 @@ class WireImagePaint {
   late final double _scale, opacity;
   ui.Image? _previous, _crop;
   ui.Image? get image => _source().$1;
+  ui.Image? get retainedCrop => _crop;
 
   bool applyTo(ui.Paint paint, ui.Offset origin, double opacity) {
     final (image, backingScale) = _source();

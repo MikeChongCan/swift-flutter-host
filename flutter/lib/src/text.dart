@@ -634,6 +634,16 @@ class TextPainting {
   final WireText text;
   final ui.Paragraph paragraph;
   List<_TextRow>? _rows;
+
+  Iterable<ui.Paragraph> get retainedParagraphs sync* {
+    yield paragraph;
+    for (final row in _rows ?? const <_TextRow>[]) {
+      yield row.paragraph;
+    }
+    for (final (_, symbol) in text.symbols) {
+      yield* symbol.retainedParagraphs;
+    }
+  }
   late final _InlineLayout? _inline = text._inline(paragraph);
 
   _TextRow get _whole => (paragraph: paragraph, start: 0, end: text.string.length);
@@ -990,6 +1000,9 @@ class NumericTransition {
 Uint8List _lastBytes = Uint8List(0);
 WireText? _lastText;
 ui.Paragraph? _lastParagraph;
+
+/// The native measurement callback shares one cached paragraph in this isolate.
+int get sharedMeasureLayouts => _lastParagraph == null ? 0 : 1;
 
 ui.Paragraph _paragraph(Uint8List bytes) {
   final last = _lastParagraph;

@@ -12,6 +12,7 @@ class ShaderPrograms {
   final _loads = <String, Future<void>>{};
   final _programs = <String, ui.FragmentProgram>{};
   ui.Image? _samplerProbe;
+  ui.Image? get retainedSamplerProbe => _samplerProbe;
   ui.FragmentShader? _coverageShader;
   ui.ImageFilter? _coverageFilter;
   bool _disposed = false;
@@ -98,6 +99,7 @@ class ShaderPrograms {
     _programs.clear();
     _loads.clear();
     _samplerProbe?.dispose();
+    _samplerProbe = null;
     _samplerProbe = null;
     _coverageShader?.dispose();
     _coverageShader = null;

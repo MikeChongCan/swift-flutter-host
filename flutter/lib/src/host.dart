@@ -23,6 +23,24 @@ enum HostEvent {
   pointerSample, stylusPose,
 }
 
+/// A snapshot of Dart-held resources. The shared counts are for this isolate.
+/// Flutter text and image caches, GPU caches and buffers borrowed from Swift
+/// have lifetimes outside the host's accounting.
+/// FFI bytes are allocator requests from the package. They exclude allocator
+/// overhead, callback trampolines and app calls to [allocate] and [free].
+typedef SwiftHostMetrics = ({
+  int sceneNodes,
+  int textLayouts,
+  int sharedTextLayouts,
+  int semanticsNodes,
+  int images,
+  int ffiBuffers,
+  int ffiBytes,
+  int sharedFfiBuffers,
+  int sharedFfiBytes,
+  int pictures,
+});
+
 /// Flutter's binding, with two changes: Swift's step runs in the frame before widgets are built, and messages for the input method go
 /// there by a direct call.
 class SwiftHostBinding extends WidgetsFlutterBinding {
@@ -220,6 +238,29 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
   /// The time spent in calls to Swift and in applying their results, and the second part alone.
   final callTime = Stopwatch(), applyTime = Stopwatch();
 
+  final _buffers = NativeBuffers();
+
+  /// Samples resources without triggering layout, image loads or semantics.
+  /// Available in release builds. Scene nodes include the synthetic root.
+  /// Text layouts include cached rows and glyphs. Image and picture counts
+  /// refer to live Dart handles, and semantics to assembled SwiftView trees.
+  /// Flutter-owned paint recordings outside retained host layers are excluded.
+  SwiftHostMetrics get debugMetrics {
+    final live = scene.liveResources();
+    return (
+      sceneNodes: scene.nodes.length,
+      textLayouts: live.paragraphs.length,
+      sharedTextLayouts: sharedMeasureLayouts,
+      semanticsNodes: live.semantics.length,
+      images: live.images.length + live.dragImages,
+      ffiBuffers: _buffers.count,
+      ffiBytes: _buffers.bytes,
+      sharedFfiBuffers: libraryBuffers.count,
+      sharedFfiBytes: libraryBuffers.bytes,
+      pictures: live.pictures.length + live.dragPictures,
+    );
+  }
+
   late final RawReceivePort _port;
   late final NativeCallable<MeasureNative> _measure;
   late final Pointer<NativeViewMetrics> _frameMetrics;
@@ -276,8 +317,8 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
     _port = RawReceivePort((Object? _) => drain());
     _measure = NativeCallable<MeasureNative>.isolateLocal(measureText, exceptionalReturn: 2);
     _phase = _background ? 2 : _phaseOf(binding.lifecycleState);
-    final info = allocate<AttachInfo>(sizeOf<AttachInfo>());
-    _frameMetrics = allocate<NativeViewMetrics>(sizeOf<NativeViewMetrics>());
+    final info = _buffers.reserve<AttachInfo>(sizeOf<AttachInfo>());
+    _frameMetrics = _buffers.reserve<NativeViewMetrics>(sizeOf<NativeViewMetrics>());
     if (_background) {
       _metrics = (
         size: Size.zero, pixelRatio: 1, fontScale: 1, container: EdgeInsets.zero,
@@ -288,7 +329,7 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
     }
     this.scene.textDirection = platformDirection;
     _writeMetrics(info.ref.metrics, _metrics);
-    final list = this.scene.images.encode(), images = allocate<Uint8>(list.length);
+    final list = this.scene.images.encode(), images = _buffers.reserve<Uint8>(list.length);
     images.asTypedList(list.length).setAll(0, list);
     this.scene.pixelRatio = _metrics.pixelRatio;
     info.ref
@@ -311,12 +352,12 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
       if (session != 0) native.detach(session);
       _port.close();
       _measure.close();
-      free(_frameMetrics);
+      _buffers.release(_frameMetrics, sizeOf<NativeViewMetrics>());
       this.scene.dispose();
       rethrow;
     } finally {
-      free(info);
-      free(images);
+      _buffers.release(info, sizeOf<AttachInfo>());
+      _buffers.release(images, list.length);
     }
     // Only now it is known that the library has this version of the interface.
     SwiftHostBinding.library = native;
@@ -365,7 +406,7 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
     _timer?.cancel();
     _port.close();
     _measure.close();
-    free(_frameMetrics);
+    _buffers.release(_frameMetrics, sizeOf<NativeViewMetrics>());
     scene.dispose();
   }
 
@@ -570,12 +611,12 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
 
   bool _textEvent(int type, int node, double a, double b, double c, String text) => _call(() {
     final bytes = utf8.encode(text);
-    final data = allocate<Uint8>(bytes.length);
+    final data = _buffers.reserve<Uint8>(bytes.length);
     try {
       data.asTypedList(bytes.length).setAll(0, bytes);
       return native.event(session, node, type, a, b, c, data, bytes.length);
     } finally {
-      free(data);
+      _buffers.release(data, bytes.length);
     }
   });
 
@@ -861,12 +902,12 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
   void sendEdit(int node, TextEditingValue value) {
     final bytes = utf8.encode(value.text), selection = value.selection;
     _call(() {
-      final text = allocate<Uint8>(bytes.length);
-      text.asTypedList(bytes.length).setAll(0, bytes);
+      final text = _buffers.reserve<Uint8>(bytes.length);
       try {
+        text.asTypedList(bytes.length).setAll(0, bytes);
         return native.edit(session, node, ++_sequence, text, bytes.length, selection.start, selection.end, value.composing.isValid && !value.composing.isCollapsed ? 1 : 0);
       } finally {
-        free(text);
+        _buffers.release(text, bytes.length);
       }
     });
   }

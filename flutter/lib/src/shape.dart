@@ -153,6 +153,7 @@ class WirePaint {
   final ui.TileMode _tile;
 
   ui.Image? get paintedImage => _image?.image;
+  ui.Image? get retainedCrop => _image?.retainedCrop;
 
   void dispose() => _image?.dispose();
 
@@ -358,6 +359,11 @@ class WireShape {
   Iterable<ui.Image> get paintedImages sync* {
     if (fill?.paintedImage case final image?) yield image;
     if (stroke?.paintedImage case final image?) yield image;
+  }
+
+  Iterable<ui.Image> get retainedCrops sync* {
+    if (fill?.retainedCrop case final image?) yield image;
+    if (stroke?.retainedCrop case final image?) yield image;
   }
 
   void dispose() {

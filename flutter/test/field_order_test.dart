@@ -206,6 +206,8 @@ void main() {
       final initial = tester.getTopLeft(editor);
       final elements = tester.allElements.toSet();
       final pictures = tester.layers.whereType<PictureLayer>().toSet();
+      final retainedPictures = host.debugMetrics.pictures;
+      expect(retainedPictures, greaterThanOrEqualTo(2));
       final previous = debugOnRebuildDirtyWidget;
       var builds = 0;
       debugOnRebuildDirtyWidget = (element, _) {
@@ -220,6 +222,7 @@ void main() {
         expect(builds, 0);
         expect(tester.allElements.toSet(), elements);
         expect(tester.layers.whereType<PictureLayer>().where(pictures.contains).length, greaterThanOrEqualTo(2));
+        expect(host.debugMetrics.pictures, retainedPictures);
         expect(tester.getTopLeft(editor), initial + Offset(0, y - 200));
         final pixel = await _pixel(tester);
         expect(pixel(80, y.toInt() + 40), 0xFF0000FF);
@@ -231,6 +234,7 @@ void main() {
       library.batch(writer.batch(minor: 1));
       host.frame();
       await tester.pump();
+      expect(host.debugMetrics.pictures, 0);
       expect((await _pixel(tester))(80, 40), 0x0000FFFF);
     });
   }
