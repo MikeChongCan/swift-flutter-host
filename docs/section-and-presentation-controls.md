@@ -10,6 +10,11 @@ Use `listSectionMargins` on a section in a phone list. It replaces the chosen ou
 
 ## Alert and confirmation dialog cards
 
+The automatic cancel button in a `confirmationDialog` uses the app’s translation of
+`Cancel` when available. Otherwise it follows the environment locale for Simplified and
+Traditional Chinese, German, French, Spanish, Korean and Japanese, with English as the
+fallback. App-provided button titles still use their normal text lookup.
+
 The card background casts the shadow in an alert or confirmation dialog. A text field in an
 alert stays editable without requiring a shadow on the embedded editor. Applying a shadow
 directly to a text field or to a container that includes one still reports the unsupported effect.

@@ -1,5 +1,30 @@
 import Foundation
 
+private struct ConfirmationCancelButton: View {
+    @Environment(\.localeOverride) private var locale
+
+    var body: some View {
+        Button(role: .cancel) {} label: { title }
+    }
+
+    private var title: Text {
+        // Preserve the app's localized key, including translations identical to the key.
+        if _AppLocale.find(.main, key: "Cancel", table: nil, locale: locale) != nil {
+            return Text("Cancel")
+        }
+        let fallback: String = switch (locale ?? _AppLocale.current).language.languageCode?.identifier {
+        case "zh": "取消"
+        case "de": "Abbrechen"
+        case "fr": "Annuler"
+        case "es": "Cancelar"
+        case "ko": "취소"
+        case "ja": "キャンセル"
+        default: "Cancel"
+        }
+        return Text(verbatim: fallback)
+    }
+}
+
 // The alert / confirmationDialog overload family (title as Text, LocalizedStringKey or String;
 // presented by a Bool, by optional data, or by an optional item binding; with or without a
 // message), all built on `_presentDialog`.
@@ -9,7 +34,7 @@ extension View {
         modifier(_SheetModifier(isPresented: isPresented, onDismiss: nil, content: {
             _DialogContent(title: title, message: message?(), actions: isConfirmation ? AnyView(Group {
                 actions()
-                Button("Cancel", role: .cancel) {}
+                ConfirmationCancelButton()
             }) : actions(), vertical: isConfirmation)
         }, kind: isConfirmation ? .confirmationDialog : .alert))
     }
