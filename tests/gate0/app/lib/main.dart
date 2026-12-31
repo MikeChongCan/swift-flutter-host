@@ -60,6 +60,10 @@ Future<void> _run() async {
       gate.defaults(defaults[1] == 'write' ? marker : -marker);
       return;
     }
+    if (Platform.isAndroid && kind == 'package-bundle') {
+      gate.checkPackageBundle();
+      return;
+    }
     if (Platform.isAndroid && kind == 'move-undo') {
       gate.moveUndo();
       return;

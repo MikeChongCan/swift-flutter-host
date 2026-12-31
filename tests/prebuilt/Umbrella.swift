@@ -21,5 +21,16 @@ struct Umbrella: View {
 
 @_cdecl("gate0_umbrella")
 public func umbrella() -> Int32 {
-    MainActor.assumeIsolated { Int32(MemoryLayout.size(ofValue: Umbrella().body)) }
+    let size = MainActor.assumeIsolated { Int32(MemoryLayout.size(ofValue: Umbrella().body)) }
+    #if os(Android)
+    guard size > 0 else { return 0 }
+    // An actual SwiftPM accessor in a release consumer. No debug path override.
+    func title(_ language: String) -> String {
+        String(localized: LocalizedStringResource("departure", defaultValue: "missing",
+            locale: Locale(identifier: language), bundle: .atURL(Bundle.module.bundleURL)))
+    }
+    return title("en") == "Departure" && title("fr") == "Départ" ? 2 : 0
+    #else
+    return size
+    #endif
 }

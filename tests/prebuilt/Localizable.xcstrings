@@ -1,0 +1,12 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "departure": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Departure" } },
+        "fr": { "stringUnit": { "state": "translated", "value": "Départ" } }
+      }
+    }
+  },
+  "version": "1.0"
+}

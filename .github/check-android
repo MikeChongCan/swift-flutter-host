@@ -25,6 +25,18 @@ framework/tools/android-swift consumer/swift consumer/app -v > log.txt 2>&1 || {
 seconds=$SECONDS
 tail -5 log.txt
 consumer/check-build framework log.txt Gate0
+# A clean release consumer must bring its SwiftPM table through to the app.
+python3 - <<'PYTHON'
+from pathlib import Path
+from zipfile import ZipFile
+archives = list(Path("consumer/app/android/app/src/main/assets/swift-host-bundles").glob("*.zip"))
+if len(archives) != 1:
+    raise SystemExit(f"expected one SwiftPM archive, got {archives}")
+with ZipFile(archives[0]) as package:
+    original = Path("consumer/swift/Sources/Gate0/Localizable.xcstrings").read_bytes()
+    if package.read("gate0_Gate0.bundle/Localizable.xcstrings") != original:
+        raise SystemExit("the consumer SwiftPM table differs")
+PYTHON
 comparison=""
 if [ "$target" = android-arm64 ]; then comparison=", $1 s from the source on Linux"; fi
 echo "Swift library for $android_abi on $RUNNER_OS: $seconds s with the archive$comparison" | tee -a "$GITHUB_STEP_SUMMARY"

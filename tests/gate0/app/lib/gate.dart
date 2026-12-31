@@ -104,6 +104,15 @@ class Gate {
 
   SwiftHost get host => shown.value!;
 
+  void checkPackageBundle() {
+    final included = library.providesSymbol('gate0_umbrella');
+    final matches = included ? library.lookupFunction<Int32 Function(), int Function()>('gate0_umbrella')() : 0;
+    final ok = matches == 2;
+    final details = included ? 'translations=$matches/2' : 'requires the archive consumer APK';
+    log('GATE package-bundle translations ${ok ? "PASS" : "FAIL"} $details');
+    log('GATE package-bundle DONE ${ok ? 1 : 0}/1');
+  }
+
   // MARK: Log
 
   /// With GATE_WAIT each line ends with the time and the processor time that this app has used, both since the start of this isolate.
