@@ -827,12 +827,17 @@ class _SceneStop extends SemanticsNode with _StableAnnotations {
   _SceneStop({required super.showOnScreen});
 }
 
+typedef _NativeStop = (SemanticsNode child, int? field, SemanticsNode? parent);
+
 class _RenderSceneSemantics extends _RenderReader {
   _RenderSceneSemantics(super.host);
 
   /// By Swift's number of the node, so a reader stays where it is when something changes.
   Map<int, _SceneStop> _nodes = {};
   SemanticsNode? _root;
+  int? _assembledRevision;
+  List<_NativeStop> _native = const [];
+  List<SemanticsNode> _assembled = const [];
 
   @override
   void attach(PipelineOwner owner) {
@@ -843,7 +848,14 @@ class _RenderSceneSemantics extends _RenderReader {
   @override
   void detach() {
     host.scene.renderResourceReaders.remove(_readResources);
+    _forgetAssembly();
     super.detach();
+  }
+
+  void _forgetAssembly() {
+    _assembledRevision = null;
+    _native = const [];
+    _assembled = const [];
   }
 
   void _readResources(LiveResources live) {
@@ -860,10 +872,20 @@ class _RenderSceneSemantics extends _RenderReader {
 
   @override
   void assembleSemanticsNode(SemanticsNode node, SemanticsConfiguration config, Iterable<SemanticsNode> children) {
+    // A Flutter scrollable can request assembly even on a paint-only frame.
+    // Native editors update their own nodes (including selection and focus).
+    // Reuse the Swift stops as long as the same editors are in the same groups.
+    final revision = host.scene.spokenRevision;
+    final native = [
+      for (final child in children) (child, child.tags?.whereType<_FieldTag>().firstOrNull?.node, child.parent),
+    ];
+    if (_assembledRevision == revision && identical(_root, node) && listEquals(_native, native)) {
+      node.updateWith(config: config, childrenInInversePaintOrder: _assembled);
+      return;
+    }
     final fields = <int, SemanticsNode>{}, others = <SemanticsNode>[], used = <int, _SceneStop>{};
-    for (final child in children) {
-      final tag = child.tags?.whereType<_FieldTag>().firstOrNull;
-      tag == null ? others.add(child) : fields[tag.node] = child;
+    for (final (child, field, _) in native) {
+      field == null ? others.add(child) : fields[field] = child;
     }
     SemanticsNode? make(SpokenElement element) {
       final id = element.node.id;
@@ -880,13 +902,17 @@ class _RenderSceneSemantics extends _RenderReader {
 
     final elements = host.scene.spoken.map(make).nonNulls.toList();
     _nodes = used;
-    node.updateWith(config: config, childrenInInversePaintOrder: [...elements, ...others]);
+    _assembled = [...elements, ...others];
+    node.updateWith(config: config, childrenInInversePaintOrder: _assembled);
+    _assembledRevision = revision;
+    _native = [for (final (child, field, _) in native) (child, field, child.parent)];
     _root = node;
   }
 
   @override
   void clearSemantics() {
     super.clearSemantics();
+    _forgetAssembly();
     _nodes = {};
     _root = null;
   }

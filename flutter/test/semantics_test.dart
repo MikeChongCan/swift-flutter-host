@@ -217,14 +217,17 @@ void main() {
             ..says(1, value: 'In progress', children: 3, actions: [if (named) (3, 'Cancel')])
             ..text(2, [32, 12, 100, 20], 'Download')
             ..node(3, kind, [6, 12, 20, 20], () => paint(w, 0))
+            ..node(5, 10, [0, 0, 160, 100], () => w.scroll([160, 200]))
             ..children(1, [2, 3])
-            ..children(0, [1]);
+            ..children(5, [1])
+            ..children(0, [5]);
           if (kind == 0x60 || kind == 6) {
             w..node(4, 2, [0, 0, 10, 20], () => w.u32(blue))..children(3, [4]);
           }
         });
         final row = find1(tester, 'Download');
         expect(row.value, 'In progress');
+        final annotation = row.attributedLabel;
         final projection = host.scene.spoken;
         var updates = 0;
         void count() => updates++;
@@ -239,6 +242,7 @@ void main() {
         expect(updates, 0);
         expect(host.scene.spoken, same(projection));
         expect(find1(tester, 'Download'), same(row));
+        expect(row.attributedLabel, same(annotation), reason: 'a scroll rebuild must not reconfigure each spoken stop');
       });
     }
   }
