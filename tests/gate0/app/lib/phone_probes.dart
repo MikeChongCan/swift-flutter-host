@@ -1,3 +1,4 @@
+import 'dart:convert' show utf8;
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 import 'dart:ui' show SemanticsAction, Tristate;
@@ -10,7 +11,20 @@ import 'package:swift_host/swift_host.dart';
 
 import 'gate.dart';
 
+part 'stress.dart';
+part 'stress_containers.dart';
+part 'stress_drawing.dart';
+part 'stress_text.dart';
+
 final phoneProbes = <String, Future<void> Function()>{
+  'stress-grid': () => _stress('stress-grid', TestScene.stressGrid, _stressGrid),
+  'stress-chart': () => _stress('stress-chart', TestScene.stressChart, _stressChart),
+  'stress-map': () => _stress('stress-map', TestScene.stressMap, _stressMap),
+  'stress-chat': () => _stress('stress-chat', TestScene.stressChat, _stressChat),
+  'stress-editor': () => _stress('stress-editor', TestScene.stressEditor, _stressEditor),
+  'stress-sheets': () => _stress('stress-sheets', TestScene.stressSheets, _stressSheets),
+  'stress-tabs': () => _stress('stress-tabs', TestScene.stressTabs, _stressTabs),
+  'stress-rotation': () => _stress('stress-rotation', TestScene.stressRotation, _stressRotation),
   'mask-bounds': () => _run('mask-bounds', TestScene.maskBounds, _maskBounds),
   'menu-navigation': () => _run('menu-navigation', TestScene.menuNavigation, _menuNavigation),
   'row-actions': () => _run('row-actions', TestScene.rowActions, _rowActions),

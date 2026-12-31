@@ -95,6 +95,12 @@ jobs:
       - run: flutter test --enable-impeller test/faded_text_test.dart test/canvas_outline_test.dart test/draw_effects_test.dart test/mask_overflow_test.dart test/layer_bounds_test.dart test/canvas_layer_bounds_test.dart test/sheet_backdrop_test.dart test/drawing_test.dart test/advanced_drawing_test.dart test/viewport_effects_test.dart test/text_renderer_test.dart test/text_typography_test.dart test/image_test.dart test/shape_drawing_options_test.dart test/image_paint_test.dart test/color_matrix_test.dart # phones draw with Impeller
         if: ${{ !cancelled() && matrix.path == 'flutter' }}
 
+      - uses: ./.github/actions/setup-swift
+        if: ${{ !cancelled() && matrix.path == 'tests/gate0/app' }}
+      - name: Exercise linked Swift UI and record layer areas
+        if: ${{ !cancelled() && matrix.path == 'tests/gate0/app' }}
+        run: ../check-stress.sh
+
   tools:
     needs: [affected]
     if: ${{ contains(fromJSON(needs.affected.outputs.jobs), 'tools') }}

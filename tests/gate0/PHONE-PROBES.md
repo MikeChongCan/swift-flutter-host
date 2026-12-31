@@ -1,6 +1,6 @@
 # Gate 0 phone probes
 
-Install the Gate 0 Android APK on a phone. Start each mode in a fresh process and read the log for that mode. Every check must pass and the run must end with a `DONE` line. The app leaves the tested screen open for manual interaction.
+Install the Gate 0 Android APK on a phone. Start each mode in a fresh process and read the log for that mode. Every check must pass and the run must end with a `DONE` line. The app leaves ordinary probe screens open for manual interaction. The stress probes close their own screens to check for retained objects.
 
 ```sh
 probe=field-bounds
@@ -61,3 +61,24 @@ suspended task's ID, cancels it, downloads the expected bytes
 and uploads a file with progress. Each transfer must reach the server
 exactly once. Allow 65 seconds for `GATE background DONE 2/2`. Neither
 request uses an external server.
+
+## Stress pages
+
+Run each name as a separate cold start. Start recording process and GL memory before launch. Keep recording through the interactions, the ten seconds after `info holding 10s` and the final two frames after dismissal. A crash, a missing `DONE` or a single failed check fails the run. On a 1440×2960 phone use 150 MiB as the GL limit and flag a rise over 10 MiB between the first and last two seconds of the idle hold. Record both the peak and the idle readings. A graphics driver may keep a pool of textures after dismissal.
+
+| Cold name | What the probe checks | Maximum live attributes | Expected |
+| --- | --- | ---: | --- |
+| stress-grid | Scroll through 200 distinct PNGs, check colors, jump to both ends and bound decoded RGBA bytes to the largest images fitting the viewport plus five lines | 5,000 | 10/10 |
+| stress-chat | Read 1,000 variable-height bubbles, scroll in both directions, retain a reaction, append while reading and find the new reply | 4,000 | 13/13 |
+| stress-chart | Render four series with 960 readings, zoom to 320 and compare the restored pixels | 600 | 7/7 |
+| stress-map | Inspect a drawn offline map, 24 targets, two callouts and a route | 4,000 | 10/10 |
+| stress-editor | Edit a 50 KiB multilingual document, replace canonically equivalent accents, reflow and reopen with the selection intact | 600 | 13/13 |
+| stress-sheets | Present, save and dismiss two nested sheets eight times | 2,400 | 6/6 |
+| stress-tabs | Switch tabs 64 times and check the four read counts | 2,400 | 5/5 |
+| stress-rotation | Alternate 834×1194 and 1194×834 tablet layout proposals 50 times, checking the visible content | 600 | 5/5 |
+
+On the phone the rotation probe changes the size sent across the bridge. It leaves the physical Android window alone. The linked host test also changes the Flutter surface size. The map is a drawing fixture and needs no map service.
+
+The probe logs the time to mount separately. For the subsequent UI frames, the 95th percentile must be at most 250 ms and each frame at most 1.5 s. These limits catch stalls. The timer covers the UI thread from the Swift host frame start through Flutter draw submission. GPU completion and process memory need separate device measurements. Each probe requires an empty report list and verifies that the view graph, its storage and a page lifetime token have all been released after closing.
+
+On Linux with the pinned Swift and Flutter toolchains run `tests/gate0/check-stress.sh` from the checkout root. The default phone is 402×874 at 3×. To change it, set `GATE0_TEST_VIEW=320x520x2`. The instrumented tester counts canvas layers in the retained Flutter picture tree, checks device-space bounds against a calibrated clipped layer and reports peak requested and clipped area. It rejects missing or uninspected nested recordings, unbounded layers, more than four screens of requested or clipped layer area, more than eight layers plus one per 32×32 pt, or more than 64 scene nodes plus one per 12×12 pt. These counters exclude work internal to the GPU driver and pictures recorded outside Flutter's binding.

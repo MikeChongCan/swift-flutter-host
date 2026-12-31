@@ -12,7 +12,7 @@ import 'package:swift_host/swift_host.dart';
 import 'missing.dart';
 import 'verdict.dart';
 
-enum TestScene { texts, life, deep, fields, look, services, notify, foundation, activities, media, session2, sheet, sheetNoDate, sheetPlain, longList, audioAuthentication, restoration, transfers, fieldBounds, largeTitle, lazyRows, lazyList, rowActions, menuNavigation, maskBounds, backgroundTask, sectionHeader }
+enum TestScene { texts, life, deep, fields, look, services, notify, foundation, activities, media, session2, sheet, sheetNoDate, sheetPlain, longList, audioAuthentication, restoration, transfers, fieldBounds, largeTitle, lazyRows, lazyList, rowActions, menuNavigation, maskBounds, backgroundTask, sectionHeader, stressGrid, stressChart, stressMap, stressChat, stressEditor, stressSheets, stressTabs, stressRotation }
 
 typedef StartSourcesNative = Pointer<NativeRecord> Function(Int32, Int32, Double, Int32);
 typedef StartSources = Pointer<NativeRecord> Function(int, int, double, int);
@@ -85,6 +85,7 @@ class Gate {
   late final nothing = library.lookupFunction<SessionCallNative, SessionCall>('gate0_nothing');
   late final disturb = library.lookupFunction<SessionCallNative, SessionCall>('gate0_disturb');
   late final clearFields = library.lookupFunction<SessionCallNative, SessionCall>('gate0_clear_fields');
+  late final stressSample = library.lookupFunction<Int32 Function(Int32), int Function(int)>('gate0_stress_sample');
   late final moveUndo = library.lookupFunction<Void Function(), void Function()>('gate0_move_undo');
   late final defaults = library.lookupFunction<Void Function(Int32), void Function(int)>('gate0_defaults');
   late final _startSources = library.lookupFunction<StartSourcesNative, StartSources>('gate0_start_sources');
