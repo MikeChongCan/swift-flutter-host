@@ -119,6 +119,14 @@ For new local storage use [LocalData](local-data.md) on every platform. Off Appl
 
 Check [API status](API-STATUS.md) to see what compiles today and what Flutter draws without a report.
 
+## Editing a collection
+
+A binding to a mutable collection uses the collection's own indices.
+For example, `$contacts[i].name` edits the name at index `i`. When rows can
+move or disappear, pass the collection binding to `ForEach` or `List` and
+give each row a stable identifier. The row binding then follows its item
+across a reorder. A late edit to a removed row cannot overwrite its successor.
+
 ## Receiving publisher values
 
 Use `onReceive` or `SubscriptionView(content:publisher:action:)` with a Combine

@@ -257,13 +257,14 @@ extension ForEach where Content: View {
 }
 
 extension ForEach: View where Content: View {
-    public init(_ data: Data, @ViewBuilder content: @escaping (Data.Element) -> Content) where Data.Element: Identifiable, ID == Data.Element.ID {
+    // A Binding is a collection too. Prefer the overload that resolves a moving row by ID.
+    @_disfavoredOverload public init(_ data: Data, @ViewBuilder content: @escaping (Data.Element) -> Content) where Data.Element: Identifiable, ID == Data.Element.ID {
         self.data = data
         self.content = content
         self.identify = { $0.id }
     }
 
-    public init(_ data: Data, id: KeyPath<Data.Element, ID>, @ViewBuilder content: @escaping (Data.Element) -> Content) {
+    @_disfavoredOverload public init(_ data: Data, id: KeyPath<Data.Element, ID>, @ViewBuilder content: @escaping (Data.Element) -> Content) {
         self.data = data
         self.content = content
         self.identify = { $0[keyPath: id] }
