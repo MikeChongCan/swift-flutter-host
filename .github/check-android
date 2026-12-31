@@ -47,8 +47,14 @@ grep -oE 'ndk/[0-9.]+' log.txt | sort | uniq -c
 
 # It offers the same to Dart and Java as a build from the source
 nm=("$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/*/bin/llvm-nm)
-"${nm[0]}" -D --defined-only --format=just-symbols \
-  consumer/app/android/app/src/main/jniLibs/"$android_abi"/libgate0.so | grep -E '^(sf|gate0|Java)_|^JNI_' | LC_ALL=C sort | grep -vx gate0_umbrella | diff files/exports.txt -
+gate=consumer/app/android/app/src/main/jniLibs/"$android_abi"/libgate0.so
+"${nm[0]}" -D --defined-only --format=just-symbols "$gate" | grep -E '^(sf|gate0|Java)_|^JNI_' | LC_ALL=C sort | grep -vx gate0_umbrella | diff files/exports.txt -
+
+# Gate 0 uses URLSession. An exported wrapper without a caller still leaks.
+if ! "${nm[0]%/*}/llvm-readelf" -rW "$gate" | awk '/JUMP_SLOT.* __wrap_CFURLSessionCurlHostIsEqual( |$)/ { called = 1 } END { exit !called }'; then
+  echo "error: Gate 0 does not call the CFURLSessionCurlHostIsEqual wrapper for $android_abi"
+  exit 1
+fi
 
 # Each module can be used
 framework/tools/android-swift consumer/everything consumer/everything-app -v > everything.log 2>&1 || { tail -c 30000 everything.log; exit 1; }

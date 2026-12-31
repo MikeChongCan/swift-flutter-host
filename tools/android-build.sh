@@ -53,7 +53,7 @@ android_build_config() {
   fi
   # Source, debug and archive consumers all need the same interposition
   # flags and link-time check, including apps with their own linkerSettings.
-  python3 "$tools/android-link.py" --foundation "$build/foundation" || return 1
+  python3 "$tools/android-link.py" --foundation "$build/foundation" "$sdk" "$android_arch" || return 1
   SWIFTUI_CROSS_COMPILE=android swift build --package-path "$package" --scratch-path "$build" -c "$config" --static-swift-stdlib \
     --toolset "$build/foundation/links.json" \
     --swift-sdks-path "$SWIFT_SDKS" --swift-sdk "$android_arch-unknown-linux-android28" -Xbuild-tools-swiftc -DV57_ANDROID ${use[@]+"${use[@]}"} "$@" || return 1
