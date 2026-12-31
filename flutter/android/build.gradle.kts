@@ -33,12 +33,18 @@ dependencies {
 }
 
 // WorkManager adds boot receivers, a startup provider and permissions to the
-// final APK. Foreground-only clients can omit that dependency and its bridge.
-if (providers.gradleProperty("swiftHostBackgroundTransfers").orNull != "false") {
-    dependencies { implementation("androidx.work:work-runtime:2.10.5") }
+// final APK. Keep both bridges out of existing foreground-only projects.
+val transfers = providers.gradleProperty("swiftHostBackgroundTransfers").orNull != "false"
+val scheduledTasks = providers.gradleProperty("swiftHostBackgroundTasks").orNull?.toBoolean() ?: transfers
+if (transfers || scheduledTasks) {
+    dependencies {
+        implementation("androidx.work:work-runtime:2.10.5")
+        if (scheduledTasks) implementation("androidx.concurrent:concurrent-futures:1.1.0")
+    }
     android.defaultConfig.consumerProguardFiles("workmanager.pro")
     androidComponents.onVariants { variant ->
-        variant.sources.java?.addStaticSourceDirectory("src/transfers/java")
+        if (transfers) variant.sources.java?.addStaticSourceDirectory("src/transfers/java")
+        if (scheduledTasks) variant.sources.java?.addStaticSourceDirectory("src/tasks/java")
     }
 }
 

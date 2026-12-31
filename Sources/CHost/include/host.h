@@ -112,7 +112,7 @@ typedef struct {
     sf_measure_fn measure;
     sf_view_metrics metrics;
     double time;
-    /// 0 active, 1 inactive, 2 background
+    /// 0 active, 1 inactive, 2 background, 3 background task without a window
     int32_t phase;
     /// Flutter's number of the engine (PlatformDispatcher.engineId), 0 if it has none.
     int64_t engine;
@@ -222,6 +222,8 @@ typedef void (*sf_text_fn)(void *context, const uint8_t *text, int32_t length);
 int32_t sf_notify(int32_t operation, const uint8_t *text, int32_t length, sf_text_fn answer, void *context);
 /// `event` comes on any thread. Call it once, before the first operation.
 void sf_notify_events(void (*event)(int32_t event));
+/// Android's WorkManager. Requests and replies are copied during this call.
+int32_t sf_background_task(int32_t operation, const uint8_t *text, int32_t length, sf_text_fn answer, void *context);
 
 // MARK: System clock
 
@@ -290,6 +292,7 @@ typedef struct {
 // MARK: Exported by Swift
 //
 //   int32_t          sf_check_threads(void)                       bits: 1 process main thread, 2 Thread.isMainThread. 3 = go on
+//   bool             sf_background_available(int64_t engine)      before app setup, on a cold Android worker
 //   const sf_record *sf_attach(const sf_attach_info *)            NULL: refused
 //                                                                 the record has the number of the new session
 //   void             sf_detach(int32_t session)                   nothing happens if another session is attached

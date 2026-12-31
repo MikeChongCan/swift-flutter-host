@@ -150,7 +150,9 @@ class SwiftHostPlugin {
   static class FlutterPluginBinding extends Context {
     FlutterPluginBinding getFlutterEngine() { return this; }
     FlutterRenderer getRenderer() { return new FlutterRenderer(); }
-    long getEngineId() { return 1; }
+    static long serial;
+    final long id = ++serial;
+    long getEngineId() { return id; }
     Context getApplicationContext() { return this; }
   }
   static class Looper {
@@ -161,7 +163,16 @@ class SwiftHostPlugin {
     static int myTid() { return 1; }
     static int myPid() { return 1; }
   }
-  static String transferClass;
+  static String transferClass, taskClass;
+  static long chosen;
+  static class BackgroundTasks {
+    static int count;
+    static void attach(Context context) {
+      if (packagedLoads == 0) throw new AssertionError("tasks attached before native load");
+      count++;
+      taskSelection = id -> chosen = id;
+    }
+  }
   static class BackgroundTransfers {
     static int count;
     static void attach(Context context) {
@@ -222,6 +233,7 @@ JAVA
     /^  private static String libraryName(/d
     /@Override/d
     s/"dev.swift_host.BackgroundTransfers"/transferClass/
+    s/"dev.swift_host.BackgroundTasks"/taskClass/
     p
   }' flutter/android/src/main/java/dev/swift_host/SwiftHostPlugin.java
   sed -n '/^final class SwiftLibraryLoader /,$p' \
@@ -230,6 +242,8 @@ JAVA
   cat <<'JAVA'
   public static void main(String[] args) throws Exception {
     boolean enabled = args[2].equals("enabled");
+    boolean tasks = args[3].equals("enabled");
+    taskClass = tasks ? BackgroundTasks.class.getName() : "MissingTasks";
     transferClass = enabled ? BackgroundTransfers.class.getName() : "MissingTransfers";
     var activity = new ActivityPluginBinding();
     var initial = new SwiftHostPlugin();
@@ -244,6 +258,7 @@ JAVA
     a.onAttachedToEngine(first);
     a.onAttachedToActivity(activity);
     select(a);
+    if (chosen != (tasks ? first.id : 0)) throw new AssertionError("task engine missing");
     if (SceneState.restore(12) != null) throw new AssertionError("fresh scene reused state");
     SceneState.update(new byte[] {7});
     activeScene().receivedShare = true;
@@ -257,6 +272,7 @@ JAVA
     if (a.systemGestures.owner != activity.owner || b.systemGestures.owner != null)
       throw new AssertionError("gesture region moved before Swift selected its engine");
     select(b);
+    if (chosen != (tasks ? second.id : 0)) throw new AssertionError("task engine did not change");
     if (a.systemGestures.owner != null || b.systemGestures.owner != next.owner)
       throw new AssertionError("gesture region did not follow the selected engine");
     if (!activeScene().receivedShare) throw new AssertionError("would replay a delivered share");
@@ -264,6 +280,7 @@ JAVA
     SceneState.update(new byte[] {8});
     a.onDetachedFromActivity();
     a.onDetachedFromEngine(first);
+    if (chosen != (tasks ? second.id : 0)) throw new AssertionError("late detach lost task engine");
     if (connected != next) throw new AssertionError("late detach lost the new owner");
     if (!a.systemGestures.disposed || b.systemGestures.owner != next.owner)
       throw new AssertionError("late detach removed another engine's gesture exclusions");
@@ -277,6 +294,8 @@ JAVA
     if (connected != activity) throw new AssertionError("missing owner after rotation");
     if (b.systemGestures.owner != activity.owner) throw new AssertionError("no gesture owner after rotation");
     select(null);
+    if (chosen != (tasks ? -1 : 0)) throw new AssertionError("task engine survived close");
+    if (BackgroundTasks.count != (tasks ? 1 : 0)) throw new AssertionError("task bridge attachment");
     if (b.systemGestures.owner != null) throw new AssertionError("gesture region survived close");
     if (connected != null) throw new AssertionError("owner after close");
     if (BackgroundTransfers.count != (enabled ? 1 : 0)) throw new AssertionError("transfer bridge attachment");
@@ -316,6 +335,8 @@ JAVA
 JAVA
 } > "$dir/SwiftHostPlugin.java"
 for transfers in enabled disabled; do
-  java "$dir/SwiftHostPlugin.java" "$variant" "$dir" "$transfers"
+  for tasks in enabled disabled; do
+    java "$dir/SwiftHostPlugin.java" "$variant" "$dir" "$transfers" "$tasks"
+  done
 done
 done
