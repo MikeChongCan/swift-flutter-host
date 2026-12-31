@@ -41,7 +41,7 @@ compile time about this difference. See [background transfers](background-transf
 - An answer packed with zstd, or packed twice, is an error (`cannotDecodeRawData`). Apple's gives the packed bytes.
 - A request's `timeoutInterval` of 60 seconds counts as not set, because Foundation does not say.
 
-## What is missing
+## Limits of the Windows transport
 Left out, so code that uses it does not compile: background sessions, WebSocket, stream tasks, resume data, turning a data task into a
 download. Compiles, but is never called: delegate methods for authentication challenges, metrics and `willCacheResponse`.
 A body from a stream is read into memory before it is sent. Suspended HTTP/1.1 downloads keep their connections, so six of them (or
