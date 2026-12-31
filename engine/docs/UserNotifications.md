@@ -24,10 +24,18 @@ says what is missing.
 
 **Permission.** On Android 13 and later, `requestAuthorization` can open the prompt if the app declares `POST_NOTIFICATIONS` and targets API 33 or higher. Dismissing the prompt returns `false` and allows a retry. After a grant or an explicit denial, later calls read the current allowance. An older app target relies on Android's own notification prompt and cannot launch it through this method. On Android 9 through 12L, permission follows the app's notification switch in Android Settings. [Android version details](../../docs/android-versions.md)
 
+When permission is denied, [`add` throws `notificationsNotAllowed`](https://developer.apple.com/documentation/usernotifications/unerror/code/notificationsnotallowed).
+That request is absent from the pending list. If the user enables notifications in Settings, the app must submit any requests it still wants.
+For requests accepted earlier, revoking permission suppresses delivery, including the foreground delegate, while permission is off.
+Future occurrences stay scheduled. An occurrence processed while permission is off does not replay on a grant.
+
 **Who shows it.** While the app is in front, `willPresent` decides. Else Android shows it, and neither Swift nor Dart has to run. A tap opens the app
 and then calls `didReceive`, also if the app was closed. The response is stored until the app reads it. Set the delegate at launch.
 
 **When.** Never early.
+
+Before a scheduled `add` returns successfully, the host saves the request and sets Android alarms for the earliest due time.
+All pending requests share the same wake-ups, including when there are more than 500. Android can still limit how many notifications it displays at once.
 
 | | |
 |---|---|
