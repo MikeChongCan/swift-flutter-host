@@ -127,6 +127,16 @@ move or disappear, pass the collection binding to `ForEach` or `List` and
 give each row a stable identifier. The row binding then follows its item
 across a reorder. A late edit to a removed row cannot overwrite its successor.
 
+On a phone, tapping a row in a list with a selection binding selects the row.
+In edit mode a `Set` binding lets the user toggle several rows. Only selectable
+rows with a matching tag get a selection circle. Entering or leaving edit
+mode clears the selection. An automatic button that fills the cell selects
+that row while editing. Use a borderless button for a separate action.
+
+In a list without a selection binding, tapping a disclosure label or the
+space beside it expands or collapses the branch. The trailing chevron
+works with either kind of list.
+
 ## Receiving publisher values
 
 Use `onReceive` or `SubscriptionView(content:publisher:action:)` with a Combine

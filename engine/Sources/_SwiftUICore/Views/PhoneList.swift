@@ -212,7 +212,7 @@ struct _PhoneListRow: ViewModifier {
     private var end: Bool { row.position.next != .row }
 
     private var card: Color {
-        if row.isSelected { return .listSelection }
+        if row.isSelected { return row.style.isSidebar ? .listSelection : _PhoneListButtonRow.highlight }
         if stripes == .enabled, row.position.index % 2 == 1 { return .tableStripe }
         if !grouped { return _PhoneNavigationLevel.systemBackground }
         let standard = isSheet ? PhoneListColors.sheetCard : PhoneListColors.card
@@ -283,7 +283,7 @@ struct _PhoneListRow: ViewModifier {
             .transformEnvironment(\.tint) { if let tint = row.itemTint { $0 = tint } }
             .padding(link == nil ? insets : EdgeInsets())
             .frame(maxWidth: .infinity, minHeight: height, alignment: .leading)
-            .modifier(_PhoneListButtonRow())
+            .modifier(_PhoneListButtonRow(editSelection: row.showsSelectionControl ? row.select : nil))
         let separators = _PhoneRowSeparators(row: row, insets: insets, rtl: direction == .rightToLeft, striped: stripes == .enabled)
         let gap = end ? 0 : row.rowSpacing ?? 0
         if row.plainFormCell {
@@ -295,24 +295,74 @@ struct _PhoneListRow: ViewModifier {
         } else {
             cell
                 .overlay(alignment: .leading) {
-                    if let disclosure = row.disclosure {
-                        _OutlineDisclosureButton(isExpanded: disclosure).padding(.horizontal, 4)
+                    if row.showsSelectionControl {
+                        _PhoneListSelectionMark(selected: row.isSelected)
+                            .padding(.leading, row.style.rowInsets.leading + 1)
                     }
                 }
                 .overlay(alignment: .trailing) {
-                    if let badge = row.badge { _ListRowBadge(badge: badge, isSidebar: row.style.isSidebar).padding(.horizontal, 16) }
+                    if let disclosure = row.disclosure {
+                        HStack(spacing: 0) {
+                            if let badge = row.badge { _ListRowBadge(badge: badge, isSidebar: row.style.isSidebar) }
+                            _OutlineDisclosureButton(isExpanded: disclosure, phone: true)
+                        }
+                        .padding(.trailing, row.style.rowInsets.trailing - 16)
+                    } else if let badge = row.badge {
+                        _ListRowBadge(badge: badge, isSidebar: row.style.isSidebar).padding(.horizontal, 16)
+                    }
                 }
                 .background {
                     if let background = row.background, !row.isSelected { background } else { card }
                 }
                 .modifier(separators)
-                .modifier(_OptionalTap(action: row.select))
+                .modifier(_PhoneListRowTap(select: row.select, selected: row.isSelected, disclosure: row.disclosure))
                 .modifier(_ListRowInteractions(swipeActions: row.swipeActions, delete: row.delete,
                                                reorder: row.reorder, target: row.moveTarget, rowDisabled: row.rowDisabled,
                                                corners: corners))
                 .padding(.bottom, gap)
                 .modifier(_TypeSelectRow(text: row.typeSelect, tag: row.tag))
         }
+    }
+}
+
+private struct _PhoneListRowTap: ViewModifier {
+    let select: (@MainActor () -> Void)?
+    let selected: Bool
+    let disclosure: Binding<Bool>?
+
+    func body(content: Content) -> some View {
+        if let select {
+            content.onTapGesture(perform: select)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+        } else if let disclosure {
+            content.onTapGesture {
+                withAnimation(.easeInOut(duration: 0.2)) { disclosure.wrappedValue.toggle() }
+            }
+        } else {
+            content
+        }
+    }
+}
+
+private struct _PhoneListSelectionMark: View {
+    let selected: Bool
+    @Environment(\.tint) private var tint
+
+    var body: some View {
+        Group {
+            if selected {
+                Circle().fill(tint ?? .accentColor).overlay {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(.white)
+                }
+            } else {
+                Circle().strokeBorder(Color.secondary.opacity(0.4), lineWidth: 1.5)
+            }
+        }
+        .frame(width: 22, height: 22)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
 
