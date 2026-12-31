@@ -849,6 +849,34 @@ if let trial = CommandLine.arguments.first(where: { $0.hasPrefix("partial=") }) 
     check("partial") { try await checkPartialDownload(String(trial.dropFirst(8))) }
 }
 #endif
+#if os(Linux) || os(Android)
+check("redirect-race") {
+    // Every request reaches the redirect decision. Race approval against a
+    // separate thread, with a slow target so success cannot win by accident.
+    let count = 600
+    let recorder = Recorder()
+    let session = fresh({ _ in }, recorder)
+    let redirects = Box<Set<Int>>([])
+    recorder.onRedirect = { task in
+        _ = redirects.with { $0.insert(task.taskIdentifier) }
+        DispatchQueue.global().async { task.cancel() }
+    }
+    let source = url("/to?to=/delay?ms=1500")
+    for index in 0..<count {
+        if index.isMultiple(of: 2) { session.downloadTask(with: source).resume() }
+        else { session.dataTask(with: source).resume() }
+        if index % 12 == 11 { try await Task.sleep(for: .milliseconds(2)) }
+    }
+    try await recorder.end(session)
+    let calls = recorder.calls.now
+    let cancelled = calls.filter { $0 == "end -999" }.count
+    try await expect(redirects.now.count == count && cancelled == count &&
+                     calls.filter { $0 == "redirect 302" }.count == count &&
+                     calls.count == 2 * count + 1 && calls.last == "invalid",
+                     "\(redirects.now.count) redirected, \(cancelled) cancelled, \(calls.count) callbacks")
+    return "\(count) approvals raced with cancellation on another thread"
+}
+#endif
 check("cancel-race") {
     // Cancelled at any moment: each task ends once, nothing comes after its end, no file stays.
     func files() -> Int { ((try? FileManager.default.contentsOfDirectory(atPath: FileManager.default.temporaryDirectory.path)) ?? []).filter { $0.hasPrefix("Download_") }.count }
