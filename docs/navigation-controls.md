@@ -6,6 +6,10 @@ An inline phone title stays centered in the bar when it fits. A long title can s
 truncate to leave eight points between the text and the adjacent toolbar actions.
 The spacing applies to the title only. Principal controls keep their available width.
 
+On Flutter, each floating bottom toolbar button blurs the scrolling content behind its
+capsule. Backends without compositing use an opaque background inside the same shape.
+The space between buttons stays open to the page.
+
 In a regular-width phone layout, each visible `NavigationSplitView` column has its own navigation
 bar. Set `navigationBarTitleDisplayMode(.inline)` on the column content to center the title in
 that bar. A nested `NavigationStack` is optional.
