@@ -145,7 +145,8 @@ void main() {
     _name(writer, 3, 'Save');
     _name(writer, 1, 'Contact', priority: 1);
     writer..children(2, [3, 1])..children(0, [2]);
-    final host = SwiftHost.attach(FakeLibrary(writer.batch()));
+    final library = FakeLibrary(writer.batch());
+    final host = SwiftHost.attach(library);
     addTearDown(host.close);
     await tester.pumpWidget(SwiftView(host));
 
@@ -156,5 +157,16 @@ void main() {
     final group = binding.nodes.values.singleWhere((node) => node[#label] == 'Account');
     final children = group[#childrenInTraversalOrder] as Int32List;
     expect(children.map((id) => binding.nodes[id]![#label]), ['Contact', 'Save']);
+
+    // Inspect the payload, not just the tree in memory. A label edit
+    // must not resend the group or an unchanged native text field.
+    binding.nodes.clear();
+    final update = Writer();
+    _name(update, 3, 'Send');
+    library.batch(update.batch());
+    host.frame();
+    await tester.pump();
+    expect(binding.nodes.keys, [children.last]);
+    expect(binding.nodes[children.last]![#label], 'Send');
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 }

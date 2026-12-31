@@ -1,7 +1,7 @@
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
-import 'package:flutter/foundation.dart' show defaultTargetPlatform, TargetPlatform;
+import 'package:flutter/foundation.dart' show defaultTargetPlatform, listEquals, TargetPlatform;
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 
@@ -152,12 +152,11 @@ class SpokenElement {
   bool get isEnabled => node.isEnabled && !(_said?.isDisabled ?? false);
   bool? get isOn => _said?.isOn ?? innerIsOn;
 
-  SemanticsConfiguration configuration(SwiftHost host, double order) {
+  SemanticsConfiguration _configuration(SwiftHost host) {
     final config = SemanticsConfiguration(), said = _said;
     config
       ..isSemanticBoundary = true
-      ..textDirection = host.scene.textDirection
-      ..sortKey = OrdinalSortKey(order);
+      ..textDirection = host.scene.textDirection;
     final spoken = spokenLabel;
     if (spoken.isNotEmpty) config.label = spoken;
     if (spokenHint.isNotEmpty) config.hint = spokenHint;
@@ -657,6 +656,38 @@ class _Reader {
   }
 }
 
+/// Flutter compares sort keys and custom callbacks by identity. Reuse them
+/// while their meaning to a reader is unchanged so updateWith can compare
+/// the actual annotations, bounds and children. Keep this state only for
+/// stops still in the tree, including the editor's own semantics boundary.
+mixin _StableAnnotations {
+  OrdinalSortKey? _key;
+  String? _identifier;
+  Map<CustomSemanticsAction, VoidCallback> _targets = const {}, _dispatch = const {};
+
+  void _prepare(SemanticsConfiguration config, double order) {
+    // Flutter does not compare identifier on its own. A changed identifier
+    // needs a fresh key too, without replacing the focused SemanticsNode.
+    if (_key?.order != order || _identifier != config.identifier) {
+      _key = OrdinalSortKey(order);
+      _identifier = config.identifier;
+    }
+    config.sortKey = _key;
+    final actions = config.customSemanticsActions;
+    if (actions.isEmpty) {
+      _targets = _dispatch = const {};
+      return;
+    }
+    // A new handler for the same action must take effect immediately.
+    // A different order of actions must also reach the platform.
+    _targets = actions;
+    if (!listEquals(actions.keys.toList(), _dispatch.keys.toList())) {
+      _dispatch = {for (final action in actions.keys) action: () => _targets[action]?.call()};
+    }
+    config.customSemanticsActions = _dispatch;
+  }
+}
+
 /// Marks the semantics that a text field's own widgets make, so they get their place among the painted elements.
 class _FieldTag extends SemanticsTag {
   const _FieldTag(this.node) : super('SwiftTextField');
@@ -718,7 +749,7 @@ class FieldStop extends SingleChildRenderObjectWidget {
   void updateRenderObject(BuildContext context, _RenderFieldStop renderObject) => renderObject.markNeedsSemanticsUpdate();
 }
 
-class _RenderFieldStop extends RenderProxyBox {
+class _RenderFieldStop extends RenderProxyBox with _StableAnnotations {
   _RenderFieldStop(this.host, this.node);
   final SwiftHost host;
   final SceneNode node;
@@ -732,7 +763,6 @@ class _RenderFieldStop extends RenderProxyBox {
       ..isMergingSemanticsOfDescendants = true
       ..textDirection = host.scene.textDirection
       ..isEnabled = node.field?.isEnabled ?? true;
-    if (stop != null) config.sortKey = OrdinalSortKey(stop._order);
     final label = said?.spokenLabel(stop?.label ?? '') ?? stop?.label ?? '';
     if (label.isNotEmpty) {
       if (said?.spellsOut == true) {
@@ -755,6 +785,7 @@ class _RenderFieldStop extends RenderProxyBox {
       addSpokenTransferActions(host, node, actions);
       if (actions.isNotEmpty) config.customSemanticsActions = actions;
     }
+    if (stop != null) _prepare(config, stop._order);
   }
 }
 
@@ -771,12 +802,16 @@ class SceneSemantics extends SingleChildRenderObjectWidget {
   void updateRenderObject(BuildContext context, _RenderSceneSemantics renderObject) => renderObject.markNeedsSemanticsUpdate();
 }
 
+class _SceneStop extends SemanticsNode with _StableAnnotations {
+  _SceneStop({required super.showOnScreen});
+}
+
 class _RenderSceneSemantics extends RenderProxyBox {
   _RenderSceneSemantics(this.host);
   final SwiftHost host;
 
   /// By Swift's number of the node, so a reader stays where it is when something changes.
-  Map<int, SemanticsNode> _nodes = {};
+  Map<int, _SceneStop> _nodes = {};
   SemanticsNode? _root;
 
   @override
@@ -805,7 +840,7 @@ class _RenderSceneSemantics extends RenderProxyBox {
 
   @override
   void assembleSemanticsNode(SemanticsNode node, SemanticsConfiguration config, Iterable<SemanticsNode> children) {
-    final fields = <int, SemanticsNode>{}, others = <SemanticsNode>[], used = <int, SemanticsNode>{};
+    final fields = <int, SemanticsNode>{}, others = <SemanticsNode>[], used = <int, _SceneStop>{};
     for (final child in children) {
       final tag = child.tags?.whereType<_FieldTag>().firstOrNull;
       tag == null ? others.add(child) : fields[tag.node] = child;
@@ -815,10 +850,12 @@ class _RenderSceneSemantics extends RenderProxyBox {
       // The editor's transform already maps into the scene. Scene groups
       // use that same coordinate system, even when a field joins one.
       if (element.node.kind == NodeKind.textField) return fields[id];
-      final result = used[id] = _nodes[id] ?? SemanticsNode(showOnScreen: () => host.scene.nodes[id]?.reveal());
+      final result = used[id] = _nodes[id] ?? _SceneStop(showOnScreen: () => host.scene.nodes[id]?.reveal());
       result.rect = element.rect;
       final inner = element.children.map(make).nonNulls.toList();
-      result.updateWith(config: element.configuration(host, element._order), childrenInInversePaintOrder: inner);
+      final annotations = element._configuration(host);
+      result._prepare(annotations, element._order);
+      result.updateWith(config: annotations, childrenInInversePaintOrder: inner);
       return result;
     }
 

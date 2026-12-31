@@ -271,7 +271,13 @@ void main() {
     await check();
     actions = actions.reversed.toList();
     await check();
-    expect(item.getSemanticsData().customSemanticsActionIds!.map((id) => CustomSemanticsAction.getAction(id)!.label), ['Share', 'Pin']);
+    // Flutter sorts the platform IDs numerically. The Swift index changes
+    // independently of those IDs when the source order changes.
+    perform(item, SemanticsAction.customAction, CustomSemanticsAction.getIdentifier(const CustomSemanticsAction(label: 'Pin')));
+    expect(library.events.last, 'accessibilityAction 1 1.0');
+    actions = [(3, 'Save')];
+    await check();
+    expect(CustomSemanticsAction.getAction(item.getSemanticsData().customSemanticsActionIds!.single)!.label, 'Save');
     actions = [];
     await check();
     expect(item.getSemanticsData().hasAction(SemanticsAction.customAction), isFalse);
