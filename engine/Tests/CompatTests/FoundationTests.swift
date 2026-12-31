@@ -93,15 +93,6 @@ struct FoundationTests {
         defer { try? FileManager.default.removeItem(at: location) }
         try package("old").write(to: location, originalContentsURL: nil)
         try Data([2]).write(to: location.appendingPathComponent("removed"))
-        #if os(Android)
-        if android_get_device_api_level() < 30 {
-            #expect(throws: CocoaError.self) {
-                try package("new").write(to: location, options: .atomic, originalContentsURL: nil)
-            }
-            #expect(try Data(contentsOf: location.appendingPathComponent("folder/note")) == Data("old".utf8))
-            return
-        }
-        #endif
         try package("new").write(to: location, options: .atomic, originalContentsURL: nil)
         #expect(!FileManager.default.fileExists(atPath: location.appendingPathComponent("removed").path))
         #expect(try Data(contentsOf: location.appendingPathComponent("folder/note")) == Data("new".utf8))

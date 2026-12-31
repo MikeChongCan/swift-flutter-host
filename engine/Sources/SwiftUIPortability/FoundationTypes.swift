@@ -399,6 +399,8 @@ open class FileWrapper: NSObject, @unchecked Sendable {
     }
 
     public init(url: URL, options: ReadingOptions = []) throws {
+        let access = try PackageReplacement(url)
+        defer { access.unlock() }
         let manager = FileManager.default
         let attributes = try manager.attributesOfItem(atPath: url.path)
         fileAttributes = Dictionary(uniqueKeysWithValues: attributes.map { ($0.key.rawValue, $0.value) })
@@ -462,6 +464,8 @@ open class FileWrapper: NSObject, @unchecked Sendable {
     }
 
     open func matchesContents(of url: URL) -> Bool {
+        guard let access = try? PackageReplacement(url) else { return false }
+        defer { access.unlock() }
         let manager = FileManager.default
         guard let attributes = try? manager.attributesOfItem(atPath: url.path),
               let type = attributes[.type] as? FileAttributeType else { return false }
@@ -493,60 +497,27 @@ open class FileWrapper: NSObject, @unchecked Sendable {
 
     open func write(to url: URL, options: WritingOptions = [], originalContentsURL: URL?) throws {
         let manager = FileManager.default
+        if case .directory = kind {
+            try manager.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        }
+        let access = try PackageReplacement(url)
+        defer { access.unlock() }
         switch kind {
         case .regular(let data):
             try data.write(to: url, options: options.contains(.atomic) ? .atomic : [])
         case .directory(let children):
-            let atomic = options.contains(.atomic)
-            let folder = atomic ? url.deletingLastPathComponent()
-                .appendingPathComponent(".swiftui-write-" + UUID().uuidString, isDirectory: true) : url
-            try manager.createDirectory(at: folder, withIntermediateDirectories: true)
-            defer { if atomic { try? manager.removeItem(at: folder) } }
-            for (name, child) in children {
-                try child.write(to: folder.appendingPathComponent(name), options: options.subtracting(.atomic), originalContentsURL: nil)
-            }
-            if atomic {
-                if manager.fileExists(atPath: url.path) {
-                    try Self.exchangePackage(folder, with: url)
-                } else {
-                    try manager.moveItem(at: folder, to: url)
+            func writeChildren(_ folder: URL) throws {
+                try manager.createDirectory(at: folder, withIntermediateDirectories: true)
+                for (name, child) in children {
+                    try child.write(to: folder.appendingPathComponent(name), options: options.subtracting(.atomic), originalContentsURL: nil)
                 }
             }
+            if options.contains(.atomic) { try access.publish(writeChildren) }
+            else { try writeChildren(url) }
         case .symbolicLink(let destination):
             try manager.createSymbolicLink(at: url, withDestinationURL: destination)
         }
         if options.contains(.withNameUpdating) { filename = url.lastPathComponent }
-    }
-
-    // A remove followed by a rename can lose the last complete document
-    // if the app dies between them. Exchange two directory entries instead.
-    private static func exchangePackage(_ folder: URL, with destination: URL) throws {
-        let unsupported = CocoaError(.featureUnsupported, userInfo: [
-            NSLocalizedDescriptionKey: "This system cannot atomically replace an existing file package."
-        ])
-        #if os(Linux) || os(Android)
-        #if os(Android)
-        // Bionic only exposes renameat2 from API 30. Do not try a syscall
-        // on older Android versions where seccomp can end the process.
-        guard android_get_device_api_level() >= 30 else { throw unsupported }
-        #endif
-        typealias Rename = @convention(c) (Int32, UnsafePointer<CChar>, Int32, UnsafePointer<CChar>, UInt32) -> Int32
-        guard let symbol = dlsym(nil, "renameat2") else { throw unsupported }
-        let exchange = unsafeBitCast(symbol, to: Rename.self)
-        let result = try folder.withUnsafeFileSystemRepresentation { source in
-            try destination.withUnsafeFileSystemRepresentation { target in
-                guard let source, let target else { throw CocoaError(.fileWriteInvalidFileName) }
-                return exchange(AT_FDCWD, source, AT_FDCWD, target, 2 /* RENAME_EXCHANGE */)
-            }
-        }
-        if result != 0 {
-            let code = errno
-            if code == ENOSYS || code == EOPNOTSUPP || code == EINVAL { throw unsupported }
-            throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
-        }
-        #else
-        throw unsupported
-        #endif
     }
 }
 /// Inline Markdown styling of an attributed string's runs (Apple's Foundation declares it; swift-foundation

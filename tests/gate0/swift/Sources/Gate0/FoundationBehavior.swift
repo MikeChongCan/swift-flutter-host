@@ -62,6 +62,20 @@ struct FoundationBehavior: View {
             return "Foundation fixtures failed"
         }
 
+        check("package-replace") {
+            let location = root.appendingPathComponent("document", isDirectory: true)
+            let initial = try FileWrapper(url: directory)
+            try initial.write(to: location, options: .atomic, originalContentsURL: nil)
+            let updated = FileWrapper(directoryWithFileWrappers: [
+                "chapter": FileWrapper(regularFileWithContents: Data("revision two".utf8)),
+            ])
+            try updated.write(to: location, options: .atomic, originalContentsURL: location)
+            let reopened = try FileWrapper(url: location)
+            return reopened.fileWrappers?.count == 1
+                && reopened.fileWrappers?["chapter"]?.regularFileContents == Data("revision two".utf8)
+                && reopened.matchesContents(of: location)
+        }
+
         check("zip-and-cleanup") {
             var error: NSError?
             var temporary: URL?

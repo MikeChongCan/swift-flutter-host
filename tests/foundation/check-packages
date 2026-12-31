@@ -1,0 +1,14 @@
+#!/bin/bash
+# Force the two Linux/Android fallback cases on a filesystem that supports exchange.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+swiftc -swift-version 6 -parse-as-library -module-name UniformTypeIdentifiers \
+  -emit-module -emit-module-path "$tmp/UniformTypeIdentifiers.swiftmodule" \
+  -c engine/Sources/UniformTypeIdentifiers/UTType.swift -o "$tmp/types.o"
+clang -Wall -Werror -c tests/foundation/packages/operations.c -o "$tmp/operations.o"
+swiftc -swift-version 6 -I "$tmp" -use-ld=lld engine/Sources/SwiftUIPortability/{FoundationTypes,PackageReplacement}.swift \
+  tests/foundation/packages/main.swift "$tmp/operations.o" "$tmp/types.o" \
+  -Xlinker --wrap=dlsym -Xlinker --wrap=rename -Xlinker --wrap=fsync -Xlinker --wrap=rmdir -o "$tmp/packages"
+python3 tests/foundation/packages/check.py "$tmp/packages"

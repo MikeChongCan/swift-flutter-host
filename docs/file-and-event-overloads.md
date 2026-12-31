@@ -6,7 +6,13 @@ The collection exporter finishes rendering every file document in a private fold
 
 On non-Apple platforms `FileWrapper` keeps both children when two additions request the same name. Use the key returned by `addFileWrapper` to look up each child. `matchesContents(of:)` checks directory entries recursively, compares the target of a symbolic link, and uses modification dates and permissions for regular files.
 
-An atomic write prepares the entire directory package in a sibling folder. On Linux and Android 11 or later, replacement of an existing package uses an atomic exchange where the filesystem supports it. Android 9 and 10 lack that API. On a system without exchange support, replacing an existing package throws an error and keeps the old package. A process that dies before cleanup can leave a hidden `.swiftui-write-…` folder beside the package.
+An atomic `FileWrapper` write builds and syncs a complete package beside the destination. On Linux and on Android 11 (API 30) or later, the writer exchanges directories in one operation when the filesystem supports it. Android 9 and 10 (API 28 and 29) use the recovery procedure below. The minimum Android API is 28. A missing exchange function or a filesystem that rejects exchange also selects this procedure.
+
+1. Move the previous package to a hidden backup under `.swiftui-packages-v1` in the same parent.
+2. Move the complete new package into place and sync the directories before removing the backup.
+3. If the writer stops between moves, the next `FileWrapper` read, comparison or write restores the original. If the second move finished, it keeps the replacement and removes the backup. If another program filled the empty destination, the operation reports a conflict and keeps both copies.
+
+Linux and Android serialize these operations across processes with a lock on the parent directory. Programs that bypass `FileWrapper` can see the gap between the two moves. The portable Windows path uses the same recovery sequence with a process-local lock and file sync only. Apple platforms use Foundation's own implementation. The crash tests cover process death. They do not simulate power loss.
 
 The `WritableDocument` overloads capture the document's snapshot, give a writer a private file URL and publish the finished output to the selected location. `FileWrapperDocumentWriter` handles file wrappers. On Apple platforms these overloads require SDK 27 or later for Foundation’s `Subprogress` and `ProgressManager`. The existing `FileDocument` exporters remain available with SDK 26. Android and other non-Apple targets use Foundation’s `Progress`. This support covers explicit exports. The existing `DocumentGroup` still uses the `FileDocument` and `ReferenceFileDocument` opening and autosave model.
 
