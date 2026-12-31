@@ -77,8 +77,18 @@ restoring the scene. Opening the same URL twice gives two calls. Leave Flutter
 deep linking enabled and let Flutter handle `onNewIntent` for links.
 
 Incoming shares, shortcut taps and notification responses wait for the first
-window update. A headless worker cannot drain them. Android can recreate the
-separate browser callback activity too. A callback belongs only to a live web
+window update. A headless worker cannot drain them.
+
+On Android, tapping a notification or any of its action buttons brings the
+app to the foreground. An action without `.foreground` reports this limitation
+when you register its category. The notification activity stores the answer
+before it brings the existing task forward or starts the app's launcher
+activity. Install the notification center delegate during launch. It receives
+the original action identifier after the window is ready. If the app has no
+launcher activity and no active task, the host logs the launch failure and
+keeps the answer until a window opens.
+
+Android can recreate the separate browser callback activity too. A callback belongs only to a live web
 authentication session. If the process died, the app must start a new session.
 
 On Windows, register the application's protocol in the package manifest or installer. Pass the activation URI to Dart on launch and forward later activations to the running instance. Call `host.openURL(uri.toString())` on the UI isolate after `SwiftHost.attach`. The host does not register a protocol or start a second instance on its own.

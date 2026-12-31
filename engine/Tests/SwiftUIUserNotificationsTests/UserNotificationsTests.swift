@@ -257,6 +257,20 @@ private final class EmptyDelegate: UNUserNotificationCenterDelegate {}
         try await wait { delegate.log.lines == ["\(UNNotificationDefaultActionIdentifier) a", "snooze a"] }
     }
 
+    @Test func actionWithoutForegroundKeepsItsIdentifierWhenTheAppOpens() async throws {
+        let action = UNNotificationAction(identifier: "snooze", title: "Later")
+        center.setNotificationCategories([UNNotificationCategory(identifier: "task", actions: [action], intentIdentifiers: [])])
+        #expect(UnsupportedNotes.shared.take() == ["UNNotificationAction without .foreground"])
+        let button = try #require(system[\.categories]["task"]?.first)
+        let delegate = Delegate()
+        center.delegate = delegate
+        // The Android window is ready and has signalled a stored answer.
+        system[\.answers] = [NotificationAnswer(notification: try request("reminder").record(), button: button.id)]
+        system[\.changed]?()
+        try await wait { delegate.log.lines == ["snooze reminder"] }
+        #expect(system[\.answers].isEmpty)
+    }
+
     @Test func aDelegateWithAsyncMethods() async throws {
         let record = try request("a").record(), delegate = AsyncDelegate()
         center.delegate = delegate
