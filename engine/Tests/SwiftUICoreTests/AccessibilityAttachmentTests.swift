@@ -56,6 +56,27 @@ struct AccessibilityAttachmentTests {
         #expect(log.events == ["open", "reverse"])
     }
 
+    @Test func retainedActionWithoutLabelUsesCurrentCapture() throws {
+        let log = ScrollLog()
+        struct Screen: View {
+            let log: ScrollLog
+            @State var step = 0
+            var body: some View {
+                let current = step
+                Color.blue.accessibilityAction {
+                    log.events.append("step \(current)")
+                    step += 1
+                }
+            }
+        }
+        let host = TestHost(Screen(log: log))
+        let action = try #require(host.allViews.compactMap(\.accessibility).first?.actions.first)
+        action.perform()
+        host.flush()
+        action.perform()
+        #expect(log.events == ["step 0", "step 1"])
+    }
+
     @Test func retainedActionsReadTheNewHandlersFromTheSameAttachment() throws {
         let log = ScrollLog()
         struct Screen: View {

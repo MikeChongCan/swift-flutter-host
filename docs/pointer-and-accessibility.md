@@ -6,7 +6,7 @@ A mouse or trackpad entering a view sends `onHover(true)`. Moving within it send
 
 ## Screen readers
 
-Generic views can return `ModifiedContent<Content, AccessibilityAttachmentModifier>` for a chain of accessibility labels, traits and actions. The last enabled label, value, hint or identifier overrides earlier ones. Actions use the current view state, including when the screen reader keeps the same target across updates. For example, when a sheet gains a larger detent, the same increase action can expand it. A removed action stops responding.
+Generic views can return `ModifiedContent<Content, AccessibilityAttachmentModifier>` for a chain of accessibility labels, traits and actions. The last enabled label, value, hint or identifier overrides earlier ones. A screen reader can keep the same action across updates. The action uses the latest view state even when the view has no explicit label or value. For example, when a sheet gains a larger detent, the same increase action can expand it. A removed action stops responding.
 
 In a `List`, an accessibility identifier on a `DisclosureGroup` identifies the header.
 Expanded rows keep their own labels, identifiers and actions. Hiding the group from
