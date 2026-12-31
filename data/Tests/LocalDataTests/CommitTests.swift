@@ -4,6 +4,32 @@ import XCTest
 
 @MainActor
 final class CommitTests: XCTestCase {
+    func testFullDatabaseRollsBackTheWholeWriteAndRetriesOnReopen() throws {
+        let url = temporaryDatabaseURL()
+        defer { removeDatabaseFiles(at: url) }
+        let steps = taskAndTagMigrations()
+        let before = TaskRecord(id: 1, title: "committed", done: false)
+        do {
+            let db = try Connection(url)
+            try db.prepare(steps, fileBacked: true)
+            try db.transaction { try $0.insert(before) }
+            // SQLite clamps the limit to the current number of pages.
+            try db.control("PRAGMA max_page_count = 1")
+            XCTAssertThrowsError(try db.transaction { tx in
+                try tx.execute("UPDATE tasks SET done = 1")
+                try tx.execute("INSERT INTO tasks VALUES(2, zeroblob(1048576), 0)")
+            }) { error in
+                XCTAssertEqual((error as? DatabaseError)?.code, 13, "Expected SQLITE_FULL")
+            }
+            XCTAssertFalse(db.inTransaction)
+        }
+        let db = try Connection(url)
+        try db.prepare(steps, fileBacked: true)
+        XCTAssertEqual(try db.fetch(TaskRecord.self, ""), [before])
+        try db.transaction { try $0.execute("UPDATE tasks SET done = 1") }
+        XCTAssertTrue(try XCTUnwrap(db.fetch(TaskRecord.self, "").first).done)
+    }
+
     func testClosedMainFileIsACompleteBackup() async throws {
         let source = temporaryDatabaseURL()
         let copy = temporaryDatabaseURL()

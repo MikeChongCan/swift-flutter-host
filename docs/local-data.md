@@ -75,6 +75,8 @@ struct NotesRoot: View {
 
 Each migration runs synchronously in its own transaction together with its entry in `_localdata_migrations`. Append steps with unique, permanent names. Do not edit a shipped step. A failed step rolls back and can be retried. Earlier commits remain. Opening checks that the recorded names are an exact prefix of the supplied list before changing the journal mode or running any migration. An unknown or reordered step fails the open. Use the newer app to read a newer file.
 
+If two processes open the same file during an upgrade, each checks the history again after it acquires SQLite's writer lock. This skips steps committed by the other process and rejects incompatible histories before applying another step. A writer that holds the lock longer than the busy timeout can still cause the other open to fail.
+
 ## Rows and SQL
 
 Use a keyed Codable value with a nonoptional primary key encoded as `id`. The other coding keys name the columns. Match the SQLite affinity to the representation below.

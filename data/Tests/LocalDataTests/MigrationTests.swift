@@ -3,6 +3,48 @@ import LocalData
 
 @MainActor
 final class MigrationTests: XCTestCase {
+    func testConcurrentUpgradeRechecksHistoryWhenItGetsTheWriteLock() async throws {
+        for sameStep in [true, false] {
+            let url = temporaryDatabaseURL()
+            defer { removeDatabaseFiles(at: url) }
+            let base = taskAndTagMigrations()
+            let old = try await Database(url: url, migrations: base)
+            await old.close()
+
+            let entered = AsyncStream<Void>.makeStream()
+            let first = Task {
+                defer { entered.continuation.finish() }
+                let upgrade = Migration("v2") { tx in
+                    try tx.execute("CREATE TABLE changes (id INTEGER PRIMARY KEY)")
+                    entered.continuation.yield()
+                    // The second connection can read the old history under
+                    // WAL but has to wait here for the first writer.
+                    Thread.sleep(forTimeInterval: 0.3)
+                }
+                let db = try await Database(url: url, migrations: base + [upgrade])
+                await db.close()
+            }
+            for await _ in entered.stream { break }
+            let step = Migration(sameStep ? "v2" : "other") { tx in
+                try tx.execute(sameStep ? "CREATE TABLE changes (id INTEGER PRIMARY KEY)"
+                                        : "CREATE TABLE other (id INTEGER PRIMARY KEY)")
+            }
+            do {
+                let db = try await Database(url: url, migrations: base + [step])
+                await db.close()
+                XCTAssertTrue(sameStep, "A conflicting upgrade appended its own step after v2")
+            } catch let error as DatabaseError {
+                XCTAssertFalse(sameStep, "The same upgrade ran twice: \(error)")
+                XCTAssertTrue(error.message.contains("Unknown or reordered"), error.message)
+            }
+            try await first.value
+            let check = try await Database(url: url, migrations: base + [Migration("v2") { _ in
+                XCTFail("A committed step ran again")
+            }])
+            await check.close()
+        }
+    }
+
     func testThrownMigrationStepRollsBackAndCanBeRetried() async throws {
         let url = temporaryDatabaseURL()
         defer { removeDatabaseFiles(at: url) }
