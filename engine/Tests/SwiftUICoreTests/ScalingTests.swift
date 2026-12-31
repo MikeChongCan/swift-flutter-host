@@ -118,6 +118,100 @@ func makeScalingRows(_ count: Int) -> [ScalingRow] {
 @MainActor
 @Suite(.serialized)
 struct ScalingTests {
+    @Test func multipleReadersTrackTheSameMappedList() {
+        let scope = Subgraph(graph: AttributeGraph())
+        defer { scope.destroy() }
+        let element = ViewListElement { $0.makeUnary(list: ViewList(nodes: [])) }
+        let source = Attribute(scope, value: ViewList(element: element), isEqual: ViewList.isStructurallyEqual)
+        var mappings = 0
+        let list = ViewList(nodes: [.dynamic(nil, source)]).mapElements(in: scope) { element in
+            mappings += 1
+            return element
+        }
+        func reader() -> Attribute<Int> {
+            Attribute(scope) {
+                var rows: [(ViewListID, ViewListElement)] = []
+                list.flatten(into: &rows)
+                return rows.count
+            }
+        }
+        let first = reader()
+        let second = reader()
+        #expect(first.value == 1 && second.value == 1)
+        #expect(mappings == 1)
+        source.setValue(ViewList(nodes: [.element(element), .element(element)]))
+        #expect(second.value == 2 && first.value == 2)
+        #expect(mappings == 3)
+    }
+
+    @Test func listModifiersDoNotRetainPastBranches() throws {
+        struct Rows: View {
+            let outer: ScalingItemState
+            let inner: ScalingItemState
+            var body: some View {
+                if outer.isBuilt {
+                    if inner.isBuilt { Text("First") } else { Text("Second") }
+                } else {
+                    Text("Other")
+                }
+            }
+        }
+        let outer = ScalingItemState(isBuilt: true)
+        let inner = ScalingItemState(isBuilt: true)
+        let host = TestHost(VStack {
+            Rows(outer: outer, inner: inner).padding(1).padding(2).padding(3)
+                .listRowSeparator(.hidden)
+            Text("Anchor")
+        })
+        let anchor = try #require(host.view(withText: "Anchor"))
+        let initial = host.graph.graph.liveAttributeCount
+        for _ in 0..<10 {
+            inner.isBuilt.toggle()
+            host.flush()
+            let expected = inner.isBuilt ? "First" : "Second"
+            #expect(host.texts == [expected, "Anchor"])
+            outer.isBuilt = false
+            host.flush()
+            #expect(host.texts == ["Other", "Anchor"])
+            outer.isBuilt = true
+            host.flush()
+            #expect(host.texts == [expected, "Anchor"])
+        }
+        #expect(host.view(withText: "Anchor") === anchor)
+        let added = host.graph.graph.liveAttributeCount - initial
+        #expect(added == 0, "Retained \(added) attributes after returning to the same branch")
+    }
+
+    @Test func removingNestedListReleasesTheFormerRow() {
+        final class Record {}
+        let scope = Subgraph(graph: AttributeGraph())
+        defer { scope.destroy() }
+        let branch = scope.makeChild()
+        func content(_ record: Record) -> ViewList {
+            let row = ViewListElement { inputs in
+                withExtendedLifetime(record) { inputs.makeUnary(list: ViewList(nodes: [])) }
+            }
+            let source = Attribute(branch, value: ViewList(element: row), isEqual: ViewList.isStructurallyEqual)
+            return ViewList(nodes: [.dynamic(nil, source)])
+        }
+        var record: Record? = Record()
+        weak var old = record
+        let source = Attribute(scope, value: content(record!), isEqual: ViewList.isStructurallyEqual)
+        record = nil
+        let decorated = ViewList(nodes: [.dynamic(nil, source)]).mapElements(in: scope) { $0 }
+        func visible() -> Int {
+            var rows: [(ViewListID, ViewListElement)] = []
+            decorated.flatten(into: &rows)
+            return rows.count
+        }
+        #expect(visible() == 1)
+        #expect(old != nil)
+        source.setValue(ViewList(nodes: []))
+        #expect(visible() == 0)
+        branch.destroy()
+        #expect(old == nil)
+    }
+
     /// Spacing is computed once per layout computer: a container's spacing is the union of its
     /// children's, and computing it on every query re-walked whole subtrees (a 500-card page took
     /// minutes to scroll).

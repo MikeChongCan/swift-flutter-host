@@ -93,9 +93,9 @@ public struct ViewListElement {
 
     /// The element with `wrap` around it; a deferred one stays deferred.
     @MainActor
-    func mapped(in subgraph: Subgraph, _ wrap: @escaping @MainActor (ViewListElement, Subgraph) -> ViewListElement) -> ViewListElement {
-        guard let deferred else { return wrap(self, subgraph) }
-        return ViewListElement(WrappedViewListElement(deferred, subgraph, wrap))
+    func mapped(_ wrap: @escaping @MainActor (ViewListElement) -> ViewListElement) -> ViewListElement {
+        guard let deferred else { return wrap(self) }
+        return ViewListElement(WrappedViewListElement(deferred, wrap))
     }
 }
 
@@ -103,7 +103,7 @@ public struct ViewListElement {
 /// it is one small object: subclasses make the element.
 @MainActor
 class DeferredViewListElement {
-    private var built: ViewListElement?
+    private(set) var built: ViewListElement?
     private var uses: Int32 = 0
 
     final var isInUse: Bool { uses > 0 }
@@ -141,27 +141,20 @@ class DeferredViewListElement {
 
 private final class WrappedViewListElement: DeferredViewListElement {
     private let base: DeferredViewListElement
-    private let parent: Subgraph
-    private let wrap: @MainActor (ViewListElement, Subgraph) -> ViewListElement
-    private var scope: Subgraph?
+    private let wrap: @MainActor (ViewListElement) -> ViewListElement
 
-    init(_ base: DeferredViewListElement, _ parent: Subgraph, _ wrap: @escaping @MainActor (ViewListElement, Subgraph) -> ViewListElement) {
+    init(_ base: DeferredViewListElement, _ wrap: @escaping @MainActor (ViewListElement) -> ViewListElement) {
         self.base = base
-        self.parent = parent
         self.wrap = wrap
     }
 
     override func build() -> ViewListElement {
         base.beginUse()
-        let scope = parent.makeChild()
-        self.scope = scope
-        return wrap(base.element, scope)
+        return wrap(base.element)
     }
 
     override func rest() {
-        guard let scope else { return }
-        self.scope = nil
-        scope.destroy()
+        guard built != nil else { return }
         letGo()
         base.endUse()
     }
@@ -198,13 +191,55 @@ public protocol _ViewTraitKey {
     static var defaultValue: Value { get }
 }
 
+@MainActor
+protocol DynamicViewList: AnyObject {
+    var value: ViewList { get }
+    var changedRevision: UInt64 { get }
+}
+
+extension Attribute: DynamicViewList where Value == ViewList {}
+
+/// Element wrappers preserve identity. Share the source's change tracking
+/// instead of registering new mapping rules in the parent on every branch
+/// replacement. Only the current branch owns the mapped element factories.
+private final class MappedViewList: DynamicViewList {
+    private let source: any DynamicViewList
+    private let subgraph: Subgraph
+    private let wrap: @MainActor (ViewListElement) -> ViewListElement
+    private var cached: (revision: UInt64, list: ViewList)?
+
+    init(_ source: any DynamicViewList, in subgraph: Subgraph,
+         _ wrap: @escaping @MainActor (ViewListElement) -> ViewListElement) {
+        self.subgraph = subgraph
+        if let inner = source as? MappedViewList, inner.subgraph === subgraph {
+            self.source = inner.source
+            self.wrap = { [first = inner.wrap] in wrap(first($0)) }
+        } else {
+            self.source = source
+            self.wrap = wrap
+        }
+    }
+
+    var changedRevision: UInt64 { source.changedRevision }
+
+    var value: ViewList {
+        // Each reader must depend on the source, even on a cache hit.
+        let list = source.value
+        let revision = source.changedRevision
+        if let cached, cached.revision == revision { return cached.list }
+        let mapped = list.mapElements(in: subgraph, wrap)
+        cached = (revision, mapped)
+        return mapped
+    }
+}
+
 /// A (possibly dynamic) list of views. Static parts are plain nodes; dynamic parts (ForEach, if,
 /// id) are attributes producing nested lists, so a container re-diffs only when they change.
 public struct ViewList {
     indirect enum Node {
         case element(ViewListElement)
         case nested(ViewListID.Component?, ViewList)
-        case dynamic(ViewListID.Component?, Attribute<ViewList>)
+        case dynamic(ViewListID.Component?, any DynamicViewList)
     }
 
     var nodes: [Node]
@@ -253,34 +288,26 @@ public struct ViewList {
         }
     }
 
-    /// Applies `wrap` to every element (used by modifiers in a list context). Dynamic sub-lists get
-    /// a mapping attribute created once, here.
+    /// Wrappers can change traits and factories. They read live values in the
+    /// consumer of the trait or in the mounted element, never while mapping.
     @MainActor
     func mapElements(in subgraph: Subgraph, _ wrap: @escaping @MainActor (ViewListElement) -> ViewListElement) -> ViewList {
-        mapElements(in: subgraph) { element, _ in wrap(element) }
-    }
-
-    @MainActor
-    func mapElements(in subgraph: Subgraph, _ wrap: @escaping @MainActor (ViewListElement, Subgraph) -> ViewListElement) -> ViewList {
         var mapped = ViewList(nodes: nodes.map { node in
             switch node {
             case .element(let element):
-                return .element(element.mapped(in: subgraph, wrap))
+                return .element(element.mapped(wrap))
             case .nested(let component, let list):
                 return .nested(component, list.mapElements(in: subgraph, wrap))
             case .dynamic(let component, let attribute):
-                let mapped = Attribute<ViewList>(subgraph, isEqual: ViewList.isStructurallyEqual) {
-                    attribute.value.mapElements(in: subgraph, wrap)
-                }
-                return .dynamic(component, mapped)
+                return .dynamic(component, MappedViewList(attribute, in: subgraph, wrap))
             }
         })
         mapped.isKeyed = isKeyed
         return mapped
     }
 
-    /// The keyed list's attribute, when this is a keyed list.
-    var keyedAttribute: Attribute<ViewList>? {
+    /// The keyed list's source, when this is a keyed list.
+    var keyedSource: (any DynamicViewList)? {
         guard isKeyed, nodes.count == 1, case .dynamic(_, let attribute) = nodes[0] else { return nil }
         return attribute
     }

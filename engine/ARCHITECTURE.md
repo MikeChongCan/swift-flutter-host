@@ -86,7 +86,10 @@ enclosing stack axis (for `Spacer`/`Divider`), and the custom-modifier content s
 identity component) and `dynamic` (an attribute producing a sub-list). `TupleView` contributes
 `[index]` components, `ForEach` `#id`, conditionals `?branch`, `.id()`/`AnyView` explicit keys.
 Composite views are flattened (their `@State` lives at list level, keyed by the element identity),
-modifiers wrap each element (like SwiftUI).
+modifiers wrap each element (like SwiftUI). Dynamic lists share their source revision across
+wrappers. All readers observe the source, and each mapping keeps only its current factories.
+Transformed traits read their source and modifier when a row consumes them. Replacing a
+branch or reordering rows leaves no mapping or trait rules in the parent.
 
 `ViewListContainer` (owned by stacks/layout containers) flattens the list in an eager attribute,
 diffs identities, creates a child subgraph for new identities and destroys removed ones. Existing

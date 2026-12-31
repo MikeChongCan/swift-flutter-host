@@ -355,7 +355,7 @@ extension _ViewInputs {
     /// A list in a unary context: a single static element is built in place; otherwise children
     /// are stacked with `layout` (vertical stack by default, like SwiftUI).
     func makeUnary(list: ViewList) -> _ViewOutputs {
-        if let keyed = list.keyedAttribute {
+        if let keyed = list.keyedSource {
             return makeKeyedUnary(keyed)
         }
         return makeUnary(list: list, layout: _UnaryListLayout())
@@ -365,7 +365,7 @@ extension _ViewInputs {
     /// the current key is built in its own subgraph, placed where this view is and measured as
     /// this view (one view needs no stack; several are stacked like `makeUnary`). Building a
     /// stack container for every conditional body and overlay was a tenth of a card's attributes.
-    func makeKeyedUnary(_ keyed: Attribute<ViewList>) -> _ViewOutputs {
+    func makeKeyedUnary(_ keyed: any DynamicViewList) -> _ViewOutputs {
         let renderer = host.renderer
         let group = renderer.makeGroup(path: path)
         renderer.append(group, to: render.parent)
@@ -398,7 +398,7 @@ extension _ViewInputs {
                 if let element = list.staticSingleElement { return element.make(inputs) }
                 // A menu can select a style which in turn selects a button.
                 if properties != nil, list.nodes.count == 1, case .nested(_, let branch) = list.nodes[0],
-                   let nested = branch.keyedAttribute {
+                   let nested = branch.keyedSource {
                     return inputs.makeKeyedUnary(nested)
                 }
                 if list.isStaticallyEmpty {
