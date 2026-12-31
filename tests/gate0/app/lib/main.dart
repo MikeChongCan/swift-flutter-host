@@ -11,6 +11,7 @@ import 'checks.dart';
 import 'cold.dart';
 import 'defaults_cost.dart';
 import 'device_audio.dart';
+import 'foreground_http.dart';
 import 'gate.dart';
 import 'http_policy.dart';
 import 'local_network.dart';
@@ -72,6 +73,10 @@ Future<void> _run() async {
     }
     if (Platform.isAndroid && kind == 'move-undo') {
       gate.moveUndo();
+      return;
+    }
+    if (Platform.isAndroid && kind == 'foreground-http') {
+      await checkForegroundHTTP();
       return;
     }
     if (Platform.isAndroid && kind == 'background') {

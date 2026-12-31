@@ -71,6 +71,30 @@ Keep its app data. Launch `defaults-read-41207` in a new process. Expect
 the release app. The read checks the last unsynchronized changes to the
 standard domain, a named suite and both AppStorage bindings.
 
+## `foreground-http`
+
+Allow 90 seconds for `GATE foreground-http DONE 100/100`. The app starts
+an HTTP server on `127.0.0.1`. Each round creates a fresh ephemeral session.
+The delegate reads a downloaded file in its callback. The session streams a
+two-part reply byte by byte. The redirect delegate cancels a task and then
+approves the redirect. The destination must receive no requests.
+
+The server holds two more downloads halfway through. Swift cancels one
+after 16 KiB, then suspends and resumes the other. The cancelled task must
+report cancellation without delivering a file. The resumed file must
+contain the correct 32 KiB, including the prefix exactly once. The session
+must remove both delivered files, invalidate and release its delegate while
+the session itself is still alive.
+
+Expect `Swift=1`, `filesLeft=0` and 500 requests, plus at most one extra GET
+per resumed task if the transport restarted it. `tempBefore` and `tempAfter`
+count all top-level temporary files. `filesLeft` counts new HostNet partials
+and temporary deliveries. The probe never deletes files to pass a check.
+A negative Swift result encodes the round times ten plus the failing check.
+The last digit means download (1), stream (2), redirect (3), lifetime (4),
+cancellation (5), resume (6) or temporary files (7). Zero means the run
+timed out. The linked Linux suite uses the same server and HostNet probe.
+
 ## `background`
 
 Leave the phone connected to a network with battery above the low threshold.

@@ -15,7 +15,7 @@ let package = Package(
                    .package(path: "../../../hostnet")],
     targets: [
         .target(name: "Gate0", dependencies: androidModules + androidDeviceServices + [.product(name: "FlutterBackend", package: "FlutterBackend"), .product(name: "SwiftUIAuthenticationServices", package: "SwiftUI"), .product(name: "_SwiftUICore", package: "SwiftUI"), .product(name: "SwiftUICharts", package: "SwiftUI"), .product(name: "SwiftUIUIKit", package: "SwiftUI"), .product(name: "SwiftUIPhotosUI", package: "SwiftUI"), .product(name: "SwiftUIQuickLook", package: "SwiftUI"), .product(name: "SwiftUIUserNotifications", package: "SwiftUI"),
-                                        .product(name: "HostNet", package: "hostnet", condition: .when(platforms: [.windows, .android]))],
+                                        .product(name: "HostNet", package: "hostnet", condition: .when(platforms: [.windows, .android, .linux]))],
                 // Files that import only Foundation see `URLSession`, as on Apple's systems.
                 swiftSettings: [.unsafeFlags(["-Xfrontend", "-import-module", "-Xfrontend", "HostNet"], .when(platforms: [.windows, .android]))])
     ]
