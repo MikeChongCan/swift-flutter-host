@@ -1507,9 +1507,25 @@ struct _DisclosureGroupRows<Label: View, Content: View>: View {
             // Plain child rows sit one level deeper (nested groups already set their own level).
             let depth = Attribute<Int?>(inputs.subgraph, value: level + 1)
             return rows.mapElements(in: inputs.subgraph) { element in
-                guard element.traits[OutlineLevelTraitKey.self] == nil else { return element }
                 var copy = element
-                copy.traits[OutlineLevelTraitKey.self] = depth
+                if element.traits[OutlineLevelTraitKey.self] == nil {
+                    copy.traits[OutlineLevelTraitKey.self] = depth
+                }
+                // List modifiers wrap each flattened row. The disclosure's attachment
+                // describes its header. Only visibility carries into the child rows.
+                copy.make = { placement in
+                    var child = placement
+                    if let outer = placement.accessibility, !outer.isConsumed {
+                        child.accessibility = AccessibilityAttachment(properties: outer.properties.map(
+                            placement.subgraph, isEqual: { $0 == $1 }
+                        ) { parent in
+                            var properties = AccessibilityProperties()
+                            properties.isHidden = parent.isHidden
+                            return properties
+                        })
+                    }
+                    return element.make(child)
+                }
                 return copy
             }
         }
