@@ -29,6 +29,8 @@ final class DeviceAuthentication {
   private static final int BIOMETRICS = 1, DEVICE_OWNER = 2;
   private static final String LEGACY_KEY = "dev.swift_host.local_authentication";
   private static Request active;
+  // A hot restart can reuse the same activity binding before a queued start runs.
+  private static long session;
   private static int nextCredentialRequest;
 
   static byte[] call(String action, JSONObject options) throws Exception {
@@ -42,7 +44,11 @@ final class DeviceAuthentication {
       }
       case "auth.start": {
         ActivityPluginBinding binding = SwiftHostPlugin.activeActivity();
-        Activities.main.post(() -> start(options, binding));
+        long owner = session;
+        Activities.main.post(() -> {
+          if (owner == session) start(options, binding);
+          else MediaBridge.event(options.optLong("id"), SYSTEM_CANCEL, null);
+        });
         return new byte[0];
       }
       case "auth.cancel":
@@ -59,6 +65,7 @@ final class DeviceAuthentication {
   }
 
   static void endSession() {
+    session++;
     if (active != null) active.cancel(SYSTEM_CANCEL);
   }
 

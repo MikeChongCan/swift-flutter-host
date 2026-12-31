@@ -14,7 +14,7 @@ The Android decoder supplies the supported audio formats. `fileTypeHint` is advi
 
 On Android, `LAContext` evaluates `deviceOwnerAuthenticationWithBiometrics` and `deviceOwnerAuthentication`. Android 11 and later use the system prompt with strong biometrics and, for device-owner authentication, the device PIN, pattern, or password. Android 9 and 10 use a fingerprint backed by a per-use Android Keystore key for biometric authentication and the system screen-lock prompt for device-owner authentication. The framework receives only the result.
 
-Capability checks, callback and async evaluation, cancellation, and invalidation return typed `LAError` codes. The framework cancels an active prompt when the activity detaches. With device credentials, Android sets the button labels. The package includes the normal biometric permissions, including the fingerprint permission for Android 9 and 10.
+Capability checks, callback and async evaluation, cancellation, and invalidation return typed `LAError` codes. The framework cancels an active prompt when the activity detaches. A prompt waiting on Android's main queue returns `LAError.Code.systemCancel` if its activity changes or its Swift session ends, even when a restart reuses the same activity. With device credentials, Android sets the button labels. The package includes the normal biometric permissions, including the fingerprint permission for Android 9 and 10.
 
 ## Android test app
 
