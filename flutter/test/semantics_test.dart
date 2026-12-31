@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:ui' show SpellOutStringAttribute, TextRange, Tristate;
 
 import 'package:flutter/foundation.dart' show defaultTargetPlatform, TargetPlatform;
@@ -188,6 +189,57 @@ void main() {
       if (node.label.isNotEmpty) node.label,
   ];
   void perform(SemanticsNode node, SemanticsAction action, [Object? argument]) => node.owner!.performAction(node.id, action, argument);
+
+  // The same incremental payloads as an animated shape, effect or Canvas.
+  // Listen after the initial frame. SemanticsOwner notifies its listeners
+  // when it submits an update to the engine, even in release builds.
+  for (final (name, kind, paint) in <(String, int, void Function(Writer, int))>[
+    ('spinner', 5, (w, tick) {
+      w.i32(16);
+      for (var i = 0; i < 16; i++) {
+        final angle = (i * 3 + tick) * math.pi / 30;
+        w..u8(i == 0 ? 0 : 1)..f32s([10 + 8 * math.cos(angle), 10 + 8 * math.sin(angle)]);
+      }
+      w..f32s([20, 20])..color(null)..color(blue)..line(2);
+    }),
+    ('rotation', 0x60, (w, tick) => w.f32s([0, 0, 1, 1, tick * 12.0, .5, .5])),
+    ('opacity pulse', 6, (w, tick) => w.f32(.6 + .4 * math.cos(tick * math.pi / 15))),
+    ('TimelineView color', 2, (w, tick) => w.u32(red + tick)),
+    ('Canvas', 0x78, (w, tick) {
+      w..i32(1)..u8(1)..rectangle(0, 0, 1.0 + tick % 20, 20)..color(blue)..u8(0);
+    }),
+  ]) {
+    for (final named in [false, true]) {
+      testWidgets('semantics idle during $name with ${named ? "a named action" : "a plain row"}', (tester) async {
+        await show(tester, (w) {
+          w
+            ..node(1, 0, [0, 0, 160, 44], () {})
+            ..says(1, value: 'In progress', children: 3, actions: [if (named) (3, 'Cancel')])
+            ..text(2, [32, 12, 100, 20], 'Download')
+            ..node(3, kind, [6, 12, 20, 20], () => paint(w, 0))
+            ..children(1, [2, 3])
+            ..children(0, [1]);
+          if (kind == 0x60 || kind == 6) {
+            w..node(4, 2, [0, 0, 10, 20], () => w.u32(blue))..children(3, [4]);
+          }
+        });
+        final row = find1(tester, 'Download');
+        expect(row.value, 'In progress');
+        var updates = 0;
+        void count() => updates++;
+        final owner = row.owner!..addListener(count);
+        for (var tick = 1; tick <= 60; tick++) {
+          await change(tester, (w) {
+            w..op(2, 3)..u8(kind);
+            paint(w, tick);
+          });
+        }
+        owner.removeListener(count);
+        expect(updates, 0);
+        expect(find1(tester, 'Download'), same(row));
+      });
+    }
+  }
 
   testWidgets('a vanishing edge is reported once and never enters the semantics tree', (tester) async {
     await show(tester, (w) => w
