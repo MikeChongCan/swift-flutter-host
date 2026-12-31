@@ -262,7 +262,7 @@ final class Notifications implements PluginRegistry.RequestPermissionsResultList
       long before = record.optLong("at");
       // Asked this way round: in the hour that comes twice in autumn, "at" may be the second one.
       if (Instant.ofEpochMilli(before).atZone(zone).toLocalDateTime().withNano(0).equals(wanted)) return false;
-      long at = wanted.atZone(zone).toInstant().toEpochMilli();
+      long at = NotificationRecurrence.timestamp(wanted, zone);
       record.put("at", at);
       return at != before;
     } catch (RuntimeException | JSONException error) {

@@ -216,6 +216,12 @@ cat <<'JAVA'
     wakeAt(now + 7200_000, "change of zone selects fixed instant first");
     check(disk.pending.get(0).optLong("at") == now + 6 * 3600_000, "floating wall time");
     remove(c, null);
+    // A floating 02:30 was valid in UTC. Travel to a zone where the
+    // spring-forward gap makes 03:00 the first available wall time.
+    JSONObject spring = request("spring", Instant.parse("2026-03-08T02:30:00Z").toEpochMilli())
+        .put("local", "2026-03-08T02:30:00");
+    moveWithZone(spring);
+    check(spring.optLong("at") == Instant.parse("2026-03-08T07:00:00Z").toEpochMilli(), "DST gap after travel");
 
     add(c, request("repeat", now + 1000).put("repeatInterval", 60_000L));
     main.drain();

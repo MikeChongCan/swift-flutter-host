@@ -25,13 +25,20 @@ final class NotificationRecurrence {
     Integer ordinal = fields.get("weekdayOrdinal");
     Integer hour = fields.get("hour"), minute = fields.get("minute"), second = fields.get("second");
     boolean hasTime = hour != null || minute != null || second != null;
+    if (year != null && month == null) month = 1;
     boolean fixedDate = month != null || monthDay != null;
     if (year != null && year > day.getYear()) day = LocalDate.of(year, 1, 1);
-    // Even the longest gap between two Gregorian leap days is under nine years.
-    LocalDate end = day.plusYears(9);
+    // A leap day on a particular weekday can be decades away. All date
+    // and weekday combinations repeat over the Gregorian 400-year cycle.
+    LocalDate end = day.plusYears(400);
     for (; day.isBefore(end); day = day.plusDays(1)) {
       if (year != null && day.getYear() > year + 1) break;
-      if (monthDay != null && day.getDayOfMonth() == 1 && weekday == null) {
+      if (weekday != null && weekday != day.getDayOfWeek().getValue() % 7 + 1) continue;
+      if (ordinal != null) {
+        int occurrence = ordinal > 0 ? 1 + (day.getDayOfMonth() - 1) / 7 : -1 - (day.lengthOfMonth() - day.getDayOfMonth()) / 7;
+        if (ordinal != occurrence) continue;
+      }
+      if (monthDay != null && day.getDayOfMonth() == 1) {
         // Foundation's nextTime policy uses the start of the next valid month
         // if a day such as February 31 is missing.
         LocalDate prior = day.minusDays(1);
@@ -44,12 +51,9 @@ final class NotificationRecurrence {
       if (year != null && year != day.getYear()) continue;
       if (month != null && month != day.getMonthValue()) continue;
       if (monthDay != null && monthDay != day.getDayOfMonth()) continue;
-      if (month != null && monthDay == null && ordinal == null && day.getDayOfMonth() != 1) continue;
-      if (weekday != null && weekday != day.getDayOfWeek().getValue() % 7 + 1) continue;
-      if (ordinal != null) {
-        int occurrence = ordinal > 0 ? 1 + (day.getDayOfMonth() - 1) / 7 : -1 - (day.lengthOfMonth() - day.getDayOfMonth()) / 7;
-        if (ordinal != occurrence) continue;
-      }
+      // A month alone chooses its first day. A weekday chooses its first
+      // occurrence in that month unless the request gives an ordinal.
+      if (month != null && monthDay == null && ordinal == null && day.getDayOfMonth() > (weekday == null ? 1 : 7)) continue;
       if (monthDay == null && weekday == null && !hasTime) {
         if (day.getDayOfMonth() != 1) continue;
         if (month == null && year != null && day.getMonthValue() != 1) continue;
@@ -68,7 +72,7 @@ final class NotificationRecurrence {
     return null;
   }
 
-  private static long timestamp(LocalDateTime date, ZoneId zone) {
+  static long timestamp(LocalDateTime date, ZoneId zone) {
     ZoneOffsetTransition transition = zone.getRules().getTransition(date);
     if (transition != null && transition.isGap()) date = transition.getDateTimeAfter();
     // The first of two equal wall-clock values is used when the clock repeats.
