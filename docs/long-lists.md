@@ -8,6 +8,8 @@ When a conditional switches branches, it also releases the list mappings for the
 
 A distant jump uses estimated sizes for rows that the list has yet to measure. As those rows enter the viewport, the list uses their measured size. A jump with an explicit `scrollTo` anchor keeps the named row on that anchor as layout resolves. When a row enters above an overlapping row during a scroll, the viewport adjusts by the change in measured size. Flutter continues the drag or fling through the adjustment.
 
+`LazyVGrid` and `LazyHGrid` build complete lines intersecting a scroll view on the grid's axis when the cross-axis offer is finite. The same grid tracks set the cell proposals for fixed, flexible and adaptive items. Resizing recomputes the tracks and line measurements while cells keep their own `ForEach` identity. `ScrollViewReader` can jump to an offscreen cell from its estimated line and refine the anchor once the cell is laid out. Section headers and footers occupy their own full line. Grids with negative spacing or an unbounded cross-axis offer use eager layout. Grids outside a scroll view on their axis also use eager layout.
+
 Move and delete callbacks get offsets in their `ForEach` data. A selection `tag` can use a different value from the data identifier.
 
 ## Editing bound rows

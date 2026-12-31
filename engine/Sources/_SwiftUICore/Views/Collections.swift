@@ -1995,7 +1995,7 @@ public struct GridItem: Sendable, Hashable {
 
 extension GridItem: @unchecked Sendable {}
 
-/// Lazy grid layout (laid out eagerly). Tracks follow SwiftUI: fixed items take their size; the
+/// Lazy grid track sizing. Fixed items take their size; the
 /// rest of the width (after the items' spacing) is shared equally by flexible items (clamped to
 /// their range) and adaptive items (split into as many tracks of at least their minimum as fit).
 /// Section headers and footers span the grid. The grid is as wide as its tracks.
@@ -2005,7 +2005,7 @@ struct _LazyGridLayout: Layout {
     let axis: Axis
     var alignment: Alignment = .center
 
-    struct Track { var size: CGFloat; var gap: CGFloat; var alignment: Alignment? }
+    struct Track: Equatable { var size: CGFloat; var gap: CGFloat; var alignment: Alignment? }
 
     func tracks(available: CGFloat) -> [Track] {
         let gaps = items.map { $0.spacing ?? 8 }
@@ -2043,8 +2043,17 @@ struct _LazyGridLayout: Layout {
         guide == .top ? 0 : guide == .bottom ? 1 : 0.5
     }
 
-    private func crossSize(_ tracks: [Track]) -> CGFloat {
+    func crossSize(_ tracks: [Track]) -> CGFloat {
         tracks.map(\.size).reduce(0, +) + tracks.dropLast().map(\.gap).reduce(0, +)
+    }
+
+    func cellPlacement(size: CGSize, lineSize: CGFloat, main: CGFloat, cross: CGFloat,
+                       slot: CGFloat, alignment: Alignment) -> (CGPoint, ProposedViewSize) {
+        let unit = axis == .vertical ? Self.fraction(alignment.horizontal) : Self.fraction(alignment.vertical)
+        var origin = CGPoint.zero
+        origin[axis] = main + (lineSize - size[axis]) / 2
+        origin[axis.other] = cross + (slot - size[axis.other]) * unit
+        return (origin, ProposedViewSize(main: size[axis], cross: slot, axis: axis))
     }
 
     private func isFullLine(_ subview: LayoutSubview) -> Bool {
@@ -2107,13 +2116,9 @@ struct _LazyGridLayout: Layout {
                 let size = sizes[column]
                 let slot = full ? cross : tracks[column].size
                 let cellAlignment = full ? alignment : (tracks[column].alignment ?? alignment)
-                let unit = axis == .vertical ? Self.fraction(cellAlignment.horizontal) : Self.fraction(cellAlignment.vertical)
-                let crossOffset = (slot - size[axis.other]) * unit
-                let mainOffset = (lineSize - size[axis]) / 2
-                let point = axis == .vertical
-                    ? CGPoint(x: crossPosition + crossOffset, y: position + mainOffset)
-                    : CGPoint(x: position + mainOffset, y: crossPosition + crossOffset)
-                subviews[index].place(at: point, proposal: ProposedViewSize(main: size[axis], cross: slot, axis: axis))
+                let (point, proposal) = cellPlacement(size: size, lineSize: lineSize, main: position, cross: crossPosition,
+                                                     slot: slot, alignment: cellAlignment)
+                subviews[index].place(at: point, proposal: proposal)
                 if !full { crossPosition += tracks[column].size + tracks[column].gap }
             }
             position += lineSize + spacing
@@ -2133,7 +2138,7 @@ struct _LazyGridView<Content: View>: View {
         listInputs.rawSectionHeaders = true
         let list = Content._makeViewList(view: view.project(inputs) { $0.content }, inputs: listInputs).list
         let layout = Attribute<_LazyGridLayout>(inputs.subgraph) { view.attribute.value.layout }
-        return inputs.makeLayoutContainer(layout: layout, list: list)
+        return inputs.makeLazyGrid(layout: layout, list: list)
     }
 }
 

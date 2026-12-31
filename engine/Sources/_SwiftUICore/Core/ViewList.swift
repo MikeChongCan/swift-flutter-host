@@ -469,6 +469,20 @@ final class FlatViewList {
     var count: Int { ids.count }
     var visited: Int { elements.count + runs.count }
 
+    /// Headers and footers span a grid line. Skip whole fixed runs, which contain only rows.
+    lazy var sectionPositions: [Int] = {
+        var positions = [Int]()
+        var run = 0, skipped = 0
+        for (index, element) in elements.enumerated() where element.listRole == .header || element.listRole == .footer {
+            while run < runs.count, runs[run].start <= index + skipped {
+                skipped = runs[run].skipped
+                run += 1
+            }
+            positions.append(index + skipped)
+        }
+        return positions
+    }()
+
     private func element(at index: Int) -> ViewListElement {
         guard let run = Self.run(at: index, in: runs) else { return elements[index] }
         if index >= run.end { return elements[index - run.skipped] }
@@ -529,7 +543,7 @@ final class ViewListContainer {
     let inputs: _ViewInputs
     let group: RenderNode
     private(set) var items: Attribute<[Item]>!
-    private var fullList: Attribute<FlatViewList>?
+    private(set) var fullList: Attribute<FlatViewList>?
     private var live: [ViewListID: Item] = [:]
     private var indexByID: [ViewListID: Int] = [:]
     /// Produces the geometry of the child at an index; installed by the owning layout.
