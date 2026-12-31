@@ -241,6 +241,98 @@ void main() {
     }
   }
 
+  testWidgets('reader changes arrive in the same frame, equivalent configurations stay quiet', (tester) async {
+    var label = 'Item', value = 'One', identifier = 'first', priority = 0.0;
+    var actions = [(3, 'Pin'), (3, 'Share')];
+    void describe(Writer w) => w.says(1, label: label, value: value, identifier: identifier, actions: actions, priority: priority);
+    await show(tester, (w) {
+      w..text(1, [0, 0, 80, 40], 'Item')..text(2, [0, 40, 80, 40], 'Other')..children(0, [1, 2]);
+      describe(w);
+    });
+    final item = find1(tester, label);
+    var updates = 0;
+    void count() => updates++;
+    final owner = item.owner!..addListener(count);
+    Future<void> check({bool changed = true}) async {
+      updates = 0;
+      await change(tester, describe);
+      expect(updates, changed ? 1 : 0);
+      expect(find1(tester, label), same(item));
+      expect(item.value, value);
+      expect(item.identifier, identifier);
+    }
+
+    await check(changed: false);
+    label = 'Result';
+    await check();
+    value = 'Two';
+    await check();
+    identifier = 'second';
+    await check();
+    actions = actions.reversed.toList();
+    await check();
+    expect(item.getSemanticsData().customSemanticsActionIds!.map((id) => CustomSemanticsAction.getAction(id)!.label), ['Share', 'Pin']);
+    actions = [];
+    await check();
+    expect(item.getSemanticsData().hasAction(SemanticsAction.customAction), isFalse);
+    priority = -1;
+    await check();
+    expect(labels(tester), ['Other', 'Result']);
+    await check(changed: false);
+    owner.removeListener(count);
+  });
+
+  testWidgets('a combined action keeps its name but calls its new owner', (tester) async {
+    await show(tester, (w) => w
+      ..node(1, 0, [0, 0, 160, 44], () {})
+      ..says(1, children: 3)
+      ..text(2, [0, 0, 80, 44], 'Left')
+      ..text(3, [80, 0, 80, 44], 'Right')
+      ..says(2, actions: [(3, 'Pin')])
+      ..children(0, [1])
+      ..children(1, [2, 3]));
+    final row = find1(tester, 'Left, Right');
+    final pin = row.getSemanticsData().customSemanticsActionIds!.single;
+    perform(row, SemanticsAction.customAction, pin);
+    expect(library.events.last, 'accessibilityAction 2 0.0');
+    var updates = 0;
+    void count() => updates++;
+    final owner = row.owner!..addListener(count);
+    await change(tester, (w) => w..says(2)..says(3, actions: [(3, 'Pin')]));
+    owner.removeListener(count);
+    expect(updates, 0);
+    perform(row, SemanticsAction.customAction, pin);
+    expect(library.events.last, 'accessibilityAction 3 0.0');
+  });
+
+  testWidgets('accessible motion reaches its final bounds and opacity crosses zero both ways', (tester) async {
+    await show(tester, (w) => w
+      ..node(1, 6, [0, 0, 100, 44], () => w.f32(1))
+      ..text(2, [5, 8, 60, 20], 'Moving')
+      ..children(0, [1])
+      ..children(1, [2]));
+    final item = find1(tester, 'Moving');
+    var updates = 0;
+    void count() => updates++;
+    final owner = item.owner!..addListener(count);
+    for (var step = 1; step <= 60; step++) {
+      await change(tester, (w) => w..op(6, 1)..f32s([.5, 1, 1, .5, .5, step.toDouble(), 0, 0]));
+    }
+    expect(updates, greaterThan(0));
+    expect(find1(tester, 'Moving'), same(item));
+    expect(item.rect, const Rect.fromLTWH(65, 8, 60, 20));
+    updates = 0;
+    await change(tester, (w) => w..op(2, 1)..u8(6)..f32(.5));
+    expect(updates, 0);
+    await change(tester, (w) => w..op(2, 1)..u8(6)..f32(0));
+    expect(updates, 1);
+    expect(labels(tester), isEmpty);
+    await change(tester, (w) => w..op(2, 1)..u8(6)..f32(1));
+    expect(updates, 2);
+    expect(find1(tester, 'Moving').rect, item.rect);
+    owner.removeListener(count);
+  });
+
   testWidgets('a vanishing edge is reported once and never enters the semantics tree', (tester) async {
     await show(tester, (w) => w
       ..node(1, 10, [0, 0, 100, 60], () => w.scroll([100, 200]))
