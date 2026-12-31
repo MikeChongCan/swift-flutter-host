@@ -6,7 +6,11 @@ A mouse or trackpad entering a view sends `onHover(true)`. Moving within it send
 
 ## Screen readers
 
-Generic views can return `ModifiedContent<Content, AccessibilityAttachmentModifier>` for a chain of accessibility labels, traits and actions. The last enabled label, value, hint or identifier overrides earlier ones. Actions use the current view state, including when the screen reader keeps the same target across updates. A removed action stops responding.
+Generic views can return `ModifiedContent<Content, AccessibilityAttachmentModifier>` for a chain of accessibility labels, traits and actions. The last enabled label, value, hint or identifier overrides earlier ones. Actions use the current view state, including when the screen reader keeps the same target across updates. For example, when a sheet gains a larger detent, the same increase action can expand it. A removed action stops responding.
+
+In a `List`, an accessibility identifier on a `DisclosureGroup` identifies the header.
+Expanded rows keep their own labels, identifiers and actions. Hiding the group from
+accessibility also hides its rows.
 
 A context menu preserves separate screen reader targets for the controls and title of a list row. Each button keeps its name, identifier, bounds and activation. A row tap can handle the title. Enabled targets also offer the menu on long press, and swipe and move actions are available as named actions. A single caption or button keeps one stop. Use [`accessibilityElement(children: .combine)`](https://developer.apple.com/documentation/swiftui/accessibilitychildbehavior/combine) to make the first button the default action of a combined stop and expose the others as named actions.
 

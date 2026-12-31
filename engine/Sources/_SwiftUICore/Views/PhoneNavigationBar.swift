@@ -229,7 +229,9 @@ struct _PhoneNavigationLevel: View {
             }
             offset.isEager = true
         }
-        let bottom = _PhoneBottomBar._makeView(view: _GraphValue(inputs.constant(_PhoneBottomBar(source: source))),
+        let backdrop = host.renderer.backend.supportsCompositing ? AnyShapeStyle(Material.bar) : AnyShapeStyle(systemBackground)
+        let bottomBar = _PhoneBottomBar(source: source, backdrop: backdrop)
+        let bottom = _PhoneBottomBar._makeView(view: _GraphValue(inputs.constant(bottomBar)),
                                               inputs: inputs.child(geometry: bottomGeometry))
         func place(_ bar: Attribute<LayoutComputer>, alignment: Alignment) -> ViewGeometry {
             let bounds = inputs.geometry.value
@@ -548,6 +550,7 @@ func placePhoneBarCenter(_ center: LayoutSubview, in bounds: CGRect, leftWidth: 
 
 private struct _PhoneBottomBar: View {
     let source: PhoneBarInputs
+    let backdrop: AnyShapeStyle
     var body: some View {
         let hidesActions = source.searchPresentation?.value?.hiddenToolbar == .bottom
         let items = relocatingToolbarSearch(source.items?.value ?? [], phone: true).filter {
@@ -557,7 +560,7 @@ private struct _PhoneBottomBar: View {
             // The viewport extends behind the individual button capsules.
             HStack(spacing: 8) {
                 Spacer(minLength: 0)
-                PhoneBarItems(items: items, dimmed: source.dimmed.value)
+                PhoneBarItems(items: items, dimmed: source.dimmed.value, backdrop: backdrop)
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 16)
@@ -578,6 +581,7 @@ private struct PhoneBarItems: View {
     let items: [ToolbarEntry]
     let dimmed: Bool
     var adaptiveSide: PhoneToolbarSide? = nil
+    var backdrop: AnyShapeStyle?
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
@@ -586,7 +590,7 @@ private struct PhoneBarItems: View {
             let icon = labelStyle?.showsTitle != true && (item.isOverflowMenu || item.button?.systemImage != nil)
             item.content
                 .buttonStyle(PhoneBarButtonStyle(icon: icon, dimmed: dimmed,
-                                                 confirmation: item.placement == .confirmationAction))
+                                                 confirmation: item.placement == .confirmationAction, backdrop: backdrop))
                 .modifier(ToolbarItemLabelAppearance(style: labelStyle, automatic: .iconOnly))
                 // An item captures its content environment at the toolbar site. Appearance
                 // follows the live bar even when the item itself has not changed.
@@ -612,9 +616,16 @@ private struct PhoneBarButtonStyle: ButtonStyle {
     let icon: Bool
     let dimmed: Bool
     var confirmation = false
+    var backdrop: AnyShapeStyle?
 
     func makeBody(configuration: Configuration) -> some View {
-        PhoneBarButtonFace(configuration: configuration, icon: icon, dimmed: dimmed, confirmation: confirmation)
+        let face = PhoneBarButtonFace(configuration: configuration, icon: icon, dimmed: dimmed, confirmation: confirmation)
+        if let backdrop {
+            // Keep scrolling text out of the button face, including while the face dims on press.
+            face.background { Capsule().fill(backdrop).allowsHitTesting(false) }
+        } else {
+            face
+        }
     }
 }
 

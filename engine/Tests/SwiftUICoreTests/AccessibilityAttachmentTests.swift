@@ -90,6 +90,28 @@ struct AccessibilityAttachmentTests {
         #expect(log.events == ["log 0", "log 1", "increment 1", "top 1", "zoomOut 1"])
     }
 
+    @Test func anActionAloneRefreshesItsCaptureWithoutChangingItsKind() throws {
+        struct Screen: View {
+            let log: ScrollLog
+            @State var index = 0
+            var body: some View {
+                let current = index
+                Color.blue.accessibilityAction {
+                    log.events.append("item \(current)")
+                    index += 1
+                }
+            }
+        }
+        let log = ScrollLog()
+        let host = TestHost(Screen(log: log))
+        let properties = try #require(host.allViews.compactMap(\.accessibility).first)
+        let action = try #require(properties.actions.first { $0.kind == .standard(.default) })
+        action.perform()
+        host.flush()
+        action.perform()
+        #expect(log.events == ["item 0", "item 1"])
+    }
+
     @Test func removedAndRenamedActionsDoNotInvokeOldHandlers() throws {
         let log = ScrollLog()
         struct Screen: View {
