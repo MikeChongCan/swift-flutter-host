@@ -534,3 +534,87 @@ extension PhoneNavigationTests {
         #expect(!host.graph.canGoBack)
     }
 }
+
+extension PhoneNavigationTests {
+    @Test(arguments: [60.0, 120.0])
+    func bothPagesOfAPushStartAtSubmission(rate: Double) throws {
+        let host = phone(NavigationStack {
+            NavigationLink("Open") { Text("Detail") }
+        })
+        let root = try #require(host.view(withText: "Open"))
+        let x = root.absoluteFrame.midX
+        host.tap("Open")
+        let detail = try #require(host.view(withText: "Detail"))
+        func offset() -> CGFloat {
+            sequence(first: detail, next: { $0.superview }).reduce(0) { $0 + $1.presentation.offset.width }
+        }
+        let width = offset()
+        #expect(width == 402)
+
+        let renderer = host.graph.renderer
+        let interval = 1 / rate
+        #expect(renderer.hasNewEntrances)
+        renderer.submittedEntrances(at: 0.15, interval: interval)
+        // A queued vsync can predate the expensive mounting frame's submission.
+        host.advance(by: interval)
+        #expect(offset() == width)
+        #expect(abs(root.absoluteFrame.midX - x) < 0.001)
+
+        // Even a late first tick must start both pages one interval into the slide.
+        host.advance(by: 0.19 - host.time)
+        let exposed = width - offset()
+        #expect(exposed > 0 && exposed < 0.01 * width)
+        #expect(abs(x - root.absoluteFrame.midX - 0.3 * exposed) < 0.001)
+        renderer.submittedEntrances(at: 0.32, interval: interval)
+        host.advance(by: 0.1)
+        #expect(width - offset() > exposed)
+        #expect(abs(x - root.absoluteFrame.midX - 0.3 * (width - offset())) < 0.001)
+        host.finishAnimations()
+        #expect(offset() == 0)
+        #expect(abs(x - root.absoluteFrame.midX - 0.3 * width) < 0.001)
+    }
+
+    @Test func aPushLeavesOlderLayersAndOtherScopesOnTheirOwnClocks() throws {
+        struct Screen: View {
+            let model: PhoneNavigationModel
+            var body: some View {
+                let distance = CGFloat(model.presses * 100)
+                ZStack {
+                    ZStack {
+                        Text("Source").offset(x: distance)
+                        if model.presses == 2 {
+                            Text("New").transition(.move(edge: .trailing))
+                        }
+                    }
+                    .animation(.linear(duration: 1), value: model.presses)
+                    Text("Independent").offset(x: distance)
+                        .animation(.linear(duration: 1), value: model.presses)
+                }
+            }
+        }
+        let model = PhoneNavigationModel()
+        let host = phone(Screen(model: model))
+        let source = try #require(host.view(withText: "Source"))
+        let independent = try #require(host.view(withText: "Independent"))
+        let initial = source.absoluteFrame.midX
+        let other = independent.absoluteFrame.midX
+        model.presses = 1
+        host.flush()
+        host.advance(by: 0.2)
+        model.presses = 2
+        host.flush()
+        let renderer = host.graph.renderer
+        #expect(renderer.hasNewEntrances)
+        renderer.submittedEntrances(at: 0.35, interval: 1.0 / 60)
+        host.advance(by: 0.1)
+        // Both older layers have moved 30 points. Only the independent
+        // second layer can advance during the mounting delay.
+        #expect(abs(source.absoluteFrame.midX - initial - 30) < 0.001)
+        #expect(abs(independent.absoluteFrame.midX - other - 40) < 0.001)
+        host.advance(by: 0.1)
+        #expect(abs(source.absoluteFrame.midX - initial - 40 - 100.0 / 60) < 0.001)
+        #expect(abs(independent.absoluteFrame.midX - other - 60) < 0.001)
+        host.finishAnimations()
+        #expect(abs(source.absoluteFrame.midX - initial - 200) < 0.001)
+    }
+}

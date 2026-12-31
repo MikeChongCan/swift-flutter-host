@@ -299,6 +299,38 @@ public final class RenderNode {
     }
 }
 
+/// A slide can move an existing view at the same time as a new view enters.
+/// Share the submission time and the first vsync clamp across both motions.
+@MainActor
+final class TransitionStart {
+    private var time: Double
+    private var firstInterval: Double?
+    private(set) var awaitingSubmission: Bool
+
+    init(_ time: Double, awaitingSubmission: Bool = false, firstInterval: Double? = nil) {
+        self.time = time
+        self.awaitingSubmission = awaitingSubmission
+        self.firstInterval = firstInterval
+    }
+
+    func submitted(at now: Double, interval: Double) {
+        guard awaitingSubmission else { return }
+        awaitingSubmission = false
+        time = max(now, time)
+        firstInterval = interval
+    }
+
+    func elapsed(at now: Double) -> Double {
+        guard now > time else { return 0 }
+        awaitingSubmission = false
+        if let interval = firstInterval {
+            time = max(time, now - interval)
+            firstInterval = nil
+        }
+        return now - time
+    }
+}
+
 /// The running animations of a node's frame and content, combined additively like SwiftUI's:
 /// every animated change adds a layer that animates from the previous target to the new one,
 /// and earlier layers keep running. The presented value is
@@ -312,6 +344,7 @@ final class NodeAnimation {
         var content: RenderContent
         let animation: Animation
         let start: Double
+        let entrance: TransitionStart?
     }
 
     private var baseFrame: CGRect
@@ -329,8 +362,10 @@ final class NodeAnimation {
         set { layers[layers.count - 1].content = newValue }
     }
 
-    init(fromFrame: CGRect, fromContent: RenderContent, toFrame: CGRect, toContent: RenderContent, animation: Animation, start: Double, group: CompletionGroup?, previous: NodeAnimation? = nil) {
-        let layer = Layer(frame: toFrame, content: toContent, animation: animation, start: start)
+    init(fromFrame: CGRect, fromContent: RenderContent, toFrame: CGRect, toContent: RenderContent,
+         animation: Animation, start: Double, group: CompletionGroup?, previous: NodeAnimation? = nil,
+         entrance: TransitionStart? = nil) {
+        let layer = Layer(frame: toFrame, content: toContent, animation: animation, start: start, entrance: entrance)
         if let previous {
             baseFrame = previous.baseFrame
             baseContent = previous.baseContent
@@ -394,7 +429,7 @@ final class NodeAnimation {
 
     /// Samples the animation at `now`; finished oldest layers fold into the base.
     func value(at now: Double) -> (frame: CGRect, content: RenderContent, finished: Bool) {
-        var progress = layers.map { $0.animation.sample(at: now - $0.start) }
+        var progress = layers.map { $0.animation.sample(at: $0.entrance?.elapsed(at: now) ?? (now - $0.start)) }
         while let first = progress.first, first.finished {
             baseFrame = layers[0].frame
             baseContent = layers[0].content
@@ -435,10 +470,8 @@ struct TransitionAnimation {
     var from: RenderPresentation
     var to: RenderPresentation
     var animation: Animation
-    var start: Double
+    var start: TransitionStart
     var isRemoval: Bool
-    var awaitingSubmission = false
-    var firstInterval: Double?
     var clip: TransitionClip?
     var blurRadius: CGFloat = 0
     var reversesClip = false
@@ -659,7 +692,7 @@ public final class Renderer {
                 record.node.transitionAnimation = TransitionAnimation(
                     from: record.node.presentation,
                     to: RenderPresentation(effect: transition.removal, size: record.node.frame.size),
-                    animation: animation, start: now, isRemoval: true, clip: transition.removal.clip,
+                    animation: animation, start: TransitionStart(now), isRemoval: true, clip: transition.removal.clip,
                     blurRadius: transition.removal.blurRadius, group: group
                 )
                 animating[ObjectIdentifier(record.node)] = record.node
@@ -670,6 +703,9 @@ public final class Renderer {
 
         // 1. Structure: create views for new platform nodes and sync child lists, top-down.
         var created: [ObjectIdentifier: Bool] = [:]
+        // Only changes in this commit and the same animation scope share a start.
+        // Older additive layers keep their own clocks.
+        var entrances: [ObjectIdentifier?: TransitionStart] = [:]
         while !needsChildSync.isEmpty {
             // Each container's depth once (a walk to the root), not in every comparison.
             var byDepth: [(depth: Int, node: RenderNode)] = []
@@ -730,8 +766,11 @@ public final class Renderer {
                                 backend.setPresentation(of: child.handle!, node: child)
                                 if let clip { updateClip(clip, of: child, progress: 0) }
                                 if blurRadius > 0 { updateBlur(blurRadius, of: child) }
-                                child.transitionAnimation = TransitionAnimation(from: active, to: .identity, animation: animation, start: now,
-                                                                               isRemoval: false, awaitingSubmission: true, clip: clip,
+                                let scope = child.animationScope.map(ObjectIdentifier.init)
+                                let start = entrances[scope] ?? TransitionStart(now, awaitingSubmission: true)
+                                entrances[scope] = start
+                                child.transitionAnimation = TransitionAnimation(from: active, to: .identity, animation: animation, start: start,
+                                                                               isRemoval: false, clip: clip,
                                                                                blurRadius: blurRadius, group: group)
                                 animating[ObjectIdentifier(child)] = child
                             }
@@ -773,7 +812,11 @@ public final class Renderer {
                 // Earlier animations keep running (non-interpolable content simply takes the
                 // newest value), so the frame keeps its motion.
                 let interrupted = node.animation
-                node.animation = NodeAnimation(fromFrame: node.frame, fromContent: node.content, toFrame: node.targetFrame, toContent: node.targetContent, animation: animation, start: now, group: group ?? interrupted?.group, previous: interrupted)
+                node.animation = NodeAnimation(
+                    fromFrame: node.frame, fromContent: node.content, toFrame: node.targetFrame, toContent: node.targetContent,
+                    animation: animation, start: now, group: group ?? interrupted?.group, previous: interrupted,
+                    entrance: entrances[node.animationScope.map(ObjectIdentifier.init)]
+                )
                 animating[ObjectIdentifier(node)] = node
                 if contentChanged, !RenderContent.canInterpolate(node.content, node.targetContent) {
                     node.content = node.targetContent
@@ -858,7 +901,8 @@ public final class Renderer {
         if let clip { updateClip(clip, of: node, progress: reversesClip ? 1 : 0) }
         node.transitionAnimation = TransitionAnimation(
             from: start, to: target, animation: animation,
-            start: clock(), isRemoval: false, awaitingSubmission: target.isIdentity, clip: clip, reversesClip: reversesClip,
+            start: TransitionStart(clock(), awaitingSubmission: target.isIdentity, firstInterval: 1.0 / 60),
+            isRemoval: false, clip: clip, reversesClip: reversesClip,
             initialPresentation: initial, onArrival: onArrival, group: nil)
         animating[ObjectIdentifier(node)] = node
     }
@@ -891,16 +935,12 @@ public final class Renderer {
     /// A vsync can already be queued when Flutter submits the mounting frame.
     /// Ignore its stale timestamp only for the entrances in that submission.
     @_spi(FlutterBackend) public var hasNewEntrances: Bool {
-        animating.values.contains { $0.transitionAnimation?.awaitingSubmission == true }
+        animating.values.contains { $0.transitionAnimation?.start.awaitingSubmission == true }
     }
 
     @_spi(FlutterBackend) public func submittedEntrances(at time: Double, interval: Double) {
         for node in animating.values {
-            guard var transition = node.transitionAnimation, transition.awaitingSubmission else { continue }
-            transition.awaitingSubmission = false
-            transition.start = max(time, transition.start)
-            transition.firstInterval = interval
-            node.transitionAnimation = transition
+            node.transitionAnimation?.start.submitted(at: time, interval: interval)
         }
     }
 
@@ -931,24 +971,15 @@ public final class Renderer {
                 backend.updateContent(of: handle, node: node)
             }
             if var transition = node.transitionAnimation {
+                let elapsed = transition.start.elapsed(at: now)
                 if let initial = transition.initialPresentation {
                     // The first tick has the build's timestamp. Detent
                     // preferences can still change the travel in that build.
                     transition.from = initial()
+                    if elapsed > 0 { transition.initialPresentation = nil }
                     node.transitionAnimation = transition
                 }
-                if now > transition.start && (transition.awaitingSubmission || transition.firstInterval != nil || transition.initialPresentation != nil) {
-                    if let interval = transition.firstInterval {
-                        transition.start = max(transition.start, now - interval)
-                    } else if transition.initialPresentation != nil {
-                        transition.start = max(transition.start, now - 1.0 / 60)
-                    }
-                    transition.initialPresentation = nil
-                    transition.firstInterval = nil
-                    transition.awaitingSubmission = false
-                    node.transitionAnimation = transition
-                }
-                let (progress, finished) = transition.animation.sample(at: max(0, now - transition.start))
+                let (progress, finished) = transition.animation.sample(at: elapsed)
                 if transition.blurRadius > 0 {
                     let fraction = transition.isRemoval ? progress : 1 - progress
                     updateBlur(finished ? 0 : transition.blurRadius * max(0, fraction), of: node)
