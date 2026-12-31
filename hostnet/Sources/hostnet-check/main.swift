@@ -844,6 +844,11 @@ check("moved-download") {
     return "the recipient can move the download and reuse its old name"
 }
 #endif
+#if os(Linux)
+if let trial = CommandLine.arguments.first(where: { $0.hasPrefix("partial=") }) {
+    check("partial") { try await checkPartialDownload(String(trial.dropFirst(8))) }
+}
+#endif
 check("cancel-race") {
     // Cancelled at any moment: each task ends once, nothing comes after its end, no file stays.
     func files() -> Int { ((try? FileManager.default.contentsOfDirectory(atPath: FileManager.default.temporaryDirectory.path)) ?? []).filter { $0.hasPrefix("Download_") }.count }
