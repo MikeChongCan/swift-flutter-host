@@ -74,6 +74,41 @@ void main() {
     await tester.pumpWidget(Directionality(textDirection: TextDirection.ltr, child: SwiftView(host)));
   }
 
+  testWidgets('a running standalone view follows a platform language and direction change', (tester) async {
+    final platform = tester.binding.platformDispatcher;
+    void choose(Locale locale) {
+      platform.localeTestValue = locale;
+      platform.localesTestValue = [locale];
+    }
+
+    addTearDown(platform.clearLocaleTestValue);
+    addTearDown(platform.clearLocalesTestValue);
+    choose(const Locale('en'));
+    library = FakeLibrary(_fields([1]));
+    host = SwiftHost.attach(library);
+    addTearDown(host.close);
+    await tester.pumpWidget(SwiftView(host));
+    await tester.pumpAndSettle();
+    final editor = field(tester, 1);
+    expect(Localizations.localeOf(editor.context), const Locale('en'));
+    expect(Directionality.of(editor.context), TextDirection.ltr);
+
+    choose(const Locale('ar'));
+    await tester.pumpAndSettle();
+    expect(library.locales.last.$2, 'ar');
+    expect(field(tester, 1), same(editor));
+    expect(Localizations.localeOf(editor.context), const Locale('ar'));
+    expect(Directionality.of(editor.context), TextDirection.rtl);
+
+    choose(const Locale('fr'));
+    await tester.pumpAndSettle();
+    expect(Directionality.of(editor.context), TextDirection.ltr);
+    final render = tester.state<EditableTextState>(find.byType(EditableText)).renderEditable;
+    await tester.longPressAt(render.localToGlobal(render.getLocalRectForCaret(const TextPosition(offset: 1)).center));
+    await tester.pumpAndSettle();
+    expect(find.text('Copier'), findsOneWidget);
+  });
+
   testWidgets('a retained engine can lose its activity and receive edits and insets again', (tester) async {
     await showBatch(tester, _fields([1]));
     await tester.pumpWidget(const SizedBox());

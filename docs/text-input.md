@@ -18,7 +18,10 @@ underline to the marked range. The host does not provide a rich text toolbar.
 
 Tap to position the caret. Long press or drag to select. The Flutter SDK supplies
 selection handles, localized clipboard commands and keyboard editing shortcuts
-also when a SwiftView fills the window. Ctrl+Z undoes a change. Ctrl+Shift+Z
+also when a SwiftView fills the window. A standalone SwiftView updates the
+clipboard language and layout direction when the platform locale changes.
+An embedding can supply its own Localizations and Directionality.
+Ctrl+Z undoes a change. Ctrl+Shift+Z
 and Ctrl+Y redo it. A screen reader can focus the same editor by activating
 its label. A disabled field cannot open the keyboard. A secure field disables
 copy and cut, correction, suggestions and personalized learning.
