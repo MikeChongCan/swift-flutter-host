@@ -122,8 +122,15 @@ final class AccessibilityAttachment {
 /// Edits the accessibility properties of the nearest platform view (or of the stack it is
 /// applied to, which then becomes a group element).
 public struct AccessibilityAttachmentModifier: ViewModifier {
+    // Only the output handler compares by kind. An input with the same
+    // kind can carry a new capture even when no label or value changes.
+    struct Action {
+        let kind: AccessibilityActionHandler.Kind
+        let perform: @MainActor () -> Void
+    }
+
     var edits: [@MainActor (inout AccessibilityProperties) -> Void] = []
-    var actions: [AccessibilityActionHandler] = []
+    var actions: [Action] = []
     public typealias Body = Never
 
     public static func _makeView(modifier: _GraphValue<Self>, inputs: _ViewInputs, body: @escaping @MainActor (_ViewInputs) -> _ViewOutputs) -> _ViewOutputs {
@@ -159,12 +166,12 @@ public struct AccessibilityAttachmentModifier: ViewModifier {
 public typealias _AccessibilityModifier = AccessibilityAttachmentModifier
 
 extension View {
-    func _accessibility(actions: [AccessibilityActionHandler] = [],
+    func _accessibility(actions: [AccessibilityAttachmentModifier.Action] = [],
                         _ edit: @escaping @MainActor (inout AccessibilityProperties) -> Void) -> ModifiedContent<Self, AccessibilityAttachmentModifier> {
         modifier(AccessibilityAttachmentModifier(edits: [edit], actions: actions))
     }
 
-    func _accessibilityActions(_ actions: [AccessibilityActionHandler]) -> ModifiedContent<Self, AccessibilityAttachmentModifier> {
+    func _accessibilityActions(_ actions: [AccessibilityAttachmentModifier.Action]) -> ModifiedContent<Self, AccessibilityAttachmentModifier> {
         modifier(AccessibilityAttachmentModifier(actions: actions))
     }
 
@@ -386,7 +393,8 @@ extension View {
     public func accessibilityRepresentation<V: View>(@ViewBuilder representation: () -> V) -> some View {
         var represented = AccessibilityProperties()
         _represent(representation(), in: &represented)
-        return _accessibility(actions: represented.actions) { [represented] properties in
+        let actions = represented.actions.map { AccessibilityAttachmentModifier.Action(kind: $0.kind, perform: $0.perform) }
+        return _accessibility(actions: actions) { [represented] properties in
             properties.children = .ignore
             if properties.label == nil { properties.label = represented.label }
             if properties.value == nil { properties.value = represented.value }
