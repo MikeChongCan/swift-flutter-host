@@ -82,7 +82,9 @@ final class TextChannel {
     try {
       for (Waiting next = waiting.poll(); next != null; next = waiting.poll()) {
         FlutterEngine engine = FlutterEngine.engineForId(next.engine);
-        if (engine != null) next.reply = DirectTextInput.send(engine.getTextInputChannel(), next.message);
+        if (engine != null) {
+          next.reply = DirectTextInput.send(engine.getTextInputChannel(), next.message, SwiftHostPlugin.keyboard(next.engine));
+        }
       }
     } finally {
       isFlushing = false;

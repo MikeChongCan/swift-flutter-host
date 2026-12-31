@@ -31,6 +31,13 @@ and Ctrl+Y redo it. A screen reader can focus the same editor by activating
 its label. A disabled field cannot open the keyboard. A secure field disables
 copy and cut, correction, suggestions and personalized learning.
 
+On Android a link can set `@FocusState` while the activity is still opening.
+The host keeps the keyboard request until the window has focus and Flutter
+has attached the editor. Losing editor focus cancels the request. If a dialog
+or another app covers a visible keyboard, the same editor can show it again
+on return. Dismissing the keyboard with Back leaves it closed even when the
+field keeps its caret. Tap the field to reopen it.
+
 `keyboardType`, `submitLabel`, `textContentType`, capitalization and correction
 are hints to the installed keyboard. Android decides the visible keyboard and
 whether to offer an autofill suggestion. See [system services](system-services.md)

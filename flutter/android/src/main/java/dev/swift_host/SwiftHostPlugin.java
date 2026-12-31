@@ -33,6 +33,7 @@ public final class SwiftHostPlugin implements FlutterPlugin, ActivityAware {
   private Capture capture;
   private Transfers transfers;
   private SystemGestureExclusions systemGestures;
+  private Keyboard keyboard;
   private final SceneState sceneState = new SceneState();
 
   @Nullable static SceneState activeScene() {
@@ -43,6 +44,10 @@ public final class SwiftHostPlugin implements FlutterPlugin, ActivityAware {
 
   @Nullable static ActivityPluginBinding activeActivity() {
     return selected == null ? null : selected.activity;
+  }
+
+  @Nullable static Keyboard keyboard(long engine) {
+    return selected != null && selected.engineId == engine ? selected.keyboard : null;
   }
 
   static void select(@Nullable SwiftHostPlugin next) {
@@ -101,6 +106,7 @@ public final class SwiftHostPlugin implements FlutterPlugin, ActivityAware {
     capture = new Capture(binding);
     transfers = new Transfers(binding);
     systemGestures = new SystemGestureExclusions(binding);
+    keyboard = new Keyboard(binding.getFlutterEngine());
     Notifications.refresh(binding.getApplicationContext());
     if (StartupTrace.enabled) traceFirstPicture(binding.getFlutterEngine().getRenderer());
     StartupTrace.mark("engine_attach_end");
@@ -137,6 +143,7 @@ public final class SwiftHostPlugin implements FlutterPlugin, ActivityAware {
   }
 
   private void connect(ActivityPluginBinding binding) {
+    keyboard.attach(binding.getActivity().getWindow().getDecorView());
     MediaPicker.attach(binding);
     Activities.attach(binding);
     Networks.attach(binding);
@@ -171,6 +178,7 @@ public final class SwiftHostPlugin implements FlutterPlugin, ActivityAware {
   // A configuration change moves the requests to the same engine's new
   // activity. Replacement can also happen while there is no activity.
   private static void endRequests() {
+    selected.keyboard.clear();
     DeviceAuthentication.endSession();
     MediaPicker.endWithoutChoice();
     Activities.cancelPending();
@@ -180,6 +188,7 @@ public final class SwiftHostPlugin implements FlutterPlugin, ActivityAware {
 
   private void disconnect() {
     if (activity != null) {
+      keyboard.detach();
       DeviceAuthentication.detach(activity);
       MediaPicker.detach(activity);
       Activities.detach(activity);

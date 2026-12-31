@@ -15,14 +15,29 @@ import java.io.File;
 import java.nio.ByteBuffer;
 import java.util.Locale;
 import java.util.ArrayDeque;
+import java.util.function.Predicate;
 import java.nio.charset.StandardCharsets;
 
 class SwiftHostPlugin {
   @interface NonNull {}
   @interface Nullable {}
-  static class FlutterView {
+  static class FlutterView extends View {
     boolean highlighted = true;
+    FlutterEngine engine;
+    FlutterEngine getAttachedFlutterEngine() { return engine; }
+    FlutterView getContext() { return this; }
+    <T> T getSystemService(Class<T> type) { return type.cast(new InputMethodManager()); }
     void setDefaultFocusHighlightEnabled(boolean enabled) { highlighted = enabled; }
+  }
+  static class InputMethodManager {
+    boolean isActive(FlutterView view) { return view.engine.input.window.served; }
+  }
+  static class ViewCompat {
+    static WindowInsetsCompat getRootWindowInsets(View view) { return new WindowInsetsCompat(view.visible); }
+  }
+  record WindowInsetsCompat(boolean visible) {
+    static class Type { static int ime() { return 8; } }
+    boolean isVisible(int mask) { return visible && mask == Type.ime(); }
   }
   static class ViewTreeObserver {
     interface OnWindowFocusChangeListener { void onWindowFocusChanged(boolean focused); }
@@ -37,8 +52,10 @@ class SwiftHostPlugin {
     }
   }
   static class View {
-    boolean focused, served, visible;
+    boolean focused, served, visible, hardware;
     int requests;
+    View current;
+    View findFocus() { return current; }
     final ViewTreeObserver observer = new ViewTreeObserver();
     final ArrayDeque<Runnable> posted = new ArrayDeque<>();
     ViewTreeObserver getViewTreeObserver() { return observer; }
@@ -357,6 +374,7 @@ JAVA
     final Object arguments;
     MethodCall(String name, Object args) { method = name; arguments = args; }
   }
+  record JSONArray(int client) { int optInt(int index, int fallback) { return index == 0 ? client : fallback; } }
   interface MethodChannel {
     interface Result {
       void success(Object value);
@@ -367,7 +385,8 @@ JAVA
   static class JSONMethodCodec {
     static final JSONMethodCodec INSTANCE = new JSONMethodCodec();
     MethodCall decodeMethodCall(ByteBuffer data) {
-      return new MethodCall("TextInput." + StandardCharsets.UTF_8.decode(data), null);
+      String[] parts = StandardCharsets.UTF_8.decode(data).toString().split(":");
+      return new MethodCall("TextInput." + parts[0], parts.length == 1 ? null : new JSONArray(Integer.parseInt(parts[1])));
     }
     ByteBuffer encodeSuccessEnvelope(Object result) { return ByteBuffer.allocate(1); }
     ByteBuffer encodeErrorEnvelope(Object code, Object text, Object details) { throw new AssertionError(text); }
@@ -383,7 +402,7 @@ JAVA
         case "TextInput.hide" -> window.visible = false;
         case "TextInput.show" -> {
           window.requests++;
-          if (client && window.focused && window.served) window.visible = true;
+          if (client && window.focused && window.served && !window.hardware) window.visible = true;
         }
       }
       result.success(null);
@@ -393,8 +412,85 @@ JAVA
     if (TextChannel.send(engine.id, StandardCharsets.UTF_8.encode(method), false) == null)
       throw new AssertionError("text channel lost its engine");
   }
+  static View editor(FlutterEngine engine, ActivityPluginBinding activity) {
+    activity.createView();
+    activity.owner.view.engine = engine;
+    View window = engine.input.window = activity.owner.decor;
+    window.current = activity.owner.view;
+    return window;
+  }
+  static void cover(View window) {
+    window.windowFocus(false);
+    window.windowFocus(true);
+    window.drain();
+  }
+  static void keyboardChecks(FlutterEngine engine, View window) {
+    text(engine, "setClient:1");
+    text(engine, "show");
+    if (window.visible) throw new AssertionError("keyboard before window focus");
+    window.windowFocus(true);
+    window.drain();
+    if (!window.visible) throw new AssertionError("focused field lost its early keyboard request, attempts=" + window.requests);
+    if (window.requests != 1) throw new AssertionError("early or duplicate show");
+    // A dialog covers the window with the keyboard open. Hidden insets
+    // while covered do not count as Back.
+    cover(window);
+    if (!window.visible || window.requests != 2) throw new AssertionError("keyboard lost after dialog");
+    window.visible = false;
+    cover(window);
+    if (window.visible || window.requests != 2) throw new AssertionError("Back undone on return");
+    text(engine, "show");
+    if (!window.visible || window.requests != 3) throw new AssertionError("tap in a served editor waited");
+    // A different field takes focus while the picker owns the window.
+    window.windowFocus(false);
+    text(engine, "setClient:2");
+    text(engine, "show");
+    text(engine, "show");
+    window.windowFocus(true);
+    window.drain();
+    if (!window.visible || window.requests != 4) throw new AssertionError("picker did not deliver exactly once");
+    for (String cancel : new String[] {"hide", "clearClient", "setPlatformViewClient", "setClient:4"}) {
+      window.windowFocus(false);
+      text(engine, "setClient:3");
+      text(engine, "show");
+      window.windowFocus(true);
+      text(engine, cancel);
+      window.drain();
+      if (window.visible || window.requests != 4) throw new AssertionError("stale show after " + cancel);
+    }
+    // Window focus has been dispatched but the IME does not serve the view yet.
+    window.served = false;
+    text(engine, "setClient:5");
+    text(engine, "show");
+    if (window.requests != 4) throw new AssertionError("show before IME ready");
+    window.served = true;
+    window.drain();
+    if (!window.visible || window.requests != 5) throw new AssertionError("missed input focus");
+    window.hardware = true;
+    cover(window);
+    cover(window);
+    if (window.requests != 6 || window.visible) throw new AssertionError("retried a hardware-only refusal");
+    window.hardware = false;
+    // A detached view can no longer remove a post from its former handler.
+    window.windowFocus(false);
+    text(engine, "show");
+    window.windowFocus(true);
+    Runnable late = window.posted.remove();
+    text(engine, "clearClient");
+    window.windowFocus(false);
+    text(engine, "setClient:7");
+    text(engine, "show");
+    window.windowFocus(true);
+    late.run();
+    if (window.requests != 6) throw new AssertionError("old post consumed the new client's show");
+    window.drain();
+    if (!window.visible || window.requests != 7) throw new AssertionError("replacement editor lost its show");
+    text(engine, "clearClient");
+    text(engine, "hide");
+  }
 JAVA
   src=flutter/android/src/main/java
+  sed -n '/^final class Keyboard /,$p' "$src/dev/swift_host/Keyboard.java" | sed 's/^final class /static final class /'
   sed -n '/^public final class DirectTextInput /,$p' "$src/io/flutter/embedding/engine/systemchannels/DirectTextInput.java" |
     sed 's/^public final class /static final class /'
   sed -n '/^final class TextChannel /,$p' "$src/dev/swift_host/TextChannel.java" |
@@ -439,16 +535,8 @@ JAVA
     a.onAttachedToActivity(activity);
     activity.listener.onRestoreInstanceState(null);
     select(a);
-    activity.createView();
-    View window = first.input.window = activity.owner.decor;
-    text(first, "setClient");
-    text(first, "show");
-    if (window.visible) throw new AssertionError("keyboard before window focus");
-    window.windowFocus(true);
-    window.drain();
-    if (!window.visible) throw new AssertionError("focused field lost its early keyboard request, attempts=" + window.requests);
-    text(first, "clearClient");
-    text(first, "hide");
+    View window = editor(first, activity);
+    keyboardChecks(first, window);
     if (chosen != (tasks ? first.id : 0)) throw new AssertionError("task engine missing");
     if (SceneState.restore(12) != null) throw new AssertionError("fresh scene reused state");
     Bundle empty = new Bundle();
@@ -472,7 +560,16 @@ JAVA
     if (connected != activity) throw new AssertionError("plugin stole services before Swift attached");
     if (a.systemGestures.owner != activity.owner || b.systemGestures.owner != null)
       throw new AssertionError("gesture region moved before Swift selected its engine");
+    window.windowFocus(false);
+    text(first, "setClient:6");
+    text(first, "show");
+    window.windowFocus(true);
     select(b);
+    window.drain();
+    if (window.observer.listener != null || window.visible) throw new AssertionError("keyboard crossed engines");
+    View secondWindow = editor(second, next);
+    text(second, "setClient:6");
+    text(second, "show");
     if (chosen != (tasks ? second.id : 0)) throw new AssertionError("task engine did not change");
     if (a.systemGestures.owner != null || b.systemGestures.owner != next.owner)
       throw new AssertionError("gesture region did not follow the selected engine");
@@ -485,15 +582,38 @@ JAVA
     SceneState.update(new byte[] {8});
     a.onDetachedFromActivity();
     a.onDetachedFromEngine(first);
+    secondWindow.windowFocus(true);
+    secondWindow.drain();
+    if (!secondWindow.visible || secondWindow.requests != 1) throw new AssertionError("old engine cancelled the new keyboard");
     if (chosen != (tasks ? second.id : 0)) throw new AssertionError("late detach lost task engine");
     if (connected != next) throw new AssertionError("late detach lost the new owner");
     if (!a.systemGestures.disposed || b.systemGestures.owner != next.owner)
       throw new AssertionError("late detach removed another engine's gesture exclusions");
     DeviceAuthentication.call("auth.start", new JSONObject(10));
     b.onDetachedFromActivityForConfigChanges();
+    if (secondWindow.observer.listener != null) throw new AssertionError("keyboard listener survived rotation");
     if (b.systemGestures.owner != null) throw new AssertionError("stale gesture region during rotation");
     if (next.listener != null || next.entries != null) throw new AssertionError("old listener survived rotation");
     b.onReattachedToActivityForConfigChanges(activity);
+    window.windowFocus(false);
+    editor(second, activity);
+    second.input.client = false;
+    int requests = window.requests;
+    window.windowFocus(true);
+    window.drain();
+    if (window.requests != requests) throw new AssertionError("show before the new view restored the editor");
+    text(second, "setClient:6"); // Flutter restores the same editing connection without another show.
+    window.drain();
+    if (!window.visible) throw new AssertionError("rotation lost the visible keyboard");
+    window.visible = false; // Back with the field still focused.
+    window.windowFocus(false);
+    b.onDetachedFromActivityForConfigChanges();
+    b.onReattachedToActivityForConfigChanges(activity);
+    editor(second, activity);
+    text(second, "setClient:6");
+    window.windowFocus(true);
+    window.drain();
+    if (window.visible) throw new AssertionError("rotation undid Back");
     activity.listener.onRestoreInstanceState(saved);
     Activities.main.drain();
     if (!prompts.equals(java.util.List.of("10 result -4")))
@@ -507,8 +627,13 @@ JAVA
     if (b.systemGestures.owner != activity.owner) throw new AssertionError("no gesture owner after rotation");
     // Hot restart reuses the engine and the activity before the old main-queue post runs.
     DeviceAuthentication.call("auth.start", new JSONObject(1));
+    window.windowFocus(false);
+    text(second, "show");
+    window.windowFocus(true);
     select(null);
     select(b);
+    window.drain();
+    if (window.visible) throw new AssertionError("hot restart kept the previous keyboard request");
     DeviceAuthentication.call("auth.start", new JSONObject(2));
     Activities.main.drain();
     select(null);
@@ -576,6 +701,7 @@ for transfers in enabled disabled; do
 done
 done
 echo "Queued and active system prompts stayed with their activity and session"
+echo "Keyboard requests followed editor, engine and window focus and respected dismissal"
 bash tests/tools/android_entries_test.sh
 
 # Flutter apps omit the standalone Kotlin host. Run the real JNI class lookup
