@@ -154,14 +154,26 @@ void _writeMetrics(NativeViewMetrics target, _Metrics metrics) {
   edges(target.keyboard, metrics.keyboard);
 }
 
+/// WorkManager entry point for a process without a live Swift UI session.
+@pragma('vm:entry-point')
+void swiftBackgroundMain(List<String> arguments) {
+  SwiftHostBinding.ensureInitialized();
+  final native = NativeLibrary.open(arguments[0]);
+  final setup = native.library.lookupFunction<Void Function(), void Function()>(arguments[1]);
+  SwiftHost.attachBackground(native, setup, int.parse(arguments[2]));
+}
+
 /// Connects this isolate to the Swift library's view graph. One per isolate.
 class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
-  SwiftHost._(this.native, ImageCatalog images) : scene = Scene(images: images) {
+  SwiftHost._(this.native, ImageCatalog images, {bool background = false})
+      : _background = background, scene = Scene(images: images) {
     scene.onImageError = _imageFailed;
     scene.onProjectionError = scene.onNumericTextError = scene.onDrawingError = _reportRenderingIssue;
   }
 
   final NativeLibrary native;
+  final bool _background;
+  static const _tasks = MethodChannel('dev.swift_host/tasks');
   final Scene scene;
   late final transfers = TransferController(this);
   late final systemGestures = SystemGestureExclusions((message) {
@@ -196,13 +208,7 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
   /// Checks the threads and shows a scene of the library. Throws if Swift cannot run here. `images`: what `Image("name")` finds.
   static SwiftHost attach(NativeLibrary native, {int scene = 0, ImageCatalog images = ImageCatalog.empty}) {
     SwiftHostBinding.ensureInitialized();
-    final threads = native.checkThreads();
-    if (threads != 3) {
-      throw SwiftHostException(
-        'Swift needs the process\'s main thread and Flutter\'s UI thread to be the same (check $threads, not 3). Use a Flutter version with '
-        'merged threads and do not turn them off.',
-      );
-    }
+    _checkThreads(native);
     // One view graph per isolate: a new one ends the one before.
     SwiftHostBinding.host?.close();
     final host = SwiftHost._(native, images);
@@ -210,14 +216,44 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
     return host;
   }
 
+  @visibleForTesting
+  static SwiftHost? attachBackground(NativeLibrary native, void Function() setup, int scene) {
+    _checkThreads(native);
+    // The foreground engine can win while the cold isolate starts up. Do not
+    // run setup, close a session or yield to the event loop before the claim.
+    final engine = WidgetsBinding.instance.platformDispatcher.engineId ?? 0;
+    if (SwiftHostBinding.host != null || !native.backgroundAvailable(engine)) return null;
+    setup();
+    final host = SwiftHost._(native, ImageCatalog.empty, background: true);
+    host._attach(scene);
+    return host;
+  }
+
+  static void _checkThreads(NativeLibrary native) {
+    final threads = native.checkThreads();
+    if (threads != 3) {
+      throw SwiftHostException(
+        'Swift needs the process\'s main thread and Flutter\'s UI thread to be the same (check $threads, not 3). Use a Flutter version with '
+        'merged threads and do not turn them off.',
+      );
+    }
+  }
+
   void _attach(int scene) {
     final binding = WidgetsBinding.instance;
     _port = RawReceivePort((Object? _) => drain());
     _measure = NativeCallable<MeasureNative>.isolateLocal(measureText, exceptionalReturn: 2);
-    _phase = _phaseOf(binding.lifecycleState);
+    _phase = _background ? 2 : _phaseOf(binding.lifecycleState);
     final info = allocate<AttachInfo>(sizeOf<AttachInfo>());
     _frameMetrics = allocate<NativeViewMetrics>(sizeOf<NativeViewMetrics>());
-    _useWindow();
+    if (_background) {
+      _metrics = (
+        size: Size.zero, pixelRatio: 1, fontScale: 1, container: EdgeInsets.zero,
+        keyboard: EdgeInsets.zero, isDark: false, isRtl: platformDirection == TextDirection.rtl, displayCorner: null,
+      );
+    } else {
+      _useWindow();
+    }
     this.scene.textDirection = platformDirection;
     _writeMetrics(info.ref.metrics, _metrics);
     final list = this.scene.images.encode(), images = allocate<Uint8>(list.length);
@@ -230,7 +266,7 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
       ..port = _port.sendPort.nativePort
       ..measure = _measure.nativeFunction
       ..time = native.monotonicTime()
-      ..phase = _phase
+      ..phase = _background ? 3 : _phase
       ..engine = binding.platformDispatcher.engineId ?? 0
       ..images = images
       ..imagesLength = list.length;
@@ -253,6 +289,15 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
     // Only now it is known that the library has this version of the interface.
     SwiftHostBinding.library = native;
     SwiftHostBinding.host = this;
+    if (_background) {
+      _tasks.setMethodCallHandler((call) async {
+        if (call.method != 'shutdown') throw MissingPluginException();
+        close();
+        return null;
+      });
+      didChangeLocales(binding.platformDispatcher.locales);
+      return;
+    }
     transfers.attach();
     systemGestures.attach();
     systemGestures.setActive(_phase == 0);
@@ -271,14 +316,18 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
       _standaloneViews.clear();
       _advertiseBack();
     }
-    transfers.close();
-    systemGestures.close();
+    if (_background) {
+      _tasks.setMethodCallHandler(null);
+    } else {
+      transfers.close();
+      systemGestures.close();
+    }
     native.detach(session);
     if (SwiftHostBinding.host == this) {
       SwiftHostBinding.host = null;
       SwiftHostBinding.library = null;
     }
-    WidgetsBinding.instance.removeObserver(this);
+    if (!_background) WidgetsBinding.instance.removeObserver(this);
     if (_listeningForKeys) FocusManager.instance.removeEarlyKeyEventHandler(_key);
     _timer?.cancel();
     _port.close();
@@ -568,7 +617,7 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
     _canGoBack = canGoBack;
     if (backChanged && _standalone) _advertiseBack();
     if (record.flags & 32 != 0) _reportSubmission = true;
-    if (record.flags & 1 != 0) WidgetsBinding.instance.scheduleFrame();
+    if (!_background && record.flags & 1 != 0) WidgetsBinding.instance.scheduleFrame();
     _arm(record.deadline);
     if (batch != null) {
       scene.apply(batch);
@@ -628,7 +677,7 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
   // At submission we know which vsyncs predate the completed UI work.
   @visibleForTesting
   void frameSubmitted() {
-    if (_isClosed) return;
+    if (_isClosed || _background) return;
     systemGestures.update(scene);
     if (!_reportSubmission) return;
     _reportSubmission = false;
@@ -637,6 +686,7 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   void _frame() {
+    if (_background) return;
     onFrameStart?.call();
     if (_isClosed) return;
     if (!_hasView) _useWindow();
@@ -788,6 +838,7 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (_background) return;
     // A retained engine can have no activity between two views. Engine death
     // disconnects the pump. Only close or replacement ends this graph.
     final phase = _phaseOf(state);

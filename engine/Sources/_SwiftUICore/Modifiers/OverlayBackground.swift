@@ -49,8 +49,12 @@ func makeSecondaryLayer<Secondary: View>(
     secondaryInputs.path = secondaryPath
     secondaryInputs.stackAxis = nil
     let secondaryList = Secondary._makeViewList(view: secondary, inputs: secondaryInputs.listInputs)
-    let zstack = Attribute<_ZStackLayout>(inputs.subgraph, isEqual: { $0 == $1 }) { _ZStackLayout(alignment: alignment.value) }
-    let secondaryOutputs = secondaryInputs.makeUnary(list: secondaryList.list, layout: _ZStackListLayout(zstack: zstack))
+    let secondaryOutputs = secondaryInputs.makeUnary(list: secondaryList.list) { inputs, list in
+        let layout = Attribute<_ZStackLayout>(inputs.subgraph, isEqual: { $0 == $1 }) {
+            _ZStackLayout(alignment: alignment.value)
+        }
+        return inputs.makeLayoutContainer(layout: layout, list: list)
+    }
 
     let geometry = inputs.geometry
     let primaryLayout = primary.layout
@@ -92,26 +96,6 @@ func makeSecondaryLayer<Secondary: View>(
     if secondaryOutputs.preferences.isEmpty { return primary }
     let ordered = placement == .below ? [secondaryOutputs.preferences, primary.preferences] : [primary.preferences, secondaryOutputs.preferences]
     return _ViewOutputs(layout: primary.layout, preferences: PreferenceOutputs.combine(ordered, keys: inputs.preferenceKeys, subgraph: inputs.subgraph))
-}
-
-/// Unary layout for multi-view overlay/background content: views are z-stacked.
-struct _ZStackListLayout: Layout {
-    let zstack: Attribute<_ZStackLayout>
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Void) -> CGSize {
-        if subviews.count == 1 { return subviews[0].sizeThatFits(proposal) }
-        return zstack.value.sizeThatFits(proposal: proposal, subviews: subviews, cache: &cache)
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Void) {
-        zstack.value.placeSubviews(in: bounds, proposal: proposal, subviews: subviews, cache: &cache)
-    }
-}
-
-extension _ZStackListLayout: _GraphComparable {
-    nonisolated static func _isIdentical(_ lhs: _ZStackListLayout, _ rhs: _ZStackListLayout) -> Bool {
-        lhs.zstack === rhs.zstack
-    }
 }
 
 public struct _OverlayModifier<Overlay: View>: ViewModifier {

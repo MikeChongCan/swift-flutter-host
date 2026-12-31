@@ -170,6 +170,7 @@ class NativeLibrary {
   final DynamicLibrary library;
 
   late final checkThreads = library.lookupFunction<Int32 Function(), int Function()>('sf_check_threads');
+  late final backgroundAvailable = library.lookupFunction<Bool Function(Int64), bool Function(int)>('sf_background_available');
   late final attach = library
       .lookupFunction<Pointer<NativeRecord> Function(Pointer<AttachInfo>), Pointer<NativeRecord> Function(Pointer<AttachInfo>)>('sf_attach');
   late final detach = library.lookupFunction<Void Function(Int32), void Function(int)>('sf_detach');

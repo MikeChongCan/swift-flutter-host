@@ -107,6 +107,77 @@ struct LayoutIsolationTests {
         assertConfinedToSecondary(host, marker: "@overlay")
     }
 
+    @Test func conditionalOverlayStacksOnlyBranchesWithSeveralViews() throws {
+        struct Card: View {
+            let model: OverlayModel
+            var body: some View {
+                Text("Card").frame(width: 120, height: 60)
+                    .overlay(alignment: model.badge == "1" ? .topTrailing : .bottomLeading) {
+                        if model.showBadge {
+                            Text("One")
+                        } else {
+                            Text("Second")
+                            Text("Third")
+                        }
+                    }
+            }
+        }
+        let model = OverlayModel()
+        let host = TestHost(Card(model: model), size: CGSize(width: 120, height: 60))
+        let primary = try #require(host.view(withText: "Card"))
+        let first = try #require(host.view(withText: "One"))
+        #expect(first.absoluteFrame.maxX == 120 && first.absoluteFrame.minY == 0)
+        #expect(host.tracer.count(.listUpdate) { $0.contains("@overlay") } == 0)
+        model.showBadge = false
+        host.flush()
+        let second = try #require(host.view(withText: "Second"))
+        let third = try #require(host.view(withText: "Third"))
+        #expect(second.absoluteFrame.maxX == 120 && third.absoluteFrame.maxX == 120)
+        #expect(second.absoluteFrame.minY == 0 && third.absoluteFrame.minY == 0)
+        model.badge = "2"
+        host.flush()
+        #expect(second.absoluteFrame.minX == 0 && third.absoluteFrame.minX == 0)
+        #expect(second.absoluteFrame.maxY == 60 && third.absoluteFrame.maxY == 60)
+        model.showBadge = true
+        host.flush()
+        let last = try #require(host.view(withText: "One"))
+        #expect(last.absoluteFrame.minX == 0 && last.absoluteFrame.maxY == 60)
+        #expect(host.view(withText: "Card") === primary)
+    }
+
+    @Test func nestedBackgroundKeepsTheSelectedAlignment() throws {
+        struct Card: View {
+            let model: OverlayModel
+            var body: some View {
+                Text("Card").frame(width: 120, height: 60)
+                    .background(alignment: .bottomTrailing) {
+                        if model.showBadge {
+                            if model.badge == "1" {
+                                Text("One")
+                            } else {
+                                Text("Two")
+                                Text("Three")
+                            }
+                        }
+                    }
+            }
+        }
+        let model = OverlayModel()
+        let host = TestHost(Card(model: model), size: CGSize(width: 120, height: 60))
+        let card = try #require(host.view(withText: "Card"))
+        #expect(host.view(withText: "One")?.absoluteFrame.maxY == 60)
+        model.badge = "2"
+        host.flush()
+        for text in ["Two", "Three"] {
+            let layer = try #require(host.view(withText: text))
+            #expect(layer.absoluteFrame.maxX == 120 && layer.absoluteFrame.maxY == 60)
+        }
+        model.showBadge = false
+        host.flush()
+        #expect(host.view(withText: "Two") == nil && host.view(withText: "Three") == nil)
+        #expect(host.view(withText: "Card") === card)
+    }
+
     @Test func backgroundContentChangeDoesNotLeak() {
         let model = OverlayModel()
         let host = TestHost(BackgroundScreen(model: model))

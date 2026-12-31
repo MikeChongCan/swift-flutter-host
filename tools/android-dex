@@ -18,6 +18,8 @@ WORK = "androidx.work.WorkManagerInitializer"
 WORKER = ("android.content.Context", "androidx.work.WorkerParameters")
 BRIDGE = "dev.swift_host.BackgroundTransfers"
 TRANSFER = "dev.swift_host.BackgroundTransferWorker"
+TASK_BRIDGE = "dev.swift_host.BackgroundTasks"
+TASK_WORKER = "dev.swift_host.BackgroundTaskWorker"
 OCR = "dev.swift_host.OfflineText"
 
 
@@ -90,23 +92,26 @@ def manifest_classes(manifest):
     return names
 
 
-def check(manifest, classes, *, transfers=False, foreground_only=False, ocr=False):
+def check(manifest, classes, *, transfers=False, tasks=False, foreground_only=False, ocr=False):
     components = manifest_classes(manifest)
     constructors = dict.fromkeys(components, ())
     methods = {}
     errors = []
-    if transfers and WORK not in components:
+    if (transfers or tasks) and WORK not in components:
         errors.append(f"missing {WORK} in AndroidX Startup metadata")
     if foreground_only:
-        # The starter and Hello must not pay for the background transfer stack.
+        # The starter and Hello must not pay for either background bridge.
         for name in ((WORK,) if WORK in components else classes):
-            if name in (BRIDGE, TRANSFER) or name.startswith(("androidx.work.", "androidx.room.")):
+            if name in (BRIDGE, TRANSFER, TASK_BRIDGE, TASK_WORKER) or name.startswith(("androidx.work.", "androidx.room.")):
                 errors.append(f"unexpected {name} in foreground-only APK")
                 break
     if transfers or BRIDGE in classes or TRANSFER in classes:
         methods[BRIDGE] = ("attach", ("android.content.Context",), "void")
         constructors[TRANSFER] = WORKER
-    if transfers or TRANSFER in constructors or WORK in components or "androidx.work.impl.WorkDatabase" in classes:
+    if tasks or TASK_BRIDGE in classes or TASK_WORKER in classes:
+        methods[TASK_BRIDGE] = ("attach", ("android.content.Context",), "void")
+        constructors[TASK_WORKER] = WORKER
+    if TRANSFER in constructors or TASK_WORKER in constructors or WORK in components or "androidx.work.impl.WorkDatabase" in classes:
         constructors["androidx.work.impl.WorkDatabase_Impl"] = ()
         constructors["androidx.work.OverwritingInputMerger"] = ()
         if "androidx.work.impl.diagnostics.DiagnosticsReceiver" in components:
@@ -150,18 +155,21 @@ def check(manifest, classes, *, transfers=False, foreground_only=False, ocr=Fals
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("apk", type=Path)
-    mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--transfers", action="store_true", help="require the transfer bridge and WorkManager startup")
-    mode.add_argument("--foreground-only", action="store_true", help="reject the transfer bridge, WorkManager and Room")
+    parser.add_argument("--transfers", action="store_true", help="require the transfer bridge and WorkManager startup")
+    parser.add_argument("--tasks", action="store_true", help="require the scheduler bridge and WorkManager startup")
+    parser.add_argument("--foreground-only", action="store_true", help="reject background bridges, WorkManager and Room")
     parser.add_argument("--ocr", action="store_true", help="require the optional OCR bridge")
     args = parser.parse_args()
+    if args.foreground_only and (args.transfers or args.tasks):
+        parser.error("--foreground-only cannot be combined with --transfers or --tasks")
     analyzer = sdk_tool("apkanalyzer", "cmdline-tools/*/bin")
     dump = sdk_tool("dexdump", "build-tools/*")
     manifest = ET.fromstring(subprocess.check_output([analyzer, "manifest", "print", args.apk]))
     with zipfile.ZipFile(args.apk) as apk:
         classes = dex_classes(apk, dump)
         ocr = args.ocr or any(name.startswith("assets/tessdata/") for name in apk.namelist())
-    print("android-dex:", check(manifest, classes, transfers=args.transfers, foreground_only=args.foreground_only, ocr=ocr))
+    print("android-dex:", check(manifest, classes, transfers=args.transfers, tasks=args.tasks,
+                                 foreground_only=args.foreground_only, ocr=ocr))
 
 
 if __name__ == "__main__":

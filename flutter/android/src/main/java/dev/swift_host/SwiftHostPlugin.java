@@ -28,6 +28,8 @@ public final class SwiftHostPlugin implements FlutterPlugin, ActivityAware {
   // A plugin can attach before its Dart isolate runs, or outlive its graph.
   // Only Swift's selected engine owns the activity listeners and camera.
   private static SwiftHostPlugin selected;
+  @Nullable static java.util.function.LongConsumer taskSelection;
+  private long engineId;
   private Capture capture;
   private Transfers transfers;
   private SystemGestureExclusions systemGestures;
@@ -59,6 +61,7 @@ public final class SwiftHostPlugin implements FlutterPlugin, ActivityAware {
       next.startupNetworks = null;
     }
     selected = next;
+    if (taskSelection != null) taskSelection.accept(next == null ? -1 : next.engineId);
     if (next != null && next.activity != null) next.connect(next.activity);
   }
 
@@ -71,6 +74,7 @@ public final class SwiftHostPlugin implements FlutterPlugin, ActivityAware {
       throw new IllegalStateException("The Swift library must be loaded on the process's main thread");
     }
     StartupTrace.mark("engine_attach_begin");
+    engineId = binding.getFlutterEngine().getEngineId();
     SystemServices.context = binding.getApplicationContext();
     // Both process setup and native registration write process-wide environment values.
     // Leave a failed initialization retryable, but never rewrite them on reattach.
@@ -79,13 +83,14 @@ public final class SwiftHostPlugin implements FlutterPlugin, ActivityAware {
     if (!libraryReady) {
       StartupTrace.enableNative();
       SwiftLibraryLoader.load(binding.getApplicationContext(), libraryName(binding.getApplicationContext()));
-      try {
-        Class.forName("dev.swift_host.BackgroundTransfers")
-            .getDeclaredMethod("attach", Context.class).invoke(null, binding.getApplicationContext());
-      } catch (ClassNotFoundException disabled) {
-        // The host opted out. HostNet reports unsupportedURL on background requests.
-      } catch (ReflectiveOperationException error) {
-        throw new IllegalStateException("Cannot attach the background URLSession bridge", error);
+      for (String bridge : new String[] {"dev.swift_host.BackgroundTransfers", "dev.swift_host.BackgroundTasks"}) {
+        try {
+          Class.forName(bridge).getDeclaredMethod("attach", Context.class).invoke(null, binding.getApplicationContext());
+        } catch (ClassNotFoundException disabled) {
+          // Omitted by the host. Swift reports unsupportedURL or BGTaskScheduler.Error.unavailable.
+        } catch (ReflectiveOperationException error) {
+          throw new IllegalStateException("Cannot attach " + bridge, error);
+        }
       }
       libraryReady = true;
     }

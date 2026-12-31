@@ -8,8 +8,10 @@ background transfers, set `swiftHostBackgroundTransfers=true` in
 while transfers are pending. Existing projects that omit this property keep
 the bridge when they update the framework.
 
-Setting `swiftHostBackgroundTransfers=false` omits the bridge and its
-AndroidX WorkManager and Room dependencies, including the startup provider,
+Setting `swiftHostBackgroundTransfers=false` omits the transfer bridge.
+The [task scheduler](system-services.md) follows the same setting unless
+you set `swiftHostBackgroundTasks` separately. With both disabled, the
+host omits AndroidX WorkManager and Room, including the startup provider,
 boot receiver and background service permissions they add. Other plugins
 can still include them. Without the bridge, a background session logs a
 diagnostic and fails with `URLError.unsupportedURL`. Foreground sessions

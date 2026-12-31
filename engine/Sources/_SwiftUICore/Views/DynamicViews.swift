@@ -517,7 +517,7 @@ private final class ForEachElement<Data: RandomAccessCollection, ID: Hashable>: 
         guard let count = state?.staticCount, count > 1 else { return ViewList(element: first) }
         return ViewList(nodes: (0..<count).map { index in
             // The mapped child holds a use of the item while it is visible, even when the first row scrolls off.
-            let row = index == 0 ? first : first.mapped(in: source.parent) { [self] _, _ in
+            let row = index == 0 ? first : first.mapped { [self] _ in
                 guard let rows, rows.indices.contains(index) else {
                     runtimeWarning("ForEach: the static content changed its number of rows")
                     return ViewListElement { $0.makeUnary(list: ViewList(nodes: [])) }

@@ -198,7 +198,15 @@ jobs:
       - run: bash tests/backup/check.sh
       - run: bash tests/system-gestures/check.sh
       - run: bash tests/tools/android_attach_test.sh
+      - run: bash tests/tools/android_background_test.sh
+      - run: python3 tests/tools/android_launcher_test.py
+      - run: bash tests/tools/android_permission_test.sh
+      - run: bash tests/tools/android_transfers_test.sh
       - run: bash tests/tools/android_network_test.sh
+      - name: Notification dates across calendar and time zone changes
+        run: |
+          javac -d "$RUNNER_TEMP" flutter/android/src/main/java/dev/swift_host/NotificationRecurrence.java tests/tools/NotificationRecurrenceTest.java
+          java -cp "$RUNNER_TEMP" dev.swift_host.NotificationRecurrenceTest
       - id: products
         uses: ./.github/actions/compiled
         with: { phase: restore }
@@ -269,7 +277,7 @@ jobs:
         with: { kind: gradle, phase: restore }
       - run: tools/android-apk tests/gate0/app release
       - name: Check manifest classes and reflected constructors after shrinking
-        run: tools/android-dex --transfers --ocr tests/gate0/app/build/app/outputs/flutter-apk/app-release.apk
+        run: tools/android-dex --transfers --tasks --ocr tests/gate0/app/build/app/outputs/flutter-apk/app-release.apk
       - name: The app's Swift library is in the APK
         run: unzip -l tests/gate0/app/build/app/outputs/flutter-apk/app-release.apk | grep lib/arm64-v8a/libgate0.so
       - uses: ./.github/actions/dependencies
@@ -517,7 +525,7 @@ jobs:
         working-directory: ${{ runner.temp }}/check
         run: |
           framework/tools/android-apk consumer/app release
-          framework/tools/android-dex --transfers --ocr consumer/app/build/app/outputs/flutter-apk/app-release.apk
+          framework/tools/android-dex --transfers --tasks --ocr consumer/app/build/app/outputs/flutter-apk/app-release.apk
           unzip -l consumer/app/build/app/outputs/flutter-apk/app-release.apk | grep lib/arm64-v8a/libgate0.so
 
       - name: Limit hello release APK growth to five percent
@@ -544,7 +552,7 @@ jobs:
               cd "$work"
               bash "$GITHUB_WORKSPACE/.github/check-android" 0 "$target"
               framework/tools/android-apk consumer/app release
-              framework/tools/android-dex --transfers --ocr consumer/app/build/app/outputs/flutter-apk/app-release.apk
+              framework/tools/android-dex --transfers --tasks --ocr consumer/app/build/app/outputs/flutter-apk/app-release.apk
               unzip -l consumer/app/build/app/outputs/flutter-apk/app-release.apk | grep -F "lib/$abi/libgate0.so"
             )
           done

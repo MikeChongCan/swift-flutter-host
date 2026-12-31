@@ -76,13 +76,30 @@ class DexTest(unittest.TestCase):
 
     def test_foreground_starter_excludes_the_bridge_and_work_database(self):
         check(self.app, self.classes, foreground_only=True)
-        for name in (tool["TRANSFER"], tool["BRIDGE"], database, "androidx.room.RoomDatabase"):
+        for name in (tool["TRANSFER"], tool["BRIDGE"], "dev.swift_host.BackgroundTasks",
+                     "dev.swift_host.BackgroundTaskWorker", database, "androidx.room.RoomDatabase"):
             with self.subTest(name=name), self.assertRaisesRegex(ValueError, "unexpected " + name):
                 check(self.app, {**self.classes, name: concrete()}, foreground_only=True)
         self.enable_work()
         check(self.app, self.classes, transfers=True)
         with self.assertRaisesRegex(ValueError, "unexpected " + tool["WORK"]):
             check(self.app, self.classes, foreground_only=True)
+
+    def test_scheduler_without_transfers(self):
+        with self.assertRaisesRegex(ValueError, "Startup metadata"):
+            check(self.app, self.classes, tasks=True)
+        self.enable_work()
+        del self.classes[tool["BRIDGE"]], self.classes[tool["TRANSFER"]]
+        with self.assertRaisesRegex(ValueError, "BackgroundTasks"):
+            check(self.app, self.classes, tasks=True)
+        self.classes["dev.swift_host.BackgroundTasks"] = bridge()
+        with self.assertRaisesRegex(ValueError, "BackgroundTaskWorker"):
+            check(self.app, self.classes)
+        self.classes["dev.swift_host.BackgroundTaskWorker"] = concrete(*tool["WORKER"])
+        check(self.app, self.classes, tasks=True)
+        self.classes["dev.swift_host.BackgroundTaskWorker"] = concrete()
+        with self.assertRaisesRegex(ValueError, "WorkerParameters"):
+            check(self.app, self.classes)
 
     def test_database_present_but_constructor_removed(self):
         self.enable_work()

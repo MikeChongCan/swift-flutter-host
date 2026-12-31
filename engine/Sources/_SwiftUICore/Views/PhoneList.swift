@@ -227,16 +227,18 @@ struct _PhoneListRow: ViewModifier {
                                       bottomTrailingRadius: bottom, topTrailingRadius: top)
     }
 
-    @ViewBuilder func body(content: Content) -> some View {
+    func body(content: Content) -> some View {
+        // A margin can change while the keyboard is composing. Switching
+        // branches here would replace the field and lose its input session.
         let margins = row.sectionMargins
-        if margins.leading != nil || margins.trailing != nil {
-            let defaults = row.outerMargins
-            sectionElement(content)
-                .padding(EdgeInsets(leading: margins.leading.map { $0 - defaults.leading } ?? 0,
-                                    trailing: margins.trailing.map { $0 - defaults.trailing } ?? 0))
-        } else {
-            sectionElement(content)
-        }
+        let defaults = row.outerMargins
+        let bottom = row.role == .row && end && row.position.next != .footer ? sectionBottom(default: 0) : 0
+        return sectionElement(content).padding(EdgeInsets(
+            top: row.role == .row ? firstGap : 0,
+            leading: margins.leading.map { $0 - defaults.leading } ?? 0,
+            bottom: bottom,
+            trailing: margins.trailing.map { $0 - defaults.trailing } ?? 0
+        ))
     }
 
     @ViewBuilder private func sectionElement(_ content: Content) -> some View {
@@ -266,12 +268,7 @@ struct _PhoneListRow: ViewModifier {
         case .accessory:
             content.frame(maxWidth: .infinity)
         case .row:
-            let cell = cell(content).padding(.top, firstGap)
-            if end && row.position.next != .footer && row.sectionMargins.bottom != nil {
-                cell.padding(.bottom, sectionBottom(default: 0))
-            } else {
-                cell
-            }
+            cell(content)
         }
     }
 

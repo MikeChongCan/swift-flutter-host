@@ -18,6 +18,8 @@ dev_dependencies:
     sdk: flutter
 
 flutter:
+  # Tell Flutter to diagnose consuming apps that omit the selection toolbar icons.
+  uses-material-design: true
   shaders:
     - shaders/plus_darker.frag
     - shaders/binary_coverage.frag

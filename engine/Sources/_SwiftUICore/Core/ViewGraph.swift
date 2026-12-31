@@ -84,8 +84,18 @@ public final class ViewGraph: AttributeGraphDelegate {
     /// The `UIWindow` of this graph.
     public var _window: AnyObject?
 
+    // A background launch must construct the app and its delegate, but has no
+    // scene to connect, display, or restore. Scope this to the host's factory.
+    private static var backgroundLaunch = false
+    @_spi(FlutterBackend) public static func forBackgroundTask(_ make: () -> ViewGraph) -> ViewGraph {
+        let old = backgroundLaunch
+        backgroundLaunch = true
+        defer { backgroundLaunch = old }
+        return make()
+    }
+
     public init<Root: View>(rootView: Root, backend: any RenderBackend, environment: EnvironmentValues = EnvironmentValues(), proposedSize: ProposedViewSize = .unspecified, _isWindow: Bool = true) {
-        self._isWindow = _isWindow
+        self._isWindow = _isWindow && !Self.backgroundLaunch
         rootSubgraph = Subgraph(graph: graph)
         renderer = Renderer(backend: backend, tracer: tracer)
         let clock = self.clock
@@ -94,6 +104,7 @@ public final class ViewGraph: AttributeGraphDelegate {
         proposal = Attribute(rootSubgraph, value: proposedSize, isEqual: { $0 == $1 })
         safeAreas = Attribute(rootSubgraph, value: SafeAreas(), isEqual: { $0 == $1 })
         var rootEnvironment = environment
+        if Self.backgroundLaunch { rootEnvironment.scenePhase = .background }
         rootEnvironment.interfaceFamily = backend.interfaceFamily
         rootEnvironment.automaticButtonStyle = backend.automaticButtonStyle
         rootEnvironment[DefaultTextFontKey.self] = backend.defaultTextFont
@@ -142,7 +153,7 @@ public final class ViewGraph: AttributeGraphDelegate {
         // Finish its delegate launch before exposing the first window.
         if _isWindow { AppRuntime.finishLaunching() }
         Self.graphs = Self.graphs.filter { $0.graph != nil } + [Weak(graph: self)]
-        if _isWindow { Self._willShowWindow?(self) }
+        if self._isWindow { Self._willShowWindow?(self) }
 
         let root = Attribute<Root>(rootSubgraph, value: rootView)
         root.label = "root view"

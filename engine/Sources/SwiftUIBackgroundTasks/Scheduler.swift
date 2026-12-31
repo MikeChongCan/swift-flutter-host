@@ -96,7 +96,7 @@ public class BGTask: NSObject, @unchecked Sendable {
         }
     }
 
-    fileprivate func expire() {
+    fileprivate func expire(delivered: @escaping @Sendable () -> Void) {
         let action: (@Sendable () -> Void)? = lock.withLock {
             guard finish != nil else { return nil }
             finish = nil
@@ -104,7 +104,14 @@ public class BGTask: NSObject, @unchecked Sendable {
             defer { expiration = nil }
             return expiration
         }
-        if let action { queue.async(execute: action) }
+        if let action {
+            queue.async {
+                action()
+                delivered()
+            }
+        } else {
+            delivered()
+        }
     }
 }
 
@@ -114,13 +121,25 @@ public final class BGProcessingTask: BGTask, @unchecked Sendable {}
 /// Android keeps pending requests in WorkManager. Launch registrations and
 /// active tasks belong to the process and survive activity replacement.
 public final class BGTaskScheduler: NSObject, @unchecked Sendable {
-    public struct Error: Swift.Error, CustomNSError, Sendable {
+    public static let errorDomain = "BGTaskSchedulerErrorDomain"
+
+    public struct Error: Swift.Error, CustomNSError, Hashable, Sendable {
         public enum Code: Int, Sendable {
             case unavailable = 1
             case tooManyPendingTaskRequests = 2
             case notPermitted = 3
+            case immediateRunIneligible = 4
+
+            public static func ~= (pattern: Code, value: any Swift.Error) -> Bool {
+                let error = value as NSError
+                return error.domain == BGTaskScheduler.errorDomain && error.code == pattern.rawValue
+            }
         }
-        public static var errorDomain: String { "BGTaskSchedulerErrorDomain" }
+        public static let unavailable = Code.unavailable
+        public static let tooManyPendingTaskRequests = Code.tooManyPendingTaskRequests
+        public static let notPermitted = Code.notPermitted
+        public static let immediateRunIneligible = Code.immediateRunIneligible
+        public static var errorDomain: String { BGTaskScheduler.errorDomain }
         public var errorCode: Int { code.rawValue }
         public let code: Code
         public init(_ code: Code) { self.code = code }
@@ -251,8 +270,8 @@ public final class BGTaskScheduler: NSObject, @unchecked Sendable {
         return added
     }
 
-    @_spi(FlutterBackend) public func expire(token: String) {
+    @_spi(FlutterBackend) public func expire(token: String, delivered: @escaping @Sendable () -> Void = {}) {
         let task = lock.withLock { running.removeValue(forKey: token) }
-        task?.expire()
+        if let task { task.expire(delivered: delivered) } else { delivered() }
     }
 }

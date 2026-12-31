@@ -5,7 +5,7 @@ let androidModules: [Target.Dependency] = Context.environment["SWIFTUI_CROSS_COM
     ? [.product(name: "dnssd", package: "SwiftUI"), .product(name: "Network", package: "SwiftUI"), .product(name: "OSLog", package: "SwiftUI"), .product(name: "AVFoundation", package: "SwiftUI"), .product(name: "ImageIO", package: "SwiftUI"), .product(name: "PDFKit", package: "SwiftUI"), .product(name: "Vision", package: "SwiftUI"), .product(name: "Security", package: "SwiftUI", condition: .when(platforms: [.android]))] : []
 let androidDeviceServices: [Target.Dependency] = Context.environment["SWIFTUI_CROSS_COMPILE"] == "android"
     ? [.product(name: "AudioToolbox", package: "SwiftUI"), .product(name: "LocalAuthentication", package: "SwiftUI"),
-       .product(name: "SwiftUIPortability", package: "SwiftUI")] : []
+       .product(name: "BackgroundTasks", package: "SwiftUI"), .product(name: "SwiftUIPortability", package: "SwiftUI")] : []
 
 let package = Package(
     name: "gate0",

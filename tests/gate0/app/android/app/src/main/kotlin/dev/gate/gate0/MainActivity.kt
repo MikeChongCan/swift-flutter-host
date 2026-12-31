@@ -20,6 +20,8 @@ import io.flutter.embedding.android.FlutterView
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
+private const val REPLACE = "dev.gate.gate0.REPLACE"
+
 class MainActivity : FlutterActivity() {
     private var connection: InputConnection? = null
     private var engine = 0
@@ -58,7 +60,9 @@ class MainActivity : FlutterActivity() {
                 "replace" -> {
                     result.success(null)
                     replaced = this
-                    startActivity(Intent(this, MainActivity::class.java).apply {
+                    // Put a private activity on top so singleTop starts a new MainActivity.
+                    startActivity(Intent(this, CoverActivity::class.java).apply {
+                        action = REPLACE
                         if (intent.getStringExtra("cold") == "session2") putExtra("cold", "session2")
                     })
                 }
@@ -204,10 +208,17 @@ class MainActivity : FlutterActivity() {
     }
 }
 
-/** Covers the app for a time. */
+/** Covers the app for a time or starts the next activity in an engine replacement check. */
 class CoverActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (intent.action == REPLACE) {
+            val next = Intent(this, MainActivity::class.java)
+            intent.getStringExtra("cold")?.let { next.putExtra("cold", it) }
+            startActivity(next)
+            finish()
+            return
+        }
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         Handler(Looper.getMainLooper()).postDelayed({ finish() }, intent.getIntExtra("milliseconds", 1000).toLong())
     }

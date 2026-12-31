@@ -1,6 +1,7 @@
 import 'dart:ffi' hide Size;
 import 'dart:io';
 
+import 'package:flutter/gestures.dart' show kTouchSlop;
 import 'package:flutter/services.dart' show MethodCall;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -9,7 +10,7 @@ import 'package:swift_host/swift_host.dart';
 
 void main() {
   final path = Platform.environment['GATE0_LIBRARY'];
-  testWidgets('Flutter lifts a Swift selection, paints a preview and delivers an Android clip', (tester) async {
+  testWidgets('Flutter lifts a Swift selection on the first drag, paints a preview and delivers an Android clip', (tester) async {
     SwiftHostBinding.acceptTestBinding();
     final library = DynamicLibrary.open(path!);
     final native = NativeLibrary(library);
@@ -40,6 +41,28 @@ void main() {
       return MatrixUtils.transformPoint(node.toScene, node.frame.size.center(Offset.zero));
     }
     expect(label('Received 2 shared items'), isNotNull);
+
+    // Android's draganddrop command holds the finger before sending a move.
+    // The Flutter timer can still be pending when both events reach Dart.
+    expect(await host.transfers.receive(const MethodCall('longPressTimeout', 400)), isTrue);
+    const downTime = Duration(seconds: 1);
+    final start = center('One'), drop = center('Four');
+    final firstMove = Offset.lerp(start, drop, 0.16)!;
+    expect((firstMove - start).distance, greaterThan(kTouchSlop));
+    final finger = await tester.createGesture();
+    await finger.down(start, timeStamp: downTime);
+    await finger.moveTo(firstMove, timeStamp: downTime + const Duration(milliseconds: 400));
+    expect(host.scene.localDrag.value, isNotNull);
+    await finger.moveTo(drop, timeStamp: downTime + const Duration(seconds: 2));
+    await frame();
+    expect(host.scene.localDrag.value?.$2, isNotNull);
+    await finger.up(timeStamp: downTime + const Duration(milliseconds: 2500));
+    await frame();
+    expect(label('One, Two, Four'), isNotNull);
+    expect(label('One'), isNull);
+    expect(label('Three'), isNotNull);
+    expect(host.scene.localDrag.value, isNull);
+
     final preview = await tester.startGesture(center('Drag this preview'));
     await tester.pump(const Duration(milliseconds: 550));
     await frame();
@@ -48,18 +71,6 @@ void main() {
     await preview.cancel();
     await frame();
     expect(label('Lifted note'), isNull);
-
-    final finger = await tester.startGesture(center('Two'));
-    await tester.pump(const Duration(milliseconds: 550));
-    await finger.moveTo(center('Four'));
-    await frame();
-    expect(host.scene.localDrag.value?.$2, isNotNull);
-    await finger.up();
-    await frame();
-    expect(label('One, Two, Four'), isNotNull);
-    expect(label('One'), isNull);
-    expect(label('Three'), isNotNull);
-    expect(host.scene.localDrag.value, isNull);
 
     final point = center('Drop here') * host.scene.pixelRatio;
     final at = {'x': point.dx, 'y': point.dy};

@@ -11,3 +11,6 @@ dependencies:
     sdk: flutter
   swift_host:
     path: ../../../flutter
+
+flutter:
+  uses-material-design: true

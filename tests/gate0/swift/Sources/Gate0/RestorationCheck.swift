@@ -26,7 +26,7 @@ struct RestorationCheck: View {
             observed = true
             let process = ProcessInfo.processInfo.processIdentifier
             guard previous != 0, previous != process else {
-                sf_log("GATE restore info prepare, background, end the process, reopen from Recents")
+                sf_log("GATE restore info prepare, background, end the process, reopen from the launcher or Recents")
                 return
             }
             let matches = path == [42] && draft == "Saved draft"
