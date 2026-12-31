@@ -119,6 +119,7 @@ struct SectionHeaderScreen: View {
     @State private var open = true
     @State private var extra = true
     @State private var pins = 0
+    @State private var revised = false
 
     var body: some View {
         VStack {
@@ -129,14 +130,20 @@ struct SectionHeaderScreen: View {
                 Section(isExpanded: $open) {
                     Text("Watercolour")
                 } header: {
-                    Text("Finished")
+                    if revised {
+                        Text("Done 3").accessibilityIdentifier("done-header")
+                    } else {
+                        Text("Done 2").accessibilityIdentifier("done-header")
+                    }
                 }
                 Section(isExpanded: $extra) {
                     Text("Sketchbook")
                 } header: {
                     HStack {
-                        Text("Waiting")
+                        Text("Waiting").accessibilityIdentifier("waiting-header")
                         Button("Pin") { pins += 1 }
+                        Button("Add") { revised.toggle() }
+                            .accessibilityIdentifier("add-action")
                     }
                 }
             }

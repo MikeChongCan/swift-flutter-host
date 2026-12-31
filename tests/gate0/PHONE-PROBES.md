@@ -20,6 +20,17 @@ While **Tools** is open, the first tap on **Next** closes the menu. The second o
 
 With **Callout** open, tapping **Next** just closes the popover. Inside the reopened popover, **Change page** pushes **Page 3** without moving the popover. **Close callout** leaves **Page 3** visible. Expect `GATE menu-navigation DONE 9/9`.
 
+## `section-header`
+
+Expect 6/6 or 7/7 with an active Android accessibility provider. The probe
+finds the current heading by `done-header` in the Flutter semantics tree and
+touches its center to close and reopen the section. It then touches the
+separate `add-action` button in `waiting-header`. The first title changes
+from Done 2 to Done 3. The probe finds `done-header` again and closes it.
+The second section stays open. With a provider it also checks the three
+Android resource names and click actions. The final heading remains on
+screen for inspection.
+
 ## `row-actions`
 
 The first row has two buttons and a tappable title. Expect three separate, nonoverlapping targets in order, **Finish Oak**, **Oak** and **Pin Oak**. The next button says **Collection** once. Only the two standalone symbols speak **Stack Of Rectangles** and **Go Down**. The sample uses English.

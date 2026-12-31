@@ -40,7 +40,7 @@ void main() {
       expect(shows(expected), isTrue, reason: 'tap at $point should show $expected');
     }
 
-    final title = text('Finished');
+    final title = text('Done 2');
     final chevron = nodes.where((node) => node.kind == NodeKind.symbol).map(bounds).firstWhere(
       (rect) => (rect.center.dy - title.center.dy).abs() < 2,
     );
@@ -64,6 +64,7 @@ void main() {
       final node = spoken().singleWhere((n) => n.label == name);
       final data = node.getSemanticsData();
       expect(node.label, name);
+      expect(data.identifier, name == 'Waiting' ? 'waiting-header' : 'done-header');
       expect(data.flagsCollection.isHeader, isTrue);
       expect(data.flagsCollection.isButton, isTrue);
       expect(data.hasAction(SemanticsAction.tap), isTrue);
@@ -72,11 +73,11 @@ void main() {
       return node;
     }
 
-    final disclosure = header('Finished');
+    final disclosure = header('Done 2');
     disclosure.owner!.performAction(disclosure.id, SemanticsAction.tap);
     await draw();
     expect(shows('Open'), isTrue);
-    header('Finished');
+    header('Done 2');
     expect(spoken().any((node) => node.label == 'Expand' || node.label == 'Collapse'), isFalse);
 
     await tap(Offset(middle.dx, title.center.dy - 21), 'Closed');
@@ -90,6 +91,18 @@ void main() {
     await draw();
     expect(shows('Pins 2'), isTrue);
     expect(shows('Visible'), isTrue);
+    final add = spoken().singleWhere((n) => n.getSemanticsData().identifier == 'add-action');
+    expect(add.label, 'Add');
+    expect(add.getSemanticsData().flagsCollection.isHeader, isFalse);
+    add.owner!.performAction(add.id, SemanticsAction.tap);
+    await draw();
+    expect(shows('Visible'), isTrue);
+    header('Done 3');
+    final rebuilt = spoken().singleWhere((n) => n.getSemanticsData().identifier == 'done-header');
+    rebuilt.owner!.performAction(rebuilt.id, SemanticsAction.tap);
+    await draw();
+    expect(shows('Closed'), isTrue);
+    header('Done 3');
     await tap(text('Waiting').center, 'Hidden');
     expect(shows('Pins 2'), isTrue);
     expect(host.scene.reports, isEmpty);

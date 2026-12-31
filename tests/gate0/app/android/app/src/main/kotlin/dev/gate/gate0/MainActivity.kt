@@ -102,6 +102,7 @@ class MainActivity : FlutterActivity() {
                 node.getBoundsInParent(parent)
                 mapOf(
                     "id" to id,
+                    "identifier" to node.viewIdResourceName,
                     "screen" to listOf(screen.left, screen.top, screen.right, screen.bottom),
                     "parent" to listOf(parent.left, parent.top, parent.right, parent.bottom),
                     "visible" to node.isVisibleToUser,

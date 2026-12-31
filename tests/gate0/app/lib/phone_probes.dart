@@ -27,6 +27,7 @@ final phoneProbes = <String, Future<void> Function()>{
   'stress-rotation': () => _stress('stress-rotation', TestScene.stressRotation, _stressRotation),
   'mask-bounds': () => _run('mask-bounds', TestScene.maskBounds, _maskBounds),
   'menu-navigation': () => _run('menu-navigation', TestScene.menuNavigation, _menuNavigation),
+  'section-header': () => _run('section-header', TestScene.sectionHeader, _sectionHeader),
   'row-actions': () => _run('row-actions', TestScene.rowActions, _rowActions),
   'field-bounds': () => _run('field-bounds', TestScene.fieldBounds, _fields),
   'large-title': () => _run('large-title', TestScene.largeTitle, _largeTitle),
@@ -72,24 +73,30 @@ const _platform = MethodChannel('gate0');
 const _fieldIDs = ['gate-name', 'gate-code'];
 typedef _EditorBounds = ({int id, Rect screen, Rect parent, bool focused, bool secure});
 
-Map<String, _EditorBounds> _semanticsBounds(RenderView view) {
+void _visitBounds(RenderView view, void Function(SemanticsNode node, Rect screen, Rect parent) inspect) {
   final root = view.owner?.semanticsOwner?.rootSemanticsNode;
-  final fields = <String, _EditorBounds>{};
   void visit(SemanticsNode node, Matrix4 previous, Rect parent) {
     final transform = node.transform == null ? previous : previous.multiplied(node.transform!);
     final rect = MatrixUtils.transformRect(transform, node.rect);
-    final data = node.getSemanticsData(), flags = data.flagsCollection;
-    if (_fieldIDs.contains(data.identifier) && flags.isTextField && !flags.isHidden) {
-      if (fields.containsKey(data.identifier)) throw StateError('duplicate editor ${data.identifier}');
-      fields[data.identifier] = (id: node.id, screen: rect, parent: rect.shift(-parent.topLeft),
-        focused: flags.isFocused == Tristate.isTrue, secure: flags.isObscured);
-    }
+    inspect(node, rect, parent);
     node.visitChildren((child) {
       visit(child, transform, rect);
       return true;
     });
   }
   if (root != null) visit(root, Matrix4.identity(), Rect.zero);
+}
+
+Map<String, _EditorBounds> _semanticsBounds(RenderView view) {
+  final fields = <String, _EditorBounds>{};
+  _visitBounds(view, (node, rect, parent) {
+    final data = node.getSemanticsData(), flags = data.flagsCollection;
+    if (_fieldIDs.contains(data.identifier) && flags.isTextField && !flags.isHidden) {
+      if (fields.containsKey(data.identifier)) throw StateError('duplicate editor ${data.identifier}');
+      fields[data.identifier] = (id: node.id, screen: rect, parent: rect.shift(-parent.topLeft),
+        focused: flags.isFocused == Tristate.isTrue, secure: flags.isObscured);
+    }
+  });
   return fields;
 }
 
@@ -203,6 +210,76 @@ Future<void> _menuNavigation(SwiftHost host, _Check check) async {
   check('anchor', gate.shows('Page 3') && !before.isEmpty && _matches(before, after), 'before=$before after=$after');
   await tap('Close callout');
   check('close', gate.shows('Page 3') && !gate.shows('Close callout'), snapshot());
+}
+
+// Resolve the current semantics node for every tap. A rebuilt title can
+// have a different node number while retaining its public identifier.
+Future<void> _sectionHeader(SwiftHost host, _Check check) async {
+  final binding = WidgetsBinding.instance;
+  final semantics = binding.ensureSemantics();
+  final view = binding.renderViews.single;
+  ({SemanticsNode node, Rect screen}) find(String identifier) {
+    final hits = <({SemanticsNode node, Rect screen})>[];
+    _visitBounds(view, (node, screen, _) {
+      final data = node.getSemanticsData();
+      if (data.identifier == identifier && !data.flagsCollection.isHidden) hits.add((node: node, screen: screen));
+    });
+    if (hits.length != 1) throw StateError('$identifier matched ${hits.length} nodes');
+    return hits.single;
+  }
+
+  bool heading(String id, String title) {
+    final hit = find(id);
+    final data = hit.node.getSemanticsData(), flags = data.flagsCollection;
+    return hit.node.label == title && flags.isHeader && flags.isButton && data.hasAction(SemanticsAction.tap) &&
+        hit.screen.height / view.flutterView.devicePixelRatio >= 44 - .01;
+  }
+
+  Future<void> tap(String identifier, String expected) async {
+    final hit = find(identifier), center = hit.screen.center;
+    if (hit.screen.isEmpty) throw StateError('No bounds for $identifier');
+    await gate.script([{'do': 'touch', 'x': center.dx, 'y': center.dy}]);
+    for (var frame = 0; frame < 60; frame++) {
+      await gate.frame();
+      if (gate.shows(expected)) {
+        await gate.frame();
+        return;
+      }
+    }
+    throw StateError('No "$expected" after touching $identifier');
+  }
+
+  try {
+    await gate.frame();
+    check('open', heading('done-header', 'Done 2') && gate.shows('Open'), find('done-header').screen);
+    await tap('done-header', 'Closed');
+    check('closed', heading('done-header', 'Done 2') && gate.shows('Closed'), find('done-header').screen);
+    await tap('done-header', 'Open');
+    check('reopened', heading('done-header', 'Done 2') && gate.shows('Open'), find('done-header').screen);
+
+    final add = find('add-action').node;
+    check('separate', heading('waiting-header', 'Waiting') && add.label == 'Add' &&
+        add.getSemanticsData().hasAction(SemanticsAction.tap), find('add-action').screen);
+    await tap('add-action', 'Done 3');
+    check('rebuilt', heading('done-header', 'Done 3') && gate.shows('Visible') && gate.shows('Open'),
+        find('done-header').screen);
+    await tap('done-header', 'Closed');
+    check('rebuilt-tap', heading('done-header', 'Done 3') && gate.shows('Closed') && gate.shows('Visible') &&
+        host.scene.reports.isEmpty, find('done-header').screen);
+
+    const ids = ['done-header', 'waiting-header', 'add-action'];
+    final expected = {for (final id in ids) find(id).node.id: id};
+    final native = await _platform.invokeMapMethod<String, dynamic>('accessibilityNodes', expected.keys.toList());
+    if (native != null) {
+      final nodes = (native['nodes'] as List).cast<Map>();
+      check('android', nodes.length == ids.length && nodes.every((n) =>
+          expected[n['id']] == n['identifier'] && n['click'] == true && n['visible'] == true), nodes);
+    } else {
+      gate.log('GATE section-header info Enable an Android accessibility service to check native nodes.');
+    }
+  } finally {
+    semantics.dispose();
+  }
 }
 
 Future<void> _rowActions(SwiftHost host, _Check check) async {
