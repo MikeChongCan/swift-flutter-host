@@ -90,6 +90,68 @@ extension ViewModifier where Body == Never {
     }
 }
 
+/// A publisher and its action follow the lifetime of the displayed content.
+public struct SubscriptionView<PublisherType: Publisher, Content: View>: View where PublisherType.Failure == Never {
+    public var content: Content
+    public var publisher: PublisherType
+    public var action: @MainActor (PublisherType.Output) -> Void
+
+    public init(content: Content, publisher: PublisherType, action: @escaping @MainActor (PublisherType.Output) -> Void) {
+        self.content = content
+        self.publisher = publisher
+        self.action = action
+    }
+
+    public var body: some View { content.onReceive(publisher, perform: action) }
+}
+
+public struct _ReceiveModifier<P: Publisher>: ViewModifier where P.Failure == Never {
+    let publisher: P
+    let action: @MainActor (P.Output) -> Void
+    public typealias Body = Never
+
+    public static func _makeView(modifier: _GraphValue<Self>, inputs: _ViewInputs, body: @escaping @MainActor (_ViewInputs) -> _ViewOutputs) -> _ViewOutputs {
+        observe(modifier.attribute, host: inputs.host, subgraph: inputs.subgraph, depth: inputs.depth)
+        return body(inputs)
+    }
+
+    public static func _makeViewList(modifier: _GraphValue<Self>, inputs: _ViewListInputs, body: @escaping @MainActor (_ViewListInputs) -> _ViewListOutputs) -> _ViewListOutputs {
+        let host = inputs.host, depth = inputs.depth
+        return makeListPresence(modifier: modifier, inputs: inputs, list: body(inputs).list) { [unowned host] subgraph in
+            observe(modifier.attribute, host: host, subgraph: subgraph, depth: depth)
+        }
+    }
+
+    private static func observe(_ source: Attribute<Self>, host: ViewGraph, subgraph: Subgraph, depth: Int) {
+        // Compare only the publisher. Rebuilding a closure must not replay
+        // a current value. Install the subscription before onAppear runs.
+        let stream = source.map(subgraph) { $0.publisher }
+        stream.order = depth
+        var active: LastValue<AnyCancellable>?
+        stream.onChange = { [weak source, weak host] publisher in
+            // A value may already be waiting on the main queue when we
+            // switch streams. Only the current connection can deliver it.
+            let connection = LastValue<AnyCancellable>()
+            active = connection
+            // Publishers can call back from any thread. An actor-isolated
+            // sink would assert before the queue check below.
+            connection.value = publisher.sink { @Sendable [weak connection, weak source, weak host] output in
+                // Combine does not constrain Output to Sendable. As with
+                // receive(on:), only the destination reads the delivered value.
+                nonisolated(unsafe) let value = output
+                let deliver: @MainActor () -> Void = {
+                    guard connection != nil, let host, let source, !source.isDestroyed else { return }
+                    AnyAttribute.withoutDependencies { source.value.action(value) }
+                    host.onNeedsUpdate?()
+                }
+                if isOnMainQueue { MainActor.assumeIsolated(deliver) } else { DispatchQueue.main.async(execute: deliver) }
+            }
+        }
+        stream.isEager = true
+        subgraph.onDestroy { active?.value?.cancel(); active = nil }
+    }
+}
+
 /// onChange(of:): an eager attribute that compares the value after each update and runs the action
 /// after the update completes.
 public struct _ValueActionModifier<Value: Equatable>: ViewModifier {

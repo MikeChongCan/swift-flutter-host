@@ -491,28 +491,6 @@ struct _MaskSourceEffect: PlatformEffectModifier {
     func effect(size: CGSize) -> DisplayEffect { .maskSource }
 }
 
-public struct _ReceiveModifier<P: Publisher>: ViewModifier where P.Failure == Never {
-    let publisher: P
-    let action: @MainActor (P.Output) -> Void
-    public typealias Body = Never
-
-    public static func _makeView(modifier: _GraphValue<Self>, inputs: _ViewInputs, body: @escaping @MainActor (_ViewInputs) -> _ViewOutputs) -> _ViewOutputs {
-        let source = modifier.attribute
-        let host = inputs.host
-        let publisher = AnyAttribute.withoutDependencies { source.value.publisher }
-        let cancellable = publisher.sink { [weak source, weak host] output in
-            let deliver: @MainActor () -> Void = {
-                guard let host, let source, !source.isDestroyed else { return }
-                AnyAttribute.withoutDependencies { source.value.action(output) }
-                host.onNeedsUpdate?()
-            }
-            if isOnMainQueue { MainActor.assumeIsolated(deliver) } else { DispatchQueue.main.async { MainActor.assumeIsolated(deliver) } }
-        }
-        inputs.subgraph.onDestroy { cancellable.cancel() }
-        return body(inputs)
-    }
-}
-
 /// The view a phase animator's content closure receives.
 /// Stand-in for the modified view in `phaseAnimator` / `Transition` bodies.
 public struct PlaceholderContentView<Value>: View {

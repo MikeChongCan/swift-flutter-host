@@ -119,6 +119,15 @@ For new local storage use [LocalData](local-data.md) on every platform. Off Appl
 
 Check [API status](API-STATUS.md) to see what compiles today and what Flutter draws without a report.
 
+## Receiving publisher values
+
+Use `onReceive` or `SubscriptionView(content:publisher:action:)` with a Combine
+publisher whose failure type is `Never`. The action runs on the main actor.
+A group subscribes once while it has visible content. Switching publishers
+disconnects the previous one and drops any of its queued values. Changing
+just the action keeps the subscription, so a current value does not replay
+on every view update.
+
 ## Navigation stacks
 
 The Flutter host updates horizontal and vertical size classes from the logical window size at launch
