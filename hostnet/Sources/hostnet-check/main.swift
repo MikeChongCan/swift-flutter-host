@@ -35,10 +35,22 @@ final class Recorder: NSObject, URLSessionDataDelegate, URLSessionDownloadDelega
     let calls = Box<[String]>([])
     let data = Box(Data())
     let done = Box(false)
+    let downloadURL = Box<URL?>(nil)
     let totalSent = Box<Int64>(0)
     var follow: @Sendable (URLRequest) -> URLRequest? = { $0 }
+    let redirectContext = Box<[(ObjectIdentifier, ObjectIdentifier?)]>([])
     var onRedirect: @Sendable (URLSessionTask) -> Void = { _ in }
     var newBody: @Sendable () -> InputStream? = { nil }
+    var deferDecision = false
+    typealias Decision = @Sendable (URLSession.ResponseDisposition) -> Void
+    let decision = Box<Decision?>(nil)
+    func takeDecision() async throws -> Decision {
+        for _ in 0..<250 {
+            if let answer = decision.with({ value in defer { value = nil }; return value }) { return answer }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        throw Failed(description: "missing response decision")
+    }
     var disposition = URLSession.ResponseDisposition.allow
     var onData: @Sendable (URLSessionDataTask) -> Void = { _ in }
     func note(_ text: String) { calls.with { $0.append(text) } }
@@ -46,6 +58,7 @@ final class Recorder: NSObject, URLSessionDataDelegate, URLSessionDownloadDelega
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
                     completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
         note("redirect \(response.statusCode)")
+        redirectContext.with { $0.append((ObjectIdentifier(session), OperationQueue.current.map(ObjectIdentifier.init))) }
         onRedirect(task)
         completionHandler(follow(request))
     }
@@ -60,13 +73,15 @@ final class Recorder: NSObject, URLSessionDataDelegate, URLSessionDownloadDelega
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
                     completionHandler: @escaping @Sendable (URLSession.ResponseDisposition) -> Void) {
         note("response \((response as! HTTPURLResponse).statusCode)")
-        completionHandler(disposition)
+        if deferDecision { decision.with { $0 = completionHandler } }
+        else { completionHandler(disposition) }
     }
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) { self.data.with { $0.append(data) }; onData(dataTask) }
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytesWritten: Int64, totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
         if totalBytesWritten == totalBytesExpectedToWrite { note("wrote \(totalBytesWritten)") }
     }
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
+        downloadURL.with { $0 = location }
         note("file \((try? Data(contentsOf: location).count) ?? -1)")
     }
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
@@ -528,6 +543,160 @@ check("timeouts") {
     try await expect(total == .timedOut, "\(String(describing: total))")
     return "idle \(idleTime), whole request"
 }
+#if !os(Windows)
+check("release-delegate") {
+    let calls: Box<[String]>
+    weak var held: Recorder?
+    let session: URLSession
+    do {
+        let policy = Recorder()
+        calls = policy.calls
+        held = policy
+        session = URLSession(configuration: .ephemeral, delegate: policy, delegateQueue: nil)
+    }
+    try await expect(held != nil, "delegate released before invalidation")
+    _ = try await session.data(from: url("/echo"))
+    session.finishTasksAndInvalidate()
+    for _ in 0..<150 where held != nil { try await Task.sleep(for: .milliseconds(10)) }
+    let released = held == nil
+    withExtendedLifetime(session) {}
+    try await expect(released && calls.now == ["invalid"], "released \(released), calls \(calls.now)")
+    return "a retained invalid session releases its delegate"
+}
+check("decision-cancel") {
+    var failures: [String] = []
+    for mode in ["stream", "buffered", "task"] {
+        let delegate = Recorder(), session = fresh({ _ in }, delegate)
+        delegate.deferDecision = true
+        let task = session.dataTask(with: url(mode == "buffered" ? "/echo" : "/stream?n=12&ms=60"))
+        task.resume()
+        let allow = try await delegate.takeDecision()
+        // The short reply can finish on the wire before the decision.
+        if mode == "buffered" { try await Task.sleep(for: .milliseconds(50)) }
+        if mode == "task" {
+            task.cancel()
+            session.finishTasksAndInvalidate()
+        } else { session.invalidateAndCancel() }
+        try await Task.sleep(for: .milliseconds(50))
+        let ended = delegate.done.now
+        allow(.allow)
+        for _ in 0..<250 where !delegate.done.now { try await Task.sleep(for: .milliseconds(10)) }
+        if ended || delegate.calls.now != ["response 200", "end -999", "invalid"] || !delegate.data.now.isEmpty {
+            failures.append("\(mode) ended early \(ended), \(delegate.calls.now), bytes \(delegate.data.now.count)")
+        }
+    }
+    try await expect(failures.isEmpty, failures.joined(separator: ", "))
+    return "late approval cannot release bytes after cancellation"
+}
+check("decision-order") {
+    let delegate = Recorder(), session = fresh({ _ in }, delegate)
+    delegate.deferDecision = true
+    session.dataTask(with: url("/echo")).resume()
+    session.finishTasksAndInvalidate()
+    let allow = try await delegate.takeDecision()
+    try await Task.sleep(for: .milliseconds(50))
+    delegate.note("answer")
+    allow(.allow)
+    for _ in 0..<250 where !delegate.done.now { try await Task.sleep(for: .milliseconds(10)) }
+    let calls = delegate.calls.now
+    try await expect(calls == ["response 200", "answer", "end 0", "invalid"] && !delegate.data.now.isEmpty, "\(calls)")
+    return "finish waits for the response decision, body and task completion"
+}
+check("owned-callbacks") {
+    let policy = Recorder(), queue = OperationQueue()
+    queue.maxConcurrentOperationCount = 1
+    let session = URLSession(configuration: .ephemeral, delegate: nil, delegateQueue: queue)
+    defer { session.finishTasksAndInvalidate() }
+    let request = URLRequest(url: url("/redirect"))
+    _ = try await session.data(for: request, delegate: policy)
+    let file = try await session.download(for: request, delegate: policy).0
+    try FileManager.default.removeItem(at: file)
+    var post = request
+    post.httpMethod = "POST"
+    _ = try await session.upload(for: post, from: Data("sample".utf8), delegate: policy)
+    let (bytes, _) = try await session.bytes(for: request, delegate: policy)
+    for try await _ in bytes {}
+    let calls = policy.redirectContext.now
+    let correctSession = calls.filter { $0.0 == ObjectIdentifier(session) }.count
+    let correctQueue = calls.filter { $0.1 == ObjectIdentifier(queue) }.count
+    try await expect(calls.count == 4 && correctSession == 4 && correctQueue == 4,
+                     "\(calls.count) redirects, \(correctSession) on owner, \(correctQueue) on delegate queue")
+    return "the task delegate receives its own session and queue on all four redirects"
+}
+check("owned-identities") {
+    let session = URLSession(configuration: .ephemeral)
+    defer { session.invalidateAndCancel() }
+    let (a, _) = try await session.bytes(from: url("/stream?n=12&ms=60"))
+    let (b, _) = try await session.bytes(from: url("/stream?n=12&ms=60"))
+    let tasks = await withCheckedContinuation { done in
+        session.getTasksWithCompletionHandler { data, _, _ in done.resume(returning: data) }
+    }
+    let ids = [a.task.taskIdentifier, b.task.taskIdentifier]
+    try await expect(Set(ids).count == 2 && tasks.contains { $0 === a.task } && tasks.contains { $0 === b.task },
+                     "stream identifiers \(ids), \(tasks.count) listed data tasks")
+    return "distinct identifiers for both streams in the session"
+}
+check("owned-finish") {
+    let owner = Recorder(), policy = Recorder()
+    let session = URLSession(configuration: .ephemeral, delegate: owner, delegateQueue: nil)
+    let (file, response) = try await session.download(from: url("/redirect"), delegate: policy)
+    defer { try? FileManager.default.removeItem(at: file) }
+    let contents = try Data(contentsOf: file)
+    try await expect((response as? HTTPURLResponse)?.statusCode == 200 && text(contents).contains("GET /echo"),
+                     "download after redirect")
+    let (a, _) = try await session.bytes(from: url("/stream?n=12&ms=60"))
+    let (b, _) = try await session.bytes(from: url("/stream?n=12&ms=60"))
+    let tasks = await withCheckedContinuation { done in session.getAllTasks { done.resume(returning: $0) } }
+    session.finishTasksAndInvalidate()
+    var left = Data(), right = Data()
+    for try await byte in a { left.append(byte) }
+    for try await byte in b { right.append(byte) }
+    for _ in 0..<100 where !owner.done.now { try await Task.sleep(for: .milliseconds(10)) }
+    try await expect(tasks.contains { $0 === a.task } && tasks.contains { $0 === b.task }, "listed \(tasks.count) streams")
+    try await expect(!left.isEmpty && left == right && !policy.done.now && owner.calls.now.filter({ $0 == "invalid" }).count == 1,
+                     "read \(left.count), \(right.count), delegate \(policy.calls.now), owner \(owner.calls.now)")
+    return "two active streams, downloaded file and one invalidation"
+}
+check("owned-stream") {
+    let session = URLSession(configuration: .ephemeral)
+    let (bytes, _) = try await session.bytes(from: url("/stream?n=12&ms=60"))
+    let tasks = await withCheckedContinuation { done in session.getAllTasks { done.resume(returning: $0) } }
+    let visible = tasks.contains { $0 === bytes.task }
+    session.invalidateAndCancel()
+    let code = await failure { for try await _ in bytes {} }
+    try await expect(visible && code == .cancelled, "listed \(visible), error \(String(describing: code))")
+    return "the session lists and cancels its byte stream"
+}
+check("owned-requests") {
+    var failed: [String] = []
+    for kind in ["data", "download", "upload"] {
+        let observer = Recorder(), policy = Recorder()
+        let session = URLSession(configuration: .ephemeral, delegate: observer, delegateQueue: nil)
+        policy.onRedirect = { _ in session.invalidateAndCancel() }
+        let request = URLRequest(url: url("/to?to=/delay?ms=200"))
+        let code = await failure {
+            switch kind {
+            case "download":
+                let file = try await session.download(for: request, delegate: policy).0
+                try? FileManager.default.removeItem(at: file)
+            case "upload":
+                var post = request
+                post.httpMethod = "POST"
+                _ = try await session.upload(for: post, from: Data("sample".utf8), delegate: policy)
+            default: _ = try await session.data(for: request, delegate: policy)
+            }
+        }
+        for _ in 0..<100 where !observer.done.now { try await Task.sleep(for: .milliseconds(10)) }
+        policy.onRedirect = { _ in }
+        if code != .cancelled || observer.calls.now.filter({ $0 == "invalid" }).count != 1 || policy.done.now {
+            failed.append("\(kind) \(String(describing: code)), session \(observer.calls.now), task \(policy.calls.now)")
+        }
+    }
+    try await expect(failed.isEmpty, failed.joined(separator: ", "))
+    return "session cancellation reaches data, download and upload with a task delegate"
+}
+#endif
+
 check("cancel") {
     let clock = ContinuousClock()
     let work = Task { try await URLSession.shared.data(from: url("/delay?ms=5000")) }
@@ -585,13 +754,51 @@ check("download") {
     let (file, _) = try await URLSession.shared.download(from: url("/big?n=1000000"))
     try await expect(try Data(contentsOf: file).count == 1_000_000, "size")
     try FileManager.default.removeItem(at: file)
-    let seen = Box<(URL?, Int)>((nil, 0))
-    URLSession.shared.downloadTask(with: url("/big?n=5000")) { file, _, _ in seen.with { $0 = (file, (try? Data(contentsOf: file!).count) ?? -1) } }.resume()
-    for _ in 0..<200 where seen.now.0 == nil { try await Task.sleep(for: .milliseconds(10)) }
-    try await Task.sleep(for: .milliseconds(50))
-    try await expect(seen.now.1 == 5000 && !FileManager.default.fileExists(atPath: seen.now.0!.path), "\(seen.now)")
-    return "async and handler"
+    let seen: (URL?, Int) = await withCheckedContinuation { done in
+        URLSession.shared.downloadTask(with: url("/big?n=5000")) { file, _, _ in
+            done.resume(returning: (file, file.flatMap { try? Data(contentsOf: $0).count } ?? -1))
+        }.resume()
+    }
+    guard let result = seen.0 else { throw Failed(description: "missing completion file") }
+    defer { try? FileManager.default.removeItem(at: result) }
+    let delegate = Recorder(), session = fresh({ _ in }, delegate)
+    session.downloadTask(with: url("/big?n=5000")).resume()
+    try await delegate.end(session)
+    guard let location = delegate.downloadURL.now else { throw Failed(description: "missing delegate file") }
+    defer { try? FileManager.default.removeItem(at: location) }
+    // The system can finish removing its files just after invalidation.
+    for _ in 0..<100 {
+        if !FileManager.default.fileExists(atPath: result.path) && !FileManager.default.fileExists(atPath: location.path) { break }
+        try await Task.sleep(for: .milliseconds(10))
+    }
+    let handlerKept = FileManager.default.fileExists(atPath: result.path)
+    let delegateKept = FileManager.default.fileExists(atPath: location.path)
+    try await expect(seen.1 == 5000 && delegate.calls.now.contains("file 5000") && !handlerKept && !delegateKept,
+                     "handler file stayed \(handlerKept), delegate file stayed \(delegateKept), \(delegate.calls.now)")
+    return "async keeps its file, handler and delegate release theirs on return"
 }
+#if !os(Windows)
+check("moved-download") {
+    let delegate = Recorder(), session = fresh({ _ in }, delegate)
+    let saved = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: saved) }
+    let source = Box<URL?>(nil)
+    session.downloadTask(with: url("/big?n=5000")) { file, _, _ in
+        guard let file else { return }
+        do {
+            try FileManager.default.moveItem(at: file, to: saved)
+            try Data("another".utf8).write(to: file)
+            source.with { $0 = file }
+        } catch { print(error) }
+    }.resume()
+    try await delegate.end(session)
+    guard let original = source.now else { throw Failed(description: "file move failed") }
+    defer { try? FileManager.default.removeItem(at: original) }
+    try await expect(try Data(contentsOf: original) == Data("another".utf8) && Data(contentsOf: saved).count == 5000,
+                     "a moved file or replacement was removed")
+    return "the recipient can move the download and reuse its old name"
+}
+#endif
 check("cancel-race") {
     // Cancelled at any moment: each task ends once, nothing comes after its end, no file stays.
     func files() -> Int { ((try? FileManager.default.contentsOfDirectory(atPath: FileManager.default.temporaryDirectory.path)) ?? []).filter { $0.hasPrefix("Download_") }.count }

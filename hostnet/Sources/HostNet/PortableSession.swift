@@ -8,20 +8,16 @@ public final class URLSession: FoundationNetworking.URLSession, @unchecked Senda
     private static let instance = URLSession(configuration: .default)
     public override class var shared: URLSession { instance }
 
-    let policy: URLSessionDelegate?
+    var policy: URLSessionDelegate? { forwarder.policy }
+    let forwarder: Forwarder
     private let authorization: String?
     private let socketTasks = ExtraSessionTasks()
 #if os(Android)
     let background: BackgroundSession?
 #endif
 
-    public convenience init(configuration: FoundationNetworking.URLSessionConfiguration, delegate: URLSessionDelegate? = nil,
-                            delegateQueue: OperationQueue? = nil) {
-        self.init(configuration: configuration, delegate: delegate, delegateQueue: delegateQueue, stream: nil)
-    }
-
-    init(configuration: FoundationNetworking.URLSessionConfiguration, delegate: URLSessionDelegate?, delegateQueue: OperationQueue?,
-         stream: ByteStream?, reportsInvalidation: Bool = true) {
+    public init(configuration: FoundationNetworking.URLSessionConfiguration, delegate: URLSessionDelegate? = nil,
+                delegateQueue: OperationQueue? = nil) {
 #if os(Android)
         background = configuration.identifier.map(BackgroundSession.init(identifier:))
 #endif
@@ -35,9 +31,8 @@ public final class URLSession: FoundationNetworking.URLSession, @unchecked Senda
         let keys = headers.keys.filter { ($0 as? String)?.lowercased() == "authorization" }
         authorization = keys.first.flatMap { headers[$0] as? String }
         for key in keys { settings.httpAdditionalHeaders?.removeValue(forKey: key) }
-        self.policy = delegate
-        super.init(configuration: settings, delegate: Forwarder(stream: stream, delegate: delegate, reportsInvalidation: reportsInvalidation),
-                   delegateQueue: delegateQueue)
+        forwarder = Forwarder(delegate: delegate)
+        super.init(configuration: settings, delegate: forwarder, delegateQueue: delegateQueue)
 #if os(Android)
         background?.start(self)
 #endif
@@ -62,16 +57,6 @@ public final class URLSession: FoundationNetworking.URLSession, @unchecked Senda
         return first
     }
 
-    // A task-only delegate can be skipped by corelibs on redirect. Make it
-    // the session policy for this request instead.
-    private func withPolicy<Value>(_ policy: URLSessionTaskDelegate?,
-                                   _ send: (FoundationNetworking.URLSession) async throws -> Value) async rethrows -> Value {
-        guard let policy else { return try await send(self) }
-        let transport = URLSession(configuration: configuration, delegate: policy, delegateQueue: delegateQueue)
-        defer { transport.finishTasksAndInvalidate() }
-        return try await send(transport)
-    }
-
     public func data(for request: URLRequest, delegate: URLSessionTaskDelegate? = nil) async throws -> (Data, URLResponse) {
 #if os(Android)
         if background != nil {
@@ -79,7 +64,8 @@ public final class URLSession: FoundationNetworking.URLSession, @unchecked Senda
             throw URLError(.unsupportedURL)
         }
 #endif
-        return try await withPolicy(delegate) { try await $0.data(for: initial(request)) }
+        guard let delegate else { return try await super.data(for: initial(request)) }
+        return try await foregroundRequest(delegate) { dataTask(with: request, completionHandler: $0) }
     }
 
     public func data(from url: URL, delegate: URLSessionTaskDelegate? = nil) async throws -> (Data, URLResponse) {
@@ -93,9 +79,7 @@ public final class URLSession: FoundationNetworking.URLSession, @unchecked Senda
             throw URLError(.unsupportedURL)
         }
 #endif
-        return try await foregroundUpload(request, delegate: delegate) {
-            $0.uploadTask(with: $1, from: data, completionHandler: $2)
-        }
+        return try await foregroundRequest(delegate) { uploadTask(with: request, from: data, completionHandler: $0) }
     }
 
     public func upload(for request: URLRequest, fromFile file: URL, delegate: URLSessionTaskDelegate? = nil) async throws -> (Data, URLResponse) {
@@ -113,9 +97,7 @@ public final class URLSession: FoundationNetworking.URLSession, @unchecked Senda
         }
 #endif
         _ = try foregroundUploadFileSize(file)
-        return try await foregroundUpload(request, delegate: delegate) {
-            $0.uploadTask(with: $1, fromFile: file, completionHandler: $2)
-        }
+        return try await foregroundRequest(delegate) { uploadTask(with: request, fromFile: file, completionHandler: $0) }
     }
 
     public func download(for request: URLRequest, delegate: URLSessionTaskDelegate? = nil) async throws -> (URL, URLResponse) {
@@ -139,7 +121,18 @@ public final class URLSession: FoundationNetworking.URLSession, @unchecked Senda
             return try await answer.get(from: task)
         }
 #endif
-        return try await withPolicy(delegate) { try await $0.download(for: initial(request)) }
+        guard let delegate else { return try await super.download(for: initial(request)) }
+        return try await foregroundRequest(delegate) { reply in
+            downloadTask(with: request) { file, response, error in
+                guard let file, let response, error == nil else { return reply(nil, response, error) }
+                // Transfer ownership before the download callback returns.
+                do {
+                    let saved = file.deletingLastPathComponent().appendingPathComponent(UUID().uuidString)
+                    try FileManager.default.moveItem(at: file, to: saved)
+                    reply(saved, response, nil)
+                } catch { reply(nil, response, error) }
+            }
+        }
     }
 
     public func download(from url: URL, delegate: URLSessionTaskDelegate? = nil) async throws -> (URL, URLResponse) {
@@ -157,6 +150,7 @@ public final class URLSession: FoundationNetworking.URLSession, @unchecked Senda
 
     public override func invalidateAndCancel() {
         guard self !== Self.instance else { return }
+        forwarder.cancelResponses()
 #if os(Android)
         background?.invalidate(cancel: true)
 #endif
@@ -175,14 +169,14 @@ public final class URLSession: FoundationNetworking.URLSession, @unchecked Senda
 #if os(Android)
         if background != nil { return }
 #endif
-        if let event = socketTasks.transportEnded(error) { policy?.urlSession(self, didBecomeInvalidWithError: event.error) }
+        if let event = socketTasks.transportEnded(error) { forwarder.invalidate(self, error: event.error) }
     }
 
     func completeSocketTask(_ task: URLSessionTask, error: Error?) {
         delegateQueue.addOperation { [self] in
             let observer = (task.delegate as? URLSessionTaskDelegate) ?? (policy as? URLSessionTaskDelegate)
             observer?.urlSession(self, task: task, didCompleteWithError: error)
-            if let event = socketTasks.remove(task) { policy?.urlSession(self, didBecomeInvalidWithError: event.error) }
+            if let event = socketTasks.remove(task) { forwarder.invalidate(self, error: event.error) }
         }
     }
 
@@ -292,7 +286,26 @@ public final class URLSession: FoundationNetworking.URLSession, @unchecked Senda
             return background.make(requestWithHeaders(request), file: nil, uploading: false, completion: .file(completionHandler)) as! URLSessionDownloadTask
         }
 #endif
-        return super.downloadTask(with: initial(request), completionHandler: completionHandler)
+        return super.downloadTask(with: initial(request)) { file, response, error in
+            Self.deliverDownload(file) { completionHandler(file, response, error) }
+        }
+    }
+
+    // FoundationNetworking leaves the file in the temporary directory.
+    // The recipient can move it and put a different file at the same path.
+    static func deliverDownload(_ file: URL?, _ receive: () -> Void) {
+        func identity(_ url: URL) -> (UInt64, UInt64)? {
+            guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
+                  attributes[.type] as? FileAttributeType == .typeRegular,
+                  let device = attributes[.systemNumber] as? NSNumber,
+                  let number = attributes[.systemFileNumber] as? NSNumber else { return nil }
+            return (device.uint64Value, number.uint64Value)
+        }
+        let before = file.flatMap(identity)
+        receive()
+        guard let file, let before, let after = identity(file), before == after else { return }
+        do { try FileManager.default.removeItem(at: file) }
+        catch { NSLog("Cannot remove the temporary URLSession download") }
     }
 
     public override func downloadTask(with url: URL, completionHandler: @escaping @Sendable (URL?, URLResponse?, Error?) -> Void) -> URLSessionDownloadTask {
@@ -315,7 +328,7 @@ public final class URLSession: FoundationNetworking.URLSession, @unchecked Senda
         }
 #endif
         let task = uploadTask(with: request, fromFile: file)
-        (delegate as? Forwarder)?.completeUpload(task, expected: (try? foregroundUploadFileSize(file)) ?? NSURLSessionTransferSizeUnknown,
+        forwarder.completeUpload(task, expected: (try? foregroundUploadFileSize(file)) ?? NSURLSessionTransferSizeUnknown,
                                                 completion: completionHandler)
         return task
     }
@@ -333,7 +346,7 @@ public final class URLSession: FoundationNetworking.URLSession, @unchecked Senda
 #endif
         guard let body else { return super.uploadTask(with: initial(request), from: nil, completionHandler: completionHandler) }
         let task = uploadTask(with: request, from: body)
-        (delegate as? Forwarder)?.completeUpload(task, expected: Int64(body.count), completion: completionHandler)
+        forwarder.completeUpload(task, expected: Int64(body.count), completion: completionHandler)
         return task
     }
 

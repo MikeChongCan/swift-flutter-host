@@ -331,7 +331,7 @@ final class BackgroundSession: @unchecked Sendable {
         timer.cancel()
         if ownsName { ownsName = false; Self.names.release(identifier) }
         session.delegateQueue.addOperation {
-            session.policy?.urlSession(session, didBecomeInvalidWithError: nil)
+            session.forwarder.invalidate(session, error: nil)
         }
         self.session = nil
     }

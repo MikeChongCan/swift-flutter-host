@@ -96,12 +96,14 @@ extension URLSession {
 /// decision returns. Keep these events private until the policy allows them.
 final class Forwarder: NSObject, FoundationNetworking.URLSessionDataDelegate,
                                FoundationNetworking.URLSessionDownloadDelegate, @unchecked Sendable {
-    let stream: ByteStream?
-    let delegate: URLSessionDelegate?
-    private let reportsInvalidation: Bool
-    private var taskDelegate: URLSessionTaskDelegate? { delegate as? URLSessionTaskDelegate }
-    private var dataDelegate: URLSessionDataDelegate? { delegate as? URLSessionDataDelegate }
-    private var downloads: URLSessionDownloadDelegate? { delegate as? URLSessionDownloadDelegate }
+    private var delegate: URLSessionDelegate?
+    // FoundationNetworking can skip a task-only delegate on redirect.
+    // The session delegate routes events by the native task identifier.
+    private struct Request {
+        let policy: URLSessionTaskDelegate?
+        let stream: ByteStream?
+        var hasAnswer = false
+    }
     private struct Pending {
         var pieces: [Data] = []
         var finished = false
@@ -115,11 +117,37 @@ final class Forwarder: NSObject, FoundationNetworking.URLSessionDataDelegate,
     }
     private let lock = NSLock()
     private var pending: [Int: Pending] = [:]
+    private var cancelling = false
+    private var decisions = 0
+    private var invalidation: (@Sendable () -> Void)?
     private var rejected: Set<Int> = []
     private var uploads: [Int: Upload] = [:]
-    private var hasAnswer = false
-    init(stream: ByteStream?, delegate: URLSessionDelegate?, reportsInvalidation: Bool) {
-        (self.stream, self.delegate, self.reportsInvalidation) = (stream, delegate, reportsInvalidation)
+    private var requests: [Int: Request] = [:]
+
+    init(delegate: URLSessionDelegate?) { self.delegate = delegate }
+
+    var policy: URLSessionDelegate? { lock.withLock { delegate } }
+
+    // Socket and background tasks can outlive the native transport. Drop
+    // the last reference only when the session delivers its final event.
+    func invalidate(_ session: URLSession, error: Error?) {
+        let recipient = lock.withLock {
+            defer { delegate = nil }
+            return delegate
+        }
+        recipient?.urlSession(session, didBecomeInvalidWithError: error)
+    }
+
+    func register(_ task: URLSessionTask, policy: URLSessionTaskDelegate?, stream: ByteStream? = nil) {
+        lock.withLock { requests[task.taskIdentifier] = Request(policy: policy, stream: stream) }
+    }
+
+    func remove(_ task: URLSessionTask) {
+        _ = lock.withLock { requests.removeValue(forKey: task.taskIdentifier) }
+    }
+
+    private func observer(_ task: URLSessionTask) -> URLSessionTaskDelegate? {
+        lock.withLock { requests[task.taskIdentifier]?.policy ?? (delegate as? URLSessionTaskDelegate) }
     }
 
     func completeUpload(_ task: URLSessionUploadTask, expected: Int64,
@@ -127,22 +155,44 @@ final class Forwarder: NSObject, FoundationNetworking.URLSessionDataDelegate,
         lock.withLock { uploads[task.taskIdentifier] = Upload(answer: completion, expected: expected) }
     }
 
+    // The transport can finish while the app still decides whether to
+    // accept a response. The decision must still arrive before invalidation.
+    func cancelResponses() {
+        lock.withLock { cancelling = true }
+    }
+
+    private func answered() {
+        let notify = lock.withLock { () -> (@Sendable () -> Void)? in
+            decisions -= 1
+            guard decisions == 0 else { return nil }
+            defer { invalidation = nil }
+            return invalidation
+        }
+        notify?()
+    }
+
     func urlSession(_ transport: FoundationNetworking.URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse, completionHandler: @escaping @Sendable (URLSession.ResponseDisposition) -> Void) {
         let session = transport as! URLSession
         let id = dataTask.taskIdentifier
-        lock.withLock { pending[id] = Pending() }
+        let cancelled = lock.withLock {
+            pending[id] = Pending()
+            decisions += 1
+            return cancelling
+        }
         let decide: @Sendable (URLSession.ResponseDisposition) -> Void = { [self] disposition in
-            let decision = portableResponseDisposition(disposition)
             session.delegateQueue.addOperation { [self] in
-                let held = lock.withLock {
-                    let held = pending.removeValue(forKey: id)
-                    if decision == .cancel && held?.finished == false { rejected.insert(id) }
-                    if decision == .allow { hasAnswer = true }
+                var decision = portableResponseDisposition(disposition)
+                let held = lock.withLock { () -> Pending? in
+                    guard let held = pending.removeValue(forKey: id) else { return nil }
+                    if cancelling || (held.error as? URLError)?.code == .cancelled { decision = .cancel }
+                    if decision == .cancel && !held.finished { rejected.insert(id) }
+                    if decision == .allow { requests[id]?.hasAnswer = true }
                     return held
                 }
                 guard let held else { return }
+                defer { answered() }
                 if decision == .allow {
-                    stream?.begin(response)
+                    lock.withLock { requests[id]?.stream }?.begin(response)
                     for data in held.pieces { deliver(session, dataTask, data) }
                 } else {
                     dataTask.cancel()
@@ -151,8 +201,9 @@ final class Forwarder: NSObject, FoundationNetworking.URLSessionDataDelegate,
                 if held.finished { finish(session, dataTask, decision == .allow ? held.error : URLError(.cancelled)) }
             }
         }
+        if cancelled { return decide(.cancel) }
         if lock.withLock({ uploads[id] != nil }) { return decide(.allow) }
-        guard let dataDelegate else { return decide(.allow) }
+        guard let dataDelegate = observer(dataTask) as? URLSessionDataDelegate else { return decide(.allow) }
         dataDelegate.urlSession(session, dataTask: dataTask, didReceive: response, completionHandler: decide)
     }
 
@@ -167,16 +218,17 @@ final class Forwarder: NSObject, FoundationNetworking.URLSessionDataDelegate,
     }
 
     private func deliver(_ session: URLSession, _ task: URLSessionDataTask, _ data: Data) {
-        let upload = lock.withLock {
-            if uploads[task.taskIdentifier] != nil {
-                uploads[task.taskIdentifier]?.body.append(data)
-                return true
+        let id = task.taskIdentifier
+        let (stream, receiver) = lock.withLock { () -> (ByteStream?, URLSessionDataDelegate?) in
+            if uploads[id] != nil {
+                uploads[id]?.body.append(data)
+                return (nil, nil)
             }
-            return false
+            let request = requests[id]
+            return (request?.stream, (request?.policy ?? delegate) as? URLSessionDataDelegate)
         }
-        if upload { return }
         if let stream { stream.push(data) }
-        else { dataDelegate?.urlSession(session, dataTask: task, didReceive: data) }
+        else { receiver?.urlSession(session, dataTask: task, didReceive: data) }
     }
 
     func urlSession(_ transport: FoundationNetworking.URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
@@ -194,20 +246,28 @@ final class Forwarder: NSObject, FoundationNetworking.URLSessionDataDelegate,
     }
 
     private func finish(_ session: URLSession, _ task: URLSessionTask, _ error: Error?) {
-        if let stream { stream.end(error ?? (lock.withLock { hasAnswer } ? nil : URLError(.badServerResponse))) }
-        else if lock.withLock({ uploads[task.taskIdentifier] != nil }) {
+        if let request = lock.withLock({ requests[task.taskIdentifier] }), let stream = request.stream {
+            remove(task)
+            stream.end(error ?? (request.hasAnswer ? nil : URLError(.badServerResponse)))
+        } else if lock.withLock({ uploads[task.taskIdentifier] != nil }) {
             notifyUploadProgress(session, task, count: 0, sent: task.countOfBytesSent, expected: task.countOfBytesExpectedToSend)
             if let result = lock.withLock({ uploads.removeValue(forKey: task.taskIdentifier) }) {
                 let failure = error ?? (task.response == nil ? URLError(.badServerResponse) : nil)
                 result.answer(failure == nil ? result.body : nil, task.response, failure)
             }
         }
-        else { taskDelegate?.urlSession(session, task: task, didCompleteWithError: error) }
+        else { observer(task)?.urlSession(session, task: task, didCompleteWithError: error) }
     }
 
     func urlSession(_ transport: FoundationNetworking.URLSession, didBecomeInvalidWithError error: Error?) {
         let session = transport as! URLSession
-        if stream == nil && reportsInvalidation { session.transportInvalidated(error) }
+        let notify: @Sendable () -> Void = { session.transportInvalidated(error) }
+        let ready = lock.withLock {
+            if decisions == 0 { return true }
+            invalidation = notify
+            return false
+        }
+        if ready { notify() }
     }
 
     func urlSession(_ transport: FoundationNetworking.URLSession, task: URLSessionTask, didSendBodyData count: Int64, totalBytesSent sent: Int64, totalBytesExpectedToSend expected: Int64) {
@@ -223,73 +283,84 @@ final class Forwarder: NSObject, FoundationNetworking.URLSessionDataDelegate,
             return (delta, expected > 0 ? expected : upload.expected)
         }
         guard progress.0 > 0 else { return }
-        let observer = (task.delegate as? URLSessionTaskDelegate) ?? taskDelegate
+        let observer = (task.delegate as? URLSessionTaskDelegate) ?? self.observer(task)
         observer?.urlSession(session, task: task, didSendBodyData: progress.0,
                              totalBytesSent: sent, totalBytesExpectedToSend: progress.1)
     }
 
     func urlSession(_ transport: FoundationNetworking.URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
         let session = transport as! URLSession
-        downloads?.urlSession(session, downloadTask: downloadTask, didFinishDownloadingTo: location)
+        URLSession.deliverDownload(location) {
+            (observer(downloadTask) as? URLSessionDownloadDelegate)?.urlSession(session, downloadTask: downloadTask, didFinishDownloadingTo: location)
+        }
     }
 
     func urlSession(_ transport: FoundationNetworking.URLSession, downloadTask: URLSessionDownloadTask, didWriteData count: Int64, totalBytesWritten written: Int64, totalBytesExpectedToWrite expected: Int64) {
         let session = transport as! URLSession
-        downloads?.urlSession(session, downloadTask: downloadTask, didWriteData: count, totalBytesWritten: written, totalBytesExpectedToWrite: expected)
+        (observer(downloadTask) as? URLSessionDownloadDelegate)?.urlSession(session, downloadTask: downloadTask, didWriteData: count, totalBytesWritten: written, totalBytesExpectedToWrite: expected)
     }
 
     func urlSession(_ transport: FoundationNetworking.URLSession, downloadTask: URLSessionDownloadTask, didResumeAtOffset offset: Int64, expectedTotalBytes expected: Int64) {
         let session = transport as! URLSession
-        downloads?.urlSession(session, downloadTask: downloadTask, didResumeAtOffset: offset, expectedTotalBytes: expected)
+        (observer(downloadTask) as? URLSessionDownloadDelegate)?.urlSession(session, downloadTask: downloadTask, didResumeAtOffset: offset, expectedTotalBytes: expected)
     }
 
     func urlSession(_ transport: FoundationNetworking.URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
                     completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
         let session = transport as! URLSession
         let proposed = URLSession.redirect(request, from: response.url)
-        guard let taskDelegate else { return completionHandler(proposed) }
-        taskDelegate.urlSession(session, task: task, willPerformHTTPRedirection: response, newRequest: proposed) { answer in
-            completionHandler(answer.map { URLSession.redirect($0, from: response.url) })
+        let decide: @Sendable (URLRequest?) -> Void = { [self] answer in
+            // FoundationNetworking withdraws a redirect on cancellation.
+            // Prepare the answer first, then read the task state only once.
+            let next = answer.map { URLSession.redirect($0, from: response.url) }
+            guard !lock.withLock({ cancelling }) else { return }
+            switch task.state {
+            case .running, .suspended: completionHandler(next)
+            default: break
+            }
         }
+        guard let taskDelegate = observer(task) else { return decide(proposed) }
+        taskDelegate.urlSession(session, task: task, willPerformHTTPRedirection: response,
+                                newRequest: proposed, completionHandler: decide)
     }
 
     func urlSession(_ transport: FoundationNetworking.URLSession, didReceive challenge: URLAuthenticationChallenge,
                     completionHandler: @escaping @Sendable (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
         let session = transport as! URLSession
-        guard let delegate else { return completionHandler(.performDefaultHandling, nil) }
+        guard let delegate = policy else { return completionHandler(.performDefaultHandling, nil) }
         delegate.urlSession(session, didReceive: challenge, completionHandler: completionHandler)
     }
 
     func urlSession(_ transport: FoundationNetworking.URLSession, task: URLSessionTask, didReceive challenge: URLAuthenticationChallenge,
                     completionHandler: @escaping @Sendable (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
         let session = transport as! URLSession
-        guard let taskDelegate else { return urlSession(session, didReceive: challenge, completionHandler: completionHandler) }
+        guard let taskDelegate = observer(task) else { return urlSession(session, didReceive: challenge, completionHandler: completionHandler) }
         taskDelegate.urlSession(session, task: task, didReceive: challenge, completionHandler: completionHandler)
     }
 
     func urlSession(_ transport: FoundationNetworking.URLSession, task: URLSessionTask, willBeginDelayedRequest request: URLRequest,
                     completionHandler: @escaping @Sendable (URLSession.DelayedRequestDisposition, URLRequest?) -> Void) {
         let session = transport as! URLSession
-        guard let taskDelegate else { return completionHandler(.continueLoading, nil) }
+        guard let taskDelegate = observer(task) else { return completionHandler(.continueLoading, nil) }
         taskDelegate.urlSession(session, task: task, willBeginDelayedRequest: request, completionHandler: completionHandler)
     }
 
     func urlSession(_ transport: FoundationNetworking.URLSession, task: URLSessionTask, needNewBodyStream completionHandler: @escaping @Sendable (InputStream?) -> Void) {
         let session = transport as! URLSession
-        guard let taskDelegate else { return completionHandler(nil) }
+        guard let taskDelegate = observer(task) else { return completionHandler(nil) }
         taskDelegate.urlSession(session, task: task, needNewBodyStream: completionHandler)
     }
 
     func urlSession(_ transport: FoundationNetworking.URLSession, dataTask: URLSessionDataTask, willCacheResponse proposedResponse: CachedURLResponse,
                     completionHandler: @escaping @Sendable (CachedURLResponse?) -> Void) {
         let session = transport as! URLSession
-        guard let dataDelegate else { return completionHandler(proposedResponse) }
+        guard let dataDelegate = observer(dataTask) as? URLSessionDataDelegate else { return completionHandler(proposedResponse) }
         dataDelegate.urlSession(session, dataTask: dataTask, willCacheResponse: proposedResponse, completionHandler: completionHandler)
     }
 }
 
 extension URLSession {
-    /// Uses a connection of its own. What has come and is not read yet waits in memory: Foundation cannot hold the server back here.
+    /// Unread bytes wait in memory. Foundation cannot hold the server back here.
     public func bytes(for request: URLRequest, delegate: URLSessionTaskDelegate? = nil) async throws -> (AsyncBytes, URLResponse) {
 #if os(Android)
         if background != nil {
@@ -299,10 +370,8 @@ extension URLSession {
 #endif
         let answer = Later<URLResponse>()
         let stream = ByteStream { answer.set($0) }
-        let session = URLSession(configuration: configuration, delegate: delegate ?? policy, delegateQueue: nil, stream: stream)
-        let task = session.dataTask(with: initial(request))
-        // The session goes away with its request.
-        defer { session.finishTasksAndInvalidate() }
+        let task = dataTask(with: request)
+        forwarder.register(task, policy: delegate, stream: stream)
         let response = try await answer.get(from: task)
         return (AsyncBytes(reader: .init(task: task, stream: stream)), response)
     }

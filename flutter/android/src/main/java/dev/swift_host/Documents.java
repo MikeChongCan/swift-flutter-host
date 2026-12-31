@@ -145,7 +145,7 @@ final class Documents {
     }
   }
 
-  static void write(int id, JSONObject options) {
+  static JSONArray write(JSONObject options) {
     JSONArray checked = options.optJSONArray("strictMove");
     boolean strict = checked != null && checked.optBoolean(0);
     try {
@@ -154,9 +154,7 @@ final class Documents {
       JSONArray files = options.getJSONArray("files"), values = new JSONArray();
       if (strict) {
         if (!folder) throw new IOException();
-        JSONArray verified = verifiedFolderCopy(target, files);
-        Activities.main.post(() -> Activities.finish(id, verified));
-        return;
+        return verifiedFolderCopy(target, files);
       }
       for (int i = 0; i < files.length(); i++) {
         File file = new File(files.getString(i));
@@ -169,16 +167,25 @@ final class Documents {
         write(file, uri);
         values.put(uri.toString());
       }
-      Activities.main.post(() -> Activities.finish(id, values));
+      return values;
     } catch (FileAlreadyExistsException collision) {
-      Activities.main.post(() -> Activities.finish(id, strict ? new JSONArray().put("collision") : null));
-    } catch (Exception error) { Activities.main.post(() -> Activities.finish(id, null)); }
+      return strict ? new JSONArray().put("collision") : null;
+    } catch (Exception error) { return null; }
   }
 
   private static void write(File file, Uri uri) throws IOException {
-    try (OutputStream out = resolver().openOutputStream(uri, "wt")) {
-      if (out == null) throw new IOException();
-      Files.copy(file.toPath(), out);
+    // Opening the provider for writing can truncate an existing document.
+    // A directory can open as a stream and fail only on the first read.
+    try (InputStream in = Files.newInputStream(file.toPath())) {
+      byte[] buffer = new byte[16 * 1024];
+      int count = in.read(buffer);
+      try (OutputStream out = resolver().openOutputStream(uri, "wt")) {
+        if (out == null) throw new IOException();
+        while (count != -1) {
+          out.write(buffer, 0, count);
+          count = in.read(buffer);
+        }
+      }
     }
   }
 

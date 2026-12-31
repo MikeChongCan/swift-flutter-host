@@ -440,6 +440,30 @@ extension ServiceTests {
         #expect(current.backend.readPasteboardString() == "current")
     }
 
+    @Test func closingAWindowResumesItsFileDialogWithoutConsumingTheNextChoice() async throws {
+        let request = FileDialogRequest(kind: .open, contentTypes: [UTType.data.identifier])
+        var dialogs: [(Host, Requests)] = []
+        var replies: [[URL]?] = []
+        for index in 0..<2 {
+            Task { @MainActor in
+                let host = Host()
+                dialogs.append((host, Requests(host)))
+                replies.append(await FileDialogs.present(request))
+            }
+            for _ in 0..<100 where dialogs.count == index { await Task.yield() }
+            try #require(dialogs.count == index + 1)
+            try #require(dialogs[index].1.sent.count == 1)
+        }
+        defer { dialogs[1].0.session.tearDown() }
+        dialogs[0].0.session.tearDown()
+        for _ in 0..<100 where replies.isEmpty { await Task.yield() }
+        #expect(replies == [nil])
+        try await dialogs[0].1.answer(0, ["/old"])
+        try await dialogs[1].1.answer(0, ["/current"])
+        for _ in 0..<100 where replies.count < 2 { await Task.yield() }
+        #expect(replies == [nil, [URL(fileURLWithPath: "/current")]])
+    }
+
     @Test func aRetiredWebSessionCancelsButAStagedFileGetsItsFinalResult() async throws {
         let old = Host(), requests = Requests(old)
         var returned: [[String]?] = []

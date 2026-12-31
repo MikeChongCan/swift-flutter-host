@@ -14,6 +14,7 @@ for variant in debug packaged; do
 import java.io.File;
 import java.util.Locale;
 import java.util.ArrayDeque;
+import java.nio.charset.StandardCharsets;
 
 class SwiftHostPlugin {
   @interface NonNull {}
@@ -34,7 +35,7 @@ class SwiftHostPlugin {
     String getAction() { return action; }
     int getFlags() { return flags; }
   }
-  static class FlutterActivity {
+  static class FlutterActivity extends Context {
     Intent launch;
     Intent getIntent() { return launch; }
     static final int FLUTTER_VIEW_ID = 42;
@@ -99,6 +100,10 @@ class SwiftHostPlugin {
     }
   }
   static class Activities {
+    static final Activities main = new Activities();
+    final ArrayDeque<Runnable> pending = new ArrayDeque<>();
+    void post(Runnable task) { pending.add(task); }
+    void drain() { while (!pending.isEmpty()) pending.remove().run(); }
     static void cancelPermission() {}
     static void cancelPending() {}
     static void attach(ActivityPluginBinding binding) {}
@@ -124,9 +129,38 @@ class SwiftHostPlugin {
     void removeIsDisplayingFlutterUiListener(FlutterUiDisplayListener listener) {}
   }
   static class AudioPlayback { static void endSession() {} }
+  static class JSONObject {
+    long id;
+    JSONObject() {}
+    JSONObject(long id) { this.id = id; }
+    JSONObject put(String key, int value) { return this; }
+    int getInt(String key) { return 1; }
+    int optInt(String key) { return 1; }
+    long optLong(String key) { return id; }
+    String optString(String key) { return "Test"; }
+  }
+  static final java.util.List<String> prompts = new java.util.ArrayList<>();
+  static class MediaBridge {
+    static void event(long id, int code, byte[] bytes) { prompts.add(id + " result " + code); }
+  }
   static class DeviceAuthentication {
-    static void endSession() {}
-    static void detach(ActivityPluginBinding binding) {}
+JAVA
+# Run the real dispatch and lifecycle methods. Record which request reaches Android's prompt.
+sed -n '
+  /^  private static final int SUCCESS/,/^  @SuppressWarnings/ { /^  @SuppressWarnings/d; p; }
+  /^  private static void start(/,/^  }/p
+' flutter/android/src/main/java/dev/swift_host/DeviceAuthentication.java
+cat <<'JAVA'
+    static int status(Context context, int policy) { return SUCCESS; }
+    static int biometry(Context context) { return 0; }
+    static class Request {
+      final long id;
+      final ActivityPluginBinding binding;
+      Request(long id, ActivityPluginBinding binding) { this.id = id; this.binding = binding; }
+      void show(int policy, String reason, String cancel, String fallback) { prompts.add(id + " show"); }
+      void cancel(int result) { finish(result); }
+      void finish(int result) { active = null; MediaBridge.event(id, result, null); }
+    }
   }
   static class Transfers extends Capture implements PluginRegistry.NewIntentListener {
     final java.util.List<Intent> received = new java.util.ArrayList<>();
@@ -229,7 +263,7 @@ JAVA
   sed -n '/^@Keep final class SceneState /,$p' flutter/android/src/main/java/dev/swift_host/SceneState.java |
     sed 's/@Keep final class SceneState /static final class SceneState /; s/@Keep //g'
   cat <<'JAVA'
-  static class SystemServices { static Object context; }
+  static class SystemServices { static Context context; }
   static class SystemTimeZone {
     static void detach(ActivityPluginBinding binding) {}
     static void attach(ActivityPluginBinding binding) {}
@@ -253,6 +287,7 @@ JAVA
     }
   }
   static class Log {
+    static void w(String tag, String message) { throw new AssertionError(message); }
     static void i(String tag, String message) { loadedLog = tag + " " + message; }
     static void e(String tag, String message, Throwable error) {}
   }
@@ -351,18 +386,31 @@ JAVA
     if (connected != next) throw new AssertionError("late detach lost the new owner");
     if (!a.systemGestures.disposed || b.systemGestures.owner != next.owner)
       throw new AssertionError("late detach removed another engine's gesture exclusions");
+    DeviceAuthentication.call("auth.start", new JSONObject(10));
     b.onDetachedFromActivityForConfigChanges();
     if (b.systemGestures.owner != null) throw new AssertionError("stale gesture region during rotation");
     if (next.listener != null || next.entries != null) throw new AssertionError("old listener survived rotation");
     b.onReattachedToActivityForConfigChanges(activity);
     activity.listener.onRestoreInstanceState(saved);
+    Activities.main.drain();
+    if (!prompts.equals(java.util.List.of("10 result -4")))
+      throw new AssertionError("prompt followed a different activity " + prompts);
+    prompts.clear();
     if (b.transfers.received.size() != 2) throw new AssertionError("rotation replayed a share");
     if (SceneState.restore(12)[0] != 8) throw new AssertionError("rotation overwrote newer state");
     if (!java.util.Arrays.equals(SceneState.restore(13), new byte[0]))
       throw new AssertionError("another scene reused state or replayed the launch intent");
     if (connected != activity) throw new AssertionError("missing owner after rotation");
     if (b.systemGestures.owner != activity.owner) throw new AssertionError("no gesture owner after rotation");
+    // Hot restart reuses the engine and the activity before the old main-queue post runs.
+    DeviceAuthentication.call("auth.start", new JSONObject(1));
     select(null);
+    select(b);
+    DeviceAuthentication.call("auth.start", new JSONObject(2));
+    Activities.main.drain();
+    select(null);
+    if (!prompts.equals(java.util.List.of("1 result -4", "2 show", "2 result -4")))
+      throw new AssertionError("prompt crossed session boundary " + prompts);
     if (chosen != (tasks ? -1 : 0)) throw new AssertionError("task engine survived close");
     if (BackgroundTasks.count != (tasks ? 1 : 0)) throw new AssertionError("task bridge attachment");
     if (b.systemGestures.owner != null) throw new AssertionError("gesture region survived close");
@@ -424,6 +472,7 @@ for transfers in enabled disabled; do
   done
 done
 done
+echo "Queued and active system prompts stayed with their activity and session"
 bash tests/tools/android_entries_test.sh
 
 # Flutter apps omit the standalone Kotlin host. Run the real JNI class lookup

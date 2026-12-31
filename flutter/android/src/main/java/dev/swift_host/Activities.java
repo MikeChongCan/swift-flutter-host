@@ -69,6 +69,10 @@ final class Activities implements PluginRegistry.ActivityResultListener {
     if ("web".equals(action)) WebTab.clear();
     pending = 0;
     owner = null;
+    reply(id, values);
+  }
+
+  private static void reply(int id, JSONArray values) {
     result(id, values == null ? null : values.toString().getBytes(StandardCharsets.UTF_8));
   }
 
@@ -122,6 +126,15 @@ final class Activities implements PluginRegistry.ActivityResultListener {
         return true;
       }
       if (pending != 0) return false;
+      if ("write".equals(command)) {
+        // The provider uses the application context. A window can close
+        // during the copy. Swift must keep the staged files until it ends.
+        worker.execute(() -> {
+          JSONArray values = Documents.write(options);
+          main.post(() -> reply(id, values));
+        });
+        return true;
+      }
       action = command;
       owner = binding;
       pending = id;
@@ -134,9 +147,6 @@ final class Activities implements PluginRegistry.ActivityResultListener {
           return true;
         case "open": case "save": case "folder": case "exportFolder":
           Documents.pick(id, action, options);
-          return true;
-        case "write":
-          worker.execute(() -> Documents.write(id, options));
           return true;
         case "share":
           worker.execute(() -> ShareTarget.prepare(id, options));
