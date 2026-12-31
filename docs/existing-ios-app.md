@@ -132,6 +132,8 @@ In edit mode a `Set` binding lets the user toggle several rows. Only selectable
 rows with a matching tag get a selection circle. Entering or leaving edit
 mode clears the selection. An automatic button that fills the cell selects
 that row while editing. Use a borderless button for a separate action.
+Screen readers announce selection on the row title or the full-cell button.
+An embedded action keeps its own label and activation.
 
 In a list without a selection binding, tapping a disclosure label or the
 space beside it expands or collapses the branch. The trailing chevron

@@ -63,8 +63,10 @@ class WireAccessibility {
   bool get containsChildren => _children == 2;
   bool get combinesChildren => _children == 3;
 
-  bool get _describesGroup => containsChildren || label != null || value != null || hint != null ||
-      customContent.isNotEmpty || inputLabels.isNotEmpty || identifier != null || sortPriority != 0 || adds(~0);
+  bool get _describesGroup => _groupDetails || adds(~0);
+  bool get _groupDetails => containsChildren || label != null || value != null || hint != null ||
+      customContent.isNotEmpty || inputLabels.isNotEmpty || identifier != null || sortPriority != 0;
+  bool get _onlySelection => adds(Trait.selected) && !adds(~Trait.selected) && !_groupDetails && actions.isEmpty;
 
   /// Of a switch that the app draws itself.
   bool? get isOn => _isOn == 0 ? null : _isOn == 2;
@@ -132,6 +134,7 @@ class SpokenElement {
   /// What an activation does.
   Deed? tap;
   bool _menuOnChildren = false;
+  bool _selectedByParent = false;
 
   /// Of a combined element: what the views in it do besides that.
   final others = <(SpokenAction, String, Deed)>[];
@@ -162,7 +165,7 @@ class SpokenElement {
     if (isImage) config.isImage = true;
     if (_is(Trait.link)) config.isLink = true;
     if (_is(Trait.keyboardKey)) config.isKeyboardKey = true;
-    if (_is(Trait.selected)) config.isSelected = true;
+    if (_is(Trait.selected, byItself: _selectedByParent)) config.isSelected = true;
     if (_is(Trait.modal)) config.scopesRoute = true;
     if (_is(Trait.header)) {
       config.isHeader = true;
@@ -519,6 +522,18 @@ class _Reader {
     }
     final group = element();
     if (group == null) return;
+    // An otherwise unnamed selection target belongs to the label that
+    // activates it or to the automatic button occupying the whole cell.
+    // Keep the label's identifier and leave embedded controls independent.
+    if (node.kind == NodeKind.button && tap != null && node.accessibility?._onlySelection == true) {
+      final owner = children.where((child) =>
+          child.tap == tap || (child.node.hearsPress && child.rect == group.rect)).firstOrNull;
+      if (owner != null) {
+        owner._selectedByParent = true;
+        result.addAll(children);
+        return;
+      }
+    }
     if (automaticMenu) {
       // A reader on any enabled button can still invoke the surrounding menu.
       final menu = node.deeds.where((deed) => deed.$1 == SpokenAction.showMenu).firstOrNull;

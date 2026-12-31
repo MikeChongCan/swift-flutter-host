@@ -717,6 +717,40 @@ void main() {
     handle.dispose();
   });
 
+  testWidgets('selection follows the row action and leaves nested controls alone', (tester) async {
+    final handle = tester.ensureSemantics();
+    const selected = 1 << 2;
+    await show(tester, (writer) => writer
+      ..button(1, [0, 0, 300, 52], flags: 1)
+      ..says(1, added: selected)
+      ..button(2, [0, 0, 44, 52])
+      ..says(2, label: 'Pin')
+      ..text(3, [50, 15, 120, 22], 'Books')
+      ..says(3, identifier: 'row-title')
+      ..button(4, [256, 0, 44, 52])
+      ..says(4, label: 'Collapse')
+      ..children(1, [2, 3, 4])
+      ..button(5, [0, 52, 300, 52], flags: 1)
+      ..says(5, added: selected)
+      ..button(6, [0, 0, 300, 52], flags: 5)
+      ..says(6, label: 'Save')
+      ..children(5, [6])
+      ..children(0, [1, 5]));
+    expect(labels(tester), ['Pin', 'Books', 'Collapse', 'Save']);
+    for (final name in ['Books', 'Save']) {
+      expect(find1(tester, name).getSemanticsData().flagsCollection.isSelected, Tristate.isTrue);
+    }
+    expect(find1(tester, 'Books').getSemanticsData().identifier, 'row-title');
+    for (final name in ['Pin', 'Collapse']) {
+      expect(find1(tester, name).getSemanticsData().flagsCollection.isSelected, Tristate.none);
+    }
+    for (final (name, target) in [('Books', 1), ('Pin', 2), ('Collapse', 4), ('Save', 6)]) {
+      perform(find1(tester, name), SemanticsAction.tap);
+      expect(library.events.last, 'primary $target');
+    }
+    handle.dispose();
+  });
+
   testWidgets('a named area with a tap is one stop', (tester) async {
     final handle = tester.ensureSemantics();
     await show(tester, (writer) => writer
