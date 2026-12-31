@@ -444,8 +444,10 @@ struct _ListRowModifier: ViewModifier {
         var insets = partialInsets.applied(to: rowInsets ?? style.rowInsets)
         if style.isPhone {
             if showsSelectionControl { insets.leading += 40 }
-            insets.leading += CGFloat(outlineLevel) * 20
-            if disclosure != nil { insets.trailing += 24 }
+            if hasOutline {
+                insets.leading += CGFloat(outlineLevel) * 20
+                if disclosure != nil { insets.trailing += 24 }
+            }
         } else if hasOutline {
             // Desktop reserves a 13pt disclosure column before every outline row.
             insets.leading += (style == .plain ? 18 : 9) + CGFloat(outlineLevel) * 13
@@ -593,9 +595,12 @@ extension ViewList {
                     row.moveTarget?.listID = id
                     row.role = element.traits.value(ListElementRoleKey.self)
                     row.position = position?.value ?? ListItemPosition()
-                    row.hasOutline = hasOutline?.value ?? false
+                    // Desktop reserves a list-wide disclosure column. On a phone the root
+                    // header has level zero and unrelated rows have no level at all.
+                    let level = element.traits.value(OutlineLevelTraitKey.self)
+                    row.hasOutline = row.style.isPhone ? level != nil : (hasOutline?.value ?? false)
                     row.isNavigationLink = element.traits.value(PhoneListLinkKey.self)
-                    row.outlineLevel = element.traits.value(OutlineLevelTraitKey.self) ?? 0
+                    row.outlineLevel = level ?? 0
                     row.disclosure = element.traits.value(OutlineDisclosureTraitKey.self)
                     if row.style.isPhone, row.sectionMargins != _PartialEdgeInsets() {
                         row.outerMargins = phoneListDefaultMargins(grouped: row.style.usesPhoneCards, in: placement.host)

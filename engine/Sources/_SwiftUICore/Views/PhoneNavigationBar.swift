@@ -557,11 +557,13 @@ private struct _PhoneBottomBar: View {
             $0.defaultItemKind == nil && $0.phonePlacement == .bottom && (!hidesActions || $0.isPhoneToolbarSearch)
         }
         if !items.isEmpty {
+            // Outer spacers would share the room requested by a group's own spacer.
+            let center = !items.contains { $0.spacerSizing == .flexible || $0.content.storage.type == Spacer.self }
             // The viewport extends behind the individual button capsules.
             HStack(spacing: 8) {
-                Spacer(minLength: 0)
+                if center { Spacer(minLength: 0) }
                 PhoneBarItems(items: items, dimmed: source.dimmed.value, backdrop: backdrop)
-                Spacer(minLength: 0)
+                if center { Spacer(minLength: 0) }
             }
             .padding(.horizontal, 16)
             .frame(minHeight: 44)

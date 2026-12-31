@@ -6,6 +6,8 @@ Both `Button("Save") {}.buttonStyle(.glass)` and `.buttonStyle(.glassProminent)`
 
 `glassEffect` applies a clipped live Flutter backdrop blur, a translucent material tint and an inset outline. `.clear` samples the backdrop with a lighter blur and tint than `.regular`. `.identity` leaves the content unchanged. An interactive surface highlights its outline while an overlapping button is held. The Flutter material uses these optical effects. Apple-specific refraction and press animations are unavailable.
 
+In light mode, standalone untinted interactive regular glass uses a top highlight and a soft lower shade to keep its edge visible on pale backgrounds. Buttons, grouped surfaces and pressed feedback keep their existing outline.
+
 `GlassEffectContainer` scopes grouping. Compatible surfaces with the same `glassEffectUnion` identifier share one path, tint and backdrop filter. Nearby compatible surfaces can also join based on container spacing. Geometry updates recalculate the joint path. The engine compares app identifiers on the Swift side and sends session-local tokens to Flutter.
 
 In an animated update, `glassEffectID` matches the geometry of a replaced surface within its container. `glassEffectTransition(.matchedGeometry)` can also interpolate a new or disappearing surface from a nearby stable surface. `.materialize` fades and scales the material without borrowing a neighbor's shape. `.identity` omits the material transition. These transitions move and scale path geometry. They do not interpolate between unrelated path topologies. Identity, union and transition requests outside a container are reported.

@@ -26,15 +26,15 @@ class GlassEffect {
 }
 
 typedef GlassMember = ({int id, GlassEffect effect, ui.Path path, ui.Path? clip, double opacity,
-  double progress, int presentation, bool pressed});
+  double progress, int presentation, bool pressed, bool inButton});
 
 class GlassSurface {
-  GlassSurface(this.path, this.effect, this.opacity, this.pressed);
+  GlassSurface(this.path, this.effect, this.opacity, this.pressed, {this.inButton = false});
 
   final ui.Path path;
   final GlassEffect effect;
   final double opacity;
-  final bool pressed;
+  final bool pressed, inButton;
 
   double get sigma {
     if (!effect.isMaterial) return (effect.variant == 1 ? 4.0 : 12.0) * opacity;
@@ -55,10 +55,25 @@ class GlassSurface {
     canvas.save();
     canvas.clipPath(outline);
     canvas.drawPath(outline, ui.Paint()..color = ui.Color.alphaBlend(tint, background));
-    canvas.drawPath(outline, ui.Paint()
-      ..style = ui.PaintingStyle.stroke
-      ..strokeWidth = pressed ? 1.3 : 0.65
-      ..color = ui.Color.fromRGBO(255, 255, 255, (pressed ? .62 : .29) * opacity));
+    final rim = ui.Paint()..style = ui.PaintingStyle.stroke;
+    if (effect.interactive && !inButton && !pressed && effect.container == 0 &&
+        effect.variant == 0 && !effect.dark && effect.tint.a == 0) {
+      // The clip keeps one point of the stroke inside. A white highlight alone
+      // disappears over pale fills. Fade through transparent into a lower shade.
+      final bounds = outline.getBounds();
+      rim
+        ..strokeWidth = 2
+        ..shader = ui.Gradient.linear(bounds.topCenter, bounds.center, [
+          ui.Color.fromRGBO(255, 255, 255, .62 * opacity),
+          const ui.Color(0x00ffffff), const ui.Color(0x00000000),
+          ui.Color.fromRGBO(0, 0, 0, .045 * opacity),
+        ], const [0, .5, .5, 1]);
+    } else {
+      rim
+        ..strokeWidth = pressed ? 1.3 : 0.65
+        ..color = ui.Color.fromRGBO(255, 255, 255, (pressed ? .62 : .29) * opacity);
+    }
+    canvas.drawPath(outline, rim);
     canvas.restore();
   }
 }
@@ -106,7 +121,8 @@ Map<int, GlassSurface> glassSurfaces(List<GlassMember> members) {
       }
       path = clipped(path, member.clip);
       if (!path.getBounds().isEmpty) adjusted.add((id: member.id, effect: member.effect, path: path, clip: member.clip,
-          opacity: member.opacity, progress: member.progress, presentation: member.presentation, pressed: member.pressed));
+          opacity: member.opacity, progress: member.progress, presentation: member.presentation,
+          pressed: member.pressed, inButton: member.inButton));
     }
 
     while (adjusted.isNotEmpty) {
@@ -140,7 +156,7 @@ Map<int, GlassSurface> glassSurfaces(List<GlassMember> members) {
           }
         }
       }
-      results[group.first.id] = GlassSurface(joined, group.first.effect, opacity, pressed);
+      results[group.first.id] = GlassSurface(joined, group.first.effect, opacity, pressed, inButton: group.first.inButton);
     }
   }
   return results;

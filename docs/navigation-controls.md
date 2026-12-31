@@ -10,6 +10,11 @@ On Flutter, each floating bottom toolbar button blurs the scrolling content behi
 capsule. Backends without compositing use an opaque background inside the same shape.
 The space between buttons stays open to the page.
 
+In a phone bottom toolbar, a `Spacer` in a `ToolbarItemGroup` or a flexible
+`ToolbarSpacer` takes the available horizontal space. For example, put a spacer between
+two buttons to place them at the leading and trailing margins. A group with only
+fixed gaps stays centered.
+
 In a regular-width phone layout, each visible `NavigationSplitView` column has its own navigation
 bar. Set `navigationBarTitleDisplayMode(.inline)` on the column content to center the title in
 that bar. A nested `NavigationStack` is optional.
