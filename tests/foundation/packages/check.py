@@ -48,7 +48,7 @@ def check(mode):
     print(mode, "recovered after", operations, "plus child and return")
     if mode == "native":
         return
-    for point in ("full", "sync-error"):
+    for point in ("full", "sync-error", "dir-eio", "file-einval", "file-enotsup"):
         with TemporaryDirectory() as directory:
             target = prepare(Path(directory))
             run(2, target, mode, point, 2)
@@ -67,6 +67,11 @@ def check(mode):
         assert target.read_text() == "other"
         target.unlink()
         assert run("read", target, mode).stdout.strip() == "1"
+    contention(mode)
+    print(mode, "full disk, failed sync, retry, occupied destination and concurrent writers passed")
+
+
+def contention(mode):
     with TemporaryDirectory() as directory:
         target = prepare(Path(directory))
         env = dict(os.environ, EXCHANGE=mode)
@@ -88,7 +93,48 @@ def check(mode):
                 writer.kill()
         assert other.wait(timeout=10) == 0
         assert run("read", target, mode).stdout.strip() == "3"
-    print(mode, "full disk, failed sync, retry, occupied destination and concurrent writers passed")
+
+
+for point in ("dir-einval", "dir-enotsup"):
+    with TemporaryDirectory() as directory:
+        target = prepare(Path(directory))
+        run(2, target, "missing", point)
+        assert run("read", target, "missing").stdout.strip() == "2"
+        assert list(Path(directory).iterdir()) == [target]
+
+
+for fault in ("enolck", "enotsup", "search-only", "both"):
+    with TemporaryDirectory() as directory:
+        root = Path(directory)
+        target = prepare(root)
+        plain = root / "plain"
+        plain.write_text("contents")
+        if fault == "search-only":
+            root.chmod(0o300)  # Write and search a known path, but no directory listing.
+        else:
+            os.environ["LOCK_FAILURE"] = fault
+        try:
+            run("match", plain, "missing")
+            read = run("file", plain, "missing")
+            if fault == "both":
+                assert "only within this process" in read.stderr
+            assert run("read", target, "missing").stdout.strip() == "1"
+            run(2, target, "missing")
+            assert run("read", target, "missing").stdout.strip() == "2"
+            run(3, target, "missing", "backup", -signal.SIGKILL)
+            assert run("read", target, "missing").stdout.strip() == "2"
+        finally:
+            root.chmod(0o700)
+            os.environ.pop("LOCK_FAILURE", None)
+        assert set(root.iterdir()) == {plain, target}
+        print(fault, "file, comparison, package read, save and interrupted replacement passed")
+
+# Without directory locks a second process must not "recover" a live writer.
+os.environ["LOCK_FAILURE"] = "enolck"
+try:
+    contention("missing")
+finally:
+    del os.environ["LOCK_FAILURE"]
 
 
 for mode in ("missing", "unsupported", "native"):

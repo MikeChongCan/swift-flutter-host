@@ -13,6 +13,23 @@ static int at(const char *name) {
     return fault && !strcmp(fault, name);
 }
 
+int __real_flock(int, int);
+int __wrap_flock(int fd, int operation) {
+    const char *fault = getenv("LOCK_FAILURE");
+    if (fault) {
+        errno = !strcmp(fault, "enolck") ? ENOLCK : ENOTSUP;
+        return -1;
+    }
+    return __real_flock(fd, operation);
+}
+
+int __real_lockf(int, int, off_t);
+int __wrap_lockf(int fd, int operation, off_t length) {
+    const char *fault = getenv("LOCK_FAILURE");
+    if (fault && !strcmp(fault, "both")) { errno = ENOLCK; return -1; }
+    return __real_lockf(fd, operation, length);
+}
+
 static void completed(const char *name) {
     fprintf(stderr, "%s\n", name);
     if (at(name)) raise(SIGKILL);
@@ -71,6 +88,15 @@ int __wrap_fsync(int fd) {
     static unsigned files, directories;
     struct stat info;
     if (fstat(fd, &info)) return -1;
+    if (S_ISDIR(info.st_mode)) {
+        if (at("dir-einval")) { errno = EINVAL; return -1; }
+        if (at("dir-enotsup")) { errno = ENOTSUP; return -1; }
+        if (at("dir-eio")) { errno = EIO; return -1; }
+    }
+    if (S_ISREG(info.st_mode)) {
+        if (at("file-einval")) { errno = EINVAL; return -1; }
+        if (at("file-enotsup")) { errno = ENOTSUP; return -1; }
+    }
     if (at("sync-error") && S_ISREG(info.st_mode)) { errno = ENOSPC; return -1; }
     int result = __real_fsync(fd);
     if (!result) {

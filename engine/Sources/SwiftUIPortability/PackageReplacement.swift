@@ -15,8 +15,43 @@ struct PackageReplacement {
     private let files = FileManager.default
     #if os(Linux) || os(Android)
     private let descriptor: Int32
+    private static let local = FallbackLock()
+
+    /// Never require a lock to read a known name in a search-only directory.
+    /// If flock is unavailable, keep two processes from recovering each
+    /// other's live journal using a record lock on local storage when possible.
+    /// lockf locks belong to the process. Only the outermost call may close
+    /// the descriptor, and another thread must wait even in the same process.
+    private final class FallbackLock: @unchecked Sendable {
+        private static let warning: Void = NSLog("FileWrapper: package locks work only within this process")
+        private let gate = NSRecursiveLock()
+        private var depth = 0
+        private var fd: Int32 = -1
+
+        func lock() {
+            gate.lock()
+            depth += 1
+            guard depth == 1 else { return }
+            let file = FileManager.default.temporaryDirectory.appendingPathComponent(".swiftui-packages-\(getuid()).lock")
+            fd = open(file.path, O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0o600)
+            guard fd >= 0 else { _ = Self.warning; return }
+            while lockf(fd, F_LOCK, 0) != 0 {
+                if errno == EINTR { continue }
+                _ = close(fd)
+                fd = -1
+                _ = Self.warning
+                return
+            }
+        }
+
+        func unlock() {
+            depth -= 1
+            if depth == 0, fd >= 0 { _ = close(fd); fd = -1 }
+            gate.unlock()
+        }
+    }
     #else
-    private static let lock = NSRecursiveLock()
+    private static let local = NSRecursiveLock()
     #endif
 
     init(_ target: URL) throws {
@@ -31,16 +66,10 @@ struct PackageReplacement {
         next = journal.appendingPathComponent("new", isDirectory: true)
         previous = journal.appendingPathComponent("old", isDirectory: true)
         #if os(Linux) || os(Android)
-        descriptor = open(parent.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
-        guard descriptor >= 0 else { throw Self.failure() }
-        while flock(descriptor, LOCK_EX) != 0 {
-            if errno == EINTR { continue }
-            let error = Self.failure()
-            unlock()
-            throw error
-        }
+        descriptor = try Self.lockParent(parent)
+        if descriptor < 0 { Self.local.lock() }
         #else
-        Self.lock.lock()
+        Self.local.lock()
         #endif
         do { try recover() }
         catch { unlock(); throw error }
@@ -48,10 +77,9 @@ struct PackageReplacement {
 
     func unlock() {
         #if os(Linux) || os(Android)
-        _ = close(descriptor)
-        #else
-        Self.lock.unlock()
+        if descriptor >= 0 { _ = close(descriptor); return }
         #endif
+        Self.local.unlock()
     }
 
     private func type(_ url: URL) throws -> FileAttributeType? {
@@ -145,7 +173,7 @@ struct PackageReplacement {
             for child in try files.contentsOfDirectory(at: url, includingPropertiesForKeys: nil) {
                 try syncTree(child)
             }
-        case .typeRegular: break
+        case .typeRegular: return try sync(url, directory: false)
         default: throw CocoaError(.fileWriteUnknown)
         }
         try sync(url)
@@ -156,12 +184,16 @@ struct PackageReplacement {
         try sync(parent)
     }
 
-    private func sync(_ url: URL) throws {
+    private func sync(_ url: URL, directory: Bool = true) throws {
         #if os(Linux) || os(Android)
-        let fd = open(url.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW)
+        let fd = open(url.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | (directory ? O_DIRECTORY : 0))
+        // Search and write access can suffice to rename in a parent that
+        // cannot be opened for reading. The staged directories must open.
+        if fd < 0, errno == EACCES, url == parent, descriptor < 0 { return }
         guard fd >= 0 else { throw Self.failure() }
         defer { _ = close(fd) }
         while fsync(fd) != 0 {
+            if directory && (errno == EINVAL || errno == ENOTSUP) { return }
             if errno != EINTR { throw Self.failure() }
         }
         #else
@@ -181,6 +213,20 @@ struct PackageReplacement {
     }
 
     #if os(Linux) || os(Android)
+    private static func lockParent(_ directory: URL) throws -> Int32 {
+        let fd = open(directory.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+        if fd < 0, errno == EACCES { return -1 }
+        guard fd >= 0 else { throw failure() }
+        while flock(fd, LOCK_EX) != 0 {
+            if errno == EINTR { continue }
+            let code = errno
+            _ = close(fd)
+            if code == EACCES || code == ENOLCK || code == ENOTSUP { return -1 }
+            throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
+        }
+        return fd
+    }
+
     private static func failure() -> POSIXError { POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
     #endif
 

@@ -12,7 +12,16 @@ final class Child: FileWrapper, @unchecked Sendable {
 let args = CommandLine.arguments
 let url = URL(fileURLWithPath: args[2])
 do {
-    if args[1] == "read" || args[1] == "reload" {
+    if args[1] == "match" {
+        let item = FileWrapper(regularFileWithContents: Data("contents".utf8))
+        for (key, value) in try FileManager.default.attributesOfItem(atPath: url.path) {
+            item.fileAttributes[key.rawValue] = value
+        }
+        guard item.matchesContents(of: url) else { exit(6) }
+    } else if args[1] == "file" {
+        let item = try FileWrapper(url: url)
+        guard item.regularFileContents == Data("contents".utf8), item.matchesContents(of: url) else { exit(6) }
+    } else if args[1] == "read" || args[1] == "reload" {
         let item: FileWrapper
         if args[1] == "reload" {
             item = FileWrapper(directoryWithFileWrappers: [:])
