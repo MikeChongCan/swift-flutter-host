@@ -13,6 +13,9 @@ import CoreGraphics
 class AnyLocation<Value> {
     func get() -> Value { fatalError("abstract") }
     func set(_ value: Value, transaction: Transaction) { fatalError("abstract") }
+    func set(_ value: Value, transaction: Transaction, alsoEqual: (Value, Value) -> Bool) {
+        set(value, transaction: transaction)
+    }
     /// Two bindings with equal locations are interchangeable (used for view comparison).
     func isEqual(to other: AnyLocation<Value>) -> Bool { self === other }
 }
@@ -32,6 +35,14 @@ final class StoredLocation<Value>: AnyLocation<Value> {
             attribute.setValue(value)
         } else {
             withTransaction(transaction) { attribute.setValue(value) }
+        }
+    }
+
+    override func set(_ value: Value, transaction: Transaction, alsoEqual: (Value, Value) -> Bool) {
+        if transaction.isEmpty {
+            attribute.setValue(value, alsoEqual: alsoEqual)
+        } else {
+            withTransaction(transaction) { attribute.setValue(value, alsoEqual: alsoEqual) }
         }
     }
 }
@@ -78,6 +89,14 @@ final class ProjectedLocation<Base, Value>: AnyLocation<Value> {
         var root = base.get()
         root[keyPath: keyPath] = value
         base.set(root, transaction: transaction)
+    }
+
+    override func set(_ value: Value, transaction: Transaction, alsoEqual: (Value, Value) -> Bool) {
+        var root = base.get()
+        root[keyPath: keyPath] = value
+        base.set(root, transaction: transaction) { old, new in
+            alsoEqual(old[keyPath: keyPath], new[keyPath: keyPath])
+        }
     }
 
     override func isEqual(to other: AnyLocation<Value>) -> Bool {
@@ -235,6 +254,15 @@ public struct Binding<Value>: DynamicProperty {
         var copy = self
         copy.transaction.animation = animation
         return copy
+    }
+}
+
+extension Binding where Value == String {
+    /// The input system's selection offsets refer to the exact string it sent.
+    func setTextInputValue(_ text: String) {
+        location.set(text, transaction: transaction.isEmpty ? Transaction.current : transaction) {
+            $0.utf8.elementsEqual($1.utf8)
+        }
     }
 }
 

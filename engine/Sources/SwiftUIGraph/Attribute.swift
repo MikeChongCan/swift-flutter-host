@@ -511,9 +511,14 @@ public final class Attribute<Value>: AnyAttribute {
 
     /// Sets a source value. No-op when equal to the current value.
     public func setValue(_ newValue: Value) {
+        setValue(newValue, alsoEqual: { _, _ in true })
+    }
+
+    /// Adds a comparison for a write whose caller needs a finer distinction.
+    package func setValue(_ newValue: Value, alsoEqual: (Value, Value) -> Bool) {
         precondition(rule == nil, "setValue on a computed attribute")
         if isDestroyed { return }
-        if let storage, isSame(storage, newValue) { return }
+        if let storage, isSame(storage, newValue), alsoEqual(storage, newValue) { return }
         graph.willChangeSource?()
         storage = newValue
         changedRevision = graph.nextRevision()

@@ -9,10 +9,12 @@ Empty fields, including secure fields, draw their prompts with the field font
 and placeholder color, independent of the surrounding Flutter text decoration.
 
 The wire uses UTF-16 offsets for the caret, selections and attributed runs.
-This also applies to text with emoji and combining marks. An attributed editor
-keeps overlapping foreground, background, bold, italic, underline and strike
-attributes through an edit. Composition adds an underline to the marked range.
-The host does not provide a rich text toolbar.
+This also applies to text with emoji and combining marks. Plain-text `State`
+bindings and their key-path projections keep the exact Unicode scalars committed
+by the keyboard, including when an edit switches between composed and decomposed
+forms. An attributed editor keeps overlapping foreground, background, bold,
+italic, underline and strike attributes through an edit. Composition adds an
+underline to the marked range. The host does not provide a rich text toolbar.
 
 Tap to position the caret. Long press or drag to select. The Flutter SDK supplies
 selection handles, localized clipboard commands and keyboard editing shortcuts

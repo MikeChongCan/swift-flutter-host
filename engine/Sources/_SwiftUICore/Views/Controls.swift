@@ -1105,13 +1105,13 @@ struct _TextInput: View {
         // belongs to the old one until the next update; `value` would update the graph here and write old text into the new binding.
         actions.setText = { [weak viewAttribute] value in
             guard let field = viewAttribute?.peekValue else { return }
-            AnyAttribute.withoutDependencies { field.text.wrappedValue = value }
+            AnyAttribute.withoutDependencies { field.text.setTextInputValue(value) }
         }
         actions.editText = { [weak viewAttribute] value in
             guard let field = viewAttribute?.peekValue else { return false }
             return AnyAttribute.withoutDependencies {
                 let selection = field.selection?.wrappedValue, isStyledMoved = field.styledSelection?.watch()
-                field.text.wrappedValue = value
+                field.text.setTextInputValue(value)
                 return field.selection?.wrappedValue != selection || isStyledMoved?() == true
             }
         }
