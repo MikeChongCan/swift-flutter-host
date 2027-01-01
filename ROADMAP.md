@@ -17,8 +17,8 @@ How much of the SwiftUI API is done: [docs/API-STATUS.md](docs/API-STATUS.md).
 
 ## Gate 0 on Windows
 - Done: a crash at the start, when two threads opened Windows' first wait chain session at the same time.
-- Open: in some release runs an animation got fewer than 60 frames a second, results came late, or the window had no focus. The cause is not known.
-- Known limit: timers can be late on a busy PC ([docs/windows-limits.md](docs/windows-limits.md)).
+- The host now preserves the inactive phase on first minimize. The Windows runner forwards visibility changes for the child view. Gate 0 tests the first frame and pending animations on restore.
+- Warm frames, idle CPU and timer deadlines can still fail on a shared PC. See [Windows timing and visibility](docs/windows-limits.md).
 
 ## Gate 1
 - Use `tools/share <app> --markdown` to count app source. The [example](examples/todo/README.md#shared-code) shares 67.4% of its source after excluding generated files and tests. It was written for this framework.

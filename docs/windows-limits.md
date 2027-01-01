@@ -1,7 +1,25 @@
 # Known limits on Windows
 
+## Window visibility
+
+Flutter can show and focus the first window before Dart listens for lifecycle messages. The initial state can then be null.
+The Swift scene starts active. If the first Windows notification is hidden, the host delivers inactive before background.
+
+Flutter tracks the top-level window and its child view separately. Minimizing resizes the view to zero. Hiding the parent
+with `ShowWindow(window, SW_HIDE)` leaves its size unchanged. Flutter can still count the child as visible and report only
+inactive. The [runner template](../cli/Templates/Project/flutter/app/windows/runner/flutter_window.cpp) passes the parent's
+`WM_SHOWWINDOW` to `ProcessExternalWindowMessage` for the child. Copy that block into older runners that hide their windows.
+
+Run Gate 0 on an awake, local desktop. Set `GATE_ONLY=hidden,animation,recovery,show` for a focused test. Check 3f requires
+the right phase on the first frame after restore. Check 3g starts an animation after 20 idle seconds. Checks 3j and 3k request
+it while minimized and hidden respectively. Flutter disables frame scheduling while hidden. After the show notification the
+first frame must arrive within 200 ms and the animation must meet the same frame count, step and duration limits as 3g.
+
+On a Modern Standby PC the display turning off can also suspend desktop processes. Check the System log for Kernel-Power
+506 and 507, including the last transition before launch. Keep runs that overlap standby separate from awake timing results.
+
 ## Timers can be late when the computer is busy
-Once a second the Swift runtime's dispatch library looks for stuck workers of its global queues (libdispatch issue 978, open). It asks
+Once a second the Swift runtime's dispatch library checks global queues with pending work for stuck workers ([libdispatch issue 978](https://github.com/swiftlang/swift-corelibs-libdispatch/issues/978)). It asks
 Windows about each worker, 15 to 25 ms each with about 4,000 threads in the system, on the thread that also serves all its timers. Until
 it is done, `asyncAfter`, `Task.sleep` and work that waits for them are late. When it finds no busy worker it adds one, so a program that
 often uses `DispatchQueue.global()` gets more workers, and the look takes longer.

@@ -83,6 +83,7 @@ With a prebuilt archive, Swift compiles only your app's code. See [Prebuilt fram
      ```
 
    - In `windows/runner/main.cpp`, load your DLL and call `sf_prepare` at the start of `wWinMain` so Windows wait-chain setup overlaps Flutter startup (see [Known limits on Windows](windows-limits.md)).
+   - If your app hides and shows a window, forward `WM_SHOWWINDOW` for its Flutter child too. See [the runner template](../cli/Templates/Project/flutter/app/windows/runner/flutter_window.cpp) and [window visibility](windows-limits.md#window-visibility).
    - In `lib/main.dart`, initialize the binding, load the library, call your setup function, and attach the host:
 
      ```dart
