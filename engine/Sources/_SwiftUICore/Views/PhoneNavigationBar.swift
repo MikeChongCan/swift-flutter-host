@@ -130,8 +130,31 @@ private struct PhoneBarInputs {
     let options: Attribute<PhoneBarOptions>?
     let toolbarConfiguration: Attribute<PhoneToolbarConfiguration>?
     let searchPresentation: Attribute<PhoneSearchPresentation?>?
-    let offset: Attribute<CGPoint?>?
+    let largeTitle: Attribute<LargeTitlePosition>
+    let sheetTint: Attribute<Double>
+    let minimized: Attribute<Bool>
     let dimmed: Attribute<Bool>
+}
+
+/// The scroller keeps moving after the inline title has replaced the large one.
+/// Preserve negative offsets here. The scroll view supplies them during refresh.
+private struct LargeTitlePosition: Equatable {
+    let height: CGFloat
+    let offset: CGFloat
+    let collapsed: Bool
+
+    init(y: CGFloat, size: DynamicTypeSize) {
+        height = PhoneMetrics.Bar.largeTitleHeight(size)
+        let travel = height - PhoneMetrics.inlineBarGap
+        offset = min(y, travel)
+        collapsed = y >= travel
+    }
+}
+
+private struct BarScrollSample: Equatable {
+    let direction: ScrollMinimizationDirection
+    let restoreAtEdge: Bool
+    let offset: CGFloat?
 }
 
 struct _PhoneNavigationLevel: View {
@@ -194,6 +217,30 @@ struct _PhoneNavigationLevel: View {
             return max(0, 24 - host.safeAreas.value.container.top)
         }
         let scrollBackground = content.preferences.attribute(for: PhoneScrollBackgroundKey.self, in: graph)
+        let offset = content.preferences.attribute(for: ScrollOffsetKey.self, in: graph)
+        let configuration = content.preferences.attribute(for: PhoneToolbarConfigurationKey.self, in: graph)
+        let search = content.preferences.attribute(for: PhoneSearchPresentationKey.self, in: graph)
+        let environment = inputs.environment
+        // Track full offsets after each update settles. Only a change in the
+        // minimized flag needs to reach the bar as the gesture advances.
+        let minimized = Attribute(graph, equatable: false)
+        if let offset {
+            let sample = Attribute<BarScrollSample?>(graph, isEqual: { $0 == $1 }) {
+                var settings = configuration?.value ?? PhoneToolbarConfiguration()
+                settings.takeDefaults(from: environment.value.phoneToolbarConfiguration)
+                let behavior = settings.minimizing ?? .automatic
+                let direction = behavior == .automatic && search?.value?.minimizesNavigationBar == true
+                    ? ScrollMinimizationDirection.down : behavior.direction
+                guard let direction else { return nil }
+                return BarScrollSample(direction: direction, restoreAtEdge: settings.restoring == .atScrollEdge,
+                                       offset: offset.value?.y)
+            }
+            var tracking = BarScrollMinimization()
+            sample.observeSettled(in: host) { _, sample in
+                tracking.update(offset: sample?.offset, direction: sample?.direction, restoreAtEdge: sample?.restoreAtEdge == true)
+                minimized.setValue(tracking.minimized)
+            }
+        }
         let source = PhoneBarInputs(
             landscapeMargin: landscapeMargin,
             grouped: content.preferences.attribute(for: PhoneGroupedListKey.self, in: graph),
@@ -203,9 +250,15 @@ struct _PhoneNavigationLevel: View {
             title: content.preferences.attribute(for: NavigationTitleKey.self, in: graph),
             items: content.preferences.attribute(for: ToolbarItemsKey.self, in: graph),
             options: content.preferences.attribute(for: NavigationBarOptionsKey.self, in: graph),
-            toolbarConfiguration: content.preferences.attribute(for: PhoneToolbarConfigurationKey.self, in: graph),
-            searchPresentation: content.preferences.attribute(for: PhoneSearchPresentationKey.self, in: graph),
-            offset: content.preferences.attribute(for: ScrollOffsetKey.self, in: graph),
+            toolbarConfiguration: configuration,
+            searchPresentation: search,
+            largeTitle: Attribute(graph, isEqual: { $0 == $1 }) {
+                LargeTitlePosition(y: offset?.value?.y ?? 0, size: environment.value.dynamicTypeSize)
+            },
+            sheetTint: Attribute(graph, isEqual: { $0 == $1 }) {
+                Double(min(1, max(0, (offset?.value?.y ?? 0) / PhoneMetrics.inlineBarGap)))
+            },
+            minimized: minimized,
             dimmed: dimmed
         )
         let topGeometry = inputs.makeChildGeometry()
@@ -272,7 +325,7 @@ struct _PhoneNavigationLevel: View {
         if inputs.requests(ScrollOffsetKey.self) { preferences[ScrollOffsetKey.self] = inputs.constant(nil) }
         if inputs.requests(PhoneScrollBackgroundKey.self) { preferences[PhoneScrollBackgroundKey.self] = inputs.constant(nil) }
         if inputs.requests(TabScrollOffsetKey.self) {
-            preferences[TabScrollOffsetKey.self] = Attribute(graph, isEqual: { $0 == $1 }) { source.offset?.value?.y }
+            preferences[TabScrollOffsetKey.self] = Attribute(graph, isEqual: { $0 == $1 }) { offset?.value?.y }
         }
         if inputs.requests(PhoneToolbarConfigurationKey.self) {
             preferences[PhoneToolbarConfigurationKey.self] = inputs.constant(.init())
@@ -317,7 +370,6 @@ private struct _PhoneNavigationBar: View {
     @Environment(\.hasCustomSheetBackground) private var customBackground
     @Environment(\.phoneSheetGlass) private var glass
     @Environment(\.phoneToolbarConfiguration) private var inheritedConfiguration
-    @State private var minimization = BarScrollMinimization()
     @State private var overflow = PhoneToolbarOverflowSelection()
 
     var body: some View {
@@ -346,11 +398,6 @@ private struct _PhoneNavigationBar: View {
                                 content: AnyView(titleLabel(pageTitle, menu: titleMenu, size: 17, weight: .semibold)),
                                 environment: entry.environment, button: nil)
         }
-        let minimizeBehavior = configuration.minimizing ?? .automatic
-        let minimizeDirection = minimizeBehavior == .automatic && search?.minimizesNavigationBar == true
-            ? ScrollMinimizationDirection.down : minimizeBehavior.direction
-        let restoreAtEdge = configuration.restoring == .atScrollEdge
-        let minimized = minimizeDirection != nil && minimization.minimized
         let leading = items.filter { $0.phonePlacement == .leading }
         let trailingActions = items.filter { $0.phonePlacement == .trailing && !$0.isOverflowMenu }
         let suppliedOverflow = items.filter(\.isOverflowMenu)
@@ -360,24 +407,19 @@ private struct _PhoneNavigationBar: View {
         let principal = items.filter { $0.phonePlacement == .principal }
         let back = options.hidesBackButton ? nil : pop
         let large = principal.isEmpty && title != nil && (options.mode == .large || (options.mode == .automatic && !titleLeads && (isSheet || !inlineByDefault)))
-        let height = PhoneMetrics.Bar.largeTitleHeight(typeSize)
-        // A refresh reserves space above the large title, while a normal
-        // bounce leaves the navigation bar where it is.
-        let offset = source.offset?.value?.y ?? 0
-        // At the large-title edge the scroll background already paints behind
-        // both rows. Let that single fill show through until content moves under them.
-        let atEdge = large && offset == 0 && source.scrollBackgroundCoversPage?.value == true
-        // A floating sheet blurs the page beneath the sheet. Its own rows still
-        // move in front of that blur. Cover them as they enter the bar's gap.
-        let ground = _PhoneNavigationLevel.pageBackground(grouped: source.grouped?.value == true, sheet: isSheet,
-                                                          custom: customBackground || atEdge)
-        let background = glass ? ground.opacity(Double(min(1, max(0, offset / PhoneMetrics.inlineBarGap)))) : ground
-        // Retain inline clearance when the title scrolls away. The
-        // viewport keeps the expanded origin so scrolling does not jump.
-        let travel = height - PhoneMetrics.inlineBarGap
-        let collapsed = !large || offset >= travel
         return Group {
           if options.visibility != .hidden, title != nil || back != nil || !leading.isEmpty || !trailing.isEmpty || !principal.isEmpty {
+            let minimized = source.minimized.value
+            let position = large ? source.largeTitle.value : nil
+            // At the large-title edge the scroll background already paints behind
+            // both rows. Let that single fill show through until content moves under them.
+            let atEdge = position?.offset == 0 && source.scrollBackgroundCoversPage?.value == true
+            // A floating sheet blurs the page beneath the sheet. Its own rows still
+            // move in front of that blur. Cover them as they enter the bar's gap.
+            let ground = _PhoneNavigationLevel.pageBackground(grouped: source.grouped?.value == true, sheet: isSheet,
+                                                              custom: customBackground || atEdge)
+            let background = glass ? ground.opacity(source.sheetTint.value) : ground
+            let collapsed = position?.collapsed ?? true
             let dimmed = source.dimmed.value
             VStack(spacing: 0) {
                 let leadingTitle = titleLeads && !principal.isEmpty ? title : nil
@@ -425,18 +467,18 @@ private struct _PhoneNavigationBar: View {
                 .padding(.top, isSheet ? 16 : source.landscapeMargin.value)
                 .background(background, ignoresSafeAreaEdges: [.top, .leading, .trailing])
                 .zIndex(1) // Keep the shadow above the moving title background.
-                if large, let title {
+                if let position, let title {
                     titleLabel(title, menu: titleMenu, size: 34, weight: .bold)
                         .accessibilityHidden(collapsed)
                         // Descenders can reach into the retained inline gap. Keep its backing painted.
                         .opacity(collapsed ? 0 : 1)
                         .padding(.top, 14)
                         .padding(.bottom, 7)
-                        .frame(maxWidth: .infinity, minHeight: height, alignment: .leading)
+                        .frame(maxWidth: .infinity, minHeight: position.height, alignment: .leading)
                         .padding(.horizontal, 16)
                         .background(background, ignoresSafeAreaEdges: [.leading, .trailing])
-                        .preference(key: TitleOffsetKey.self, value: max(0, min(offset, travel)))
-                        .offset(y: -min(offset, travel))
+                        .preference(key: TitleOffsetKey.self, value: max(0, position.offset))
+                        .offset(y: -position.offset)
                         .clipped()
                         .allowsHitTesting(!collapsed && titleMenu != nil)
                 }
@@ -449,18 +491,6 @@ private struct _PhoneNavigationBar: View {
             .transformPreference(TitleOffsetKey.self) { if minimized { $0 = 0 } }
           }
         }
-        .onChange(of: minimizeDirection, initial: true) { _, direction in
-            updateMinimization(direction, restoreAtEdge: restoreAtEdge)
-        }
-        .onChange(of: source.offset?.value?.y) { _, _ in
-            updateMinimization(minimizeDirection, restoreAtEdge: restoreAtEdge)
-        }
-    }
-
-    private func updateMinimization(_ direction: ScrollMinimizationDirection?, restoreAtEdge: Bool) {
-        var next = minimization
-        next.update(offset: source.offset?.value?.y, direction: direction, restoreAtEdge: restoreAtEdge)
-        if next != minimization { minimization = next }
     }
 
     private func trailingItems(actions: [ToolbarEntry], leading: [ToolbarEntry], supplied: [ToolbarEntry], adaptive: Bool) -> [ToolbarEntry] {
