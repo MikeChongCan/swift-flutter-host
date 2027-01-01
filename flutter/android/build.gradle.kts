@@ -22,7 +22,9 @@ androidComponents {
     // The generated Flutter module can expose the legacy Gradle accessor,
     // whose source set type is different from the AGP 9 implementation.
     if (screenOnly) finalizeDsl { library ->
-        library.sourceSets.getByName("main").manifest.srcFile("src/screen/AndroidManifest.xml")
+        val main = library.sourceSets.getByName("main")
+        main.manifest.srcFile("src/screen/AndroidManifest.xml")
+        main.kotlin.directories.add("src/screen/kotlin")
     }
     onVariants { variant ->
         // Flutter can create a debuggable profile variant. Only debug compiles the override loader.
