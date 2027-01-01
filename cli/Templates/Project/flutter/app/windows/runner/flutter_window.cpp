@@ -1,5 +1,6 @@
 #include "flutter_window.h"
 
+#include <cstring>
 #include <optional>
 
 #include "flutter/generated_plugin_registrant.h"
@@ -26,6 +27,8 @@ bool FlutterWindow::OnCreate() {
   }
   RegisterPlugins(flutter_controller_->engine());
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
+  display_notification_ = RegisterPowerSettingNotification(
+      GetHandle(), &GUID_SESSION_DISPLAY_STATUS, DEVICE_NOTIFY_WINDOW_HANDLE);
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
     this->Show();
@@ -40,6 +43,11 @@ bool FlutterWindow::OnCreate() {
 }
 
 void FlutterWindow::OnDestroy() {
+  if (display_notification_) {
+    UnregisterPowerSettingNotification(display_notification_);
+    display_notification_ = nullptr;
+  }
+  display_on_ = true;
   if (flutter_controller_) {
     flutter_controller_ = nullptr;
   }
@@ -69,6 +77,25 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
   }
 
   switch (message) {
+    case WM_POWERBROADCAST:
+      if (wparam == PBT_POWERSETTINGCHANGE && lparam) {
+        const auto* setting =
+            reinterpret_cast<const POWERBROADCAST_SETTING*>(lparam);
+        if (setting->PowerSetting == GUID_SESSION_DISPLAY_STATUS &&
+            setting->DataLength == sizeof(DWORD)) {
+          DWORD state;
+          std::memcpy(&state, setting->Data, sizeof(state));
+          // A frame rendered with the display off may never reach the
+          // compositor. Request one on wake, even for a static view.
+          const bool was_on = display_on_;
+          display_on_ = state == 1;
+          if (display_on_ && !was_on && flutter_controller_) {
+            flutter_controller_->ForceRedraw();
+          }
+          return TRUE;
+        }
+      }
+      break;
     case WM_FONTCHANGE:
       flutter_controller_->engine()->ReloadSystemFonts();
       break;
