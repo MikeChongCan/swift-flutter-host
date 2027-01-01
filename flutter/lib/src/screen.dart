@@ -6,6 +6,7 @@ import 'package:flutter/widgets.dart';
 
 import 'host.dart';
 import 'native.dart';
+import 'services.dart';
 import 'view.dart';
 
 /// Entry point for a Flutter module embedded with SwiftScreenActivity.
@@ -53,7 +54,7 @@ class SwiftScreenPresenter {
         host = _host = SwiftHost.attach(
           native,
           attachScreen: (info) => attach(info, start),
-          onScreenMessage: (json, finished) => _reply(owner, finished ? 'result' : 'change', json),
+          screenReply: (json, finished) => ScreenMessage(() => _reply(owner, finished ? 'result' : 'change', json)),
         );
       } catch (_) {
         _owner = null;

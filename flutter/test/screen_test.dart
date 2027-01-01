@@ -102,7 +102,7 @@ void main() {
       await tester.pump();
       expect(SwiftHostBinding.host, isNull);
       expect(find.byType(SwiftView), findsNothing);
-      expect(host.onScreenMessage, isNull);
+      expect(host.scene.screenReply, isNull);
       expect(host.debugMetrics.ffiBuffers, 0);
     }
     expect(starts.length, 10);
@@ -120,11 +120,12 @@ void main() {
     });
     await screen.handle(message('open', 'old'));
     await tester.pump();
-    final lateReply = SwiftHostBinding.host!.onScreenMessage!;
+    final oldHost = SwiftHostBinding.host!;
+    final lateReply = oldHost.scene.screenReply!('42', true);
     await screen.handle(message('open', 'new'));
     await screen.handle(message('close', 'old'));
     await screen.handle(message('update', 'old'));
-    await lateReply('42', true);
+    await lateReply.perform(oldHost);
     await tester.pump();
     expect(SwiftHostBinding.host?.session, 2);
     expect(native.events.where((e) => e.startsWith('screen ')), isEmpty);

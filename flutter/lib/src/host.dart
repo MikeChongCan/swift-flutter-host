@@ -214,8 +214,8 @@ void swiftBackgroundMain(List<String> arguments) {
 
 /// Connects this isolate to the Swift library's view graph. One per isolate.
 class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
-  SwiftHost._(this.native, ImageCatalog images, {bool background = false, this.onScreenMessage})
-      : _background = background, scene = Scene(images: images, isScreen: onScreenMessage != null) {
+  SwiftHost._(this.native, ImageCatalog images, {bool background = false, ScreenReply? screenReply})
+      : _background = background, scene = Scene(images: images, screenReply: screenReply) {
     scene.onImageError = _imageFailed;
     scene.onProjectionError = scene.onNumericTextError = scene.onDrawingError = _reportRenderingIssue;
   }
@@ -224,7 +224,6 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
   final bool _background;
   static const _tasks = MethodChannel('dev.swift_host/tasks');
   final Scene scene;
-  Future<void> Function(String, bool)? onScreenMessage;
   late final transfers = TransferController(this);
   late final systemGestures = SystemGestureExclusions((message) {
     if (_isClosed || scene.reports.contains(message)) return;
@@ -284,14 +283,14 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
     NativeLibrary native, {
     int scene = 0,
     ImageCatalog images = ImageCatalog.empty,
-    Future<void> Function(String, bool)? onScreenMessage,
+    ScreenReply? screenReply,
     Pointer<NativeRecord> Function(Pointer<AttachInfo>)? attachScreen,
   }) {
     SwiftHostBinding.ensureInitialized();
     _checkThreads(native);
     // One view graph per isolate: a new one ends the one before.
     SwiftHostBinding.host?.close();
-    final host = SwiftHost._(native, images, onScreenMessage: onScreenMessage);
+    final host = SwiftHost._(native, images, screenReply: screenReply);
     host._attach(scene, attachScreen: attachScreen);
     return host;
   }
@@ -393,7 +392,7 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
   void close() {
     if (_isClosed) return;
     _isClosed = true;
-    onScreenMessage = null;
+    scene.screenReply = null;
     if (_standalone) {
       _standaloneViews.clear();
       _advertiseBack();
