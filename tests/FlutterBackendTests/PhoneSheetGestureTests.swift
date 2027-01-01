@@ -88,6 +88,39 @@ extension SessionTests {
         #expect((settled.scales[scaled] ?? dragged.scales[scaled]) == identity)
     }
 
+    @Test func reducedTransparencyKeepsPartialSheetGeometryWithoutGlass() throws {
+        struct Screen: View {
+            @State var shown = true
+            @State var reduced = true
+            var body: some View {
+                Text("Page").sheet(isPresented: $shown) {
+                    Button("Toggle") { reduced.toggle() }.presentationDetents([.medium, .large])
+                }.environment(\.accessibilityReduceTransparency, reduced)
+            }
+        }
+        let host = session(Screen())
+        defer { host.tearDown() }
+        func frame(_ time: Double) -> [UInt8] {
+            host.frame(time: time, size: CGSize(width: 402, height: 874), pixelRatio: 3)
+            return host.takeBatch() ?? []
+        }
+        let batch = Batch(frame(100) + frame(101))
+        let (id, expansion) = try #require(batch.sheetExpansion.first)
+        #expect(expansion > 300)
+        #expect(batch.frames[id]?.width == 386)
+        #expect(batch.kinds[id] == .sheet)
+        #expect(batch.sheetGlassRadii[id] == nil)
+        // The dismissing scrim can also receive a primary action.
+        var button = try #require(batch.texts.first { $0.value == "Toggle" }?.key)
+        while !batch.buttons.contains(button) {
+            button = try #require(batch.children.first { $0.value.contains(button) }?.key)
+        }
+        host.handle(.primary, node: button, a: 0)
+        let restored = Batch(frame(102) + frame(103))
+        #expect(host.graph.canGoBack)
+        #expect(restored.sheetGlassRadii[id] != nil)
+    }
+
     @Test func customBackgroundKeepsPartialSheetOffTheGlassWire() throws {
         struct Screen: View {
             @State var shown = true

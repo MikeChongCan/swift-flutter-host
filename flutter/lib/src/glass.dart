@@ -20,9 +20,10 @@ class GlassEffect {
   bool get materializes => _flags & 3 == 2;
   bool get interactive => _flags & 4 != 0;
   bool get dark => _flags & 8 != 0;
+  bool get reduceTransparency => _flags & 16 != 0;
   bool get isMaterial => variant & 0x80 != 0;
 
-  Object family(int presentation) => (presentation, container, variant, shape, tint, dark);
+  Object family(int presentation) => (presentation, container, variant, shape, tint, dark, reduceTransparency);
 }
 
 typedef GlassMember = ({int id, GlassEffect effect, ui.Path path, ui.Path? clip, double opacity,
@@ -37,6 +38,7 @@ class GlassSurface {
   final bool pressed, inButton;
 
   double get sigma {
+    if (effect.reduceTransparency) return 0;
     if (!effect.isMaterial) return (effect.variant == 1 ? 4.0 : 12.0) * opacity;
     final thickness = (effect.variant & 0x3f).clamp(0, 5);
     final inactive = effect.variant & 0x40 != 0;
@@ -49,7 +51,7 @@ class GlassSurface {
       return;
     }
     final base = effect.dark ? .055 : .97;
-    final alpha = effect.variant == 1 ? .16 : .43;
+    final alpha = effect.reduceTransparency ? 1.0 : effect.variant == 1 ? .16 : .43;
     final background = ui.Color.from(alpha: alpha * opacity, red: base, green: base, blue: base);
     final tint = effect.tint.withValues(alpha: effect.tint.a * .33 * opacity);
     canvas.save();

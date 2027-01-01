@@ -1705,10 +1705,11 @@ class Scene {
     final shaderFilters = node.shaderEffects.isEmpty ? const <(WireShaderEffect, ui.ImageFilter)>[] :
         WireShaderEffect.prepare(node.shaderEffects, node.frame.size);
     if (_glassFrame[node.id] case final glass?) {
-      final drawGlass = embedded?.paintGlass;
+      final drawGlass = glass.effect.reduceTransparency ? null : embedded?.paintGlass;
       if (drawGlass != null && embedded!.canSplitEffects) {
         canvas = embedded.paint(canvas, () => drawGlass(node, glass));
       } else {
+        inputs?.call()?.add(glass);
         if (drawGlass != null) {
           _reportRenderingError('${glass.effect.isMaterial ? 'Material' : 'glassEffect'}: backdrop cannot cross an isolated effect', onDrawingError);
         }
@@ -1955,7 +1956,9 @@ class Scene {
         node.symbol!.paint(canvas, size, symbolFrame);
       case NodeKind.container:
         if (node.glass case final material? when material.isMaterial && node.inMaskSource) {
-          _reportRenderingError('Material: masks use the tint alpha without live backdrop blur', onDrawingError);
+          if (!material.reduceTransparency) {
+            _reportRenderingError('Material: masks use the tint alpha without live backdrop blur', onDrawingError);
+          }
           final outline = material.path.inSize(material.pathSize, size).path;
           GlassSurface(outline, material, opacity, false).paint(canvas, outline);
         }

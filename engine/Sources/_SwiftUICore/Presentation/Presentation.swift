@@ -10,6 +10,7 @@ private struct PhoneChromeStyle: Equatable {
     let direction: LayoutDirection
     let typeSize: DynamicTypeSize
     let tint: Color?
+    let reduceTransparency: Bool
     let horizontalClass: UserInterfaceSizeClass?
     let verticalClass: UserInterfaceSizeClass?
 
@@ -18,6 +19,7 @@ private struct PhoneChromeStyle: Equatable {
         direction = environment.layoutDirection
         typeSize = environment.dynamicTypeSize
         tint = environment.tint
+        reduceTransparency = environment.accessibilityReduceTransparency
         horizontalClass = (environment.lookup(ObjectIdentifier(HorizontalSizeClassKey.self)) as? UserInterfaceSizeClass?) ?? nil
         verticalClass = (environment.lookup(ObjectIdentifier(VerticalSizeClassKey.self)) as? UserInterfaceSizeClass?) ?? nil
     }
@@ -27,6 +29,7 @@ private struct PhoneChromeStyle: Equatable {
         environment.layoutDirection = direction
         environment.dynamicTypeSize = typeSize
         environment.tint = tint
+        environment.accessibilityReduceTransparency = reduceTransparency
     }
 }
 

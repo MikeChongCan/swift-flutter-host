@@ -270,7 +270,8 @@ public struct Material: ShapeStyle, Hashable {
     }
 
     public func _resolvePaint(in environment: EnvironmentValues) -> ResolvedPaint {
-        if appearance != nil || environment.materialActiveAppearance != .automatic || environment._isWindowMaterial {
+        if !environment.accessibilityReduceTransparency &&
+            (appearance != nil || environment.materialActiveAppearance != .automatic || environment._isWindowMaterial) {
             UnsupportedNotes.shared.add("Material: backdrop blur requires an eligible Flutter shape fill")
         }
         return .color(surface(in: environment).tint)
@@ -287,7 +288,8 @@ public struct Material: ShapeStyle, Hashable {
         let dark = environment.colorScheme == .dark
         let alpha = active ? opacity : opacity + (1 - opacity) * 0.65
         let gray: Float = dark ? (active ? 0.17 : 0.22) : (active ? 0.96 : 0.89)
-        let tint = Color.Resolved(red: gray, green: gray, blue: min(1, gray + 0.01), opacity: alpha)
+        let tint = Color.Resolved(red: gray, green: gray, blue: min(1, gray + 0.01),
+                                  opacity: environment.accessibilityReduceTransparency ? 1 : alpha)
         return (0x80 | thickness | (active ? 0 : 0x40), tint)
     }
 }

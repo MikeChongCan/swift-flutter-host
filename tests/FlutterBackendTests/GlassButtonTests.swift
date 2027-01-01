@@ -4,6 +4,22 @@ import Testing
 import _SwiftUICore
 
 extension SessionTests {
+    @Test func reducedTransparencyIsScopedToTheRequestedGlassAndMaterial() {
+        let host = session(VStack {
+            Button("First") {}.buttonStyle(.glass)
+            VStack {
+                Text("Second").glassEffect(.clear)
+                Circle().fill(Material.regular).frame(width: 32, height: 32)
+            }.environment(\.accessibilityReduceTransparency, true)
+        })
+        defer { host.tearDown() }
+        let batch = frame(host, 100)
+        #expect(batch.glassSurfaces.count == 3)
+        #expect(batch.glassSurfaces.filter { $0.flags & 16 != 0 }.count == 2)
+        #expect(batch.glassSurfaces.contains { $0.flags & 16 == 0 && $0.flags & 4 != 0 })
+        #expect(batch.reports.isEmpty)
+    }
+
     @Test func glassButtonsDrawAndReceiveTaps() throws {
         let pair = session(VStack {
             Button("Save") {}.buttonStyle(.glass)

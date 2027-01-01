@@ -279,7 +279,7 @@ extension PhoneSheet {
                 let custom = appearance.backgroundView != nil || appearance.background != nil
                 // Native switches material near the midpoint of the final drag,
                 // while the transform continues all the way to large.
-                let glass = !custom && floating > 0.5
+                let glass = !custom && !environment.accessibilityReduceTransparency && floating > 0.5
                 let cardHeight = max(0, height - margin)
                 let indicator = appearance.indicator == .visible ||
                     (appearance.indicator != .hidden && stops.stops.count > 1)

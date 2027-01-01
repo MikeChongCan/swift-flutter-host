@@ -47,7 +47,8 @@ extension ByteWriter {
         f32(effect.spacing)
         i32(shape)
         i32(union)
-        u8(effect.transition.rawValue | (effect.interactive ? 4 : 0) | (effect.dark ? 8 : 0))
+        u8(effect.transition.rawValue | (effect.interactive ? 4 : 0) | (effect.dark ? 8 : 0)
+            | (effect.reduceTransparency ? 16 : 0))
         color(effect.tint)
     }
 }

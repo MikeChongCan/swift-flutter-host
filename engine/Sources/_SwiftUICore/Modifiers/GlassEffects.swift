@@ -93,6 +93,7 @@ public struct ResolvedGlassEffect: Equatable, Sendable {
     public let interactive: Bool
     public let tint: Color.Resolved
     public let dark: Bool
+    public let reduceTransparency: Bool
 }
 
 private struct GlassMatchKey: Hashable {
@@ -147,7 +148,8 @@ private struct _GlassSurface<S: Shape>: View {
                 containerID: env.glassContainer?.id.value ?? 0, spacing: env.glassContainer?.spacing ?? 0,
                 union: env.glassContainer == nil ? nil : env.glassUnion, shape: ObjectIdentifier(S.self),
                 transition: transition.value, interactive: value.glass.isInteractive,
-                tint: (value.glass.tint ?? .clear).resolve(in: env), dark: env.colorScheme == .dark)))
+                tint: (value.glass.tint ?? .clear).resolve(in: env), dark: env.colorScheme == .dark,
+                reduceTransparency: env.accessibilityReduceTransparency)))
         }
         let tracer = inputs.tracer, path = inputs.path
         return _ViewOutputs(layout: inputs.makeLayoutAttribute { FlexibleLayoutComputer(path: path, tracer: tracer) })

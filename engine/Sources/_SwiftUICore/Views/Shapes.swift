@@ -423,9 +423,12 @@ public struct _ShapeView<S: Shape, Style: ShapeStyle>: ShapeView {
                 if supportsCustomPaint, shapeView.stroke == nil, shapeView.fillStyle.isAntialiased, !shapeView.fillStyle.isEOFilled {
                     return .effect(.glassSurface(ResolvedGlassEffect(path: path, pathSize: size, variant: appearance.variant,
                         containerID: 0, spacing: 0, union: nil, shape: ObjectIdentifier(S.self), transition: .identity,
-                        interactive: false, tint: appearance.tint, dark: env.colorScheme == .dark)))
+                        interactive: false, tint: appearance.tint, dark: env.colorScheme == .dark,
+                        reduceTransparency: env.accessibilityReduceTransparency)))
                 }
-                backend.reportUnsupported("Material: live backdrop requires an eligible Flutter shape fill", path: viewPath)
+                if !env.accessibilityReduceTransparency {
+                    backend.reportUnsupported("Material: live backdrop requires an eligible Flutter shape fill", path: viewPath)
+                }
                 paint = .color(appearance.tint)
             } else {
                 paint = shapeView.style._resolvePaint(in: env)

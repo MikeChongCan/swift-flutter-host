@@ -56,6 +56,22 @@ struct ContainerCornerAndMaterialTests {
         #expect(override.surface(in: environment).variant == active.variant)
     }
 
+    @Test func reducedTransparencyMakesMaterialsOpaqueWithoutChangingTheirColor() {
+        var environment = EnvironmentValues()
+        for scheme in [ColorScheme.light, .dark] {
+            environment.colorScheme = scheme
+            for material in [Material.ultraThin, .thin, .regular, .thick, .ultraThick, .bar] {
+                environment.accessibilityReduceTransparency = false
+                let original = material.surface(in: environment).tint
+                environment.accessibilityReduceTransparency = true
+                let opaque = material.surface(in: environment).tint
+                #expect(original.opacity < 1)
+                #expect(opaque.opacity == 1)
+                #expect(opaque.red == original.red && opaque.green == original.green && opaque.blue == original.blue)
+            }
+        }
+    }
+
     @Test func canvasKeepsTheRequestedFillDrawingOptions() throws {
         let host = TestHost(Canvas { canvas, _ in
             let shape = Path(CGRect(x: 5, y: 5, width: 40, height: 40))

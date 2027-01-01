@@ -18,6 +18,22 @@ void glass(Writer writer, int id, List<double> frame, {int container = 1, int un
 }
 
 void main() {
+  testWidgets('reduced glass stays opaque and separate from translucent members of a union', (tester) async {
+    SwiftHostBinding.acceptTestBinding();
+    final writer = Writer();
+    glass(writer, 1, [10, 10, 30, 30], transition: 16);
+    glass(writer, 2, [50, 10, 30, 30], transition: 0);
+    writer.children(0, [1, 2]);
+    final host = SwiftHost.attach(FakeLibrary(writer.batch(minor: 6)));
+    addTearDown(host.close);
+    await tester.pumpWidget(Directionality(textDirection: TextDirection.ltr, child: SwiftView(host, background: null)));
+    await tester.pump();
+    final pixel = await tester.runAsync(() => pixels(host.scene));
+    expect(pixel!(20, 20) >> 24, 255);
+    expect(pixel(60, 20) >> 24, inInclusiveRange(38, 44));
+    expect(tester.layers.whereType<BackdropFilterLayer>(), hasLength(1));
+  });
+
   test('background extension reflects the clipped original into only its safe-area bands', () async {
     final writer = Writer();
     writer.node(1, 0x6c, [24, 22, 50, 34], () => writer.f32s([14, 12, 13, 0]));
