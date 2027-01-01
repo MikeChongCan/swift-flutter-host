@@ -14,7 +14,7 @@ After `DONE`, stop logcat and repeat with `probe=mask-bounds`, `probe=menu-navig
 
 Start each `cold` name in a **fresh process** on the same device, orientation,
 display resolution and theme. Keep the page visible. Expect `GATE <name> DONE 4/4`
-with no FAIL. The four checks cover content, backdrop type, effect layers and
+with no FAIL (`mem-after-blank` checks two pages for 8/8). The four checks cover content, backdrop type, effect layers and
 four consecutive quiet host frames. The page stays mounted after DONE. Sample
 `dumpsys meminfo dev.gate.gate0` after DONE and again at 5 and 10 seconds,
 without a screenshot, scroll or tap. Keep TOTAL PSS, Graphics, EGL mtrack,
@@ -25,6 +25,7 @@ figures are external observations. DONE only confirms the requested scene.
 | --- | --- | --- |
 | `mem-empty` | A solid Swift view | Empty host |
 | `mem-list` | Plain list with 1,200 cards | `mem-empty` |
+| `mem-after-blank` | Same list after two seconds on `mem-empty` in the same window | `mem-list` |
 | `mem-title` | List in a navigation stack with a large title | `mem-list` |
 | `mem-material` | One 48 pt round material over the list | `mem-list` |
 | `mem-glass` | Two 48 pt round glass buttons over the list | `mem-material`, `mem-list` |
@@ -42,6 +43,19 @@ cumulative live blur paints during opening and the RGBA bytes of the retained
 sheet image. The layers line reports scroll edge nodes and compositing group
 bounds in points. Driver allocations and multisample storage can differ from
 these counts. Use a new process even when the previous page looked empty.
+
+On a Pixel 3 XL with Android 12, GL mtrack was 79,479 KB on `mem-empty`
+and 15,079 KB on `mem-list`. A plain Flutter app with a full-screen fill
+and one inset solid rectangle reproduced 79,479 KB without Swift or any
+effect layers. Omitting the inset rectangle gave 12,067 KB. Adding a word
+of visible text gave 15,079–15,655 KB. The high allocation persisted when
+that Flutter app then drew text. This isolates the effect to Flutter or the
+graphics driver. A blank screen is a poor baseline for a page with text.
+
+For `mem-after-blank`, sample once after `blank-settled PASS` during the
+two-second hold, then at DONE, +5 s and +10 s. The probe changes Swift scenes
+without replacing the Flutter engine or its surface. Compare the final list
+against a fresh `mem-list` to detect a retained startup cost.
 
 ## `late-keyboard`
 

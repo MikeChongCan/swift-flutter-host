@@ -18,6 +18,32 @@ class _Binding extends AutomatedTestWidgetsFlutterBinding {
 
 void main() {
   _Binding();
+  testWidgets('mem-after-blank holds the empty page before showing the same list', (tester) async {
+    SwiftHostBinding.acceptTestBinding();
+    addTearDown(gate.close);
+    await tester.pumpWidget(const TestView());
+    final start = phoneProbes['mem-after-blank'];
+    expect(start, isNotNull);
+    var done = false;
+    final run = start!().whenComplete(() => done = true);
+    for (var i = 0; i < 20; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    expect(done, isFalse);
+    expect(gate.result.value, isEmpty);
+    expect(gate.host.scene.scrolls, isEmpty);
+    expect(gate.host.scene.nodes.values.any((n) => n.kind == NodeKind.color && n.frame.width > 0), isTrue);
+    for (var i = 0; i < 80 && !done; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    expect(done, isTrue);
+    await run;
+    expect(gate.shows('Card 0'), isTrue);
+    expect(gate.host.scene.scrolls.single.scrollOffset, Offset.zero);
+    expect(gate.host.scene.profile!.liveBlurs, 0);
+    await tester.pumpWidget(const SizedBox.shrink());
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android), skip: Platform.environment['GATE0_LIBRARY'] == null);
+
   for (final page in graphicsPages.entries) {
     testWidgets('${page.key} settles with the intended layers', (tester) async {
       SwiftHostBinding.acceptTestBinding();

@@ -22,6 +22,14 @@ part 'stress_text.dart';
 final phoneProbes = <String, Future<void> Function()>{
   for (final page in graphicsPages.entries)
     page.key: () => _run(page.key, page.value, (host, check) => checkGraphicsPage(page.value, host, check), profile: SceneProfile()),
+  'mem-after-blank': () => _run('mem-after-blank', TestScene.memoryEmpty, (empty, check) async {
+    // Keep the Flutter engine, window and surface. Open exactly the same
+    // two Swift scenes as the independent cold starts, without a readback.
+    await checkGraphicsPage(TestScene.memoryEmpty, empty, (step, ok, details) => check('blank-$step', ok, details));
+    await wait(2000);
+    final list = await gate.show(TestScene.memoryList, profile: SceneProfile());
+    await checkGraphicsPage(TestScene.memoryList, list, check);
+  }, profile: SceneProfile()),
   'semantics-idle': () => _run('semantics-idle', TestScene.semanticsIdle, _semanticsIdle),
   'stress-links': () => _stress('stress-links', TestScene.stressLinks, _stressLinks),
   'stress-grid': () => _stress('stress-grid', TestScene.stressGrid, _stressGrid),
