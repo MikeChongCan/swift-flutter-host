@@ -16,6 +16,8 @@ class FlutterWindow : public Win32Window {
   explicit FlutterWindow(const flutter::DartProject& project);
   virtual ~FlutterWindow();
 
+  static void RestoreControlScanCode(MSG& msg);
+
  protected:
   // Win32Window:
   bool OnCreate() override;
@@ -31,6 +33,8 @@ class FlutterWindow : public Win32Window {
   std::unique_ptr<flutter::FlutterViewController> flutter_controller_;
 
   std::unique_ptr<Typist> typist_;
+  HPOWERNOTIFY display_notification_ = nullptr;
+  bool display_on_ = true;
 };
 
 #endif  // RUNNER_FLUTTER_WINDOW_H_

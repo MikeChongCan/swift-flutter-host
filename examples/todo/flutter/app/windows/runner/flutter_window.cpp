@@ -10,6 +10,16 @@ FlutterWindow::FlutterWindow(const flutter::DartProject& project)
 
 FlutterWindow::~FlutterWindow() {}
 
+void FlutterWindow::RestoreControlScanCode(MSG& msg) {
+  // Virtual-key input can omit scan codes. Flutter tracks pressed keys by
+  // scan code and would release Control when a second zero code arrives.
+  if ((msg.message == WM_KEYDOWN || msg.message == WM_KEYUP ||
+       msg.message == WM_SYSKEYDOWN || msg.message == WM_SYSKEYUP) &&
+      msg.wParam == VK_CONTROL && (msg.lParam & 0x00ff0000) == 0) {
+    msg.lParam |= static_cast<LPARAM>(::MapVirtualKeyW(VK_CONTROL, MAPVK_VK_TO_VSC)) << 16;
+  }
+}
+
 bool FlutterWindow::OnCreate() {
   if (!Win32Window::OnCreate()) {
     return false;
@@ -59,7 +69,7 @@ LRESULT
 FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               WPARAM const wparam,
                               LPARAM const lparam) noexcept {
-  // Give Flutter, including plugins, an opportunity to handle window messages.
+  std::optional<LRESULT> result;
   if (flutter_controller_) {
     // Flutter tracks both HWNDs. Hiding the parent without resizing it leaves
     // the child registered as visible unless it gets the same notification.
@@ -68,38 +78,33 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
       flutter_controller_->engine()->ProcessExternalWindowMessage(
           view, message, wparam, lparam);
     }
-    std::optional<LRESULT> result =
-        flutter_controller_->HandleTopLevelWindowProc(hwnd, message, wparam,
-                                                      lparam);
-    if (result) {
-      return *result;
+    result = flutter_controller_->HandleTopLevelWindowProc(hwnd, message, wparam,
+                                                          lparam);
+  }
+
+  // A plugin can handle the same broadcast. Still honor our subscription
+  // before returning its result.
+  if (message == WM_POWERBROADCAST && wparam == PBT_POWERSETTINGCHANGE &&
+      lparam && flutter_controller_) {
+    const auto* setting = reinterpret_cast<const POWERBROADCAST_SETTING*>(lparam);
+    if (setting->PowerSetting == GUID_SESSION_DISPLAY_STATUS &&
+        setting->DataLength == sizeof(DWORD)) {
+      DWORD state;
+      std::memcpy(&state, setting->Data, sizeof(state));
+      // A static view may have submitted its last frame with the display off.
+      const bool was_on = display_on_;
+      display_on_ = state == 1;
+      if (display_on_ && !was_on) {
+        flutter_controller_->ForceRedraw();
+      }
+      return result.value_or(TRUE);
     }
   }
-
-  switch (message) {
-    case WM_POWERBROADCAST:
-      if (wparam == PBT_POWERSETTINGCHANGE && lparam) {
-        const auto* setting =
-            reinterpret_cast<const POWERBROADCAST_SETTING*>(lparam);
-        if (setting->PowerSetting == GUID_SESSION_DISPLAY_STATUS &&
-            setting->DataLength == sizeof(DWORD)) {
-          DWORD state;
-          std::memcpy(&state, setting->Data, sizeof(state));
-          // A frame rendered with the display off may never reach the
-          // compositor. Request one on wake, even for a static view.
-          const bool was_on = display_on_;
-          display_on_ = state == 1;
-          if (display_on_ && !was_on && flutter_controller_) {
-            flutter_controller_->ForceRedraw();
-          }
-          return TRUE;
-        }
-      }
-      break;
-    case WM_FONTCHANGE:
-      flutter_controller_->engine()->ReloadSystemFonts();
-      break;
+  if (result) {
+    return *result;
   }
-
+  if (message == WM_FONTCHANGE && flutter_controller_) {
+    flutter_controller_->engine()->ReloadSystemFonts();
+  }
   return Win32Window::MessageHandler(hwnd, message, wparam, lparam);
 }

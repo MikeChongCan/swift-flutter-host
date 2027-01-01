@@ -15,6 +15,8 @@ class FlutterWindow : public Win32Window {
   explicit FlutterWindow(const flutter::DartProject& project);
   virtual ~FlutterWindow();
 
+  static void RestoreControlScanCode(MSG& msg);
+
  protected:
   // Win32Window:
   bool OnCreate() override;
