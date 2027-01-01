@@ -45,9 +45,10 @@ dependencies {
 }
 
 // WorkManager adds boot receivers, a startup provider and permissions to the
-// final APK. Keep both bridges out of existing foreground-only projects.
-val transfers = providers.gradleProperty("swiftHostBackgroundTransfers").orNull?.toBoolean() ?: !screenOnly
-val scheduledTasks = providers.gradleProperty("swiftHostBackgroundTasks").orNull?.toBoolean() ?: transfers
+// final APK. A screen uses the native app's background policy. For existing
+// Flutter projects only the literal "false" opts out of transfers.
+val transfers = !screenOnly && providers.gradleProperty("swiftHostBackgroundTransfers").orNull != "false"
+val scheduledTasks = !screenOnly && (providers.gradleProperty("swiftHostBackgroundTasks").orNull?.toBoolean() ?: transfers)
 if (transfers || scheduledTasks) {
     dependencies {
         implementation("androidx.work:work-runtime:2.10.5")
