@@ -7,7 +7,6 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.hardware.biometrics.BiometricManager;
 import android.hardware.biometrics.BiometricPrompt;
-import android.hardware.fingerprint.FingerprintManager;
 import android.os.Build;
 import android.os.CancellationSignal;
 import android.security.keystore.KeyGenParameterSpec;
@@ -85,9 +84,18 @@ final class DeviceAuthentication {
       }
     }
     if (policy == DEVICE_OWNER) return secure ? SUCCESS : PASSCODE_NOT_SET;
-    FingerprintManager fingerprint = context.getSystemService(FingerprintManager.class);
-    if (fingerprint == null || !fingerprint.isHardwareDetected()) return NOT_AVAILABLE;
-    return fingerprint.hasEnrolledFingerprints() ? SUCCESS : NOT_ENROLLED;
+    // Android 9 and 10 expose these public methods. SDK 37 no longer
+    // declares their class, even when shrinking an AAR built with SDK 36.
+    Object fingerprint = context.getSystemService("fingerprint");
+    if (fingerprint == null) return NOT_AVAILABLE;
+    try {
+      Class<?> type = fingerprint.getClass();
+      if (!Boolean.TRUE.equals(type.getMethod("isHardwareDetected").invoke(fingerprint))) return NOT_AVAILABLE;
+      return Boolean.TRUE.equals(type.getMethod("hasEnrolledFingerprints").invoke(fingerprint)) ? SUCCESS : NOT_ENROLLED;
+    } catch (ReflectiveOperationException error) {
+      Log.w("SwiftHost", "LocalAuthentication could not query the legacy fingerprint service");
+      return NOT_AVAILABLE;
+    }
   }
 
   private static int authenticators(int policy) {
