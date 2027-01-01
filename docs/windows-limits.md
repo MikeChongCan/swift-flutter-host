@@ -1,5 +1,16 @@
 # Known limits on Windows
 
+## Gate 0 timing
+
+**Windows Gate 0 still fails strict timing checks.** On a shared PC even one long gap between frames can fail
+the warm run. Check 2b changes the text on 600 consecutive frames after warm-up. Every frame must show a change.
+The build time including vsync overhead and the raster time each have a 16.67 ms budget. The gap between frames
+must stay within 1.5 refresh intervals and the 95th percentile build time must be at most 8 ms.
+
+Check 3a requires less than 1% CPU and no frames during 20 idle seconds. Loaded machines can also miss the
+250 ms timer deadlines in 4a and 4b. The [timer measurements](#timers-can-be-late-when-the-computer-is-busy)
+explain some late callbacks. They do not establish the cause of every late frame.
+
 ## Window visibility
 
 Flutter can show and focus the first window before Dart listens for lifecycle messages. The initial state can then be null.
@@ -8,22 +19,52 @@ The Swift scene starts active. If the first Windows notification is hidden, the 
 Flutter tracks the top-level window and its child view separately. Minimizing resizes the view to zero. Hiding the parent
 with `ShowWindow(window, SW_HIDE)` leaves its size unchanged. Flutter can still count the child as visible and report only
 inactive. The [runner template](../cli/Templates/Project/flutter/app/windows/runner/flutter_window.cpp) passes the parent's
-`WM_SHOWWINDOW` to `ProcessExternalWindowMessage` for the child. Copy that block into older runners that hide their windows.
+`WM_SHOWWINDOW` to `ProcessExternalWindowMessage` for the child before the top-level handler sees it.
+
+Turning off the display can leave a static window with its last frame drawn while the screen was off. The runner
+subscribes to `GUID_SESSION_DISPLAY_STATUS` when it creates the window and unregisters on destruction. When
+the session reports that the display is on again, the runner requests a redraw even if a plugin handled the broadcast.
 
 Run Gate 0 on an awake, local desktop. Set `GATE_ONLY=hidden,animation,recovery,show` for a focused test. Check 3f requires
-the right phase on the first frame after restore. Check 3g starts an animation after 20 idle seconds. Checks 3j and 3k request
-it while minimized and hidden respectively. Flutter disables frame scheduling while hidden. After the show notification the
-first frame must arrive within 200 ms and the animation must meet the same frame count, step and duration limits as 3g.
+the right phase on the first frame after restore. Check 3g starts an animation after 20 idle seconds. Checks 3j and 3k
+request it during five seconds minimized and hidden respectively. No animation frame may run while hidden.
+In 3f, 3j and 3k the first frame must arrive within 200 ms of the show notification. The idle check has no such
+deadline. All three animations must produce more than 30 samples, start below 110 points and reach 200 points
+without going backwards or jumping more than 10 points per frame. The gate waits up to three seconds of visible time.
 
 On a Modern Standby PC the display turning off can also suspend desktop processes. Check the System log for Kernel-Power
 506 and 507, including the last transition before launch. Keep runs that overlap standby separate from awake timing results.
 
-## Control shortcuts
+## Pointer, keyboard and accessibility
+
+A mouse can reorder a movable row with a vertical drag. A horizontal drag still opens swipe actions. Touch requires
+a long press before reordering.
+
+In a standalone `SwiftView` outside a Flutter `ModalRoute`, use Tab, Shift+Tab or the arrow keys to move between
+controls. Enter and Space activate a focused button. Escape asks Swift to go back when possible. Swift shortcuts
+take precedence. In a text field, arrows move the caret and Ctrl+A selects the text.
+
+Windows UI Automation can give keyboard focus to an enabled text field. The host positions each accessibility
+element relative to its immediate group. A focused editor keeps its screen position when groups change.
 
 Some keyboard input tools send virtual keys without scan codes. If Control and a letter both have scan code zero,
 Flutter treats them as the same physical key and releases Control before the letter. Ctrl+A can then leave the
-selection unchanged. The [runner template](../cli/Templates/Project/flutter/app/windows/runner/main.cpp) fills in
-the missing Control scan code before `TranslateMessage`. Copy that block into older runners that need these shortcuts.
+selection unchanged. The [message loop](../cli/Templates/Project/flutter/app/windows/runner/main.cpp) calls
+`FlutterWindow::RestoreControlScanCode` before `TranslateMessage`. It preserves existing scan codes.
+
+**Not tested** on a physical touchpad, with a CJK input method or during a real monitor change. The runner
+test injects display notifications. It does not power a monitor off and on.
+
+## Updating an existing runner
+
+Compare your `windows/runner` with the [template](../cli/Templates/Project/flutter/app/windows/runner).
+Port the visibility and display handling in `flutter_window.cpp` and `flutter_window.h` together with the
+Control fix in the message loop in `main.cpp`. Keep your own startup code and window customizations.
+
+From the repository root run `python tests/tools/windows_display_test.py` in an x64 Visual Studio developer
+command prompt. The test compares the template, Todo and Gate 0, then compiles and runs the message handler
+with the Windows SDK. CI runs it in the Windows archive job and runs `python3 tests/tools/windows_plan_test.py`
+in the tools job.
 
 ## Timers can be late when the computer is busy
 Once a second the Swift runtime's dispatch library checks global queues with pending work for stuck workers ([libdispatch issue 978](https://github.com/swiftlang/swift-corelibs-libdispatch/issues/978)). It asks
