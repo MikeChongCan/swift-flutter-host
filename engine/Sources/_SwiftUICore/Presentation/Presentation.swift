@@ -762,7 +762,9 @@ public struct _SheetModifier<SheetContent: View>: ViewModifier {
         let canAdapt = kind == .sheet || kind == .popover || kind == .fullScreenCover
         let hold = canAdapt && inputs.host.renderer.backend.interfaceFamily == .phone
             ? Attribute(inputs.subgraph, value: false, isEqual: { $0 == $1 }) : nil
-        let content = Attribute<SheetContent>(inputs.subgraph)
+        // This attribute outlives the presented view. Ordinary view comparison
+        // ignores @State initial values, which a new presentation needs again.
+        let content = Attribute<SheetContent>(inputs.subgraph, isEqual: { _, _ in false })
         content.setRule { [unowned content] in
             let sheet = source.value
             return observingChanges(invalidating: content) {

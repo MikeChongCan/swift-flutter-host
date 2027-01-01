@@ -110,6 +110,51 @@ struct PhoneSheetTests {
         #expect(selection.dismissals == 1)
     }
 
+    @Test func reopeningAnItemSheetSeedsFreshStateAfterDismissal() {
+        struct Item: Identifiable {
+            let id = 1
+            let title: String
+        }
+        struct Draft: View {
+            @State var title: String
+            @Environment(\.dismiss) private var dismiss
+
+            init(_ item: Item) { _title = State(initialValue: item.title) }
+
+            var body: some View {
+                VStack {
+                    Text(title)
+                    Button("Edit") { title = "Edited" }
+                    Button("Close") { dismiss() }
+                }
+            }
+        }
+        struct Page: View {
+            @State private var item: Item?
+
+            var body: some View {
+                VStack {
+                    Button("Open") { item = Item(title: "Original") }
+                    Button("Reopen") { item = Item(title: "Saved") }
+                }
+                .sheet(item: $item) { Draft($0) }
+            }
+        }
+        let host = phone(Page())
+        host.tap("Open")
+        host.finishAnimations()
+        #expect(host.texts.contains("Original"))
+        host.tap("Edit")
+        host.tap("Close")
+        host.advance(by: 0.15)
+        #expect(host.texts.contains("Edited"))
+        host.finishAnimations()
+        #expect(!host.texts.contains("Edited"))
+        host.tap("Reopen")
+        host.finishAnimations()
+        #expect(host.texts.contains("Saved"))
+    }
+
     @Test(arguments: [PresentationDetent.medium, .large])
     func releasedCardContinuesFromItsDraggedPosition(detent: PresentationDetent) throws {
         let selection = Selection()
