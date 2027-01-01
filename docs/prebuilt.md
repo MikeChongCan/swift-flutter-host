@@ -117,6 +117,9 @@ For Xcode images use `framework/tools/image-assets` from the workspace parent. S
 
 On Android, `android-swift` stages [Swift package resources](string-catalogs.md#swift-package-resources) and `android-apk` checks them in the finished APK. Run both commands again after changing a resource.
 
+For a native Android host, see [Add one SwiftUI activity to a Compose app](add-to-existing-android-app.md).
+The example needs a checkout or archive containing `tools/android-screen`. This tool came after v0.4.0.
+
 On Windows the app's `CMakeLists.txt` must install the folder `windows/swift-libraries`. See `tests/gate0/app` for a complete app, and
 [http.md](https://github.com/MikeChongCan/swift-flutter-host/blob/main/docs/http.md) for the flag that gives your files `URLSession`. If a file
 imports `SwiftUI` and uses `URLSession`, the app also needs the `typealias` from that page.

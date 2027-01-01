@@ -2,6 +2,8 @@
 
 [Trail Club](../examples/add-to-app) keeps two pages in Compose. Choose **View outing → Edit group**. The first edit starts a Flutter engine and loads Swift. Later visits reuse the engine with a new Swift view graph. One screen owns the engine at a time.
 
+Use a checkout that includes `tools/android-screen`. The v0.4.0 archive predates this example.
+
 ## Build the example
 
 Use the [Android toolchain](get-started-android.mdoc) from this checkout. Tested with Swift and its Android SDK 6.4.4, NDK 30.0.16248370, Flutter 3.50.1, Java 17 for the AAR, and Java 21 with Gradle 9.8.0 and Android SDK 37.2 for the Compose host. Set `SWIFT_SDKS` to the directory containing the Android artifact bundle and `ANDROID_NDK_HOME` to the NDK. Run from the checkout root.
