@@ -440,6 +440,35 @@ void main() {
     expect(events().last, 'primary 3');
   });
 
+  testWidgets('a Windows mouse reorders on a vertical drag without a hold and leaves horizontal swipes alone', (tester) async {
+    await show(tester, 34);
+    final mouse = await tester.createGesture(kind: ui.PointerDeviceKind.mouse);
+    await mouse.addPointer(location: touch);
+    await mouse.down(touch);
+    await mouse.moveBy(const Offset(0, 65));
+    await mouse.up();
+    expect(events(), ['gesture 2 -4.0 0.0 65.0', 'gesture 2 -5.0 0.0 65.0', 'gesture 2 -6.0 0.0 65.0']);
+    expect(host.scene.nodes[1]!.scrollOffset, Offset.zero);
+    library.events.clear();
+    await mouse.down(touch);
+    await mouse.moveBy(const Offset(-60, 0));
+    await mouse.up();
+    expect(events(), ['gesture 2 -1.0 -60.0 0.0', 'gesture 2 -2.0 -60.0 0.0', 'gesture 2 -3.0 -60.0 0.0']);
+    await mouse.removePointer();
+  }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
+
+  testWidgets('touch waits for a long press before reordering a movable row', (tester) async {
+    await show(tester, 34);
+    final finger = await tester.startGesture(touch);
+    await tester.pump(hold - const Duration(milliseconds: 1));
+    expect(events(), isEmpty);
+    await tester.pump(const Duration(milliseconds: 1));
+    await finger.moveBy(const Offset(0, 65));
+    await finger.up();
+    expect(events(), ['gesture 2 -4.0 0.0 0.0', 'gesture 2 -5.0 0.0 65.0', 'gesture 2 -6.0 0.0 65.0']);
+    expect(host.scene.nodes[1]!.scrollOffset, Offset.zero);
+  }, variant: TargetPlatformVariant({TargetPlatform.android, TargetPlatform.windows}));
+
   testWidgets('a vertical drag, even with a later sideways turn, only scrolls', (tester) async {
     await show(tester, 39);
     final finger = await tester.startGesture(touch);
@@ -449,7 +478,7 @@ void main() {
     expect(host.scene.nodes[1]!.scrollOffset.dy, greaterThan(0));
     await finger.up();
     expect(events(), isEmpty);
-  });
+  }, variant: TargetPlatformVariant({TargetPlatform.android, TargetPlatform.windows}));
 
   testWidgets('RTL uses physical direction and a cancelled swipe cannot commit', (tester) async {
     await show(tester, 1, direction: TextDirection.rtl);
