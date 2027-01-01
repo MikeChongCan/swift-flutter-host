@@ -2,9 +2,13 @@
 
 ## Glass surfaces
 
-Both `Button("Save") {}.buttonStyle(.glass)` and `.buttonStyle(.glassProminent)` use an interactive capsule and the same live backdrop as `glassEffect`. Prominent buttons add an accent-colored fill for contrast behind the white label. Destructive actions use red. Disabled controls reduce opacity and ignore touches. Disabling a held button releases its pressed state on lift without triggering its action. Use `.glass(.clear)` for a lighter material.
+Both `Button("Save") {}.buttonStyle(.glass)` and `.buttonStyle(.glassProminent)` use an interactive capsule and the same backdrop as `glassEffect`. Prominent buttons add an accent-colored fill for contrast behind the white label. Destructive actions use red. Disabled controls reduce opacity and ignore touches. Disabling a held button releases its pressed state on lift without triggering its action. Use `.glass(.clear)` for a lighter material.
 
-`glassEffect` applies a clipped live Flutter backdrop blur, a translucent material tint and an inset outline. `.clear` samples the backdrop with a lighter blur and tint than `.regular`. `.identity` leaves the content unchanged. An interactive surface highlights its outline while an overlapping button is held. The Flutter material uses these optical effects. Apple-specific refraction and press animations are unavailable.
+`glassEffect` applies a clipped backdrop blur, a translucent material tint and an inset outline. `.clear` samples the backdrop with a lighter blur and tint than `.regular`. `.identity` leaves the content unchanged. An interactive surface highlights its outline while an overlapping button is held. The Flutter material uses these optical effects. Apple-specific refraction and press animations are unavailable.
+
+In an opaque host, each control blurs the drawing from the current frame inside its outline. The blur reads only a padded region around the outline. Moving text, labels, shadows and other glass behind the control contribute in paint order. A control keeps no image from a previous frame. Stationary controls can share the drawing before the first one when no intervening artwork reaches a later blur. A scrollbar can fade separately when it misses every sample.
+
+Transparent hosts, transformed views and content that Flutter paints separately, such as a text editor or video texture, can require a live Flutter backdrop filter. Once a layer cannot be replayed, subsequent controls and sheets use live filters for the rest of the frame. Deep stacks of overlapping blurs also switch to live filters to bound repeated drawing. These cases can require more graphics memory.
 
 In light mode, standalone untinted interactive regular glass uses a top highlight and a soft lower shade to keep its edge visible on pale backgrounds. Buttons, grouped surfaces and pressed feedback keep their existing outline.
 
@@ -14,7 +18,7 @@ Setting `environment(\.accessibilityReduceTransparency, true)` gives glass an op
 
 In an animated update, `glassEffectID` matches the geometry of a replaced surface within its container. `glassEffectTransition(.matchedGeometry)` can also interpolate a new or disappearing surface from a nearby stable surface. `.materialize` fades and scales the material without borrowing a neighbor's shape. `.identity` omits the material transition. These transitions move and scale path geometry. They do not interpolate between unrelated path topologies. Identity, union and transition requests outside a container are reported.
 
-A live backdrop filter that would break an isolated effect reports that limit and uses the local tint and outline. Glass within a moving sheet uses the same presentation offset as the sheet. A live glass surface below a sheet also switches that sheet to the live backdrop path.
+A backdrop blur that would break an isolated effect reports that limit and uses the local tint and outline. Glass within a moving sheet uses the same presentation offset as the sheet.
 
 ## Background extension
 

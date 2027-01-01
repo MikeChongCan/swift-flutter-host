@@ -120,7 +120,7 @@ void main() {
     addTearDown(host.close);
     const boundaryKey = ValueKey('glass probe');
     await tester.pumpWidget(Directionality(textDirection: TextDirection.ltr,
-      child: RepaintBoundary(key: boundaryKey, child: SwiftView(host))));
+      child: RepaintBoundary(key: boundaryKey, child: SwiftView(host, background: null))));
     await tester.pump();
     final layer = tester.layers.whereType<BackdropFilterLayer>().single;
     expect(layer.parent, isA<ClipPathLayer>());

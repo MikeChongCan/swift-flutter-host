@@ -33,7 +33,7 @@ class SceneScroll extends StatelessWidget {
 }
 
 // The thumb fades inside a repaint boundary, even after the last scroll event.
-// Switch to the live backdrop only while Flutter can paint it.
+// A recorded thumb also needs to repaint its backdrop throughout the fade.
 class _SceneScrollbar extends RawScrollbar {
   const _SceneScrollbar({
     required this.scene,
@@ -47,9 +47,9 @@ class _SceneScrollbar extends RawScrollbar {
       interactive: false,
       thickness: 3,
       radius: const Radius.circular(1.5),
-      mainAxisMargin: 3,
+      mainAxisMargin: ScrollContent.thumbMargin,
       crossAxisMargin: 3,
-      minThumbLength: 36,
+      minThumbLength: ScrollContent.minThumbLength,
       minOverscrollLength: 8,
       padding: insets,
       timeToFade: const Duration(milliseconds: 700),
@@ -78,8 +78,7 @@ class _SceneScrollbarState extends RawScrollbarState<_SceneScrollbar> {
     final visible = scrollbarPainter.fadeoutOpacityAnimation.value > 0;
     final axes = widget.node.visibleIndicators;
     final changed = visible ? axes.add(widget.axis) : axes.remove(widget.axis);
-    // A mask needs every step of the fade, including the last transparent frame.
-    if ((changed && widget.scene.hasGlassSheets) || widget.node.hasMaskAncestor) {
+    if (widget.node.paintsIndicatorInScene || (changed && widget.node.indicatorAffectsBackdrop)) {
       widget.scene.indicatorChanges.value++;
     }
   }
@@ -234,8 +233,9 @@ class _ScrollerState extends State<_Scroller> {
     final surface = Listener(
       onPointerDown: (_) => _cancelled = false,
       onPointerCancel: (_) => _cancelled = true,
-      // Opacity keeps the scrollable mounted and hit-testable when the scene
-      // takes over painting the thumb. The refresh spinner is a sibling.
+      // A mask always paints its own thumb. For glass, the scene chooses
+      // during paint whether to include this widget or draw its thumb. A
+      // refresh spinner is a sibling and can still need the mounted widget.
       child: Opacity(opacity: widget.node.hasMaskAncestor ? 0 : 1, child: scrollbar),
     );
     final pull = math.max(0.0, -_offset);

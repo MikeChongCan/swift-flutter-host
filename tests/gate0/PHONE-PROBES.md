@@ -39,10 +39,19 @@ figures are external observations. DONE only confirms the requested scene.
 | `mem-live-sheet` | Same sheet over a list and text field, forcing a live backdrop | `mem-sheet` |
 
 The backdrop line reports the number of visible materials and glass surfaces,
-cumulative live blur paints during opening and the RGBA bytes of the retained
-sheet image. The layers line reports scroll edge nodes and compositing group
-bounds in points. Driver allocations and multisample storage can differ from
-these counts. Use a new process even when the previous page looked empty.
+the number of clipped control blurs in the last recording, cumulative live
+blur paints during opening and the RGBA bytes of the retained sheet image.
+The layers line reports scroll edge nodes and compositing group bounds in
+points. Driver allocations and multisample storage can differ from these
+counts. Use a new process even when the previous page looked empty.
+
+Expect three control blurs on `mem-combined` with zero live paints.
+Scroll until the title collapses. Text and
+icons should continue moving behind the glass as the scrollbar fades.
+On `mem-combined`, tap **Browse**, go back and check the scroll position.
+For comparisons, measure process, main and raster CPU time per displayed
+frame during the same sequence of flicks. Check Graphics again after the
+last flick. A still page alone cannot measure the cost of scrolling.
 
 On a Pixel 3 XL with Android 12, GL mtrack was 79,479 KB on `mem-empty`
 and 15,079 KB on `mem-list`. A plain Flutter app with a full-screen fill

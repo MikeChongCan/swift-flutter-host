@@ -68,17 +68,29 @@ void main() {
       }
       await run;
       expect(results, {'content': true, 'backdrop': true, 'layers': true, 'settled': true});
-      final expected = switch (page.value) {
-        TestScene.memoryMaterial || TestScene.memoryBottom || TestScene.memoryLiveSheet => 1,
-        TestScene.memoryGlass => 2,
-        TestScene.memoryCombined => 3,
-        _ => 0,
-      };
+      final expected = page.value == TestScene.memoryLiveSheet ? 1 : 0;
       expect(tester.layers.whereType<BackdropFilterLayer>(), hasLength(expected));
       final stats = host.scene.profile!;
       final paints = stats.recording.elapsedMicroseconds;
       await tester.pump(const Duration(seconds: 1));
       expect(stats.recording.elapsedMicroseconds, paints);
+      if (page.value == TestScene.memoryCombined) {
+        final scroll = host.scene.scrolls.single;
+        for (final y in [32.0, 92.0, 400.25, 19200.0, 60000.0, 160.0, 0.0]) {
+          scroll.jumpVertically!(y);
+          await tester.pump(tick);
+          expect(scroll.scrollOffset.dy, closeTo(y, .01));
+          expect(tester.layers.whereType<BackdropFilterLayer>(), isEmpty);
+          expect(stats.controlBlurs, 3);
+        }
+        expect(scroll.visibleIndicators, isNotEmpty);
+        final settled = stats.recording.elapsedMicroseconds;
+        await tester.pump(const Duration(milliseconds: 800));
+        await tester.pumpAndSettle();
+        expect(scroll.visibleIndicators, isEmpty);
+        expect(stats.recording.elapsedMicroseconds, settled);
+        expect(stats.liveBlurs, 0, reason: 'One live frame can leave a full-page target in the renderer.');
+      }
       await tester.pumpWidget(const SizedBox.shrink());
     }, variant: TargetPlatformVariant.only(TargetPlatform.android), skip: Platform.environment['GATE0_LIBRARY'] == null);
   }

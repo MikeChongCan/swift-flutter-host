@@ -23,6 +23,7 @@ import 'text.dart';
 import 'viewport_effects.dart';
 
 part 'scene_bounds.dart';
+part 'scene_controls.dart';
 part 'scene_system_gestures.dart';
 
 enum NodeKind {
@@ -126,6 +127,9 @@ class FieldContent {
 
 /// What Swift says of a scroll view. The offset is not in it: that belongs to Flutter.
 class ScrollContent {
+  // Also used to bound the thumb when it fades outside a glass control.
+  static const thumbMargin = 3.0, minThumbLength = 36.0;
+
   ScrollContent.read(WireReader reader)
     : _flags = reader.u8(),
       _bounce = reader.u8(),
@@ -301,9 +305,24 @@ class SceneNode {
 
   late final visibleIndicators = <Axis>{};
 
-  // A separate Flutter layer cannot inherit a scene mask. Reuse the live
-  // scrollbar painter inside that mask, in viewport coordinates above the rows.
+  // A separate Flutter layer cannot inherit a scene mask or contribute
+  // to a recorded backdrop. Use the same painter above the rows in those cases.
   late final indicatorPainters = <Axis, void Function(ui.Canvas, ui.Size)>{};
+  bool _indicatorUnderGlass = false;
+  bool get indicatorAffectsBackdrop => _indicatorUnderGlass || _scene?.hasGlassSheets == true;
+  bool get paintsIndicatorInScene => hasMaskAncestor || (_indicatorUnderGlass && visibleOpacity == 1 && !_pullingRefresh);
+  bool get _pullingRefresh => scrollOffset.dy < 0 && (scroll?.canRefresh == true || scroll?.isRefreshing == true);
+
+  /// An embedded widget draws pixels that are absent from the scene picture.
+  bool get needsLiveBackdrop {
+    final content = scroll;
+    if (content == null) return kind == NodeKind.texture || field != null;
+    if (_pullingRefresh) return true;
+    return indicatorAffectsBackdrop &&
+        (content.showsVerticalIndicator && visibleIndicators.contains(Axis.vertical) ||
+         content.showsHorizontalIndicator && visibleIndicators.contains(Axis.horizontal));
+  }
+
   bool get hasMaskAncestor {
     for (var node = parent; node != null; node = node.parent) {
       if (node.layer?.kind == LayerKind.mask) return true;
@@ -642,6 +661,9 @@ class SceneProfile {
 
   /// Current decoded RGBA estimate for retained sheet backdrops.
   int glassBytes = 0;
+
+  /// Clipped control blurs drawn in the most recent scene recording.
+  int controlBlurs = 0;
 }
 
 /// The nodes as of the last batch. Batches of hidden steps are applied like all others and painted with the next visible frame.
@@ -775,6 +797,7 @@ class Scene {
 
   /// Gives the pictures back to Flutter. The scene shows no batch afterwards.
   void dispose() {
+    _fixedControls = null;
     _shaderPrograms.dispose();
     for (final node in nodes.values) {
       node._release();
@@ -830,7 +853,10 @@ class Scene {
   final _sheets = <SceneNode>{};
   final _glassNodes = <SceneNode>{};
   bool get hasGlassSurfaces => _glassNodes.isNotEmpty;
+  bool get needsControlBlur => _glassNodes.any((node) => !node.glass!.reduceTransparency);
   Map<int, GlassSurface> _glassFrame = const {};
+  _FixedControls? _fixedControls;
+  bool get sharesControlBackdrop => identical(_glassFrame, _fixedControls?.surfaces);
 
   Map<int, GlassSurface> _composeGlass() {
     if (!hasGlassSurfaces) return const {};
@@ -966,6 +992,7 @@ class Scene {
 
   void _operation(WireReader reader) {
     final op = reader.u8(), id = reader.i32();
+    if (_fixedControls?.dependencies.contains(id) == true) _fixedControls = null;
     if (onlySheetMotion && (op != 6 || id != singleSheet?.id)) onlySheetMotion = false;
     // By default a batch can change what a reader finds. Content, frame
     // and transition updates below can often keep the same projection.
@@ -1555,6 +1582,7 @@ class Scene {
     void Function(SceneNode, double) paintChild, {
     void Function(SceneNode)? paintBackdrop,
     void Function(SceneNode, GlassSurface)? paintGlass,
+    bool recordControls = false,
     VoidCallback? splitSheet,
     List<Object?>? Function()? backdropInputs,
     ui.Size? viewport,
@@ -1564,11 +1592,17 @@ class Scene {
     final backdrop = hasGlassSheets ? paintBackdrop : null;
     final glass = hasGlassSurfaces ? paintGlass : null;
     _draw(initial, childIds.isEmpty && backdrop == null && splitSheet == null && glass == null
-        ? null : _EmbeddedChildren(canvas, childIds, paintChild, backdrop, splitSheet, paintGlass: glass), backdropInputs, viewport, background);
+        ? null : _EmbeddedChildren(canvas, childIds, paintChild, backdrop, splitSheet, paintGlass: glass), backdropInputs, viewport, background, recordControls);
   }
 
-  void _draw(ui.Canvas canvas, _EmbeddedChildren? embedded, [List<Object?>? Function()? inputs, ui.Size? viewport, ui.Color? background]) {
-    _glassFrame = _composeGlass();
+  void _draw(ui.Canvas canvas, _EmbeddedChildren? embedded, [List<Object?>? Function()? inputs,
+      ui.Size? viewport, ui.Color? background, bool recordControls = false]) {
+    _glassFrame = recordControls ? _placeControls() : _composeGlass();
+    if (embedded != null) {
+      for (final node in _scrolls) {
+        node._indicatorUnderGlass = recordControls && !(sharesControlBackdrop && _indicatorMissesControls(node));
+      }
+    }
     // Paint the lifted branch last up to its scroll viewport. Keep the scene's
     // child order intact for accessibility, hit testing and the next frame.
     final lifted = _movingRows.isEmpty ? null : <SceneNode, SceneNode>{};
@@ -2034,7 +2068,8 @@ class Scene {
       for (var i = 0; i < layerCount; i++) { canvas.restore(); }
       canvas.restore();
     }
-    if (node.kind == NodeKind.scroll && node.visibleIndicators.isNotEmpty && node.hasMaskAncestor) {
+    if (node.kind == NodeKind.scroll && node.paintsIndicatorInScene && node.visibleIndicators.isNotEmpty) {
+      trace?.add((node.id, indicatorChanges.value));
       begin(canvas);
       if (opacity < 1) {
         final viewport = ui.Offset.zero & size;
@@ -2052,6 +2087,9 @@ class Scene {
     if (contributes) trace.add(null);
     if (split != null) canvas = embedded!.paint(canvas, split);
     if (embedded != null && embedded.ids.contains(node.id)) {
+      // A recorded or masked thumb still needs its mounted scrollable for
+      // touch. Only split for the widget if it actually needs to paint.
+      if (node.scroll != null && node.paintsIndicatorInScene && !node._pullingRefresh) return canvas;
       for (var ancestor = node.parent; ancestor != null; ancestor = ancestor.parent) {
         if (ancestor._needsClipMask) {
           _shaderPrograms.report('clipShape: an embedded widget uses the native hard clip and may retain edge smoothing');

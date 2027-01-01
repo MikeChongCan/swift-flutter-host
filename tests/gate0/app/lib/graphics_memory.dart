@@ -54,10 +54,11 @@ Future<void> checkGraphicsPage(TestScene page, SwiftHost host, _Check check) asy
   final glass = surfaces.length - materials;
   final wantMaterial = page == TestScene.memoryMaterial || page == TestScene.memoryBottom || page == TestScene.memoryCombined;
   final wantGlass = page == TestScene.memoryGlass || page == TestScene.memoryCombined;
-  final live = wantGlass || wantMaterial || page == TestScene.memoryLiveSheet;
+  final live = page == TestScene.memoryLiveSheet;
   check('backdrop', materials == (wantMaterial ? 1 : 0) && glass == (wantGlass ? 2 : 0) &&
-      (profile.liveBlurs > 0) == live && (profile.glassBytes > 0) == (page == TestScene.memorySheet),
-      'material=$materials glass=$glass livePaints=${profile.liveBlurs} sheetBytes=${profile.glassBytes}');
+      profile.controlBlurs == materials + glass && (profile.liveBlurs > 0) == live &&
+      (profile.glassBytes > 0) == (page == TestScene.memorySheet),
+      'material=$materials glass=$glass controlBlurs=${profile.controlBlurs} livePaints=${profile.liveBlurs} sheetBytes=${profile.glassBytes}');
 
   final edges = nodes.where((n) => n.scrollEdges != null).length;
   final layers = nodes.where((n) => n.layer?.active == true).map(_bounds).toList();

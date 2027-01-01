@@ -243,7 +243,7 @@ void main() {
     addTearDown(host.close);
     const key = ValueKey('material');
     await tester.pumpWidget(Directionality(textDirection: TextDirection.ltr,
-      child: RepaintBoundary(key: key, child: SwiftView(host))));
+      child: RepaintBoundary(key: key, child: SwiftView(host, background: null))));
     await tester.pump();
     expect(tester.layers.whereType<BackdropFilterLayer>().length, 2);
     final boundary = tester.renderObject<RenderRepaintBoundary>(find.byKey(key));

@@ -6,7 +6,7 @@
 
 `materialActiveAppearance` sets the activity of materials in a view or on an individual `Material`. Automatic bar and window materials follow window activity and the scene phase. Other materials use their active appearance by default. Active and inactive appearances use different surface tints and strengths.
 
-Flutter shape fills with a `Material` style draw the live backdrop blur under a flat tint, clipped to the fill. Strokes and isolated or unsupported render paths use the resolved tint and report when the backdrop cannot be sampled. A mask uses the tint's alpha.
+Flutter shape fills with a `Material` style blur the [current backdrop](viewport-effects.md#glass-surfaces) under a flat tint, clipped to the fill. Strokes and isolated or unsupported render paths use the resolved tint and report when the backdrop cannot be sampled. A mask uses the tint's alpha.
 
 Shape and Canvas paths support hard pixel edges with `antialiased: false`. Impeller thresholds a separate coverage mask so translucent paint keeps its original opacity. If the shader is unavailable or the clipped capture exceeds 4,096 pixels per side, the host reports the limit and uses its direct path rasterizer.
 

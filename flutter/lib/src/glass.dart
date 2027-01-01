@@ -37,6 +37,11 @@ class GlassSurface {
   final double opacity;
   final bool pressed, inButton;
 
+  late final bounds = path.getBounds();
+  // Include three standard deviations of input and a guard for rounding
+  // at antialiased edges. Clip the result to the actual outline.
+  late final sampleBounds = bounds.inflate(3 * sigma + 4);
+
   double get sigma {
     if (effect.reduceTransparency) return 0;
     if (!effect.isMaterial) return (effect.variant == 1 ? 4.0 : 12.0) * opacity;

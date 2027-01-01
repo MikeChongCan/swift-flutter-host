@@ -415,21 +415,16 @@ class _RenderSceneCanvas extends RenderStack {
     if (slide != null) nextSlice();
     final embedded = <int, RenderBox>{};
     for (var child = firstChild; child != null; child = childAfter(child)) {
-      if (child is! _RenderPlaced) continue;
-      final node = scene.nodes[child.id];
-      final scroll = node?.scroll;
-      // SceneScroll keeps a masked scrollable mounted for touch and paints
-      // its thumb in the scene. Only a pulled refresh indicator can draw
-      // here. Splitting for an invisible child repeats the entire mask.
-      if (scroll != null && node!.hasMaskAncestor &&
-          !((scroll.canRefresh || scroll.isRefreshing) && node.scrollOffset.dy < 0)) continue;
-      embedded[child.id] = child;
+      if (child is _RenderPlaced) embedded[child.id] = child;
     }
 
-    // Only an opaque host owns all the pixels behind its first sheet.
+    // A transparent host also needs pixels from its Flutter parent.
     final used = <SceneNode>{};
     var remaining = _hasGlass ? scene.glassSheetCount : 0;
-    final page = _hasGlass && background?.a == 1 ? _GlassPage(size, background!, scene.pixelRatio) : null;
+    final opaque = background?.a == 1;
+    final controls = opaque && _hasGlassViews && scene.needsControlBlur && MatrixUtils.getAsTranslation(getTransformTo(null)) != null;
+    final page = opaque && (_hasGlass || controls) ? _GlassPage(size, background!, scene.pixelRatio) : null;
+    scene.profile?.controlBlurs = 0;
     Canvas canvas() {
       if (page != null && page.recording) return page.begin();
       return context.canvas..save()..translate(offset.dx, offset.dy);
@@ -446,15 +441,7 @@ class _RenderSceneCanvas extends RenderStack {
       embedded.keys.toSet(),
       (node, opacity) {
         finish();
-        // EditableText, the refresh spinner and the fading scroll thumb
-        // have independently repainted layers. Let Flutter sample them live.
-        final scroll = node.scroll;
-        if (node.kind == NodeKind.texture || node.field != null || (scroll != null && (
-            (scroll.showsVerticalIndicator && node.visibleIndicators.contains(Axis.vertical)) ||
-            (scroll.showsHorizontalIndicator && node.visibleIndicators.contains(Axis.horizontal)) ||
-            ((scroll.canRefresh || scroll.isRefreshing) && node.scrollOffset.dy < 0)))) {
-          page?.recording = false;
-        }
+        if (node.needsLiveBackdrop) page?.useLiveBackdrop();
         final child = embedded[node.id]!;
         // The widget already has the ancestor opacities. A held button can
         // dim it further without rebuilding the widget tree.
@@ -475,13 +462,23 @@ class _RenderSceneCanvas extends RenderStack {
         (context as _SliceContext).end();
         nextSlice();
       },
-      backdropInputs: page == null ? null : () => page.recording ? page.inputs : null,
+      // Only sheets retain images between frames and need the input trace.
+      backdropInputs: page == null || !_hasGlass ? null : () => page.recording ? page.inputs : null,
+      recordControls: controls,
       paintGlass: !_hasGlassViews ? null : (node, surface) {
         finish();
-        // A live backdrop introduces a Flutter layer that the page cache
-        // cannot replay. Later sheet glass samples it live as well.
-        page?.recording = false;
-        _viewGlass(context, offset, surface, _sheetShift(node, slide));
+        final shift = _sheetShift(node, slide);
+        if (controls && shift == Offset.zero && !surface.bounds.overlaps(Offset.zero & size)) return;
+        final shared = scene.sharesControlBackdrop;
+        if (controls && page != null && shift == Offset.zero &&
+            (shared || MatrixUtils.getAsTranslation(node.toScene) != null) &&
+            page.drawControl(context.canvas, offset, surface, shared)) {
+          scene.profile?.controlBlurs++;
+          return;
+        }
+        // No later control or sheet can reconstruct a live Flutter layer.
+        page?.useLiveBackdrop();
+        _viewGlass(context, offset, surface, shift);
       },
       paintBackdrop: !_hasGlass ? null : (node) {
         finish();
@@ -490,7 +487,7 @@ class _RenderSceneCanvas extends RenderStack {
           if (page != null && page.recording) {
             used.add(node);
             _backdrop = (_glass[node] ??= _GlassImage()).resolve(page);
-            page.recording = false;
+            page.useLiveBackdrop();
           }
           return;
         }
@@ -501,7 +498,7 @@ class _RenderSceneCanvas extends RenderStack {
           final glass = _glass[node] ??= _GlassImage();
           final image = glass.resolve(page);
           // Include the lower sheet's glass and shadow in the next sheet's input.
-          if (remaining == 0) page.recording = false;
+          if (remaining == 0 && !controls) page.useLiveBackdrop();
           page.inputs.add(clip);
           _drawGlass(canvas(), clip, image, Offset.zero);
           finish();
@@ -622,16 +619,25 @@ Offset _sheetShift(SceneNode? node, SceneNode? sheet) {
   return Offset.zero;
 }
 
-/// Record each slice once. The screen and any later sheet replay exactly the
-/// same drawing commands, including the dimmer, masks and image sampling.
+enum _BackdropSource { recording, shared, live }
+
+/// Pictures last for one frame. A growing prefix includes all earlier
+/// drawing in paint order. A verified independent set stops recording at
+/// its first control. A live widget or filter ends replay for this frame.
 class _GlassPage {
   _GlassPage(this.size, this.color, this.ratio) : inputs = [size, color, ratio];
   final Size size;
   final Color color;
   final double ratio;
   final List<Object?> inputs;
-  final pictures = <ui.Picture>[];
-  bool recording = true;
+  final pictures = <({ui.Picture picture, Rect? bounds, int blurs})>[];
+  var _source = _BackdropSource.recording;
+  static const _maxNestedBlurs = 32;
+  int _replays = 0;
+
+  bool get recording => _source == _BackdropSource.recording;
+  void useLiveBackdrop() => _source = _BackdropSource.live;
+
   late ui.PictureRecorder _recorder;
 
   Canvas begin() {
@@ -639,15 +645,59 @@ class _GlassPage {
     return Canvas(_recorder, Offset.zero & size);
   }
 
-  void end(Canvas screen, Offset offset) {
+  void end(Canvas screen, Offset offset, {Rect? bounds, int blurs = 0}) {
     final picture = _recorder.endRecording();
-    pictures.add(picture);
+    pictures.add((picture: picture, bounds: bounds, blurs: blurs));
     screen..save()..translate(offset.dx, offset.dy)..drawPicture(picture)..restore();
   }
 
+  bool drawControl(Canvas screen, Offset offset, GlassSurface surface, bool shared) {
+    if (_source == _BackdropSource.live) return false;
+    final area = surface.sampleBounds.intersect(Offset.zero & size);
+
+    // For overlapping controls a later blur must replay earlier blurs
+    // recursively. Bound that work even for a stack of coincident controls.
+    // Plain pictures and independent controls do not spend this budget.
+    var nested = 0;
+    if (shared) {
+      _source = _BackdropSource.shared;
+    } else {
+      for (final part in pictures) {
+        if (part.bounds?.overlaps(area) == true) nested += part.blurs;
+      }
+      _replays += nested;
+      if (_replays > _maxNestedBlurs) return false;
+    }
+
+    final canvas = shared ? (screen..save()..translate(offset.dx, offset.dy)) : begin();
+    final filter = ui.ImageFilter.blur(sigmaX: surface.sigma, sigmaY: surface.sigma, tileMode: ui.TileMode.clamp);
+    canvas
+      ..save()
+      ..clipPath(surface.path)
+      ..saveLayer(area.inflate(1), ui.Paint()..imageFilter = filter)
+      // Impeller resets the cull rectangle on entry to a filtered layer.
+      // Limit the input there, in addition to clipping the output above.
+      ..clipRect(area, doAntiAlias: false)
+      ..drawRect(area, ui.Paint()..color = color);
+    for (final part in pictures) {
+      if (part.bounds?.overlaps(area) != false) canvas.drawPicture(part.picture);
+    }
+    canvas..restore()..restore();
+    surface.paint(canvas, surface.path);
+    if (shared) {
+      screen.restore();
+    } else {
+      // Keep the clipped glass separate from its label and shadow. Those
+      // can extend beyond the outline and must always remain in order.
+      end(screen, offset, bounds: surface.bounds.inflate(1 / ratio), blurs: 1 + nested);
+      inputs.add(surface);
+    }
+    return true;
+  }
+
   void dispose() {
-    for (final picture in pictures) {
-      picture.dispose();
+    for (final part in pictures) {
+      part.picture.dispose();
     }
   }
 }
@@ -673,8 +723,8 @@ class _GlassImage {
       ..clipRect(pageBounds, doAntiAlias: false)
       ..saveLayer(pageBounds, ui.Paint()..imageFilter = ui.ImageFilter.blur(sigmaX: 15, sigmaY: 15, tileMode: ui.TileMode.clamp))
       ..drawRect(pageBounds, ui.Paint()..color = page.color);
-    for (final picture in page.pictures) {
-      canvas.drawPicture(picture);
+    for (final part in page.pictures) {
+      canvas.drawPicture(part.picture);
     }
     canvas.restore();
     final picture = recorder.endRecording();
