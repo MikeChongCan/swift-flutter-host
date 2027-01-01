@@ -368,12 +368,9 @@ public struct ScrollView<Content: View>: View {
         if inputs.requests(ScrollOffsetKey.self) {
             // A horizontal pager leaves title collapse to the vertical scroller inside it.
             let nested = phone ? preferences.attribute(for: ScrollOffsetKey.self, in: inputs.subgraph) : nil
-            preferences[ScrollOffsetKey.self] = Attribute<CGPoint?>(inputs.subgraph, isEqual: { $0 == $1 }) {
+            preferences[ScrollOffsetKey.self] = Attribute<ScrollOffsetSource?>(inputs.subgraph, isEqual: { $0 == $1 }) {
                 guard axes.value.contains(.vertical) else { return nested?.value }
-                let point = offset.value
-                guard phone, point.y < 0 else { return point }
-                let pull = refreshing?.value == true ? max(-60, point.y) : 0
-                return CGPoint(x: point.x, y: pull)
+                return ScrollOffsetSource(offset: offset, refreshing: refreshing)
             }
         }
         return _ViewOutputs(layout: layout, preferences: preferences)

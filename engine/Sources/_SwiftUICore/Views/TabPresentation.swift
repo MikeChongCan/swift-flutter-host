@@ -184,8 +184,8 @@ enum TabSearchRouteKey: PreferenceKey {
 }
 
 enum TabScrollOffsetKey: PreferenceKey {
-    static let defaultValue: CGFloat? = nil
-    static func reduce(value: inout CGFloat?, nextValue: () -> CGFloat?) {
+    static let defaultValue: ScrollOffsetSource? = nil
+    static func reduce(value: inout ScrollOffsetSource?, nextValue: () -> ScrollOffsetSource?) {
         if value == nil { value = nextValue() }
     }
 }
@@ -231,8 +231,8 @@ struct _TabPresentation: View {
                                    activation: configuration.searchActivation)
         let page = pages(tabs, selected: selected?.id)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .onPreferenceChange(ScrollOffsetKey.self) { point in if let point { recordScroll(point.y) } }
-        .onPreferenceChange(TabScrollOffsetKey.self) { y in if let y { recordScroll(y) } }
+        .modifier(ScrollOffsetObserver<ScrollOffsetKey> { y in if let y { recordScroll(y) } })
+        .modifier(ScrollOffsetObserver<TabScrollOffsetKey> { y in if let y { recordScroll(y) } })
 
         return Group {
             switch placement {

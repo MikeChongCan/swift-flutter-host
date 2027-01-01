@@ -3,12 +3,49 @@ import Foundation
 import CoreGraphics
 #endif
 
-/// The nearest scroll view supplies its offset to the enclosing navigation bar.
-struct ScrollOffsetKey: PreferenceKey {
-    static let defaultValue: CGPoint? = nil
+/// Pass a stable source through the preference tree so a new scroll position
+/// reaches its readers without recombining unrelated preferences.
+struct ScrollOffsetSource: Equatable {
+    let offset: Attribute<CGPoint>
+    let refreshing: Attribute<Bool>?
 
-    static func reduce(value: inout CGPoint?, nextValue: () -> CGPoint?) {
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.offset === rhs.offset && lhs.refreshing === rhs.refreshing
+    }
+
+    @MainActor var y: CGFloat {
+        let y = offset.value.y
+        // Phone bars follow the refresh indicator but ignore an ordinary bounce.
+        guard let refreshing, y < 0 else { return y }
+        return refreshing.value ? max(-60, y) : 0
+    }
+}
+
+struct ScrollOffsetKey: PreferenceKey {
+    static let defaultValue: ScrollOffsetSource? = nil
+
+    static func reduce(value: inout ScrollOffsetSource?, nextValue: () -> ScrollOffsetSource?) {
         if value == nil { value = nextValue() }
+    }
+}
+
+/// Follow both a change of scroller (for example, selecting a tab) and a
+/// change of its offset. As with onPreferenceChange, deliver after layout.
+struct ScrollOffsetObserver<Key: PreferenceKey>: ViewModifier where Key.Value == ScrollOffsetSource? {
+    let action: @MainActor (CGFloat?) -> Void
+    typealias Body = Never
+
+    static func _makeView(modifier: _GraphValue<Self>, inputs: _ViewInputs,
+                          body: @escaping @MainActor (_ViewInputs) -> _ViewOutputs) -> _ViewOutputs {
+        let outputs = body(inputs.requesting(Key.self))
+        let source = modifier.attribute
+        let preferences = outputs.preferences
+        let offset = Attribute<CGFloat?>(inputs.subgraph, isEqual: { $0 == $1 }) {
+            preferences.value(for: Key.self)?.y
+        }
+        offset.order = inputs.depth
+        offset.observeSettled(in: inputs.host) { [weak source] _, y in source?.value.action(y) }
+        return outputs
     }
 }
 

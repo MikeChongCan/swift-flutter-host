@@ -99,14 +99,19 @@ struct PhoneBarScrollTests {
         #expect(title.absoluteFrame.minY == partial + 24)
     }
 
-    @Test func tabsReceiveReversalsBeyondTheCollapsedTitle() {
+    @Test(arguments: [false, true])
+    func tabsReceiveReversalsBeyondTheCollapsedTitle(stack: Bool) {
         struct Accessory: View {
             @Environment(\.tabViewBottomAccessoryPlacement) var placement
             var body: some View { Text(placement == .inline ? "Compact" : "Expanded") }
         }
         let host = TestHost(TabView {
             Tab("Home", systemImage: "house") {
-                NavigationStack { ScrollView { Color.blue.frame(height: 2400) }.navigationTitle("Home") }
+                if stack {
+                    NavigationStack { ScrollView { Color.blue.frame(height: 2400) }.navigationTitle("Home") }
+                } else {
+                    ScrollView { Color.blue.frame(height: 2400) }
+                }
             }
             Tab("Other", systemImage: "book") { Text("Page") }
         }.tabBarMinimizeBehavior(.onScrollDown).tabViewBottomAccessory { Accessory() }, interfaceFamily: .phone)

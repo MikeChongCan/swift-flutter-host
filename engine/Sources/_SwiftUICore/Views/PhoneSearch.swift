@@ -85,10 +85,10 @@ struct _PhoneSearchable<Content: View>: View {
                 .offset(y: bottom ? 0 : -(environment[PhoneTitleOffset.self]?.value ?? 0))
               }
             }
-            .onPreferenceChange(ScrollOffsetKey.self) { value in
-                let offset = value?.y ?? 0
+            .modifier(ScrollOffsetObserver<ScrollOffsetKey> { value in
+                let offset = value ?? 0
                 if placement.kind == .navigationBarDrawer && drawerOffset != offset { drawerOffset = offset }
-            }
+            })
             .onPreferenceChange(TabSearchRouteKey.self) { selectedTabChanged($0) }
             .onPreferenceChange(PhoneToolbarSearchPlacement.self) { preferredToolbarPlacement = $0 }
             .transformPreference(TabSearchRouteKey.self) { $0 = nil }

@@ -325,7 +325,7 @@ struct _PhoneNavigationLevel: View {
         if inputs.requests(ScrollOffsetKey.self) { preferences[ScrollOffsetKey.self] = inputs.constant(nil) }
         if inputs.requests(PhoneScrollBackgroundKey.self) { preferences[PhoneScrollBackgroundKey.self] = inputs.constant(nil) }
         if inputs.requests(TabScrollOffsetKey.self) {
-            preferences[TabScrollOffsetKey.self] = Attribute(graph, isEqual: { $0 == $1 }) { offset?.value?.y }
+            preferences[TabScrollOffsetKey.self] = offset ?? inputs.constant(nil)
         }
         if inputs.requests(PhoneToolbarConfigurationKey.self) {
             preferences[PhoneToolbarConfigurationKey.self] = inputs.constant(.init())
