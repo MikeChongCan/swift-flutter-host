@@ -203,6 +203,18 @@ void main() {
     }
   }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
 
+  testWidgets('Android keeps its original phase sequence when hidden arrives first', (tester) async {
+    attach();
+    expect(library.attachedPhase, 0);
+    for (final state in [
+      AppLifecycleState.hidden, AppLifecycleState.paused, AppLifecycleState.detached,
+      AppLifecycleState.hidden, AppLifecycleState.inactive, AppLifecycleState.resumed,
+    ]) {
+      host.didChangeAppLifecycleState(state);
+    }
+    expect(library.events, ['phase 1 2', 'phase 1 1', 'phase 1 0']);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
   testWidgets('leaving the activity cancels Back and ignores a late commit after resume', (tester) async {
     attach();
     await tester.pumpWidget(SwiftView(host));

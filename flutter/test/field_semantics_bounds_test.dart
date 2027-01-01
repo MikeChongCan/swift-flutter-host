@@ -1,7 +1,9 @@
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/semantics.dart';
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:swift_host/swift_host.dart';
@@ -48,9 +50,11 @@ void _field(Writer writer, List<double> frame, {required bool secure}) {
   writer.children(0, [1]);
 }
 
-void _name(Writer writer, int id, String label, {int children = 0, double priority = 0}) {
+void _name(Writer writer, int id, String? label, {int children = 0, double priority = 0}) {
+  writer..op(8, id)..u8(0)..u8(label == null ? 0 : 1);
+  if (label != null) writer.string(label);
   writer
-    ..op(8, id)..u8(0)..u8(1)..string(label)..u8(0)..u8(0)..u8(0)
+    ..u8(0)..u8(0)..u8(0)
     ..i32(0)..i32(0)..u8(0)..u8(children)..u8(0)..f32(priority)..i32(0);
 }
 
@@ -138,6 +142,75 @@ void main() {
     await tester.pump();
     check(const Offset(20, 15));
   }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
+
+  testWidgets('a focused field keeps its physical position when two accessibility groups change', (tester) async {
+    SwiftHostBinding.acceptTestBinding();
+    binding.nodes.clear();
+    tester.view..devicePixelRatio = 1.5..physicalSize = const Size(1200, 900);
+    addTearDown(tester.view.reset);
+    final writer = Writer();
+    _field(writer, [20, 20, 140, 40], secure: false);
+    writer.node(2, 0, [100, 60, 350, 300], () {});
+    writer.node(3, 0, [30, 20, 260, 200], () {});
+    writer.node(4, 4, [20, 90, 100, 35], () => writer.u8(3));
+    _name(writer, 2, 'Sheet', children: 2);
+    _name(writer, 3, 'Account', children: 2);
+    _name(writer, 4, 'Save');
+    writer..children(3, [1, 4])..children(2, [3])..children(0, [2]);
+    final library = FakeLibrary(writer.batch());
+    final host = SwiftHost.attach(library);
+    addTearDown(host.close);
+    await tester.pumpWidget(SwiftView(host));
+
+    final id = _fieldGeometry(binding).id;
+    final windows = defaultTargetPlatform == TargetPlatform.windows;
+    var parent = const Rect.fromLTWH(195, 120, 390, 300);
+    void check({required bool focused}) {
+      for (final hitTest in [false, true]) {
+        final geometry = _fieldGeometry(binding, hitTest: hitTest, windows: windows);
+        expect(geometry.id, id);
+        expect(geometry.bounds, const Rect.fromLTWH(225, 150, 210, 60));
+        expect(geometry.parentBounds, parent);
+        expect((geometry.data[#flags] as ui.SemanticsFlags).isFocused,
+            focused ? ui.Tristate.isTrue : ui.Tristate.isFalse);
+      }
+    }
+
+    check(focused: false);
+    final owner = tester.getSemantics(find.byType(SwiftView)).owner!;
+    owner.performAction(id, SemanticsAction.didGainAccessibilityFocus);
+    await tester.pumpAndSettle();
+    check(focused: windows);
+    if (!windows) {
+      expect(tester.testTextInput.isVisible, isFalse);
+      owner.performAction(id, SemanticsAction.tap);
+      await tester.pumpAndSettle();
+    }
+    check(focused: true);
+
+    // Only the semantics parents change. The painted widget and its ID stay put.
+    for (final group in [3, 2]) {
+      final update = Writer();
+      _name(update, group, null);
+      library.batch(update.batch());
+      host.frame();
+      await tester.pumpAndSettle();
+      parent = group == 3 ? const Rect.fromLTWH(150, 90, 525, 450) : const Rect.fromLTWH(0, 0, 1200, 900);
+      check(focused: true);
+    }
+    if (windows) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pumpAndSettle();
+      check(focused: false);
+      final button = binding.nodes.values.singleWhere((node) => node[#label] == 'Save');
+      expect((button[#flags] as ui.SemanticsFlags).isFocused, ui.Tristate.isTrue);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.pumpAndSettle();
+      check(focused: true);
+    }
+  }, variant: TargetPlatformVariant({TargetPlatform.android, TargetPlatform.windows}));
 
   for (final secure in [false, true]) {
     testWidgets('Android field bounds follow the Flutter clip, focus and movement (secure=$secure)', (tester) async {

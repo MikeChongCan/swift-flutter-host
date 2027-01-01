@@ -457,6 +457,17 @@ void main() {
     await mouse.removePointer();
   }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
 
+  testWidgets('an Android mouse cannot start reordering with an immediate vertical drag', (tester) async {
+    await show(tester, 34);
+    final mouse = await tester.createGesture(kind: ui.PointerDeviceKind.mouse);
+    await mouse.addPointer(location: touch);
+    await mouse.down(touch);
+    await mouse.moveBy(const Offset(0, 65));
+    await mouse.up();
+    await mouse.removePointer();
+    expect(events(), isEmpty);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
   testWidgets('touch waits for a long press before reordering a movable row', (tester) async {
     await show(tester, 34);
     final finger = await tester.startGesture(touch);

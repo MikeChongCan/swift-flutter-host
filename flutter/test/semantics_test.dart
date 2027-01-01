@@ -699,6 +699,20 @@ void main() {
     handle.dispose();
   }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
 
+  testWidgets('a bare Android host leaves button traversal and shortcuts to the app', (tester) async {
+    await show(tester, (w) => w
+      ..button(1, [0, 0, 100, 40])
+      ..says(1, label: 'Edit')
+      ..children(0, [1]));
+    await tester.pumpAndSettle();
+    for (final key in [LogicalKeyboardKey.tab, LogicalKeyboardKey.enter, LogicalKeyboardKey.space]) {
+      await tester.sendKeyEvent(key);
+      await tester.pumpAndSettle();
+    }
+    expect(find1(tester, 'Edit').getSemanticsData().flagsCollection.isFocused, Tristate.none);
+    expect(library.events, isEmpty);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
   testWidgets('focusable containers yield to editors and report removal once', (tester) async {
     await show(tester, (writer) => writer
       ..node(1, 0, [0, 0, 200, 200], () {})
