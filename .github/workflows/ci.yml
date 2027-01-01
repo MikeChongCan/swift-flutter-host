@@ -562,8 +562,15 @@ jobs:
           SWF_ANDROID_LANGUAGES=en,fr,zh framework/tools/android-swift consumer/hello consumer/hello-app -Xswiftc -Osize
           consumer/check-formatting framework/tools consumer/hello/.build-android/link/*/
           framework/tools/android-apk consumer/hello-app release
-          framework/tools/android-dex --foreground-only consumer/hello-app/build/app/outputs/flutter-apk/app-release.apk
-          consumer/apk-size consumer/hello-app/build/app/outputs/flutter-apk/app-release.apk --baseline-bytes "$(cat consumer/baseline-bytes)"
+          apk=consumer/hello-app/build/app/outputs/flutter-apk/app-release.apk
+          framework/tools/android-dex --foreground-only "$apk"
+          consumer/apk-size "$apk" --baseline-bytes "$(cat consumer/baseline-bytes)"
+          # ELF padding can hide new reachable code from the APK size check.
+          if unzip -p "$apk" lib/arm64-v8a/libapp.so lib/arm64-v8a/libhello.so |
+              LC_ALL=C grep -aE 'dev\.swift_host/screen|swift_screen_attach|Swift screen message|cannot decode Swift screen update' >/dev/null; then
+            echo "error: Hello retained the add-to-app screen transport" >&2
+            exit 1
+          fi
       - name: Link and package the x86_64 and ARMv7 archive consumers
         shell: bash
         run: |
