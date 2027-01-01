@@ -1,19 +1,23 @@
 # Add one SwiftUI activity to a Compose app
 
-[Trail Club](../examples/add-to-app) keeps two pages in Compose. Choose **View outing → Edit group**. The first edit starts a Flutter engine and loads Swift. Later visits reuse the engine with a new Swift view graph. One screen owns the engine at a time.
+[Trail Club](https://github.com/MikeChongCan/swift-flutter-host/tree/main/examples/add-to-app) keeps two pages in Compose. Choose **View outing → Edit group**. The first edit starts a Flutter engine and loads Swift. Later visits reuse the engine with a new Swift view graph. One screen owns the engine at a time.
 
 Use a checkout that includes `tools/android-screen`. The v0.4.0 archive predates this example.
 
 ## Build the example
 
-Use the [Android toolchain](get-started-android.mdoc) from this checkout. Tested with Swift and its Android SDK 6.4.4, NDK 30.0.16248370, Flutter 3.50.1, Java 17 for the AAR, and Java 21 with Gradle 9.8.0 and Android SDK 37.2 for the Compose host. Set `SWIFT_SDKS` to the directory containing the Android artifact bundle and `ANDROID_NDK_HOME` to the NDK. Run from the checkout root.
+Set up the [Android toolchain](get-started-android.mdoc) from this checkout, including Swift and its Android SDK 6.4.4, NDK 30.0.16248370 and Flutter 3.50.1. Keep `JAVA_HOME` on Java 17 for the Flutter AAR. Set `SWIFT_SDKS` to the directory containing the Android artifact bundle and `ANDROID_NDK_HOME` to the NDK.
+
+For the Compose host, install Gradle 9.8.0 on your `PATH` and set `JAVA_HOME_21` to a JDK 21 directory. The language subset uses `icupkg` from `icu-devtools` on Debian or Ubuntu, or the ICU tools from Homebrew. Run from the checkout root.
 
 ```sh
+"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.2" "build-tools;37.0.0"
 tools/android-screen
 app=examples/add-to-app
 SWF_ANDROID_LANGUAGES=en,zh tools/android-swift "$app/swift" "$app"
-gradle -p "$app/android" :app:assembleNativeOnlyTrial :app:assembleEmbeddedTrial
-gradle -p "$app/android" :app:testNativeOnlyDebugUnitTest :app:testEmbeddedDebugUnitTest
+JAVA_HOME="$JAVA_HOME_21" gradle -p "$app/android" \
+  :app:assembleNativeOnlyTrial :app:assembleEmbeddedTrial \
+  :app:testNativeOnlyDebugUnitTest :app:testEmbeddedDebugUnitTest
 apk="$app/android/app/build/outputs/apk/embedded/trial/app-embedded-trial.apk"
 tools/android-check "$apk"
 tools/android-dex --foreground-only "$apk"
