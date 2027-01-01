@@ -206,6 +206,7 @@ Future<void> _run() async {
           'tap': (true, tapTimer),
           'hidden': (true, hidden),
           'animation': (true, animationAfterIdle),
+          if (Platform.isWindows) 'recovery': (true, () => animationAfterIdle(minimize: true)),
           'closes': (false, closes),
         };
         for (final name in selectParts(only, parts.map((name, part) => MapEntry(name, part.$1)), isDebug: kDebugMode, canRestart: canRestart)) {

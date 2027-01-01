@@ -59,12 +59,17 @@ Future<void> speed() async {
   // Work may take 16.67 ms; a gap between two frames is judged by the screen's own rate.
   const budget = 1000 / 60;
   final rate = WidgetsBinding.instance.platformDispatcher.views.first.display.refreshRate, interval = 1000 / (rate > 0 ? rate : 60);
-  var late = 0, missed = 0;
+  var late = 0, missed = 0, overBuild = 0, overRaster = 0;
+  var maxGap = 0.0;
   for (var index = 0; index < measured.length; index++) {
     final frame = measured[index];
     final gap = index == 0 ? interval : (frame.timestampInMicroseconds(FramePhase.vsyncStart) - measured[index - 1].timestampInMicroseconds(FramePhase.vsyncStart)) / 1000;
+    maxGap = max(maxGap, gap);
+    final slowBuild = ms(frame.vsyncOverhead) + ms(frame.buildDuration) > budget, slowRaster = ms(frame.rasterDuration) > budget;
+    if (slowBuild) overBuild++;
+    if (slowRaster) overRaster++;
     if (gap > 1.5 * interval) missed++;
-    if (ms(frame.vsyncOverhead) + ms(frame.buildDuration) > budget || ms(frame.rasterDuration) > budget || gap > 1.5 * interval) late++;
+    if (slowBuild || slowRaster || gap > 1.5 * interval) late++;
   }
   String p(double part, Duration Function(FrameTiming) value) {
     final sorted = measured.map(value).toList()..sort();
@@ -79,7 +84,8 @@ Future<void> speed() async {
     '2b-warm',
     late == 0 && unchanged == 0 && double.parse(p(0.95, (f) => f.buildDuration)) <= 8,
     'frames without a change=$unchanged late=$late missed=$missed of $sample at ${rate.toStringAsFixed(0)}Hz build p50=${p(0.5, (f) => f.buildDuration)} p95=${p(0.95, (f) => f.buildDuration)} max=${p(1, (f) => f.buildDuration)} '
-        'raster p95=${p(0.95, (f) => f.rasterDuration)} max=${p(1, (f) => f.rasterDuration)} total p95=${p(0.95, (f) => f.totalSpan)} measures=${gate.session().measures - measuresBefore}',
+        'raster p95=${p(0.95, (f) => f.rasterDuration)} max=${p(1, (f) => f.rasterDuration)} total p95=${p(0.95, (f) => f.totalSpan)} measures=${gate.session().measures - measuresBefore} '
+        'over budget build+vsync=$overBuild raster=$overRaster max vsync overhead=${p(1, (f) => f.vsyncOverhead)}ms gap=${maxGap.toStringAsFixed(1)}ms',
   );
 }
 
@@ -177,7 +183,10 @@ Future<void> hidden() async {
   gate.log('GATE G0 info 3f starts from ${WidgetsBinding.instance.lifecycleState?.name}');
   await gate.show(TestScene.life);
   final states = <AppLifecycleState>[], resumed = Completer<void>();
+  final restore = Stopwatch();
+  Duration? firstFrame;
   final listener = AppLifecycleListener(
+    onShow: restore.start,
     onStateChange: (state) {
       states.add(state);
       if (state == AppLifecycleState.resumed && states.length > 1 && !resumed.isCompleted) resumed.complete();
@@ -195,14 +204,21 @@ Future<void> hidden() async {
   gate.check('3e-sources-hidden', isPassed && wasHidden && gate.frames == frames, '$text frames=${gate.frames - frames} states=${states.map((s) => s.name).join(',')}');
   String? first;
   String? seen() => gate.host.scene.nodes.values.map((node) => node.text?.string).firstWhere((text) => text?.startsWith('seen') ?? false, orElse: () => null);
-  gate.onFrame = () => first ??= seen();
-  await resumed.future.timeout(const Duration(seconds: 10));
-  // The host must ask for this frame itself. Without a screen there is none.
-  await wait(200);
-  gate.onFrame = null;
+  gate.onFrame = () {
+    gate.onFrame = null;
+    if (restore.isRunning) firstFrame = restore.elapsed;
+    first = seen();
+  };
+  try {
+    await resumed.future.timeout(const Duration(seconds: 10));
+    // The host must ask for this frame itself. Without a screen there is none.
+    await wait(200);
+  } finally {
+    gate.onFrame = null;
+    listener.dispose();
+  }
   if (gate.isTrial) {
     gate.log('GATE G0 info 3f-phase not run: no screen');
-    listener.dispose();
     return;
   }
   // The order of iOS: a scene passes the inactive state on its way out and on its way back, and the app sees each step once.
@@ -211,40 +227,81 @@ Future<void> hidden() async {
   final last = seen();
   gate.check(
     '3f-phase',
-    saved == 'background' && isChanged && (first == back || first == all) && last == all,
-    'saved=$saved applied while hidden=$isChanged first frame="$first" at the end="$last"',
+    saved == 'background' && isChanged && (first == back || first == all) && last == all &&
+        (!Platform.isWindows || (firstFrame != null && firstFrame! <= const Duration(milliseconds: 200))),
+    'saved=$saved applied while hidden=$isChanged first frame="$first" at the end="$last" restore to first frame=${firstFrame?.inMilliseconds}ms',
   );
-  listener.dispose();
 }
 
-/// Check 3: an animation after 20 idle seconds starts at its beginning.
-Future<void> animationAfterIdle() async {
+/// Check 3: an animation after 20 idle seconds, or one requested while minimized.
+Future<void> animationAfterIdle({bool minimize = false}) async {
+  final name = minimize ? '3j-animation-on-restore' : '3g-animation-after-idle';
   if (gate.isTrial) {
-    gate.log('GATE G0 info 3g-animation-after-idle not run: no screen');
+    gate.log('GATE G0 info $name not run: no screen');
     return;
   }
   await gate.show(TestScene.life);
-  await wait(20000);
-  final widths = <double>[], clock = Stopwatch();
-  final bar = gate.host.scene.nodes.values.firstWhere((node) => node.kind == NodeKind.color);
-  gate.onFrame = () => widths.add(bar.frame.width);
-  gate.press('animate');
-  clock.start();
-  while (widths.isEmpty || widths.last < 200) {
-    if (clock.elapsedMilliseconds > 3000) break;
-    // The frames must come from the host's own requests.
-    await wait(1);
+  if (minimize) {
+    // Longer than the animation timeout. No request for a frame can work while hidden.
+    await gate.cover(const Duration(seconds: 5));
+    await wait(500);
+  } else {
+    await wait(20000);
   }
-  clock.stop();
-  gate.onFrame = null;
-  var isSmooth = widths.length > 30;
+  final hidden = Platform.isWindows && WidgetsBinding.instance.lifecycleState == AppLifecycleState.hidden;
+  if (minimize && !hidden) {
+    gate.check(name, false, 'expected hidden, got ${WidgetsBinding.instance.lifecycleState}');
+    return;
+  }
+  final widths = <double>[], clock = Stopwatch(), wall = Stopwatch();
+  final bar = gate.host.scene.nodes.values.firstWhere((node) => node.kind == NodeKind.color);
+  final shown = Completer<void>();
+  final listener = hidden ? AppLifecycleListener(onShow: () {
+    clock.start();
+    if (!shown.isCompleted) shown.complete();
+  }) : null;
+  Duration? firstFrame;
+  var previous = 0, longest = 0, hiddenFrames = 0;
+  gate.onFrame = () {
+    if (hidden && !clock.isRunning) hiddenFrames++;
+    final now = clock.elapsedMilliseconds;
+    firstFrame ??= clock.elapsed;
+    longest = max(longest, now - previous);
+    previous = now;
+    widths.add(bar.frame.width);
+  };
+  try {
+    wall.start();
+    gate.press('animate');
+    if (hidden) {
+      // Only an actual hidden → visible notification starts the visible budget.
+      await shown.future.timeout(const Duration(seconds: 10));
+    } else {
+      clock.start();
+    }
+    while (widths.isEmpty || widths.last < 200) {
+      if (clock.elapsedMilliseconds > 3000) break;
+      // The frames must come from the host's own requests.
+      await wait(1);
+    }
+  } finally {
+    clock.stop();
+    wall.stop();
+    gate.onFrame = null;
+    listener?.dispose();
+  }
+  var isSmooth = widths.length > 30, largestStep = 0.0;
   for (var index = 1; index < widths.length; index++) {
+    largestStep = max(largestStep, (widths[index] - widths[index - 1]).abs());
     if (widths[index] < widths[index - 1] || widths[index] - widths[index - 1] > 10) isSmooth = false;
   }
   gate.check(
-    '3g-animation-after-idle',
-    isSmooth && widths.first < 110 && widths.last == 200,
-    'first=${widths.firstOrNull} last=${widths.lastOrNull} frames=${widths.length} in ${clock.elapsedMilliseconds}ms',
+    name,
+    isSmooth && widths.first < 110 && widths.last == 200 && hiddenFrames == 0 &&
+        (!hidden || (firstFrame != null && firstFrame! <= const Duration(milliseconds: 200))),
+    'first=${widths.firstOrNull} last=${widths.lastOrNull} frames=${widths.length} in ${clock.elapsedMilliseconds}ms '
+        'first frame=${firstFrame?.inMilliseconds}ms longest gap=${longest}ms largest step=${largestStep.toStringAsFixed(1)} '
+        'hidden=$hidden hidden frames=$hiddenFrames wall=${wall.elapsedMilliseconds}ms',
   );
 }
 
