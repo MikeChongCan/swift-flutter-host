@@ -146,6 +146,7 @@ class SpokenElement {
   bool get isImage => _is(Trait.image, byItself: node.isPicture);
   bool get isEnabled => node.isEnabled && !(_said?.isDisabled ?? false);
   bool? get isOn => _said?.isOn ?? innerIsOn;
+  bool get isKeyboardButton => tap != null && isEnabled && (isButton || isOn != null) && node.wantsFocus == null;
 
   /// A standalone configuration. Mounted stops reuse their annotations.
   SemanticsConfiguration configuration(SwiftHost host, double order) =>
@@ -812,15 +813,19 @@ class _RenderFieldStop extends _RenderReader with _StableAnnotations {
 
 /// Gives screen readers the scene. The child has the painted scene, which says nothing by itself, and the text fields, which do.
 class SceneSemantics extends SingleChildRenderObjectWidget {
-  const SceneSemantics(this.host, {super.key, required super.child});
+  const SceneSemantics(this.host, {super.key, required super.child, this.keyboard = false, this.focusedButton});
   final SwiftHost host;
+  final bool keyboard;
+  final SceneNode? focusedButton;
 
   @override
-  RenderObject createRenderObject(BuildContext context) => _RenderSceneSemantics(host);
+  RenderObject createRenderObject(BuildContext context) => _RenderSceneSemantics(host, keyboard, focusedButton);
 
   /// The host has told its listeners of a change.
   @override
-  void updateRenderObject(BuildContext context, _RenderSceneSemantics renderObject) => renderObject.updateScene();
+  void updateRenderObject(BuildContext context, _RenderSceneSemantics renderObject) => renderObject
+    ..focusedButton = focusedButton
+    ..updateScene();
 }
 
 class _SceneStop extends SemanticsNode with _StableAnnotations {
@@ -830,7 +835,8 @@ class _SceneStop extends SemanticsNode with _StableAnnotations {
 typedef _NativeStop = (SemanticsNode child, int? field, SemanticsNode? parent);
 
 class _RenderSceneSemantics extends _RenderReader {
-  _RenderSceneSemantics(super.host);
+  _RenderSceneSemantics(super.host, this.keyboard, this._focusedButton);
+  final bool keyboard;
 
   /// By Swift's number of the node, so a reader stays where it is when something changes.
   Map<int, _SceneStop> _nodes = {};
@@ -838,6 +844,14 @@ class _RenderSceneSemantics extends _RenderReader {
   int? _assembledRevision;
   List<_NativeStop> _native = const [];
   List<SemanticsNode> _assembled = const [];
+  SceneNode? _focusedButton;
+
+  set focusedButton(SceneNode? button) {
+    if (button == _focusedButton) return;
+    _focusedButton = button;
+    _assembledRevision = null;
+    markNeedsSemanticsUpdate();
+  }
 
   @override
   void attach(PipelineOwner owner) {
@@ -896,6 +910,9 @@ class _RenderSceneSemantics extends _RenderReader {
       result.rect = element.rect;
       final inner = element.children.map(make).nonNulls.toList();
       final annotations = element._configuration(host, result, element._order);
+      if (keyboard && element.isKeyboardButton) {
+        annotations.isFocused = element.node == _focusedButton;
+      }
       result.updateWith(config: annotations, childrenInInversePaintOrder: inner);
       return result;
     }

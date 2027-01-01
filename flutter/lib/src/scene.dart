@@ -947,6 +947,14 @@ class Scene {
   };
   Map<int, SpokenElement>? _spokenFields;
 
+  /// The same modal scope, clipping and activation as the accessibility tree.
+  Iterable<SpokenElement> get keyboardButtons sync* {
+    if (!nodes.values.any((node) => node.takesTap)) return;
+    for (final stop in _all(spoken)) {
+      if (stop.isKeyboardButton) yield stop;
+    }
+  }
+
   static Iterable<SpokenElement> _all(List<SpokenElement> elements) => elements.expand((element) => [element, ..._all(element.children)]);
 
   /// Something has changed or moved.

@@ -1,6 +1,6 @@
 import 'dart:typed_data';
 
-import 'package:flutter/services.dart' show TextCapitalization;
+import 'package:flutter/services.dart' show LogicalKeyboardKey, TextCapitalization;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:swift_host/swift_host.dart';
@@ -394,6 +394,84 @@ void main() {
     expect(find.byType(SwiftTextField), findsOneWidget);
     expect(field(tester, 1).focus.hasFocus, isFalse);
     expect(library.events, isEmpty);
+  });
+
+  group('Windows without WidgetsApp', () {
+    final windows = TargetPlatformVariant.only(TargetPlatform.windows);
+
+    Future<void> press(WidgetTester tester, LogicalKeyboardKey key) async {
+      await tester.sendKeyEvent(key);
+      await tester.pump();
+    }
+
+    testWidgets('Tab and arrows reach painted buttons in reading order and skip disabled buttons', (tester) async {
+      final writer = Writer();
+      for (final id in [3, 2, 1]) {
+        writer.node(id, 4, [10, id * 50.0, 100, 40], () => writer.u8(id == 2 ? 2 : 3));
+      }
+      writer.children(0, [3, 2, 1]);
+      await showBatch(tester, writer.batch());
+      await tester.pump();
+      await press(tester, LogicalKeyboardKey.tab);
+      await press(tester, LogicalKeyboardKey.enter);
+      await press(tester, LogicalKeyboardKey.arrowDown);
+      await press(tester, LogicalKeyboardKey.space);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      await press(tester, LogicalKeyboardKey.tab);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      await press(tester, LogicalKeyboardKey.enter);
+      expect(library.events, ['primary 1', 'primary 3', 'primary 1']);
+    }, variant: windows);
+
+    testWidgets('a Swift shortcut takes precedence over the focused button and Back', (tester) async {
+      final writer = Writer();
+      writer
+        ..node(1, 4, [10, 10, 100, 40], () => writer.u8(3))
+        ..children(0, [1])
+        ..op(0x9f, 0)
+        ..u8(1);
+      library = FakeLibrary(writer.batch(minor: 2))..canGoBack = true..handlesKeys = false;
+      host = SwiftHost.attach(library);
+      addTearDown(host.close);
+      await tester.pumpWidget(SwiftView(host));
+      await tester.pump();
+      await press(tester, LogicalKeyboardKey.tab);
+      library.events.clear();
+      library.handlesKeys = true;
+      await press(tester, LogicalKeyboardKey.enter);
+      await press(tester, LogicalKeyboardKey.escape);
+      expect(library.events, ['key 0 13.0 0.0 1.0 ', 'key 0 13.0 0.0 4.0 ', 'key 0 27.0 0.0 1.0 ', 'key 0 27.0 0.0 4.0 ']);
+      library.handlesKeys = false;
+      await press(tester, LogicalKeyboardKey.enter);
+      expect(library.events, contains('primary 1'));
+    }, variant: windows);
+
+    testWidgets('Escape asks Swift to go back only when it can', (tester) async {
+      library = FakeLibrary(_fields([1]))..canGoBack = true;
+      host = SwiftHost.attach(library);
+      addTearDown(host.close);
+      await tester.pumpWidget(SwiftView(host));
+      await tester.pump();
+      await press(tester, LogicalKeyboardKey.escape);
+      await press(tester, LogicalKeyboardKey.escape);
+      expect(library.events, ['back 1']);
+    }, variant: windows);
+
+    testWidgets('Tab reaches editors, where arrows and Ctrl+A edit the value', (tester) async {
+      await showBatch(tester, _fields([1, 2], caret: 6));
+      field(tester, 1).focus.requestFocus();
+      await tester.pump();
+      final controller = field(tester, 1).controller;
+      controller.selection = const TextSelection.collapsed(offset: 6);
+      await press(tester, LogicalKeyboardKey.arrowLeft);
+      expect(controller.selection.extentOffset, 5);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await press(tester, LogicalKeyboardKey.keyA);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      expect(controller.selection.textInside(controller.text), 'text 1');
+      await press(tester, LogicalKeyboardKey.tab);
+      expect(field(tester, 2).focus.hasFocus, isTrue);
+    }, variant: windows);
   });
 
   group('a button', () {

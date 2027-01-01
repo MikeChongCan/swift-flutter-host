@@ -4,6 +4,7 @@ import 'dart:ui' show SpellOutStringAttribute, TextRange, Tristate;
 
 import 'package:flutter/foundation.dart' show defaultTargetPlatform, TargetPlatform;
 import 'package:flutter/semantics.dart';
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:swift_host/swift_host.dart';
@@ -674,6 +675,29 @@ void main() {
     expect(nodes(root(tester)).any((node) => node.scrollExtentMax != null), isTrue);
     handle.dispose();
   });
+
+  testWidgets('Windows traversal reports focus on the existing button or editor', (tester) async {
+    final handle = tester.ensureSemantics();
+    await show(tester, (w) => w
+      ..button(1, [0, 0, 100, 40])
+      ..says(1, label: 'Edit')
+      ..field(2, [0, 50, 200, 40], 'One', 'Title')
+      ..field(3, [0, 100, 200, 40], 'Two', 'Notes')
+      ..button(4, [0, 150, 100, 40])
+      ..says(4, label: 'Save')
+      ..children(0, [1, 2, 3, 4]));
+    await tester.pumpAndSettle();
+    final first = find1(tester, 'Edit');
+    for (final label in ['Edit', 'Title', 'Notes', 'Save']) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pumpAndSettle();
+      final focused = nodes(root(tester)).where((node) =>
+          !node.isMergedIntoParent && node.getSemanticsData().flagsCollection.isFocused == Tristate.isTrue);
+      expect(focused.map((node) => node.label), [label]);
+      expect(find1(tester, 'Edit'), same(first));
+    }
+    handle.dispose();
+  }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
 
   testWidgets('focusable containers yield to editors and report removal once', (tester) async {
     await show(tester, (writer) => writer

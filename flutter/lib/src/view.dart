@@ -100,9 +100,23 @@ class _SwiftViewState extends State<SwiftView> with WidgetsBindingObserver {
 
   Widget _buildScene(BuildContext context, MediaQueryData query) {
     final host = widget.host;
+    final windows = defaultTargetPlatform == TargetPlatform.windows && ModalRoute.of(context) == null;
     final direction = Directionality.maybeOf(context) ?? host.platformDirection;
     bool dark() => host.scene.dark ?? query.platformBrightness == Brightness.dark;
     Color? background() => dark() && widget.background == const Color(0xFFFFFFFF) ? const Color(0xFF000000) : widget.background;
+    Widget semantics(Widget child) {
+      if (!windows) return SceneSemantics(host, child: child);
+      return ListenableBuilder(
+        listenable: FocusManager.instance,
+        child: child,
+        builder: (_, child) {
+          final focus = FocusManager.instance.primaryFocus?.context;
+          final button = focus?.findAncestorWidgetOfExactType<_KeyboardButton>();
+          return SceneSemantics(host, keyboard: true, focusedButton: button?.stop.node, child: child!);
+        },
+      );
+    }
+
     final scene = ListenableBuilder(
       // Another host counts its nodes from 1 again: nothing of the old one may be used for them.
       key: ObjectKey(host),
@@ -114,9 +128,8 @@ class _SwiftViewState extends State<SwiftView> with WidgetsBindingObserver {
           onPopInvokedWithResult: (didPop, _) {
             if (!didPop) host.handleBack();
           },
-          child: SceneSemantics(
-            host,
-            child: _SceneCanvas(
+          child: semantics(
+            _SceneCanvas(
               host,
               background(),
               children: [
@@ -140,11 +153,17 @@ class _SwiftViewState extends State<SwiftView> with WidgetsBindingObserver {
                     child: IgnorePointer(
                       ignoring: !node.isTouchable,
                       child: ExcludeFocus(
-                        excluding: _inInactivePage(node) || host.scene.isCoveredByModal(node),
+                        excluding: _inInactivePage(node) || host.scene.isCoveredByModal(node) || (windows && !node.field!.isEnabled),
                         child: FieldSemantics(host, node, child: SwiftTextField(host, node, node.field!)),
                       ),
                     ),
                   ),
+                if (windows) IgnorePointer(
+                  child: Stack(children: [
+                    for (final stop in host.scene.keyboardButtons)
+                      Positioned.fromRect(key: ObjectKey(stop.node), rect: stop.rect, child: _KeyboardButton(host, stop)),
+                  ]),
+                ),
                 // A release build only has the log.
                 if (kDebugMode && host.scene.reports.isNotEmpty) Align(alignment: Alignment.bottomRight, child: UnsupportedBanner(host.scene.reports)),
               ],
@@ -157,6 +176,20 @@ class _SwiftViewState extends State<SwiftView> with WidgetsBindingObserver {
       textDirection: direction,
       child: SceneHover(host, key: ObjectKey(host), child: scene),
     );
+    if (windows) {
+      // A bare runApp lacks WidgetsApp's traversal shortcuts and actions.
+      // Swift's early key handler and the editor's own shortcuts go first.
+      content = Shortcuts(
+        shortcuts: WidgetsApp.defaultShortcuts,
+        child: Actions(
+          actions: {
+            ...WidgetsApp.defaultActions,
+            DismissIntent: CallbackAction<DismissIntent>(onInvoke: (_) => host.handleBack()),
+          },
+          child: FocusTraversalGroup(child: FocusScope(autofocus: true, includeSemantics: false, child: content)),
+        ),
+      );
+    }
     if (defaultTargetPlatform == TargetPlatform.android) {
       content = ListenableBuilder(
         listenable: host,
@@ -936,6 +969,40 @@ class _Area extends CustomClipper<Path> {
 
   @override
   bool shouldReclip(_Area old) => old.path != path;
+}
+
+/// Painted buttons have no Flutter widget for the traversal policy to visit.
+/// Give each button its actual position without adding a second hit target.
+class _KeyboardButton extends StatelessWidget {
+  const _KeyboardButton(this.host, this.stop);
+  final SwiftHost host;
+  final SpokenElement stop;
+
+  @override
+  Widget build(BuildContext context) => Actions(
+    actions: {
+      ActivateIntent: CallbackAction<ActivateIntent>(onInvoke: (_) {
+        final (event, id, value) = stop.tap!;
+        return host.send(event, id, value);
+      }),
+    },
+    child: Focus(
+      // Report focus on the button's existing semantic node.
+      includeSemantics: false,
+      onFocusChange: (focused) {
+        if (focused) stop.node.reveal();
+      },
+      child: Builder(builder: (context) {
+        if (!Focus.of(context).hasPrimaryFocus || stop.isScrolledAway) return const SizedBox.expand();
+        return DecoratedBox(
+          decoration: BoxDecoration(
+            border: Border.all(color: const Color(0xFF0078D4), width: 2),
+            borderRadius: BorderRadius.circular(6),
+          ),
+        );
+      }),
+    ),
+  );
 }
 
 /// The focusable controls share the scene's hit test, including clipping and modal order.
