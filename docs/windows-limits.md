@@ -18,6 +18,13 @@ first frame must arrive within 200 ms and the animation must meet the same frame
 On a Modern Standby PC the display turning off can also suspend desktop processes. Check the System log for Kernel-Power
 506 and 507, including the last transition before launch. Keep runs that overlap standby separate from awake timing results.
 
+## Control shortcuts
+
+Some keyboard input tools send virtual keys without scan codes. If Control and a letter both have scan code zero,
+Flutter treats them as the same physical key and releases Control before the letter. Ctrl+A can then leave the
+selection unchanged. The [runner template](../cli/Templates/Project/flutter/app/windows/runner/main.cpp) fills in
+the missing Control scan code before `TranslateMessage`. Copy that block into older runners that need these shortcuts.
+
 ## Timers can be late when the computer is busy
 Once a second the Swift runtime's dispatch library checks global queues with pending work for stuck workers ([libdispatch issue 978](https://github.com/swiftlang/swift-corelibs-libdispatch/issues/978)). It asks
 Windows about each worker, 15 to 25 ms each with about 4,000 threads in the system, on the thread that also serves all its timers. Until

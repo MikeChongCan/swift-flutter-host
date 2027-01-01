@@ -41,6 +41,13 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
 
   ::MSG msg;
   while (::GetMessage(&msg, nullptr, 0, 0)) {
+    // Virtual-key input can omit scan codes. Flutter tracks pressed keys by
+    // scan code and would release Control when a second zero code arrives.
+    if ((msg.message == WM_KEYDOWN || msg.message == WM_KEYUP ||
+         msg.message == WM_SYSKEYDOWN || msg.message == WM_SYSKEYUP) &&
+        msg.wParam == VK_CONTROL && (msg.lParam & 0x00ff0000) == 0) {
+      msg.lParam |= static_cast<LPARAM>(::MapVirtualKeyW(VK_CONTROL, MAPVK_VK_TO_VSC)) << 16;
+    }
     ::TranslateMessage(&msg);
     ::DispatchMessage(&msg);
   }
