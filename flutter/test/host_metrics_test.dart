@@ -190,6 +190,19 @@ void main() {
     expect(await host.didPopRoute(), isFalse);
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
+  testWidgets('minimizing an active Windows scene visits inactive exactly once even when hidden is the first event', (tester) async {
+    attach();
+    expect(library.attachedPhase, 0);
+    for (final losesFocusFirst in [false, true]) {
+      library.events.clear();
+      if (losesFocusFirst) host.didChangeAppLifecycleState(AppLifecycleState.inactive);
+      host.didChangeAppLifecycleState(AppLifecycleState.hidden);
+      host.didChangeAppLifecycleState(AppLifecycleState.inactive);
+      host.didChangeAppLifecycleState(AppLifecycleState.resumed);
+      expect(library.events, ['phase 1 1', 'phase 1 2', 'phase 1 1', 'phase 1 0']);
+    }
+  }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
+
   testWidgets('leaving the activity cancels Back and ignores a late commit after resume', (tester) async {
     attach();
     await tester.pumpWidget(SwiftView(host));

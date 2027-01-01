@@ -945,10 +945,19 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (_background) return;
+    // Windows can show and focus the window before Flutter starts listening.
+    // If the first notification is hidden, Flutter has no previous state to
+    // interpolate from, but the Swift scene attached as active.
+    if (defaultTargetPlatform == TargetPlatform.windows && _phase == 0 && state == AppLifecycleState.hidden) {
+      _setPhase(1);
+    }
+    _setPhase(_phaseOf(state));
+  }
+
+  void _setPhase(int phase) {
     // A retained engine can have no activity between two views. Engine death
     // disconnects the pump. Only close or replacement ends this graph.
-    final phase = _phaseOf(state);
-    if (phase == _phase) return;
+    if (_isClosed || phase == _phase) return;
     if (phase != 0) handleCancelBackGesture();
     _phase = phase;
     if (phase == 2) transfers.hide();
