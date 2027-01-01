@@ -47,6 +47,8 @@ It creates a project where both hosts use the same Swift packages, checks your t
 [docs/cli.md](docs/cli.md).
 
 Without an agent: follow [Get started on Android](docs/get-started-android.mdoc) or [Get started on Windows](docs/get-started-windows.md).
+
+Already using Compose? [Open a SwiftUI activity and get a result back](docs/add-to-existing-android-app.md).
 Porting an app? Read [An existing iOS app](docs/existing-ios-app.md), [System services](docs/system-services.md), and
 [Pictures and symbols](docs/images-and-symbols.md). All pages: <https://mikechongcan.github.io/swift-flutter-host/>.
 
