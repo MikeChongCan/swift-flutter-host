@@ -41,6 +41,7 @@ class FoundationTest(unittest.TestCase):
                                     capture_output=True, text=True)
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("CFURLSessionCurlHostIsEqual", result.stderr)
+            self.assertIn("tests/foundation/check-waiting-request", result.stderr)
             self.assertFalse((root / "out/links.json").exists())
 
 

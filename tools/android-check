@@ -42,10 +42,12 @@ for lib in "$libs"/*.so; do
       echo "error: $name lacks the Swift package resource hook. Rebuild with the matching Android framework and tools."
       failed=1
     fi
-    if ! grep -Fxq __wrap_CFURLSessionCurlHostIsEqual "$work/exports"; then
-      echo "error: $name lacks the FoundationNetworking URL cleanup hook. Rebuild with the matching Android framework and tools."
-      failed=1
-    fi
+    for hook in CFURLSessionCurlHostIsEqual CFURLSession_multi_setopt_sf CFURLSessionMultiHandleAssign CFURLSessionMultiHandleDeinit; do
+      if ! grep -Fxq "__wrap_$hook" "$work/exports"; then
+        echo "error: $name lacks the FoundationNetworking hook $hook. Rebuild with the matching Android framework and tools."
+        failed=1
+      fi
+    done
     for hook in __wrap_CFURLCreateWithFileSystemPathRelativeToBase __wrap_CFPreferencesSetAppValue __wrap_CFPreferencesAppSynchronize __wrap_CFURLWriteDataAndPropertiesToResource __wrap__CFProcessNameString; do
       if ! grep -Fxq "$hook" "$work/exports"; then
         echo "error: $name lacks the UserDefaults hook $hook"

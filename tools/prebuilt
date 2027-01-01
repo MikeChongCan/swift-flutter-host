@@ -108,10 +108,8 @@ def android_libraries(products, out):
         linked += read(work + "/flags").split()
     run(ndk + "/llvm-ar", "rcs", out + "/lib/libswift-flutter-host.a", *(f"{work}/{m}.o" for m in modules if m not in visible))
     shutil.rmtree(work)
-    # CSwiftUIAndroid's socket hook needs the standalone engine's Java host.
-    # All hosts use the preferences hooks in android-foundation-links.json.
-    return modules, [*(f"@ROOT@/lib/{m}.o" for m in visible), "@ROOT@/lib/libswift-flutter-host.a", *dict.fromkeys(linked),
-                     "--defsym=__real_CFURLSession_multi_setopt_sf=CFURLSession_multi_setopt_sf"]
+    # Source and prebuilt apps share android-foundation-links.json.
+    return modules, [*(f"@ROOT@/lib/{m}.o" for m in visible), "@ROOT@/lib/libswift-flutter-host.a", *dict.fromkeys(linked)]
 
 def windows_libraries(products, out):
     """A module is many objects here, and the linker takes only those that something names. But a conformance is found at run time, without a

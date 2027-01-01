@@ -50,11 +50,15 @@ nm=("$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/*/bin/llvm-nm)
 gate=consumer/app/android/app/src/main/jniLibs/"$android_abi"/libgate0.so
 "${nm[0]}" -D --defined-only --format=just-symbols "$gate" | grep -E '^(sf|gate0|Java)_|^JNI_' | LC_ALL=C sort | grep -vx gate0_umbrella | diff files/exports.txt -
 
-# Gate 0 uses URLSession. An exported wrapper without a caller still leaks.
-if ! "${nm[0]%/*}/llvm-readelf" -rW "$gate" | awk '/JUMP_SLOT.* __wrap_CFURLSessionCurlHostIsEqual( |$)/ { called = 1 } END { exit !called }'; then
-  echo "error: Gate 0 does not call the CFURLSessionCurlHostIsEqual wrapper for $android_abi"
-  exit 1
-fi
+# An export alone does not prove that FoundationNetworking calls the
+# replacement. In particular, socket registration and assignment are a pair.
+"${nm[0]%/*}/llvm-readelf" -rW "$gate" | awk '/JUMP_SLOT/ { print $5 }' > gate-calls.txt
+for hook in CFURLSessionCurlHostIsEqual CFURLSession_multi_setopt_sf CFURLSessionMultiHandleAssign CFURLSessionMultiHandleDeinit; do
+  if ! grep -Fxq "__wrap_$hook" gate-calls.txt; then
+    echo "error: Gate 0 does not call the $hook wrapper for $android_abi"
+    exit 1
+  fi
+done
 
 # Each module can be used
 framework/tools/android-swift consumer/everything consumer/everything-app -v > everything.log 2>&1 || { tail -c 30000 everything.log; exit 1; }

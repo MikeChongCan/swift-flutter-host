@@ -52,9 +52,16 @@ and `dataTaskPublisher`.
 ## Android and Linux
 
 Swift 6.4.4 leaks a libcurl URL handle or its parts when FoundationNetworking compares a host.
-`CCurlHost` replaces just `CFURLSessionCurlHostIsEqual` at link time. The host match is case-sensitive
+`CCurlHost` replaces `CFURLSessionCurlHostIsEqual` at link time. The host match is case-sensitive
 and excludes the user information and port. A malformed URL, missing host or allocation failure returns
 false. The helper frees the host with `curl_free` and the handle with `curl_url_cleanup`.
+
+While a request waits for a reply, Swift 6.4.4 can keep a CPU core busy by watching a socket
+for writes after libcurl has switched to reading. The host asks FoundationNetworking to cancel
+the old dispatch sources and register only the requested events. It also stops new registrations
+during session cleanup. Remove the interest workaround when the pinned Swift release includes
+[swift-corelibs-foundation #5669](https://github.com/swiftlang/swift-corelibs-foundation/pull/5669)
+or an equivalent fix. Verify TLS shutdown separately.
 
 On Linux, `HostNet` and the engine use the installed `libcurl.so.4`. Shared FoundationNetworking
 resolves the original name in the app. Static Swift links use `--wrap` and also request `-lcurl`.
@@ -62,10 +69,12 @@ The text linker script in `hostnet/Support/Linux/Curl` directs that request to t
 The separate `PinnedHTTPS` product and the allocation test still need the libcurl development
 package. Building every target in `hostnet` includes `PinnedHTTPS`.
 
-Before upgrading Swift, run `tests/foundation/check-curl-host`
-on Linux with and without the replacement. Check the Android SDK's `lib_CFURLSessionInterface.a` for
+Before upgrading Swift, run `tests/foundation/check-curl-host` and
+`tests/foundation/check-waiting-request` on Linux with and without the hooks. The second check uses
+Node.js and OpenSSL for local test servers. Set `STRESS_RUNS=20` for 20 rounds of 9,000 requests
+per link mode. Check the Android SDK's `lib_CFURLSessionInterface.a` for
 each ABI. The build checks the compiler version in `hostnet/Package.swift` and the Android library
-hashes in `tools/android-link.py`. Remove the replacement and guards when the SDK releases all parts.
+hashes in `tools/android-link.py`. Remove the URL helper when the SDK releases the URL and all its parts.
 
 - A foreground download task lends its temporary file to the completion handler or download delegate. Read or move it before returning. The host removes that file after delivery. A file moved to a new location and a different file put at the original name both stay. With `await session.download`, the caller owns the returned file and must remove it.
 - Async uploads from Data and files use the native upload task with a delegate. The adapter reports bytes sent from the transport. An uploaded file must exist and be readable. A normal file upload sends `application/octet-stream` unless the request specifies a content type.

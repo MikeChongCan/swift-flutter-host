@@ -4,6 +4,9 @@
     "extraCLIOptions": [
       "--wrap=CFURLCreateWithFileSystemPathRelativeToBase",
       "--wrap=CFURLSessionCurlHostIsEqual",
+      "--wrap=CFURLSession_multi_setopt_sf",
+      "--wrap=CFURLSessionMultiHandleAssign",
+      "--wrap=CFURLSessionMultiHandleDeinit",
       "--wrap=CFPreferencesSetAppValue",
       "--wrap=CFBundleCopyResourcesDirectoryURL",
       "--wrap=CFPreferencesAppSynchronize",

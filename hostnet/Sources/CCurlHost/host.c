@@ -1,6 +1,6 @@
 #if defined(__linux__) || defined(__ANDROID__)
 #ifdef RECHECK_CURL_HOST
-#error "Recheck CFURLSessionCurlHostIsEqual with tests/foundation/check-curl-host before changing Swift 6.4.4. Remove CCurlHost if the SDK now frees the URL."
+#error "Before changing Swift 6.4.4, recheck the FoundationNetworking hooks with tests/foundation/check-curl-host and tests/foundation/check-waiting-request."
 #endif
 #include <string.h>
 

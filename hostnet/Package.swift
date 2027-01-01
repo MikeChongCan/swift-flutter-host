@@ -31,7 +31,10 @@ let package = Package(
             // Static FoundationNetworking also autolinks -lcurl in the caller.
             .unsafeFlags(["-L", Context.packageDirectory + "/Support/Linux/Curl"], .when(platforms: [.linux])),
             // Direct SwiftPM clients do not use the Android app toolset.
-            .unsafeFlags(["-Xlinker", "--wrap=CFURLSessionCurlHostIsEqual"], .when(platforms: [.android, .linux])),
+            .unsafeFlags(["-Xlinker", "--wrap=CFURLSessionCurlHostIsEqual",
+                          "-Xlinker", "--wrap=CFURLSession_multi_setopt_sf",
+                          "-Xlinker", "--wrap=CFURLSessionMultiHandleAssign",
+                          "-Xlinker", "--wrap=CFURLSessionMultiHandleDeinit"], .when(platforms: [.android, .linux])),
         ]),
         .target(name: "ServerTrust"),
         .target(name: "CPinnedHTTPS", linkerSettings: ["curl", "ssl", "crypto"].map { .linkedLibrary($0, .when(platforms: [.android, .linux])) }),

@@ -12,7 +12,7 @@ import sys
 
 def check_curl_host(sdk, arch):
     # An archive consumer can select an Android SDK independently of the
-    # host compiler. Check the small library that defines the helper.
+    # host compiler. Check the library that defines the wrapped functions.
     checked = {
         "aarch64": "382a6b86c2a0040163444fc8355d6a4c88a1c223d179bc63010495c301f70919",
         "armv7": "83daa8d76a13343da3cd5c2619eb7cde29caa1bd4f8ac5e2cc2bbba23bfdb48b",
@@ -22,10 +22,11 @@ def check_curl_host(sdk, arch):
     try:
         actual = hashlib.sha256(path.read_bytes()).hexdigest()
     except OSError as error:
-        sys.exit(f"error: cannot check CFURLSessionCurlHostIsEqual for {arch}: {error}")
+        sys.exit(f"error: cannot check the FoundationNetworking hooks for {arch}: {error}")
     if actual != checked.get(arch):
         sys.exit(f"error: unexpected {path} (SHA-256 {actual}). Use the Swift 6.4.4 Android SDK. "
-                 "Before upgrading, recheck CFURLSessionCurlHostIsEqual and remove CCurlHost if the SDK now frees the URL.")
+                 "Before upgrading, recheck CFURLSessionCurlHostIsEqual and the socket hooks with "
+                 "tests/foundation/check-curl-host and tests/foundation/check-waiting-request.")
 
 
 def foundation_toolset(folder):

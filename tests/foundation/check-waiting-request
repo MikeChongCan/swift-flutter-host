@@ -4,6 +4,8 @@ set -euo pipefail
 cd "$(dirname "$0")/waiting-request"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
+cc -std=c11 -Wall -Werror transitions.c -o "$tmp/transitions"
+"$tmp/transitions"
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost \
     -addext 'subjectAltName=DNS:localhost,IP:127.0.0.1' -keyout "$tmp/key" -out "$tmp/cert" 2>/dev/null
 export TEST_CA="$tmp/cert" NO_PROXY='*' no_proxy='*'

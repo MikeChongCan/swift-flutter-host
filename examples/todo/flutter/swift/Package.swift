@@ -20,8 +20,4 @@ if Context.environment["SWF_DEV_ANDROID"] == "1" {
         .product(name: "FlutterBackend", package: "FlutterBackend"),
         .product(name: "SwiftUI", package: "SwiftUI"),
     ]
-    // Match tools/prebuilt. The static engine bridge references Foundation's socket function.
-    package.targets[0].linkerSettings = [
-        .unsafeFlags(["-Xlinker", "--defsym=__real_CFURLSession_multi_setopt_sf=CFURLSession_multi_setopt_sf"], .when(platforms: [.android])),
-    ]
 }

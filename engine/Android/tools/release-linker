@@ -27,5 +27,6 @@ done
   '--wrap=$s10Foundation12UserDefaultsC12removeObject6forKeyySS_tF' \
   '--wrap=$s10Foundation12UserDefaultsC19setPersistentDomain_7forNameySDySSypG_SStF' \
   '--wrap=$s10Foundation12UserDefaultsC22removePersistentDomain7forNameySS_tF' \
-  --wrap=CFURLSessionCurlHostIsEqual --wrap=CFURLSession_multi_setopt_sf --undefined-version -z defs \
+  --wrap=CFURLSessionCurlHostIsEqual --wrap=CFURLSession_multi_setopt_sf \
+  --wrap=CFURLSessionMultiHandleAssign --wrap=CFURLSessionMultiHandleDeinit --undefined-version -z defs \
   "--version-script=$HERE/../scripts/exports.map" -lssl -lcrypto -lz -lc++_static -lc++abi

@@ -1,2 +1,2 @@
-// Link only. FoundationNetworking calls this helper.
+// Link only. FoundationNetworking calls these helpers.
 module CCurlHost {}

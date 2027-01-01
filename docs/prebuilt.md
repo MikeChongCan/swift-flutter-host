@@ -34,7 +34,8 @@ The framework now wraps that function to save `UserDefaults` in the app's
 private directory. The old alias redirects the wrapper to itself and can
 overflow the stack at launch. The Android linker now rejects that combination
 in debug and release builds. The separate `CFURLSession_multi_setopt_sf`
-setting handles networking and can stay.
+setting is no longer needed. Older projects can keep it because the
+networking hook calls libcurl directly.
 
 Use the Android tools from the same archive or source revision as the
 framework. Rebuild the Swift library before packaging the APK. If
