@@ -130,6 +130,14 @@ move or disappear, pass the collection binding to `ForEach` or `List` and
 give each row a stable identifier. The row binding then follows its item
 across a reorder. A late edit to a removed row cannot overwrite its successor.
 
+If you use `.sheet(item:)` to edit a record, check which framework you ship.
+In v0.4.0, reopening the same ID could show an old draft. Tapping Save could
+then overwrite a newer edit. Rebuild with a framework that includes the
+sheet state fix. With a test record, change the title, save, reopen the same
+row and save again without typing. Relaunch and check that the new title
+remains. While the sheet is open, rotating the phone or refreshing the parent
+view should preserve unsaved typing.
+
 On a phone, tapping a row in a list with a selection binding selects the row.
 In edit mode a `Set` binding lets the user toggle several rows. Only selectable
 rows with a matching tag get a selection circle. Entering or leaving edit
