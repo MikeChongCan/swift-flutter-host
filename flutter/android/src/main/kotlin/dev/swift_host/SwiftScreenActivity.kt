@@ -98,6 +98,10 @@ abstract class SwiftScreenActivity : FlutterActivity() {
     }
 
     final override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        // Flutter 3.50 detaches the view before this callback but leaves both
+        // handlers pointing to it. The next FlutterView installs its own pair.
+        flutterEngine.scribeChannel.setScribeMethodHandler(null)
+        flutterEngine.dartExecutor.binaryMessenger.setMessageHandler("flutter/keyboard", null)
         ready = false
         val messages = channel
         channel = null
