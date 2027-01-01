@@ -35,7 +35,36 @@ void main() {
     expect(waitingReplyOK(0, 0, 0), isFalse);
   });
 
+  test('only time on the same Flutter 1.io thread is excluded from the 10% limit', () {
+    String stat(String name) => '84 ($name) S ${List.filled(18, 0).join(" ")} 123 0';
+    for (final name in ['1.raster', '2.io', '1.io worker', 'curl']) {
+      expect(engineIO(stat(name), (_) => fail('unexpected clock')), isNull);
+    }
+    expect(engineIO('84 (1.io) S', (_) => 0), isNull);
+    expect(engineIO(stat('1.io'), (_) => -1), isNull);
+    final first = engineIO(stat('1.io'), (tid) {
+      expect(tid, 84);
+      return 500;
+    });
+    expect(first, (tid: 84, birth: 123, ns: 500));
+    final last = engineIO(stat('1.io'), (_) => 2100000500);
+    bool passes(int total) => waitingReplyOK(total - (engineIONs(total, first, last) ?? 0), 5000000000, 0);
+    expect(passes(2215000000), isTrue); // 2.1 s startup plus 2.3% of a core.
+    expect(passes(2600000001), isFalse); // The client still exceeded its budget.
+    expect(engineIONs(100, first, last), isNull);
+    expect(engineIONs(100, first, null), isNull);
+    expect(engineIONs(100, first, (tid: 85, birth: 123, ns: 550)), isNull);
+    expect(engineIONs(100, first, (tid: 84, birth: 124, ns: 550)), isNull);
+    expect(engineIONs(100, first, (tid: 84, birth: 123, ns: 400)), isNull);
+  });
+
   final path = Platform.environment['GATE0_LIBRARY'];
+  test('the Gate clock reads a live Linux thread and rejects a missing one', () {
+    final clock = DynamicLibrary.open(path!).lookupFunction<Int64 Function(Int32), int Function(int)>('gate0_waiting_clock');
+    expect(clock(pid), greaterThanOrEqualTo(0));
+    expect(clock(9999999), -1);
+  }, skip: path == null || !Platform.isLinux);
+
   test('600 redirect decisions race cancellation without following an already cancelled request', () async {
     final lines = <String>[];
     final passed = await redirectRace(DynamicLibrary.open(path!), lines.add);
@@ -63,6 +92,7 @@ void main() {
     expect(passed, 12);
     expect(lines, hasLength(13));
     expect(lines.first, startsWith('GATE waiting-request new PASS'));
+    expect(lines.first, contains('ioCpu=unavailable'));
     expect(lines[1], startsWith('GATE waiting-request upload PASS'));
     expect(lines.where((line) => line.contains('poll-') && line.contains(' PASS ')), hasLength(10));
     expect(lines.last, 'GATE waiting-request DONE 12/12');

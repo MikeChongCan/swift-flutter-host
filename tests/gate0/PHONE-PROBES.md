@@ -143,8 +143,11 @@ front and the screen on. Allow 40 seconds for `GATE waiting-request DONE 12/12`.
 A server on 127.0.0.1 accepts a GET on a new connection, a 200,000-byte upload
 and ten long polls. It holds the replies for five seconds, two seconds and
 one second per poll. Each poll opens a new connection. Timing starts after
-the whole request arrives. `cpu` measures the process CPU time of all threads
-as a percentage of one core during that wait. `deliveryMs` measures the time
+the whole request arrives. `totalCpu` measures the process CPU as a percentage
+of one core. On Android, `cpu` subtracts only Flutter's `1.io` thread (`ioCpu`,
+`ioTid`), which prepares graphics on first launch even without network traffic.
+If the thread or its clock cannot be verified, the full process time counts.
+The Swift client, libdispatch, curl and Dart server all count. `deliveryMs` measures the time
 from releasing the response until Swift receives it. Each reply must reach
 Swift within 250 ms and each wait must use at most 10% of one core. The next
 request reports the receipt time, with one last acknowledgment after poll 10.

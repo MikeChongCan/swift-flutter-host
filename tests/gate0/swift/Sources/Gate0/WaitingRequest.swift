@@ -9,10 +9,13 @@ import Glibc
 
 /// Both sides of the loopback connection use the same monotonic clock.
 /// The process clock includes every thread, including libdispatch and curl.
+/// For a thread in /proc/self/task, use the Linux per-thread scheduler clock
+/// (CPUCLOCK_PERTHREAD_MASK | CPUCLOCK_SCHED) at the same precision.
 @_cdecl("gate0_waiting_clock")
-public func waitingClock(_ process: Int32) -> Int64 {
+public func waitingClock(_ id: Int32) -> Int64 {
+    let clock = id == 0 ? CLOCK_MONOTONIC : id == 1 ? CLOCK_PROCESS_CPUTIME_ID : (~id << 3) | 6
     var time = timespec()
-    guard clock_gettime(process == 0 ? CLOCK_MONOTONIC : CLOCK_PROCESS_CPUTIME_ID, &time) == 0 else { return -1 }
+    guard id >= 0, clock_gettime(clock, &time) == 0 else { return -1 }
     return Int64(time.tv_sec) * 1_000_000_000 + Int64(time.tv_nsec)
 }
 

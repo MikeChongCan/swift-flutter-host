@@ -15,6 +15,48 @@ String _name(int index) => switch (index) {
 bool waitingReplyOK(int cpuNs, int elapsedNs, int deliveryNs) =>
     elapsedNs > 0 && cpuNs >= 0 && cpuNs * 10 <= elapsedNs && deliveryNs >= 0 && deliveryNs <= 250000000;
 
+// The first engine prepares graphics on 1.io even in an app with no requests.
+// Match that thread only. Field 22 of /proc/.../stat distinguishes a reused TID.
+typedef EngineIO = ({int tid, int birth, int ns});
+
+EngineIO? engineIO(String stat, int Function(int) clock) {
+  final fields = stat.split(' ');
+  if (fields.length < 22 || fields[1] != '(1.io)') return null;
+  final tid = int.tryParse(fields[0]), birth = int.tryParse(fields[21]);
+  if (tid == null || tid <= 1 || birth == null) return null;
+  final ns = clock(tid);
+  return ns < 0 ? null : (tid: tid, birth: birth, ns: ns);
+}
+
+EngineIO? _sample(File file, int Function(int) clock) {
+  try {
+    return engineIO(file.readAsStringSync(), clock);
+  } on FileSystemException {
+    return null; // A thread may have exited while we enumerated the tasks.
+  } on FormatException {
+    return null; // Other threads can have non-UTF8 names.
+  }
+}
+
+File? _engineFile(int Function(int) clock) {
+  if (!Platform.isAndroid) return null;
+  try {
+    for (final task in Directory('/proc/self/task').listSync()) {
+      final file = File('${task.path}/stat');
+      if (_sample(file, clock) != null) return file;
+    }
+  } on FileSystemException {
+    // An unavailable thread clock must never turn excess CPU into a pass.
+  }
+  return null;
+}
+
+int? engineIONs(int total, EngineIO? before, EngineIO? after) {
+  if (before == null || after == null || before.tid != after.tid || before.birth != after.birth) return null;
+  final delta = after.ns - before.ns;
+  return delta < 0 || delta > total ? null : delta;
+}
+
 Future<int> waitingRequest(DynamicLibrary library, void Function(String) log) async {
   var passed = 0;
   var step = 0;
@@ -47,18 +89,21 @@ Future<int> waitingRequest(DynamicLibrary library, void Function(String) log) as
       await response.close();
     }
 
+    final io = _engineFile(clock);
     start(server.port, _checks);
     var current = await read(0);
     for (; step < _checks; step++) {
       final seconds = step == 0 ? 5 : (step == 1 ? 2 : 1);
       final began = clock(0);
       final cpu = clock(1);
+      final before = io == null ? null : _sample(io, clock);
       // Simulate an idle server only after the request body has arrived.
       await Future<void>.delayed(Duration(seconds: seconds));
-      final used = clock(1) - cpu;
+      final after = io == null ? null : _sample(io, clock);
+      final total = clock(1) - cpu;
       final released = clock(0);
       final elapsed = released - began;
-      if (cpu < 0 || used < 0 || began < 0 || elapsed <= 0) throw StateError('invalid process or monotonic clock');
+      if (cpu < 0 || total < 0 || began < 0 || elapsed <= 0) throw StateError('invalid process or monotonic clock');
       await replyTo(current, step);
 
       // The next request includes the time Swift received this response.
@@ -68,11 +113,14 @@ Future<int> waitingRequest(DynamicLibrary library, void Function(String) log) as
         await replyTo(current, _checks);
         await requests.cancel();
       }
-      final percent = 100 * used / elapsed;
+      final excluded = engineIONs(total, before, after);
+      final used = total - (excluded ?? 0);
+      String percent(int ns) => '${(100 * ns / elapsed).toStringAsFixed(2)}%';
       final ok = waitingReplyOK(used, elapsed, delivery);
       if (ok) passed++;
       log('GATE waiting-request ${_name(step)} ${ok ? "PASS" : "FAIL"} '
-          'cpu=${percent.toStringAsFixed(2)}% waitMs=${elapsed ~/ 1000000} deliveryMs=${(delivery / 1e6).toStringAsFixed(2)}');
+          'cpu=${percent(used)} waitMs=${elapsed ~/ 1000000} deliveryMs=${(delivery / 1e6).toStringAsFixed(2)} '
+          'totalCpu=${percent(total)} ioCpu=${excluded == null ? "unavailable" : percent(excluded)} ioTid=${before?.tid}');
     }
   } catch (error) {
     log('GATE waiting-request ${_name(step)} FAIL $error');
