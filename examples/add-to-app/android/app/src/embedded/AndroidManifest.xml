@@ -1,0 +1,8 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <meta-data android:name="dev.swift_host.library" android:value="swift_screen" />
+        <activity android:name=".EditorActivity" android:exported="false"
+            android:windowSoftInputMode="adjustResize" android:hardwareAccelerated="true"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode" />
+    </application>
+</manifest>

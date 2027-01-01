@@ -1,0 +1,13 @@
+<resources>
+    <string name="app_name">徒步社</string>
+    <string name="walk">湖畔漫步</string>
+    <string name="schedule">周六 · 上午 9 点 · 4 公里</string>
+    <string name="details">查看活动</string>
+    <string name="group">你的团体</string>
+    <string name="default_group">早鸟队</string>
+    <string name="summary">%1$s · 已订 %2$d 个名额（共 8 个）</string>
+    <string name="edit">编辑团体</string>
+    <string name="back">全部活动</string>
+    <string name="saved">已保存团体信息</string>
+    <string name="cancelled">未保存更改</string>
+</resources>

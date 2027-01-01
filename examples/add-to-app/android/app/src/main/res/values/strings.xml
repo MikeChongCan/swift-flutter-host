@@ -1,0 +1,13 @@
+<resources>
+    <string name="app_name">Trail Club</string>
+    <string name="walk">Lakeside walk</string>
+    <string name="schedule">Saturday · 9 AM · 4 km</string>
+    <string name="details">View outing</string>
+    <string name="group">Your group</string>
+    <string name="default_group">Early birds</string>
+    <string name="summary">%1$s · %2$d of 8 places</string>
+    <string name="edit">Edit group</string>
+    <string name="back">All outings</string>
+    <string name="saved">Group saved</string>
+    <string name="cancelled">No changes saved</string>
+</resources>
