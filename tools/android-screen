@@ -1,0 +1,11 @@
+#!/bin/bash
+# Build the foreground-only add-to-app module and plugin in a local Maven repository.
+# Its Dart code expects libswift_screen.so with a swift_screen_attach entry point.
+set -euo pipefail
+tools=$(cd "$(dirname "$0")" && pwd)
+. "$tools/android-abi.sh"
+android_configure_abi "$tools/.."
+cd "$tools/../flutter/module"
+export ORG_GRADLE_PROJECT_swiftHostScreenOnly=true
+flutter pub get
+flutter build aar --no-pub --release --no-profile --no-debug --target-platform="$android_flutter"

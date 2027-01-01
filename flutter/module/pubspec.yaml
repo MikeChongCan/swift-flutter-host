@@ -1,0 +1,20 @@
+name: swift_screen
+description: Flutter add-to-app module for a native Android activity.
+publish_to: none
+version: 1.0.0+1
+environment:
+  sdk: ^3.14.0
+  flutter: '>=3.50.1'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  swift_host:
+    path: ..
+
+flutter:
+  uses-material-design: true
+  module:
+    androidX: true
+    androidPackage: dev.swift_host.screen
+    iosBundleIdentifier: dev.swift-host.screen
