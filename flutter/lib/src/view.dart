@@ -163,17 +163,31 @@ class _SwiftViewState extends State<SwiftView> with WidgetsBindingObserver {
         child: content,
         builder: (context, child) {
           final base = background() ?? (dark() ? const Color(0xFF000000) : const Color(0xFFFFFFFF));
-          Brightness icons(double y) {
-            final bar = host.scene.barColorAt(Offset(query.size.width / 2, y));
+          Brightness icons(Offset position) {
+            final bar = host.scene.barColorAt(position);
             final visible = bar == null ? base : Color.alphaBlend(bar, base);
             return visible.computeLuminance() < 0.179 ? Brightness.light : Brightness.dark;
+          }
+          // Only SwiftScreenActivity puts the Swift surface behind the navigation
+          // bar. In other windows that area can belong to the app's native theme.
+          final size = query.size;
+          final padding = query.viewPadding;
+          Offset? navigation;
+          if (host.onScreenMessage != null) {
+            if (padding.bottom > 0) {
+              navigation = Offset(size.width / 2, size.height - padding.bottom / 2);
+            } else if (padding.right > padding.left) {
+              navigation = Offset(size.width - padding.right / 2, size.height / 2);
+            } else if (padding.left > padding.right) {
+              navigation = Offset(padding.left / 2, size.height / 2);
+            }
           }
           return AnnotatedRegion<SystemUiOverlayStyle>(
             value: SystemUiOverlayStyle(
               statusBarColor: const Color(0x00000000),
-              statusBarIconBrightness: icons(query.viewPadding.top / 2),
-              systemNavigationBarColor: const Color(0x00000000),
-              systemNavigationBarIconBrightness: icons(query.size.height - query.viewPadding.bottom / 2),
+              statusBarIconBrightness: icons(Offset(size.width / 2, padding.top / 2)),
+              systemNavigationBarColor: navigation == null ? null : const Color(0x00000000),
+              systemNavigationBarIconBrightness: navigation == null ? null : icons(navigation),
             ),
             child: child!,
           );

@@ -1,10 +1,12 @@
 import 'dart:ffi' show nullptr;
 
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:swift_host/src/screen.dart';
 import 'package:swift_host/swift_host.dart';
 
+import 'drawing.dart';
 import 'fake_library.dart';
 import 'writer.dart';
 
@@ -12,6 +14,46 @@ void main() {
   setUp(SwiftHostBinding.acceptTestBinding);
   MethodCall message(String method, String owner, [String json = '{}']) =>
       MethodCall(method, {'owner': owner, 'json': json});
+
+  testWidgets('only the edge-to-edge activity samples the navigation edge, including a sheet', (tester) async {
+    tester.view.physicalSize = const Size(800, 400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final native = FakeLibrary(null);
+    final screen = SwiftScreenPresenter(native, (info, _) => native.attach(info));
+    await screen.handle(message('open', 'editor'));
+    await tester.pump();
+    final host = SwiftHostBinding.host!;
+    SystemUiOverlayStyle style() => tester.widget<AnnotatedRegion<SystemUiOverlayStyle>>(
+      find.byType(AnnotatedRegion<SystemUiOverlayStyle>),
+    ).value;
+    Future<void> show(FakeViewPadding padding, List<double> frame, int color) async {
+      tester.view.viewPadding = padding;
+      final writer = Writer();
+      writer
+        ..node(1, 2, frame, () => writer.u32(color))
+        ..children(0, [1]);
+      native.batch(writer.batch());
+      host.drain();
+      await tester.pump();
+    }
+    const black = 0xFF000000, white = 0xFFFFFFFF;
+    for (final height in [24.0, 48.0]) {
+      final bottom = FakeViewPadding(top: 20, bottom: height);
+      await show(bottom, [0, 400 - height, 800, height], black);
+      expect(style().statusBarIconBrightness, Brightness.dark);
+      expect(style().systemNavigationBarColor, const Color(0x00000000));
+      expect(style().systemNavigationBarIconBrightness, Brightness.light);
+      await show(bottom, [0, 120, 800, 280], white);
+      expect(style().systemNavigationBarIconBrightness, Brightness.dark);
+    }
+    await show(const FakeViewPadding(right: 48), [752, 0, 48, 400], black);
+    expect(style().systemNavigationBarIconBrightness, Brightness.light);
+    await show(const FakeViewPadding(left: 48), [0, 0, 48, 400], black);
+    expect(style().systemNavigationBarIconBrightness, Brightness.light);
+    await screen.handle(message('close', 'editor'));
+    await tester.pump();
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
   testWidgets('ten visits release each graph and its buffers, without replaying a result', (tester) async {
     final native = FakeLibrary(null);

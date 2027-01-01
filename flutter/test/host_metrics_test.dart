@@ -91,7 +91,8 @@ void main() {
       find.byType(AnnotatedRegion<SystemUiOverlayStyle>),
     ).value;
     expect(style.statusBarIconBrightness, Brightness.light);
-    expect(style.systemNavigationBarIconBrightness, Brightness.light);
+    expect(style.systemNavigationBarIconBrightness, isNull);
+    expect(style.systemNavigationBarColor, isNull);
     await show(SafeArea(child: SwiftView(host)));
     expect(container, EdgeInsets.zero);
     expect(size, const Size(385, 550));
@@ -217,9 +218,16 @@ void main() {
   testWidgets('the status icons follow the visible Swift bar', (tester) async {
     attach();
     await tester.pumpWidget(SwiftView(host));
-    Brightness? icons() => tester.widget<AnnotatedRegion<SystemUiOverlayStyle>>(
-      find.byType(AnnotatedRegion<SystemUiOverlayStyle>),
-    ).value.statusBarIconBrightness;
+    Brightness? icons() {
+      final style = tester.widget<AnnotatedRegion<SystemUiOverlayStyle>>(
+        find.byType(AnnotatedRegion<SystemUiOverlayStyle>),
+      ).value;
+      // A standalone host can draw its own dark navigation bar below a light view.
+      expect(style.systemNavigationBarColor, isNull);
+      expect(style.systemNavigationBarIconBrightness, isNull);
+      expect(style.systemNavigationBarContrastEnforced, isNull);
+      return style.statusBarIconBrightness;
+    }
     expect(icons(), Brightness.dark);
     final writer = Writer();
     writer
