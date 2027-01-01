@@ -146,11 +146,14 @@ def system_libraries(target, modules):
                 if setting["tool"] != "linker": continue
                 systems = (setting.get("condition") or {}).get("platformNames")
                 if systems and target.split("-")[0] not in systems: continue
-                # A direct SwiftPM client and the app toolset both wrap the curl helper.
-                # Only skip an option the archive consumer is already guaranteed to get.
+                # A direct SwiftPM client and the app toolset both wrap the curl helpers.
+                # Skip the setting only if the consumer already gets every linker option.
                 if target in ANDROID_ABIS and "unsafeFlags" in setting["kind"]:
                     supplied = json.loads(read(os.path.join(root, "tools", "android-foundation-links.json")))["linker"]["extraCLIOptions"]
-                    if any(setting["kind"]["unsafeFlags"]["_0"] == ["-Xlinker", flag] for flag in supplied): continue
+                    options = setting["kind"]["unsafeFlags"]["_0"]
+                    if options and len(options) % 2 == 0 and all(
+                            options[i] == "-Xlinker" and options[i + 1] in supplied for i in range(0, len(options), 2)):
+                        continue
                 if list(setting["kind"]) != ["linkedLibrary"]: fail(f"a linker setting of {item['name']} that this script does not know: {setting}")
                 names.append(setting["kind"]["linkedLibrary"]["_0"])
     if not names: fail("no system libraries found in the packages")

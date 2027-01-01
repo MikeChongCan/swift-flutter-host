@@ -1,4 +1,5 @@
-"""Exercise the ICU package editor without needing a Swift SDK."""
+"""Exercise Android linker settings and the ICU package editor without a Swift SDK."""
+import json
 from pathlib import Path
 import runpy
 import struct
@@ -31,6 +32,24 @@ def package(items):
 
 
 class FoundationTest(unittest.TestCase):
+    def test_archive_skips_only_flags_supplied_to_the_consumer(self):
+        libraries = runpy.run_path(str(Path(link["__file__"]).with_name("prebuilt")))["system_libraries"]
+
+        def collect(flags):
+            settings = [{"tool": "linker", "kind": {"unsafeFlags": {"_0": flags}}},
+                        {"tool": "linker", "kind": {"linkedLibrary": {"_0": "curl"}}}]
+            package = {"targets": [{"name": "CCurlHost", "settings": settings}]}
+            with patch.dict(libraries.__globals__, output=lambda *args, **kwargs: json.dumps(package)):
+                return libraries("android-arm64", ["CCurlHost"])
+
+        pairs = ["-Xlinker", "--wrap=CFURLSession_multi_setopt_sf",
+                 "-Xlinker", "--wrap=CFURLSessionMultiHandleAssign",
+                 "-Xlinker", "--wrap=CFURLSessionMultiHandleDeinit"]
+        self.assertEqual(collect(pairs), ["curl"])
+        for invalid in [pairs + ["-Xlinker", "--wrap=unknown"], pairs[:-1], pairs[1:], ["-Xcc", *pairs[1:]]]:
+            with self.assertRaisesRegex(SystemExit, "linker setting of CCurlHost"):
+                collect(invalid)
+
     def test_changed_curl_helper_stops_the_build(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
