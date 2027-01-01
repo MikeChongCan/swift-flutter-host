@@ -309,6 +309,7 @@ typedef struct {
 //     -71: incoming URL as UTF-8. a = 1 for the Android launch route, 0 for a new delivery.
 //     -72: primary Flutter locale as a UTF-8 language tag.
 //     -73: frame submitted, a = monotonic time, b = display interval (seconds).
+//     -76: update from the owning native activity as UTF-8 JSON.
 //   const sf_record *sf_edit(int32_t session, int32_t node, int64_t sequence, const uint8_t *text, int32_t length, int32_t start, int32_t end, int32_t composing)
 //                                                                 start < 0: no selection
 //   const sf_record *sf_phase(int32_t session, int32_t phase)                      0 active, 1 inactive, 2 background

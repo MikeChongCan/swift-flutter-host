@@ -38,6 +38,12 @@ private func call(session: Int32?, _ body: @MainActor () -> Void) -> UnsafePoint
 
 @_cdecl("sf_attach")
 public func sf_attach(_ info: UnsafePointer<sf_attach_info>) -> UnsafePointer<sf_record>? {
+    attachScene(info, screen: nil)
+}
+
+func attachScene(
+    _ info: UnsafePointer<sf_attach_info>, screen: (@MainActor (any RenderBackend) -> ViewGraph)?
+) -> UnsafePointer<sf_record>? {
     guard sf_check_threads() == 3, info.pointee.abi_version == SF_ABI_VERSION else { return nil }
     #if os(Android)
     sf_startup_mark("swift_attach_begin")
@@ -48,9 +54,9 @@ public func sf_attach(_ info: UnsafePointer<sf_attach_info>) -> UnsafePointer<sf
     let headless = info.phase == 3
     // A foreground engine may already have claimed the process while the
     // worker's isolate was starting. A stale Swift session alone isn't proof.
-    if headless && !sf_background_available(info.engine) { return nil }
+    if headless && (screen != nil || !sf_background_available(info.engine)) { return nil }
     let isReady = MainActor.assumeIsolated {
-        guard Session.makeScene != nil else { return false }
+        guard screen != nil || Session.makeScene != nil else { return false }
         // A hot restart ends the isolate without a word: its session is still here.
         detach()
         return Calls.startPump() && sf_select_engine(info.engine)
@@ -69,6 +75,7 @@ public func sf_attach(_ info: UnsafePointer<sf_attach_info>) -> UnsafePointer<sf
             id: nextSession, measurer: dart, images: images,
             size: CGSize(width: info.metrics.width, height: info.metrics.height), pixelRatio: info.metrics.pixel_ratio,
             time: info.time, phase: headless ? .background : Session.Phase(rawValue: info.phase) ?? .active) { backend in
+                if let screen { return screen(backend) }
                 if headless { return ViewGraph.forBackgroundTask { Session.makeScene!(info.scene, backend) } }
                 return Session.makeScene!(info.scene, backend)
             }
@@ -113,6 +120,17 @@ public func sf_timers(_ session: Int32) -> UnsafePointer<sf_record> { callFromDa
 
 @_cdecl("sf_event")
 public func sf_event(_ session: Int32, _ node: Int32, _ type: Int32, _ a: Double, _ b: Double, _ c: Double, _ text: UnsafePointer<UInt8>?, _ length: Int32) -> UnsafePointer<sf_record> {
+    if type == -76 {
+        let data = text.flatMap { length > 0 ? Data(bytes: $0, count: Int(length)) : nil }
+        return callFromDart(session: session) {
+            guard let data, let update = Session.current?.backend.screenUpdate else {
+                HostLog.write("error: no receiver or empty Swift screen update")
+                return
+            }
+            do { try update(data) }
+            catch { HostLog.write("error: cannot decode Swift screen update") }
+        }
+    }
     if type == -74 {
         return callFromDart(session: session) {
             Session.current?.backPreview(phase: a, fraction: b, fromRight: c == 1)

@@ -339,6 +339,8 @@ struct Batch {
                     case 0: services.append(.haptic(DartService.Haptic(rawValue: integer(UInt8.self))!))
                     case 1: services.append(.announcement(string()))
                     case 2: services.append(.dragOffer(string()))
+                    case 3: services.append(.screen(string(), final: false))
+                    case 4: services.append(.screen(string(), final: true))
                     default: preconditionFailure("Unknown service")
                     }
                 case .accessibility:

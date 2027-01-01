@@ -978,6 +978,7 @@ public final class FlutterBackend: RenderBackend {
     // MARK: Services
 
     var sessionEnded = false
+    var screenUpdate: (@MainActor (Data) throws -> Void)?
     var system = SystemServices.native
     /// Not in a batch yet: they are asked for between the steps, and go to Dart with the answer to the call that is running.
     private var services: [DartService] = []
@@ -1082,6 +1083,8 @@ public final class FlutterBackend: RenderBackend {
     }
 
     func dragOffer(_ json: String) { services.append(.dragOffer(json)) }
+
+    func screenMessage(_ json: String, final: Bool) { services.append(.screen(json, final: final)) }
 
     func announce(_ text: String) { services.append(.announcement(text)) }
 

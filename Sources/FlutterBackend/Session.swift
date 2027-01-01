@@ -90,6 +90,7 @@ public final class Session {
     func tearDown() {
         // A task or a system completion may retain a backend after its window.
         backend.sessionEnded = true
+        backend.screenUpdate = nil
         #if os(Android)
         UIWindow.disconnect(from: graph)
         #endif

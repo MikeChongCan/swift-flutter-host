@@ -179,6 +179,7 @@ enum DartService: Equatable {
     /// A screen reader says it.
     case announcement(String)
     case dragOffer(String)
+    case screen(String, final: Bool)
 
     func write(to writer: inout ByteWriter) {
         switch self {
@@ -190,6 +191,9 @@ enum DartService: Equatable {
             writer.string(text)
         case .dragOffer(let json):
             writer.u8(2)
+            writer.string(json)
+        case .screen(let json, let final):
+            writer.u8(final ? 4 : 3)
             writer.string(json)
         }
     }
