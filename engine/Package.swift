@@ -306,7 +306,7 @@ for target in package.targets where target.name == "SwiftUI" {
 }
 // Windows apps are DLLs the C# host loads (Windows/scripts/build-app.ps1); the DLL's `main`
 // (from `@main`) registers the app's scenes. Same sources as the Android apps.
-package.targets += [.target(name: "DemoWinUI", dependencies: ["SwiftUI"], path: "Sources/DemoAndroid")]
+package.targets += [.target(name: "DemoWinUI", dependencies: ["SwiftUI"], path: "Sources/Demo")]
 package.products += [.library(name: "DemoWinUI", type: .dynamic, targets: ["DemoWinUI"])]
 package.targets += [.target(name: "GalleryWinUI", dependencies: ["SwiftUI"], path: "Sources/GalleryAndroid")]
 package.products += [.library(name: "GalleryWinUI", type: .dynamic, targets: ["GalleryWinUI"])]
