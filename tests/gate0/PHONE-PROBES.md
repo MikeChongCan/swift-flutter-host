@@ -57,6 +57,11 @@ two-second hold, then at DONE, +5 s and +10 s. The probe changes Swift scenes
 without replacing the Flutter engine or its surface. Compare the final list
 against a fresh `mem-list` to detect a retained startup cost.
 
+On the same Pixel 3 XL the final list used 169.0 MB of Graphics after the
+blank view and 104.4 MB on a direct start. The difference persisted for
+the rest of the process. Show real content or a visible loading message
+on the first screen when possible.
+
 ## `late-keyboard`
 
 Use an Android 11 or later phone with a software keyboard enabled. Each VIEW opens **Draft** through SwiftUI's `onOpenURL`. Only that handler sets `@FocusState`. The probe checks the focused editor and reads `WindowInsets.Type.ime()` from the window. A caret alone cannot pass. Expect `focus PASS`, `ime PASS visible=true` and `GATE late-keyboard DONE 2/2` within five seconds of each start.

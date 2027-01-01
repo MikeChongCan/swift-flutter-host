@@ -194,4 +194,6 @@ tools/android-apk tests/gate0/app release
 
 `tools/android-apk` and CI verify that the Swift library and APK build cleanly and that every native symbol resolves on Android 9. Running the app and checking behavior requires an Android arm64 device.
 
+Show real content or a visible loading message on the first screen. On some Android devices a blank solid view can leave [graphics memory allocated](troubleshooting.md#android-graphics-memory-after-a-blank-first-screen) even after the content appears.
+
 For pictures and symbols, see [Pictures and symbols](images-and-symbols.md). For common errors, see [Troubleshooting](troubleshooting.md).

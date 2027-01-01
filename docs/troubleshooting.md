@@ -60,6 +60,14 @@ The `canary` release is replaced every time `main` passes CI. If it was replaced
 
   Use the library name without the `lib` prefix or `.so` extension.
 
+## Android graphics memory after a blank first screen
+
+If you need time to load data, show a text label such as `Text("Loading…")` or the first available content. Avoid a blank screen made of a solid background and an inset rectangle, even when both have the same color.
+
+On a Pixel 3 XL running Android 12, opening a list directly used 104.4 MB of graphics memory. Showing a blank view for two seconds before opening the same list used 169.0 MB. The extra memory remained for the rest of the process. A plain Flutter app reproduced the increase without the Swift host. Adding a visible word to the first screen avoided it in that test. Other devices and drivers may behave differently.
+
+To compare your own startup paths, launch each in a fresh process and measure the Graphics line in `dumpsys meminfo` after the same content has settled. See the [Gate 0 memory probes](../tests/gate0/PHONE-PROBES.md#graphics-memory).
+
 ## Merged threads check fails
 
 **Error:** `Swift needs the process's main thread and Flutter's UI thread to be the same (check <n>, not 3).`
