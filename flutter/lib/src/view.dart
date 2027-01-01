@@ -162,13 +162,18 @@ class _SwiftViewState extends State<SwiftView> with WidgetsBindingObserver {
         listenable: host,
         child: content,
         builder: (context, child) {
-          final bar = host.scene.barColorAt(Offset(query.size.width / 2, query.viewPadding.top / 2));
           final base = background() ?? (dark() ? const Color(0xFF000000) : const Color(0xFFFFFFFF));
-          final visible = bar == null ? base : Color.alphaBlend(bar, base);
+          Brightness icons(double y) {
+            final bar = host.scene.barColorAt(Offset(query.size.width / 2, y));
+            final visible = bar == null ? base : Color.alphaBlend(bar, base);
+            return visible.computeLuminance() < 0.179 ? Brightness.light : Brightness.dark;
+          }
           return AnnotatedRegion<SystemUiOverlayStyle>(
             value: SystemUiOverlayStyle(
               statusBarColor: const Color(0x00000000),
-              statusBarIconBrightness: visible.computeLuminance() < 0.179 ? Brightness.light : Brightness.dark,
+              statusBarIconBrightness: icons(query.viewPadding.top / 2),
+              systemNavigationBarColor: const Color(0x00000000),
+              systemNavigationBarIconBrightness: icons(query.size.height - query.viewPadding.bottom / 2),
             ),
             child: child!,
           );

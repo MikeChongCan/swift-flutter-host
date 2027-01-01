@@ -87,9 +87,11 @@ void main() {
     expect(container, query.viewPadding);
     expect(scale, 1.5);
     expect((dark, rtl), (1, 1));
-    expect(tester.widget<AnnotatedRegion<SystemUiOverlayStyle>>(
+    final style = tester.widget<AnnotatedRegion<SystemUiOverlayStyle>>(
       find.byType(AnnotatedRegion<SystemUiOverlayStyle>),
-    ).value.statusBarIconBrightness, Brightness.light);
+    ).value;
+    expect(style.statusBarIconBrightness, Brightness.light);
+    expect(style.systemNavigationBarIconBrightness, Brightness.light);
     await show(SafeArea(child: SwiftView(host)));
     expect(container, EdgeInsets.zero);
     expect(size, const Size(385, 550));
