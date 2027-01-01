@@ -317,6 +317,9 @@ jobs:
       - uses: ./.github/actions/versions
       - uses: ./.github/actions/setup-windows
         with: { tools: cargo python }
+      - name: Check runner messages and Control shortcuts with the Windows SDK
+        shell: cmd
+        run: .github\windows-run.cmd python tests\tools\windows_display_test.py
       - id: products
         uses: ./.github/actions/compiled
         with: { phase: restore }

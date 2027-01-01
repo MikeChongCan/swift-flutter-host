@@ -48,6 +48,7 @@ PATH_JOBS = (
     (("tools/share",), CLI | {"tools"}),
     (("tools/image-assets",), ARCHIVES | {"tools"}),
     (("tools/windows_plan.py",), WINDOWS | {"tools"}),
+    (("tests/tools/windows_display_test.py",), {"prebuilt-windows"}),
     ((".github/windows-run.cmd", "tools/gate0-windows.cmd", "tools/windows-swift.cmd", "tools/windows-prebuilt.ps1"),
      WINDOWS),
     (("tools/android-swift", "tools/android-build.sh", "tools/android-abi.sh", "tools/android-apk", "tools/android-check", "tools/check-swift"),
@@ -85,6 +86,10 @@ PATH_JOBS = (
 def jobs_for_path(path):
     for patterns, jobs in PATH_JOBS:
         if any(path.startswith(pattern) if pattern.endswith("/") else path == pattern for pattern in patterns):
+            # The Windows SDK harness compares the starter, Todo and Gate 0.
+            if path.endswith(("/windows/runner/main.cpp", "/windows/runner/flutter_window.cpp",
+                              "/windows/runner/flutter_window.h")):
+                return jobs | {"prebuilt-windows"}
             return jobs
     if path.startswith("docs/") and path.endswith((".md", ".mdx", ".mdoc")):
         return set()

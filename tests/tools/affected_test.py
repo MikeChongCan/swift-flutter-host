@@ -59,6 +59,16 @@ class JobSelectionTests(unittest.TestCase):
         todo = "examples/todo/flutter/app/windows/runner/resources/app_icon.ico"
         self.assertEqual(set(SELECT_JOBS([todo], "branch")), starter | {"example-todo", "tools"})
 
+    def test_native_runner_and_harness_changes_run_the_windows_message_checks(self):
+        for directory in ("cli/Templates/Project/flutter/app", "examples/todo/flutter/app", "tests/gate0/app"):
+            for source in ("main.cpp", "flutter_window.cpp", "flutter_window.h"):
+                path = f"{directory}/windows/runner/{source}"
+                with self.subTest(path=path):
+                    self.assertIn("prebuilt-windows", SELECT_JOBS([path], "branch"))
+        self.assertEqual(set(SELECT_JOBS(["tests/tools/windows_display_test.py"], "branch")),
+                         {"prebuilt-windows", "linux"})
+        self.assertEqual(SELECT_JOBS(["tests/tools/windows_plan_test.py"], "branch"), ["tools"])
+
     def test_platform_inputs_only_schedule_related_builds(self):
         for path in ("examples/add-to-app/android/settings.gradle.kts", "tools/android-screen", ".github/check-screen"):
             self.assertEqual(set(SELECT_JOBS([path], "branch")), {"example-todo", "prebuilt-android"})
