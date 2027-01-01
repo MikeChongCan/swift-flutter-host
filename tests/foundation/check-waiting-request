@@ -1,0 +1,21 @@
+#!/bin/bash
+# Use both Linux link paths, a disposable test CA and loopback only.
+set -euo pipefail
+cd "$(dirname "$0")/waiting-request"
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost \
+    -addext 'subjectAltName=DNS:localhost,IP:127.0.0.1' -keyout "$tmp/key" -out "$tmp/cert" 2>/dev/null
+export TEST_CA="$tmp/cert" NO_PROXY='*' no_proxy='*'
+result=0
+for mode in shared static; do
+    runtime=()
+    if [ "$mode" = static ]; then runtime=(-static-stdlib); fi
+    includes=$(swift -print-target-info "${runtime[@]}" | python3 -c 'import json,sys; print(json.load(sys.stdin)["paths"]["runtimeResourcePath"])')
+    args=(--scratch-path ".build-$mode" -Xcc "-I$includes" -Xcc -fblocks)
+    if [ "$mode" = static ]; then args+=(--static-swift-stdlib -Xcc -DSTATIC_SWIFT); fi
+    swift build "${args[@]}"
+    bin=$(swift build "${args[@]}" --show-bin-path)
+    node run.mjs "$bin" "$tmp/key" "$mode" || result=1
+done
+exit "$result"
