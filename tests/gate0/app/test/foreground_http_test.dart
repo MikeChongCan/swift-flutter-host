@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:gate0/foreground_http.dart';
+import 'package:gate0/waiting_request.dart';
 
 void main() {
   test('loopback counts fail on a followed redirect, duplicate, missing request or failed session', () {
@@ -25,6 +26,15 @@ void main() {
     expect(verifiedHTTPRounds(0, calls), 0);
   });
 
+  test('waiting requests fail on excess CPU, late replies or invalid clocks', () {
+    expect(waitingReplyOK(100000000, 1000000000, 250000000), isTrue);
+    expect(waitingReplyOK(100000001, 1000000000, 0), isFalse);
+    expect(waitingReplyOK(0, 1000000000, 250000001), isFalse);
+    expect(waitingReplyOK(0, 1000000000, -1), isFalse);
+    expect(waitingReplyOK(-1, 1000000000, 0), isFalse);
+    expect(waitingReplyOK(0, 0, 0), isFalse);
+  });
+
   final path = Platform.environment['GATE0_LIBRARY'];
   test('600 redirect decisions race cancellation without following an already cancelled request', () async {
     final lines = <String>[];
@@ -44,6 +54,18 @@ void main() {
     expect(passed, 3);
     expect(lines.first, contains('files=8192'));
     expect(lines.last, 'GATE download-files DONE 3/3');
+  }, skip: path == null || !Platform.isLinux, timeout: const Timeout(Duration(minutes: 1)));
+
+  test('loopback waits spend less than a tenth of one core and replies arrive promptly', () async {
+    final lines = <String>[];
+    final passed = await waitingRequest(DynamicLibrary.open(path!), lines.add);
+    printOnFailure(lines.join('\n'));
+    expect(passed, 12);
+    expect(lines, hasLength(13));
+    expect(lines.first, startsWith('GATE waiting-request new PASS'));
+    expect(lines[1], startsWith('GATE waiting-request upload PASS'));
+    expect(lines.where((line) => line.contains('poll-') && line.contains(' PASS ')), hasLength(10));
+    expect(lines.last, 'GATE waiting-request DONE 12/12');
   }, skip: path == null || !Platform.isLinux, timeout: const Timeout(Duration(minutes: 1)));
 
   test('100 rounds of delegated downloads, byte streams, redirect cancellation, interruption and resume', () async {

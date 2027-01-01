@@ -23,6 +23,7 @@ import 'restoration_entries.dart';
 import 'sheet_profile.dart';
 import 'typing.dart';
 import 'verdict.dart';
+import 'waiting_request.dart';
 
 Future<void> main() async {
   if (Platform.isWindows) startLoad ??= SystemLoad();
@@ -91,6 +92,10 @@ Future<void> _run() async {
     }
     if (Platform.isAndroid && kind == 'redirect-race') {
       await checkRedirectRace();
+      return;
+    }
+    if (Platform.isAndroid && kind == 'waiting-request') {
+      await checkWaitingRequest();
       return;
     }
     if (Platform.isAndroid && kind == 'foreground-http') {
