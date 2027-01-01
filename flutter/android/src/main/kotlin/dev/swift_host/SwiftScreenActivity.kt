@@ -17,7 +17,7 @@ import java.util.UUID
  * at a time. The engine cache owns no Activity or app model between visits.
  * Encode only at this boundary. Android Back returns RESULT_CANCELED.
  */
-abstract class SwiftScreenActivity : FlutterActivity() {
+abstract class SwiftScreenActivity : FlutterActivity(), SwiftHostPlugin.ScreenHost {
     protected abstract fun screenArguments(savedState: Bundle?): String
     protected abstract fun onScreenChange(json: String)
     protected abstract fun screenResult(json: String): Intent?

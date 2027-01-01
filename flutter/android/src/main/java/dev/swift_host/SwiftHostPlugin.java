@@ -23,6 +23,9 @@ import io.flutter.embedding.engine.renderer.FlutterUiDisplayListener;
  * {@code <meta-data android:name="dev.swift_host.library" android:value="name" />}.
  */
 public final class SwiftHostPlugin implements FlutterPlugin, ActivityAware {
+  /** This activity starts a distinct Swift scene on each visit to a cached engine. */
+  public interface ScreenHost {}
+
   // Engine attachment is restricted to the process main thread below.
   private static boolean libraryReady;
   // A plugin can attach before its Dart isolate runs, or outlive its graph.
@@ -171,9 +174,11 @@ public final class SwiftHostPlugin implements FlutterPlugin, ActivityAware {
     if (activity != null) {
       activity.removeOnSaveStateListener(sceneState);
       activity.removeOnNewIntentListener(sceneState);
-      // The next activity on a cached engine is a new visit, not a rotation.
-      // Its bundle (if any) must win over the previous visit's SceneStorage.
-      if (!comesBack && activity.getActivity().isFinishing()) sceneState = new SceneState();
+      // A finished screen hands its engine back for a new visit, whose own
+      // bundle must win. Other hosts keep the scene for the engine's lifetime.
+      if (!comesBack && activity.getActivity() instanceof ScreenHost && activity.getActivity().isFinishing()) {
+        sceneState = new SceneState();
+      }
     }
     activity = null;
   }

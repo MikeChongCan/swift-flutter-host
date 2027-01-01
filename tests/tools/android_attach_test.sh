@@ -85,6 +85,8 @@ class SwiftHostPlugin {
   }
   static class FlutterActivity extends Context {
     Intent launch;
+    boolean finishing;
+    boolean isFinishing() { return finishing; }
     Intent getIntent() { return launch; }
     static final int FLUTTER_VIEW_ID = 42;
     FlutterView view;
@@ -127,7 +129,9 @@ class SwiftHostPlugin {
       if (value != listener) throw new AssertionError("wrong save listener");
       listener = null;
     }
-    final FlutterActivity owner = new FlutterActivity();
+    final FlutterActivity owner;
+    ActivityPluginBinding() { this(new FlutterActivity()); }
+    ActivityPluginBinding(FlutterActivity activity) { owner = activity; }
     FlutterActivity getActivity() { return owner; }
     void createView() {
       owner.view = new FlutterView();
@@ -663,6 +667,46 @@ JAVA
       if (!restored.transfers.received.isEmpty()) throw new AssertionError("old share replayed");
       select(null);
       restored.onDetachedFromActivity();
+    }
+    // Both hosts can cache a Flutter engine. Only a screen visit ends its
+    // Swift scene when the activity finishes. A rotation ends neither.
+    class Screen extends FlutterActivity implements ScreenHost {}
+    for (boolean screen : new boolean[] {false, true}) {
+      var plugin = new SwiftHostPlugin();
+      var engine = new FlutterPluginBinding();
+      plugin.onAttachedToEngine(engine);
+      var firstVisit = new ActivityPluginBinding(screen ? new Screen() : new FlutterActivity());
+      plugin.onAttachedToActivity(firstVisit);
+      select(plugin);
+      if (SceneState.restore(12) != null) throw new AssertionError("unexpected initial snapshot");
+      SceneState.update(new byte[] {41});
+      plugin.onDetachedFromActivityForConfigChanges();
+      var rotated = new ActivityPluginBinding(screen ? new Screen() : new FlutterActivity());
+      plugin.onReattachedToActivityForConfigChanges(rotated);
+      rotated.listener.onRestoreInstanceState(saved);
+      if (!java.util.Arrays.equals(SceneState.restore(12), new byte[] {41}))
+        throw new AssertionError("rotation discarded the current snapshot");
+      rotated.owner.finishing = true;
+      plugin.onDetachedFromActivity();
+      if (rotated.listener != null || rotated.entries != null) throw new AssertionError("finished activity still connected");
+      select(null);
+      var revisit = new ActivityPluginBinding(screen ? new Screen() : new FlutterActivity());
+      plugin.onAttachedToActivity(revisit);
+      revisit.listener.onRestoreInstanceState(saved);
+      select(plugin);
+      if (!java.util.Arrays.equals(SceneState.restore(12), new byte[] {(byte) (screen ? 7 : 41)}))
+        throw new AssertionError("wrong snapshot on cached engine, screen=" + screen);
+      revisit.owner.finishing = true;
+      plugin.onDetachedFromActivity();
+      select(null);
+      var fresh = new ActivityPluginBinding(screen ? new Screen() : new FlutterActivity());
+      plugin.onAttachedToActivity(fresh);
+      fresh.listener.onRestoreInstanceState(null);
+      select(plugin);
+      if (!java.util.Arrays.equals(SceneState.restore(12), screen ? null : new byte[] {41}))
+        throw new AssertionError("unexpected fresh visit snapshot, screen=" + screen);
+      plugin.onDetachedFromActivity();
+      plugin.onDetachedFromEngine(engine);
     }
     Context context = new Context() {
       @Override public File getFilesDir() { return new File(args[1]); }
