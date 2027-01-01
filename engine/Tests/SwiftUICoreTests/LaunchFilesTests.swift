@@ -5,11 +5,16 @@ import Testing
 @MainActor
 @Suite(.serialized)
 struct LaunchFilesTests {
-    /// A handler as `onOpenURL` registers one, collecting what it is given.
+    /// Other suites can open deep links while this handler waits on the
+    /// process-wide registry. Keep every file event, including duplicates.
     @MainActor final class Received {
         var urls: [URL] = []
         let token = _OpenURLToken()
-        init() { token.action = { [unowned self] in urls.append($0) } }
+        init() {
+            token.action = { [unowned self] url in
+                if url.isFileURL { urls.append(url) }
+            }
+        }
     }
 
     func temporaryFile() throws -> String {
