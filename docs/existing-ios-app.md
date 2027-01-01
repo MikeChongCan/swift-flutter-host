@@ -22,11 +22,10 @@ The example uses a shared Swift package with one target, `AppViews`, whose
    `swift/Sources/MobileBridge/Exports.swift`. The SDK owns the module name
    `Android`. Using it for the bridge can cause a circular dependency with
    `Foundation`.
-2. Use this `swift/Package.swift` with the prebuilt framework. The example has
-   one string catalog and uses an archive with `tools/android-bundles.py`.
-   If there are no resources, omit `resources` and `defaultLocalization`.
-   For the published v0.3.0 archive follow the
-   [single-table instructions](string-catalogs.md#one-table-with-v030).
+2. Use this `swift/Package.swift` with the v0.4.0 archive. The Android build
+   includes the package's string catalog automatically. If there are no
+   resources, omit `resources` and `defaultLocalization`. If your app still
+   passes catalog bytes from Dart, [remove the old workaround](string-catalogs.md#moving-a-catalog-from-v030).
 
 ```swift title="Package.swift"
 // swift-tools-version: 6.2
@@ -52,8 +51,10 @@ belongs to the shared package.
 
 Use the following entry point in `Exports.swift`. The manifest's
 `dev.swift_host.library` and Dart's `NativeLibrary.open` both use the product
-name `myapp`. The symbol looked up in Dart is `myapp_setup`. Follow the
-[Flutter host app example](for-ai-agents.md#flutter-host-app-app) for those edits.
+name `myapp`. Dart looks up `myapp_setup`. The
+[Flutter host example](for-ai-agents.md#flutter-host-app-app) also sets
+`dev.swift_host.backgroundSetup` to this name so a scheduled task can
+start the same code without a window.
 
 ```swift
 import AppViews
@@ -79,6 +80,8 @@ exported directory to `app/pubspec.yaml` and make Dart's entry point
 to `SwiftHost.attach`. See [Pictures and symbols](images-and-symbols.md).
 
 Use `Text("departure", bundle: .module)` for a key supplied by the package.
+After a resource edit, rerun `android-swift` and `android-apk`. Check the
+[Swift package resources](string-catalogs.md#swift-package-resources) in the APK.
 If a second language works in the package alone but the iPhone app stays
 in English, check that the app declares the supported languages. For an
 app with translations entirely inside packages, check `CFBundleLocalizations`

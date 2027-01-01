@@ -124,27 +124,25 @@ Confirm `swift --version` prints `Swift version 6.4.4 (swift-6.4.4-RELEASE)` and
 
 ## Build a small app with the prebuilt archive
 
-Updating an existing project from v0.2.2 or earlier? Follow the
-[Android linker upgrade notes](prebuilt.md#upgrading-android-apps-to-v030)
-before rebuilding your app.
+If you already have an Android project, follow the [v0.4.0 upgrade steps](prebuilt.md#upgrading-android-apps-to-v040).
 
 With a prebuilt archive, Swift compiles only your app's files. See [Prebuilt framework](prebuilt.md) for release details and `manifest.json`.
 
 Keep `framework/`, `swift/`, and `app/` side by side in one workspace directory, and run all build commands from that parent directory.
 
 {% steps %}
-1. **Download and check one release.** Start in an empty workspace. The example pins [v0.3.0](https://github.com/MikeChongCan/swift-flutter-host/releases/tag/v0.3.0). The release tag has a leading `v` and the file name uses just the number. For the latest passing build change the line to `tag=canary`.
+1. **Download and check one release.** Start in an empty workspace. The example pins [v0.4.0](https://github.com/MikeChongCan/swift-flutter-host/releases/tag/v0.4.0). The release tag has a leading `v` and the file name uses just the number. For the latest passing build change the line to `tag=canary`.
 
    ```sh
    (
      set -eu
-     tag=v0.3.0
+     tag=v0.4.0
      version=${tag#v}
      base=https://github.com/MikeChongCan/swift-flutter-host/releases/download/$tag
      archive=swift-flutter-host-$version-android-arm64-swift6.4.4.tar.gz
      curl -fLsS -O "$base/$archive"
      curl -fLsS -O "$base/SHA256SUMS"
-     awk -v file="$archive" '$2 == file { print }' SHA256SUMS > android.sha256
+     awk -v file="$archive" '$2 == file { print; n++ } END { exit n != 1 }' SHA256SUMS > android.sha256
      if command -v sha256sum >/dev/null; then
        sha256sum -c android.sha256
      else
@@ -152,31 +150,34 @@ Keep `framework/`, `swift/`, and `app/` side by side in one workspace directory,
      fi
      mkdir framework
      tar xzf "$archive" --strip-components 1 -C framework
+     head -n 1 SHA256SUMS
      cat framework/manifest.json
    )
    ```
 
-   Continue only after the file checks out and `manifest.json` shows the expected version and commit. Use a fresh folder when changing releases. If a canary checksum fails, download both files again together. See [String Catalogs](string-catalogs.md#swift-package-resources) before using `Bundle.module` on v0.3.0.
+   Check that the version and commit on the first line of `SHA256SUMS` match `framework/manifest.json`. Use a fresh folder when changing releases. If a canary checksum fails, download both files again together.
 
 2. **Create your Swift package (`swift/`).** Use a dynamic library product with an app-specific target such as `MyApp`. The Android SDK already defines the module `Android`. Leave the framework out of `Package.swift` because the archive tools supply it. See `tests/prebuilt/gate0-Package.swift` and [For AI agents](for-ai-agents.md) for a complete minimal example, including the `@_cdecl` setup function that sets `Session.makeScene`.
 
 3. **Configure the Flutter app (`app/`).** Start from `flutter create --platforms=android app` (or use `tests/gate0/app` as a reference):
    - Delete `app/test/widget_test.dart` created by `flutter create` (it references Flutter's template `MyApp` and fails to compile once `main.dart` is replaced).
-   - In `app/pubspec.yaml`, add `swift_host: { path: ../framework/flutter }` under the existing `dependencies:` key.
+   - In `app/pubspec.yaml`, add `swift_host: { path: ../framework/flutter }` under `dependencies`. Keep `uses-material-design: true` under `flutter` for the text selection toolbar.
    - In `app/android/app/build.gradle.kts`, set `minSdk = 28` and `ndkVersion = "30.0.16248370"`.
-   - In `app/android/app/src/main/AndroidManifest.xml`, add `<meta-data android:name="dev.swift_host.library" android:value="myapp" />` inside `<application>`.
-   - In `app/lib/main.dart`, call `SwiftHostBinding.ensureInitialized()`, open your library with `NativeLibrary.open('myapp')`, call your Swift setup function, attach with `SwiftHost.attach(native)`, and pass `SwiftView(host)` to `runApp`.
+   - In `app/android/app/src/main/AndroidManifest.xml`, keep `android:launchMode="singleTop"` on the launcher activity. Inside `<application>`, add `<meta-data android:name="dev.swift_host.library" android:value="myapp" />` and `<meta-data android:name="dev.swift_host.backgroundSetup" android:value="myapp_setup" />`. The second entry tells scheduled tasks which setup function to call.
+   - In `app/lib/main.dart`, call `SwiftHostBinding.ensureInitialized()`, open your library with `NativeLibrary.open('myapp')`, call `myapp_setup`, attach with `SwiftHost.attach(native)`, and pass `SwiftView(host)` to `runApp`.
 
 4. **Compile Swift and build the APK** from the folder containing `framework/`, `swift/`, and `app/`:
 
    ```sh
    framework/tools/android-swift swift app
    framework/tools/android-apk app release
-   framework/tools/android-dex --transfers app/build/app/outputs/flutter-apk/app-release.apk
+   framework/tools/android-dex --transfers --tasks app/build/app/outputs/flutter-apk/app-release.apk
    ```
 
    `android-swift` builds your `.so` library, copies it and `libc++_shared.so` into `app/android/app/src/main/jniLibs/arm64-v8a/`, strips debug symbols, and runs `android-check`. `android-apk` builds `app/build/app/outputs/flutter-apk/app-release.apk` for `android-arm64` and runs `android-check` on the APK to verify every needed symbol exists in packed libraries or Android 9 system libraries.
-   The last command checks the merged manifest and the constructors needed at launch after shrinking. The manual Flutter template includes background transfers by default. If you choose `swiftHostBackgroundTransfers=false` in `app/android/gradle.properties` and use no background tasks, replace `--transfers` with `--foreground-only`.
+   The v0.4.0 tools also package and verify [Swift package resources](string-catalogs.md#swift-package-resources). Rerun both build commands after editing a resource.
+
+   The last command checks the merged manifest and the classes needed after shrinking. A manual project includes background transfers and scheduled tasks by default. If you disable just one, omit its flag. With both disabled, replace `--transfers --tasks` with `--foreground-only`. See [background settings](background-transfers.md).
 {% /steps %}
 
 By default, a Flutter release APK is signed with the debug key and uses the application ID `com.example.app`. Change both before publishing.

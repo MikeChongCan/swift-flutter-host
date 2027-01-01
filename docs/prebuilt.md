@@ -5,7 +5,7 @@ Swift compiles only your files.
 
 | Release | Content |
 |---|---|
-| `v0.3.0` | Stable. Its files never change. |
+| `v0.4.0` | The current stable release. Its files never change. |
 | `canary` | The newest state of `main` that passed all checks. It is replaced again and again. |
 
 | File | For apps on | Your computer |
@@ -21,30 +21,68 @@ Swift compiles only your files.
 [swift.org](https://www.swift.org/install); on a Mac, Xcode's own Swift does not work. With another version the tools stop with a clear error.
 `manifest.json` in the archive has all versions (Swift, Flutter, NDK, Rust) and the commit.
 
+## Upgrading Android apps to v0.4.0
+
+The framework is linked into your app. Update the Swift libraries, Flutter plugin and build tools together, then rebuild the APK. If you are coming from v0.2.2 or earlier, also check the [old linker setting](#upgrading-android-apps-to-v030).
+
+### Replace the framework
+
+In a project created by `swf new`, run this from the folder containing `project.json`. The command replaces `flutter/framework`. For a different ABI, keep your `--abi` option.
+
+```sh
+swf framework android --release v0.4.0 --force
+```
+
+Without `--force`, the CLI stops with `flutter/framework exists.` For a manual project, [download and verify the archive](get-started-android.mdoc#build-a-small-app-with-the-prebuilt-archive) in an empty directory. Replace the whole `framework/` directory.
+
+After the changes below, run `swf build android`. For a manual build, run `android-swift` before `android-apk`. If you build Swift and Gradle separately, copy `jniLibs/` and any generated `assets/swift-host-bundles/` directory together. Both are under `android/app/src/main/` in the Flutter app. The second directory contains [Swift package resources](string-catalogs.md#swift-package-resources).
+
+| Build message | What to check |
+| --- | --- |
+| `lacks the Swift package resource hook`, `lacks the FoundationNetworking hook` or `lacks the UserDefaults hook` | Check `jniLibs/` for an old native library. Rebuild with the tools from the same archive. |
+| `needs the symbol` followed by a name containing `accessibilityLabel`, `accessibilityHint` or `accessibilityAction` | An old object can refer to the previous return type. Rebuild the app and its dependencies in a [fresh SwiftPM scratch directory](troubleshooting.md#undefined-accessibility-symbols-after-a-framework-update). |
+| `APK lacks the current Swift package assets. Run android-swift and rebuild the APK.` | Check the generated bundle directory on the Gradle machine. A missing bundle can crash the app on first use of `Bundle.module`. |
+
+### Check the Flutter host
+
+The paths below start in `flutter/app/` for a CLI project or `app/` for a manual build.
+
+- In `android/app/src/main/AndroidManifest.xml`, set `android:launchMode="singleTop"` on the launcher activity. With `standard`, tapping the app icon can open a fresh screen instead of restoring the previous one. If you override `onNewIntent`, call `super.onNewIntent(intent)` so the running app receives links and shares. Neither omission produces a build error.
+- In `pubspec.yaml`, set `uses-material-design: true` under `flutter`. If Flutter reports `` the primary pubspec contains `uses-material-design: false` `` or `Expected to find fonts for {MaterialIcons}, but found ().`, the selection toolbar can lose its More and Back icons.
+
+### Check scheduled tasks
+
+If you use [scheduled tasks](system-services.md#scheduled-work-on-android), a job can start without a window. Register each identifier at launch. A view's `onAppear` can be too late.
+
+| Error code or log message | What to check |
+| --- | --- |
+| `submit` throws `BGTaskScheduler.Error` with code `.notPermitted`, or the worker logs `BGTaskScheduler has no matching launch registration` | Check that the launch handler registers the same identifier that you submit, including on a background launch. |
+| `.unavailable` or `missing DEX class dev.swift_host.BackgroundTaskWorker` from `android-dex --tasks` | If `swiftHostBackgroundTransfers=false`, set `swiftHostBackgroundTasks=true` in the Flutter app's `android/gradle.properties` and rebuild. |
+| `Dart worker did not attach` | Check the exported setup name. The worker looks for `app_setup` by default. For a custom name such as `myapp_setup`, set `dev.swift_host.backgroundSetup` under `<application>` as in the [manual host](for-ai-agents.md#flutter-host-app-app). |
+
+### Check Swift code
+
+| Compiler message | Change |
+| --- | --- |
+| `switch must be exhaustive` on `BGTaskScheduler.Error.Code` | Handle the new case `.immediateRunIneligible`. |
+| `generic type 'OutlineGroup' specialized with too few type parameters (got 3, but expected 5)` | Let Swift infer the type or return `some View` from the helper. See [Editing a tree](existing-ios-app.md#editing-a-tree). |
+| `cannot convert return expression of type 'TupleContent<AccessibilityRotorEntry<Int>, AccessibilityRotorEntry<Int>>' to return type '[String]'` | Change the return type of a custom `@AccessibilityRotorContentBuilder` helper from `[String]` to `some AccessibilityRotorContent`. The type in the error depends on your entries. |
+
+On Android and Linux, a foreground `URLSession` download lends its temporary file to the completion handler or delegate. Read or move the file before returning. If you save only the URL, `FileManager.default.fileExists(atPath:)` will return `false` after cleanup. With [`await session.download`](http.md#android-and-linux), you own the file and remove it yourself.
+
 ## Upgrading Android apps to v0.3.0
 
-If you copied the Android linker settings from Todo in v0.2.2 or earlier,
-remove this pair of arguments from the app's `Package.swift` before rebuilding.
+If you copied the linker settings from Todo in v0.2.2 or earlier, remove this pair from the app's `Package.swift`. The old alias makes the `UserDefaults` wrapper call itself at launch.
 
 ```swift
 "-Xlinker", "--defsym=__real_CFURLCreateWithFileSystemPathRelativeToBase=CFURLCreateWithFileSystemPathRelativeToBase",
 ```
 
-The framework now wraps that function to save `UserDefaults` in the app's
-private directory. The old alias redirects the wrapper to itself and can
-overflow the stack at launch. The Android linker now rejects that combination
-in debug and release builds. The separate `CFURLSession_multi_setopt_sf`
-setting is no longer needed. Older projects can keep it because the
-networking hook calls libcurl directly.
-
-Use the Android tools from the same archive or source revision as the
-framework. Rebuild the Swift library before packaging the APK. If
-`android-check` reports an unverified UserDefaults link after you remove the
-line, check for an older copy of the library in `jniLibs`.
+The linker error ends with `The framework already wraps this function.` If `android-check` still reports `has no verified UserDefaults link`, rebuild the Swift library and check `jniLibs/` for an older copy. The separate `CFURLSession_multi_setopt_sf` setting can stay.
 
 ## Use it
 
-Take the archive and `SHA256SUMS` from the same release. For example, the [v0.3.0 release](https://github.com/MikeChongCan/swift-flutter-host/releases/tag/v0.3.0) contains `swift-flutter-host-0.3.0-android-arm64-swift6.4.4.tar.gz`. See [the complete download and verification commands](get-started-android.mdoc#build-a-small-app-with-the-prebuilt-archive). They work with `sha256sum` or `shasum` and verify the selected file before extraction.
+Take the archive and `SHA256SUMS` from the same release. For example, the [v0.4.0 release](https://github.com/MikeChongCan/swift-flutter-host/releases/tag/v0.4.0) contains `swift-flutter-host-0.4.0-android-arm64-swift6.4.4.tar.gz`. See [the complete download and verification commands](get-started-android.mdoc#build-a-small-app-with-the-prebuilt-archive). They work with `sha256sum` or `shasum` and verify the selected file before extraction.
 
 The first line of `SHA256SUMS` names the commit. Check it against `manifest.json` in the extracted directory. A canary can change during a download. In that case get both files again. Start with an empty directory to avoid mixing an older plugin or tools with a new native library.
 
@@ -62,23 +100,22 @@ The first line of `SHA256SUMS` names the commit. Check it against `manifest.json
 flutter build windows
 ```
 
-Run `<archive>/tools/android-dex --transfers <release.apk>` to check the packaged
-manifest, AndroidX initializers, Room database, workers, input merger and
-the background transfer bridge after R8. Add `--ocr` for an app that
-enables OCR. Omit `--transfers` if the app opts out of the bridge. The
-tool uses `apkanalyzer` and `dexdump` from the Android SDK command-line
-and build tools. It reads class definitions and method signatures from
-every DEX file. It does not launch the app.
+Check the release APK after R8 with `<archive>/tools/android-dex --transfers --tasks <release.apk>`.
+A manual build includes both WorkManager bridges by default. Use `--transfers` for background transfers
+and `--tasks` for scheduled tasks. Include only the flags for the bridges you enable.
+For a foreground-only project such as the CLI starter, use `--foreground-only` instead.
+Add `--ocr` if you enable OCR. The tool uses `apkanalyzer` and `dexdump` from the Android SDK
+to check the manifest, startup classes, constructors and bridge methods. It does not launch the app.
 
 On ARMv7, Swift checks protocol conformances directly. The faster conformance index reads 64-bit metadata and is used only on arm64 and x86_64 on Android.
 
 The Android build tools select the ABI from the archive manifest. For a source build, set `SWF_ANDROID_ABI=x86_64` or
 `SWF_ANDROID_ABI=armeabi-v7a` for both commands. Source builds default to `arm64-v8a`. Each command builds one ABI.
-For a CLI project, select the archive with `swf framework android --abi x86_64` or `swf framework android --abi armeabi-v7a`, then run `swf build android`.
+For a CLI project, add `--abi x86_64` or `--abi armeabi-v7a` to the [framework command](#replace-the-framework), then run `swf build android`.
 
 For Xcode images use `framework/tools/image-assets` from the workspace parent. See [Pictures and symbols](images-and-symbols.md) for the Flutter asset list and startup code.
 
-If the archive contains `tools/android-bundles.py`, the Android build also stages SwiftPM resource bundles and checks the packaged copy. The published v0.3.0 tools leave these resources on the build host. See [Swift package resources](string-catalogs.md#swift-package-resources) for the release-specific steps.
+On Android, `android-swift` stages [Swift package resources](string-catalogs.md#swift-package-resources) and `android-apk` checks them in the finished APK. Run both commands again after changing a resource.
 
 On Windows the app's `CMakeLists.txt` must install the folder `windows/swift-libraries`. See `tests/gate0/app` for a complete app, and
 [http.md](https://github.com/MikeChongCan/swift-flutter-host/blob/main/docs/http.md) for the flag that gives your files `URLSession`. If a file
@@ -152,7 +189,7 @@ Once all checks pass, `tools/publish-release` uploads everything to one hidden d
 
 - A push to `main` replaces `canary` with the draft. For a moment there is no
   canary, but never one with files of two commits. An older commit never replaces a newer one.
-- A pushed tag such as `v0.3.0` publishes a normal release with this version. If it exists already, the job fails and changes nothing.
+- A pushed tag such as `v0.4.0` publishes a normal release with this version. If it exists already, the job fails and changes nothing.
 
 On Windows SwiftPM 6.4.4 plans the build of the archive in about 5 seconds, but in about one of five runs in minutes, once in 53. The cause is in
 SwiftPM. During planning only, the Windows source build in CI and `tools/prebuilt` stop Swift after three minutes

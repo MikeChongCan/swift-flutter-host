@@ -10,9 +10,9 @@ Copy the file itself so it lands at the root of the resource bundle. Xcode can
 keep processing the original catalog for the iPhone target. Use the package
 bundle at the call site, for example `Text("departure", bundle: .module)`.
 
-Linux uses the resource directory next to the built product. With Android
-tools that include `tools/android-bundles.py`, run `android-swift` after each
-resource edit. It reads the Swift Build plan and packages the bundles of the
+Linux uses the resource directory next to the built product. On Android,
+v0.4.0 packages SwiftPM resources automatically. Run `android-swift` after
+each resource edit. It reads the Swift build plan and puts the bundles of
 linked targets under `app/android/app/src/main/assets/swift-host-bundles/`.
 Keep that generated directory out of version control. A separate Gradle
 builder needs both this directory and `jniLibs/`. The `android-apk` tool
@@ -31,106 +31,21 @@ directory is the main bundle's resource directory so the generated
 identity stay the same. This path serves ordinary Swift package files. For
 `.xcassets` images follow [Pictures and symbols](images-and-symbols.md).
 
-**The published v0.3.0 Android archive only copies native libraries.** A
-successful link with that version can leave the package bundle on the build
-host. The generated `Bundle.module` accessor can then terminate the app on
-first use. Upgrade the tools, Flutter plugin and native framework together
-for automatic delivery. If the app already installs a bundle itself, pass
-its on-device URL or `Bundle` explicitly.
+### Moving a catalog from v0.3.0
 
-## One table with v0.3.0
+The v0.3.0 Android tools left SwiftPM bundles on the build machine. If you
+copied a catalog through Flutter to work around this, [upgrade the framework](prebuilt.md#upgrading-android-apps-to-v040)
+and make these changes together.
 
-Only for an app pinned to v0.3.0, here is a working alternative for one raw
-catalog used by `Text`. Use the [bridge package](existing-ios-app.md#android-bridge-package)
-with an Android copy of `AppViews`. Replace the resource declaration on that
-target with `exclude: ["Resources"]` to avoid SwiftPM generating a second
-accessor. Keep iOS unchanged.
-
-Copy the file after each edit. Add `- assets/Localizable.xcstrings` underneath
-`flutter` → `assets` in `app/pubspec.yaml`.
-
-```sh
-mkdir -p app/assets
-cp swift/Sources/AppViews/Resources/Localizable.xcstrings app/assets/
-```
-
-Add `swift/Sources/AppViews/AndroidResources.swift` in the Android copy.
-The initializer creates a real, file-backed bundle before the first view
-reads the optional `.module` argument of `Text`.
-
-```swift
-import Foundation
-
-public enum AppResources {
-    static let directory = FileManager.default.temporaryDirectory
-        .appendingPathComponent("AppViews.bundle", isDirectory: true)
-
-    public static func install(_ catalog: Data) throws {
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let table = directory.appendingPathComponent("Localizable.xcstrings")
-        if (try? Data(contentsOf: table)) != catalog {
-            try catalog.write(to: table, options: .atomic)
-        }
-        guard Bundle.module != nil else { throw CocoaError(.fileReadUnknown) }
-    }
-}
-
-extension Bundle {
-    static let module = Bundle(url: AppResources.directory)
-}
-```
-
-In `MobileBridge/Exports.swift` keep the imports and replace the setup function.
-
-```swift
-@_cdecl("myapp_setup")
-public func myapp_setup(_ bytes: UnsafePointer<UInt8>, _ size: Int32) -> Int32 {
-    do {
-        try AppResources.install(Data(bytes: bytes, count: Int(size)))
-    } catch {
-        print("Could not load the language catalog. \(error)")
-        return 0
-    }
-    MainActor.assumeIsolated {
-        Session.makeScene = { _, backend in
-            ViewGraph(rootView: RootView(), backend: backend)
-        }
-    }
-    return 1
-}
-```
-
-The Dart and Swift signatures must change together. Add
-`import 'package:flutter/services.dart';` to the host app, use
-`Future<void> main() async` and replace the original lookup and call with
-the following lines after opening `native` and before `SwiftHost.attach`.
-The `swift_host` package provides `allocate` and `free`.
-
-```dart
-final setup = native.library.lookupFunction<
-  Int32 Function(Pointer<Uint8>, Int32), int Function(Pointer<Uint8>, int)
->('myapp_setup');
-final catalog = await rootBundle.load('assets/Localizable.xcstrings');
-final bytes = allocate<Uint8>(catalog.lengthInBytes);
-try {
-  bytes.asTypedList(catalog.lengthInBytes).setAll(0, Uint8List.sublistView(catalog));
-  if (setup(bytes, catalog.lengthInBytes) != 1) {
-    runApp(const Directionality(
-      textDirection: TextDirection.ltr,
-      child: Text('Could not load the language catalog.'),
-    ));
-    return;
-  }
-} finally {
-  free(bytes);
-}
-```
-
-Rebuild both halves and make sure the APK contains
-`assets/flutter_assets/assets/Localizable.xcstrings`. When upgrading to
-automatic bundle delivery, restore the resource declaration, remove the
-Android-only helper and the Flutter copy, and return to the original
-zero-argument setup in Swift and Dart together.
+1. In the Android package, replace `exclude: ["Resources"]` with the
+   `resources` declaration above. Remove `AndroidResources.swift` if it defines
+   the old `AppResources` helper and a second `Bundle.module`.
+2. Remove the extra `app/assets/Localizable.xcstrings` copy, its entry under
+   `flutter.assets` in `app/pubspec.yaml` and the Dart code that loads its bytes.
+   Keep the original file in the Swift package.
+3. Restore the zero-argument setup function in [Swift](existing-ios-app.md#android-bridge-package)
+   and its matching [Dart call](for-ai-agents.md#flutter-host-app-app).
+   Rebuild both parts and check the package bundle in the APK.
 
 ## Choosing a translation
 
