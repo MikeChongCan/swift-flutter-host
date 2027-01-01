@@ -13,12 +13,14 @@ tools/android-screen
 app=examples/add-to-app
 SWF_ANDROID_LANGUAGES=en,zh tools/android-swift "$app/swift" "$app"
 gradle -p "$app/android" :app:assembleNativeOnlyTrial :app:assembleEmbeddedTrial
+gradle -p "$app/android" :app:testNativeOnlyDebugUnitTest :app:testEmbeddedDebugUnitTest
 apk="$app/android/app/build/outputs/apk/embedded/trial/app-embedded-trial.apk"
 tools/android-check "$apk"
 tools/android-dex --foreground-only "$apk"
+tools/android-dex --foreground-only "$app/android/app/build/outputs/apk/nativeOnly/trial/app-nativeOnly-trial.apk"
 ```
 
-Both offline arm64 trials use the same ID and local debug certificate on Android 10+. The control disables Edit group. Run `:app:testEmbeddedDebugUnitTest` to check caller recreation and engine detach.
+Both offline arm64 trials use the same ID and local debug certificate on Android 10+. The control disables Edit group. The JVM tests cover the outing data, caller recreation and engine detach. On macOS 14 or later, run `swift test --package-path examples/add-to-app/swift` to check the Swift editor through ten visits.
 
 ## Connect an existing host
 

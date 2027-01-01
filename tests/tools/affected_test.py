@@ -60,6 +60,10 @@ class JobSelectionTests(unittest.TestCase):
         self.assertEqual(set(SELECT_JOBS([todo], "branch")), starter | {"example-todo", "tools"})
 
     def test_platform_inputs_only_schedule_related_builds(self):
+        for path in ("examples/add-to-app/android/settings.gradle.kts", "tools/android-screen", ".github/check-screen"):
+            self.assertEqual(set(SELECT_JOBS([path], "branch")), {"example-todo", "prebuilt-android"})
+        self.assertEqual(set(SELECT_JOBS(["examples/add-to-app/swift/Package.swift"], "branch")),
+                         {"example-todo", "mac", "android", "prebuilt-android", "consumer", "linux"})
         self.assertEqual(set(SELECT_JOBS(["tools/windows_plan.py"], "branch")),
                          {"windows", "consumer", "linux", "prebuilt-windows", "tools", "use-windows"})
         self.assertEqual(set(SELECT_JOBS(["hostnet/rust/src/lib.rs"], "branch")),

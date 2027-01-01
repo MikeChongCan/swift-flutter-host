@@ -450,7 +450,7 @@ jobs:
     steps: *starter
 
   example-todo:
-    name: TodoCore tests and Todo APK
+    name: Todo and Trail Club Android examples
     needs: [affected, prebuilt-android]
     if: ${{ contains(fromJSON(needs.affected.outputs.jobs), 'example-todo') }}
     runs-on: ubuntu-24.04
@@ -513,6 +513,14 @@ jobs:
           mv "$apk" "$RUNNER_TEMP/todo-example-$version-android-arm64.apk"
       - uses: actions/upload-artifact@v6
         with: { name: todo-apk, path: "${{ runner.temp }}/todo-example-*.apk", if-no-files-found: error, compression-level: 0, retention-days: 7 }
+      - name: Build both Trail Club trials and run the Android host tests
+        run: |
+          if ! command -v icupkg >/dev/null; then sudo apt-get update && sudo apt-get install -y icu-devtools; fi
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.2" "build-tools;37.0.0"
+          curl --retry 3 -fsSL https://services.gradle.org/distributions/gradle-9.8.0-bin.zip -o "$RUNNER_TEMP/gradle.zip"
+          echo "bafd5ce9cfaea0fbccfdc8439a1ac42fbd4cd9c89dc9a988228d8a2639a58e6c  $RUNNER_TEMP/gradle.zip" | sha256sum -c -
+          unzip -q "$RUNNER_TEMP/gradle.zip" -d "$RUNNER_TEMP"
+          PATH="$RUNNER_TEMP/gradle-9.8.0/bin:$PATH" bash .github/check-screen examples/todo/flutter/framework
 
   use-android:
     name: App with the archive (Android, Linux)
@@ -632,6 +640,7 @@ jobs:
       # Layout requires the OS main thread. CLI and LocalData also have Mac-only checks.
       - run: swift test --package-path engine
       - run: swift test --package-path .
+      - run: swift test --package-path examples/add-to-app/swift
       - run: swift test --package-path cli
       - run: swift test --package-path data
 

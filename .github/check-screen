@@ -1,0 +1,36 @@
+#!/bin/bash
+# Exercise the add-to-app tools shipped in the same archive as Todo.
+set -euo pipefail
+framework=$(cd "$1" && pwd)
+mkdir -p "$framework/examples"
+cp -R examples/add-to-app "$framework/examples/"
+cd "$framework"
+app=examples/add-to-app
+
+# Flutter builds the AAR with Java 17. The Kotlin host uses Java 21.
+tools/android-screen
+SWF_PREBUILT=1 SWF_ANDROID_LANGUAGES=en,zh tools/android-swift "$app/swift" "$app"
+export JAVA_HOME="$JAVA_HOME_21_X64"
+export PATH="$JAVA_HOME/bin:$PATH"
+gradle -p "$app/android" :app:assembleNativeOnlyTrial :app:assembleEmbeddedTrial \
+  :app:testNativeOnlyDebugUnitTest :app:testEmbeddedDebugUnitTest
+
+apks=$app/android/app/build/outputs/apk
+control=$apks/nativeOnly/trial/app-nativeOnly-trial.apk
+embedded=$apks/embedded/trial/app-embedded-trial.apk
+tools/android-dex --foreground-only "$control"
+tools/android-dex --foreground-only "$embedded"
+tools/android-check "$embedded"
+unzip -Z1 "$control" > "$apks/control-files"
+if grep -E '^lib/[^/]+/lib(app|flutter|swift_screen)\.so$|^assets/flutter_assets/' "$apks/control-files"; then
+  echo "error: the native-only trial contains Flutter or Swift screen files" >&2
+  exit 1
+fi
+for library in app flutter swift_screen; do
+  unzip -Z1 "$embedded" | grep -Fx "lib/arm64-v8a/lib$library.so"
+done
+# Dart looks this up at runtime. It is absent from the native import table.
+unzip -p "$embedded" lib/arm64-v8a/libswift_screen.so > "$apks/editor.so"
+"$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/*/bin/llvm-nm -D --defined-only --format=just-symbols "$apks/editor.so" |
+  grep -Fx swift_screen_attach
+wc -c "$control" "$embedded"

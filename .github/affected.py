@@ -57,6 +57,10 @@ PATH_JOBS = (
     (("cli/",), CLI),
     # CLI compares the starter's layout with Todo. Tool tests check Todo's list of generated paths.
     (("examples/todo/",), CLI | {"example-todo", "tools"}),
+    # Both Android examples use the same arm64 archive and job.
+    # The Swift editor also has host tests on Mac.
+    (("examples/add-to-app/swift/",), {"example-todo", "mac"}),
+    (("examples/add-to-app/", "tools/android-screen", ".github/check-screen"), {"example-todo"}),
     (("data/Tests/", "engine/Tests/"), {"linux", "mac"}),
     (("tests/FlutterBackendTests/",), {"mac"}),
     (("hostnet/rust/",), WINDOWS | {"http", "linux"}),
