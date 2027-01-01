@@ -13,6 +13,10 @@ List<String> selectParts(String? only, Map<String, bool> parts, {required bool i
 
 bool isGood({required int passed, required int total}) => total > 0 && passed == total;
 
+/// Only a Windows restore has a show event and a deadline relative to it.
+bool firstFrameOnTime(Duration? delay, {required bool afterShow}) =>
+    !afterShow || (delay != null && delay <= const Duration(milliseconds: 200));
+
 /// Has everything come that was asked for in all sessions, each once and without an error? `kinds`: what must have been asked for.
 bool isNothingLost(Map<String, dynamic> ledger, Iterable<String> kinds) =>
     kinds.isNotEmpty &&

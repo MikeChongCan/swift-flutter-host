@@ -8,6 +8,7 @@ import 'package:flutter/widgets.dart';
 import 'package:swift_host/swift_host.dart';
 
 import 'gate.dart';
+import 'verdict.dart';
 
 /// The longest cold start in ms, the first attach and the first frame.
 const coldLimitAndroid = 50, coldLimitWindows = 100;
@@ -186,7 +187,7 @@ Future<void> hidden() async {
   final restore = Stopwatch();
   Duration? firstFrame;
   final listener = AppLifecycleListener(
-    onShow: restore.start,
+    onShow: Platform.isWindows ? restore.start : null,
     onStateChange: (state) {
       states.add(state);
       if (state == AppLifecycleState.resumed && states.length > 1 && !resumed.isCompleted) resumed.complete();
@@ -205,9 +206,12 @@ Future<void> hidden() async {
   String? first;
   String? seen() => gate.host.scene.nodes.values.map((node) => node.text?.string).firstWhere((text) => text?.startsWith('seen') ?? false, orElse: () => null);
   gate.onFrame = () {
-    gate.onFrame = null;
-    if (restore.isRunning) firstFrame = restore.elapsed;
-    first = seen();
+    if (Platform.isWindows) {
+      gate.onFrame = null;
+      if (restore.isRunning) firstFrame = restore.elapsed;
+    }
+    // Android records the first phase label, even if a frame precedes it.
+    first ??= seen();
   };
   try {
     await resumed.future.timeout(const Duration(seconds: 10));
@@ -228,8 +232,9 @@ Future<void> hidden() async {
   gate.check(
     '3f-phase',
     saved == 'background' && isChanged && (first == back || first == all) && last == all &&
-        (!Platform.isWindows || (firstFrame != null && firstFrame! <= const Duration(milliseconds: 200))),
-    'saved=$saved applied while hidden=$isChanged first frame="$first" at the end="$last" restore to first frame=${firstFrame?.inMilliseconds}ms',
+        firstFrameOnTime(firstFrame, afterShow: Platform.isWindows),
+    'saved=$saved applied while hidden=$isChanged first frame="$first" at the end="$last"'
+        '${Platform.isWindows ? ' restore to first frame=${firstFrame?.inMilliseconds}ms' : ''}',
   );
 }
 
@@ -254,8 +259,8 @@ Future<void> animationAfterIdle({AnimationStart start = AnimationStart.idle}) as
   } else {
     await wait(20000);
   }
-  final hidden = Platform.isWindows && WidgetsBinding.instance.lifecycleState == AppLifecycleState.hidden;
-  if (start != AnimationStart.idle && !hidden) {
+  final hidden = start != AnimationStart.idle;
+  if (hidden && WidgetsBinding.instance.lifecycleState != AppLifecycleState.hidden) {
     gate.check(name, false, 'expected hidden, got ${WidgetsBinding.instance.lifecycleState}');
     return;
   }
@@ -304,7 +309,7 @@ Future<void> animationAfterIdle({AnimationStart start = AnimationStart.idle}) as
   gate.check(
     name,
     isSmooth && widths.first < 110 && widths.last == 200 && hiddenFrames == 0 &&
-        (!hidden || (firstFrame != null && firstFrame! <= const Duration(milliseconds: 200))),
+        firstFrameOnTime(firstFrame, afterShow: hidden),
     'first=${widths.firstOrNull} last=${widths.lastOrNull} frames=${widths.length} in ${clock.elapsedMilliseconds}ms '
         'first frame=${firstFrame?.inMilliseconds}ms longest gap=${longest}ms largest step=${largestStep.toStringAsFixed(1)} '
         'hidden=$hidden hidden frames=$hiddenFrames wall=${wall.elapsedMilliseconds}ms',

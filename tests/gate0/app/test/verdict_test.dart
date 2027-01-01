@@ -25,6 +25,15 @@ void main() {
     expect(isGood(passed: 2, total: 2), isTrue);
   });
 
+  test('only the Windows show probes require a first frame within 200 ms', () {
+    const limit = Duration(milliseconds: 200), late = Duration(microseconds: 200001);
+    expect(firstFrameOnTime(null, afterShow: true), isFalse);
+    expect(firstFrameOnTime(limit, afterShow: true), isTrue);
+    expect(firstFrameOnTime(late, afterShow: true), isFalse);
+    expect(firstFrameOnTime(null, afterShow: false), isTrue);
+    expect(firstFrameOnTime(late, afterShow: false), isTrue);
+  });
+
   test('one lost, doubled, wrong or never asked answer is seen', () {
     Map<String, dynamic> part({int asked = 60, int came = 60, int twice = 0, int errors = 0}) => {'asked': asked, 'came': came, 'twice': twice, 'errors': errors};
     bool judge(Map<String, dynamic> http) => isNothingLost({'queue': part(), 'http': http}, ['queue', 'http']);
