@@ -19,9 +19,11 @@ final class ScreenChannelTests: XCTestCase {
             var titles = [String]()
             screen.onUpdate { titles.append($0.title) }
             let update = try XCTUnwrap(first.backend.screenUpdate)
-            try update(Data(#"{"title":"北"}"#.utf8))
-            XCTAssertThrowsError(try update(Data("{}".utf8))) { XCTAssertTrue($0 is DecodingError) }
-            XCTAssertEqual(titles, ["北"])
+            update(#"{"title":"北"}"#)
+            update("{}")
+            update("")
+            update(#"{"title":"South"}"#)
+            XCTAssertEqual(titles, ["北", "South"])
             screen.send(12)
             screen.finish("done")
             screen.finish("again")

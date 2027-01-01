@@ -120,17 +120,6 @@ public func sf_timers(_ session: Int32) -> UnsafePointer<sf_record> { callFromDa
 
 @_cdecl("sf_event")
 public func sf_event(_ session: Int32, _ node: Int32, _ type: Int32, _ a: Double, _ b: Double, _ c: Double, _ text: UnsafePointer<UInt8>?, _ length: Int32) -> UnsafePointer<sf_record> {
-    if type == -76 {
-        let data = text.flatMap { length > 0 ? Data(bytes: $0, count: Int(length)) : nil }
-        return callFromDart(session: session) {
-            guard let data, let update = Session.current?.backend.screenUpdate else {
-                HostLog.write("error: no receiver or empty Swift screen update")
-                return
-            }
-            do { try update(data) }
-            catch { HostLog.write("error: cannot decode Swift screen update") }
-        }
-    }
     if type == -74 {
         return callFromDart(session: session) {
             Session.current?.backPreview(phase: a, fraction: b, fromRight: c == 1)
@@ -141,13 +130,19 @@ public func sf_event(_ session: Int32, _ node: Int32, _ type: Int32, _ a: Double
             Session.current?.graph.renderer.submittedEntrances(at: a, interval: b)
         }
     }
-    if type == -70 || type == -71 || type == -72 || type == -75 {
+    if type == -70 || type == -71 || type == -72 || type == -75 || type == -76 {
         guard length >= 0, text != nil || length == 0 else {
             return callFromDart(session: session) { HostLog.write("error: invalid event text") }
         }
         let string = String(decoding: UnsafeBufferPointer(start: text, count: Int(length)), as: UTF8.self)
         return callFromDart(session: session) {
-            if type == -75, let current = Session.current {
+            if type == -76 {
+                guard let update = Session.current?.backend.screenUpdate else {
+                    HostLog.write("error: unknown event \(type)")
+                    return
+                }
+                update(string)
+            } else if type == -75, let current = Session.current {
                 current.graph.graph.handlingEvent {
                     current.transfer.event(session: current, node: node, phase: a, x: b, y: c, text: string)
                 }

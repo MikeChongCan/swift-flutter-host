@@ -15,6 +15,13 @@ void main() {
   MethodCall message(String method, String owner, [String json = '{}']) =>
       MethodCall(method, {'owner': owner, 'json': json});
 
+  test('a regular scene cannot dispatch an editor change or result', () {
+    for (final tag in [3, 4]) {
+      final writer = Writer()..op(10, 0)..u8(tag)..string('12');
+      expect(() => Scene().apply(writer.batch()), throwsFormatException);
+    }
+  });
+
   testWidgets('only the edge-to-edge activity samples the navigation edge, including a sheet', (tester) async {
     tester.view.physicalSize = const Size(800, 400);
     tester.view.devicePixelRatio = 1;

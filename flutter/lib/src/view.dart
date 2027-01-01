@@ -173,7 +173,7 @@ class _SwiftViewState extends State<SwiftView> with WidgetsBindingObserver {
           final size = query.size;
           final padding = query.viewPadding;
           Offset? navigation;
-          if (host.onScreenMessage != null) {
+          if (host.scene.isScreen) {
             if (padding.bottom > 0) {
               navigation = Offset(size.width / 2, size.height - padding.bottom / 2);
             } else if (padding.right > padding.left) {

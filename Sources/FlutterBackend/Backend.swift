@@ -978,7 +978,7 @@ public final class FlutterBackend: RenderBackend {
     // MARK: Services
 
     var sessionEnded = false
-    var screenUpdate: (@MainActor (Data) throws -> Void)?
+    var screenUpdate: (@MainActor (String) -> Void)?
     var system = SystemServices.native
     /// Not in a batch yet: they are asked for between the steps, and go to Dart with the answer to the call that is running.
     private var services: [DartService] = []

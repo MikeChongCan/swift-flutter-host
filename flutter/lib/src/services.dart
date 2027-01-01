@@ -10,12 +10,12 @@ import 'text.dart';
 sealed class ServiceRequest {
   const ServiceRequest();
 
-  factory ServiceRequest.read(WireReader reader) => switch (reader.u8()) {
+  factory ServiceRequest.read(WireReader reader, {required bool isScreen}) => switch (reader.u8()) {
     0 => HapticRequest(reader.u8()),
     1 => AnnouncementRequest(reader.string()),
     2 => DragOfferRequest(reader.string()),
-    3 => ScreenMessage(reader.string(), false),
-    4 => ScreenMessage(reader.string(), true),
+    3 when isScreen => ScreenMessage(reader.string(), false),
+    4 when isScreen => ScreenMessage(reader.string(), true),
     final kind => throw FormatException('unknown service $kind'),
   };
 

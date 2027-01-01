@@ -13,8 +13,9 @@ public final class ScreenChannel<Update: Decodable, Change: Encodable, Result: E
     /// Install the receiver when constructing the root, before its first frame.
     public func onUpdate(_ receive: @escaping @MainActor (Update) -> Void) {
         guard let backend, !backend.sessionEnded else { return }
-        backend.screenUpdate = { data in
-            receive(try JSONDecoder().decode(Update.self, from: data))
+        backend.screenUpdate = { json in
+            do { receive(try JSONDecoder().decode(Update.self, from: Data(json.utf8))) }
+            catch { HostLog.write("error: cannot decode Swift screen update") }
         }
     }
 

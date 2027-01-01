@@ -668,11 +668,13 @@ class SceneProfile {
 
 /// The nodes as of the last batch. Batches of hidden steps are applied like all others and painted with the next visible frame.
 class Scene {
-  Scene({this.images = ImageCatalog.empty});
+  Scene({this.images = ImageCatalog.empty, this.isScreen = false});
 
   static const magic = 0x31424653, major = 2;
 
   final ImageCatalog images;
+  /// Only a visit from a native activity can receive screen-specific services.
+  final bool isScreen;
   SceneProfile? profile;
 
   // Attached render objects contribute resources that the wire scene does not
@@ -1092,7 +1094,7 @@ class Scene {
       case 9:
         node.pictureName = reader.string();
       case 10:
-        services.add(ServiceRequest.read(reader));
+        services.add(ServiceRequest.read(reader, isScreen: isScreen));
       case 0x9c:
         final scheme = reader.u8();
         dark = scheme == 0 ? null : scheme == 2;
