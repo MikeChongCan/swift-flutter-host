@@ -14,7 +14,7 @@ import 'text.dart';
 
 /// A path from Swift, in the coordinates of its node.
 class WirePath {
-  WirePath._(this._commands, this._oval);
+  WirePath._(this._commands, this._oval, {bool fromWire = false}) : _fromWire = fromWire;
 
   /// Paths supplied directly by Dart have no wire verbs to inspect.
   WirePath.native(ui.Path path) : this._(path, null);
@@ -46,11 +46,19 @@ class WirePath {
       if (_isOval(reader, bounds)) oval = bounds;
       reader.offset = end;
     }
-    return WirePath._(path, oval);
+    return WirePath._(path, oval, fromWire: true);
   }
 
   final ui.Path _commands;
   final ui.Rect? _oval;
+  final bool _fromWire;
+  (ui.Size, ui.Size, WirePath)? _scaled;
+
+  set fillType(ui.PathFillType value) {
+    path.fillType = value;
+    _commands.fillType = value;
+    _scaled = null;
+  }
 
   // Clips and hit tests follow the same oval as drawOval. For dashes the
   // original commands also determine where the pattern starts.
@@ -76,12 +84,18 @@ class WirePath {
 
   WirePath inSize(ui.Size original, ui.Size size) {
     if (original.isEmpty || original == size) return this;
+    // Moving a row usually preserves the snapped size of its outline.
+    // Keep just that scale. A path supplied by Dart can change in place.
+    final last = _scaled;
+    if (last != null && last.$1 == original && last.$2 == size) return last.$3;
     final x = size.width / original.width, y = size.height / original.height;
     final oval = _oval;
-    return WirePath._(
+    final result = WirePath._(
       _commands.transform(WirePaint._moved(ui.Offset.zero, x, y))..fillType = _commands.fillType,
       oval == null ? null : ui.Rect.fromLTRB(oval.left * x, oval.top * y, oval.right * x, oval.bottom * y),
     );
+    if (_fromWire) _scaled = (original, size, result);
+    return result;
   }
 
   void draw(ui.Canvas canvas, ui.Paint paint) {
@@ -332,8 +346,7 @@ class WireShape {
   }
 
   void _setEvenOdd() {
-    path.fillType = ui.PathFillType.evenOdd;
-    _outline._commands.fillType = ui.PathFillType.evenOdd;
+    _outline.fillType = ui.PathFillType.evenOdd;
   }
 
   final WirePath _outline;

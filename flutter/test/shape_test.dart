@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:swift_host/src/shape.dart';
+import 'package:swift_host/src/text.dart' show WireReader;
 import 'package:swift_host/swift_host.dart';
 
 import 'drawing.dart';
@@ -18,6 +19,26 @@ Scene shape(void Function(Writer writer) content, {List<double> frame = const [0
 }
 
 void main() {
+  test('scrolling reuses a wire outline only at the same source and snapped sizes', () {
+    final writer = Writer()..rectangle(0, 0, 20, 10);
+    final outline = WirePath.read(WireReader(writer.body()));
+    const source = Size(20, 10), snapped = Size(20.25, 10);
+    final first = outline.inSize(source, snapped);
+    expect(first.path.getBounds().width, 20.25);
+    expect(outline.inSize(source, snapped), same(first));
+    outline.fillType = ui.PathFillType.evenOdd;
+    expect(outline.inSize(source, snapped).path.fillType, ui.PathFillType.evenOdd);
+    expect(outline.inSize(const Size(40, 10), snapped).path.getBounds().width, 10.125);
+    expect(outline.inSize(source, const Size(16, 8)).path.getBounds().width, 16);
+    expect(outline.inSize(source, source), same(outline));
+
+    final mutable = ui.Path()..addRect(Offset.zero & source);
+    final native = WirePath.native(mutable);
+    expect(native.inSize(source, snapped).path.getBounds().width, 20.25);
+    mutable.lineTo(40, 0);
+    expect(native.inSize(source, snapped).path.getBounds().width, 40.5);
+  });
+
   test('a colour snaps both absolute edges once through nested opacity', () async {
     final writer = Writer();
     writer

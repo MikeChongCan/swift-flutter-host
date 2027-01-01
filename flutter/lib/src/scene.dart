@@ -1113,7 +1113,7 @@ class Scene {
         node
           .._hardClip = flags & 2 != 0
           .._rectangularClip = flags & 4 != 0;
-        node._clip!.path.fillType = flags & 1 != 0 ? ui.PathFillType.evenOdd : ui.PathFillType.nonZero;
+        node._clip!.fillType = flags & 1 != 0 ? ui.PathFillType.evenOdd : ui.PathFillType.nonZero;
         if (node._needsClipMask) _shaderPrograms.request(ShaderPrograms.binaryCoverage);
       case 0xb2:
         final motion = reader.u8();
