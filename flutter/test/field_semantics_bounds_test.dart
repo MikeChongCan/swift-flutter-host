@@ -17,7 +17,7 @@ class _Binding extends AutomatedTestWidgetsFlutterBinding {
   ui.SemanticsUpdateBuilder createSemanticsUpdateBuilder() => _Recorder(nodes);
 }
 
-/// Read the incremental snapshots sent to Android, while still building the
+/// Read the incremental snapshots sent to the platform, while still building the
 /// real semantics update. Widget-test node rectangles alone are local.
 class _Recorder implements ui.SemanticsUpdateBuilder {
   _Recorder(this.nodes);
@@ -56,7 +56,7 @@ void _name(Writer writer, int id, String label, {int children = 0, double priori
 
 typedef _Geometry = ({int id, Rect bounds, Rect parentBounds, Map<Symbol, dynamic> data});
 
-_Geometry _fieldGeometry(_Binding binding, {bool hitTest = false}) {
+_Geometry _fieldGeometry(_Binding binding, {bool hitTest = false, bool windows = false}) {
   final results = <_Geometry>[];
   void visit(int id, Matrix4 parentTransform, Rect parentBounds) {
     final data = binding.nodes[id]!;
@@ -66,6 +66,12 @@ _Geometry _fieldGeometry(_Binding binding, {bool hitTest = false}) {
     final flags = data[#flags] as ui.SemanticsFlags;
     if (flags.isTextField && !flags.isHidden) results.add((id: id, bounds: bounds, parentBounds: parentBounds, data: data));
     final children = data[hitTest ? #childrenInHitTestOrder : #childrenInTraversalOrder] as Int32List;
+    // Windows AXTree uses each parent's rectangle as the offset container
+    // for its children, in addition to applying the parent's transform.
+    if (windows) {
+      final origin = (data[#rect] as Rect).topLeft;
+      transform.translateByDouble(origin.dx, origin.dy, 0, 1);
+    }
     for (final child in children) {
       visit(child, transform, bounds);
     }
@@ -131,6 +137,44 @@ void main() {
       expect(editor.controller.selection, const TextSelection.collapsed(offset: 3));
     }, variant: TargetPlatformVariant.only(TargetPlatform.android));
   }
+
+  testWidgets('Windows uses the group origin once for nested buttons and editors', (tester) async {
+    SwiftHostBinding.acceptTestBinding();
+    binding.nodes.clear();
+    tester.view..devicePixelRatio = 1.5..physicalSize = const Size(1200, 900);
+    addTearDown(tester.view.reset);
+    final writer = Writer();
+    _field(writer, [20, 55, 130, 40], secure: false);
+    writer.node(2, 0, [200, 10, 350, 350], () {});
+    _name(writer, 2, 'Sheet', children: 2);
+    writer.node(3, 0, [40, 30, 260, 200], () {});
+    _name(writer, 3, 'Account', children: 2);
+    writer.node(4, 4, [10, 5, 100, 35], () => writer.u8(3));
+    _name(writer, 4, 'Save');
+    writer..children(3, [1, 4])..children(2, [3])..children(0, [2]);
+    final library = FakeLibrary(writer.batch());
+    final host = SwiftHost.attach(library);
+    addTearDown(host.close);
+    await tester.pumpWidget(SwiftView(host));
+    void check(Offset shift) {
+      final field = _fieldGeometry(binding, windows: true);
+      expect(field.bounds, const Rect.fromLTWH(390, 142.5, 195, 60).shift(shift));
+      expect(field.parentBounds, const Rect.fromLTWH(360, 60, 390, 300).shift(shift));
+      expect(_fieldGeometry(binding).bounds, field.bounds);
+      final save = binding.nodes.values.singleWhere((node) => node[#label] == 'Save');
+      final transform = Matrix4.fromFloat64List(save[#transform] as Float64List);
+      expect(MatrixUtils.transformRect(transform, save[#rect] as Rect), const Rect.fromLTWH(10, 5, 100, 35));
+    }
+    check(Offset.zero);
+    await tester.tapAt(const Offset(280, 110));
+    await tester.pumpAndSettle();
+    check(Offset.zero);
+    final moved = Writer()..op(3, 2)..f32s([120, 40, 350, 350]);
+    library.batch(moved.batch());
+    host.frame();
+    await tester.pump();
+    check(const Offset(-120, 45));
+  }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
 
   testWidgets('a field keeps its bounds and sort priority in a Swift accessibility group', (tester) async {
     SwiftHostBinding.acceptTestBinding();

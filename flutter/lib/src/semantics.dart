@@ -111,6 +111,7 @@ class SpokenElement {
   SpokenElement(this.node, this.rect);
   final SceneNode node;
   double _order = 0;
+  Offset _groupOrigin = Offset.zero;
 
   /// In the scene. Of a hidden one: where it would be.
   final Rect rect;
@@ -353,13 +354,14 @@ bool canMoveSpokenElement(SceneNode node) {
 List<SpokenElement> spokenElements(Scene scene) {
   final elements = _Reader().read(scene.root);
   var order = 0.0;
-  void number(List<SpokenElement> siblings) {
+  void number(List<SpokenElement> siblings, Offset origin) {
     for (final element in siblings) {
       element._order = order++;
-      number(element.children);
+      element._groupOrigin = origin;
+      number(element.children, element.rect.topLeft);
     }
   }
-  number(elements);
+  number(elements, Offset.zero);
   return elements;
 }
 
@@ -789,6 +791,19 @@ class _RenderFieldStop extends _RenderReader with _StableAnnotations {
   final SceneNode node;
 
   @override
+  void assembleSemanticsNode(SemanticsNode field, SemanticsConfiguration config, Iterable<SemanticsNode> children) {
+    if (defaultTargetPlatform == TargetPlatform.windows) {
+      // The editor is laid out in the scene, but its Windows accessibility
+      // parent can be a group inside that scene. Keep its own scale and clip.
+      final origin = host.scene.spokenFields[node.id]?._groupOrigin ?? Offset.zero;
+      if (origin != Offset.zero) {
+        field.transform = Matrix4.translationValues(-origin.dx, -origin.dy, 0)..multiply(node.toScene);
+      }
+    }
+    super.assembleSemanticsNode(field, config, children);
+  }
+
+  @override
   void describeSemanticsConfiguration(SemanticsConfiguration config) {
     super.describeSemanticsConfiguration(config);
     final said = node.accessibility, stop = host.scene.spokenFields[node.id];
@@ -903,11 +918,18 @@ class _RenderSceneSemantics extends _RenderReader {
     }
     SemanticsNode? make(SpokenElement element) {
       final id = element.node.id;
-      // The editor's transform already maps into the scene. Scene groups
-      // use that same coordinate system, even when a field joins one.
       if (element.node.kind == NodeKind.textField) return fields[id];
       final result = used[id] = _nodes[id] ?? _SceneStop(showOnScreen: () => host.scene.nodes[id]?.reveal());
-      result.rect = element.rect;
+      if (defaultTargetPlatform == TargetPlatform.windows) {
+        // Windows adds the parent's rect origin to each child. Use local
+        // rectangles and put the offset in the transform exactly once.
+        final offset = element.rect.topLeft - element._groupOrigin;
+        result
+          ..rect = Offset.zero & element.rect.size
+          ..transform = Matrix4.translationValues(offset.dx, offset.dy, 0);
+      } else {
+        result.rect = element.rect;
+      }
       final inner = element.children.map(make).nonNulls.toList();
       final annotations = element._configuration(host, result, element._order);
       if (keyboard && element.isKeyboardButton) {
