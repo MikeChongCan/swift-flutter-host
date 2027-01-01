@@ -36,6 +36,17 @@ struct GraphicsMemoryPage: View {
             // A mounted editor cannot be captured in a page picture.
             rows.overlay(alignment: .bottom) { TextField("Note", text: $note).frame(height: 48) }
                 .sheet(isPresented: $presented) { sheet }
+        case .memoryControls:
+            NavigationStack {
+                titled
+                    .safeAreaInset(edge: .top, spacing: 0) {
+                        Text("1,200 cards")
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 44)
+                            .background { Rectangle().fill(Material.regular) }
+                    }
+                    .overlay(alignment: .bottom) { manyControls }
+            }
         case .memoryBottom, .memoryCombined, .memoryFlat:
             NavigationStack(path: $path) {
                 withBar.navigationDestination(for: Int.self) { _ in
@@ -81,6 +92,41 @@ struct GraphicsMemoryPage: View {
                 ToolbarItem(placement: .bottomBar) { Button("Browse") { path.append(1) } }
             }
         }
+    }
+
+    private var manyControls: some View {
+        VStack(spacing: 52) {
+            HStack {
+                Spacer()
+                circle("plus")
+            }
+            .padding(.trailing, 16)
+            HStack(spacing: 0) {
+                smallCircle("folder")
+                Spacer()
+                smallCircle("flag")
+                Spacer()
+                smallCircle("star")
+                Spacer()
+                smallCircle("bell")
+                Spacer()
+                smallCircle("heart")
+            }
+            .padding(.horizontal, 8)
+        }
+        .padding(.bottom, 12)
+    }
+
+    private func smallCircle(_ name: String) -> some View {
+        Button { marked.toggle() } label: {
+            Image(systemName: name)
+                .font(.system(size: 14))
+                .frame(width: 36, height: 36)
+                .glassEffect(.regular.interactive(), in: Circle())
+                .frame(width: 44, height: 44)
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(marked ? Color.blue : Color.black)
     }
 
     private var controls: some View {

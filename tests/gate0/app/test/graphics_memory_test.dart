@@ -74,21 +74,22 @@ void main() {
       final paints = stats.recording.elapsedMicroseconds;
       await tester.pump(const Duration(seconds: 1));
       expect(stats.recording.elapsedMicroseconds, paints);
-      if (page.value == TestScene.memoryCombined) {
+      if (page.value == TestScene.memoryCombined || page.value == TestScene.memoryControls) {
+        final controls = page.value == TestScene.memoryCombined ? 3 : 7;
         final scroll = host.scene.scrolls.single;
         for (final y in [32.0, 92.0, 400.25, 19200.0, 60000.0, 160.0, 0.0]) {
           scroll.jumpVertically!(y);
           await tester.pump(tick);
           expect(scroll.scrollOffset.dy, closeTo(y, .01));
           expect(tester.layers.whereType<BackdropFilterLayer>(), isEmpty);
-          expect(stats.controlBlurs, 3);
+          expect(stats.controlBlurs, controls);
         }
         expect(scroll.visibleIndicators, isNotEmpty);
         final settled = stats.recording.elapsedMicroseconds;
         await tester.pump(const Duration(milliseconds: 800));
         await tester.pumpAndSettle();
         expect(scroll.visibleIndicators, isEmpty);
-        expect(stats.recording.elapsedMicroseconds, settled);
+        if (page.value == TestScene.memoryCombined) expect(stats.recording.elapsedMicroseconds, settled);
         expect(stats.liveBlurs, 0, reason: 'One live frame can leave a full-page target in the renderer.');
       }
       await tester.pumpWidget(const SizedBox.shrink());

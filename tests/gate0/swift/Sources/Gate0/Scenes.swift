@@ -5,12 +5,12 @@ import Foundation
 import Observation
 import _SwiftUICore
 
-enum SceneNumber: Int32 { case texts = 0, life, deep, fields, look, services, notify, foundation, activities, media, session2, sheet, sheetNoDate, sheetPlain, longList, audioAuthentication, restoration, transfers, fieldBounds, largeTitle, lazyRows, lazyList, rowActions, menuNavigation, maskBounds, backgroundTask, sectionHeader, stressGrid, stressChart, stressMap, stressChat, stressEditor, stressSheets, stressTabs, stressRotation, restorationEntries, outline, stressLinks, picker, semanticsIdle, lateKeyboard, memoryEmpty, memoryList, memoryTitle, memoryMaterial, memoryEdge, memoryLayer, memoryFull, memoryGlass, memoryBottom, memorySheet, memoryLiveSheet, memoryCombined, memoryFlat }
+enum SceneNumber: Int32 { case texts = 0, life, deep, fields, look, services, notify, foundation, activities, media, session2, sheet, sheetNoDate, sheetPlain, longList, audioAuthentication, restoration, transfers, fieldBounds, largeTitle, lazyRows, lazyList, rowActions, menuNavigation, maskBounds, backgroundTask, sectionHeader, stressGrid, stressChart, stressMap, stressChat, stressEditor, stressSheets, stressTabs, stressRotation, restorationEntries, outline, stressLinks, picker, semanticsIdle, lateKeyboard, memoryEmpty, memoryList, memoryTitle, memoryMaterial, memoryEdge, memoryLayer, memoryFull, memoryGlass, memoryBottom, memorySheet, memoryLiveSheet, memoryCombined, memoryFlat, memoryControls }
 
 @MainActor func makeScene(_ number: Int32, _ backend: any RenderBackend) -> ViewGraph {
     switch SceneNumber(rawValue: number) {
     case .memoryEmpty, .memoryList, .memoryTitle, .memoryMaterial, .memoryEdge, .memoryLayer, .memoryFull,
-         .memoryGlass, .memoryBottom, .memorySheet, .memoryLiveSheet, .memoryCombined, .memoryFlat:
+         .memoryGlass, .memoryBottom, .memorySheet, .memoryLiveSheet, .memoryCombined, .memoryFlat, .memoryControls:
         return ViewGraph(rootView: GraphicsMemoryPage(page: SceneNumber(rawValue: number)!), backend: backend)
     case .stressLinks: return stressGraph(StressLinks(), backend, trackLinks: true)
     case .stressGrid: return stressGraph(StressGrid(), backend)

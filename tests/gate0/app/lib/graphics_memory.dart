@@ -14,6 +14,7 @@ const graphicsPages = {
   'mem-live-sheet': TestScene.memoryLiveSheet,
   'mem-combined': TestScene.memoryCombined,
   'mem-flat': TestScene.memoryFlat,
+  'mem-controls': TestScene.memoryControls,
 };
 
 // Stop requesting frames once the last layout or sheet animation has settled.
@@ -39,23 +40,26 @@ Future<void> checkGraphicsPage(TestScene page, SwiftHost host, _Check check) asy
   final viewport = Offset.zero & (view.physicalSize / view.devicePixelRatio);
   final nodes = scene.nodes.values;
   final cards = nodes.where((n) => n.text?.string.startsWith('Card ') == true).length;
-  final titled = page == TestScene.memoryTitle || page == TestScene.memoryBottom ||
+  final many = page == TestScene.memoryControls;
+  final titled = many || page == TestScene.memoryTitle || page == TestScene.memoryBottom ||
       page == TestScene.memoryCombined || page == TestScene.memoryFlat;
-  final hasBar = titled && page != TestScene.memoryTitle;
+  final hasBar = !many && titled && page != TestScene.memoryTitle;
   final hasList = page != TestScene.memoryEmpty;
   final content = hasList
       ? cards > 0 && cards < 1200 && scene.scrolls.any((n) => n.scroll!.extent.height > viewport.height)
       : cards == 0 && scene.scrolls.isEmpty && nodes.any((n) => n.kind == NodeKind.color && _bounds(n).width > 0);
   check('content', content && gate.shows('Cards') == titled && gate.shows('Browse') == hasBar &&
-      gate.shows('Close card') == sheet, 'cards=$cards nodes=${nodes.length} size=${view.physicalSize} dpr=${view.devicePixelRatio}');
+      gate.shows('Close card') == sheet && gate.shows('1,200 cards') == many, 'cards=$cards nodes=${nodes.length} size=${view.physicalSize} dpr=${view.devicePixelRatio}');
 
   final surfaces = nodes.where((n) => n.glass != null && n.visibleOpacity > 0 && viewport.overlaps(_bounds(n)));
   final materials = surfaces.where((n) => n.glass!.isMaterial).length;
   final glass = surfaces.length - materials;
-  final wantMaterial = page == TestScene.memoryMaterial || page == TestScene.memoryBottom || page == TestScene.memoryCombined;
+  final wantMaterial = many || page == TestScene.memoryMaterial || page == TestScene.memoryBottom || page == TestScene.memoryCombined;
   final wantGlass = page == TestScene.memoryGlass || page == TestScene.memoryCombined;
   final live = page == TestScene.memoryLiveSheet;
-  check('backdrop', materials == (wantMaterial ? 1 : 0) && glass == (wantGlass ? 2 : 0) &&
+  final fullBar = !many || (materials == 1 &&
+      (_bounds(surfaces.singleWhere((n) => n.glass!.isMaterial)).width - _bounds(scene.scrolls.single).width).abs() < 1);
+  check('backdrop', materials == (wantMaterial ? 1 : 0) && glass == (many ? 6 : wantGlass ? 2 : 0) && fullBar &&
       profile.controlBlurs == materials + glass && (profile.liveBlurs > 0) == live &&
       (profile.glassBytes > 0) == (page == TestScene.memorySheet),
       'material=$materials glass=$glass controlBlurs=${profile.controlBlurs} livePaints=${profile.liveBlurs} sheetBytes=${profile.glassBytes}');

@@ -31,6 +31,7 @@ figures are external observations. DONE only confirms the requested scene.
 | `mem-glass` | Two 48 pt round glass buttons over the list | `mem-material`, `mem-list` |
 | `mem-bottom` | Title and one bottom toolbar action with a material | `mem-title` |
 | `mem-combined` | Title, both round glass buttons and bottom action | `mem-bottom`, `mem-glass` |
+| `mem-controls` | Title, full-width material count bar, one floating button and a row of five glass buttons | `mem-combined`, `mem-flat` |
 | `mem-flat` | Same title and actions with solid fills and a bottom inset | `mem-combined` |
 | `mem-edge` | Soft scroll edge under a 48 pt bottom inset | `mem-list` |
 | `mem-layer` | 48 pt square group with overlapping translucent content | `mem-list` |
@@ -45,8 +46,8 @@ The layers line reports scroll edge nodes and compositing group bounds in
 points. Driver allocations and multisample storage can differ from these
 counts. Use a new process even when the previous page looked empty.
 
-Expect three control blurs on `mem-combined` with zero live paints.
-Scroll until the title collapses. Text and
+Expect three control blurs on `mem-combined` and seven on `mem-controls`,
+with zero live paints on both. Scroll until the title collapses. Text and
 icons should continue moving behind the glass as the scrollbar fades.
 On `mem-combined`, tap **Browse**, go back and check the scroll position.
 For comparisons, measure process, main and raster CPU time per displayed
