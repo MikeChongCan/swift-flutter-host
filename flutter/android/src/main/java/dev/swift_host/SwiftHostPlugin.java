@@ -34,7 +34,7 @@ public final class SwiftHostPlugin implements FlutterPlugin, ActivityAware {
   private Transfers transfers;
   private SystemGestureExclusions systemGestures;
   private Keyboard keyboard;
-  private final SceneState sceneState = new SceneState();
+  private SceneState sceneState = new SceneState();
 
   @Nullable static SceneState activeScene() {
     return selected == null ? null : selected.sceneState;
@@ -171,6 +171,9 @@ public final class SwiftHostPlugin implements FlutterPlugin, ActivityAware {
     if (activity != null) {
       activity.removeOnSaveStateListener(sceneState);
       activity.removeOnNewIntentListener(sceneState);
+      // The next activity on a cached engine is a new visit, not a rotation.
+      // Its bundle (if any) must win over the previous visit's SceneStorage.
+      if (!comesBack && activity.getActivity().isFinishing()) sceneState = new SceneState();
     }
     activity = null;
   }

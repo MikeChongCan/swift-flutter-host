@@ -3,10 +3,15 @@ import java.security.MessageDigest
 
 plugins { id("com.android.library") }
 
+// A native application already owns backup policy, startup and entry points.
+val screenOnly = providers.gradleProperty("swiftHostScreenOnly").orNull == "true"
 android {
     namespace = "dev.swift_host"
     compileSdk = 36
-    defaultConfig { minSdk = 28 }
+    defaultConfig {
+        minSdk = 28
+        if (screenOnly) consumerProguardFiles("screen.pro")
+    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -14,6 +19,11 @@ android {
 }
 
 androidComponents {
+    // The generated Flutter module can expose the legacy Gradle accessor,
+    // whose source set type is different from the AGP 9 implementation.
+    if (screenOnly) finalizeDsl { library ->
+        library.sourceSets.getByName("main").manifest.srcFile("src/screen/AndroidManifest.xml")
+    }
     onVariants { variant ->
         // Flutter can create a debuggable profile variant. Only debug compiles the override loader.
         if (variant.buildType != "debug") {
@@ -34,7 +44,7 @@ dependencies {
 
 // WorkManager adds boot receivers, a startup provider and permissions to the
 // final APK. Keep both bridges out of existing foreground-only projects.
-val transfers = providers.gradleProperty("swiftHostBackgroundTransfers").orNull != "false"
+val transfers = providers.gradleProperty("swiftHostBackgroundTransfers").orNull?.toBoolean() ?: !screenOnly
 val scheduledTasks = providers.gradleProperty("swiftHostBackgroundTasks").orNull?.toBoolean() ?: transfers
 if (transfers || scheduledTasks) {
     dependencies {
