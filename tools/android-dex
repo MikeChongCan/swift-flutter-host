@@ -21,6 +21,7 @@ TRANSFER = "dev.swift_host.BackgroundTransferWorker"
 TASK_BRIDGE = "dev.swift_host.BackgroundTasks"
 TASK_WORKER = "dev.swift_host.BackgroundTaskWorker"
 OCR = "dev.swift_host.OfflineText"
+REGISTRANT = "io.flutter.plugins.GeneratedPluginRegistrant"
 
 
 def sdk_tool(name, pattern):
@@ -126,6 +127,9 @@ def check(manifest, classes, *, transfers=False, tasks=False, foreground_only=Fa
             constructors["androidx.work.ArrayCreatingInputMerger"] = ()
     if ocr or OCR in classes:
         methods[OCR] = ("call", ("java.lang.String", "org.json.JSONObject", "byte[]"), "byte[]")
+    if any(meta.get(ANDROID + "name") == "flutterProjectType" and meta.get(ANDROID + "value") == "module"
+           for meta in manifest.findall("application/meta-data")):
+        methods[REGISTRANT] = ("registerWith", ("io.flutter.embedding.engine.FlutterEngine",), "void")
 
     def parameters(method):
         return tuple(p.attrib["type"] for p in method.findall("parameter"))
@@ -144,7 +148,10 @@ def check(manifest, classes, *, transfers=False, tasks=False, foreground_only=Fa
         cls = classes.get(name)
         if cls is None:
             errors.append(f"missing DEX class {name}")
+        elif name == REGISTRANT and cls.get("visibility") != "public":
+            errors.append(f"{name} must be public for FlutterEngine")
         elif not any(m.get("name") == method and m.get("static") == "true" and m.get("visibility") != "private"
+                     and (name != REGISTRANT or m.get("visibility") == "public")
                      and parameters(m) == params and m.get("return") == result for m in cls.findall("method")):
             errors.append(f"missing accessible static {result} {name}.{method}({', '.join(params)})")
     if errors:

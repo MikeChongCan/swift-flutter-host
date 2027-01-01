@@ -85,6 +85,22 @@ class DexTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unexpected " + tool["WORK"]):
             check(self.app, self.classes, foreground_only=True)
 
+    def test_module_needs_the_public_registration_method_after_shrinking(self):
+        android, name = tool["ANDROID"], tool["REGISTRANT"]
+        ET.SubElement(self.components, "meta-data", {android + "name": "flutterProjectType", android + "value": "module"})
+        with self.assertRaisesRegex(ValueError, name):
+            check(self.app, self.classes)
+        cls = self.classes[name] = concrete()
+        method = ET.SubElement(cls, "method", name="registerWith", static="true", visibility="public")
+        method.set("return", "void")
+        ET.SubElement(method, "parameter", type="io.flutter.embedding.engine.FlutterEngine")
+        check(self.app, self.classes)
+        for element in (method, cls):
+            element.set("visibility", "package")
+            with self.assertRaisesRegex(ValueError, name):
+                check(self.app, self.classes)
+            element.set("visibility", "public")
+
     def test_scheduler_without_transfers(self):
         with self.assertRaisesRegex(ValueError, "Startup metadata"):
             check(self.app, self.classes, tasks=True)
