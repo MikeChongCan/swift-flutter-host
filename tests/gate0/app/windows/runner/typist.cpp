@@ -130,11 +130,11 @@ void Typist::OnCall(const Call& call, std::unique_ptr<Result> result) {
       ::ShowWindow(window_, SW_RESTORE);
     }
     result->Success();
-  } else if (name == "cover") {
-    ::ShowWindow(window_, SW_MINIMIZE);
+  } else if (name == "cover" || name == "hide") {
+    ::ShowWindow(window_, name == "hide" ? SW_HIDE : SW_MINIMIZE);
     ::SetTimer(window_, kRestore, static_cast<UINT>(std::get<int32_t>(*call.arguments())), [](HWND window, UINT, UINT_PTR id, DWORD) {
       ::KillTimer(window, id);
-      ::ShowWindow(window, SW_RESTORE);
+      ::ShowWindow(window, ::IsIconic(window) ? SW_RESTORE : SW_SHOW);
     });
     result->Success();
   } else if (name == "script") {

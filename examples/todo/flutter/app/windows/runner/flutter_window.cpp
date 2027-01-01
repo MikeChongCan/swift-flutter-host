@@ -53,6 +53,13 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               LPARAM const lparam) noexcept {
   // Give Flutter, including plugins, an opportunity to handle window messages.
   if (flutter_controller_) {
+    // Flutter tracks both HWNDs. Hiding the parent without resizing it leaves
+    // the child registered as visible unless it gets the same notification.
+    if (message == WM_SHOWWINDOW) {
+      const auto view = flutter_controller_->view()->GetNativeWindow();
+      flutter_controller_->engine()->ProcessExternalWindowMessage(
+          view, message, wparam, lparam);
+    }
     std::optional<LRESULT> result =
         flutter_controller_->HandleTopLevelWindowProc(hwnd, message, wparam,
                                                       lparam);

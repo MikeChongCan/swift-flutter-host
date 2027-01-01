@@ -328,7 +328,7 @@ class Gate {
   static Future<String?> cold() async => Platform.isWindows ? Platform.environment['COLD'] : await _channel.invokeMethod<String>('cold');
 
   Future<String> info() async => await _channel.invokeMethod<String>('info') ?? '';
-  Future<void> cover(Duration time) => _channel.invokeMethod('cover', time.inMilliseconds);
+  Future<void> cover(Duration time, {bool hideWindow = false}) => _channel.invokeMethod(hideWindow ? 'hide' : 'cover', time.inMilliseconds);
   Future<void> platform(String method) => _channel.invokeMethod(method);
 
   /// Android: the last two starts and ends of engines, in their real order.

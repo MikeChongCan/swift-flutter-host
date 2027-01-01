@@ -233,23 +233,29 @@ Future<void> hidden() async {
   );
 }
 
-/// Check 3: an animation after 20 idle seconds, or one requested while minimized.
-Future<void> animationAfterIdle({bool minimize = false}) async {
-  final name = minimize ? '3j-animation-on-restore' : '3g-animation-after-idle';
+enum AnimationStart { idle, minimized, hidden }
+
+/// Check 3: an animation after 20 idle seconds, or one requested while the window is out of view.
+Future<void> animationAfterIdle({AnimationStart start = AnimationStart.idle}) async {
+  final name = switch (start) {
+    AnimationStart.idle => '3g-animation-after-idle',
+    AnimationStart.minimized => '3j-animation-on-restore',
+    AnimationStart.hidden => '3k-animation-on-show',
+  };
   if (gate.isTrial) {
     gate.log('GATE G0 info $name not run: no screen');
     return;
   }
   await gate.show(TestScene.life);
-  if (minimize) {
+  if (start != AnimationStart.idle) {
     // Longer than the animation timeout. No request for a frame can work while hidden.
-    await gate.cover(const Duration(seconds: 5));
+    await gate.cover(const Duration(seconds: 5), hideWindow: start == AnimationStart.hidden);
     await wait(500);
   } else {
     await wait(20000);
   }
   final hidden = Platform.isWindows && WidgetsBinding.instance.lifecycleState == AppLifecycleState.hidden;
-  if (minimize && !hidden) {
+  if (start != AnimationStart.idle && !hidden) {
     gate.check(name, false, 'expected hidden, got ${WidgetsBinding.instance.lifecycleState}');
     return;
   }
