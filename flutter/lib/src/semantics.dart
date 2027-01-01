@@ -232,7 +232,7 @@ class SpokenElement {
       for (final (label, value, _) in details.customContent) {
         final message = [label, value].where((part) => part.trim().isNotEmpty).join(', ');
         if (message.isNotEmpty) {
-          named.putIfAbsent(CustomSemanticsAction(label: message), () => () => AnnouncementRequest(message).perform());
+          named.putIfAbsent(CustomSemanticsAction(label: message), () => () => AnnouncementRequest(message).perform(host));
         }
       }
     }

@@ -224,6 +224,7 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
   final bool _background;
   static const _tasks = MethodChannel('dev.swift_host/tasks');
   final Scene scene;
+  Future<void> Function(String, bool)? onScreenMessage;
   late final transfers = TransferController(this);
   late final systemGestures = SystemGestureExclusions((message) {
     if (_isClosed || scene.reports.contains(message)) return;
@@ -279,13 +280,19 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
   final _waiting = Queue<void Function()>();
 
   /// Checks the threads and shows a scene of the library. Throws if Swift cannot run here. `images`: what `Image("name")` finds.
-  static SwiftHost attach(NativeLibrary native, {int scene = 0, ImageCatalog images = ImageCatalog.empty}) {
+  static SwiftHost attach(
+    NativeLibrary native, {
+    int scene = 0,
+    ImageCatalog images = ImageCatalog.empty,
+    Future<void> Function(String, bool)? onScreenMessage,
+    Pointer<NativeRecord> Function(Pointer<AttachInfo>)? attachScreen,
+  }) {
     SwiftHostBinding.ensureInitialized();
     _checkThreads(native);
     // One view graph per isolate: a new one ends the one before.
     SwiftHostBinding.host?.close();
-    final host = SwiftHost._(native, images);
-    host._attach(scene);
+    final host = SwiftHost._(native, images)..onScreenMessage = onScreenMessage;
+    host._attach(scene, attachScreen: attachScreen);
     return host;
   }
 
@@ -312,7 +319,7 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
-  void _attach(int scene) {
+  void _attach(int scene, {Pointer<NativeRecord> Function(Pointer<AttachInfo>)? attachScreen}) {
     final binding = WidgetsBinding.instance;
     _port = RawReceivePort((Object? _) => drain());
     _measure = NativeCallable<MeasureNative>.isolateLocal(measureText, exceptionalReturn: 2);
@@ -344,7 +351,7 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
       ..images = images
       ..imagesLength = list.length;
     try {
-      _call(() => native.attach(info));
+      _call(() => (attachScreen ?? native.attach)(info));
     } catch (_) {
       _isClosed = true;
       _timer?.cancel();
@@ -386,6 +393,7 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
   void close() {
     if (_isClosed) return;
     _isClosed = true;
+    onScreenMessage = null;
     if (_standalone) {
       _standaloneViews.clear();
       _advertiseBack();
@@ -606,6 +614,8 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
     return handled ? KeyEventResult.handled : ignored;
   }
 
+  void updateScreen(String json) => _textEvent(-76, 0, 0, 0, 0, json);
+
   bool transferEvent(int phase, int node, Offset point, String data) =>
       _textEvent(-75, node, phase.toDouble(), point.dx, point.dy, data);
 
@@ -642,7 +652,7 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
 
   Future<void> _perform(ServiceRequest request) async {
     try {
-      if (await request.perform()) return;
+      if (await request.perform(this)) return;
       if (!scene.reports.contains(request.name)) native.log('unsupported ${request.name} on ${defaultTargetPlatform.name}');
       _report(request.name);
     } catch (error) {

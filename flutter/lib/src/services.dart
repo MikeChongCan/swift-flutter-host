@@ -14,6 +14,8 @@ sealed class ServiceRequest {
     0 => HapticRequest(reader.u8()),
     1 => AnnouncementRequest(reader.string()),
     2 => DragOfferRequest(reader.string()),
+    3 => ScreenMessage(reader.string(), false),
+    4 => ScreenMessage(reader.string(), true),
     final kind => throw FormatException('unknown service $kind'),
   };
 
@@ -21,7 +23,7 @@ sealed class ServiceRequest {
   String get name;
 
   /// False: this platform cannot do it. Flutter itself says nothing then.
-  Future<bool> perform();
+  Future<bool> perform(SwiftHost host);
 }
 
 class HapticRequest extends ServiceRequest {
@@ -43,7 +45,7 @@ class HapticRequest extends ServiceRequest {
   String get name => 'sensoryFeedback';
 
   @override
-  Future<bool> perform() async {
+  Future<bool> perform(SwiftHost host) async {
     if (defaultTargetPlatform != TargetPlatform.android && defaultTargetPlatform != TargetPlatform.iOS) return false;
     await _play[kind]();
     return true;
@@ -59,7 +61,7 @@ class AnnouncementRequest extends ServiceRequest {
 
   /// Android calls such messages outdated and asks for live regions, but its screen reader says them. Without a screen reader nothing happens.
   @override
-  Future<bool> perform() async {
+  Future<bool> perform(SwiftHost host) async {
     final view = WidgetsBinding.instance.platformDispatcher.views.first;
     await SemanticsService.sendAnnouncement(view, message, TextDirection.ltr);
     return true;
@@ -74,5 +76,23 @@ class DragOfferRequest extends ServiceRequest {
   String get name => 'drag and drop across apps';
 
   @override
-  Future<bool> perform() async => await SwiftHostBinding.host?.transfers.offer(encoded) ?? false;
+  Future<bool> perform(SwiftHost host) async => host.transfers.offer(encoded);
+}
+
+/// Delivered by the host that owns the batch, even on a reused engine.
+class ScreenMessage extends ServiceRequest {
+  const ScreenMessage(this.json, this.finished);
+  final String json;
+  final bool finished;
+
+  @override
+  String get name => 'Swift screen message';
+
+  @override
+  Future<bool> perform(SwiftHost host) async {
+    final reply = host.onScreenMessage;
+    if (reply == null) return false;
+    await reply(json, finished);
+    return true;
+  }
 }
