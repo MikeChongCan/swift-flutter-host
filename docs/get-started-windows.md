@@ -27,7 +27,7 @@ With a prebuilt archive, Swift compiles only your app's code. See [Prebuilt fram
 
 3. Create a Swift package whose `Package.swift` produces a `.dynamic` library and does **not** list `swift-flutter-host` as a dependency:
 
-   ```swift
+   ```swift title="Package.swift"
    // swift-tools-version: 6.2
    import PackageDescription
 

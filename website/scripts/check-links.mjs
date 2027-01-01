@@ -45,6 +45,15 @@ function checkCodeBlocks(html, rel, errors) {
     .replace(/<!--[\s\S]*?-->/g, '')
     .replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi, '');
 
+  // Expressive Code can mistake a Swift tools version for a file name and
+  // remove the directive from the snippet that the Copy button gives users.
+  for (const [, code] of stripped.matchAll(/\bdata-code="([^"]*)"/g)) {
+    const isManifest = code.includes('import PackageDescription') && code.includes('let package = Package(');
+    if (isManifest && !code.startsWith('// swift-tools-version:')) {
+      errors.push(`${rel}: copied Package.swift is missing its Swift tools version`);
+    }
+  }
+
   const divStack = [];
   let ecDepth = 0;
   let inPre = false;

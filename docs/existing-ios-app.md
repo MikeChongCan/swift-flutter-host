@@ -28,7 +28,7 @@ The example uses a shared Swift package with one target, `AppViews`, whose
    For the published v0.3.0 archive follow the
    [single-table instructions](string-catalogs.md#one-table-with-v030).
 
-```swift
+```swift title="Package.swift"
 // swift-tools-version: 6.2
 import PackageDescription
 

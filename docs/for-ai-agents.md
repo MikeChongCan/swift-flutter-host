@@ -65,7 +65,7 @@ For a port, follow [An existing iOS app](existing-ios-app.md#android-bridge-pack
 
 Do **not** declare a dependency on `swift-flutter-host`; `framework/tools/android-swift` adds the prebuilt modules via `--toolset`.
 
-```swift
+```swift title="Package.swift"
 // swift-tools-version: 6.2
 import PackageDescription
 
