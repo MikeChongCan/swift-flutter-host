@@ -574,6 +574,10 @@ jobs:
             echo "error: Hello retained the add-to-app screen transport" >&2
             exit 1
           fi
+          if unzip -p "$apk" lib/arm64-v8a/libapp.so | LC_ALL=C grep -aF '_KeyboardButton' >/dev/null; then
+            echo "error: Android Hello retained the Windows keyboard traversal widgets" >&2
+            exit 1
+          fi
       - name: Link and package the x86_64 and ARMv7 archive consumers
         shell: bash
         run: |

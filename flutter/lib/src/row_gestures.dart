@@ -1,12 +1,12 @@
 import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 
 import 'host.dart';
+import 'platform.dart';
 import 'scene.dart';
 import 'scroll.dart';
 
@@ -237,7 +237,7 @@ class _RowRecognizer extends OneSequenceGestureRecognizer {
           (swipe.gesture!.isOpen || swipe.gesture!.canSwipe(delta.dx))) {
         _claim(swipe, _Phase.swipeStart);
         if (_target != null) _send(swipe, _Phase.swipeUpdate);
-      } else if (event.kind == PointerDeviceKind.mouse && defaultTargetPlatform == TargetPlatform.windows &&
+      } else if (event.kind == PointerDeviceKind.mouse && isWindowsHost &&
           delta.dy.abs() > delta.dx.abs() && _close == null && _source == null &&
           row != null && _isCurrent(row) && row.gesture!.canMove) {
         // Mouse users scroll with the wheel and can drag a row immediately.

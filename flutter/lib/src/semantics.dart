@@ -7,6 +7,7 @@ import 'package:flutter/widgets.dart';
 
 import 'host.dart';
 import 'live_resources.dart';
+import 'platform.dart';
 import 'scene.dart';
 import 'services.dart';
 import 'text.dart';
@@ -358,7 +359,7 @@ List<SpokenElement> spokenElements(Scene scene) {
     for (final element in siblings) {
       element._order = order++;
       element._parentOrigin = parentOrigin;
-      if (element.children.isNotEmpty) number(element.children, element.rect.topLeft);
+      if (element.children.isNotEmpty) number(element.children, isWindowsHost ? element.rect.topLeft : Offset.zero);
     }
   }
   number(elements, Offset.zero);
@@ -794,7 +795,7 @@ class _RenderFieldStop extends _RenderReader with _StableAnnotations {
   void assembleSemanticsNode(SemanticsNode field, SemanticsConfiguration config, Iterable<SemanticsNode> children) {
     // A focus update can reuse the previous semantics transform. Always
     // derive the editor's position from paint, keeping Flutter's local clip.
-    if (defaultTargetPlatform == TargetPlatform.windows) {
+    if (isWindowsHost) {
       final origin = host.scene.spokenFields[node.id]?._parentOrigin;
       if (origin != null) {
         RenderObject? scene = parent;
@@ -928,7 +929,7 @@ class _RenderSceneSemantics extends _RenderReader {
       final result = used[id] = _nodes[id] ?? _SceneStop(showOnScreen: () => host.scene.nodes[id]?.reveal());
       // Windows AX adds every parent's rect origin as well as its transform.
       // Place each stop by transform alone, in its parent's coordinates.
-      if (defaultTargetPlatform == TargetPlatform.windows) {
+      if (isWindowsHost) {
         final offset = element.rect.topLeft - element._parentOrigin;
         result.rect = Offset.zero & element.rect.size;
         result.transform = Matrix4.translationValues(offset.dx, offset.dy, 0);
@@ -937,7 +938,7 @@ class _RenderSceneSemantics extends _RenderReader {
       }
       final inner = element.children.map(make).nonNulls.toList();
       final annotations = element._configuration(host, result, element._order);
-      if (keyboard && element.isKeyboardButton) {
+      if (isWindowsHost && keyboard && element.isKeyboardButton) {
         annotations.isFocused = element.node == _focusedButton;
       }
       result.updateWith(config: annotations, childrenInInversePaintOrder: inner);

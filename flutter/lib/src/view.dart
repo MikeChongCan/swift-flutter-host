@@ -18,6 +18,7 @@ import 'glass.dart';
 import 'host.dart';
 import 'hover.dart';
 import 'live_resources.dart';
+import 'platform.dart';
 import 'row_gestures.dart';
 import 'sheet_gestures.dart';
 import 'scene.dart';
@@ -100,7 +101,7 @@ class _SwiftViewState extends State<SwiftView> with WidgetsBindingObserver {
 
   Widget _buildScene(BuildContext context, MediaQueryData query) {
     final host = widget.host;
-    final windows = defaultTargetPlatform == TargetPlatform.windows && ModalRoute.of(context) == null;
+    final windows = isWindowsHost && ModalRoute.of(context) == null;
     final direction = Directionality.maybeOf(context) ?? host.platformDirection;
     bool dark() => host.scene.dark ?? query.platformBrightness == Brightness.dark;
     Color? background() => dark() && widget.background == const Color(0xFFFFFFFF) ? const Color(0xFF000000) : widget.background;
@@ -1407,7 +1408,7 @@ class SwiftTextFieldState extends State<SwiftTextField> implements TextSelection
                   // Windows. On touch platforms, exploration alone must
                   // leave the keyboard closed until activation.
                   onTap: _activateEditor,
-                  onDidGainAccessibilityFocus: defaultTargetPlatform == TargetPlatform.windows ? _activateEditor : null,
+                  onDidGainAccessibilityFocus: isWindowsHost ? _activateEditor : null,
                   child: _gestures.buildGestureDetector(behavior: HitTestBehavior.opaque, child: input),
                 )
               : IgnorePointer(child: input),

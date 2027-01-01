@@ -11,6 +11,7 @@ import 'package:flutter/widgets.dart';
 
 import 'image.dart';
 import 'native.dart';
+import 'platform.dart';
 import 'scene.dart';
 import 'services.dart';
 import 'system_gestures.dart';
@@ -948,7 +949,7 @@ class SwiftHost extends ChangeNotifier with WidgetsBindingObserver {
     // Windows can show and focus the window before Flutter starts listening.
     // If the first notification is hidden, Flutter has no previous state to
     // interpolate from, but the Swift scene attached as active.
-    if (defaultTargetPlatform == TargetPlatform.windows && _phase == 0 && state == AppLifecycleState.hidden) {
+    if (isWindowsHost && _phase == 0 && state == AppLifecycleState.hidden) {
       _setPhase(1);
     }
     _setPhase(_phaseOf(state));
