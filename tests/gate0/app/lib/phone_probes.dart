@@ -12,6 +12,7 @@ import 'package:swift_host/swift_host.dart';
 import 'gate.dart';
 import 'outline_probe.dart';
 
+part 'graphics_memory.dart';
 part 'stress.dart';
 part 'stress_links.dart';
 part 'stress_containers.dart';
@@ -19,6 +20,8 @@ part 'stress_drawing.dart';
 part 'stress_text.dart';
 
 final phoneProbes = <String, Future<void> Function()>{
+  for (final page in graphicsPages.entries)
+    page.key: () => _run(page.key, page.value, (host, check) => checkGraphicsPage(page.value, host, check), profile: SceneProfile()),
   'semantics-idle': () => _run('semantics-idle', TestScene.semanticsIdle, _semanticsIdle),
   'stress-links': () => _stress('stress-links', TestScene.stressLinks, _stressLinks),
   'stress-grid': () => _stress('stress-grid', TestScene.stressGrid, _stressGrid),
@@ -42,7 +45,7 @@ final phoneProbes = <String, Future<void> Function()>{
 
 typedef _Check = void Function(String, bool, Object);
 
-Future<void> _run(String name, TestScene scene, Future<void> Function(SwiftHost, _Check) body) async {
+Future<void> _run(String name, TestScene scene, Future<void> Function(SwiftHost, _Check) body, {SceneProfile? profile}) async {
   gate.result.value = '';
   var passed = 0, total = 0;
   void check(String step, bool ok, Object details) {
@@ -52,7 +55,7 @@ Future<void> _run(String name, TestScene scene, Future<void> Function(SwiftHost,
   }
 
   try {
-    await body(await gate.show(scene), check);
+    await body(await gate.show(scene, profile: profile), check);
   } catch (error) {
     check('run', false, error);
   } finally {

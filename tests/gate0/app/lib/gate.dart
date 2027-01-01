@@ -12,7 +12,7 @@ import 'package:swift_host/swift_host.dart';
 import 'missing.dart';
 import 'verdict.dart';
 
-enum TestScene { texts, life, deep, fields, look, services, notify, foundation, activities, media, session2, sheet, sheetNoDate, sheetPlain, longList, audioAuthentication, restoration, transfers, fieldBounds, largeTitle, lazyRows, lazyList, rowActions, menuNavigation, maskBounds, backgroundTask, sectionHeader, stressGrid, stressChart, stressMap, stressChat, stressEditor, stressSheets, stressTabs, stressRotation, restorationEntries, outline, stressLinks, picker, semanticsIdle, lateKeyboard }
+enum TestScene { texts, life, deep, fields, look, services, notify, foundation, activities, media, session2, sheet, sheetNoDate, sheetPlain, longList, audioAuthentication, restoration, transfers, fieldBounds, largeTitle, lazyRows, lazyList, rowActions, menuNavigation, maskBounds, backgroundTask, sectionHeader, stressGrid, stressChart, stressMap, stressChat, stressEditor, stressSheets, stressTabs, stressRotation, restorationEntries, outline, stressLinks, picker, semanticsIdle, lateKeyboard, memoryEmpty, memoryList, memoryTitle, memoryMaterial, memoryEdge, memoryLayer, memoryFull, memoryGlass, memoryBottom, memorySheet, memoryLiveSheet, memoryCombined, memoryFlat }
 
 typedef StartSourcesNative = Pointer<NativeRecord> Function(Int32, Int32, Double, Int32);
 typedef StartSources = Pointer<NativeRecord> Function(int, int, double, int);
@@ -172,9 +172,10 @@ class Gate {
   SessionStats session() => native.sessionStats();
 
   /// Shows a scene in a new session and waits until it is painted.
-  Future<SwiftHost> show(TestScene scene, {ImageCatalog images = ImageCatalog.empty}) async {
+  Future<SwiftHost> show(TestScene scene, {ImageCatalog images = ImageCatalog.empty, SceneProfile? profile}) async {
     close();
     final host = SwiftHost.attach(native, scene: scene.index, images: images);
+    host.scene.profile = profile;
     shown.value = host;
     await frame();
     await frame();

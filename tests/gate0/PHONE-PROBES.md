@@ -10,6 +10,39 @@ adb logcat -v brief GATE:I '*:S'
 
 After `DONE`, stop logcat and repeat with `probe=mask-bounds`, `probe=menu-navigation`, `probe=row-actions`, `probe=outline`, `probe=large-title`, `probe=lazy-rows` and `probe=lazy-list` in turn. For the speed APK, use `dev.gate.gate0.speed/dev.gate.gate0.MainActivity` as the component.
 
+## Graphics memory
+
+Start each `cold` name in a **fresh process** on the same device, orientation,
+display resolution and theme. Keep the page visible. Expect `GATE <name> DONE 4/4`
+with no FAIL. The four checks cover content, backdrop type, effect layers and
+four consecutive quiet host frames. The page stays mounted after DONE. Sample
+`dumpsys meminfo dev.gate.gate0` after DONE and again at 5 and 10 seconds,
+without a screenshot, scroll or tap. Keep TOTAL PSS, Graphics, EGL mtrack,
+GL mtrack and Gfx dev. Compare differences across several starts. The memory
+figures are external observations. DONE only confirms the requested scene.
+
+| Name | What stays on screen | Compare with |
+| --- | --- | --- |
+| `mem-empty` | A solid Swift view | Empty host |
+| `mem-list` | Plain list with 1,200 cards | `mem-empty` |
+| `mem-title` | List in a navigation stack with a large title | `mem-list` |
+| `mem-material` | One 48 pt round material over the list | `mem-list` |
+| `mem-glass` | Two 48 pt round glass buttons over the list | `mem-material`, `mem-list` |
+| `mem-bottom` | Title and one bottom toolbar action with a material | `mem-title` |
+| `mem-combined` | Title, both round glass buttons and bottom action | `mem-bottom`, `mem-glass` |
+| `mem-flat` | Same title and actions with solid fills and a bottom inset | `mem-combined` |
+| `mem-edge` | Soft scroll edge under a 48 pt bottom inset | `mem-list` |
+| `mem-layer` | 48 pt square group with overlapping translucent content | `mem-list` |
+| `mem-full` | Same group covering the available page | `mem-layer` |
+| `mem-sheet` | Medium sheet over the list with a cached backdrop | `mem-list` |
+| `mem-live-sheet` | Same sheet over a list and text field, forcing a live backdrop | `mem-sheet` |
+
+The backdrop line reports the number of visible materials and glass surfaces,
+cumulative live blur paints during opening and the RGBA bytes of the retained
+sheet image. The layers line reports scroll edge nodes and compositing group
+bounds in points. Driver allocations and multisample storage can differ from
+these counts. Use a new process even when the previous page looked empty.
+
 ## `late-keyboard`
 
 Use an Android 11 or later phone with a software keyboard enabled. Each VIEW opens **Draft** through SwiftUI's `onOpenURL`. Only that handler sets `@FocusState`. The probe checks the focused editor and reads `WindowInsets.Type.ime()` from the window. A caret alone cannot pass. Expect `focus PASS`, `ime PASS visible=true` and `GATE late-keyboard DONE 2/2` within five seconds of each start.
