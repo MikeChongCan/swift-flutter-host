@@ -126,9 +126,11 @@ void main() {
 
     check(Offset.zero);
     final root = tester.getSemantics(find.byType(SwiftView));
-    root.owner!.performAction(_fieldGeometry(binding).id, SemanticsAction.tap);
+    // Flutter's Windows delegate sends this for UI Automation SetFocus.
+    root.owner!.performAction(_fieldGeometry(binding).id, SemanticsAction.didGainAccessibilityFocus);
     await tester.pump();
     await tester.pump();
+    expect(tester.widget<EditableText>(find.byType(EditableText)).focusNode.hasFocus, isTrue);
     check(Offset.zero);
     final moved = Writer()..op(3, 2)..f32s([40, 50, 200, 150]);
     library.batch(moved.batch());

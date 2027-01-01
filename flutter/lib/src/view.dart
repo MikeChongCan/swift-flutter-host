@@ -1123,6 +1123,12 @@ class SwiftTextFieldState extends State<SwiftTextField> implements TextSelection
   int get _id => widget.node.id;
   bool get _isInScene => identical(widget.host.scene.nodes[_id], widget.node);
 
+  void _activateEditor() {
+    if (_isInScene && widget.host.scene.canFocus(widget.node)) {
+      editableTextKey.currentState?.requestKeyboard();
+    }
+  }
+
   @override
   void initState() {
     super.initState();
@@ -1397,13 +1403,11 @@ class SwiftTextFieldState extends State<SwiftTextField> implements TextSelection
           },
           child: content.isEnabled
               ? Semantics(
-                  // The selection detector handles pointer taps. An accessibility
-                  // activation has no tap position and must open the editor too.
-                  onTap: () {
-                    if (_isInScene && widget.host.scene.canFocus(widget.node)) {
-                      editableTextKey.currentState?.requestKeyboard();
-                    }
-                  },
+                  // UI Automation SetFocus sends accessibility focus on
+                  // Windows. On touch platforms, exploration alone must
+                  // leave the keyboard closed until activation.
+                  onTap: _activateEditor,
+                  onDidGainAccessibilityFocus: defaultTargetPlatform == TargetPlatform.windows ? _activateEditor : null,
                   child: _gestures.buildGestureDetector(behavior: HitTestBehavior.opaque, child: input),
                 )
               : IgnorePointer(child: input),
