@@ -111,7 +111,7 @@ class SpokenElement {
   SpokenElement(this.node, this.rect);
   final SceneNode node;
   double _order = 0;
-  Offset _groupOrigin = Offset.zero;
+  Offset _parentOrigin = Offset.zero;
 
   /// In the scene. Of a hidden one: where it would be.
   final Rect rect;
@@ -354,11 +354,11 @@ bool canMoveSpokenElement(SceneNode node) {
 List<SpokenElement> spokenElements(Scene scene) {
   final elements = _Reader().read(scene.root);
   var order = 0.0;
-  void number(List<SpokenElement> siblings, Offset origin) {
+  void number(List<SpokenElement> siblings, Offset parentOrigin) {
     for (final element in siblings) {
       element._order = order++;
-      element._groupOrigin = origin;
-      number(element.children, element.rect.topLeft);
+      element._parentOrigin = parentOrigin;
+      if (element.children.isNotEmpty) number(element.children, element.rect.topLeft);
     }
   }
   number(elements, Offset.zero);
@@ -792,12 +792,18 @@ class _RenderFieldStop extends _RenderReader with _StableAnnotations {
 
   @override
   void assembleSemanticsNode(SemanticsNode field, SemanticsConfiguration config, Iterable<SemanticsNode> children) {
+    // A focus update can reuse the previous semantics transform. Always
+    // derive the editor's position from paint, keeping Flutter's local clip.
     if (defaultTargetPlatform == TargetPlatform.windows) {
-      // The editor is laid out in the scene, but its Windows accessibility
-      // parent can be a group inside that scene. Keep its own scale and clip.
-      final origin = host.scene.spokenFields[node.id]?._groupOrigin ?? Offset.zero;
-      if (origin != Offset.zero) {
-        field.transform = Matrix4.translationValues(-origin.dx, -origin.dy, 0)..multiply(node.toScene);
+      final origin = host.scene.spokenFields[node.id]?._parentOrigin;
+      if (origin != null) {
+        RenderObject? scene = parent;
+        while (scene != null && scene is! _RenderSceneSemantics) {
+          scene = scene.parent;
+        }
+        if (scene != null) {
+          field.transform = Matrix4.translationValues(-origin.dx, -origin.dy, 0)..multiply(getTransformTo(scene));
+        }
       }
     }
     super.assembleSemanticsNode(field, config, children);
@@ -920,13 +926,12 @@ class _RenderSceneSemantics extends _RenderReader {
       final id = element.node.id;
       if (element.node.kind == NodeKind.textField) return fields[id];
       final result = used[id] = _nodes[id] ?? _SceneStop(showOnScreen: () => host.scene.nodes[id]?.reveal());
+      // Windows AX adds every parent's rect origin as well as its transform.
+      // Place each stop by transform alone, in its parent's coordinates.
       if (defaultTargetPlatform == TargetPlatform.windows) {
-        // Windows adds the parent's rect origin to each child. Use local
-        // rectangles and put the offset in the transform exactly once.
-        final offset = element.rect.topLeft - element._groupOrigin;
-        result
-          ..rect = Offset.zero & element.rect.size
-          ..transform = Matrix4.translationValues(offset.dx, offset.dy, 0);
+        final offset = element.rect.topLeft - element._parentOrigin;
+        result.rect = Offset.zero & element.rect.size;
+        result.transform = Matrix4.translationValues(offset.dx, offset.dy, 0);
       } else {
         result.rect = element.rect;
       }

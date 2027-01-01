@@ -83,6 +83,60 @@ _Geometry _fieldGeometry(_Binding binding, {bool hitTest = false, bool windows =
 
 void main() {
   final binding = _Binding();
+  testWidgets('Windows keeps nested editor and button hit tests aligned through focus and movement', (tester) async {
+    SwiftHostBinding.acceptTestBinding();
+    binding.nodes.clear();
+    tester.view..devicePixelRatio = 2..physicalSize = const Size(640, 480);
+    addTearDown(tester.view.reset);
+    final writer = Writer();
+    _field(writer, [30, 55, 130, 40], secure: false);
+    writer.node(2, 0, [20, 35, 200, 150], () {});
+    _name(writer, 2, 'Account', children: 2);
+    writer.node(3, 4, [10, 5, 100, 35], () => writer.u8(3));
+    _name(writer, 3, 'Save');
+    writer.node(4, 0, [5, 10, 280, 210], () {});
+    _name(writer, 4, 'Form', children: 2);
+    writer..children(2, [3, 1])..children(4, [2])..children(0, [4]);
+    final library = FakeLibrary(writer.batch());
+    final host = SwiftHost.attach(library);
+    addTearDown(host.close);
+    await tester.pumpWidget(SwiftView(host));
+
+    void check(Offset delta) {
+      // Windows AX adds each container's rect origin to its descendants.
+      // The transform must carry placement so Flutter hit testing agrees.
+      for (final hitTest in [false, true]) {
+        var transform = Matrix4.identity();
+        for (final name in ['Form', 'Account', 'Save']) {
+          final data = binding.nodes.values.singleWhere((node) => node[#label] == name);
+          final local = data[hitTest ? #hitTestTransform : #transform] as Float64List;
+          transform.multiply(Matrix4.fromFloat64List(local));
+          final rect = data[#rect] as Rect;
+          if (name == 'Save') {
+            expect(MatrixUtils.transformRect(transform, rect), const Rect.fromLTWH(35, 50, 100, 35).shift(delta));
+          } else {
+            expect(rect.topLeft, Offset.zero, reason: name);
+          }
+        }
+        final geometry = _fieldGeometry(binding, hitTest: hitTest);
+        expect(geometry.bounds, const Rect.fromLTWH(110, 200, 260, 80).shift(delta * 2));
+        expect(geometry.parentBounds, const Rect.fromLTWH(50, 90, 400, 300).shift(delta * 2));
+      }
+    }
+
+    check(Offset.zero);
+    final root = tester.getSemantics(find.byType(SwiftView));
+    root.owner!.performAction(_fieldGeometry(binding).id, SemanticsAction.tap);
+    await tester.pump();
+    await tester.pump();
+    check(Offset.zero);
+    final moved = Writer()..op(3, 2)..f32s([40, 50, 200, 150]);
+    library.batch(moved.batch());
+    host.frame();
+    await tester.pump();
+    check(const Offset(20, 15));
+  }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
+
   for (final secure in [false, true]) {
     testWidgets('Android field bounds follow the Flutter clip, focus and movement (secure=$secure)', (tester) async {
       SwiftHostBinding.acceptTestBinding();
