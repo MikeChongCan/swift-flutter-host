@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
-import {readFileSync, readdirSync, readlinkSync} from 'node:fs';
+import {readFileSync, readdirSync} from 'node:fs';
 import http from 'node:http';
 import https from 'node:https';
 import http2 from 'node:http2';
@@ -112,13 +112,9 @@ async function sample(milliseconds) {
     return {elapsed: performance.now() - start, cpu: (after - before) / 1e6, live};
 }
 
-function descriptors() {
-    const base = '/proc/' + child.pid + '/fd';
-    // Node uses Unix socket pairs for the child's standard I/O.
-    return readdirSync(base).filter(fd => Number(fd) > 2).map(fd => readlinkSync(base + '/' + fd));
-}
-
-const initial = new Set(descriptors());
+// Warm the session singleton and Dispatch before counting descriptors.
+await release([start(origin, 'warm')]);
+const base = await close();
 const idle = await sample(500);
 const baseline = 100 * idle.cpu / idle.elapsed;
 check(baseline < 10 && idle.live === 0, 'idle ' + baseline.toFixed(2) + '%');
@@ -202,16 +198,14 @@ await listen(network, address);
 await measure('same session after peer closure and outage', [start(endpoint, 'network')]);
 
 async function close() {
-    const [made, left] = await command('close').result;
-    const fds = descriptors();
-    const sockets = fds.filter(f => f.startsWith('socket:') && !initial.has(f)).length;
-    if (sockets) console.log('open before', [...initial], 'after', fds);
+    const [made, left, sockets] = await command('close').result;
+    const fds = readdirSync('/proc/' + child.pid + '/fd');
     check(made > 0 && left === 0 && sockets === 0, 'sources created ' + made + ', live ' + left +
           ', descriptors ' + fds.length + ', sockets ' + sockets);
     return fds.length;
 }
 
-const base = await close();
+assert.ok(await close() <= base);
 // Closing a cached TLS connection can call back into a session in deinit.
 if (http2Enabled) {
     for (let run = 0; run < 5; ++run) {
@@ -222,10 +216,10 @@ if (http2Enabled) {
 const runs = Number(process.env.STRESS_RUNS ?? 1);
 for (let i = 0; i < runs; ++i) {
     count = 0;
-    const [done, made, left] = await command('stress', origin + '/stress', 3000).result;
+    const [done] = await command('stress', origin + '/stress', 3000).result;
     const remaining = await close();
-    check(count === 9000 && done === count && left === 0 && remaining <= base,
-          'stress ' + (i + 1) + '/' + runs + ': ' + done + ' replies, ' + made + ' sources, ' + remaining + ' descriptors');
+    check(count === 9000 && done === count && remaining <= base,
+          'stress ' + (i + 1) + '/' + runs + ': ' + done + ' replies, ' + remaining + ' descriptors');
 }
 child.stdin.end();
 assert.equal((await once(child, 'exit'))[0], 0);

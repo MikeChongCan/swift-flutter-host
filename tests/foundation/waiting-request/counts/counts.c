@@ -2,14 +2,16 @@
 #include "Counts.h"
 #include <curl/curl.h>
 #include <dispatch/dispatch.h>
+#include <dirent.h>
 #include <dlfcn.h>
 #include <pthread.h>
 #include <stdlib.h>
+#include <sys/socket.h>
 #include <time.h>
 
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t released = PTHREAD_COND_INITIALIZER;
-static int created, live;
+static int created, live, disposed_sessions;
 
 static void disposed(void *context) {
     pthread_mutex_lock(&lock);
@@ -31,13 +33,42 @@ int created_sources(void) {
     return count;
 }
 
-int wait_for_release(void) {
+// The last source can disappear before the connection cache closes.
+// Wait for curl's disposal too, without sleeping between snapshots.
+CURLMcode curl_multi_cleanup(CURLM *multi) {
+    CURLMcode (*cleanup)(CURLM *) = dlsym(RTLD_NEXT, "curl_multi_cleanup");
+    CURLMcode code = cleanup(multi);
+    pthread_mutex_lock(&lock);
+    ++disposed_sessions;
+    pthread_cond_signal(&released);
+    pthread_mutex_unlock(&lock);
+    return code;
+}
+
+int open_connections(void) {
+    // Exclude the process's Unix sockets, including the test pipes.
+    DIR *directory = opendir("/proc/self/fd");
+    if (!directory) return -1;
+    int count = 0;
+    struct dirent *entry;
+    while ((entry = readdir(directory))) {
+        if (entry->d_name[0] == '.') continue;
+        int domain;
+        socklen_t size = sizeof domain;
+        if (!getsockopt(atoi(entry->d_name), SOL_SOCKET, SO_DOMAIN, &domain, &size) &&
+            (domain == AF_INET || domain == AF_INET6)) ++count;
+    }
+    closedir(directory);
+    return count;
+}
+
+int wait_for_release(int expected) {
     struct timespec end;
     clock_gettime(CLOCK_REALTIME, &end);
     end.tv_sec += 5;
     pthread_mutex_lock(&lock);
-    while (live && !pthread_cond_timedwait(&released, &lock, &end)) {}
-    int count = live;
+    while ((live || disposed_sessions < expected) && !pthread_cond_timedwait(&released, &lock, &end)) {}
+    int count = disposed_sessions == expected ? live : -1;
     pthread_mutex_unlock(&lock);
     return count;
 }

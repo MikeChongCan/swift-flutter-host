@@ -41,9 +41,10 @@ func stress(_ url: URL, batches: Int) {
     }
     precondition(all.wait(timeout: .now() + 10) == .success, "unfinished requests")
     finish(session, end)
-    report("stress \(batches * 3) \(created_sources()) \(wait_for_release())")
+    report("stress \(batches * 3)")
 }
 
+var closed: Int32 = 0
 var sessions: [String: (HostNet.URLSession, End)] = [:]
 var tasks: [String: URLSessionDataTask] = [:]
 
@@ -79,9 +80,12 @@ while let line = readLine() {
     case "close":
         tasks.removeAll()
         for (session, end) in sessions.values { finish(session, end) }
+        closed += Int32(sessions.count)
         sessions.removeAll()
-        report("\(id) \(created_sources()) \(wait_for_release())")
-    case "stress": stress(URL(string: args[2])!, batches: Int(args[3])!)
+        report("\(id) \(created_sources()) \(wait_for_release(closed)) \(open_connections())")
+    case "stress":
+        closed += 1
+        stress(URL(string: args[2])!, batches: Int(args[3])!)
     default: fatalError("Unknown command")
     }
 }
