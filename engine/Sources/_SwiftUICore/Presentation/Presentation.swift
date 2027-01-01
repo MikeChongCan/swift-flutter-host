@@ -680,6 +680,7 @@ struct PhoneSheet: View {
     @State var selected: PresentationDetent?
     @State var drag: CGFloat?
     @State var closing = false
+    @State var visit = 0
 }
 
 /// A sheet's toolbar items along its bottom edge, as macOS shows them: other items leading, then destructive,

@@ -39,10 +39,13 @@ public struct SheetDragAction {
 /// A sheet has one surface even while it changes height. Its content and any
 /// fields in it keep their identity across selection changes and drags.
 private struct SheetDragModifier: ViewModifier {
+    private enum Slide { case opening, idle, closing }
+
     let entry: PresentationEntry
     let openingDistance: CGFloat
     let pull: CGFloat
-    let setClosing: @MainActor (Bool) -> Void
+    let beginClosing: @MainActor () -> Void
+    let reopen: @MainActor () -> Void
     let expansion: CGFloat
     let glassRadius: CGFloat?
     let glassBottomRadius: CGFloat
@@ -91,17 +94,17 @@ private struct SheetDragModifier: ViewModifier {
         let fade = Animation.easeInOut(duration: 0.25)
         // iOS completes the current trip before starting the opposite one.
         // More binding changes while moving replace the queued destination.
-        var moving = entry.animatesOpening
+        var slide: Slide = entry.animatesOpening ? .opening : .idle
         var pending: (@MainActor () -> Void)?
         let open: @MainActor () -> Void = { [weak renderer, weak node, weak source, weak entry] in
             guard let renderer, let node, !node.isRemoved, let entry else { return }
-            moving = true
+            slide = .opening
             let matched = motion(for: entry, backend: renderer.backend)
             let initialPose = matched.map { RenderPresentation(effect: $0.effect, size: node.frame.size) }
             if matched?.source != nil { mark(matched, in: entry) }
             renderer.animateSurface(node, animation: matched != nil && matched?.source == nil ? fade : spring,
                                     clip: matched?.effect.clip, onArrival: { [weak entry] in
-                moving = false
+                slide = .idle
                 if let entry, matched?.source != nil { mark(nil, in: entry) }
                 if let finish = pending, entry?.slideSheet?(false, finish) != true { finish() }
             }) { [weak source] in
@@ -115,14 +118,21 @@ private struct SheetDragModifier: ViewModifier {
         entry.slideSheet = { [weak renderer, weak node, weak source] showing, completion in
             guard let renderer, let node, !node.isRemoved, node.handle != nil,
                   let source, !source.isDestroyed else { return false }
-            pending = showing ? nil : completion
-            guard !moving, !showing else { return true }
-            moving = true
+            if showing {
+                // A new visit can cancel a queued dismissal before the card
+                // starts leaving. In that case there is no exit to wait for.
+                if slide == .opening, pending != nil { source.value.reopen() }
+                pending = nil
+                return true
+            }
+            pending = completion
+            guard slide == .idle else { return true }
+            slide = .closing
             let card = source.value
             let matched = motion(for: card.entry, backend: renderer.backend, pull: card.pull)
             if matched?.source != nil { mark(matched, in: card.entry) }
             card.entry.holdingSheetContent?.setValue(true)
-            card.setClosing(true)
+            card.beginClosing()
             var target = RenderPresentation.identity
             if let matched {
                 target = RenderPresentation(effect: matched.effect, size: node.frame.size)
@@ -132,7 +142,7 @@ private struct SheetDragModifier: ViewModifier {
             renderer.animateSurface(node, animation: matched != nil && matched?.source == nil ? fade : spring,
                                     to: target, clip: matched?.effect.clip, reversesClip: true, onArrival: { [weak source] in
                 guard let source, !source.isDestroyed else { return }
-                moving = false
+                slide = .idle
                 let sheet = source.value
                 if matched?.source != nil { mark(nil, in: sheet.entry) }
                 sheet.entry.holdingSheetContent?.setValue(false)
@@ -140,7 +150,7 @@ private struct SheetDragModifier: ViewModifier {
                     pending = nil
                     finish()
                 } else {
-                    sheet.setClosing(false)
+                    sheet.reopen()
                     open()
                 }
             }) { .identity }
@@ -293,14 +303,17 @@ extension PhoneSheet {
                 case .automatic: .bottom
                 }
                 let entranceTravel = placement == .center ? (proxy.size.height + cardHeight) / 2 : cardHeight / scale
+                // The sliding surface survives a queued reopening. The editor
+                // and its toolbar belong to just one visit.
+                let page = _PhoneNavigationLevel(content: AnyView(_PresentationContent(entry: entry)),
+                                                 pop: nil, inlineByDefault: false).id(visit)
                 return ZStack(alignment: alignment) {
                     Color.black.opacity(stops.backgroundEnabled ? 0 : (environment.colorScheme == .dark ? 0.48 : 0.2))
                         .contentShape(Rectangle())
                         .onTapGesture { entry.interactiveDismiss() }
                         .allowsHitTesting(!stops.backgroundEnabled)
                         .accessibilityHidden(true)
-                    PhoneSheetSizingContent(entry: entry, content: AnyView(_PhoneNavigationLevel(
-                        content: AnyView(_PresentationContent(entry: entry)), pop: nil, inlineByDefault: false)), limit: sizingLimit)
+                    PhoneSheetSizingContent(entry: entry, content: AnyView(page), limit: sizingLimit)
                         // SheetExtent already sampled the motion. Keep the clip,
                         // scale and hit target in the same geometry on this frame.
                         .animation(nil) { content in
@@ -336,9 +349,11 @@ extension PhoneSheet {
                                 .scaleEffect(scale, anchor: .bottom)
                                 .frame(width: stops.width * scale, height: cardHeight, alignment: .bottom)
                                 .modifier(SheetDragModifier(entry: entry, openingDistance: entranceTravel, pull: pull,
-                                                            setClosing: { value in
-                                                                closing = value
-                                                                if !value { drag = nil }
+                                                            beginClosing: { closing = true },
+                                                            reopen: {
+                                                                closing = false
+                                                                drag = nil
+                                                                visit += 1
                                                             },
                                                             expansion: max(0, stops.largest.height - start),
                                                             glassRadius: glass ? radius * scale : nil,
