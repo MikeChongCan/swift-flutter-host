@@ -2,6 +2,7 @@
 # Exercise the add-to-app tools shipped in the same archive as Todo.
 set -euo pipefail
 framework=$(cd "$1" && pwd)
+lock=$PWD/flutter/module/pubspec.lock
 mkdir -p "$framework/examples"
 cp -R examples/add-to-app "$framework/examples/"
 cd "$framework"
@@ -9,6 +10,7 @@ app=examples/add-to-app
 
 # Flutter builds the AAR with Java 17. The Kotlin host uses Java 21.
 tools/android-screen
+cmp "$lock" flutter/module/pubspec.lock
 SWF_PREBUILT=1 SWF_ANDROID_LANGUAGES=en,zh tools/android-swift "$app/swift" "$app"
 export JAVA_HOME="$JAVA_HOME_21_X64"
 export PATH="$JAVA_HOME/bin:$PATH"
