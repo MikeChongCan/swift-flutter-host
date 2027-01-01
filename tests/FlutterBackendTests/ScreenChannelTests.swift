@@ -89,10 +89,12 @@ final class ScreenChannelTests: XCTestCase {
             info.metrics.pixel_ratio = 2
             info.metrics.font_scale = 1
             var received = [String]()
+            var updates = [String]()
             @MainActor func attach(_ json: String) -> Bool {
                 Array(json.utf8).withUnsafeBufferPointer { bytes in
                     attachSwiftScreen(&info, bytes.baseAddress!, Int32(bytes.count)) {
-                        (start: String, _: ScreenChannel<Int, Int, Int>) in
+                        (start: String, channel: ScreenChannel<Int, Int, Int>) in
+                        channel.onUpdate { updates.append("\(start) \($0)") }
                         received.append(start)
                         return Text(start)
                     } != nil
@@ -104,11 +106,16 @@ final class ScreenChannelTests: XCTestCase {
                 XCTAssertTrue(attach(#""\#(name)""#))
                 let id = try XCTUnwrap(Session.current?.id)
                 XCTAssertNil(Session.makeScene)
+                _ = sf_event(id, 0, -76, 0, 0, 0, nil, 2)
+                _ = sf_event(id, 0, -76, 0, 0, 0, [49], -1)
+                _ = sf_event(id - 1, 0, -76, 0, 0, 0, [49], 1)
+                _ = sf_event(id, 0, -76, 0, 0, 0, [52, 50], 2)
                 sf_detach(id)
                 XCTAssertNil(Session.current)
                 XCTAssertNil(sf_attach(&info))
             }
             XCTAssertEqual(received, ["Hike", "Walk"])
+            XCTAssertEqual(updates, ["Hike 42", "Walk 42"])
         }
     }
 }

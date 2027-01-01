@@ -178,12 +178,12 @@ enum DartService: Equatable {
     case haptic(Haptic)
     // The receiver determines the meaning of the text. Share the encoder so
     // an app without a screen does not link a separate branch for its replies.
-    enum Message: UInt8 { case announcement = 1, dragOffer, screenChange, screenResult }
-    case message(Message, String)
+    case message(UInt8, String)
 
-    static func announcement(_ text: String) -> Self { .message(.announcement, text) }
-    static func dragOffer(_ json: String) -> Self { .message(.dragOffer, json) }
-    static func screen(_ json: String, final: Bool) -> Self { .message(final ? .screenResult : .screenChange, json) }
+    // Wire tags match ServiceRequest.read in services.dart.
+    static func announcement(_ text: String) -> Self { .message(1, text) }
+    static func dragOffer(_ json: String) -> Self { .message(2, json) }
+    static func screen(_ json: String, final: Bool) -> Self { .message(final ? 4 : 3, json) }
 
     func write(to writer: inout ByteWriter) {
         switch self {
@@ -191,7 +191,7 @@ enum DartService: Equatable {
             writer.u8(0)
             writer.u8(haptic.rawValue)
         case .message(let kind, let text):
-            writer.u8(kind.rawValue)
+            writer.u8(kind)
             writer.string(text)
         }
     }

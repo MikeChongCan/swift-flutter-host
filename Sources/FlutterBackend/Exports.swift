@@ -120,47 +120,44 @@ public func sf_timers(_ session: Int32) -> UnsafePointer<sf_record> { callFromDa
 
 @_cdecl("sf_event")
 public func sf_event(_ session: Int32, _ node: Int32, _ type: Int32, _ a: Double, _ b: Double, _ c: Double, _ text: UnsafePointer<UInt8>?, _ length: Int32) -> UnsafePointer<sf_record> {
-    if type == -74 {
-        return callFromDart(session: session) {
-            Session.current?.backPreview(phase: a, fraction: b, fromRight: c == 1)
-        }
-    }
-    if type == -73 {
-        return callFromDart(session: session) {
-            Session.current?.graph.renderer.submittedEntrances(at: a, interval: b)
-        }
-    }
-    if type == -70 || type == -71 || type == -72 || type == -75 || type == -76 {
-        guard length >= 0, text != nil || length == 0 else {
-            return callFromDart(session: session) { HostLog.write("error: invalid event text") }
-        }
-        let string = String(decoding: UnsafeBufferPointer(start: text, count: Int(length)), as: UTF8.self)
-        return callFromDart(session: session) {
-            if type == -76 {
-                guard let update = Session.current?.backend.screenUpdate else {
-                    HostLog.write("error: unknown event \(type)")
-                    return
-                }
-                update(string)
-            } else if type == -75, let current = Session.current {
+    // The buffer lives through this synchronous call. Reject events from a
+    // previous visit before decoding text or dispatching any action.
+    nonisolated(unsafe) let bytes = text
+    return callFromDart(session: session) {
+        guard let current = Session.current else { return }
+        switch type {
+        case -74:
+            current.backPreview(phase: a, fraction: b, fromRight: c == 1)
+        case -73:
+            current.graph.renderer.submittedEntrances(at: a, interval: b)
+        case -70, -71, -72, -75, -76:
+            guard length >= 0, bytes != nil || length == 0 else {
+                HostLog.write("error: invalid event text")
+                return
+            }
+            let string = String(decoding: UnsafeBufferPointer(start: bytes, count: Int(length)), as: UTF8.self)
+            switch type {
+            case -70: current.key(node: node, scalar: a, modifiers: b, phase: c, characters: string)
+            case -71: current.openLink(string, initial: a == 1)
+            case -72: current.setLocale(string)
+            case -75:
                 current.graph.graph.handlingEvent {
                     current.transfer.event(session: current, node: node, phase: a, x: b, y: c, text: string)
                 }
-            } else if type == -70 {
-                Session.current?.key(node: node, scalar: a, modifiers: b, phase: c, characters: string)
-            } else if type == -72 {
-                Session.current?.setLocale(string)
-            } else {
-                Session.current?.openLink(string, initial: a == 1)
+            default:
+                guard let update = current.backend.screenUpdate else {
+                    HostLog.write("error: no receiver for screen update")
+                    return
+                }
+                update(string)
             }
+        default:
+            guard let event = Session.Event(rawValue: type) else {
+                HostLog.write("error: unknown event \(type)")
+                return
+            }
+            current.handle(event, node: node, a: a, b: b, c: c)
         }
-    }
-    return callFromDart(session: session) {
-        guard let event = Session.Event(rawValue: type) else {
-            HostLog.write("error: unknown event \(type)")
-            return
-        }
-        Session.current?.handle(event, node: node, a: a, b: b, c: c)
     }
 }
 
