@@ -53,16 +53,14 @@ Porting an app? Read [An existing iOS app](docs/existing-ios-app.md), [System se
 [Pictures and symbols](docs/images-and-symbols.md). All pages: <https://mikechongcan.github.io/swift-flutter-host/>.
 
 > **Early experiment, not ready for apps.** The test app proves the runtime foundation: Swift and Flutter in one process, threads, text input,
-> timers, web requests, hot restart. On Android its checks pass on a real phone (Pixel 3 XL); on Windows it runs, but not all release checks
-> pass yet ([ROADMAP.md](ROADMAP.md)). Unchanged SwiftUI view files of real apps compile now. The generated
+> timers, web requests, hot restart. On Android its checks pass on a real phone; on Windows release Gate 0 passed 28/28 on an awake visible desktop with one earlier intermittent 4a delay ([ROADMAP.md](ROADMAP.md), [docs/windows-limits.md](docs/windows-limits.md)). Unchanged SwiftUI view files of real apps compile now. The generated
 > [API status](docs/API-STATUS.md) tracks declarations, Flutter sample reports and known gaps. Check the appearance and behavior of
-> your app on its target platforms. A small
-> [to-do app](examples/todo/README.md), written for iOS, runs on a phone with Android from the same Swift packages. Interfaces change without notice, and nothing is on pub.dev.
+> your app on its target platforms. Two examples share Swift packages across iOS, Android and Windows: [Todo](examples/todo/README.md) (71.2% shared) and [Field Notes](examples/fieldnotes/README.md) (91.1% shared). Interfaces change without notice, and nothing is on pub.dev.
 
 <img src="https://github.com/MikeChongCan/swift-flutter-host/releases/download/media/compare-todo.webp" width="720" alt="The to-do example on an iPhone and on an Android phone, side by side: open a list, complete a task, edit another, swipe a row">
 
-The [to-do example](examples/todo/README.md), the same steps at the same time. Left: iPhone 18 Pro simulator, Apple's SwiftUI. Right: Pixel 3 XL,
-release build, the same Swift view files drawn by Flutter. Menus still look different. [Video](https://github.com/MikeChongCan/swift-flutter-host/releases/download/media/compare-todo.mp4).
+The [to-do example](examples/todo/README.md), the same steps at the same time (captured before the iOS 27 phone menu refresh). Left: iPhone 18 Pro simulator, Apple's SwiftUI. Right: Pixel 3 XL,
+release build, the same Swift view files drawn by Flutter. [Video](https://github.com/MikeChongCan/swift-flutter-host/releases/download/media/compare-todo.mp4).
 Try it: [install the APK](examples/todo/README.md#install-on-android).
 
 | Light | Dark |
@@ -89,7 +87,7 @@ Foundation's run loop fire from the message loop of that same thread. The aims a
 | `hostnet/` | `URLSession` for Windows, on Rust ([why](docs/http.md)) |
 | [`data/`](docs/local-data.md) | LocalData: a local database on SQLite, the same Swift code on iOS, Android and Windows |
 | `cli/` | The [command line tool](docs/cli.md): new project, check of the tools, build, run |
-| `examples/` | [To-do list](examples/todo/README.md): one Swift package for the views, one for the logic, used by an iOS app and by a Flutter host |
+| `examples/` | [Todo](examples/todo/README.md) (71.2% shared) and [Field Notes](examples/fieldnotes/README.md) (91.1% shared): shared Swift packages for views and SQLite logic across Apple, Android and Windows |
 | `docs/` | Documentation pages, published at <https://mikechongcan.github.io/swift-flutter-host/> by `website/` |
 | `tests/` | Unit tests and the self-checking test apps |
 

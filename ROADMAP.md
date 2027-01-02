@@ -7,21 +7,21 @@ How much of the SwiftUI API is done: [docs/API-STATUS.md](docs/API-STATUS.md).
 
 | Gate | Question | State |
 |---|---|---|
-| 0. Runtime | Do Swift and Flutter live in one process: threads, timers, web requests, text input, hot restart? | Android passed, Windows not yet |
-| 1. Compile | Can an existing SwiftUI app share at least 90% of its source? | Individual unchanged view files compile. The app-wide target remains open. |
-| 2. First real screen | Do lists, sheets, navigation, menus and fields respond within a frame at 60 Hz? | The Android example runs. The first form sheet still exceeds the frame budget. |
+| 0. Runtime | Do Swift and Flutter live in one process: threads, timers, web requests, text input, hot restart? | Android passed; Windows release passed 28/28 (one earlier 4a run hit 285.2 ms vs 250 ms) |
+| 1. Compile | Can an existing SwiftUI app share at least 90% of its source? | [Field Notes](examples/fieldnotes/README.md) shares **91.1%** of app source lines; individual unchanged view files compile |
+| 2. First real screen | Do lists, sheets, navigation, menus and fields respond within a frame at 60 Hz? | Native release form sheet dropped from 12.54 to 4.45 ms; phone menus match iOS 27.3 layout/material; Android 60 Hz device re-check pending |
 | 3. Long list | Can 10,000 uneven rows jump, scroll to an anchor, swipe and reorder without blanks or drift? | Pixel 3 XL passed 9/9 checks, including 160 jumps. |
 | 4. Text input | Does composition survive an app update and commit once? | Automated composition and editing checks pass. Candidate choice on installed keyboards still needs device checks. |
 | 5. iOS layout | Do 30 screens match iOS within 2 pt? | 300/300 screen and viewport pairs passed against the iOS reference. |
-| 6. Whole flows | Do two real apps work from start to end with at least 90% shared code? | Open. Run each complete flow and measure each app independently. |
+| 6. Whole flows | Do two real apps work from start to end with at least 90% shared code? | Two apps exist ([Todo](examples/todo/README.md) 71.2%, [Field Notes](examples/fieldnotes/README.md) 91.1%); full end-to-end device QA pending |
 
 ## Gate 0 on Windows
 - Done: a crash at the start, when two threads opened Windows' first wait chain session at the same time.
-- The host now preserves the inactive phase on first minimize. The Windows runner forwards visibility changes for the child view. Gate 0 tests the first frame and pending animations on restore.
-- Warm frames, idle CPU and timer deadlines can still fail on a shared PC. See [Windows timing and visibility](docs/windows-limits.md).
+- Done: the hidden-window resize bug (`WM_SIZE` after `WM_SHOWWINDOW(FALSE)`) is fixed in the template, Gate 0, Todo and Field Notes runners.
+- Release Gate 0 passed 28/28 on an awake visible desktop and focused visibility passed 5/5. One earlier full run failed 4a at 285.2 ms against the 250 ms limit; see [Windows timing and visibility](docs/windows-limits.md).
 
 ## Gate 1
-- Use `tools/share <app> --markdown` to count app source. The [example](examples/todo/README.md#shared-code) shares 67.4% of its source after excluding generated files and tests. It was written for this framework.
+- Use `tools/share <app> --markdown` to count app source. [Todo](examples/todo/README.md#shared-code) shares 71.2% of app source lines (written for this framework). [Field Notes](examples/fieldnotes/README.md#shared-code) shares 91.1% excluding generated files and tests (88.5% if `flutter_window.cpp` and `flutter_window.h` count as platform code).
 - Close the gaps in the API that real apps use. What is missing is reported: compiler message, banner in debug builds, log in release builds.
 - **Flutter widgets inside SwiftUI views,** typed on both sides and checked by the compilers ([docs/flutter-views.md](docs/flutter-views.md)).
 
@@ -34,11 +34,10 @@ How much of the SwiftUI API is done: [docs/API-STATUS.md](docs/API-STATUS.md).
 
 ## Logic and data
 - **Logic is Swift.** Views and logic are one Swift program on iOS, Android and Windows, with nothing in between.
-- **Libraries below it:** a mature C library first, because Swift calls C directly. Then C++, which Swift calls directly too; a small test of it
-  passed on the phone, Windows is not tested. Rust only where its library is clearly better, as for [web requests on Windows](docs/http.md).
+- **Libraries below it:** a mature C library first, because Swift calls C directly. Then C++, which Swift calls directly too; verified on Android and Windows (`tests/tools/windows_cxx_test.py` passed). Rust only where its library is clearly better, as for [web requests on Windows](docs/http.md).
 - **LocalData,** our own data layer on SQLite: plain Swift values, SQL with bound values, migrations, and views that follow the data. The same code
-  and file format on all systems. The [first version](docs/local-data.md) is there. Next: run it on a phone, and use it in the to-do example. Encryption and sync come later. The stand-in for SwiftData gets no more features.
-- **Interfaces in Dart or TypeScript** call Swift through [`bridge/`](bridge/README.md). Dart views that read LocalData come after its first version.
+  and file format on all systems. Adopted by both [Todo](examples/todo/README.md) (with one-time `todo.json` migration) and [Field Notes](examples/fieldnotes/README.md). Windows passed 33/33 `LocalData` tests; Gate 0 `cold=local-data` is wired and awaiting unlocked-phone execution. Encryption and sync come later. The stand-in for SwiftData gets no more features.
+- **Interfaces in Dart or TypeScript** call Swift through [`bridge/`](bridge/README.md). Dart views reading live `LocalData` SQLite streams through generated bindings are now implemented and tested in [`bridge/examples/localdata/`](bridge/docs/local-data.md).
 
 ## Fast builds
 A change must be on the screen quickly, on a developer's computer and in CI. We measure each step, then cache or remove the slowest one.
@@ -48,8 +47,7 @@ A change must be on the screen quickly, on a developer's computer and in CI. We 
 - Android x86_64 and ARMv7 consumers have linked from archives. Device execution on those processors remains open.
 
 ## After that
-- **Examples.** The [to-do list](examples/todo/README.md) is there: a Tuist project for iOS and a Flutter host that use the same Swift packages,
-  with the measured share of common code. It runs on Android. On Windows it has not been built yet.
+- **Examples.** [Todo](examples/todo/README.md) (71.2% shared, LocalData SQLite, iOS + Android + Windows demo verified) and [Field Notes](examples/fieldnotes/README.md) (91.1% shared, multi-tab trail journal with LocalData SQLite, Charts, English/Chinese). Android device QA for the latest builds and Windows verification for Field Notes remain open.
 - **Command line tool.** `swf` provides `new`, `doctor`, `framework`, `build`, `run`, `check` and `share`.
 - **Packages** on pub.dev: only when the interfaces are stable.
 

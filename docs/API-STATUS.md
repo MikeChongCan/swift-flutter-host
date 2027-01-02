@@ -8,12 +8,12 @@ Made by `tools/api-status.sh`; do not edit by hand. Compared with the public, no
 
 | | Declared |
 |---|---|
-| View modifiers, by name (`padding`) | **391 of 403 (97%)** |
-| of these, modifiers that compile but **do nothing** | 4, of which 4 are reported to the app |
-| View modifiers, each form (`padding(_:_:)`) | 543 of 556 (98%) |
+| View modifiers, by name (`padding`) | **398 of 403 (99%)** |
+| of these, modifiers that compile but **do nothing** | 7, of which 7 are reported to the app |
+| View modifiers, each form (`padding(_:_:)`) | 551 of 556 (99%) |
 | Views (types that conform to `View`) | **116 of 120 (97%)** |
-| All types and protocols | 666 of 726 (92%) |
-| Their members: functions, properties, initializers | 3094 of 4645 (67%) |
+| All types and protocols | 674 of 726 (93%) |
+| Their members: functions, properties, initializers | 3508 of 4645 (76%) |
 
 A form counts when its name and argument labels are the same. Two forms that differ only in types count as one. Members that the engine gives in another way (for example from a protocol) count as missing, so the last row is a lower limit. The engine is read as built for macOS, plus the UIKit bridge re-exported on Android, Linux and Windows and the types and modifiers specific to other systems.
 
@@ -166,38 +166,20 @@ A form counts when its name and argument labels are the same. Two forms that dif
 | Accessibility | 39 of 39 (100%) |
 | Navigation, tabs, toolbar | 39 of 39 (100%) |
 | Sheets, alerts, menus, files | 34 of 34 (100%) |
-| Lists and scrolling | 41 of 42 (98%) |
+| Lists and scrolling | 42 of 42 (100%) |
 | Text, keyboard, input | 47 of 47 (100%) |
-| Gestures, focus, drag, hover | 34 of 37 (92%) |
+| Gestures, focus, drag, hover | 37 of 37 (100%) |
 | Animation and transitions | 13 of 13 (100%) |
-| Drawing and effects | 53 of 54 (98%) |
+| Drawing and effects | 54 of 54 (100%) |
 | Layout | 23 of 23 (100%) |
 | Control styles | 28 of 28 (100%) |
-| Life cycle, data, others | 40 of 47 (85%) |
+| Life cycle, data, others | 42 of 47 (89%) |
 
 ## 4. Not declared
 
-<details><summary>Modifiers, Lists and scrolling: 1</summary>
+<details><summary>Modifiers, Life cycle, data, others: 5</summary>
 
-`scrollInputBehavior`
-
-</details>
-
-<details><summary>Modifiers, Gestures, focus, drag, hover: 3</summary>
-
-`handGestureShortcut`, `onPencilDoubleTap`, `onPencilSqueeze`
-
-</details>
-
-<details><summary>Modifiers, Drawing and effects: 1</summary>
-
-`allowedDynamicRange`
-
-</details>
-
-<details><summary>Modifiers, Life cycle, data, others: 7</summary>
-
-`assistiveAccessNavigationIcon`, `attributedTextFormattingDefinition`, `documentBrowserContextMenu`, `documentLaunchSubtitle`, `documentLaunchTitle`, `interactionActivityTrackingTag`, `sceneAccessory`
+`attributedTextFormattingDefinition`, `documentBrowserContextMenu`, `documentLaunchSubtitle`, `documentLaunchTitle`, `sceneAccessory`
 
 </details>
 
@@ -207,9 +189,9 @@ A form counts when its name and argument labels are the same. Two forms that dif
 
 </details>
 
-<details><summary>Other types: 56</summary>
+<details><summary>Other types: 48</summary>
 
-`AssistiveAccess`, `AttributedTextFormatting`, `AttributedTextFormattingDefinition`, `AttributedTextValueConstraint`, `ControlWidget`, `ControlWidgetConfiguration`, `ControlWidgetConfigurationBuilder`, `ControlWidgetTemplate`, `ControlWidgetTemplateBuilder`, `DismissBehavior`, `Document`, `DocumentBaseBox`, `DocumentConfiguration`, `DocumentCreationContext`, `DocumentCreationSource`, `DocumentGroupLaunchScene`, `DocumentLaunchGeometryProxy`, `DocumentReadConfiguration`, `DocumentReader`, `EmptyControlWidgetConfiguration`, `EmptyControlWidgetTemplate`, `EmptyWidgetConfiguration`, `ExternalNonInteractiveAccessory`, `FetchRequest`, `FetchedResults`, `FileWrapperDocumentReader`, `FixedTextVariant`, `HandGestureShortcut`, `InterfaceOrientation`, `LimitedAvailabilityConfiguration`, `PencilDoubleTapGestureValue`, `PencilHoverPose`, `PencilPreferredAction`, `PencilSqueezeGesturePhase`, `PencilSqueezeGestureValue`, `Preview(_:traits:_:body:)`, `Preview(_:traits:arguments:body:)`, `ReadableDocument`, `SceneAccessoryContent`, `ScrollInputBehavior`, `ScrollInputKind`, `SectionedFetchRequest`, `SectionedFetchResults`, `SizeDependentTextVariant`, `State()`, `State(initialValue:)`, `State(wrappedValue:)`, `TextVariantPreference`, `UIHostingSceneDelegate`, `UITraitBridgedEnvironmentKey`, `URLDocumentConfiguration`, `Widget`, `WidgetBundle`, `WidgetBundleBuilder`, `WidgetConfiguration`, `WindowManagerRole`
+`AssistiveAccess`, `AttributedTextFormatting`, `AttributedTextFormattingDefinition`, `AttributedTextValueConstraint`, `ControlWidget`, `ControlWidgetConfiguration`, `ControlWidgetConfigurationBuilder`, `ControlWidgetTemplate`, `ControlWidgetTemplateBuilder`, `DismissBehavior`, `Document`, `DocumentBaseBox`, `DocumentConfiguration`, `DocumentCreationContext`, `DocumentCreationSource`, `DocumentGroupLaunchScene`, `DocumentLaunchGeometryProxy`, `DocumentReadConfiguration`, `DocumentReader`, `EmptyControlWidgetConfiguration`, `EmptyControlWidgetTemplate`, `EmptyWidgetConfiguration`, `ExternalNonInteractiveAccessory`, `FetchRequest`, `FetchedResults`, `FileWrapperDocumentReader`, `FixedTextVariant`, `InterfaceOrientation`, `LimitedAvailabilityConfiguration`, `Preview(_:traits:_:body:)`, `Preview(_:traits:arguments:body:)`, `ReadableDocument`, `SceneAccessoryContent`, `SectionedFetchRequest`, `SectionedFetchResults`, `SizeDependentTextVariant`, `State()`, `State(initialValue:)`, `State(wrappedValue:)`, `TextVariantPreference`, `UIHostingSceneDelegate`, `UITraitBridgedEnvironmentKey`, `URLDocumentConfiguration`, `Widget`, `WidgetBundle`, `WidgetBundleBuilder`, `WidgetConfiguration`, `WindowManagerRole`
 
 </details>
 
@@ -223,9 +205,9 @@ none
 
 The engine takes these and gives the view back unchanged. A debug build shows a banner with their names, a release build logs each one once. A value that asks for what happens anyway, like `navigationBarBackButtonHidden(false)`, is not reported.
 
-<details><summary>Modifiers, reported: 4</summary>
+<details><summary>Modifiers, reported: 7</summary>
 
-`accessibilityIgnoresInvertColors`, `speechAdjustedPitch`, `speechAlwaysIncludesPunctuation`, `speechAnnouncementsQueued`
+`accessibilityIgnoresInvertColors`, `assistiveAccessNavigationIcon`, `handGestureShortcut`, `scrollInputBehavior`, `speechAdjustedPitch`, `speechAlwaysIncludesPunctuation`, `speechAnnouncementsQueued`
 
 </details>
 

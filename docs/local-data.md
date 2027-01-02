@@ -20,6 +20,8 @@ A logic target needs only LocalData. LocalDataUI imports the platform’s SwiftU
 
 On Android and Windows import the modules from the [prebuilt archives](prebuilt.md). Source builds off Apple platforms use the adjacent engine’s SQLite3 and SwiftUI products.
 
+For a complete app, see [Todo](../examples/todo/README.md). Its [SQLite store](../examples/todo/Packages/TodoCore/Sources/TodoCore/SQLiteTodoStorage.swift) imports legacy JSON into a temporary database, closes it and checks that the WAL is gone before moving the file into place. A failed transaction leaves the JSON available for the next launch. The [observable store](../examples/todo/Packages/TodoCore/Sources/TodoCore/TodoStore.swift) serializes edits and waits for a successful commit before updating reminders.
+
 ## A notes list
 
 Open the database once at app startup. Pass a file URL in Application Support to `openNotes(at:)`, show any opening error, then present `NotesRoot(db: db)`. Call `try await addNote("Bread", to: db)` from a save action. For an in-memory store omit the URL argument to `Database`.
@@ -133,11 +135,11 @@ This version excludes encryption, sync, CloudKit, full-text search helpers, Dart
 
 | Platform | What ran for this change |
 |---|---|
-| macOS arm64 | 32 tests passed, 0 skipped. All of them but the check of names passed again with Thread Sanitizer. Earlier SwiftPM checks compiled the notes example by local path and from a copy without the engine. |
-| iOS | No build or simulator run. The Apple package tests ran on macOS. |
-| Linux x64 | 31 tests passed in CI, against the SwiftUI engine of this project. The child-process recovery test is macOS only. |
-| Android arm64 | CI builds an app that uses both modules. Not run on a phone yet. |
-| Windows x64 | CI builds an app that uses both modules. Not run. |
+| macOS arm64 | 34 LocalData tests and 12 TodoCore tests passed, 0 skipped. All six LocalData probe checks passed in a temporary harness with the headless SwiftUI engine. In an earlier run, 31 of 32 tests also passed under Thread Sanitizer. That count excludes the names check. Earlier SwiftPM checks compiled the notes example by local path and from a copy without the engine. |
+| iOS | The Todo app built for the iOS Simulator. No simulator run. The package tests ran on macOS. |
+| Linux x64 | 12 TodoCore tests passed with SQLite. The earlier 31 LocalData tests passed in CI against the SwiftUI engine of this project. The child-process recovery test is macOS only. |
+| Android arm64 | Todo and Field Notes APKs linked from source and passed `android-check`; Gate 0 `cold=local-data` is wired. Unlocked-phone run pending. |
+| Windows x64 | 33 LocalData tests passed (0 failures). Todo Windows release built from source with LocalData. Persistent Todo storage run pending. |
 
 One macOS debug run against in-memory SQLite, without the sanitizer, measured 116.49 ms to insert 10,000 rows in one transaction, 27.27 ms to fetch all 10,000 and 0.33 ms to fetch 50 of 100,000 using an index. These are individual measurements, not thresholds. The fetch includes decoding.
 
