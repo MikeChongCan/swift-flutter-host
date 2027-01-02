@@ -66,6 +66,16 @@ command prompt. The test compares the template, Todo and Gate 0, then compiles a
 with the Windows SDK. CI runs it in the Windows archive job and runs `python3 tests/tools/windows_plan_test.py`
 in the tools job.
 
+## Time zones
+
+Keep `swift-host-tz` beside the executable when distributing the app. The host maps
+`TimeZoneKeyName` using the Windows home territory, with the global entry as fallback.
+It follows changes while the app runs. A caller’s `TZFILE` or `TZ` takes precedence.
+
+For a custom or unknown key, or with daylight adjustment disabled, the host logs
+a warning and uses the PC’s current offset. A fixed offset cannot reproduce other
+seasons or past rule changes. See [Time zone](system-services.md#time-zone).
+
 ## Timers can be late when the computer is busy
 Once a second the Swift runtime's dispatch library checks global queues with pending work for stuck workers ([libdispatch issue 978](https://github.com/swiftlang/swift-corelibs-libdispatch/issues/978)). It asks
 Windows about each worker, 15 to 25 ms each with about 4,000 threads in the system, on the thread that also serves all its timers. Until

@@ -28,11 +28,11 @@ geometry and the platform animation curve are unavailable from those insets.
 
 ## Time zone
 
-On Android, Foundation uses the phone's time zone. On Android 10 and later it also uses the phone's zone rules. On Android 9, or if the rules cannot be read, the host logs a warning and uses the rules that came with Swift.
+Android and [Windows](windows-limits.md#time-zones) ship Unicode time zone rules from the same [pin](../flutter/android/src/main/assets/swift-host-tz/pin.properties), currently 2026f. Android uses the phone’s zone name and takes the phone’s rules only if all four files are readable and their version is newer. A missing or damaged set falls back to the packaged rules. The host logs differences between the phone and Swift.
 
-When the zone changes while the app runs, the host updates the SwiftUI environment and posts `NSSystemTimeZoneDidChange`, as on iOS. An app's own `NSTimeZone.default` stays in effect unless it matches the phone's zone just before the change, when Foundation cannot tell them apart. A `Calendar` or `DateFormatter` the app keeps still has the old zone. Make a new one to pick up the change.
+When the system zone changes, the host updates the SwiftUI environment and posts `NSSystemTimeZoneDidChange`. Create a fresh `Calendar` or `DateFormatter` to pick up the change. An explicit `NSTimeZone.default` wins unless it equals the previous system default. When CoreFoundation cannot load a name, the host logs the limitation and uses today’s offset for default calendars and formatters. This loses seasonal and historical changes.
 
-If Foundation does not know the zone, the log names the requested zone and the one in use. If the offset differs from the phone's, the log gives both offsets in seconds. If only CoreFoundation cannot load the new zone, the log warns that `DateFormatter` and `Calendar.current` use today's fixed offset and miss daylight saving changes.
+To update the minimum, run `tools/time-zones --update VERSION ICU_DATA_COMMIT` with a release and full Unicode icu-data revision, then rebuild the framework and apps. Rule changes take effect in a new process.
 
 ## Clipboard
 
