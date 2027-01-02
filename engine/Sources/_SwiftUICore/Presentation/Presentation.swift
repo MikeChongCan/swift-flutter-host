@@ -80,6 +80,7 @@ final class PresentationEntry {
     var sheetNavigationTransition: SheetNavigationTransition?
     /// Presenter frame in host coordinates (anchored presentations).
     let anchor: Attribute<CGRect>?
+    var arrowEdge: Attribute<Edge>?
     /// For a presenter inside another presentation (a picker's menu in a sheet), its frame as of the last update:
     /// the presentation layer lays out both, so reading `anchor` while placing the menu would be a cycle. Nil until
     /// the first update has measured it.
@@ -182,6 +183,7 @@ extension _ViewInputs {
     /// Registers a presentation driven by `isPresented` (evaluated in an eager observer).
     func makePresentation(
         kind: PresentationEntry.Kind,
+        arrowEdge: Attribute<Edge>? = nil,
         holdingSheetContent: Attribute<Bool>? = nil,
         navigationStyle: (@MainActor () -> NavigationTransitionStyle?)? = nil,
         isPresented: @escaping @MainActor () -> Bool,
@@ -238,6 +240,7 @@ extension _ViewInputs {
             return geometry.value.frame.offsetBy(dx: offset.x, dy: offset.y)
         }
         let entry = PresentationEntry(id: id, kind: kind, subgraph: subgraph, environment: contentEnvironment, anchor: frame, dismiss: dismiss, make: make)
+        entry.arrowEdge = arrowEdge
         entry.preferredScheme = scheme
         entry.holdingSheetContent = holdingSheetContent
         let adaptable = phone && (kind == .sheet || kind == .popover || kind == .fullScreenCover)
@@ -432,12 +435,13 @@ struct _PresentationContent: View {
         // Only the content inherits the presenter. Reading that environment to
         // construct the chrome would depend on the layer currently being built.
         contentInputs.environment = entry.environment
-        if kind == .menu, inputs.host.renderer.backend.interfaceFamily == .phone {
+        if kind == .menu {
+            let phone = inputs.host.renderer.backend.interfaceFamily == .phone
             contentInputs.environment = entry.environment.map(inputs.subgraph) { environment in
                 var menu = environment
                 // A toolbar draws only the presenter's icon. A menu needs its row titles.
                 // Individual items can still provide their own label style.
-                if menu.labelStyleBox?.identity == ObjectIdentifier(IconOnlyLabelStyle.self) {
+                if phone, menu.labelStyleBox?.identity == ObjectIdentifier(IconOnlyLabelStyle.self) {
                     menu.labelStyleBox = nil
                 }
                 menu.menuAnchor = entry.deferredAnchor.map { $0.value } ?? entry.anchor?.value
@@ -629,6 +633,8 @@ struct _PresentationChrome: View {
                     )
                     .transition(.scale(scale: 0.9).combined(with: .opacity))
             }
+        case .popover where family == .phone, .menu where family == .phone:
+            PhoneAnchoredPresentation(entry: entry, isMenu: kind == .menu, anchor: anchor, insets: insets, isCovered: isCovered)
         case .popover, .menu:
             // A deferred anchor not measured yet: shown once it is (the next update), not at the corner.
             let measuring = anchor == nil && entry.deferredAnchor != nil
@@ -754,6 +760,7 @@ public struct _SheetModifier<SheetContent: View>: ViewModifier {
     let onDismiss: (() -> Void)?
     let content: () -> SheetContent
     let kind: PresentationEntry.Kind
+    var arrowEdge: Edge = .top
     public typealias Body = Never
 
     public static func _makeView(modifier: _GraphValue<Self>, inputs: _ViewInputs, body: @escaping @MainActor (_ViewInputs) -> _ViewOutputs) -> _ViewOutputs {
@@ -778,7 +785,8 @@ public struct _SheetModifier<SheetContent: View>: ViewModifier {
             AnyView(content.value).navigationTransitionStyle
         }
         inputs.makePresentation(
-            kind: kind, holdingSheetContent: hold, navigationStyle: hold == nil ? nil : navigationStyle,
+            kind: kind, arrowEdge: kind == .popover ? source.map(inputs.subgraph) { $0.arrowEdge } : nil,
+            holdingSheetContent: hold, navigationStyle: hold == nil ? nil : navigationStyle,
             isPresented: { source.value.isPresented.wrappedValue },
             setPresented: { value in AnyAttribute.withoutDependencies { source.value.isPresented.wrappedValue = value } },
             onDismiss: { AnyAttribute.withoutDependencies { source.peekValue?.onDismiss?() } }
@@ -830,14 +838,18 @@ extension View {
     }
 
     public func popover<Content: View>(isPresented: Binding<Bool>, attachmentAnchor: PopoverAttachmentAnchor = .rect(.bounds), arrowEdge: Edge = .top, @ViewBuilder content: @escaping () -> Content) -> some View {
-        modifier(_SheetModifier(isPresented: isPresented, onDismiss: nil, content: content, kind: .popover))
+        modifier(_SheetModifier(isPresented: isPresented, onDismiss: nil, content: content, kind: .popover, arrowEdge: arrowEdge))
+            ._unsupported(!attachmentAnchor.isBounds, "popover attachmentAnchor")
+            ._unsupported(arrowEdge != .top && arrowEdge != .bottom, "popover arrowEdge")
     }
 
     public func popover<Item: Identifiable, Content: View>(item: Binding<Item?>, attachmentAnchor: PopoverAttachmentAnchor = .rect(.bounds), arrowEdge: Edge = .top, @ViewBuilder content: @escaping (Item) -> Content) -> some View {
         let presented = Binding<Bool>(get: { item.wrappedValue != nil }, set: { if !$0 { item.wrappedValue = nil } })
         return modifier(_SheetModifier(isPresented: presented, onDismiss: nil, content: {
             Group { if let value = item.wrappedValue { content(value) } }
-        }, kind: .popover))
+        }, kind: .popover, arrowEdge: arrowEdge))
+            ._unsupported(!attachmentAnchor.isBounds, "popover attachmentAnchor")
+            ._unsupported(arrowEdge != .top && arrowEdge != .bottom, "popover arrowEdge")
     }
 
     public func alert<A: View>(_ title: Text, isPresented: Binding<Bool>, @ViewBuilder actions: @escaping () -> A) -> some View {
@@ -862,11 +874,16 @@ extension View {
 
 }
 
-public enum Visibility: Hashable, Sendable { case automatic, visible, hidden }
+public enum Visibility: CaseIterable, Hashable, Sendable { case automatic, visible, hidden }
 
 public enum PopoverAttachmentAnchor: Sendable {
     case rect(Anchor<CGRect>.Source)
     case point(UnitPoint)
+
+    fileprivate var isBounds: Bool {
+        guard case .rect(let source) = self else { return false }
+        return source.isBounds
+    }
 }
 
 extension Anchor.Source: @unchecked Sendable {}
@@ -1055,19 +1072,23 @@ extension EnvironmentValues {
 
 struct _MenuItems<Content: View>: View {
     let content: Content
-    @Environment(\.menuOrder) private var order
     @Environment(\.menuAnchor) private var anchor
+    @Environment(\.menuOrder) private var order
     @State private var above = false
+    @Environment(\.interfaceFamily) private var family
 
     var body: some View {
-        // Use the placed card, including safe-area clamping and deferred sheet anchors.
-        MenuColumn(reverse: above && order != .fixed) { content }
-            .onGeometryChange(for: Bool.self) { proxy in
-                guard let anchor else { return false }
-                return proxy.frame(in: .global).maxY <= anchor.minY
-            } action: { above = $0 }
-            .buttonStyle(_MenuItemButtonStyle())
-            .frame(minWidth: 140, alignment: .leading)
+        if family == .phone {
+            PhoneMenuItems(content: content, anchor: anchor)
+        } else {
+            MenuColumn(reverse: above && order != .fixed) { content }
+                .onGeometryChange(for: Bool.self) { proxy in
+                    guard let anchor else { return false }
+                    return proxy.frame(in: .global).maxY <= anchor.minY
+                } action: { above = $0 }
+                .buttonStyle(_MenuItemButtonStyle())
+                .frame(minWidth: 140, alignment: .leading)
+        }
     }
 }
 
@@ -1115,18 +1136,16 @@ public struct _ContextMenuModifier<MenuContent: View>: ViewModifier {
 
     @ViewBuilder private var presentedMenu: some View {
         if let preview, family == .phone {
-            VStack(alignment: .trailing, spacing: 8) {
+            VStack(spacing: 16) {
                 preview()
                     .clipShape(RoundedRectangle(cornerRadius: 12))
                     .allowsHitTesting(false)
-                _MenuItems(content: menu())
-                    .padding(4)
-                    .background(RoundedRectangle(cornerRadius: 10).fill(Color.controlBackground))
-                    .shadow(color: .black.opacity(0.24), radius: 10, y: 4)
+                PhoneMenuCard { _MenuItems(content: menu()) }
             }
             .presentationBackground(Color.clear)
         } else {
             _MenuItems(content: menu())
+                .preference(key: PhoneMenuPlacementKey.self, value: .beside)
         }
     }
 }

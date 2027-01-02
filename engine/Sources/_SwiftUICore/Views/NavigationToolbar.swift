@@ -71,6 +71,14 @@ struct ToolbarCapturedMenuItems: View {
             environment.buttonDismissIsMenu = presentation.buttonDismissIsMenu
             environment.buttonStyle = presentation.buttonStyle
             environment.customButtonStyle = presentation.customButtonStyle
+            environment.toggleStyle = presentation.toggleStyle
+            environment.customToggleStyle = presentation.customToggleStyle
+            environment[style: MenuStyleConfiguration.self] = presentation[style: MenuStyleConfiguration.self]
+            environment.menuIsBorderless = presentation.menuIsBorderless
+            environment.font = presentation.font
+            environment.foregroundStyles = presentation.foregroundStyles
+            environment.labelColors = presentation.labelColors
+            environment.phoneMenuHasCheckmarks = presentation.phoneMenuHasCheckmarks
         }
     }
 }
