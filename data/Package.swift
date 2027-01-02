@@ -18,7 +18,7 @@ let package = Package(
     targets: [
         .target(name: "LocalData", dependencies: useEngine ? [.product(name: "SQLite3", package: "SwiftUI")] : []),
         .target(name: "LocalDataUI", dependencies: [.target(name: "LocalData")] +
-            (useEngine ? [.product(name: "SwiftUI", package: "SwiftUI")] : [])),
+            (useEngine ? [.product(name: "_SwiftUICore", package: "SwiftUI")] : [])),
         .testTarget(name: "LocalDataTests", dependencies: ["LocalData", "LocalDataUI"]),
     ]
 )

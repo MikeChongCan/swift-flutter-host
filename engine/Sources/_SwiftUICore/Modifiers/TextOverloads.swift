@@ -93,4 +93,11 @@ extension Text {
     public init<Subject: NSObject>(_ subject: Subject, formatter: Formatter) {
         self.init(verbatim: formatter.string(for: subject) ?? subject.description)
     }
+
+    #if !canImport(ObjectiveC)
+    public init(_ subject: Date, formatter: Formatter) {
+        let formatted = (formatter as? DateFormatter)?.string(from: subject) ?? formatter.string(for: subject)
+        self.init(verbatim: formatted ?? String(describing: subject))
+    }
+    #endif
 }

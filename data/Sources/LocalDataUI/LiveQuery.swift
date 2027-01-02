@@ -1,6 +1,10 @@
 import Foundation
 import LocalData
+#if canImport(_SwiftUICore)
+import _SwiftUICore
+#else
 import SwiftUI
+#endif
 
 private enum LocalDatabaseKey: EnvironmentKey {
     static let defaultValue: Database? = nil
