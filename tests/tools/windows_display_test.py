@@ -12,13 +12,15 @@ RUNNER = ROOT / "cli/Templates/Project/flutter/app/windows/runner"
 
 
 class WindowsRunnersTest(unittest.TestCase):
-    def test_template_todo_and_gate_handle_the_same_messages(self):
+    def test_runners_handle_the_same_messages(self):
         # Only the gate has a keyboard and window test driver.
         todo = ROOT / "examples/todo/flutter/app/windows/runner"
+        fieldnotes = ROOT / "examples/fieldnotes/flutter/app/windows/runner"
         gate = ROOT / "tests/gate0/app/windows/runner"
         for name in ("flutter_window.cpp", "flutter_window.h"):
             template = (RUNNER / name).read_text()
             self.assertEqual((todo / name).read_text(), template)
+            self.assertEqual((fieldnotes / name).read_text(), template)
             gate_source = re.sub(r"  typist_ = std::make_unique<Typist>\([^;]+;\n", "",
                                  (gate / name).read_text())
             gate_source = gate_source.replace('#include "typist.h"\n', "")
@@ -34,6 +36,7 @@ class WindowsRunnersTest(unittest.TestCase):
         loop = pump(RUNNER)
         self.assertEqual(pump(gate), loop)
         self.assertEqual(pump(todo), loop)
+        self.assertEqual(pump(fieldnotes), loop)
         self.assertLess(loop.index("RestoreControlScanCode(msg)"), loop.index("::TranslateMessage"))
         self.assertLess(loop.index("::TranslateMessage"), loop.index("::DispatchMessage"))
 
@@ -70,6 +73,9 @@ static HWND window = reinterpret_cast<HWND>(1);
 static HPOWERNOTIFY token = reinterpret_cast<HPOWERNOTIFY>(2);
 static HWND child = reinterpret_cast<HWND>(3);
 static bool handled, wrongOrder;
+static bool shown, parentVisible, childVisible;
+static unsigned resizes;
+#define IsWindowVisible(hwnd) (shown)
 static WPARAM visible;
 static HPOWERNOTIFY Subscribe(HANDLE h, LPCGUID guid, DWORD flags) {
   if (h != window || *guid != GUID_SESSION_DISPLAY_STATUS ||
@@ -89,7 +95,13 @@ class Win32Window {
   virtual ~Win32Window() = default;
   virtual bool OnCreate() { return true; }
   virtual void OnDestroy() {}
-  virtual LRESULT MessageHandler(HWND, UINT, WPARAM, LPARAM) noexcept { return 0; }
+  virtual LRESULT MessageHandler(HWND, UINT msg, WPARAM, LPARAM) noexcept {
+    if (msg == WM_SIZE) {
+      ++resizes;
+      childVisible = true;  // MoveWindow sends the child a nonzero WM_SIZE.
+    }
+    return 0;
+  }
   HWND GetHandle() { return window; }
   RECT GetClientArea() { return {0, 0, 640, 480}; }
   void SetChildContent(HWND) {}
@@ -106,12 +118,18 @@ struct FlutterViewController {
   void ForceRedraw() { ++draws; }
   void ReloadSystemFonts() {}
   std::optional<LRESULT> ProcessExternalWindowMessage(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
+    if (msg == WM_SHOWWINDOW && !w && !l) {
+      if (hwnd == window) parentVisible = false;
+      if (hwnd == child) childVisible = false;
+      return {};
+    }
     if (hwnd != child || msg != WM_SHOWWINDOW || forwards != topLevels || l != 17) wrongOrder = true;
     visible = w;
     ++forwards;
     return {};
   }
   std::optional<LRESULT> HandleTopLevelWindowProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
+    if (msg == WM_SIZE && (w == SIZE_RESTORED || w == SIZE_MAXIMIZED)) parentVisible = true;
     if (msg == WM_SHOWWINDOW) {
       ++topLevels;
       if (hwnd != window || forwards != topLevels || w != visible || l != 17) wrongOrder = true;
@@ -173,6 +191,16 @@ int main() {
   const unsigned initial = draws;
   w.MessageHandler(window, WM_SHOWWINDOW, FALSE, 17);
   CHECK(visible == FALSE && forwards == 1 && topLevels == 1);
+  // After SW_HIDE Windows can still report the old nonzero client size.
+  w.MessageHandler(window, WM_SIZE, SIZE_RESTORED, MAKELPARAM(640, 480));
+  CHECK(resizes == 1 && !parentVisible && !childVisible);
+  handled = true;
+  CHECK(w.MessageHandler(window, WM_SIZE, SIZE_MAXIMIZED, MAKELPARAM(800, 600)) == 23);
+  CHECK(resizes == 1 && !parentVisible && !childVisible);
+  handled = false;
+  shown = true;
+  w.MessageHandler(window, WM_SIZE, SIZE_RESTORED, MAKELPARAM(640, 480));
+  CHECK(resizes == 2 && parentVisible && childVisible);
   handled = true;
   CHECK(w.MessageHandler(window, WM_SHOWWINDOW, TRUE, 17) == 23);
   CHECK(visible == TRUE && forwards == 2 && topLevels == 2 && !wrongOrder);

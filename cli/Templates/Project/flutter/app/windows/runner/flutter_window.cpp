@@ -100,11 +100,18 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
       return result.value_or(TRUE);
     }
   }
-  if (result) {
-    return *result;
-  }
-  if (message == WM_FONTCHANGE && flutter_controller_) {
+  if (!result && message == WM_FONTCHANGE && flutter_controller_) {
     flutter_controller_->engine()->ReloadSystemFonts();
   }
-  return Win32Window::MessageHandler(hwnd, message, wparam, lparam);
+  const auto response = result ? *result : Win32Window::MessageHandler(hwnd, message, wparam, lparam);
+  // SW_HIDE can send WM_SIZE with SIZE_RESTORED after WM_SHOWWINDOW(FALSE).
+  // Flutter counts a nonzero resize as a show, including the child's resize
+  // during MoveWindow. Reconcile both handles after the resize has finished.
+  if (message == WM_SIZE && flutter_controller_ && !IsWindowVisible(hwnd)) {
+    auto* engine = flutter_controller_->engine();
+    engine->ProcessExternalWindowMessage(
+        flutter_controller_->view()->GetNativeWindow(), WM_SHOWWINDOW, FALSE, 0);
+    engine->ProcessExternalWindowMessage(hwnd, WM_SHOWWINDOW, FALSE, 0);
+  }
+  return response;
 }

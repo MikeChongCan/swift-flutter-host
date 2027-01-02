@@ -4,7 +4,8 @@
 # -Trial: without a screen. It judges neither speed nor what happens between frames.
 # Exit code: 0 only if each app that was asked for has ended by itself with exit code 0 and a last line "DONE n/n", n not 0. Test: gate0-run-test.ps1
 param([string]$Release, [string]$Debug, [string]$Logs, [switch]$Trial, [datetime]$Until = [datetime]::MaxValue, [switch]$NoWeb)
-New-Item -ItemType Directory -Force $Logs | Out-Null
+# The app runs in its own folder. Resolve a relative log path before passing it to the app.
+$Logs = (New-Item -ItemType Directory -Force -Path $Logs -ErrorAction Stop).FullName
 if ($Trial) { $env:GATE_TRIAL = '1' }
 $suffix = ''
 if ($NoWeb) { $env:GATE_HTTP = '0'; $suffix = '-noweb' }
