@@ -5,7 +5,7 @@ Swift compiles only your files.
 
 | Release | Content |
 |---|---|
-| `v0.4.0` | The current stable release. Its files never change. |
+| `v0.4.1` | The current stable release. Its files never change. |
 | `canary` | The newest state of `main` that passed all checks. It is replaced again and again. |
 
 | File | For apps on | Your computer |
@@ -21,16 +21,18 @@ Swift compiles only your files.
 [swift.org](https://www.swift.org/install); on a Mac, Xcode's own Swift does not work. With another version the tools stop with a clear error.
 `manifest.json` in the archive has all versions (Swift, Flutter, NDK, Rust) and the commit.
 
-## Upgrading Android apps to v0.4.0
+## Upgrading Android apps to v0.4.1
 
-The framework is linked into your app. Update the Swift libraries, Flutter plugin and build tools together, then rebuild the APK. If you are coming from v0.2.2 or earlier, also check the [old linker setting](#upgrading-android-apps-to-v030).
+**Rebuild your APK with v0.4.1.** In v0.3.0 and v0.4.0, reopening `.sheet(item:)` for the same record could show an old draft. Saving it could overwrite a newer edit. In v0.4.1 each new visit starts from the current item.
+
+The framework is linked into your app. Update the Swift libraries, Flutter plugin and build tools together. If you are coming from v0.2.2 or earlier, also check the [old linker setting](#upgrading-android-apps-to-v030).
 
 ### Replace the framework
 
 In a project created by `swf new`, run this from the folder containing `project.json`. The command replaces `flutter/framework`. For a different ABI, keep your `--abi` option.
 
 ```sh
-swf framework android --release v0.4.0 --force
+swf framework android --release v0.4.1 --force
 ```
 
 Without `--force`, the CLI stops with `flutter/framework exists.` For a manual project, [download and verify the archive](get-started-android.mdoc#build-a-small-app-with-the-prebuilt-archive) in an empty directory. Replace the whole `framework/` directory.
@@ -82,7 +84,7 @@ The linker error ends with `The framework already wraps this function.` If `andr
 
 ## Use it
 
-Take the archive and `SHA256SUMS` from the same release. For example, the [v0.4.0 release](https://github.com/MikeChongCan/swift-flutter-host/releases/tag/v0.4.0) contains `swift-flutter-host-0.4.0-android-arm64-swift6.4.4.tar.gz`. See [the complete download and verification commands](get-started-android.mdoc#build-a-small-app-with-the-prebuilt-archive). They work with `sha256sum` or `shasum` and verify the selected file before extraction.
+Take the archive and `SHA256SUMS` from the same release. For example, the [v0.4.1 release](https://github.com/MikeChongCan/swift-flutter-host/releases/tag/v0.4.1) contains `swift-flutter-host-0.4.1-android-arm64-swift6.4.4.tar.gz`. See [the complete download and verification commands](get-started-android.mdoc#build-a-small-app-with-the-prebuilt-archive). They work with `sha256sum` or `shasum` and verify the selected file before extraction.
 
 The first line of `SHA256SUMS` names the commit. Check it against `manifest.json` in the extracted directory. A canary can change during a download. In that case get both files again. Start with an empty directory to avoid mixing an older plugin or tools with a new native library.
 
@@ -118,7 +120,7 @@ For Xcode images use `framework/tools/image-assets` from the workspace parent. S
 On Android, `android-swift` stages [Swift package resources](string-catalogs.md#swift-package-resources) and `android-apk` checks them in the finished APK. Run both commands again after changing a resource.
 
 For a native Android host, see [Add one SwiftUI activity to a Compose app](https://mikechongcan.github.io/swift-flutter-host/add-to-existing-android-app/).
-The example lives in the source checkout. Use a revision that includes `tools/android-screen`, which came after v0.4.0.
+The v0.4.1 Android archive includes `tools/android-screen` and `flutter/module/`. Get the [example app](https://github.com/MikeChongCan/swift-flutter-host/tree/v0.4.1/examples/add-to-app) from the v0.4.1 source checkout.
 
 On Windows the app's `CMakeLists.txt` must install the folder `windows/swift-libraries`. See `tests/gate0/app` for a complete app, and
 [http.md](https://github.com/MikeChongCan/swift-flutter-host/blob/main/docs/http.md) for the flag that gives your files `URLSession`. If a file
@@ -192,7 +194,7 @@ Once all checks pass, `tools/publish-release` uploads everything to one hidden d
 
 - A push to `main` replaces `canary` with the draft. For a moment there is no
   canary, but never one with files of two commits. An older commit never replaces a newer one.
-- A pushed tag such as `v0.4.0` publishes a normal release with this version. If it exists already, the job fails and changes nothing.
+- A pushed tag such as `v0.4.1` publishes a normal release with this version. If it exists already, the job fails and changes nothing.
 
 On Windows SwiftPM 6.4.4 plans the build of the archive in about 5 seconds, but in about one of five runs in minutes, once in 53. The cause is in
 SwiftPM. During planning only, the Windows source build in CI and `tools/prebuilt` stop Swift after three minutes

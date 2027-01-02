@@ -124,19 +124,19 @@ Confirm `swift --version` prints `Swift version 6.4.4 (swift-6.4.4-RELEASE)` and
 
 ## Build a small app with the prebuilt archive
 
-If you already have an Android project, follow the [v0.4.0 upgrade steps](prebuilt.md#upgrading-android-apps-to-v040).
+If you already have an Android project, follow the [v0.4.1 upgrade steps](prebuilt.md#upgrading-android-apps-to-v041).
 
 With a prebuilt archive, Swift compiles only your app's files. See [Prebuilt framework](prebuilt.md) for release details and `manifest.json`.
 
 Keep `framework/`, `swift/`, and `app/` side by side in one workspace directory, and run all build commands from that parent directory.
 
 {% steps %}
-1. **Download and check one release.** Start in an empty workspace. The example pins [v0.4.0](https://github.com/MikeChongCan/swift-flutter-host/releases/tag/v0.4.0). The release tag has a leading `v` and the file name uses just the number. For the latest passing build change the line to `tag=canary`.
+1. **Download and check one release.** Start in an empty workspace. The example pins [v0.4.1](https://github.com/MikeChongCan/swift-flutter-host/releases/tag/v0.4.1). The release tag has a leading `v` and the file name uses just the number. For the latest passing build change the line to `tag=canary`.
 
    ```sh
    (
      set -eu
-     tag=v0.4.0
+     tag=v0.4.1
      version=${tag#v}
      base=https://github.com/MikeChongCan/swift-flutter-host/releases/download/$tag
      archive=swift-flutter-host-$version-android-arm64-swift6.4.4.tar.gz
@@ -175,7 +175,7 @@ Keep `framework/`, `swift/`, and `app/` side by side in one workspace directory,
    ```
 
    `android-swift` builds your `.so` library, copies it and `libc++_shared.so` into `app/android/app/src/main/jniLibs/arm64-v8a/`, strips debug symbols, and runs `android-check`. `android-apk` builds `app/build/app/outputs/flutter-apk/app-release.apk` for `android-arm64` and runs `android-check` on the APK to verify every needed symbol exists in packed libraries or Android 9 system libraries.
-   The v0.4.0 tools also package and verify [Swift package resources](string-catalogs.md#swift-package-resources). Rerun both build commands after editing a resource.
+   The v0.4.1 tools also package and verify [Swift package resources](string-catalogs.md#swift-package-resources). Rerun both build commands after editing a resource.
 
    The last command checks the merged manifest and the classes needed after shrinking. A manual project includes background transfers and scheduled tasks by default. If you disable just one, omit its flag. With both disabled, replace `--transfers --tasks` with `--foreground-only`. See [background settings](background-transfers.md).
 {% /steps %}

@@ -1,8 +1,8 @@
 # Add one SwiftUI activity to a Compose app
 
-[Trail Club](https://github.com/MikeChongCan/swift-flutter-host/tree/main/examples/add-to-app) keeps two pages in Compose. Choose **View outing → Edit group**. The first edit starts a Flutter engine and loads Swift. Later visits reuse the engine with a new Swift view graph. One screen owns the engine at a time.
+[Trail Club](https://github.com/MikeChongCan/swift-flutter-host/tree/v0.4.1/examples/add-to-app) keeps two pages in Compose. Choose **View outing → Edit group**. The first edit starts a Flutter engine and loads Swift. Later visits reuse the engine with a new Swift view graph. One screen owns the engine at a time.
 
-Use a checkout that includes `tools/android-screen`. The v0.4.0 archive predates this example.
+Build the example from `examples/add-to-app/` in the v0.4.1 source checkout. The [Android archive](prebuilt.md) includes `tools/android-screen` and `flutter/module/` for use in your own app.
 
 ## Build the example
 

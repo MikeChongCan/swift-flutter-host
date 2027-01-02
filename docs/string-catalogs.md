@@ -11,7 +11,7 @@ keep processing the original catalog for the iPhone target. Use the package
 bundle at the call site, for example `Text("departure", bundle: .module)`.
 
 Linux uses the resource directory next to the built product. On Android,
-v0.4.0 packages SwiftPM resources automatically. Run `android-swift` after
+v0.4.1 packages SwiftPM resources automatically. Run `android-swift` after
 each resource edit. It reads the Swift build plan and puts the bundles of
 linked targets under `app/android/app/src/main/assets/swift-host-bundles/`.
 Keep that generated directory out of version control. A separate Gradle
@@ -34,7 +34,7 @@ identity stay the same. This path serves ordinary Swift package files. For
 ### Moving a catalog from v0.3.0
 
 The v0.3.0 Android tools left SwiftPM bundles on the build machine. If you
-copied a catalog through Flutter to work around this, [upgrade the framework](prebuilt.md#upgrading-android-apps-to-v040)
+copied a catalog through Flutter to work around this, [upgrade the framework](prebuilt.md#upgrading-android-apps-to-v041)
 and make these changes together.
 
 1. In the Android package, replace `exclude: ["Resources"]` with the

@@ -26,12 +26,12 @@ workspace/
 └── app/         # Flutter Android host app
 ```
 
-Use the release the user requested. For v0.4.0, run this in a fresh workspace. Keep the leading `v` in the tag. The file name uses only the version number. For the latest passing build, use `tag=canary`.
+Use the release the user requested. For v0.4.1, run this in a fresh workspace. Keep the leading `v` in the tag. The file name uses only the version number. For the latest passing build, use `tag=canary`.
 
 ```sh
 (
   set -eu
-  tag=v0.4.0
+  tag=v0.4.1
   version=${tag#v}
   base=https://github.com/MikeChongCan/swift-flutter-host/releases/download/$tag
   archive=swift-flutter-host-$version-android-arm64-swift6.4.4.tar.gz
@@ -50,7 +50,7 @@ Use the release the user requested. For v0.4.0, run this in a fresh workspace. K
 )
 ```
 
-Stop on a checksum failure or if the version and commit on the first line of `SHA256SUMS` disagree with the manifest. If canary changed during the download, fetch both files again. Record the version and commit for the handoff. Use the Flutter plugin, native framework and tools from one archive. For an existing app, follow the [v0.4.0 upgrade steps](prebuilt.md#upgrading-android-apps-to-v040).
+Stop on a checksum failure or if the version and commit on the first line of `SHA256SUMS` disagree with the manifest. If canary changed during the download, fetch both files again. Record the version and commit for the handoff. Use the Flutter plugin, native framework and tools from one archive. For an existing app, follow the [v0.4.1 upgrade steps](prebuilt.md#upgrading-android-apps-to-v041).
 
 ## 2. Reference model in the repository
 
@@ -60,7 +60,7 @@ CI builds a consumer app from `tests/prebuilt/` (`tests/prebuilt/make-consumer`,
 
 Use `myapp` for the library product and manifest value, `MyApp` for the Swift target and `myapp_setup` for the C entry point in both Swift and Dart. Avoid calling any module `Android` because the SDK uses that name.
 
-For a port, follow [An existing iOS app](existing-ios-app.md#android-bridge-package) for a separate bridge target, localized resources, asset loading and notification permissions. The v0.4.0 tools include [Swift package resources](string-catalogs.md#swift-package-resources) in the APK. Keep the package's resource declarations for `Bundle.module`.
+For a port, follow [An existing iOS app](existing-ios-app.md#android-bridge-package) for a separate bridge target, localized resources, asset loading and notification permissions. The v0.4.1 tools include [Swift package resources](string-catalogs.md#swift-package-resources) in the APK. Keep the package's resource declarations for `Bundle.module`.
 
 ### `swift/Package.swift`
 

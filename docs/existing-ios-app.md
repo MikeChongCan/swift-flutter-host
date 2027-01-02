@@ -22,7 +22,7 @@ The example uses a shared Swift package with one target, `AppViews`, whose
    `swift/Sources/MobileBridge/Exports.swift`. The SDK owns the module name
    `Android`. Using it for the bridge can cause a circular dependency with
    `Foundation`.
-2. Use this `swift/Package.swift` with the v0.4.0 archive. The Android build
+2. Use this `swift/Package.swift` with the v0.4.1 archive. The Android build
    includes the package's string catalog automatically. If there are no
    resources, omit `resources` and `defaultLocalization`. If your app still
    passes catalog bytes from Dart, [remove the old workaround](string-catalogs.md#moving-a-catalog-from-v030).
@@ -130,10 +130,12 @@ move or disappear, pass the collection binding to `ForEach` or `List` and
 give each row a stable identifier. The row binding then follows its item
 across a reorder. A late edit to a removed row cannot overwrite its successor.
 
-If you use `.sheet(item:)` to edit a record, check which framework you ship.
-In v0.4.0, reopening the same ID could show an old draft. Tapping Save could
-then overwrite a newer edit. Rebuild with a framework that includes the
-sheet state fix. With a test record, change the title, save, reopen the same
+If you use `.sheet(item:)` to edit a record, **rebuild with v0.4.1**.
+In v0.3.0 and v0.4.0, reopening the same ID could show an old `@State` draft.
+Tapping Save could then overwrite a newer edit. With the fix in v0.4.1,
+each new visit starts from the current item.
+
+To check the fix, change the title of a test record, save, reopen the same
 row and save again without typing. Relaunch and check that the new title
 remains. While the sheet is open, rotating the phone or refreshing the parent
 view should preserve unsaved typing.
