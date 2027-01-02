@@ -207,6 +207,22 @@ struct TimeZoneTests {
         }
     }
 
+    @Test func disagreementIdentifiesBothRuleSets() {
+        let zone = TimeZone.current
+        var lines: [String] = []
+        HostTimeZone.check(wanted: zone.identifier, systemOffset: zone.secondsFromGMT() - 3600,
+                           phoneRules: "2025b", expected: "2026f", loaded: "2026f") { lines.append($0) }
+        #expect(lines.count == 1)
+        #expect(lines.first?.contains("2025b") == true)
+        #expect(lines.first?.contains("2026f") == true)
+        #expect(lines.first?.contains("dates are wrong") == false)
+        lines.removeAll()
+        HostTimeZone.check(wanted: zone.identifier, systemOffset: zone.secondsFromGMT(),
+                           phoneRules: "2025b", expected: "2026f", loaded: "2025b") { lines.append($0) }
+        #expect(lines.count == 1)
+        #expect(lines.first?.contains("expected 2026f") == true)
+    }
+
     @Test func diagnostics() {
         let zone = TimeZone.current
         let offset = zone.secondsFromGMT()

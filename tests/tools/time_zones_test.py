@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import zlib
 
 ROOT = Path(__file__).resolve().parents[2]
 ASSETS = ROOT / "flutter/android/src/main/assets/swift-host-tz"
@@ -25,6 +26,8 @@ class TimeZones(unittest.TestCase):
         self.assertIn("UNICODE LICENSE", (ASSETS / "LICENSE.txt").read_text())
         for name in FILES | {"LICENSE.txt"}:
             self.assertEqual(hashlib.sha256((ASSETS / name).read_bytes()).hexdigest(), pin[name])
+        for name in FILES:
+            self.assertEqual(zlib.crc32((ASSETS / name).read_bytes()), int(pin["crc32." + name]))
         self.assertIn(pin["version"].encode("utf-16-le"), (ASSETS / "zoneinfo64.res").read_bytes())
         subprocess.run([sys.executable, TOOL], check=True)
 

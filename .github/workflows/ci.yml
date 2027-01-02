@@ -223,6 +223,10 @@ jobs:
       - run: bash tests/tools/android_transfers_test.sh
       - run: bash tests/tools/android_documents_test.sh
       - run: bash tests/tools/android_network_test.sh
+      - name: Choose and cache complete Android time zone rules
+        run: |
+          javac -d "$RUNNER_TEMP" flutter/android/src/main/java/dev/swift_host/TimeZoneData.java tests/tools/TimeZoneDataTest.java
+          java -cp "$RUNNER_TEMP" dev.swift_host.TimeZoneDataTest
       - name: Notification dates across calendar and time zone changes
         run: |
           javac -d "$RUNNER_TEMP" flutter/android/src/main/java/dev/swift_host/NotificationRecurrence.java tests/tools/NotificationRecurrenceTest.java

@@ -78,7 +78,7 @@ PATH_JOBS = (
       "tests/tools/android_background_test.sh", "tests/tools/android_launcher_test.py", "tests/tools/android_permission_test.sh",
       "tests/tools/android_documents_test.sh",
       "tests/tools/android_transfers_test.sh", "tests/tools/android_notifications_test.sh", "tests/tools/android_entries_test.sh",
-      "tests/tools/NotificationRecurrenceTest.java", "tests/tools/PackageResourcesTest.java"), {"prebuilt-android"}),
+      "tests/tools/TimeZoneDataTest.java", "tests/tools/NotificationRecurrenceTest.java", "tests/tools/PackageResourcesTest.java"), {"prebuilt-android"}),
     (("tools/android-bundles.py", "tools/android-link.py", "tools/android-icu.c", "tools/android-dex"), ANDROID | {"tools"}),
     (("tests/hello/", "tools/apk-size"), {"use-android", "tools"}),
     (("tests/tools/",), {"tools"}),

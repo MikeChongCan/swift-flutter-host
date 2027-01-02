@@ -15,10 +15,6 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
 import io.flutter.embedding.engine.plugins.activity.ActivityPluginBinding
 import java.io.File
-import java.io.IOException
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
-import java.nio.file.Files
 import java.time.Instant
 import java.time.LocalDate
 import java.util.TimeZone
@@ -49,7 +45,7 @@ internal object SystemTimeZone {
     @JvmStatic
     fun prepare(context: Context) {
         if (current == null) {
-            zoneFiles(context)?.let { setenv("ICU_TIMEZONE_FILES_DIR", it.absolutePath) }
+            prepareRules(context)
         }
         follow(TimeZone.getDefault().id)
     }
@@ -128,83 +124,20 @@ internal object SystemTimeZone {
         }
     }
 
-    private fun zoneFiles(context: Context): File? {
+    private fun prepareRules(context: Context) {
         try {
-            val root = File(System.getenv("ANDROID_TZDATA_ROOT") ?: "/apex/com.android.tzdata")
-            val versioned = File(root, "etc/tz/versioned").listFiles().orEmpty()
-            val latest = versioned
-                .filter { it.name.toLongOrNull() != null && File(it, "icu/zoneinfo64.res").canRead() }
-                .maxByOrNull { it.name.toLong() }
-            if (latest != null) return File(latest, "icu")
-
-            val icu = File(root, "etc/icu")
-            if (File(icu, "zoneinfo64.res").canRead()) return icu
-            // Android looked here first through 13 and ignores this copy from 14 on.
-            val update = File("/data/misc/zoneinfo/current/icu/icu_tzdata.dat")
-            val archive = if (Build.VERSION.SDK_INT < 34 && update.canRead()) update else File(icu, "icu_tzdata.dat")
-            if (!archive.canRead()) throw IOException("No readable time zone files")
-            return unpack(context, archive)
+            val rules = TimeZoneData.select(
+                File(System.getenv("ANDROID_TZDATA_ROOT") ?: "/apex/com.android.tzdata"),
+                if (Build.VERSION.SDK_INT < 34) File("/data/misc/zoneinfo/current/icu/icu_tzdata.dat") else null,
+                File(context.noBackupFilesDir, "swift_host_zones"),
+                { name -> context.assets.open("swift-host-tz/$name") },
+                { message -> Log.w("swift_host", message) }
+            )
+            setenv("ICU_TIMEZONE_FILES_DIR", rules.directory.absolutePath)
+            setenv("SWIFT_HOST_ZONE_RULES", rules.version)
+            setenv("SWIFT_HOST_PHONE_RULES", rules.systemVersion ?: "unavailable")
         } catch (error: Exception) {
-            Log.w("swift_host", "Dates use the time zone rules that came with Swift", error)
-            return null
+            Log.e("swift_host", "Cannot load time zone files. Dates use the rules embedded in Swift", error)
         }
-    }
-
-    private fun unpack(context: Context, archive: File): File {
-        // The dates of files in an APEX tell us nothing about the rules.
-        val parent = File(context.noBackupFilesDir, "swift_host_zones")
-        val version = android.icu.util.TimeZone.getTZDataVersion()
-        val folder = File(parent, "$version-${archive.length()}")
-        if (folder.isDirectory) return folder
-        parent.mkdirs()
-        val temporary = Files.createTempDirectory(parent.toPath(), ".unpacking-").toFile()
-        try {
-            extract(archive.readBytes(), temporary)
-            if (!temporary.renameTo(folder) && !folder.isDirectory) throw IOException("Cannot save time zone files")
-        } finally {
-            temporary.deleteRecursively()
-        }
-        for (old in parent.listFiles().orEmpty()) {
-            if (old != folder && !old.name.startsWith(".unpacking-")) old.deleteRecursively()
-        }
-        return folder
-    }
-
-    private fun extract(bytes: ByteArray, folder: File) {
-        val data = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
-        require(bytes.size >= 16 && bytes[2] == 0xda.toByte() && bytes[3] == 0x27.toByte() && bytes[8] == 0.toByte())
-        require(String(bytes, 12, 4, Charsets.US_ASCII) == "CmnD")
-        val header = data.getShort(0).toInt() and 0xffff
-        require(header in 16..bytes.size - 4)
-        val count = data.getInt(header)
-        require(count in 1..(bytes.size - header - 4) / 8)
-
-        // Both offsets in each pair are relative to the end of the header.
-        val tableEnd = 4 + count * 8
-        fun offset(index: Int, field: Int): Int {
-            val relative = data.getInt(header + 4 + index * 8 + field)
-            require(relative in tableEnd until bytes.size - header)
-            return header + relative
-        }
-
-        val firstData = offset(0, 4)
-        val missing = mutableSetOf("zoneinfo64.res", "timezoneTypes.res", "metaZones.res", "windowsZones.res")
-        for (index in 0 until count) {
-            val name = offset(index, 0)
-            var end = name
-            while (end < firstData && bytes[end] != 0.toByte()) {
-                require(bytes[end] > 0)
-                end++
-            }
-            require(end in name + 1 until firstData)
-            val file = String(bytes, name, end - name, Charsets.US_ASCII).substringAfterLast('/')
-            val start = offset(index, 4)
-            val next = if (index + 1 < count) offset(index + 1, 4) else bytes.size
-            require(start < next)
-            if (missing.remove(file)) {
-                File(folder, file).outputStream().use { it.write(bytes, start, next - start) }
-            }
-        }
-        require(missing.isEmpty()) { "Missing time zone files: $missing" }
     }
 }

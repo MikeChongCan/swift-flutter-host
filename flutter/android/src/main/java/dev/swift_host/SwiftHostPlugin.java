@@ -88,7 +88,9 @@ public final class SwiftHostPlugin implements FlutterPlugin, ActivityAware {
     // Both process setup and native registration write process-wide environment values.
     // Leave a failed initialization retryable, but never rewrite them on reattach.
     if (!libraryReady) setProcessEnvironment(binding.getApplicationContext());
+    StartupTrace.mark("time_zone_begin");
     SystemTimeZone.prepare(binding.getApplicationContext());
+    StartupTrace.mark("time_zone_end");
     if (!libraryReady) {
       StartupTrace.enableNative();
       SwiftLibraryLoader.load(binding.getApplicationContext(), libraryName(binding.getApplicationContext()));

@@ -1,5 +1,6 @@
 import java.net.URI
 import java.util.Properties
+import java.util.zip.CRC32
 import java.security.MessageDigest
 
 plugins { id("com.android.library") }
@@ -46,6 +47,10 @@ val verifyTimeZones = tasks.register("verifyTimeZones") {
             val bytes = rules.file(name).asFile.readBytes()
             val hash = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
             check(hash == pin.getProperty(name)) { "Timezone data failed verification: $name" }
+            if (name.endsWith(".res")) {
+                val crc = CRC32().apply { update(bytes) }.value.toString()
+                check(crc == pin.getProperty("crc32.$name")) { "Timezone cache checksum mismatch: $name" }
+            }
         }
     }
 }

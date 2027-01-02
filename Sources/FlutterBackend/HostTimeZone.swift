@@ -62,7 +62,9 @@ import SwiftUIUIKit
         var now = time(nil)
         var local = tm()
         let offset = localtime_r(&now, &local) == nil ? nil : Int(local.tm_gmtoff)
-        check(wanted: getenv("TZFILE").map { String(cString: $0) }, systemOffset: offset)
+        func value(_ key: String) -> String? { getenv(key).map { String(cString: $0) } }
+        check(wanted: value("TZFILE"), systemOffset: offset, phoneRules: value("SWIFT_HOST_PHONE_RULES"),
+              expected: value("SWIFT_HOST_ZONE_RULES"), loaded: TimeZone.timeZoneDataVersion)
     }
     #endif
 
@@ -81,13 +83,20 @@ import SwiftUIUIKit
     }
 
     /// Compare Foundation with the zone the phone gave us and the C library's seconds from GMT now.
-    static func check(wanted: String?, systemOffset: Int?, log: (String) -> Void = { HostLog.write($0) }) {
+    static func check(
+        wanted: String?, systemOffset: Int?, phoneRules: String? = nil, expected: String? = nil,
+        loaded: String? = nil, log: (String) -> Void = { HostLog.write($0) }
+    ) {
+        if let loaded, let expected, loaded != expected {
+            log("error: Swift loaded time zone rules \(loaded), expected \(expected)")
+        }
         guard let wanted else { return }
         let current = TimeZone.current
         if TimeZone(identifier: wanted) == nil {
             log("error: Foundation does not know the time zone \"\(wanted)\" of this phone: dates are shown in \(current.identifier)")
         } else if let systemOffset, current.secondsFromGMT() != systemOffset {
-            log("error: the time zone \(wanted) is \(current.secondsFromGMT()) seconds from GMT in Foundation and \(systemOffset) on the phone: dates are wrong")
+            let versions = "Swift rules \(loaded ?? "unknown"), phone rules \(phoneRules ?? "unknown")"
+            log("warning: \(wanted) is \(current.secondsFromGMT()) seconds from GMT in Foundation and \(systemOffset) on the phone (\(versions))")
         }
     }
 }

@@ -37,6 +37,7 @@ class JobSelectionTests(unittest.TestCase):
             "tests/tools/android_entries_test.sh": {"prebuilt-android"},
             "tests/tools/android_documents_test.sh": {"prebuilt-android"},
             "tests/tools/android_transfers_test.sh": {"prebuilt-android"},
+            "tests/tools/TimeZoneDataTest.java": {"prebuilt-android"},
             "tests/tools/NotificationRecurrenceTest.java": {"prebuilt-android"},
             "tests/tools/PackageResourcesTest.java": {"prebuilt-android"},
             "tests/backup/BackupPolicyTest.java": {"prebuilt-android"},
