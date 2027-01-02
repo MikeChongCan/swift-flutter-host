@@ -323,11 +323,13 @@ def archive(target, version, folder, plug_ins):
     shutil.copytree(os.path.join(root, "flutter"), out + "/flutter",
                     ignore=shutil.ignore_patterns(".dart_tool", ".gradle", "build", "test", "pubspec.lock",
                                                   ".android", ".ios", ".flutter-plugins*"))
+    run(sys.executable, os.path.join(root, "tools", "time-zones"), "--check",
+        os.path.join(out, "flutter", "android", "src", "main", "assets", "swift-host-tz"))
     # The plugin is a dependency, but the Android module is an application.
     # Build its AAR with the same locked dependencies as the checkout.
     if not is_windows:
         copy(os.path.join(root, "flutter/module/pubspec.lock"), out + "/flutter/module/pubspec.lock")
-    tools = ["windows-swift.cmd", "windows-prebuilt.ps1", "image-assets"] if is_windows else \
+    tools = ["windows-swift.cmd", "windows-prebuilt.ps1", "windows-time-zones.ps1", "image-assets"] if is_windows else \
             ["android-swift", "android-screen", "android-abi.sh", "android-link.py", "android-icu.c", "android-build.sh", "android-bundles.py", "android-foundation-links.json", "check-swift", "android-apk", "android-check", "android-dex", "image-assets"]
     for tool in tools: copy(os.path.join(root, "tools", tool), f"{out}/tools/{tool}")
     copy(os.path.join(root, "cli", "versions.env"), f"{out}/tools/versions.env")

@@ -5,6 +5,7 @@
 | `bridge/` | Our swift-bridgegen repository | MIT (`bridge/LICENSE`) | Imported at `2ec21bc` with its history, excluding screenshots |
 | `engine/` | https://github.com/v57/SwiftUI | MIT (`engine/LICENSE`) | commit `05fce18e98ca0f19598b1381f35d78bd4a389a48`, then our changes (see the git log of `engine/`) |
 | `engine/Sources/Combine` | OpenCombine, as vendored by the engine | MIT | see its licence file |
+| ICU time zone data in `flutter/android/src/main/assets/swift-host-tz` for Android and Windows | [Unicode icu-data](https://github.com/unicode-org/icu-data), unmodified format 44 little-endian resources | Unicode-3.0 (adjacent `LICENSE.txt`) | Version, commit, source URL and SHA-256 values in `pin.properties`. Refresh with `tools/time-zones --update VERSION COMMIT`. |
 | QR decoding and `licenses/ZXing.txt` | [ZXing Core](https://github.com/zxing/zxing/tree/zxing-3.5.3) | Apache-2.0 | 3.5.3 |
 | Android offline OCR and `licenses/Android-OCR.txt` | [Tesseract4Android](https://github.com/adaptech-cz/Tesseract4Android/tree/4.9.0) and its bundled libraries | Apache-2.0, Leptonica BSD-2-Clause, IJG, libpng (ship the notices with the app) | Standard 4.9.0, Tesseract 5.5.1, Leptonica 1.85.0, libjpeg 9f, libpng 1.6.48 |
 | Offline language assets `eng`, `fra`, `chi_sim` | [tessdata_fast](https://github.com/tesseract-ocr/tessdata_fast/tree/87416418657359cb625c412a48b6e1d6d41c29bd) | Apache-2.0 (`licenses/Android-OCR.txt`) | 87416418657359cb625c412a48b6e1d6d41c29bd |

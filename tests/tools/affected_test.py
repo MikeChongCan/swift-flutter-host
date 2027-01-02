@@ -69,6 +69,12 @@ class JobSelectionTests(unittest.TestCase):
                          {"prebuilt-windows", "linux"})
         self.assertEqual(SELECT_JOBS(["tests/tools/windows_plan_test.py"], "branch"), ["tools"])
 
+    def test_timezone_pin_reaches_both_consumers(self):
+        for path in ("tools/time-zones", "flutter/android/src/main/assets/swift-host-tz/zoneinfo64.res"):
+            self.assertTrue({"use-windows", "use-android", "tools"} <= set(SELECT_JOBS([path], "branch")))
+        self.assertEqual(SELECT_JOBS(["tools/windows-time-zones.ps1"], "branch"),
+                         SELECT_JOBS(["tools/windows-swift.cmd"], "branch"))
+
     def test_platform_inputs_only_schedule_related_builds(self):
         for path in ("examples/add-to-app/android/settings.gradle.kts", "tools/android-screen", ".github/check-screen"):
             self.assertEqual(set(SELECT_JOBS([path], "branch")), {"example-todo", "prebuilt-android"})

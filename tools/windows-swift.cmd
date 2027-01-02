@@ -47,3 +47,4 @@ if exist "%APP%\windows\swift-libraries" rmdir /s /q "%APP%\windows\swift-librar
 mkdir "%APP%\windows\swift-libraries"
 copy /y "%BIN%\*.dll" "%APP%\windows\swift-libraries\" >nul || exit /b 1
 copy /y "%SWIFT_RUNTIME%\*.dll" "%APP%\windows\swift-libraries\" >nul || exit /b 1
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0windows-time-zones.ps1" "%APP%\windows\swift-libraries" || exit /b 1

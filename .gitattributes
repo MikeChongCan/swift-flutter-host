@@ -1,0 +1,3 @@
+# The same bytes are verified in both binary packages, including on Windows.
+flutter/android/src/main/assets/swift-host-tz/* -text
+flutter/android/src/main/assets/swift-host-tz/*.res binary

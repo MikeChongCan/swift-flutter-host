@@ -1,4 +1,5 @@
 import java.net.URI
+import java.util.Properties
 import java.security.MessageDigest
 
 plugins { id("com.android.library") }
@@ -33,6 +34,22 @@ androidComponents {
         }
     }
 }
+
+// Reject a partial or mixed set before packaging the plugin or the AAR.
+val verifyTimeZones = tasks.register("verifyTimeZones") {
+    val rules = layout.projectDirectory.dir("src/main/assets/swift-host-tz")
+    inputs.dir(rules)
+    doLast {
+        val pin = Properties()
+        rules.file("pin.properties").asFile.inputStream().use { pin.load(it) }
+        for (name in listOf("zoneinfo64.res", "windowsZones.res", "timezoneTypes.res", "metaZones.res", "LICENSE.txt")) {
+            val bytes = rules.file(name).asFile.readBytes()
+            val hash = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+            check(hash == pin.getProperty(name)) { "Timezone data failed verification: $name" }
+        }
+    }
+}
+tasks.named("preBuild").configure { dependsOn(verifyTimeZones) }
 
 kotlin {
     compilerOptions {
