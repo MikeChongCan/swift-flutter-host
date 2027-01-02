@@ -74,8 +74,8 @@ Future<void> _run(String name, TestScene scene, Future<void> Function(SwiftHost,
 }
 
 Future<void> _timeZones(SwiftHost host, _Check check) async {
-  String visible() => host.scene.nodes.values.map((node) => node.text?.string ?? '').firstWhere(
-        (line) => line.startsWith('zone '), orElse: () => '',
+  String visible([String prefix = 'zone ']) => host.scene.nodes.values.map((node) => node.text?.string ?? '').firstWhere(
+        (line) => line.startsWith(prefix), orElse: () => '',
       );
 
   Future<void> sample(String name, String? expected, [String? offsets]) async {
@@ -90,7 +90,25 @@ Future<void> _timeZones(SwiftHost host, _Check check) async {
     check(name, matches && line.contains(' OK ') && (offsets == null || line.contains(offsets)), line);
   }
 
-  await sample('startup', Platform.environment['GATE_EXPECTED_ZONE']);
+  final expected = Platform.environment['GATE_EXPECTED_ZONE'];
+  await sample('startup', expected);
+  if (Platform.isWindows) {
+    if (expected == 'America/Edmonton') {
+      final winter = visible('2027-01-15 ');
+      check('winter', winter == '2027-01-15 12:00 UTC = 06:00 -0600', winter);
+    }
+    DateTime? reading(String text) => DateTime.tryParse(text.replaceFirst('Local ', ''));
+    final first = visible('Local ');
+    final limit = Stopwatch()..start();
+    while (visible('Local ') == first && limit.elapsed < const Duration(seconds: 5)) {
+      await gate.frame();
+    }
+    final second = visible('Local ');
+    final before = reading(first);
+    final after = reading(second);
+    check('clock', before != null && after != null && after.isAfter(before) &&
+        after.difference(DateTime.now()).abs() < const Duration(seconds: 3), '$first -> $second');
+  }
   if (!Platform.isAndroid) return;
   final initial = visible();
   if (initial.isEmpty) return;

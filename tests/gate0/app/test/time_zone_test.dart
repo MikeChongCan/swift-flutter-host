@@ -21,11 +21,16 @@ void main() {
     );
     host.frame();
     await tester.pump();
-    final line = host.scene.nodes.values
-        .map((node) => node.text?.string ?? '')
-        .singleWhere((text) => text.startsWith('zone '));
+    final texts = host.scene.nodes.values.map((node) => node.text?.string ?? '');
+    final line = texts.singleWhere((text) => text.startsWith('zone '));
     expect(line, contains(' OK '));
     final expected = Platform.environment['GATE_EXPECTED_ZONE'];
     if (expected != null) expect(line, startsWith('zone $expected OK '));
+    final local = texts.singleWhere((text) => text.startsWith('Local '));
+    final time = DateTime.parse(local.substring(6));
+    expect(time.difference(DateTime.now()).abs(), lessThan(const Duration(seconds: 5)));
+    if (expected == 'America/Edmonton') {
+      expect(texts, contains('2027-01-15 12:00 UTC = 06:00 -0600'));
+    }
   }, skip: path == null);
 }

@@ -8,7 +8,12 @@ struct TimeZoneChecks: View {
     @Environment(\.calendar) private var calendar
 
     var body: some View {
-        Text(verbatim: sample)
+        VStack(spacing: 12) {
+            LocalClock()
+            Text(verbatim: "2027-01-15 12:00 UTC = " + local(Date(timeIntervalSince1970: 1800014400), format: "HH:mm Z"))
+            Text(verbatim: sample).font(.footnote)
+        }
+        .padding()
     }
 
     private var sample: String {
@@ -39,5 +44,27 @@ struct TimeZoneChecks: View {
         #endif
         let name = formatter.timeZone?.identifier ?? "-"
         return "zone \(current.identifier) \(correct ? "OK" : "mismatch") \(version) \(strings.joined(separator: " ")) view=\(zone.identifier) calendar=\(calendar.timeZone.identifier) formatter=\(name)"
+    }
+}
+
+private func local(_ date: Date, format: String) -> String {
+    let formatter = DateFormatter()
+    formatter.locale = Locale(identifier: "en_US_POSIX")
+    formatter.dateFormat = format
+    return formatter.string(from: date)
+}
+
+private struct LocalClock: View {
+    @State private var now = Date()
+
+    var body: some View {
+        Text(verbatim: "Local " + local(now, format: "yyyy-MM-dd HH:mm:ss Z"))
+            .font(.title2)
+            .task {
+                while !Task.isCancelled {
+                    do { try await Task.sleep(for: .seconds(1)) } catch { return }
+                    now = Date()
+                }
+            }
     }
 }
