@@ -49,7 +49,7 @@ PATH_JOBS = (
     (("tools/image-assets", "tools/time-zones"), ARCHIVES | {"tools"}),
     (("flutter/android/src/main/assets/swift-host-tz/",), ARCHIVES | {"dart", "tools"}),
     (("tools/windows_plan.py",), WINDOWS | {"tools"}),
-    (("tests/tools/windows_display_test.py", "tests/tools/windows_time_zone_test.c", "tests/tools/windows_time_zone_test.py"), {"prebuilt-windows"}),
+    (("tests/tools/windows_display_test.py", "tests/tools/windows_time_zone_test.c", "tests/tools/windows_time_zone_test.swift", "tests/tools/windows_time_zone_test.py"), {"prebuilt-windows"}),
     ((".github/windows-run.cmd", "tools/gate0-windows.cmd", "tools/windows-swift.cmd", "tools/windows-prebuilt.ps1",
       "tools/windows-time-zones.ps1"),
      WINDOWS),

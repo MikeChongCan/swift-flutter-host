@@ -61,6 +61,9 @@ static BOOL CALLBACK find_clock(HWND window, LPARAM param) {
     return TRUE;
 }
 
+extern int32_t test_default_zone(const char *name);
+extern int32_t test_formatter_names(void);
+
 int main(int argc, char **argv) {
     _putenv_s("TZ", "");
     _putenv_s("TZFILE", "");
@@ -86,9 +89,11 @@ int main(int argc, char **argv) {
         CHECK(!sf_refresh_time_zone());
         CHECK(getenv(argv[2]) && !strcmp(getenv(argv[2]), "Asia/Tokyo"));
         if (!strcmp(argv[2], "TZ")) CHECK(!getenv("TZFILE"));
+        CHECK(test_default_zone("Asia/Tokyo"));
         return 0;
     }
     CHECK(chosen("America/Edmonton"));
+    CHECK(test_default_zone("America/Edmonton"));
     sf_time_zone_changes(received);
     EnumThreadWindows(GetCurrentThreadId(), find_clock, 0);
     CHECK(clock_window && !IsWindowVisible(clock_window));
@@ -96,12 +101,14 @@ int main(int argc, char **argv) {
     SendMessageW(clock_window, WM_TIMECHANGE, 0, 0);
     CHECK(changes == SF_TIME_ZONE_CHANGED);
     CHECK(sf_refresh_time_zone() && chosen("America/Winnipeg"));
+    CHECK(test_default_zone("America/Winnipeg"));
     CHECK(!sf_refresh_time_zone());
     changes = 0;
     key = L"British Columbia Standard Time";
     SendMessageW(clock_window, WM_SETTINGCHANGE, 0, 0);
     CHECK(changes == SF_TIME_ZONE_CHANGED);
     CHECK(sf_refresh_time_zone() && chosen("America/Vancouver"));
+    CHECK(test_default_zone("America/Vancouver"));
     key = L"Eastern Standard Time";
     CHECK(sf_refresh_time_zone() && chosen("America/Toronto"));
     territory = L"US";
@@ -112,12 +119,14 @@ int main(int argc, char **argv) {
     key = L"Private test zone";
     bias = -345;
     CHECK(sf_refresh_time_zone() && chosen("GMT+0545"));
+    CHECK(test_default_zone("GMT+0545"));
     CHECK(!sf_refresh_time_zone());
     CHECK(logs == 1 && strstr(last_log, "Private test zone") && strstr(last_log, "GMT+0545"));
     key = L"Eastern Standard Time";
     disabled = TRUE;
     bias = 300;
     CHECK(sf_refresh_time_zone() && chosen("GMT-0500"));
+    CHECK(test_default_zone("GMT-0500"));
     CHECK(!sf_refresh_time_zone());
     CHECK(logs == 2 && strstr(last_log, "disabled") && strstr(last_log, "GMT-0500"));
     disabled = FALSE;
@@ -125,6 +134,7 @@ int main(int argc, char **argv) {
     _putenv_s("TZFILE", "Asia/Tokyo");
     CHECK(!sf_refresh_time_zone() && chosen("Asia/Tokyo"));
     CHECK(logs == 2);
+    CHECK(test_formatter_names());
     puts("Windows timezone checks passed");
     return 0;
 }

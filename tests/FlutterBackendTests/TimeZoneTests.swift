@@ -4,6 +4,8 @@ import Testing
 import _SwiftUICore
 #if os(Android)
 import Android
+#elseif os(Windows)
+import WinSDK
 #elseif canImport(Darwin)
 import Darwin
 #elseif canImport(Glibc)
@@ -40,28 +42,36 @@ struct TimeZoneTests {
         }
     }
 
-    #if !os(Windows)
+    private func setZone(_ id: String?) {
+        #if os(Windows)
+        #expect(_putenv_s("TZFILE", id ?? "") == 0)
+        #else
+        if let id { setenv("TZFILE", id, 1) } else { unsetenv("TZFILE") }
+        #endif
+    }
+
     private func withZone(_ id: String, _ body: () -> Void) {
-        let previous = getenv("TZFILE").map { String(cString: $0) }
+        let previous = ProcessInfo.processInfo.environment["TZFILE"]
         let original = NSTimeZone.default
-        let previousDefault = HostTimeZone.systemDefault
+        let previousDefault = HostTimeZone.defaults
         defer {
-            if let previous { setenv("TZFILE", previous, 1) } else { unsetenv("TZFILE") }
+            setZone(previous)
             NSTimeZone.resetSystemTimeZone()
-            NSTimeZone.default = original
-            HostTimeZone.systemDefault = previousDefault
+            NSTimeZone.default = TimeZoneDefaults.supported(original) ?? TimeZone(secondsFromGMT: original.secondsFromGMT())!
+            HostTimeZone.defaults = previousDefault
         }
-        setenv("TZFILE", id, 1)
+        setZone(id)
         NSTimeZone.resetSystemTimeZone()
-        NSTimeZone.default = TimeZone.current
-        HostTimeZone.systemDefault = NSTimeZone.default
+        NSTimeZone.default = TimeZone(secondsFromGMT: 0)!
+        HostTimeZone.defaults = TimeZoneDefaults()
+        HostTimeZone.defaults.install(TimeZone.current, log: { _ in })
         body()
     }
 
     @Test func followsTwice() {
         withZone("Etc/UTC") {
             for id in ["Asia/Tokyo", "America/Phoenix"] {
-                setenv("TZFILE", id, 1)
+                setZone(id)
                 HostTimeZone.follow(session: nil)
                 let zone = TimeZone(identifier: id)!
                 #expect(TimeZone.current == zone)
@@ -70,6 +80,33 @@ struct TimeZoneTests {
                 #expect(EnvironmentValues().calendar.timeZone == zone)
                 #expect(Date.FormatStyle().timeZone.identifier == id)
                 #expect(DateFormatter().timeZone == zone)
+            }
+        }
+    }
+
+    @Test func defaultFormatterAndEnvironmentUseTheSameRulesAfterChanges() {
+        withZone("America/Edmonton") {
+            let dates = ["2026-01-15", "2026-07-15", "2027-01-15", "2027-07-15"].map {
+                ISO8601DateFormatter().date(from: $0 + "T12:00:00Z")!
+            }
+            for id in ["America/Edmonton", "America/Winnipeg", "America/Vancouver", "Asia/Tokyo", "GMT+0545"] {
+                setZone(id)
+                HostTimeZone.follow(session: nil)
+                let zone = TimeZone(identifier: id)!
+                let environment = EnvironmentValues()
+                let actual = DateFormatter()
+                actual.locale = Locale(identifier: "en_US_POSIX")
+                actual.dateFormat = "yyyy-MM-dd HH:mm Z"
+                let expected = DateFormatter()
+                expected.locale = actual.locale
+                expected.timeZone = zone
+                expected.dateFormat = actual.dateFormat
+                for local in [TimeZone.current, Calendar.current.timeZone, environment.timeZone, environment.calendar.timeZone] {
+                    #expect(local == zone)
+                }
+                for date in dates {
+                    #expect(actual.string(from: date) == expected.string(from: date))
+                }
             }
         }
     }
@@ -96,7 +133,7 @@ struct TimeZoneTests {
                 return [id, "calendar \(id)", style.format(date), formatter.string(from: date)]
             }
             #expect(texts(1) == expected("Asia/Tokyo"))
-            setenv("TZFILE", "America/Phoenix", 1)
+            setZone("America/Phoenix")
             HostTimeZone.follow(session: session)
             #expect(texts(2) == expected("America/Phoenix"))
         }
@@ -111,9 +148,23 @@ struct TimeZoneTests {
                 seen.append(TimeZone.current.identifier)
             }
             defer { center.removeObserver(token) }
-            setenv("TZFILE", "Asia/Tokyo", 1)
+            setZone("Asia/Tokyo")
             HostTimeZone.follow(session: nil)
             #expect(seen == ["Asia/Tokyo"])
+        }
+    }
+
+    @Test func preservesDefaultSetBeforeSetup() {
+        withZone("Asia/Tokyo") {
+            let choice = TimeZone(identifier: "Europe/Paris")!
+            NSTimeZone.default = choice
+            var defaults = TimeZoneDefaults()
+            defaults.prepare(log: { _ in })
+            setZone("America/Edmonton")
+            defaults.follow(log: { _ in })
+            #expect(TimeZone.current.identifier == "America/Edmonton")
+            #expect(NSTimeZone.default == choice)
+            #expect(DateFormatter().timeZone == choice)
         }
     }
 
@@ -121,7 +172,7 @@ struct TimeZoneTests {
         withZone("Etc/UTC") {
             let custom = TimeZone(identifier: "Europe/Paris")!
             NSTimeZone.default = custom
-            setenv("TZFILE", "Asia/Tokyo", 1)
+            setZone("Asia/Tokyo")
             HostTimeZone.follow(session: nil)
             #expect(NSTimeZone.default == custom)
             #expect(TimeZone.current.identifier == "Asia/Tokyo")
@@ -131,7 +182,7 @@ struct TimeZoneTests {
     @Test func unknownZoneAtLaunch() {
         withZone("Asia/Tokyo") {
             var lines: [String] = []
-            HostTimeZone.setDefault(TimeZone.current, isKnownToCoreFoundation: { _ in false }, log: { lines.append($0) })
+            HostTimeZone.defaults.install(TimeZone.current, formatterZone: { _ in nil }, log: { lines.append($0) })
             #expect(NSTimeZone.default == TimeZone(secondsFromGMT: 32400))
             #expect(lines.count == 1)
             #expect(lines.first?.contains("Asia/Tokyo") == true)
@@ -141,21 +192,20 @@ struct TimeZoneTests {
     @Test func fixedOffsetUntilNextChange() {
         withZone("Etc/UTC") {
             var lines: [String] = []
-            setenv("TZFILE", "Asia/Tokyo", 1)
-            HostTimeZone.follow(session: nil, isKnownToCoreFoundation: { _ in false }, log: { lines.append($0) })
+            setZone("Asia/Tokyo")
+            HostTimeZone.follow(session: nil, formatterZone: { _ in nil }, log: { lines.append($0) })
             #expect(TimeZone.current.identifier == "Asia/Tokyo")
             #expect(NSTimeZone.default == TimeZone(secondsFromGMT: 32400))
             #expect(lines.count == 1)
             #expect(lines.first?.contains("DateFormatter") == true)
-            setenv("TZFILE", "America/Phoenix", 1)
-            HostTimeZone.follow(session: nil, isKnownToCoreFoundation: { _ in true }, log: { lines.append($0) })
+            setZone("America/Phoenix")
+            HostTimeZone.follow(session: nil, formatterZone: { $0 }, log: { lines.append($0) })
             #expect(TimeZone.current.identifier == "America/Phoenix")
             #expect(NSTimeZone.default == TimeZone.current)
             #expect(Calendar.current.timeZone == TimeZone.current)
             #expect(lines.count == 1)
         }
     }
-    #endif
 
     @Test func diagnostics() {
         let zone = TimeZone.current

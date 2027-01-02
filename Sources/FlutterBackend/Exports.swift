@@ -7,6 +7,9 @@ import Foundation
 @_cdecl("sf_check_threads")
 public func sf_check_threads() -> Int32 {
     let result: Int32 = (sf_is_process_main_thread() ? 1 : 0) | (Thread.isMainThread ? 2 : 0)
+    #if os(Android) || os(Windows)
+    if result == 3 { MainActor.assumeIsolated { HostTimeZone.prepare() } }
+    #endif
     #if os(Android)
     // app_setup can register and submit work before the first session.
     if result == 3 { _ = HostBackgroundTasks.install }
@@ -179,6 +182,9 @@ public func sf_phase(_ session: Int32, _ phase: Int32) -> UnsafePointer<sf_recor
             HostLog.write("error: unknown phase \(phase)")
             return
         }
+        #if os(Windows)
+        if phase == .active { HostTimeZone.refreshWindows() }
+        #endif
         Session.current?.setPhase(phase)
     }
 }

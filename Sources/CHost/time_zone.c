@@ -6,6 +6,22 @@
 #if defined(__ANDROID__)
 #include <jni.h>
 
+// This is the same CoreFoundation linked into the Android app. Let it read
+// the zone index it actually uses instead of searching a copy for a substring.
+extern const void *CFStringCreateWithCString(const void *, const char *, unsigned int);
+extern const void *CFTimeZoneCreateWithName(const void *, const void *, unsigned char);
+extern void CFRelease(const void *);
+
+bool sf_formatter_zone_known(const char *name) {
+    const void *key = CFStringCreateWithCString(NULL, name, 0x08000100); // UTF-8
+    if (!key) return false;
+    const void *zone = CFTimeZoneCreateWithName(NULL, key, true);
+    CFRelease(key);
+    if (!zone) return false;
+    CFRelease(zone);
+    return true;
+}
+
 // The plugin starts watching before Dart attaches. All accesses are on the main thread.
 static int32_t pending;
 static void (*on_change)(int32_t);

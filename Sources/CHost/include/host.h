@@ -249,6 +249,7 @@ bool sf_services_register(void *java);
 bool sf_media_register(void *java);
 bool sf_notifications_register(void *java);
 bool sf_time_zone_register(void *java);
+bool sf_formatter_zone_known(const char *name);
 #endif
 
 // MARK: What every call returns (plan, rule 4)

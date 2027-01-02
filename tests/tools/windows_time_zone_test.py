@@ -17,8 +17,13 @@ class WindowsTimeZoneTest(unittest.TestCase):
                             ROOT / "tools/windows-time-zones.ps1", work], check=True)
             pin = (work / "swift-host-tz/pin.properties").read_text()
             version = dict(line.split("=", 1) for line in pin.splitlines())["version"]
-            subprocess.run(["cl", "/nologo", "/std:c17", "/MD", "/O2", "/I" + str(ROOT / "Sources/CHost/include"),
-                            Path(__file__).resolve().with_suffix(".c"), "advapi32.lib", "user32.lib"],
+            source = Path(__file__).resolve()
+            subprocess.run(["cl", "/nologo", "/std:c17", "/MD", "/O2", "/c", "/Fozone_driver.obj",
+                            "/I" + str(ROOT / "Sources/CHost/include"), source.with_suffix(".c")], cwd=work, check=True)
+            backend = ROOT / "Sources/FlutterBackend"
+            subprocess.run(["swiftc", "-parse-as-library", "-emit-executable", backend / "TimeZoneDefaults.swift",
+                            backend / "WindowsFormatterZones.swift", source.with_suffix(".swift"), "zone_driver.obj",
+                            "-Xlinker", "user32.lib", "-Xlinker", "advapi32.lib", "-o", "windows_time_zone_test.exe"],
                            cwd=work, check=True)
             for args in ([], ["TZ"], ["TZFILE"], ["incomplete"]):
                 if args == ["incomplete"]:
