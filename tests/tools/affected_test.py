@@ -65,8 +65,8 @@ class JobSelectionTests(unittest.TestCase):
                 path = f"{directory}/windows/runner/{source}"
                 with self.subTest(path=path):
                     self.assertIn("prebuilt-windows", SELECT_JOBS([path], "branch"))
-        self.assertEqual(set(SELECT_JOBS(["tests/tools/windows_display_test.py"], "branch")),
-                         {"prebuilt-windows", "linux"})
+        for test in ("windows_display_test.py", "windows_time_zone_test.c", "windows_time_zone_test.py"):
+            self.assertEqual(set(SELECT_JOBS(["tests/tools/" + test], "branch")), {"prebuilt-windows", "linux"})
         self.assertEqual(SELECT_JOBS(["tests/tools/windows_plan_test.py"], "branch"), ["tools"])
 
     def test_timezone_pin_reaches_both_consumers(self):

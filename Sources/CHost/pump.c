@@ -114,6 +114,7 @@ void sf_prepare(void) {
     if (InterlockedExchange(&is_called, 1)) return;
     HANDLE thread = (HANDLE)_beginthreadex(NULL, 0, prepare_main, NULL, 0, NULL);
     if (thread) CloseHandle(thread);
+    sf_prepare_time_zone();
 }
 #else
 static void *thread_main(void *unused) { run(); return NULL; }

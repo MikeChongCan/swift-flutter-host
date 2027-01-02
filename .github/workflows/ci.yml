@@ -321,6 +321,9 @@ jobs:
       - name: Check runner messages and Control shortcuts with the Windows SDK
         shell: cmd
         run: .github\windows-run.cmd python tests\tools\windows_display_test.py
+      - name: Check Swift time zone data and Windows change broadcasts
+        shell: cmd
+        run: .github\windows-run.cmd python tests\tools\windows_time_zone_test.py
       - id: products
         uses: ./.github/actions/compiled
         with: { phase: restore }
@@ -351,6 +354,7 @@ jobs:
           mkdir tests\gate0\app\windows\swift-libraries
           copy /y .build\gate0.dll tests\gate0\app\windows\swift-libraries\ >nul || exit /b 1
           copy /y "%SWIFT_RUNTIME%\*.dll" tests\gate0\app\windows\swift-libraries\ >nul || exit /b 1
+          powershell -NoProfile -ExecutionPolicy Bypass -File tools\windows-time-zones.ps1 tests\gate0\app\windows\swift-libraries || exit /b 1
       - id: time
         shell: bash
         run: echo "seconds=$(($(date +%s) - START))" >> "$GITHUB_OUTPUT"

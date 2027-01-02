@@ -233,8 +233,14 @@ enum {
     SF_CLOCK_CHANGED = 2,
     SF_CALENDAR_DAY_CHANGED = 4
 };
-/// On the main thread when the system clock, zone, or calendar day changes. TZFILE has the new zone.
-/// Changes that arrived before the callback was installed are delivered together.
+#ifdef _WIN32
+/// Before Swift first asks for a zone. The Windows runner and Dart call sf_prepare.
+void sf_prepare_time_zone(void);
+/// Check again on the main thread after a Windows broadcast or a resume.
+bool sf_refresh_time_zone(void);
+#endif
+/// Android delivers pending changes together, with TZFILE set. On Windows a broadcast
+/// means the zone may have changed. Check in the next call from Dart.
 void sf_time_zone_changes(void (*changed)(int32_t));
 
 #ifdef __ANDROID__
