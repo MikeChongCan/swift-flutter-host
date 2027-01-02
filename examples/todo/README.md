@@ -2,7 +2,11 @@
 
 Open **Home** in demo mode to see completed and upcoming tasks. Tap a title to edit it or its circle to change completion. In manual order, clear the search field and drag to reorder. Settings controls sorting, completed tasks and notification permission.
 
-Both hosts import [TodoCore](Packages/TodoCore) and [TodoUI](Packages/TodoUI). The store writes each change atomically to `todo.json`. If reading fails, the app shows the backup filename. If it cannot preserve the original, it disables saving. Demo mode uses a fixed clock, sample data and in-memory storage and reminders. Restarting resets the demo.
+Both hosts import [TodoCore](Packages/TodoCore) and [TodoUI](Packages/TodoUI). The regular app uses [LocalData](../../docs/local-data.md) to store lists, tasks, manual positions and settings in `todo.sqlite` in Application Support. The UI shows edits immediately. One writer saves pending changes together in a transaction. If saving fails, the app shows an error and restores the last saved state. Reminders follow committed changes.
+
+If there is no database, the app imports `todo.json` in one transaction, then renames the original to `todo.json.migrated`. It moves malformed JSON to a uniquely named backup and shows the filename. If it cannot read or preserve the file, or if the import fails, it disables saving and leaves the original in place. An existing database takes precedence over JSON.
+
+Demo mode uses a fixed clock, sample data and in-memory storage and reminders. Restarting resets the demo.
 
 ## Install on Android
 
@@ -17,7 +21,7 @@ From this folder, run `cd apple && tuist generate`. In Xcode choose **Todo** and
 
 ## Android and Windows
 
-Use [the canary release](https://github.com/MikeChongCan/swift-flutter-host/releases/tag/canary) with the UserNotifications module. Download the archive for your target and its matching `SHA256SUMS`. Follow the [prebuilt instructions](../../docs/prebuilt.md) to verify the checksum. Unpack the archive so that `flutter/framework/manifest.json` exists. Keep separate unpacked copies for different targets. The archive tools supply the framework when compiling the Swift packages.
+Use [the canary release](https://github.com/MikeChongCan/swift-flutter-host/releases/tag/canary) with the LocalData, LocalDataUI and UserNotifications modules. Download the archive for your target and its matching `SHA256SUMS`. Follow the [prebuilt instructions](../../docs/prebuilt.md) to verify the checksum. Unpack the archive so that `flutter/framework/manifest.json` exists. Keep separate unpacked copies for different targets. The archive tools supply the framework when compiling the Swift packages.
 
 ### Android arm64
 
@@ -32,7 +36,7 @@ flutter build apk --release --target-platform android-arm64 --dart-define=TODO_D
 cp build/app/outputs/flutter-apk/app-release.apk ../todo-demo.apk
 ```
 
-The two builds use `dev.swifthost.examples.todo` and `dev.swifthost.examples.todo.demo`. They can coexist. Both use the debug signing key for local testing. The regular app saves in Application Support under Android's private files directory. Allow notifications to receive due-date reminders.
+The two builds use `dev.swifthost.examples.todo` and `dev.swifthost.examples.todo.demo`. They can coexist. Both use the debug signing key for local testing. The regular app saves in Application Support under Android's private files directory. Allow notifications to receive due-date reminders. The SQLite version has not yet been verified on a phone.
 
 ### Windows x64
 
@@ -44,7 +48,7 @@ cd app
 flutter build windows
 ```
 
-Set `TODO_DEMO=1` in the environment before starting the executable for demo mode. Windows compilation and execution have not been verified for this example.
+Set `TODO_DEMO=1` in the environment before starting the executable for demo mode. The Windows demo built, displayed Lists and Home, and exited with code 0. Persistent SQLite storage on Windows and the prebuilt archive remain unverified pending the Wave 2 run.
 
 ## Shared code
 
@@ -52,12 +56,12 @@ From the repository root run `tools/share examples/todo --markdown`. The count e
 
 | Folder | Shared | Apple only | Flutter only | Generated | Tests |
 |---|---|---|---|---|---|
-| Packages/TodoCore | 300 | — | — | — | — |
-| Packages/TodoCore/Tests | — | — | — | — | 160 |
-| Packages/TodoUI | 404 | — | — | — | — |
-| apple | — | 42 | — | — | — |
-| flutter | — | — | 299 | — | — |
-| generated.txt files | — | — | — | 670 | — |
-| Total | 704 | 42 | 299 | 670 | 160 |
+| Packages/TodoCore | 443 | — | — | — | — |
+| Packages/TodoCore/Tests | — | — | — | — | 287 |
+| Packages/TodoUI | 431 | — | — | — | — |
+| apple | — | 45 | — | — | — |
+| flutter | — | — | 309 | — | — |
+| generated.txt files | — | — | — | 710 | — |
+| Total | 874 | 45 | 309 | 710 | 287 |
 
-Shared code: 67.4% of app source lines (excluding generated files and tests).
+Shared code: 71.2% of app source lines (excluding generated files and tests).

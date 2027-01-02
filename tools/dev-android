@@ -17,7 +17,7 @@ APPS = {"todo": "examples/todo/flutter", "gate0": "tests/gate0"}
 def snapshot(name, destination):
     """Keep identical inputs untouched, including after a checkout with new mtimes."""
     base = APPS[name]
-    paths = ["Package.swift", "Sources", "engine", "hostnet", "flutter", "cli/versions.env",
+    paths = ["Package.swift", "Sources", "engine", "data", "hostnet", "flutter", "cli/versions.env",
              "tools/android-build.sh", "tools/android-abi.sh", "tools/android-foundation-links.json", "tools/android-link.py",
              "tools/android-bundles.py", "tools/android-check", "tools/android-apk", "tools/dev-android-build",
              base + "/app", base + "/swift"]

@@ -42,10 +42,10 @@ struct ListsView: View {
             TaskListView(store: store, list: list)
         }
         .toolbar {
-            ToolbarItem(placement: .topBarLeading) {
+            ToolbarItem(placement: .navigation) {
                 Button("Settings", systemImage: "gearshape") { showingSettings = true }
             }
-            ToolbarItem(placement: .topBarTrailing) {
+            ToolbarItem(placement: .primaryAction) {
                 Button("Add List", systemImage: "plus") { addingList = true }
             }
         }

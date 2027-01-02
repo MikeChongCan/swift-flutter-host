@@ -13,10 +13,13 @@ let package = Package(
 
 if Context.environment["SWF_DEV_ANDROID"] == "1" {
     package.dependencies += [
+        .package(path: "../../../../data"),
         .package(name: "FlutterBackend", path: "../../../.."),
         .package(name: "SwiftUI", path: "../../../../engine"),
     ]
     package.targets[0].dependencies += [
+        .product(name: "LocalData", package: "data"),
+        .product(name: "LocalDataUI", package: "data"),
         .product(name: "FlutterBackend", package: "FlutterBackend"),
         .product(name: "SwiftUI", package: "SwiftUI"),
     ]

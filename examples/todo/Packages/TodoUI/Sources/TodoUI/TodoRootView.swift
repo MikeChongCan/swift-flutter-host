@@ -1,5 +1,6 @@
 import Foundation
 import SwiftUI
+import LocalDataUI
 import TodoCore
 
 public struct TodoRootView: View {
@@ -12,14 +13,21 @@ public struct TodoRootView: View {
     public static func makeStore(demo: Bool, directory: URL) -> TodoStore {
         if demo { return DemoSeed.makeStore() }
         return TodoStore(
-            storage: JSONFileTodoStorage(fileURL: directory.appendingPathComponent("todo.json")),
+            directory: directory,
             reminders: UserNotificationsReminderScheduler()
         )
     }
 
     public var body: some View {
-        NavigationStack {
-            ListsView(store: store)
+        if store.isLoading {
+            ProgressView()
+        } else if store.database == nil, let error = store.storageError {
+            Text(error).foregroundStyle(.red)
+        } else {
+            NavigationStack {
+                ListsView(store: store)
+            }
+            .localDatabase(store.database)
         }
     }
 }

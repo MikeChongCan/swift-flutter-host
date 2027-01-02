@@ -14,7 +14,10 @@ final class UserNotificationsReminderScheduler: ReminderScheduling {
 
     func isAuthorized() async -> Bool {
         let status = await center.notificationSettings().authorizationStatus
-        return status == .authorized || status == .provisional || status == .ephemeral
+        #if !os(macOS)
+        if status == .ephemeral { return true }
+        #endif
+        return status == .authorized || status == .provisional
     }
 
     func requestAuthorization() async -> Bool {

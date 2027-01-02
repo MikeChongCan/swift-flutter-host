@@ -5,6 +5,7 @@ import TodoCore
 struct NewListSheet: View {
     let store: TodoStore
     @Environment(\.dismiss) private var dismiss
+    @State private var saving = false
     @State private var name = ""
 
     var body: some View {
@@ -24,9 +25,14 @@ struct NewListSheet: View {
                     Button("Save") {
                         let count = store.lists.count
                         store.addList(name: name)
-                        if store.lists.count > count { dismiss() }
+                        saving = true
+                        Task {
+                            await store.flush()
+                            saving = false
+                            if store.lists.count > count { dismiss() }
+                        }
                     }
-                    .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(saving || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
         }

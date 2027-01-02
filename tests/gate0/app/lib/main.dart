@@ -63,6 +63,11 @@ Future<void> _run() async {
       gate.result.value = '';
       return;
     }
+    if (kind == 'local-data') {
+      await gate.show(TestScene.localData);
+      gate.result.value = '';
+      return;
+    }
     final probe = phoneProbes[kind];
     if ((Platform.isAndroid || kind == 'zones') && probe != null) {
       await probe();

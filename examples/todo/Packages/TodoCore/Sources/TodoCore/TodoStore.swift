@@ -1,14 +1,26 @@
 import Foundation
+import LocalData
 import Observation
 
 @MainActor
 @Observable
 public final class TodoStore {
-    private let storage: any TodoStorage
+    private enum Storage {
+        case memory(InMemoryTodoStorage)
+        case sqlite(SQLiteTodoStorage)
+    }
+
+    private var storage: Storage?
+    @ObservationIgnored private var pending: Task<Void, Never>?
+    public private(set) var isLoading = false
+    public var database: Database? {
+        if case let .sqlite(store) = storage { return store.database }
+        return nil
+    }
+
     public let reminders: any ReminderScheduling
     private let clock: () -> Date
     private var snapshot = TodoSnapshot(lists: [TodoList(name: "Inbox")])
-    private var canSave = true
     public private(set) var storageError: String?
 
     public var lists: [TodoList] { snapshot.lists }
@@ -24,34 +36,79 @@ public final class TodoStore {
     }
 
     public init(
-        storage: any TodoStorage,
+        storage: InMemoryTodoStorage,
         reminders: any ReminderScheduling,
         now: @escaping () -> Date = Date.init
     ) {
-        self.storage = storage
+        self.storage = .memory(storage)
         self.reminders = reminders
         self.clock = now
-        do {
-            if let saved = try storage.load() { snapshot = saved }
-            storageError = storage.warning
-        } catch {
-            canSave = false
-            storageError = "Could not open or back up your tasks. Saving is disabled."
+        if let saved = storage.snapshot { snapshot = saved }
+    }
+
+    public init(directory: URL, reminders: any ReminderScheduling) {
+        self.reminders = reminders
+        clock = Date.init
+        isLoading = true
+        pending = Task {
+            do {
+                let (store, saved) = try await SQLiteTodoStorage.open(in: directory)
+                storage = .sqlite(store)
+                snapshot = saved
+                storageError = store.warning
+            } catch {
+                storageError = "Could not open or back up your tasks. Saving is disabled."
+            }
+            isLoading = false
+            pending = nil
         }
     }
 
-    @discardableResult
-    private func commit(_ next: TodoSnapshot) -> Bool {
-        guard canSave, next != snapshot else { return false }
-        do {
-            try storage.save(next)
-            snapshot = next
-            storageError = storage.warning
-            return true
-        } catch {
-            storageError = "Could not save your changes. Please try again."
-            return false
+    /// Wait for opening or for all edits accepted during the current write.
+    public func flush() async {
+        await pending?.value
+    }
+
+    private func commit(_ next: TodoSnapshot) {
+        guard let storage, next != snapshot else { return }
+        let previous = snapshot
+        snapshot = next
+        switch storage {
+        case .memory(let store):
+            store.save(next)
+            reconcileReminders(from: previous, to: next)
+        case .sqlite(let store):
+            if pending == nil {
+                pending = Task { await drain(store, from: previous) }
+            }
         }
+    }
+
+    // Only this task writes. New edits build on the displayed snapshot while a write
+    // is suspended. Diff against the last successful transaction, even after a failure.
+    private func drain(_ store: SQLiteTodoStorage, from saved: TodoSnapshot) async {
+        var persisted = saved
+        defer { pending = nil }
+        while persisted != snapshot {
+            let next = snapshot
+            do {
+                try await store.save(next, after: persisted)
+                reconcileReminders(from: persisted, to: next)
+                persisted = next
+                storageError = store.warning
+            } catch {
+                storageError = "Could not save your changes. Please try again."
+                if snapshot == next { snapshot = persisted }
+            }
+        }
+    }
+
+    private func reconcileReminders(from previous: TodoSnapshot, to next: TodoSnapshot) {
+        var old = Dictionary(uniqueKeysWithValues: previous.items.map { ($0.id, $0) })
+        for item in next.items {
+            if old.removeValue(forKey: item.id) != item { updateReminder(for: item) }
+        }
+        for id in old.keys { reminders.cancel(id: id) }
     }
 
     public func addList(name: String) {
@@ -63,13 +120,10 @@ public final class TodoStore {
     }
 
     public func deleteList(id: UUID) {
-        let removed = items.filter { $0.listID == id }
         var next = snapshot
         next.lists.removeAll { $0.id == id }
         next.items.removeAll { $0.listID == id }
-        if commit(next) {
-            for item in removed { reminders.cancel(id: item.id) }
-        }
+        commit(next)
     }
 
     public func save(_ item: TodoItem) {
@@ -82,13 +136,13 @@ public final class TodoStore {
         } else {
             next.items.append(item)
         }
-        if commit(next) { updateReminder(for: item) }
+        commit(next)
     }
 
     public func delete(id: UUID) {
         var next = snapshot
         next.items.removeAll { $0.id == id }
-        if commit(next) { reminders.cancel(id: id) }
+        commit(next)
     }
 
     public func toggle(id: UUID) {
@@ -137,6 +191,7 @@ public final class TodoStore {
 
     public func requestAuthorization() async -> Bool {
         guard await reminders.requestAuthorization() else { return false }
+        await flush()
         for item in items { updateReminder(for: item) }
         return true
     }

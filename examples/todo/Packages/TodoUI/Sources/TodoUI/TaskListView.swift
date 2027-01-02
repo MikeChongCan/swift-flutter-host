@@ -58,7 +58,7 @@ struct TaskListView: View {
         .navigationTitle(list.name)
         .searchable(text: $search, prompt: "Search titles and notes")
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
+            ToolbarItem(placement: .primaryAction) {
                 Button("Add Task", systemImage: "plus") { editing = TodoItem(listID: list.id) }
             }
         }

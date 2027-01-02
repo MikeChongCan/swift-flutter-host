@@ -304,3 +304,7 @@ not measure allocator pools, VM caches, GPU memory or process RSS.
 ## `package-bundle`
 
 Use the Gate 0 release made by `tests/prebuilt/make-consumer` and the Android archive. A copied SwiftPM catalog must supply both English and French through the generated `Bundle.module` accessor, even in a release build. Expect `translations PASS translations=2/2` and `GATE package-bundle DONE 1/1` on both first and subsequent launches. The source-only Gate 0 APK lacks this consumer target and reports that the archive APK is required.
+
+## `local-data`
+
+Start Gate 0 in a fresh process with `cold=local-data`. It opens a temporary `LocalData` SQLite database, runs two migrations, executes an indexed query, reads two snapshots concurrently while a write transaction is open under WAL, verifies that a mounted `@LiveQuery` view updates after commit, rolls back a thrown write, and reopens the file after `close()`. Expect `GATE local-data DONE 6/6` with no `FAIL`.

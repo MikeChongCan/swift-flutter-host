@@ -6,6 +6,7 @@ struct TaskEditorView: View {
     let store: TodoStore
     private let isNew: Bool
     @Environment(\.dismiss) private var dismiss
+    @State private var saving = false
     @State private var draft: TodoItem
     @State private var hasDueDate: Bool
     @State private var dueDate: Date
@@ -56,7 +57,7 @@ struct TaskEditorView: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") { save() }
-                        .disabled(draft.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        .disabled(saving || draft.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
         }
@@ -67,14 +68,16 @@ struct TaskEditorView: View {
         item.title = item.title.trimmingCharacters(in: .whitespacesAndNewlines)
         item.dueDate = hasDueDate ? dueDate : nil
         store.save(item)
-        guard store.items.contains(item) else { return }
-        if !item.isCompleted, let due = item.dueDate, due > store.now {
-            Task {
-                if !(await store.reminders.isAuthorized()) {
-                    _ = await store.requestAuthorization()
-                }
+        saving = true
+        Task {
+            await store.flush()
+            saving = false
+            guard store.items.contains(item) else { return }
+            dismiss()
+            if !item.isCompleted, let due = item.dueDate, due > store.now,
+               !(await store.reminders.isAuthorized()) {
+                _ = await store.requestAuthorization()
             }
         }
-        dismiss()
     }
 }
