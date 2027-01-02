@@ -11,7 +11,11 @@ enum WindowsFormatterZones {
         let id = zone.identifier
         if names.contains(id) { return zone }
         if id == "Etc/UTC" { return TimeZone(secondsFromGMT: 0) }
-        if let fixed = TimeZone(secondsFromGMT: zone.secondsFromGMT()), fixed.identifier == id { return fixed }
+        if let fixed = TimeZone(secondsFromGMT: zone.secondsFromGMT()), fixed.identifier == id {
+            // Windows CFTimeZoneCreateWithName accepts GMT hours 00...14.
+            // Swift accepts a caller's TZFILE as far as GMT+1800.
+            return abs(fixed.secondsFromGMT()) < 15 * 3600 ? fixed : nil
+        }
         // Use only ICU aliases. Sharing an offset today says nothing about
         // the rules on another date (or on the other side of a transition).
         guard let canonical = canonicalID(id), names.contains(canonical) else { return nil }

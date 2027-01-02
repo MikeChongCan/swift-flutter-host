@@ -7,7 +7,7 @@ import CHost
 /// DateFormatter reads CoreFoundation's, which can still be GMT on Windows.
 struct TimeZoneDefaults {
     private var installed: TimeZone?
-    private var fixedFor: String?
+    private var fallback: (name: String, offset: Int)?
 
     mutating func prepare(log: (String) -> Void) {
         guard installed == nil else { return }
@@ -30,7 +30,8 @@ struct TimeZoneDefaults {
     }
 
     var fixedOffsetChanged: Bool {
-        fixedFor != nil && NSTimeZone.default == installed && installed?.secondsFromGMT() != TimeZone.current.secondsFromGMT()
+        guard let fallback, NSTimeZone.default == installed else { return false }
+        return fallback.offset != TimeZone.current.secondsFromGMT()
     }
 
     mutating func install(_ zone: TimeZone, formatterZone: (TimeZone) -> TimeZone? = supported, log: (String) -> Void) {
@@ -39,13 +40,26 @@ struct TimeZoneDefaults {
         let value: TimeZone
         if let known = formatterZone(zone) {
             value = known
-            fixedFor = nil
+            fallback = nil
         } else {
-            value = TimeZone(secondsFromGMT: zone.secondsFromGMT())!
-            if fixedFor != zone.identifier {
-                log("error: CoreFoundation does not know \(zone.identifier). DateFormatter and Calendar.current use today's fixed offset from GMT and will miss daylight saving changes")
+            let warn = fallback?.name != zone.identifier
+            let offset = zone.secondsFromGMT()
+            fallback = (zone.identifier, offset)
+            if let fixed = TimeZone(secondsFromGMT: offset).flatMap(Self.supported) {
+                value = fixed
+                if warn {
+                    log("error: CoreFoundation does not know \(zone.identifier). DateFormatter and Calendar.current use today's fixed offset from GMT and will miss daylight saving changes")
+                }
+            } else if let gmt = Self.supported(TimeZone(secondsFromGMT: 0)!) {
+                value = gmt
+                if warn {
+                    log("error: CoreFoundation cannot represent the offset of \(zone.identifier). DateFormatter and Calendar.current use GMT")
+                }
+            } else {
+                if warn { log("error: CoreFoundation cannot load \(zone.identifier) or GMT. Leaving its default unchanged") }
+                installed = NSTimeZone.default
+                return
             }
-            fixedFor = zone.identifier
         }
         NSTimeZone.default = value
         installed = value

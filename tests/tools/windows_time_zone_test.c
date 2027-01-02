@@ -131,8 +131,15 @@ int main(int argc, char **argv) {
     CHECK(logs == 2 && strstr(last_log, "disabled") && strstr(last_log, "GMT-0500"));
     disabled = FALSE;
     CHECK(sf_refresh_time_zone() && chosen("America/New_York"));
+    const char *fixed[] = {"GMT+1445", "GMT+1500", "GMT-1630", "GMT+1800"};
+    for (unsigned i = 0; i < _countof(fixed); ++i) {
+        _putenv_s("TZFILE", fixed[i]);
+        CHECK(!sf_refresh_time_zone() && chosen(fixed[i]));
+        CHECK(test_default_zone(fixed[i]));
+    }
     _putenv_s("TZFILE", "Asia/Tokyo");
     CHECK(!sf_refresh_time_zone() && chosen("Asia/Tokyo"));
+    CHECK(test_default_zone("Asia/Tokyo"));
     CHECK(logs == 2);
     CHECK(test_formatter_names());
     puts("Windows timezone checks passed");

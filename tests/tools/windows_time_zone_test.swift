@@ -6,14 +6,27 @@ nonisolated(unsafe) private var started = false
 
 @_cdecl("test_default_zone")
 public func testDefaultZone(_ name: UnsafePointer<CChar>) -> Int32 {
+    let id = String(cString: name)
     var messages: [String] = []
+    if ["GMT+1500", "GMT-1630", "GMT+1800"].contains(id) {
+        // Swift accepts these offsets. Its Windows CoreFoundation setter traps.
+        guard let requested = TimeZone(identifier: id),
+              WindowsFormatterZones.supported(requested) == nil else { return 0 }
+        for _ in 0..<2 {
+            defaults.follow { messages.append($0) }
+            guard TimeZone.current == requested, !defaults.fixedOffsetChanged,
+                  NSTimeZone.default.secondsFromGMT() == 0, Calendar.current.timeZone.secondsFromGMT() == 0,
+                  DateFormatter().timeZone?.secondsFromGMT() == 0 else { return 0 }
+        }
+        print(id, messages)
+        return messages.count == 1 && messages[0].contains(id) && messages[0].contains("use GMT") ? 1 : 0
+    }
     if started {
         defaults.follow { messages.append($0) }
     } else {
         defaults.prepare { messages.append($0) }
         started = true
     }
-    let id = String(cString: name)
     let formatter = DateFormatter()
     formatter.locale = Locale(identifier: "en_US_POSIX")
     formatter.dateFormat = "Z"
@@ -28,6 +41,7 @@ public func testDefaultZone(_ name: UnsafePointer<CChar>) -> Int32 {
         "America/Vancouver": ["-0800", "-0700", "-0700", "-0700"],
         "Asia/Tokyo": Array(repeating: "+0900", count: 4),
         "GMT+0545": Array(repeating: "+0545", count: 4),
+        "GMT+1445": Array(repeating: "+1445", count: 4),
         "GMT-0500": Array(repeating: "-0500", count: 4),
     ]
     guard actual == offsets[id] else { return 0 }

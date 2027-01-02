@@ -57,7 +57,7 @@ struct TimeZoneTests {
         defer {
             setZone(previous)
             NSTimeZone.resetSystemTimeZone()
-            NSTimeZone.default = TimeZoneDefaults.supported(original) ?? TimeZone(secondsFromGMT: original.secondsFromGMT())!
+            HostTimeZone.defaults.install(original, log: { _ in })
             HostTimeZone.defaults = previousDefault
         }
         setZone(id)

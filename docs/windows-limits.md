@@ -74,7 +74,10 @@ It follows changes while the app runs. A caller’s `TZFILE` or `TZ` takes prece
 
 For a custom or unknown key, or with daylight adjustment disabled, the host logs
 a warning and uses the PC’s current offset. A fixed offset cannot reproduce other
-seasons or past rule changes. See [Time zone](system-services.md#time-zone).
+seasons or past rule changes. If the caller specifies an offset of 15 hours or
+more, Swift accepts it but CoreFoundation cannot. The host leaves that override
+in place and warns that default calendars and formatters use GMT.
+See [Time zone](system-services.md#time-zone).
 
 ## Timers can be late when the computer is busy
 Once a second the Swift runtime's dispatch library checks global queues with pending work for stuck workers ([libdispatch issue 978](https://github.com/swiftlang/swift-corelibs-libdispatch/issues/978)). It asks
