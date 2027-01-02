@@ -138,7 +138,7 @@ This version excludes encryption, sync, CloudKit, full-text search helpers, Dart
 | macOS arm64 | 34 LocalData tests and 12 TodoCore tests passed, 0 skipped. All six LocalData probe checks passed in a temporary harness with the headless SwiftUI engine. In an earlier run, 31 of 32 tests also passed under Thread Sanitizer. That count excludes the names check. Earlier SwiftPM checks compiled the notes example by local path and from a copy without the engine. |
 | iOS | The Todo app built for the iOS Simulator. No simulator run. The package tests ran on macOS. |
 | Linux x64 | 12 TodoCore tests passed with SQLite. The earlier 31 LocalData tests passed in CI against the SwiftUI engine of this project. The child-process recovery test is macOS only. |
-| Android arm64 | Todo and Field Notes APKs linked from source and passed `android-check`; Gate 0 `cold=local-data` is wired. Unlocked-phone run pending. |
+| Android arm64 | Todo and Field Notes APKs linked from source and passed `android-check`; both demo apps launched cleanly with no crashes or `GATE` reports. Gate 0 `cold=local-data` passed **6/6** on a real Android 17 phone (`migrations`, `indexed-fetch`, `wal-readers`, `live-query`, `rollback`, `reopen`). |
 | Windows x64 | 33 LocalData tests passed (0 failures). Todo Windows release built from source with LocalData. Persistent Todo storage run pending. |
 
 One macOS debug run against in-memory SQLite, without the sanitizer, measured 116.49 ms to insert 10,000 rows in one transaction, 27.27 ms to fetch all 10,000 and 0.33 ms to fetch 50 of 100,000 using an index. These are individual measurements, not thresholds. The fetch includes decoding.

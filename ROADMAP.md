@@ -7,9 +7,9 @@ How much of the SwiftUI API is done: [docs/API-STATUS.md](docs/API-STATUS.md).
 
 | Gate | Question | State |
 |---|---|---|
-| 0. Runtime | Do Swift and Flutter live in one process: threads, timers, web requests, text input, hot restart? | Android passed; Windows release passed 28/28 (one earlier 4a run hit 285.2 ms vs 250 ms) |
+| 0. Runtime | Do Swift and Flutter live in one process: threads, timers, web requests, text input, hot restart? | Android passed (incl. `local-data` 6/6, `menu-navigation` 9/9, `row-actions` 8/8); Windows release passed 28/28 (one earlier 4a run hit 285.2 ms vs 250 ms) |
 | 1. Compile | Can an existing SwiftUI app share at least 90% of its source? | [Field Notes](examples/fieldnotes/README.md) shares **91.1%** of app source lines; individual unchanged view files compile |
-| 2. First real screen | Do lists, sheets, navigation, menus and fields respond within a frame at 60 Hz? | Native release form sheet dropped from 12.54 to 4.45 ms; phone menus match iOS 27.3 layout/material; Android 60 Hz device re-check pending |
+| 2. First real screen | Do lists, sheets, navigation, menus and fields respond within a frame at 60 Hz? | Native release form sheet dropped from 12.54 to 4.45 ms; phone menus match iOS 27.3 layout/material; Android 17 120 Hz `sheet`, `sheet-no-date` and `sheet-plain` each passed 3/3 (60 Hz `i=0` budget check still open) |
 | 3. Long list | Can 10,000 uneven rows jump, scroll to an anchor, swipe and reorder without blanks or drift? | Pixel 3 XL passed 9/9 checks, including 160 jumps. |
 | 4. Text input | Does composition survive an app update and commit once? | Automated composition and editing checks pass. Candidate choice on installed keyboards still needs device checks. |
 | 5. iOS layout | Do 30 screens match iOS within 2 pt? | 300/300 screen and viewport pairs passed against the iOS reference. |
@@ -36,7 +36,7 @@ How much of the SwiftUI API is done: [docs/API-STATUS.md](docs/API-STATUS.md).
 - **Logic is Swift.** Views and logic are one Swift program on iOS, Android and Windows, with nothing in between.
 - **Libraries below it:** a mature C library first, because Swift calls C directly. Then C++, which Swift calls directly too; verified on Android and Windows (`tests/tools/windows_cxx_test.py` passed). Rust only where its library is clearly better, as for [web requests on Windows](docs/http.md).
 - **LocalData,** our own data layer on SQLite: plain Swift values, SQL with bound values, migrations, and views that follow the data. The same code
-  and file format on all systems. Adopted by both [Todo](examples/todo/README.md) (with one-time `todo.json` migration) and [Field Notes](examples/fieldnotes/README.md). Windows passed 33/33 `LocalData` tests; Gate 0 `cold=local-data` is wired and awaiting unlocked-phone execution. Encryption and sync come later. The stand-in for SwiftData gets no more features.
+  and file format on all systems. Adopted by both [Todo](examples/todo/README.md) (with one-time `todo.json` migration) and [Field Notes](examples/fieldnotes/README.md). Windows passed 33/33 `LocalData` tests; Gate 0 `cold=local-data` passed 6/6 on a real Android 17 phone. Encryption and sync come later. The stand-in for SwiftData gets no more features.
 - **Interfaces in Dart or TypeScript** call Swift through [`bridge/`](bridge/README.md). Dart views reading live `LocalData` SQLite streams through generated bindings are now implemented and tested in [`bridge/examples/localdata/`](bridge/docs/local-data.md).
 
 ## Fast builds
