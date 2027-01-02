@@ -41,6 +41,13 @@ class SwiftView extends StatefulWidget {
 }
 
 class _SwiftViewState extends State<SwiftView> with WidgetsBindingObserver {
+  ValueNotifier<SceneNode?>? _focusedButton;
+
+  void _buttonFocusChanged(SceneNode node, bool focused) {
+    // A previous button can lose focus after its successor has gained it.
+    if (focused || _focusedButton?.value == node) _focusedButton?.value = focused ? node : null;
+  }
+
   @override
   void initState() {
     super.initState();
@@ -72,6 +79,8 @@ class _SwiftViewState extends State<SwiftView> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     widget.host.setStandaloneView(false, owner: this);
+    _focusedButton?.dispose();
+    _focusedButton = null;
     super.dispose();
   }
 
@@ -107,14 +116,10 @@ class _SwiftViewState extends State<SwiftView> with WidgetsBindingObserver {
     Color? background() => dark() && widget.background == const Color(0xFFFFFFFF) ? const Color(0xFF000000) : widget.background;
     Widget semantics(Widget child) {
       if (!windows) return SceneSemantics(host, child: child);
-      return ListenableBuilder(
-        listenable: FocusManager.instance,
+      return ValueListenableBuilder<SceneNode?>(
+        valueListenable: _focusedButton ??= ValueNotifier<SceneNode?>(null),
         child: child,
-        builder: (_, child) {
-          final focus = FocusManager.instance.primaryFocus?.context;
-          final button = focus?.findAncestorWidgetOfExactType<_KeyboardButton>();
-          return SceneSemantics(host, keyboard: true, focusedButton: button?.stop.node, child: child!);
-        },
+        builder: (_, button, child) => SceneSemantics(host, keyboard: true, focusedButton: button, child: child!),
       );
     }
 
@@ -162,7 +167,7 @@ class _SwiftViewState extends State<SwiftView> with WidgetsBindingObserver {
                 if (windows) IgnorePointer(
                   child: Stack(children: [
                     for (final stop in host.scene.keyboardButtons)
-                      Positioned.fromRect(key: ObjectKey(stop.node), rect: stop.rect, child: _KeyboardButton(host, stop)),
+                      Positioned.fromRect(key: ObjectKey(stop.node), rect: stop.rect, child: _KeyboardButton(host, stop, _buttonFocusChanged)),
                   ]),
                 ),
                 // A release build only has the log.
@@ -974,27 +979,47 @@ class _Area extends CustomClipper<Path> {
 
 /// Painted buttons have no Flutter widget for the traversal policy to visit.
 /// Give each button its actual position without adding a second hit target.
-class _KeyboardButton extends StatelessWidget {
-  const _KeyboardButton(this.host, this.stop);
+class _KeyboardButton extends StatefulWidget {
+  const _KeyboardButton(this.host, this.stop, this.onFocusChange);
   final SwiftHost host;
   final SpokenElement stop;
+  final void Function(SceneNode, bool) onFocusChange;
+
+  @override
+  State<_KeyboardButton> createState() => _KeyboardButtonState();
+}
+
+class _KeyboardButtonState extends State<_KeyboardButton> {
+  bool _focused = false;
+
+  @override
+  void dispose() {
+    // Detaching a FocusNode need not deliver a blur. Don't notify during teardown.
+    if (_focused) {
+      final button = widget;
+      WidgetsBinding.instance.addPostFrameCallback((_) => button.onFocusChange(button.stop.node, false));
+    }
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) => Actions(
     actions: {
       ActivateIntent: CallbackAction<ActivateIntent>(onInvoke: (_) {
-        final (event, id, value) = stop.tap!;
-        return host.send(event, id, value);
+        final (event, id, value) = widget.stop.tap!;
+        return widget.host.send(event, id, value);
       }),
     },
     child: Focus(
       // Report focus on the button's existing semantic node.
       includeSemantics: false,
       onFocusChange: (focused) {
-        if (focused) stop.node.reveal();
+        _focused = focused;
+        widget.onFocusChange(widget.stop.node, focused);
+        if (focused) widget.stop.node.reveal();
       },
       child: Builder(builder: (context) {
-        if (!Focus.of(context).hasPrimaryFocus || stop.isScrolledAway) return const SizedBox.expand();
+        if (!Focus.of(context).hasPrimaryFocus || widget.stop.isScrolledAway) return const SizedBox.expand();
         return DecoratedBox(
           decoration: BoxDecoration(
             border: Border.all(color: const Color(0xFF0078D4), width: 2),

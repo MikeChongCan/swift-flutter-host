@@ -676,28 +676,105 @@ void main() {
     handle.dispose();
   });
 
+  Iterable<String> focusedLabels(WidgetTester tester) => nodes(root(tester))
+      .where((node) => !node.isMergedIntoParent && node.getSemanticsData().flagsCollection.isFocused == Tristate.isTrue)
+      .map((node) => node.label);
+
   testWidgets('Windows traversal reports focus on the existing button or editor', (tester) async {
     final handle = tester.ensureSemantics();
     await show(tester, (w) => w
       ..button(1, [0, 0, 100, 40])
       ..says(1, label: 'Edit')
       ..field(2, [0, 50, 200, 40], 'One', 'Title')
-      ..field(3, [0, 100, 200, 40], 'Two', 'Notes')
-      ..button(4, [0, 150, 100, 40])
-      ..says(4, label: 'Save')
-      ..children(0, [1, 2, 3, 4]));
+      ..button(3, [0, 100, 100, 40])
+      ..says(3, label: 'Apply')
+      ..field(4, [0, 150, 200, 40], 'Two', 'Notes')
+      ..button(5, [0, 200, 100, 40])
+      ..says(5, label: 'Save')
+      ..button(6, [0, 250, 100, 40])
+      ..says(6, label: 'Cancel')
+      ..children(0, [1, 2, 3, 4, 5, 6]));
     await tester.pumpAndSettle();
     final first = find1(tester, 'Edit');
-    for (final label in ['Edit', 'Title', 'Notes', 'Save']) {
+    for (final label in ['Edit', 'Title', 'Apply', 'Notes', 'Save', 'Cancel']) {
       await tester.sendKeyEvent(LogicalKeyboardKey.tab);
       await tester.pumpAndSettle();
-      final focused = nodes(root(tester)).where((node) =>
-          !node.isMergedIntoParent && node.getSemanticsData().flagsCollection.isFocused == Tristate.isTrue);
-      expect(focused.map((node) => node.label), [label]);
+      expect(focusedLabels(tester), [label]);
       expect(find1(tester, 'Edit'), same(first));
     }
     handle.dispose();
   }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
+
+  for (final sheet in [true, false]) {
+    testWidgets('Windows removes the focused button when a ${sheet ? "sheet closes" : "row is deleted"}', (tester) async {
+      await show(tester, (w) {
+        w
+          ..button(1, [0, 60, 100, 40])
+          ..says(1, label: 'Keep')
+          ..button(2, [0, 0, 100, 40])
+          ..says(2, label: 'Remove');
+        if (sheet) {
+          w
+            ..node(3, 0, [0, 0, 200, 200], () {})
+            ..says(3, added: _modal)
+            ..children(3, [2]);
+        }
+        w.children(0, [1, sheet ? 3 : 2]);
+      });
+      await tester.pumpAndSettle();
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pumpAndSettle();
+      expect(focusedLabels(tester), ['Remove']);
+      await change(tester, (w) {
+        w.children(0, [1]);
+        if (!sheet) w.op(5, 2);
+      });
+      expect(tester.takeException(), isNull);
+      expect(labels(tester), ['Keep']);
+      await tester.pumpAndSettle();
+      expect(focusedLabels(tester), isEmpty);
+      if (sheet) {
+        // Reusing the very same scene node must not bring its old focus back.
+        await change(tester, (w) => w.children(0, [1, 3]));
+        expect(labels(tester), ['Remove']);
+        expect(focusedLabels(tester), isEmpty);
+        await change(tester, (w) => w.children(0, [1]));
+      }
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pumpAndSettle();
+      expect(focusedLabels(tester), ['Keep']);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
+  }
+
+  for (final editor in [false, true]) {
+    testWidgets('Windows replaces a host with a focused ${editor ? "editor" : "button"} in one frame', (tester) async {
+      await show(tester, (w) {
+        if (editor) {
+          w.field(1, [0, 0, 100, 40], 'One', 'Old');
+        } else {
+          w
+            ..button(1, [0, 0, 100, 40])
+            ..says(1, label: 'Old');
+        }
+        w.children(0, [1]);
+      });
+      await tester.pumpAndSettle();
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pumpAndSettle();
+      expect(focusedLabels(tester), ['Old']);
+      // Replace the host without an empty frame in between. The new scene reuses ID 1.
+      await show(tester, (w) => w
+        ..button(1, [0, 0, 100, 40])
+        ..says(1, label: 'New')
+        ..children(0, [1]));
+      expect(tester.takeException(), isNull);
+      await tester.pumpAndSettle();
+      expect(focusedLabels(tester), isEmpty);
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pumpAndSettle();
+      expect(focusedLabels(tester), ['New']);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
+  }
 
   testWidgets('a bare Android host leaves button traversal and shortcuts to the app', (tester) async {
     await show(tester, (w) => w
