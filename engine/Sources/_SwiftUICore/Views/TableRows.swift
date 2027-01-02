@@ -232,4 +232,175 @@ extension Table {
         self.init(of: valueType, columns: columns, rows: rows)
         customization = columnCustomization
     }
+
+    public init<Data: RandomAccessCollection>(
+        _ data: Data,
+        children: KeyPath<Value, Data?>,
+        columnCustomization: Binding<TableColumnCustomization<Value>>,
+        @TableColumnBuilder<Value> columns: () -> [TableColumn<Value>]
+    ) where Data.Element == Value {
+        self.init(rows: Self.entries(TableOutlineGroupContent(data, children: children)),
+                  columns: columns(), selection: nil, sort: nil)
+        customization = columnCustomization
+    }
+
+    public init<Data: RandomAccessCollection>(
+        _ data: Data,
+        children: KeyPath<Value, Data?>,
+        selection: Binding<Value.ID?>,
+        columnCustomization: Binding<TableColumnCustomization<Value>>,
+        @TableColumnBuilder<Value> columns: () -> [TableColumn<Value>]
+    ) where Data.Element == Value {
+        self.init(rows: Self.entries(TableOutlineGroupContent(data, children: children)),
+                  columns: columns(), selection: .optional(selection), sort: nil)
+        customization = columnCustomization
+    }
+
+    public init<Data: RandomAccessCollection>(
+        _ data: Data,
+        children: KeyPath<Value, Data?>,
+        selection: Binding<Set<Value.ID>>,
+        columnCustomization: Binding<TableColumnCustomization<Value>>,
+        @TableColumnBuilder<Value> columns: () -> [TableColumn<Value>]
+    ) where Data.Element == Value {
+        self.init(rows: Self.entries(TableOutlineGroupContent(data, children: children)),
+                  columns: columns(), selection: .multiple(selection), sort: nil)
+        customization = columnCustomization
+    }
+
+    public init<Data: RandomAccessCollection, Sort: SortComparator>(
+        _ data: Data,
+        children: KeyPath<Value, Data?>,
+        sortOrder: Binding<[Sort]>,
+        columnCustomization: Binding<TableColumnCustomization<Value>>,
+        @TableColumnBuilder<Value> columns: () -> [TableColumn<Value>]
+    ) where Data.Element == Value, Sort.Compared == Value {
+        self.init(rows: Self.entries(TableOutlineGroupContent(data, children: children)),
+                  columns: columns(), selection: nil, sort: TableSortState(sortOrder))
+        customization = columnCustomization
+    }
+
+    public init<Data: RandomAccessCollection, Sort: SortComparator>(
+        _ data: Data,
+        children: KeyPath<Value, Data?>,
+        selection: Binding<Value.ID?>,
+        sortOrder: Binding<[Sort]>,
+        columnCustomization: Binding<TableColumnCustomization<Value>>,
+        @TableColumnBuilder<Value> columns: () -> [TableColumn<Value>]
+    ) where Data.Element == Value, Sort.Compared == Value {
+        self.init(rows: Self.entries(TableOutlineGroupContent(data, children: children)),
+                  columns: columns(), selection: .optional(selection), sort: TableSortState(sortOrder))
+        customization = columnCustomization
+    }
+
+    public init<Data: RandomAccessCollection, Sort: SortComparator>(
+        _ data: Data,
+        children: KeyPath<Value, Data?>,
+        selection: Binding<Set<Value.ID>>,
+        sortOrder: Binding<[Sort]>,
+        columnCustomization: Binding<TableColumnCustomization<Value>>,
+        @TableColumnBuilder<Value> columns: () -> [TableColumn<Value>]
+    ) where Data.Element == Value, Sort.Compared == Value {
+        self.init(rows: Self.entries(TableOutlineGroupContent(data, children: children)),
+                  columns: columns(), selection: .multiple(selection), sort: TableSortState(sortOrder))
+        customization = columnCustomization
+    }
+
+    public init<Rows: TableRowContent>(
+        of valueType: Value.Type,
+        selection: Binding<Value.ID?>,
+        columnCustomization: Binding<TableColumnCustomization<Value>>,
+        @TableColumnBuilder<Value> columns: () -> [TableColumn<Value>],
+        @TableRowBuilder<Value> rows: () -> Rows
+    ) where Rows.TableRowValue == Value {
+        self.init(of: valueType, selection: selection, columns: columns, rows: rows)
+        customization = columnCustomization
+    }
+
+    public init<Rows: TableRowContent>(
+        of valueType: Value.Type,
+        selection: Binding<Set<Value.ID>>,
+        columnCustomization: Binding<TableColumnCustomization<Value>>,
+        @TableColumnBuilder<Value> columns: () -> [TableColumn<Value>],
+        @TableRowBuilder<Value> rows: () -> Rows
+    ) where Rows.TableRowValue == Value {
+        self.init(of: valueType, selection: selection, columns: columns, rows: rows)
+        customization = columnCustomization
+    }
+
+    public init<Rows: TableRowContent, Sort: SortComparator>(
+        of valueType: Value.Type,
+        sortOrder: Binding<[Sort]>,
+        columnCustomization: Binding<TableColumnCustomization<Value>>,
+        @TableColumnBuilder<Value> columns: () -> [TableColumn<Value>],
+        @TableRowBuilder<Value> rows: () -> Rows
+    ) where Rows.TableRowValue == Value, Sort.Compared == Value {
+        self.init(of: valueType, sortOrder: sortOrder, columns: columns, rows: rows)
+        customization = columnCustomization
+    }
+
+    public init<Rows: TableRowContent, Sort: SortComparator>(
+        of valueType: Value.Type,
+        selection: Binding<Value.ID?>,
+        sortOrder: Binding<[Sort]>,
+        columnCustomization: Binding<TableColumnCustomization<Value>>,
+        @TableColumnBuilder<Value> columns: () -> [TableColumn<Value>],
+        @TableRowBuilder<Value> rows: () -> Rows
+    ) where Rows.TableRowValue == Value, Sort.Compared == Value {
+        self.init(of: valueType, selection: selection, sortOrder: sortOrder, columns: columns, rows: rows)
+        customization = columnCustomization
+    }
+
+    public init<Rows: TableRowContent, Sort: SortComparator>(
+        of valueType: Value.Type,
+        selection: Binding<Set<Value.ID>>,
+        sortOrder: Binding<[Sort]>,
+        columnCustomization: Binding<TableColumnCustomization<Value>>,
+        @TableColumnBuilder<Value> columns: () -> [TableColumn<Value>],
+        @TableRowBuilder<Value> rows: () -> Rows
+    ) where Rows.TableRowValue == Value, Sort.Compared == Value {
+        self.init(of: valueType, selection: selection, sortOrder: sortOrder, columns: columns, rows: rows)
+        customization = columnCustomization
+    }
+
+    public init<Rows: TableRowContent, Sort: SortComparator>(
+        sortOrder: Binding<[Sort]>,
+        @TableColumnBuilder<Value> columns: () -> [TableColumn<Value>],
+        @TableRowBuilder<Value> rows: () -> Rows
+    ) where Rows.TableRowValue == Value, Sort.Compared == Value {
+        self.init(of: Value.self, sortOrder: sortOrder, columns: columns, rows: rows)
+    }
+
+    public init<Rows: TableRowContent, Sort: SortComparator>(
+        selection: Binding<Value.ID?>,
+        sortOrder: Binding<[Sort]>,
+        @TableColumnBuilder<Value> columns: () -> [TableColumn<Value>],
+        @TableRowBuilder<Value> rows: () -> Rows
+    ) where Rows.TableRowValue == Value, Sort.Compared == Value {
+        self.init(of: Value.self, selection: selection, sortOrder: sortOrder, columns: columns, rows: rows)
+    }
+
+    public init<Rows: TableRowContent, Sort: SortComparator>(
+        selection: Binding<Set<Value.ID>>,
+        sortOrder: Binding<[Sort]>,
+        @TableColumnBuilder<Value> columns: () -> [TableColumn<Value>],
+        @TableRowBuilder<Value> rows: () -> Rows
+    ) where Rows.TableRowValue == Value, Sort.Compared == Value {
+        self.init(of: Value.self, selection: selection, sortOrder: sortOrder, columns: columns, rows: rows)
+    }
+}
+
+extension TableColumn {
+    public init(_ title: Text, value: KeyPath<RowValue, String> & Sendable, comparator: String.StandardComparator) {
+        self.init(title: title, comparator: KeyPathComparator(value, comparator: comparator),
+                  content: { AnyView(Text(verbatim: $0[keyPath: value])) })
+    }
+
+    public init(_ title: LocalizedStringKey, value: KeyPath<RowValue, String> & Sendable, comparator: String.StandardComparator) {
+        self.init(Text(title), value: value, comparator: comparator)
+    }
+
+    @_disfavoredOverload public init<S: StringProtocol>(_ title: S, value: KeyPath<RowValue, String> & Sendable, comparator: String.StandardComparator) {
+        self.init(Text(title), value: value, comparator: comparator)
+    }
 }

@@ -659,7 +659,7 @@ struct _PresentedDestination<D: Hashable, C: View>: View {
 
 // MARK: - NavigationSplitView
 
-public enum NavigationSplitViewVisibility: Hashable, Sendable { case automatic, all, doubleColumn, detailOnly }
+public enum NavigationSplitViewVisibility: Codable, Hashable, Sendable { case automatic, all, doubleColumn, detailOnly }
 
 public struct NavigationSplitView<Sidebar: View, Content: View, Detail: View>: View {
     let sidebar: Sidebar

@@ -69,7 +69,13 @@ public struct AccessibilityActionHandler: Equatable, @unchecked Sendable {
 public struct AccessibilityProperties: Equatable, @unchecked Sendable {
     public var label: String?
     public var value: String?
-    public var hint: String?
+    // Resolve pointer help as a fallback only after all attachments have
+    // supplied their explicit hints, regardless of modifier order.
+    var explicitHint: String?
+    public var hint: String? {
+        get { explicitHint ?? help }
+        set { explicitHint = newValue }
+    }
     /// Pointer help can differ from an explicit accessibility hint.
     public var help: String?
     public var identifier: String?

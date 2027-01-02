@@ -200,3 +200,7 @@ public struct Bindable<Value> {
         Binding(location: ObjectLocation(root: wrappedValue, keyPath: keyPath))
     }
 }
+
+extension Bindable: Identifiable where Value: Identifiable {
+    public var id: Value.ID { wrappedValue.id }
+}

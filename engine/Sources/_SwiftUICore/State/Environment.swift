@@ -256,6 +256,8 @@ extension EnvironmentValues {
         set { self[LayoutDirectionKey.self] = newValue }
     }
 
+    public var pixelLength: CGFloat { displayScale > 0 ? 1 / displayScale : 1 }
+
     public var displayScale: CGFloat {
         get { self[DisplayScaleKey.self] }
         set { self[DisplayScaleKey.self] = newValue }

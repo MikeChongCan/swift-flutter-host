@@ -26,6 +26,40 @@ struct PickerBindingTests {
         }
     }
 
+    @Test func replacingSourcesRetargetsMountedOptions() {
+        struct Choices: View {
+            let a, b, c: PickerChoice
+            @State var switched = false
+            var body: some View {
+                let values = (switched ? [b, c] : [a, b]).map { choice in
+                    Binding(get: { choice.value }, set: { choice.value = $0 })
+                }
+                VStack {
+                    Button("Switch") { switched.toggle() }
+                    Picker("Count", sources: values, selection: \.self) {
+                        Text("One").tag(1)
+                        Text("Two").tag(2)
+                    }.pickerStyle(.segmented)
+                }
+            }
+        }
+        let a = PickerChoice(), b = PickerChoice(), c = PickerChoice()
+        let host = TestHost(Choices(a: a, b: b, c: c), interfaceFamily: .phone)
+        func hasSelection() -> Bool {
+            host.allViews.contains { $0.accessibility?.traits.contains(.isSelected) == true }
+        }
+        #expect(hasSelection())
+        host.tap("Switch")
+        c.value = 2
+        host.flush()
+        #expect(!hasSelection())
+        c.value = 1
+        host.flush()
+        host.tap("Two")
+        #expect([a.value, b.value, c.value] == [1, 2, 2])
+        #expect(hasSelection())
+    }
+
     @Test func closedLabelUpdatesAfterSelectingFromMenu() throws {
         let model = PickerChoice()
         let host = TestHost(Options(model: model), interfaceFamily: .phone)

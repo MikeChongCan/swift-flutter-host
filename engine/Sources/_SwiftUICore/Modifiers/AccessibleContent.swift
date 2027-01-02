@@ -37,7 +37,7 @@ extension View {
     }
 
     public func accessibilityHint(_ hint: Text, isEnabled: Bool) -> ModifiedContent<Self, AccessibilityAttachmentModifier> {
-        _accessibility { if isEnabled && $0.hint == nil { $0.hint = hint.plainString } }
+        _accessibility { if isEnabled && $0.explicitHint == nil { $0.hint = hint.plainString } }
     }
 
     public func accessibilityHint(_ hint: LocalizedStringKey, isEnabled: Bool) -> ModifiedContent<Self, AccessibilityAttachmentModifier> {

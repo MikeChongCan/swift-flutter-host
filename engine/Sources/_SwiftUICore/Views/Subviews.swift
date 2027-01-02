@@ -17,6 +17,18 @@ public protocol ContainerValueKey {
 /// Values a container's subviews carry for it (`containerValue(_:_:)`, read from `Subview`).
 public struct ContainerValues: @unchecked Sendable {
     var storage: [ObjectIdentifier: Any] = [:]
+    var tags: [ObjectIdentifier: AnyHashable] = [:]
+    fileprivate var implicitTag: AnyHashable?
+
+    public func tag<V: Hashable>(for type: V.Type) -> V? {
+        if let tag = tags[ObjectIdentifier(type)] { return tag.base as? V }
+        return implicitTag?.base as? V
+    }
+
+    public func hasTag<V: Hashable>(_ value: V) -> Bool {
+        guard let actual = tag(for: V.self) else { return false }
+        return value == actual
+    }
 
     public init() {}
 
@@ -48,7 +60,13 @@ public struct Subview: View, Identifiable {
     public let id: ID
     let element: ViewListElement
 
-    public var containerValues: ContainerValues { _onMainActor { element.traits.value(ContainerValuesTraitKey.self) } }
+    public var containerValues: ContainerValues {
+        _onMainActor {
+            var values = element.traits.value(ContainerValuesTraitKey.self)
+            if values.tags.isEmpty { values.implicitTag = element.traits.value(TagTraitKey.self) }
+            return values
+        }
+    }
 
     public var body: Never { primitiveBody(Self.self) }
 
@@ -181,6 +199,20 @@ public struct SectionConfiguration: Identifiable, @unchecked Sendable {
     public let content: SubviewsCollection
     public let footer: SubviewsCollection
     public var containerValues: ContainerValues { content.first?.containerValues ?? ContainerValues() }
+
+    public struct Actions: View {
+        let content: AnyView?
+        public var body: some View { content }
+    }
+
+    @MainActor public var actions: Actions {
+        for candidate in [header.first, content.first, footer.first] {
+            if let view = candidate?.element.traits.value(SectionActionsTraitKey.self) {
+                return Actions(content: view)
+            }
+        }
+        return Actions(content: nil)
+    }
 }
 
 public struct SectionCollection: RandomAccessCollection, @unchecked Sendable {

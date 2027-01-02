@@ -15,6 +15,7 @@ public struct Animation: Hashable, Sendable, CustomStringConvertible {
 
     let curve: Curve
     let duration: Double
+    var initialVelocity: Double = 0
     var delay: Double = 0
     var speed: Double = 1
     var repeatCount: Int? = 1 // nil = forever
@@ -56,19 +57,12 @@ public struct Animation: Hashable, Sendable, CustomStringConvertible {
     public static func smooth(duration: Double = 0.5, extraBounce: Double = 0) -> Animation { spring(duration: duration, bounce: extraBounce) }
     public static func snappy(duration: Double = 0.5, extraBounce: Double = 0) -> Animation { spring(duration: duration, bounce: 0.15 + extraBounce) }
 
-    static func _interpolatingSpring(stiffness: Double, damping: Double, mass: Double = 1) -> Animation {
-        let omega = (stiffness / mass).squareRoot()
-        let response = 2 * .pi / max(omega, 0.001)
-        let zeta = damping / (2 * (stiffness * mass).squareRoot())
-        return spring(response: response, dampingFraction: zeta)
-    }
-
     public static func interpolatingSpring(mass: Double = 1, stiffness: Double, damping: Double, initialVelocity: Double = 0) -> Animation {
-        _interpolatingSpring(stiffness: stiffness, damping: damping, mass: mass)
+        interpolatingSpring(Spring(mass: mass, stiffness: stiffness, damping: damping, allowOverDamping: true), initialVelocity: initialVelocity)
     }
 
     public static func interpolatingSpring(duration: Double = 0.5, bounce: Double = 0, initialVelocity: Double = 0) -> Animation {
-        spring(duration: duration, bounce: bounce)
+        interpolatingSpring(Spring(duration: duration, bounce: bounce), initialVelocity: initialVelocity)
     }
 
     public static var interpolatingSpring: Animation { interpolatingSpring() }
@@ -109,6 +103,9 @@ public struct Animation: Hashable, Sendable, CustomStringConvertible {
     public var _effectiveDuration: Double { duration / speed }
 
     static func springSettlingTime(response: Double, damping: Double) -> Double {
+        if damping > 1 {
+            return Spring(response: response, dampingRatio: damping).settlingDuration
+        }
         let omega = 2 * .pi / max(response, 0.01)
         let zeta = max(damping, 0.01)
         return min(max(-log(0.001) / (zeta * omega), response), 10)
@@ -164,15 +161,8 @@ public struct Animation: Hashable, Sendable, CustomStringConvertible {
         case .custom(let custom):
             return custom.progress(at: t * duration) ?? 1
         case let .spring(response, damping):
-            let elapsed = t * duration
-            let omega = 2 * .pi / response
             if t >= 1 { return 1 }
-            if damping < 1 {
-                let wd = omega * (1 - damping * damping).squareRoot()
-                let envelope = exp(-damping * omega * elapsed)
-                return 1 - envelope * (cos(wd * elapsed) + (damping * omega / wd) * sin(wd * elapsed))
-            }
-            return 1 - exp(-omega * elapsed) * (1 + omega * elapsed)
+            return Spring(response: response, dampingRatio: damping).value(target: 1.0, initialVelocity: initialVelocity, time: t * duration)
         }
     }
 

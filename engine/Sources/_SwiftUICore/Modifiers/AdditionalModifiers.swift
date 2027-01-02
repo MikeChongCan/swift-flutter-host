@@ -14,11 +14,11 @@ private struct SymbolVariableValueModeKey: EnvironmentKey { static let defaultVa
 private struct SymbolColorRenderingModeKey: EnvironmentKey { static let defaultValue: SymbolColorRenderingMode? = nil }
 
 extension EnvironmentValues {
-    var _symbolVariableValueMode: SymbolVariableValueMode? {
+    public var symbolVariableValueMode: SymbolVariableValueMode? {
         get { self[SymbolVariableValueModeKey.self] }
         set { self[SymbolVariableValueModeKey.self] = newValue }
     }
-    var _symbolColorRenderingMode: SymbolColorRenderingMode? {
+    public var symbolColorRenderingMode: SymbolColorRenderingMode? {
         get { self[SymbolColorRenderingModeKey.self] }
         set { self[SymbolColorRenderingModeKey.self] = newValue }
     }
@@ -53,14 +53,14 @@ extension EnvironmentValues {
         get { self[ButtonBorderShapeKey.self] }
         set { self[ButtonBorderShapeKey.self] = newValue }
     }
-    var _buttonSizing: ButtonSizing {
+    public var buttonSizing: ButtonSizing {
         get { self[ButtonSizingKey.self] }
         set { self[ButtonSizingKey.self] = newValue }
     }
 }
 public enum ButtonRepeatBehavior: Sendable { case automatic, enabled, disabled }
 public enum SpringLoadingBehavior: Sendable { case automatic, enabled, disabled }
-public enum TextScale: Hashable, Sendable { case `default`, secondary }
+public typealias TextScale = Text.Scale
 public enum Prominence: Sendable { case standard, increased }
 public enum InspectorPlacement: Sendable { case automatic }
 
@@ -93,10 +93,10 @@ extension View {
             ._needsHostEvent(activityType == "dev.swift_host.share" ? "incomingShare" : #function)
     }
     public func buttonBorderShape(_ shape: ButtonBorderShape) -> some View { environment(\.buttonBorderShape, shape) }
-    public func buttonSizing(_ sizing: ButtonSizing) -> some View { environment(\._buttonSizing, sizing) }
+    public func buttonSizing(_ sizing: ButtonSizing) -> some View { environment(\.buttonSizing, sizing) }
     /// Held buttons repeat their action (`.enabled`).
     public func buttonRepeatBehavior(_ behavior: ButtonRepeatBehavior) -> some View {
-        environment(\._buttonRepeats, behavior == .enabled)
+        environment(\.buttonRepeatBehavior, behavior)
     }
     public func textScale(_ scale: TextScale, isEnabled: Bool = true) -> some View {
         transformEnvironment(\._textTypography) { if isEnabled { $0.scale = scale } }
@@ -106,8 +106,8 @@ extension View {
     public func flipsForRightToLeftLayoutDirection(_ enabled: Bool) -> some View {
         layoutDirectionBehavior(enabled ? .mirrors : .fixed)
     }
-    public func symbolVariableValueMode(_ mode: SymbolVariableValueMode?) -> some View { environment(\._symbolVariableValueMode, mode) }
-    public func symbolColorRenderingMode(_ mode: SymbolColorRenderingMode?) -> some View { environment(\._symbolColorRenderingMode, mode) }
+    public func symbolVariableValueMode(_ mode: SymbolVariableValueMode?) -> some View { environment(\.symbolVariableValueMode, mode) }
+    public func symbolColorRenderingMode(_ mode: SymbolColorRenderingMode?) -> some View { environment(\.symbolColorRenderingMode, mode) }
 
     /// The style `.background` / `BackgroundStyle` resolves to inside this view.
     public func backgroundStyle<S: ShapeStyle>(_ style: S) -> some View {
@@ -259,11 +259,11 @@ extension EnvironmentValues {
     }
 }
 
-struct ButtonRepeatsKey: EnvironmentKey { static let defaultValue = false }
+struct ButtonRepeatsKey: EnvironmentKey { static let defaultValue = ButtonRepeatBehavior.automatic }
 struct ToggleButtonIsOnKey: EnvironmentKey { static let defaultValue = false }
 
 extension EnvironmentValues {
-    var _buttonRepeats: Bool {
+    public var buttonRepeatBehavior: ButtonRepeatBehavior {
         get { self[ButtonRepeatsKey.self] }
         set { self[ButtonRepeatsKey.self] = newValue }
     }

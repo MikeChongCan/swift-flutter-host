@@ -35,7 +35,7 @@ struct _UnsupportedModifier: ViewModifier {
 
 extension View {
     /// For the body of a modifier that is not carried out. `isUsed`: false if the value asks for what happens anyway.
-    func _unsupported(_ isUsed: Bool = true, _ function: String = #function) -> some View {
+    package func _unsupported(_ isUsed: Bool = true, _ function: String = #function) -> some View {
         modifier(_UnsupportedModifier(name: isUsed ? _apiName(function) : nil))
     }
 

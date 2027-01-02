@@ -7,7 +7,7 @@ import CoreGraphics
 // MARK: - Font
 
 public struct Font: Hashable, Sendable {
-    public enum TextStyle: Hashable, Sendable, CaseIterable {
+    public enum TextStyle: Codable, Hashable, Sendable, CaseIterable {
         case largeTitle, title, title2, title3, headline, subheadline, body, callout, footnote, caption, caption2
     }
 
@@ -108,6 +108,63 @@ public struct Font: Hashable, Sendable {
 
     /// Font used when the environment has none.
     static let defaultFont = Font(base: .defaultBody)
+    public static let `default` = defaultFont
+
+    public struct Context: Hashable, Sendable, CustomDebugStringConvertible {
+        let size: DynamicTypeSize
+        let phone: Bool
+        public var debugDescription: String { "Font.Context(dynamicTypeSize: \(size), phone: \(phone))" }
+    }
+
+    public func resolve(in context: Context) -> Resolved {
+        resolve(context.size, usesPhoneScale: context.phone)
+    }
+
+    private var fixedPointSize: CGFloat?
+    private var scaleFactor: CGFloat = 1
+
+    public func pointSize(_ size: CGFloat) -> Font {
+        var copy = self
+        copy.fixedPointSize = size
+        copy.scaleFactor = 1
+        return copy
+    }
+
+    public func scaled(by factor: CGFloat) -> Font {
+        var copy = self
+        copy.scaleFactor *= factor
+        return copy
+    }
+
+    public func bold(_ isActive: Bool) -> Font {
+        var copy = self
+        copy.weight = isActive ? .bold : nil
+        return copy
+    }
+
+    public func italic(_ isActive: Bool) -> Font {
+        var copy = self
+        copy.isItalic = isActive
+        return copy
+    }
+
+    public func monospaced(_ isActive: Bool) -> Font {
+        var copy = self
+        if isActive { copy.design = .monospaced }
+        else if design == .monospaced { copy.design = .default }
+        return copy
+    }
+
+    private func settingCaps(_ option: _Caps, _ active: Bool) -> Font {
+        var copy = self
+        if active { copy.caps = option }
+        else if caps == option { copy.caps = .none }
+        return copy
+    }
+
+    public func smallCaps(_ isActive: Bool) -> Font { settingCaps(.smallCaps, isActive) }
+    public func lowercaseSmallCaps(_ isActive: Bool) -> Font { settingCaps(.lowercaseSmallCaps, isActive) }
+    public func uppercaseSmallCaps(_ isActive: Bool) -> Font { settingCaps(.uppercaseSmallCaps, isActive) }
 
     var base: Base
     var weight: Weight?
@@ -218,7 +275,7 @@ public struct Font: Hashable, Sendable {
     }
 
     func resolve(in environment: EnvironmentValues) -> Resolved {
-        resolve(environment.dynamicTypeSize, usesPhoneScale: environment.interfaceFamily == .phone)
+        resolve(in: environment.fontResolutionContext)
     }
 
     private func resolve(_ dynamicType: DynamicTypeSize, usesPhoneScale: Bool) -> Resolved {
@@ -248,6 +305,7 @@ public struct Font: Hashable, Sendable {
             }
         }
         if scales, dynamicType != .large { size = (size * dynamicType._scale).rounded() }
+        size = (fixedPointSize ?? size) * scaleFactor
         if let weight { resolvedWeight = weight }
         var resolved = Resolved(size: size, weight: resolvedWeight, design: design, italic: isItalic, monospacedDigit: monospacedDigits, textStyle: style)
         if case .custom(let name, _, _) = base { resolved.name = name }
@@ -257,6 +315,22 @@ public struct Font: Hashable, Sendable {
         resolved.usesStylisticSetOne = usesStylisticSetOne
         return resolved
     }
+}
+
+extension EnvironmentValues {
+    public var fontResolutionContext: Font.Context {
+        Font.Context(size: dynamicTypeSize, phone: interfaceFamily == .phone)
+    }
+}
+
+extension Font.Resolved {
+    public var pointSize: CGFloat { size }
+    public var isBold: Bool { weight.value >= Font.Weight.bold.value }
+    public var isItalic: Bool { italic }
+    public var isMonospaced: Bool { design == .monospaced }
+    public var isSmallCaps: Bool { caps == .smallCaps }
+    public var isLowercaseSmallCaps: Bool { isSmallCaps || caps == .lowercaseSmallCaps }
+    public var isUppercaseSmallCaps: Bool { isSmallCaps || caps == .uppercaseSmallCaps }
 }
 
 // MARK: - LocalizedStringKey
@@ -467,7 +541,7 @@ public struct Text: Equatable {
         storage = .formatted(_FormattedValue(input: input, format: format))
     }
 
-    public enum DateStyle: Hashable, Sendable { case time, date, relative, offset, timer }
+    public enum DateStyle: Codable, Hashable, Sendable { case time, date, relative, offset, timer }
 
     public init(_ date: Date, style: DateStyle) {
         storage = .date(date, style)
@@ -624,6 +698,9 @@ public struct Text: Equatable {
     public func strikethrough(_ isActive: Bool = true, color: Color? = nil) -> Text { strikethrough(isActive, pattern: .solid, color: color) }
     public func strikethrough(_ isActive: Bool = true, pattern: LineStyle.Pattern, color: Color? = nil) -> Text {
         adding(.strikethrough(isActive ? LineStyle(pattern: pattern, color: color) : nil))
+    }
+    public func underline(_ isActive: Bool = true, color: Color? = nil) -> Text {
+        underline(isActive, pattern: .solid, color: color)
     }
     public func underline(_ isActive: Bool = true, pattern: LineStyle.Pattern = .solid, color: Color? = nil) -> Text {
         adding(.underline(isActive ? LineStyle(pattern: pattern, color: color) : nil))

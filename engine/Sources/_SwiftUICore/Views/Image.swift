@@ -97,7 +97,7 @@ extension Image: Transferable {
 public struct Image: Equatable {
     public enum Scale: Hashable, Sendable { case small, medium, large }
     public enum Interpolation: Hashable, Sendable { case none, low, medium, high }
-    public enum Orientation: UInt8, Hashable, Sendable { case up, upMirrored, down, downMirrored, left, leftMirrored, right, rightMirrored }
+    public enum Orientation: UInt8, CaseIterable, Hashable, Sendable { case up, upMirrored, down, downMirrored, left, leftMirrored, right, rightMirrored }
 
     /// An image from a platform image object (backends provide typed initializers).
     public init(_platformImage image: PlatformImage) {
@@ -108,6 +108,7 @@ public struct Image: Equatable {
     public func interpolation(_ interpolation: Interpolation) -> Image { _noteUnsupported(self, interpolation == .none) }
     public func antialiased(_ isAntialiased: Bool) -> Image { _noteUnsupported(self, !isAntialiased) }
 
+    private var dynamicRange: DynamicRange?
     var source: ResolvedImage.Source
     var isResizable = false
     var capInsets = EdgeInsets()
@@ -172,6 +173,9 @@ public struct Image: Equatable {
     }
 
     func resolve(in environment: EnvironmentValues) -> ResolvedImage {
+        if let range = dynamicRange ?? environment.allowedDynamicRange, range != .standard {
+            UnsupportedNotes.shared.add("allowedDynamicRange: HDR image output")
+        }
         let font = (environment.font ?? .defaultFont).resolve(in: environment)
         var tint: Color.Resolved? = isTemplate ? ForegroundStyle()._resolveColor(in: environment) : nil
         if environment.highlightsPaletteImage && !usesCustomPaletteColor(in: environment) {
@@ -196,8 +200,8 @@ public struct Image: Equatable {
             resolved.layoutDirection = environment.layoutDirection
             let levels = environment.foregroundStyles.count > 1 ? environment.foregroundStyles : []
             resolved.renderingMode = environment.symbolRenderingMode ?? (levels.count > 1 ? .palette : nil)
-            resolved.symbolColorMode = environment._symbolColorRenderingMode
-            resolved.symbolValueMode = environment._symbolVariableValueMode
+            resolved.symbolColorMode = environment.symbolColorRenderingMode
+            resolved.symbolValueMode = environment.symbolVariableValueMode
             resolved.symbolOpacity = environment.disabledContentOpacity
             if resolved.renderingMode == .palette || resolved.renderingMode == .hierarchical {
                 if levels.isEmpty {
@@ -355,3 +359,40 @@ public final class ImageRenderer<Content: View>: ObservableObject {
     }
 }
 #endif
+
+extension Image {
+    public enum DynamicRange: Hashable, Sendable { case standard, constrainedHigh, high }
+
+    public func allowedDynamicRange(_ range: DynamicRange?) -> Image {
+        var image = self
+        image.dynamicRange = range
+        return image
+    }
+
+    public init(_ name: String, variableValue: Double?, bundle: Bundle? = nil, label: Text) {
+        self.init(name, bundle: bundle, label: label)
+        self.variableValue = variableValue
+    }
+
+    public init(decorative name: String, variableValue: Double?, bundle: Bundle? = nil) {
+        self.init(decorative: name, bundle: bundle)
+        self.variableValue = variableValue
+    }
+}
+
+private enum ImageDynamicRangeKey: EnvironmentKey {
+    static let defaultValue: Image.DynamicRange? = nil
+}
+
+extension EnvironmentValues {
+    public var allowedDynamicRange: Image.DynamicRange? {
+        get { self[ImageDynamicRangeKey.self] }
+        set { self[ImageDynamicRangeKey.self] = newValue }
+    }
+}
+
+extension View {
+    public func allowedDynamicRange(_ range: Image.DynamicRange?) -> some View {
+        environment(\.allowedDynamicRange, range)
+    }
+}

@@ -293,7 +293,7 @@ extension EnvironmentValues {
         get { self[MenuBorderlessKey.self] }
         set { self[MenuBorderlessKey.self] = newValue }
     }
-    var menuIndicatorVisibility: Visibility {
+    public var menuIndicatorVisibility: Visibility {
         get { self[MenuIndicatorKey.self] }
         set { self[MenuIndicatorKey.self] = newValue }
     }
@@ -455,6 +455,9 @@ public struct ScrollPosition: Equatable {
     public init<T: Hashable>(idType: T.Type = Never.self, point: CGPoint) { self.init(idType: idType); target = .point(point) }
     public init<T: Hashable>(idType: T.Type = Never.self, x: CGFloat) { self.init(idType: idType); target = .x(x) }
     public init<T: Hashable>(idType: T.Type = Never.self, y: CGFloat) { self.init(idType: idType); target = .y(y) }
+    public init<T: Hashable>(idType: T.Type = Never.self, x: CGFloat, y: CGFloat) {
+        self.init(idType: idType, point: CGPoint(x: x, y: y))
+    }
     public init<ID: Hashable>(id: ID, anchor: UnitPoint? = nil) { self.init(idType: ID.self); target = .id(AnyHashable(id), anchor) }
 
     public var edge: Edge? { if case .edge(let edge) = target { edge } else { nil } }
@@ -464,6 +467,8 @@ public struct ScrollPosition: Equatable {
         default: nil
         }
     }
+    public var x: CGFloat? { if case .x(let x) = target { x } else { point?.x } }
+    public var y: CGFloat? { if case .y(let y) = target { y } else { point?.y } }
     public var viewID: AnyHashable? { if case .id(let id, _) = target { id } else { nil } }
     public func viewID<T: Hashable>(type: T.Type) -> T? { viewID?.base as? T }
 
@@ -473,6 +478,7 @@ public struct ScrollPosition: Equatable {
         set(.id(AnyHashable(id), anchor))
     }
     public mutating func scrollTo(point: CGPoint) { set(.point(point)) }
+    public mutating func scrollTo(x: CGFloat, y: CGFloat) { scrollTo(point: CGPoint(x: x, y: y)) }
     public mutating func scrollTo(x: CGFloat) { set(.x(x)) }
     public mutating func scrollTo(y: CGFloat) { set(.y(y)) }
 

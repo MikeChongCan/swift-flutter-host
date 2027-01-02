@@ -16,6 +16,11 @@ public struct TouchRequirements: Equatable, Sendable {
 
     public var spatial = false
     public var inputKinds: GestureInputKinds = .all
+    // A union can accept every device while a child still filters its own contacts.
+    private var filtersChildInput = false
+    @_spi(FlutterBackend) public var needsInputKind: Bool {
+        inputKinds != .all || filtersChildInput || following.contains { $0.needsInputKind }
+    }
     public var taps = 0
     public var waitsForMoreTaps = false
     public var drag: CGFloat?
@@ -44,6 +49,8 @@ public struct TouchRequirements: Equatable, Sendable {
 
     func combining(_ other: Self) -> Self {
         var result = self
+        result.filtersChildInput = needsInputKind || other.needsInputKind
+        result.inputKinds.formUnion(other.inputKinds)
         result.taps = max(taps, other.taps)
         result.drag = [drag, other.drag].compactMap { $0 }.min()
         result.waitsForMoreTaps = waitsForMoreTaps || other.waitsForMoreTaps
@@ -73,6 +80,12 @@ public class _GestureRecognizer {
     }
     /// Called when the gesture ends or fails (resets `@GestureState`).
     var resetHandlers: [@MainActor () -> Void] = []
+
+    /// Check the source only at contact start. Host deadlines and synthetic
+    /// accessibility events need not identify a physical device.
+    func accepts(_ event: PointerEvent) -> Bool {
+        event.phase != .began || event.spokenAction != nil || !requirements.inputKinds.isDisjoint(with: event.inputKind)
+    }
 
     func handle(_ event: PointerEvent) {}
     func releasePress() {}
@@ -111,9 +124,20 @@ public protocol Gesture<Value> {
 public struct TapGesture: Gesture {
     public typealias Value = Void
     public var count: Int
+    private var inputKinds: GestureInputKinds = .all
+
+    public init(count: Int = 1, inputKinds: GestureInputKinds) {
+        self.init(count: count)
+        self.inputKinds = inputKinds
+    }
+
     public init(count: Int = 1) { self.count = count }
 
-    public func _makeRecognizer() -> _TypedRecognizer<Void> { TapRecognizer(count: count) }
+    public func _makeRecognizer() -> _TypedRecognizer<Void> {
+        let recognizer = TapRecognizer(count: count)
+        recognizer.requirements.inputKinds = inputKinds
+        return recognizer
+    }
 
     final class TapRecognizer: _TapRecognizer<Void> {
         override func value(_ event: PointerEvent) {}
@@ -147,6 +171,7 @@ class _TapRecognizer<Value>: _TypedRecognizer<Value> {
     }
 
     override func handle(_ event: PointerEvent) {
+        guard accepts(event) else { return finish(.failed) }
         switch event.phase {
         case .began:
             if event.timestamp - lastTapTime > 0.4 || lastLocation.map({ distance($0, event.location) > 10 }) == true {
@@ -180,6 +205,13 @@ public struct SpatialTapGesture: Gesture {
     public struct Value: Equatable, Sendable { public var location: CGPoint }
     public var count: Int
     public var coordinateSpace: CoordinateSpace
+    private var inputKinds: GestureInputKinds = .all
+
+    public init(count: Int = 1, coordinateSpace: some CoordinateSpaceProtocol = .local, inputKinds: GestureInputKinds) {
+        self.init(count: count, coordinateSpace: coordinateSpace.coordinateSpace)
+        self.inputKinds = inputKinds
+    }
+
     public init(count: Int = 1, coordinateSpace: CoordinateSpace = .local) {
         self.count = count
         self.coordinateSpace = coordinateSpace
@@ -188,6 +220,7 @@ public struct SpatialTapGesture: Gesture {
     public func _makeRecognizer() -> _TypedRecognizer<Value> {
         let recognizer = SpatialRecognizer(count: count)
         recognizer.space = coordinateSpace
+        recognizer.requirements.inputKinds = inputKinds
         return recognizer
     }
 
@@ -203,6 +236,13 @@ public struct LongPressGesture: Gesture {
 
     var pressing: ((Bool) -> Void)?
 
+    private var inputKinds: GestureInputKinds = .all
+
+    public init(minimumDuration: Double = 0.5, maximumDistance: CGFloat = 10, inputKinds: GestureInputKinds) {
+        self.init(minimumDuration: minimumDuration, maximumDistance: maximumDistance)
+        self.inputKinds = inputKinds
+    }
+
     public init(minimumDuration: Double = 0.5, maximumDistance: CGFloat = 10) {
         self.minimumDuration = minimumDuration
         self.maximumDistance = maximumDistance
@@ -211,6 +251,7 @@ public struct LongPressGesture: Gesture {
     public func _makeRecognizer() -> _TypedRecognizer<Bool> {
         let recognizer = LongPressRecognizer(duration: minimumDuration, maximumDistance: maximumDistance)
         recognizer.pressing = pressing
+        recognizer.requirements.inputKinds = inputKinds
         return recognizer
     }
 
@@ -241,6 +282,7 @@ public struct LongPressGesture: Gesture {
         }
 
         override func handle(_ event: PointerEvent) {
+            guard accepts(event) else { return finish(.failed) }
             switch event.phase {
             case .began:
                 start = event
@@ -298,6 +340,13 @@ public struct DragGesture: Gesture {
     public var minimumDistance: CGFloat
     public var coordinateSpace: CoordinateSpace
 
+    private var inputKinds: GestureInputKinds = .all
+
+    public init(minimumDistance: CGFloat = 10, coordinateSpace: some CoordinateSpaceProtocol = .local, inputKinds: GestureInputKinds) {
+        self.init(minimumDistance: minimumDistance, coordinateSpace: coordinateSpace.coordinateSpace)
+        self.inputKinds = inputKinds
+    }
+
     public init(minimumDistance: CGFloat = 10, coordinateSpace: CoordinateSpace = .local) {
         self.minimumDistance = minimumDistance
         self.coordinateSpace = coordinateSpace
@@ -307,6 +356,7 @@ public struct DragGesture: Gesture {
         let recognizer = DragRecognizer(minimumDistance: minimumDistance)
         recognizer.requirements.drag = max(0, minimumDistance)
         recognizer.space = coordinateSpace
+        recognizer.requirements.inputKinds = inputKinds
         return recognizer
     }
 
@@ -323,6 +373,7 @@ public struct DragGesture: Gesture {
         }
 
         override func handle(_ event: PointerEvent) {
+            guard accepts(event) else { return finish(.failed) }
             switch event.phase {
             case .began:
                 start = event
@@ -376,27 +427,63 @@ public struct WindowDragGesture: Gesture {
 /// Two fingers spreading or closing. Needs a touch screen whose backend reports `PointerEvent.pinch` (Android); with a
 /// pointer it never fires.
 public struct MagnifyGesture: Gesture {
-    public struct Value: Equatable, Sendable { public var magnification: CGFloat; public var startLocation: CGPoint }
+    public struct Value: Equatable, Sendable {
+        public var magnification: CGFloat
+        public var startLocation: CGPoint
+        public var startAnchor: UnitPoint
+        public var time: Date
+        public var velocity: CGFloat
+    }
     public var minimumScaleDelta: CGFloat
+    private var inputKinds: GestureInputKinds = .all
+
+    public init(minimumScaleDelta: CGFloat = 0.01, inputKinds: GestureInputKinds) {
+        self.init(minimumScaleDelta: minimumScaleDelta)
+        self.inputKinds = inputKinds
+    }
+
     public init(minimumScaleDelta: CGFloat = 0.01) { self.minimumScaleDelta = minimumScaleDelta }
     public func _makeRecognizer() -> _TypedRecognizer<Value> {
         let minimum = minimumScaleDelta
-        return _PinchRecognizer(
+        let recognizer = _PinchRecognizer<Value>(
             starts: { abs($0.magnification - 1) >= minimum },
-            value: { Value(magnification: $0.magnification, startLocation: $0.startLocation) })
+            value: { sample in
+                Value(magnification: sample.pinch.magnification, startLocation: sample.pinch.startLocation,
+                      startAnchor: sample.anchor, time: sample.time, velocity: sample.scaleVelocity)
+            })
+        recognizer.requirements.inputKinds = inputKinds
+        return recognizer
     }
 }
 
 /// Two fingers turning around each other; like `MagnifyGesture`, only from a touch screen.
 public struct RotateGesture: Gesture {
-    public struct Value: Equatable, Sendable { public var rotation: Angle; public var startLocation: CGPoint }
+    public struct Value: Equatable, Sendable {
+        public var rotation: Angle
+        public var startLocation: CGPoint
+        public var startAnchor: UnitPoint
+        public var time: Date
+        public var velocity: Angle
+    }
     public var minimumAngleDelta: Angle
+    private var inputKinds: GestureInputKinds = .all
+
+    public init(minimumAngleDelta: Angle = .degrees(1), inputKinds: GestureInputKinds) {
+        self.init(minimumAngleDelta: minimumAngleDelta)
+        self.inputKinds = inputKinds
+    }
+
     public init(minimumAngleDelta: Angle = .degrees(1)) { self.minimumAngleDelta = minimumAngleDelta }
     public func _makeRecognizer() -> _TypedRecognizer<Value> {
         let minimum = abs(minimumAngleDelta.degrees)
-        return _PinchRecognizer(
+        let recognizer = _PinchRecognizer<Value>(
             starts: { abs($0.degrees) >= minimum },
-            value: { Value(rotation: .degrees($0.degrees), startLocation: $0.startLocation) })
+            value: { sample in
+                Value(rotation: .degrees(sample.pinch.degrees), startLocation: sample.pinch.startLocation,
+                      startAnchor: sample.anchor, time: sample.time, velocity: .degrees(sample.angularVelocity))
+            })
+        recognizer.requirements.inputKinds = inputKinds
+        return recognizer
     }
 }
 
@@ -404,10 +491,18 @@ public struct RotateGesture: Gesture {
 @MainActor
 final class _PinchRecognizer<Value>: _TypedRecognizer<Value> {
     let starts: (PointerEvent.Pinch) -> Bool
-    let value: (PointerEvent.Pinch) -> Value
-    private var last: PointerEvent.Pinch?
+    struct Sample {
+        let pinch: PointerEvent.Pinch
+        let timestamp: Double
+        let time: Date
+        let anchor: UnitPoint
+        let scaleVelocity: CGFloat
+        let angularVelocity: Double
+    }
+    let value: (Sample) -> Value
+    private var last: Sample?
 
-    init(starts: @escaping (PointerEvent.Pinch) -> Bool, value: @escaping (PointerEvent.Pinch) -> Value) {
+    init(starts: @escaping (PointerEvent.Pinch) -> Bool, value: @escaping (Sample) -> Value) {
         self.starts = starts
         self.value = value
         super.init()
@@ -415,17 +510,26 @@ final class _PinchRecognizer<Value>: _TypedRecognizer<Value> {
     }
 
     override func handle(_ event: PointerEvent) {
+        guard accepts(event) else { return finish(.failed) }
         switch event.phase {
         case .began: break
         case .moved:
             if event.holdDeadline { return }
             if let pinch = event.pinch {
+                let size = event.gestureSize ?? .zero
+                let anchor = last?.anchor ?? UnitPoint(
+                    x: size.width > 0 ? pinch.startLocation.x / size.width : 0.5,
+                    y: size.height > 0 ? pinch.startLocation.y / size.height : 0.5)
+                let dt = event.timestamp - (last?.timestamp ?? event.timestamp)
+                let sample = Sample(pinch: pinch, timestamp: event.timestamp, time: Date(), anchor: anchor,
+                                    scaleVelocity: dt > 0 ? (pinch.magnification - (last?.pinch.magnification ?? 1)) / dt : 0,
+                                    angularVelocity: dt > 0 ? (pinch.degrees - (last?.pinch.degrees ?? 0)) / dt : 0)
+                last = sample
                 if state != .active {
                     guard starts(pinch) else { return }
                     state = .active
                 }
-                last = pinch
-                emitChanged(value(pinch))
+                emitChanged(value(sample))
             } else if state == .active, let last {
                 emitEnded(value(last))
             }
@@ -523,8 +627,13 @@ public struct GestureStateGesture<Base: Gesture, State>: Gesture {
 
 public struct SimultaneousGesture<First: Gesture, Second: Gesture>: Gesture {
     public struct Value { public var first: First.Value?; public var second: Second.Value? }
-    let first: First
-    let second: Second
+    public let first: First
+    public let second: Second
+
+    public init(_ first: First, _ second: Second) {
+        self.first = first
+        self.second = second
+    }
 
     public func _makeRecognizer() -> _TypedRecognizer<Value> {
         let a = first._makeRecognizer()
@@ -541,8 +650,13 @@ public struct SimultaneousGesture<First: Gesture, Second: Gesture>: Gesture {
 
 public struct SequenceGesture<First: Gesture, Second: Gesture>: Gesture {
     public enum Value { case first(First.Value), second(First.Value, Second.Value?) }
-    let first: First
-    let second: Second
+    public let first: First
+    public let second: Second
+
+    public init(_ first: First, _ second: Second) {
+        self.first = first
+        self.second = second
+    }
 
     public func _makeRecognizer() -> _TypedRecognizer<Value> {
         let a = first._makeRecognizer()
@@ -559,8 +673,13 @@ public struct SequenceGesture<First: Gesture, Second: Gesture>: Gesture {
 
 public struct ExclusiveGesture<First: Gesture, Second: Gesture>: Gesture {
     public enum Value { case first(First.Value), second(Second.Value) }
-    let first: First
-    let second: Second
+    public let first: First
+    public let second: Second
+
+    public init(_ first: First, _ second: Second) {
+        self.first = first
+        self.second = second
+    }
 
     public func _makeRecognizer() -> _TypedRecognizer<Value> {
         let a = first._makeRecognizer()
@@ -597,7 +716,7 @@ final class _MultiRecognizer<Value>: _TypedRecognizer<Value> {
         self.children = children
         self.exclusive = exclusive
         super.init()
-        requirements = children.reduce(TouchRequirements()) { $0.combining($1.requirements) }
+        requirements = children.dropFirst().reduce(children[0].requirements) { $0.combining($1.requirements) }
         requirements.waitsForMoreTaps = requirements.waitsForMoreTaps || defersFallback
     }
     override func handle(_ event: PointerEvent) {
@@ -649,6 +768,7 @@ final class _MultiRecognizer<Value>: _TypedRecognizer<Value> {
 final class _SequenceRecognizer<Value>: _TypedRecognizer<Value> {
     let first: _GestureRecognizer
     let second: _GestureRecognizer
+    private var inputKind: GestureInputKinds = .directTouch
     override func releasePress() { first.releasePress(); second.releasePress() }
     init(first: _GestureRecognizer, second: _GestureRecognizer) {
         self.first = first
@@ -663,11 +783,13 @@ final class _SequenceRecognizer<Value>: _TypedRecognizer<Value> {
     }
     override func handle(_ event: PointerEvent) {
         if first.state != .ended {
+            if event.phase == .began { inputKind = event.inputKind }
             first.handle(event)
             if first.state == .failed { finish(.failed) }
             if first.state == .ended, event.phase != .ended {
                 var next = event
                 next.phase = .began
+                next.inputKind = inputKind
                 next.holdDeadline = false
                 next.holdDuration = nil
                 second.handle(next)
@@ -690,9 +812,9 @@ extension Gesture {
     public func updating<State>(_ state: GestureState<State>, body: @escaping @MainActor (Value, inout State, inout Transaction) -> Void) -> GestureStateGesture<Self, State> {
         GestureStateGesture(base: self, state: state, body: body)
     }
-    public func simultaneously<Other: Gesture>(with other: Other) -> SimultaneousGesture<Self, Other> { SimultaneousGesture(first: self, second: other) }
-    public func sequenced<Other: Gesture>(before other: Other) -> SequenceGesture<Self, Other> { SequenceGesture(first: self, second: other) }
-    public func exclusively<Other: Gesture>(before other: Other) -> ExclusiveGesture<Self, Other> { ExclusiveGesture(first: self, second: other) }
+    public func simultaneously<Other: Gesture>(with other: Other) -> SimultaneousGesture<Self, Other> { SimultaneousGesture(self, other) }
+    public func sequenced<Other: Gesture>(before other: Other) -> SequenceGesture<Self, Other> { SequenceGesture(self, other) }
+    public func exclusively<Other: Gesture>(before other: Other) -> ExclusiveGesture<Self, Other> { ExclusiveGesture(self, other) }
 }
 
 // MARK: - @GestureState
@@ -795,7 +917,7 @@ public struct _GestureModifier<G: Gesture>: PlatformEffectModifier {
             let current = modifier.value
             var requirements = current.gesture._makeRecognizer().requirements
             requirements.priority = current.priority
-            requirements.inputKinds = current.inputKinds
+            requirements.inputKinds.formIntersection(current.inputKinds)
             return requirements
         }
         actions.pointer = { [weak modifier] event in
@@ -1025,3 +1147,11 @@ extension View {
         modifier(_MatchedGeometryModifier(key: AnyHashable(MatchKey(namespace: namespace, id: AnyHashable(id)))))
     }
 }
+
+extension SimultaneousGesture.Value: Equatable where First.Value: Equatable, Second.Value: Equatable {}
+extension SimultaneousGesture.Value: Hashable where First.Value: Hashable, Second.Value: Hashable {}
+extension SimultaneousGesture.Value: Sendable where First.Value: Sendable, Second.Value: Sendable {}
+extension SequenceGesture.Value: Equatable where First.Value: Equatable, Second.Value: Equatable {}
+extension SequenceGesture.Value: Sendable where First.Value: Sendable, Second.Value: Sendable {}
+extension ExclusiveGesture.Value: Equatable where First.Value: Equatable, Second.Value: Equatable {}
+extension ExclusiveGesture.Value: Sendable where First.Value: Sendable, Second.Value: Sendable {}

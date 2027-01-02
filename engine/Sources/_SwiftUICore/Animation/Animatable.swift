@@ -15,6 +15,14 @@ extension VectorArithmetic {
         return copy
     }
 
+    public mutating func interpolate(towards other: Self, amount: Double) {
+        self = interpolated(towards: other, amount: amount)
+    }
+
+    public func interpolated(towards other: Self, amount: Double) -> Self {
+        Self.interpolate(self, other, amount)
+    }
+
     /// `from + (to - from) * progress`.
     static func interpolate(_ from: Self, _ to: Self, _ progress: Double) -> Self {
         from + (to - from).scaled(by: progress)
@@ -63,6 +71,8 @@ public struct AnimatablePair<First: VectorArithmetic, Second: VectorArithmetic>:
     }
     public var magnitudeSquared: Double { first.magnitudeSquared + second.magnitudeSquared }
 }
+
+extension AnimatablePair: Sendable where First: Sendable, Second: Sendable {}
 
 /// Types whose `animatableData` the graph interpolates frame by frame (body re-evaluated per
 /// frame, exactly like SwiftUI).

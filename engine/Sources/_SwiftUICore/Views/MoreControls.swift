@@ -5,7 +5,7 @@ import CoreGraphics
 
 // MARK: - Environment support
 
-public enum ControlSize: Hashable, Sendable, CaseIterable { case mini, small, regular, large, extraLarge }
+public enum ControlSize: Comparable, Hashable, Sendable, CaseIterable { case mini, small, regular, large, extraLarge }
 
 public struct KeyEquivalent: Hashable, Sendable, ExpressibleByExtendedGraphemeClusterLiteral {
     public let character: Character
@@ -35,7 +35,9 @@ public struct EventModifiers: OptionSet, Hashable, Sendable {
     public static let control = EventModifiers(rawValue: 2)
     public static let option = EventModifiers(rawValue: 4)
     public static let command = EventModifiers(rawValue: 8)
-    public static let all: EventModifiers = [.shift, .control, .option, .command]
+    public static let capsLock = EventModifiers(rawValue: 16)
+    public static let numericPad = EventModifiers(rawValue: 32)
+    public static let all: EventModifiers = [.shift, .control, .option, .command, .capsLock, .numericPad]
 }
 
 public struct KeyboardShortcut: Hashable, Sendable {
@@ -52,6 +54,10 @@ public struct KeyboardShortcut: Hashable, Sendable {
     public init(_ key: KeyEquivalent, modifiers: EventModifiers = .command) {
         self.key = key
         self.modifiers = modifiers
+    }
+    public init(_ key: KeyEquivalent, modifiers: EventModifiers = .command, localization: Localization) {
+        self.init(key, modifiers: modifiers)
+        self.localization = localization
     }
     public static let defaultAction = KeyboardShortcut(.return, modifiers: [])
     public static let cancelAction = KeyboardShortcut(.escape, modifiers: [])
@@ -168,7 +174,7 @@ extension EnvironmentValues {
         get { self[AllowsHitTestingKey.self] }
         set { self[AllowsHitTestingKey.self] = newValue }
     }
-    var keyboardShortcut: KeyboardShortcut? {
+    public var keyboardShortcut: KeyboardShortcut? {
         get { self[KeyboardShortcutKey.self] }
         set { self[KeyboardShortcutKey.self] = newValue }
     }
@@ -266,27 +272,27 @@ extension View {
     }
 
     public func keyboardShortcut(_ key: KeyEquivalent, modifiers: EventModifiers = .command) -> some View {
-        environment(\.keyboardShortcut, KeyboardShortcut(key, modifiers: modifiers))
+        keyboardShortcut(KeyboardShortcut(key, modifiers: modifiers))
     }
 
     /// Shortcuts are matched against the keyboard's logical key.
     public func keyboardShortcut(_ key: KeyEquivalent, modifiers: EventModifiers = .command, localization: KeyboardShortcut.Localization) -> some View {
-        keyboardShortcut(key, modifiers: modifiers)
-            ._unsupported(localization != .automatic, "keyboardShortcut: localization")
+        keyboardShortcut(KeyboardShortcut(key, modifiers: modifiers, localization: localization))
     }
 
     public func keyboardShortcut(_ shortcut: KeyboardShortcut?) -> some View {
         environment(\.keyboardShortcut, shortcut)
+            ._unsupported(shortcut.map { $0.localization != .automatic } ?? false, "keyboardShortcut: localization")
+            ._unsupported(shortcut.map { !$0.modifiers.isDisjoint(with: [.capsLock, .numericPad]) } ?? false,
+                          "keyboardShortcut: capsLock or numericPad")
     }
 
     public func controlSize(_ size: ControlSize) -> some View { environment(\.controlSize, size) }
     public func labelsHidden() -> some View { environment(\.labelsHidden, true) }
     /// A tooltip, and what a screen reader says after the view's name.
     public func help(_ text: String) -> some View {
-        _accessibility {
-            $0.help = text
-            if $0.hint == nil { $0.hint = text }
-        }.modifier(_HelpModifier(text: text))
+        _accessibility { if $0.help == nil { $0.help = text } }
+            .modifier(_HelpModifier(text: text))
     }
     public func help(_ text: Text) -> some View { help(text.plainString) }
     public func help(_ key: LocalizedStringKey) -> some View { help(Text(key).plainString) }
@@ -445,8 +451,8 @@ public struct TitleAndIconLabelStyle: LabelStyle {
 struct _IconAndTitle<Icon: View, Title: View>: View {
     let icon: Icon
     let title: Title
-    @Environment(\._labelIconSpacing) private var spacing
-    @Environment(\._labelReservedIconWidth) private var reservedWidth
+    @Environment(\.labelIconToTitleSpacing) private var spacing
+    @Environment(\.labelReservedIconWidth) private var reservedWidth
 
     var body: some View {
         HStack(spacing: spacing) {
@@ -461,11 +467,11 @@ struct LabelIconSpacingKey: EnvironmentKey { static let defaultValue: CGFloat? =
 struct LabelReservedIconWidthKey: EnvironmentKey { static let defaultValue: CGFloat? = nil }
 
 extension EnvironmentValues {
-    var _labelIconSpacing: CGFloat? {
+    public var labelIconToTitleSpacing: CGFloat? {
         get { self[LabelIconSpacingKey.self] }
         set { self[LabelIconSpacingKey.self] = newValue }
     }
-    var _labelReservedIconWidth: CGFloat? {
+    public var labelReservedIconWidth: CGFloat? {
         get { self[LabelReservedIconWidthKey.self] }
         set { self[LabelReservedIconWidthKey.self] = newValue }
     }
@@ -473,10 +479,10 @@ extension EnvironmentValues {
 
 extension View {
     /// Spacing between labels' icons and titles.
-    public func labelIconToTitleSpacing(_ spacing: CGFloat) -> some View { environment(\._labelIconSpacing, spacing) }
+    public func labelIconToTitleSpacing(_ spacing: CGFloat) -> some View { environment(\.labelIconToTitleSpacing, spacing) }
 
     /// Width reserved for labels' icons (so titles line up).
-    public func labelReservedIconWidth(_ width: CGFloat) -> some View { environment(\._labelReservedIconWidth, width) }
+    public func labelReservedIconWidth(_ width: CGFloat) -> some View { environment(\.labelReservedIconWidth, width) }
 }
 
 public struct TitleOnlyLabelStyle: LabelStyle {
@@ -626,13 +632,15 @@ public struct Stepper<Label: View>: View {
     @Environment(\.labelsHidden) private var labelsHidden
     @Environment(\.isInForm) private var isInForm
 
-    public init(@ViewBuilder label: () -> Label, onIncrement: (() -> Void)?, onDecrement: (() -> Void)?) {
+    public init(@ViewBuilder label: () -> Label, onIncrement: (() -> Void)?, onDecrement: (() -> Void)?, onEditingChanged: @escaping (Bool) -> Void = { _ in }) {
+        self.onEditingChanged = onEditingChanged
         self.label = label()
         self.onIncrement = onMainActor(onIncrement)
         self.onDecrement = onMainActor(onDecrement)
     }
 
-    public init<V: Strideable>(value: Binding<V>, in bounds: ClosedRange<V>, step: V.Stride = 1, @ViewBuilder label: () -> Label) {
+    public init<V: Strideable>(value: Binding<V>, in bounds: ClosedRange<V>, step: V.Stride = 1, @ViewBuilder label: () -> Label, onEditingChanged: @escaping (Bool) -> Void = { _ in }) {
+        self.onEditingChanged = onEditingChanged
         self.label = label()
         self.canIncrement = { value.wrappedValue < bounds.upperBound }
         self.canDecrement = { value.wrappedValue > bounds.lowerBound }
@@ -641,7 +649,8 @@ public struct Stepper<Label: View>: View {
         self.onDecrement = { value.wrappedValue = max(value.wrappedValue.advanced(by: -step), bounds.lowerBound) }
     }
 
-    public init<V: Strideable>(value: Binding<V>, step: V.Stride = 1, @ViewBuilder label: () -> Label) {
+    public init<V: Strideable>(value: Binding<V>, step: V.Stride = 1, @ViewBuilder label: () -> Label, onEditingChanged: @escaping (Bool) -> Void = { _ in }) {
+        self.onEditingChanged = onEditingChanged
         self.label = label()
         self.valueDescription = { String(describing: value.wrappedValue) }
         self.onIncrement = { value.wrappedValue = value.wrappedValue.advanced(by: step) }
@@ -751,13 +760,13 @@ public struct Stepper<Label: View>: View {
 
     private func arrows(width: CGFloat, height: CGFloat, symbolSize: CGFloat) -> some View {
         VStack(spacing: 0) {
-            Button { onIncrement?() } label: { Image(systemName: "chevron.up").font(.system(size: symbolSize, weight: .bold)).frame(width: width, height: height) }
+            Button { change(byIncreasing: true) } label: { Image(systemName: "chevron.up").font(.system(size: symbolSize, weight: .bold)).frame(width: width, height: height) }
                 .buttonStyle(.plain)
-                .disabled(onIncrement == nil)
+                .disabled(onIncrement == nil || !(canIncrement?() ?? true))
                 .accessibilityLabel("Increment")
-            Button { onDecrement?() } label: { Image(systemName: "chevron.down").font(.system(size: symbolSize, weight: .bold)).frame(width: width, height: height) }
+            Button { change(byIncreasing: false) } label: { Image(systemName: "chevron.down").font(.system(size: symbolSize, weight: .bold)).frame(width: width, height: height) }
                 .buttonStyle(.plain)
-                .disabled(onDecrement == nil)
+                .disabled(onDecrement == nil || !(canDecrement?() ?? true))
                 .accessibilityLabel("Decrement")
         }
         .background(RoundedRectangle(cornerRadius: 4).fill(Color.gray.opacity(0.2)))
@@ -766,36 +775,43 @@ public struct Stepper<Label: View>: View {
 }
 
 extension Stepper where Label == Text {
-    @_disfavoredOverload public init<S: StringProtocol, V: Strideable>(_ title: S, value: Binding<V>, in bounds: ClosedRange<V>, step: V.Stride = 1) {
-        self.init(value: value, in: bounds, step: step) { Text(title) }
+    @_disfavoredOverload public init<S: StringProtocol, V: Strideable>(_ title: S, value: Binding<V>, in bounds: ClosedRange<V>, step: V.Stride = 1, onEditingChanged: @escaping (Bool) -> Void = { _ in }) {
+        self.init(value: value, in: bounds, step: step, label: { Text(title) }, onEditingChanged: onEditingChanged)
     }
 
-    @_disfavoredOverload public init<S: StringProtocol, V: Strideable>(_ title: S, value: Binding<V>, step: V.Stride = 1) {
-        self.init(value: value, step: step) { Text(title) }
+    @_disfavoredOverload public init<S: StringProtocol, V: Strideable>(_ title: S, value: Binding<V>, step: V.Stride = 1, onEditingChanged: @escaping (Bool) -> Void = { _ in }) {
+        self.init(value: value, step: step, label: { Text(title) }, onEditingChanged: onEditingChanged)
     }
 
-    public init<V: Strideable>(_ titleKey: LocalizedStringKey, value: Binding<V>, in bounds: ClosedRange<V>, step: V.Stride = 1) {
-        self.init(value: value, in: bounds, step: step) { Text(titleKey) }
+    public init<V: Strideable>(_ titleKey: LocalizedStringKey, value: Binding<V>, in bounds: ClosedRange<V>, step: V.Stride = 1, onEditingChanged: @escaping (Bool) -> Void = { _ in }) {
+        self.init(value: value, in: bounds, step: step, label: { Text(titleKey) }, onEditingChanged: onEditingChanged)
     }
 
-    public init<V: Strideable>(_ titleKey: LocalizedStringKey, value: Binding<V>, step: V.Stride = 1) {
-        self.init(value: value, step: step) { Text(titleKey) }
+    public init<V: Strideable>(_ titleKey: LocalizedStringKey, value: Binding<V>, step: V.Stride = 1, onEditingChanged: @escaping (Bool) -> Void = { _ in }) {
+        self.init(value: value, step: step, label: { Text(titleKey) }, onEditingChanged: onEditingChanged)
     }
 
-    public init<V: Strideable, F: ParseableFormatStyle>(_ titleKey: LocalizedStringKey, value: Binding<V>, in bounds: ClosedRange<V>, step: V.Stride = 1, format: F) where F.FormatInput == V, F.FormatOutput == String {
-        self.init(value: value, in: bounds, step: step, format: format) { Text(titleKey) }
+    public init<V: Strideable, F: ParseableFormatStyle>(_ titleKey: LocalizedStringKey, value: Binding<V>, in bounds: ClosedRange<V>, step: V.Stride = 1, format: F, onEditingChanged: @escaping (Bool) -> Void = { _ in }) where F.FormatInput == V, F.FormatOutput == String {
+        self.init(value: value, in: bounds, step: step, format: format, label: { Text(titleKey) }, onEditingChanged: onEditingChanged)
     }
 
-    @_disfavoredOverload public init<S: StringProtocol, V: Strideable, F: ParseableFormatStyle>(_ title: S, value: Binding<V>, in bounds: ClosedRange<V>, step: V.Stride = 1, format: F) where F.FormatInput == V, F.FormatOutput == String {
-        self.init(value: value, in: bounds, step: step, format: format) { Text(title) }
+    @_disfavoredOverload public init<S: StringProtocol, V: Strideable, F: ParseableFormatStyle>(_ title: S, value: Binding<V>, in bounds: ClosedRange<V>, step: V.Stride = 1, format: F, onEditingChanged: @escaping (Bool) -> Void = { _ in }) where F.FormatInput == V, F.FormatOutput == String {
+        self.init(value: value, in: bounds, step: step, format: format, label: { Text(title) }, onEditingChanged: onEditingChanged)
     }
 
-    public init<V: Strideable, F: ParseableFormatStyle>(_ titleKey: LocalizedStringKey, value: Binding<V>, step: V.Stride = 1, format: F) where F.FormatInput == V, F.FormatOutput == String {
-        self.init(value: value, step: step, format: format) { Text(titleKey) }
+    public init<V: Strideable, F: ParseableFormatStyle>(_ titleKey: LocalizedStringKey, value: Binding<V>, step: V.Stride = 1, format: F, onEditingChanged: @escaping (Bool) -> Void = { _ in }) where F.FormatInput == V, F.FormatOutput == String {
+        self.init(value: value, step: step, format: format, label: { Text(titleKey) }, onEditingChanged: onEditingChanged)
     }
 
-    @_disfavoredOverload public init<S: StringProtocol>(_ title: S, onIncrement: (() -> Void)?, onDecrement: (() -> Void)?) {
-        self.init(label: { Text(title) }, onIncrement: onIncrement, onDecrement: onDecrement)
+    @_disfavoredOverload public init<S: StringProtocol>(_ title: S, onIncrement: (() -> Void)?, onDecrement: (() -> Void)?, onEditingChanged: @escaping (Bool) -> Void = { _ in }) {
+        self.init(label: { Text(title) }, onIncrement: onIncrement, onDecrement: onDecrement, onEditingChanged: onEditingChanged)
+    }
+    public init(_ title: LocalizedStringKey, onIncrement: (() -> Void)?, onDecrement: (() -> Void)?, onEditingChanged: @escaping (Bool) -> Void = { _ in }) {
+        self.init(label: { Text(title) }, onIncrement: onIncrement, onDecrement: onDecrement, onEditingChanged: onEditingChanged)
+    }
+
+    @_disfavoredOverload public init<S: StringProtocol, V: Strideable, F: ParseableFormatStyle>(_ title: S, value: Binding<V>, step: V.Stride = 1, format: F, onEditingChanged: @escaping (Bool) -> Void = { _ in }) where F.FormatInput == V, F.FormatOutput == String {
+        self.init(value: value, step: step, format: format, label: { Text(title) }, onEditingChanged: onEditingChanged)
     }
 }
 

@@ -137,6 +137,9 @@ public struct ViewAlignedScrollTargetBehavior: ScrollTargetBehavior {
     let limit: LimitBehavior
     let anchor: UnitPoint?
 
+    public init(anchor: UnitPoint) { self.init(limitBehavior: .automatic, anchor: anchor) }
+    public init(limitBehavior: LimitBehavior) { self.init(limitBehavior: limitBehavior, anchor: nil) }
+
     public init(limitBehavior: LimitBehavior = .automatic, anchor: UnitPoint? = nil) {
         limit = limitBehavior
         self.anchor = anchor
@@ -169,6 +172,8 @@ extension ScrollTargetBehavior where Self == PagingScrollTargetBehavior {
 }
 extension ScrollTargetBehavior where Self == ViewAlignedScrollTargetBehavior {
     public static var viewAligned: ViewAlignedScrollTargetBehavior { .init() }
+    public static func viewAligned(anchor: UnitPoint) -> Self { .init(anchor: anchor) }
+    public static func viewAligned(limitBehavior: ViewAlignedScrollTargetBehavior.LimitBehavior) -> Self { .init(limitBehavior: limitBehavior) }
     public static func viewAligned(limitBehavior: ViewAlignedScrollTargetBehavior.LimitBehavior = .automatic,
                                    anchor: UnitPoint? = nil) -> ViewAlignedScrollTargetBehavior {
         .init(limitBehavior: limitBehavior, anchor: anchor)
@@ -211,7 +216,8 @@ struct ScrollConfiguration: Equatable, Sendable {
     }
 
     var targetBehavior: ScrollTargetAdjustment?
-    var dismissesKeyboard = false
+    var keyboardMode = ScrollDismissesKeyboardMode.automatic
+    var dismissesKeyboard: Bool { keyboardMode == .immediately || keyboardMode == .interactively }
     var flashCount = 0
 }
 
@@ -221,6 +227,16 @@ extension EnvironmentValues {
     var scrollConfiguration: ScrollConfiguration {
         get { self[ScrollConfigurationKey.self] }
         set { self[ScrollConfigurationKey.self] = newValue }
+    }
+
+    public var isScrollEnabled: Bool {
+        get { !scrollDisabled }
+        set { scrollDisabled = !newValue }
+    }
+
+    public var scrollDismissesKeyboardMode: ScrollDismissesKeyboardMode {
+        get { scrollConfiguration.keyboardMode }
+        set { scrollConfiguration.keyboardMode = newValue }
     }
 
     /// The vertical scroll indicator visibility (`scrollIndicators`).

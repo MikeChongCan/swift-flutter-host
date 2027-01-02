@@ -202,10 +202,10 @@ public struct PreferredColorSchemeKey: PreferenceKey {
     }
 }
 
-public enum TruncationMode: Hashable, Sendable { case head, tail, middle }
+public typealias TruncationMode = Text.TruncationMode
 
 extension Text {
-    public typealias TruncationMode = _SwiftUICore.TruncationMode
+    public enum TruncationMode: Hashable, Sendable { case head, tail, middle }
 
     /// An explicit height for each line of text, in points.
     public enum LineHeight: Hashable, Sendable { case exact(points: CGFloat) }

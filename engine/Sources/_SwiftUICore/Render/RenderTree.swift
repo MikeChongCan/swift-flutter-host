@@ -289,6 +289,9 @@ public struct TextFieldValue: Hashable, Sendable {
 
 /// Event handlers attached to a platform node. Handlers read the latest view value when they fire.
 public struct RenderActions {
+    @_spi(FlutterBackend) public var pencilDoubleTap: (@MainActor (PencilDoubleTapGestureValue) -> Void)?
+    @_spi(FlutterBackend) public var pencilSqueeze: (@MainActor (PencilSqueezeGesturePhase) -> Void)?
+    @_spi(FlutterBackend) public var interactionActivityTag: (@MainActor () -> String?)?
     public var primary: (@MainActor () -> Void)?
     /// Opens a link clicked in text (Markdown links), through the environment's `openURL`.
     public var openURL: (@MainActor (URL) -> Void)?
@@ -387,6 +390,7 @@ public struct PointerEvent: Sendable {
     public var inputDevicePose: SpatialEventCollection.Event.InputDevicePose?
     public var holdDeadline = false
     public var holdDuration: Double?
+    var gestureSize: CGSize?
     var originInSpace: (@MainActor (CoordinateSpace) -> CGPoint)?
     var deferTap = false
     var spokenAction: TouchRequirements.Action?

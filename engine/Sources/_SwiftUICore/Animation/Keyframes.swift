@@ -21,6 +21,7 @@ public struct Spring: Hashable, Sendable {
     }
 
     public init(mass: Double = 1, stiffness: Double, damping: Double, allowOverDamping: Bool = false) {
+        self.mass = mass
         let omega = (stiffness / mass).squareRoot()
         response = 2 * .pi / max(omega, 0.001)
         let ratio = damping / (2 * (stiffness * mass).squareRoot())
@@ -36,26 +37,16 @@ public struct Spring: Hashable, Sendable {
 
     public var duration: Double { response }
     public var bounce: Double { dampingRatio <= 1 ? 1 - dampingRatio : 1 / dampingRatio - 1 }
-    public var mass: Double { 1 }
-    public var stiffness: Double { pow(2 * .pi / response, 2) }
-    public var damping: Double { 4 * .pi * dampingRatio / response }
+    public private(set) var mass: Double = 1
+    public var stiffness: Double { mass * pow(2 * .pi / response, 2) }
+    public var damping: Double { mass * 4 * .pi * dampingRatio / response }
 
     /// Time until the spring is within 0.1% of its target.
-    public var settlingDuration: Double { Animation.springSettlingTime(response: response, damping: dampingRatio) }
+    public var settlingDuration: Double { settlingDuration(target: 1.0, epsilon: 0.001) }
 
     /// Normalized position (0 → 1, may overshoot) after `time` seconds.
     public func value(fraction time: Double) -> Double {
-        let omega = 2 * .pi / response
-        if dampingRatio < 1 {
-            let wd = omega * (1 - dampingRatio * dampingRatio).squareRoot()
-            let envelope = exp(-dampingRatio * omega * time)
-            return 1 - envelope * (cos(wd * time) + (dampingRatio * omega / wd) * sin(wd * time))
-        }
-        return 1 - exp(-omega * time) * (1 + omega * time)
-    }
-
-    public func value<V: VectorArithmetic>(target: V, initialVelocity: V = .zero, time: Double) -> V {
-        target.scaled(by: value(fraction: time))
+        value(target: 1.0, time: time)
     }
 }
 
@@ -63,7 +54,6 @@ extension Animation {
     public static func spring(_ spring: Spring, blendDuration: Double = 0) -> Animation {
         Animation.spring(response: spring.response, dampingFraction: spring.dampingRatio, blendDuration: blendDuration)
     }
-
 }
 
 // MARK: - UnitCurve
@@ -89,6 +79,13 @@ public struct UnitCurve: Hashable, Sendable {
     public func value(at progress: Double) -> Double {
         let t = min(max(progress, 0), 1)
         return isLinear ? t : Animation.cubicBezier(t, p1.x, p1.y, p2.x, p2.y)
+    }
+
+    public func velocity(at progress: Double) -> Double {
+        if isLinear { return 1 }
+        let t = min(max(progress, 0), 1)
+        let lower = max(0, t - 0.00001), upper = min(1, t + 0.00001)
+        return (value(at: upper) - value(at: lower)) / (upper - lower)
     }
 
     public var inverse: UnitCurve { UnitCurve(p1: CGPoint(x: p1.y, y: p1.x), p2: CGPoint(x: p2.y, y: p2.x), isLinear: isLinear) }

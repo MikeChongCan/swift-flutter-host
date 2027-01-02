@@ -128,6 +128,7 @@ struct _DragModifier: PlatformEffectModifier {
                     backend.reportUnsupported("dragConfiguration alias and delete operations", path: path)
                 }
                 payload.operations = payload.reorderContainer == nil ? configuration.localOperations : .move
+                payload.allowsExport = payload.reorderContainer == nil && configuration.allowsExternalCopy
                 payload.observe = values._dragObserver
                 return payload.operations.isEmpty ? nil : payload
             }
@@ -135,7 +136,7 @@ struct _DragModifier: PlatformEffectModifier {
         actions.dragItems = read
         actions.dragItem = {
             guard let payload = read() else { return nil }
-            if payload.providers.count != 1 || !payload.operations.contains(.copy) {
+            if payload.providers.count != 1 || !payload.allowsExport || !payload.operations.contains(.copy) {
                 backend.reportUnsupported("dragContainer or dragConfiguration requires local transfer support", path: path)
                 return nil
             }
@@ -170,9 +171,22 @@ public struct DropInfo {
 
 public enum DropOperation: Hashable, Sendable { case cancel, forbidden, copy, move, delete, alias }
 
-public struct DropProposal: Sendable {
+public struct DropProposal: Sendable, CustomDebugStringConvertible {
     public let operation: DropOperation
-    public init(operation: DropOperation) { self.operation = operation }
+    public let operationOutsideApplication: DropOperation
+
+    public init(operation: DropOperation) {
+        self.init(withinApplication: operation, outsideApplication: operation)
+    }
+
+    public init(withinApplication: DropOperation, outsideApplication: DropOperation) {
+        operation = withinApplication
+        operationOutsideApplication = outsideApplication
+    }
+
+    public var debugDescription: String {
+        "DropProposal(local: \(operation), external: \(operationOutsideApplication))"
+    }
 }
 
 /// Mirrors `SwiftUI.DropDelegate`.
@@ -215,7 +229,10 @@ private struct DelegateDropHandler: _DropHandler {
         if value { delegate.dropEntered(info: info) } else { delegate.dropExited(info: info) }
     }
     func validate(location: CGPoint) -> Bool { delegate.validateDrop(info: info(at: location)) }
-    func proposal(location: CGPoint) -> DropOperation? { delegate.dropUpdated(info: info(at: location))?.operation }
+    func proposal(location: CGPoint) -> DropOperation? {
+        guard let proposal = delegate.dropUpdated(info: info(at: location)) else { return nil }
+        return DragSessions.interaction?.isLocal == true ? proposal.operation : proposal.operationOutsideApplication
+    }
     func updated(location: CGPoint) { _ = proposal(location: location) }
     func perform(providers: [AnyObject], location: CGPoint, types: [String]) -> Bool {
         let info = DropInfo(location: location, providers: providers.compactMap { $0 as? NSItemProvider })
@@ -251,7 +268,44 @@ extension View {
 // MARK: - Drag sessions (macOS 26)
 
 /// Which operations a drag started in this view allows.
-public struct DragConfiguration: Sendable {
+public struct DragConfiguration: Sendable, CustomDebugStringConvertible {
+    public struct OperationsWithinApp: Sendable, Equatable {
+        let move: Bool
+        public init(allowMove: Bool) { move = allowMove }
+    }
+
+    public struct OperationsOutsideApp: Sendable, Equatable {
+        let copy: Bool
+        public init(allowCopy: Bool) { copy = allowCopy }
+    }
+
+    public var operationsWithinApp: OperationsWithinApp {
+        get { .init(allowMove: allowMove) }
+        set { allowMove = newValue.move }
+    }
+
+    public var operationsOutsideApp: OperationsOutsideApp {
+        get { .init(allowCopy: allowsExternalCopy) }
+        set { externalCopy = newValue.copy }
+    }
+
+    // The older four-flag initializer uses one copy policy for both scopes.
+    private var externalCopy: Bool?
+    var allowsExternalCopy: Bool { externalCopy ?? allowCopy }
+
+    public init(allowMove: Bool) {
+        self.init(allowMove: allowMove, allowCopy: true)
+    }
+
+    public init(operationsWithinApp: OperationsWithinApp, operationsOutsideApp: OperationsOutsideApp) {
+        self.init(allowMove: operationsWithinApp.move)
+        self.operationsOutsideApp = operationsOutsideApp
+    }
+
+    public var debugDescription: String {
+        "DragConfiguration(local: \(localOperations), externalCopy: \(allowsExternalCopy))"
+    }
+
     public var allowMove: Bool
     public var allowCopy: Bool
     public var allowDelete: Bool
@@ -339,5 +393,48 @@ extension View {
     /// Calls `action` as a drag started by this app moves through its phases.
     public func onDragSessionUpdated(_ action: @escaping @MainActor (DragSession) -> Void) -> some View {
         modifier(_DragSessionObserverModifier(action: action))
+    }
+}
+
+extension DropOperation.Set: CustomStringConvertible {
+    public var description: String {
+        let flags: [(Self, String)] = [(.cancel, "cancel"), (.forbidden, "forbidden"), (.copy, "copy"),
+                                       (.move, "move"), (.delete, "delete"), (.alias, "alias")]
+        var names = flags.compactMap { contains($0.0) ? $0.1 : nil }
+        let unknown = subtracting(flags.reduce(Self()) { $0.union($1.0) })
+        if !unknown.isEmpty { names.append(String(unknown.rawValue)) }
+        return "[" + names.joined(separator: ", ") + "]"
+    }
+}
+
+extension DragSession.ID: CustomDebugStringConvertible {
+    public var debugDescription: String { value.uuidString }
+}
+
+extension DragSession.Phase: CustomStringConvertible {
+    public var description: String {
+        switch self {
+        case .initial: "initial"
+        case .active: "active"
+        case .ending(let operation): "ending(\(operation))"
+        case .ended(let operation): "ended(\(operation))"
+        case .dataTransferCompleted: "dataTransferCompleted"
+        }
+    }
+}
+
+extension DropSession.ID: CustomStringConvertible {
+    public var description: String { value.uuidString }
+}
+
+extension DropSession.Phase: CustomStringConvertible {
+    public var description: String {
+        switch self {
+        case .entering: "entering"
+        case .active: "active"
+        case .exiting: "exiting"
+        case .ended(let operation): "ended(\(operation))"
+        case .dataTransferCompleted: "dataTransferCompleted"
+        }
     }
 }

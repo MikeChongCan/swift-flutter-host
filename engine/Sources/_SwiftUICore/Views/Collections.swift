@@ -238,7 +238,7 @@ extension View {
     }
 }
 
-public enum VerticalEdge: Int8, Hashable, Sendable {
+public enum VerticalEdge: Int8, CaseIterable, Codable, Hashable, Sendable {
     case top, bottom
     public struct Set: OptionSet, Sendable {
         public let rawValue: Int8
@@ -1351,11 +1351,52 @@ extension View {
     }
 }
 
+/// Option lists and pushed pages outlive the body that created them. Keep their
+/// reads and actions connected to the bindings of the mounted picker.
+@propertyWrapper
+struct PickerSources<Value>: _DynamicPropertyInstallable {
+    let wrappedValue: [Binding<Value>]
+    private var source: Attribute<[Binding<Value>]>?
+
+    init(wrappedValue: [Binding<Value>]) { self.wrappedValue = wrappedValue }
+
+    var current: [Binding<Value>] { source?.value ?? wrappedValue }
+
+    mutating func _install(slot: inout AnyObject?, context: DynamicPropertyContext) {
+        if let existing = slot as? Attribute<[Binding<Value>]> {
+            existing.setSourceValueDuringUpdate(wrappedValue)
+            source = existing
+        } else {
+            source = Attribute(context.subgraph, value: wrappedValue)
+            slot = source
+        }
+    }
+}
+
 public struct Picker<Label: View, SelectionValue: Hashable, Content: View>: View {
-    let selection: Binding<SelectionValue>
+    @PickerSources var selections: [Binding<SelectionValue>]
+    var currentValueLabel: AnyView?
+
+    var commonSelection: AnyHashable? {
+        guard let first = selections.first else { return nil }
+        let value = first.wrappedValue
+        return selections.dropFirst().allSatisfy { $0.wrappedValue == value } ? AnyHashable(value) : nil
+    }
+
+    var selectionContext: SelectionContext {
+        let sources = _selections
+        return SelectionContext(isSelected: { tag in
+            let bindings = sources.current
+            return !bindings.isEmpty && bindings.allSatisfy { selectionMatches(AnyHashable($0.wrappedValue), tag) }
+        }, select: { tag in
+            for binding in sources.current { SelectionContext.single(binding).select(tag) }
+        }, id: nil, current: { sources.current.map { AnyHashable($0.wrappedValue) } })
+    }
+
     let label: Label
     let content: Content
     @Environment(\.pickerStyle) private var style
+    @Environment(\.buttonDismissIsMenu) private var inMenu
     @Environment(\.labelsHidden) private var labelsHidden
     @Environment(\.isInForm) private var isInForm
     @Environment(\.interfaceFamily) private var interfaceFamily
@@ -1365,22 +1406,31 @@ public struct Picker<Label: View, SelectionValue: Hashable, Content: View>: View
     @State private var menuPresented = false
 
     public init(selection: Binding<SelectionValue>, @ViewBuilder content: () -> Content, @ViewBuilder label: () -> Label) {
-        self.selection = selection
+        _selections = PickerSources(wrappedValue: [selection])
+        self.content = content()
+        self.label = label()
+    }
+
+    public init<C: RandomAccessCollection>(sources: C, selection: KeyPath<C.Element, Binding<SelectionValue>>,
+                                            @ViewBuilder content: () -> Content, @ViewBuilder label: () -> Label) {
+        _selections = PickerSources(wrappedValue: sources.map { $0[keyPath: selection] })
         self.content = content()
         self.label = label()
     }
 
     /// The older label-first form (`Picker(selection:label:content:)`).
     public init(selection: Binding<SelectionValue>, label: Label, @ViewBuilder content: () -> Content) {
-        self.selection = selection
+        _selections = PickerSources(wrappedValue: [selection])
         self.content = content()
         self.label = label
     }
 
     public var body: some View {
-        if style == .navigationLink {
+        if interfaceFamily == .phone, inMenu, style == .automatic || style == .inline {
+            menuOptions.alignmentGuide(PhoneMenuRowEdge.guide) { _ in 0 }
+        } else if style == .navigationLink {
             // The row pushes a page with the options. Without a navigation stack there is nowhere to go, as for a link.
-            Button { _ = navigation?.pushView(AnyView(_PickerPage(selection: selection, title: label as? Text, content: content))) } label: {
+            Button { _ = navigation?.pushView(AnyView(_PickerPage(context: selectionContext, title: label as? Text, content: content))) } label: {
                 HStack(spacing: 8) {
                     if !labelsHidden { label }
                     Spacer(minLength: 8)
@@ -1408,24 +1458,34 @@ public struct Picker<Label: View, SelectionValue: Hashable, Content: View>: View
     }
 
     /// The option that is selected.
-    private var chosen: some View {
+    @ViewBuilder private var chosen: some View {
+        if let currentValueLabel {
+            currentValueLabel
+        } else if commonSelection == nil {
+            if !selections.isEmpty { Text(verbatim: "—") }
+        } else {
+            selectedOption
+        }
+    }
+
+    private var selectedOption: some View {
         _ListTransformView(content: content, transform: { list, inputs in
-            list.filtered(in: inputs.subgraph) { AnyHashable(selection.wrappedValue) }
+            list.filtered(in: inputs.subgraph) { commonSelection }
         }, layout: AnyLayout(_ZStackLayout(alignment: .leading)))
         // The transform is installed when its list is made. A binding built from a value
         // snapshot gets a new getter on the next selection. Replace only the selected label.
-        .id(selection.wrappedValue)
+        .id(commonSelection)
     }
 
     private var selectedValueName: String? {
-        let current = AnyHashable(selection.wrappedValue)
+        guard let current = commonSelection else { return nil }
         return _taggedViews(content).first { selectionMatches(current, $0.0) }
             .map { MenuItems.title(of: $0.1).0 }
             .flatMap { $0.isEmpty ? nil : $0 }
     }
 
     private var segmentedOptions: some View {
-        let context = SelectionContext.single(selection)
+        let context = selectionContext
         return _ListTransformView(content: content, transform: { list, inputs in
             list.wrapped(in: inputs.subgraph) { traits, subgraph in
                 makeObservedAttribute(subgraph, of: _SegmentModifier.self) {
@@ -1440,7 +1500,7 @@ public struct Picker<Label: View, SelectionValue: Hashable, Content: View>: View
     }
 
     private var paletteOptions: some View {
-        let context = SelectionContext.single(selection)
+        let context = selectionContext
         return _ListTransformView(content: content, transform: { list, inputs in
             list.wrapped(in: inputs.subgraph) { traits, subgraph in
                 makeObservedAttribute(subgraph, of: PaletteOptionModifier.self) {
@@ -1452,7 +1512,7 @@ public struct Picker<Label: View, SelectionValue: Hashable, Content: View>: View
     }
 
     private var menuOptions: some View {
-        let context = SelectionContext.single(selection)
+        let context = selectionContext
         return _ListTransformView(content: content, transform: { list, inputs in
             list.wrapped(in: inputs.subgraph) { traits, subgraph in
                 makeObservedAttribute(subgraph, of: _MenuOptionModifier.self) {
@@ -1531,7 +1591,7 @@ public struct Picker<Label: View, SelectionValue: Hashable, Content: View>: View
             case .palette:
                 paletteOptions
             case .radioGroup, .inline:
-                let context = SelectionContext.single(selection)
+                let context = selectionContext
                 _ListTransformView(content: content, transform: { list, inputs in
                     list.wrapped(in: inputs.subgraph) { traits, subgraph in
                         makeObservedAttribute(subgraph, of: _RadioModifier.self) {
@@ -1636,13 +1696,12 @@ struct _RadioModifier: ViewModifier {
 }
 
 /// The options of a picker with the style `navigationLink`. Choosing one goes back.
-struct _PickerPage<SelectionValue: Hashable, Content: View>: View {
-    let selection: Binding<SelectionValue>
+struct _PickerPage<Content: View>: View {
+    let context: SelectionContext
     let title: Text?
     let content: Content
 
     var body: some View {
-        let context = SelectionContext.single(selection)
         ScrollView {
             _ListTransformView(content: content, transform: { list, inputs in
                 list.wrapped(in: inputs.subgraph) { traits, subgraph in
@@ -1684,32 +1743,21 @@ struct _MenuOptionModifier: ViewModifier {
     @Environment(\.resolvedButtonDismissAction) private var dismiss
     @Environment(\.interfaceFamily) private var interfaceFamily
     func body(content: Content) -> some View {
-        let isPhone = interfaceFamily == .phone
-        let row = HStack(spacing: 6) {
-            if isPhone {
-                Image(systemName: "checkmark")
-                    .font(.system(size: 14, weight: .bold))
-                    .foregroundStyle(.tint)
-                    .opacity(isSelected ? 1 : 0)
-                    .accessibilityHidden(true)
-            } else {
-                Image(systemName: "checkmark").font(.system(size: 10, weight: .bold)).opacity(isSelected ? 1 : 0).accessibilityHidden(true)
-            }
-            content
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, isPhone ? 16 : 8)
-        .padding(.vertical, isPhone ? 10 : 4)
-        .frame(maxWidth: .infinity, minHeight: isPhone ? 44 : nil, alignment: .leading)
-        if isPhone {
-            row.contentShape(Rectangle())
-                .onTapGesture {
-                    select()
-                    dismiss?()
-                }
+        if interfaceFamily == .phone {
+            // The button closes the menu after its action.
+            Button(action: select) { content }
+                .buttonStyle(PhoneMenuButtonStyle(isOn: isSelected))
                 .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
         } else {
-            row.onTapGesture {
+            HStack(spacing: 6) {
+                Image(systemName: "checkmark").font(.system(size: 10, weight: .bold)).opacity(isSelected ? 1 : 0).accessibilityHidden(true)
+                content
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .onTapGesture {
                 select()
                 dismiss?()
             }

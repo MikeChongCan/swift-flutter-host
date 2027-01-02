@@ -79,7 +79,7 @@ public struct AsyncImageDecodingError: Error, Sendable {}
 
 /// Loads and displays an image from a URL (`AsyncImage(url:) { phase in ... }`).
 public struct AsyncImage<Content: View>: View {
-    let url: URL?
+    let request: URLRequest?
     let scale: CGFloat
     let transaction: Transaction
     let content: (AsyncImagePhase) -> Content
@@ -88,7 +88,12 @@ public struct AsyncImage<Content: View>: View {
     @Environment(\.asyncImageURLSession) private var session
 
     public init(url: URL?, scale: CGFloat = 1, transaction: Transaction = Transaction(), @ViewBuilder content: @escaping (AsyncImagePhase) -> Content) {
-        self.url = url
+        self.init(request: url.map { URLRequest(url: $0) }, scale: scale, transaction: transaction, content: content)
+    }
+
+    public init(request: URLRequest?, scale: CGFloat = 1, transaction: Transaction = Transaction(),
+                @ViewBuilder content: @escaping (AsyncImagePhase) -> Content) {
+        self.request = request
         self.scale = scale
         self.transaction = transaction
         self.content = content
@@ -100,26 +105,42 @@ public struct AsyncImage<Content: View>: View {
         let session = self.session ?? .shared
         let scale = self.scale
         let transaction = self.transaction
-        let url = self.url
-        content(state.url == url ? state.phase : .empty)
-            .task(id: url) {
-                guard let url else {
-                    state.update(url: nil, phase: .empty, transaction: transaction)
+        let key = _AsyncImageKey(request: request, scale: scale, session: ObjectIdentifier(session))
+        content(state.key == key ? state.phase : .empty)
+            .task(id: key) {
+                guard let request = key.request else {
+                    state.update(key: key, phase: .empty, transaction: transaction)
                     return
                 }
                 do {
-                    let data = try await _AsyncImageLoader.load(url, session: session)
+                    let data = try await _AsyncImageLoader.load(request, session: session)
                     if Task.isCancelled { return }
                     if let image = decoder.decode(data, scale) {
-                        state.update(url: url, phase: .success(image), transaction: transaction)
+                        state.update(key: key, phase: .success(image), transaction: transaction)
                     } else {
-                        state.update(url: url, phase: .failure(AsyncImageDecodingError()), transaction: transaction)
+                        state.update(key: key, phase: .failure(AsyncImageDecodingError()), transaction: transaction)
                     }
                 } catch {
                     if Task.isCancelled { return }
-                    state.update(url: url, phase: .failure(error), transaction: transaction)
+                    state.update(key: key, phase: .failure(error), transaction: transaction)
                 }
             }
+    }
+}
+
+// Foundation can consider requests with different HTTP headers equal.
+// A change to the representation, session or decode scale must reload the image.
+struct _AsyncImageKey: Equatable {
+    let request: URLRequest?
+    let scale: CGFloat
+    let session: ObjectIdentifier
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.scale == rhs.scale && lhs.session == rhs.session && lhs.request == rhs.request &&
+        lhs.request?.allHTTPHeaderFields == rhs.request?.allHTTPHeaderFields &&
+        lhs.request?.httpBody == rhs.request?.httpBody &&
+        lhs.request?.cachePolicy == rhs.request?.cachePolicy &&
+        lhs.request?.timeoutInterval == rhs.request?.timeoutInterval
     }
 }
 
@@ -127,22 +148,23 @@ public struct AsyncImage<Content: View>: View {
 @Observable
 @MainActor
 final class _AsyncImageState {
-    var url: URL?
+    var key: _AsyncImageKey?
     var phase = AsyncImagePhase.empty
 
-    func update(url: URL?, phase: AsyncImagePhase, transaction: Transaction) {
+    func update(key: _AsyncImageKey, phase: AsyncImagePhase, transaction: Transaction) {
         withTransaction(transaction) {
-            self.url = url
+            self.key = key
             self.phase = phase
         }
     }
 }
 
 enum _AsyncImageLoader {
-    static func load(_ url: URL, session: URLSession) async throws -> Data {
+    static func load(_ request: URLRequest, session: URLSession) async throws -> Data {
+        guard let url = request.url else { throw URLError(.badURL) }
         if url.isFileURL { return try Data(contentsOf: url) }
         return try await withCheckedThrowingContinuation { continuation in
-            let task = session.dataTask(with: url) { data, response, error in
+            let task = session.dataTask(with: request) { data, response, error in
                 if let error { return continuation.resume(throwing: error) }
                 if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
                     return continuation.resume(throwing: URLError(.badServerResponse))
@@ -155,6 +177,18 @@ enum _AsyncImageLoader {
 }
 
 extension AsyncImage {
+    public init(request: URLRequest, scale: CGFloat = 1) where Content == _AsyncImageDefaultContent {
+        self.init(request: request, scale: scale) { _AsyncImageDefaultContent(phase: $0) }
+    }
+
+    public init<I: View, P: View>(request: URLRequest?, scale: CGFloat = 1,
+                                 @ViewBuilder content: @escaping (Image) -> I,
+                                 @ViewBuilder placeholder: @escaping () -> P) where Content == _ConditionalContent<I, P> {
+        self.init(request: request, scale: scale) { phase in
+            if let image = phase.image { content(image) } else { placeholder() }
+        }
+    }
+
     /// The image at its intrinsic size, or a gray placeholder while loading (or on failure).
     public init(url: URL?, scale: CGFloat = 1) where Content == _AsyncImageDefaultContent {
         self.init(url: url, scale: scale) { _AsyncImageDefaultContent(phase: $0) }

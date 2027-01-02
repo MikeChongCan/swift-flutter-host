@@ -25,6 +25,12 @@ public struct RectangleCornerInsets: Hashable, Sendable {
     }
 }
 
+extension EdgeInsets {
+    public func inset(by corners: RectangleCornerInsets, edges: Edge.Set = .all) -> EdgeInsets {
+        adding(corners.edges(edges))
+    }
+}
+
 extension RoundedContainerGeometry {
     func cornerInsets(for view: CGRect, direction: LayoutDirection) -> RectangleCornerInsets {
         guard !view.isEmpty, frame.intersects(view) else { return RectangleCornerInsets() }

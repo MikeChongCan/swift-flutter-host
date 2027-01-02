@@ -383,7 +383,7 @@ extension View {
     }
 }
 
-public enum HorizontalEdge: Int8, Hashable, Sendable { case leading, trailing }
+public enum HorizontalEdge: Int8, CaseIterable, Codable, Hashable, Sendable { case leading, trailing }
 public enum BlendMode: Hashable, Sendable { case normal, multiply, screen, overlay, darken, lighten, colorDodge, colorBurn, softLight, hardLight, difference, exclusion, hue, saturation, color, luminosity, sourceAtop, destinationOver, destinationOut, plusDarker, plusLighter }
 /// How a view's content animates when it changes in an animated transaction (text and images).
 public struct ContentTransition: Hashable, Sendable {
@@ -628,7 +628,7 @@ extension AppStorage: _GraphComparable {
 // MARK: - More environment values
 
 public enum UserInterfaceSizeClass: Hashable, Sendable { case compact, regular }
-public enum ScenePhase: Hashable, Sendable { case background, inactive, active }
+public enum ScenePhase: Comparable, Hashable, Sendable { case background, inactive, active }
 
 struct LocaleKey: EnvironmentKey { static var defaultValue: Locale { _AppLocale.current } }
 // The user can change the time zone while the app runs. Both defaults must follow it.
@@ -677,4 +677,58 @@ extension EnvironmentValues {
 struct UncheckedSendable<T>: @unchecked Sendable {
     let value: T
     init(_ value: T) { self.value = value }
+}
+
+extension AppStorage {
+    public init(wrappedValue: Value, _ key: String, store: UserDefaults? = nil) where Value == Date {
+        self.init(key, wrappedValue, store) { $0.object(forKey: $1) as? Date }
+    }
+
+    // Unwrap before passing the object to Foundation. An absent value removes
+    // the key rather than persisting a sentinel or a numeric default.
+    private init<T>(optional key: String, store: UserDefaults?, read: @escaping (UserDefaults, String) -> T?,
+                    write: @escaping (UserDefaults, String, T) -> Void = { $0.set($2, forKey: $1) }) where Value == T? {
+        self.init(key: key, defaultValue: nil, store: store, read: { read($0, $1) }, write: { store, key, value in
+            if let value { write(store, key, value) }
+            else { store.removeObject(forKey: key) }
+        })
+    }
+
+    public init(_ key: String, store: UserDefaults? = nil) where Value == Bool? {
+        self.init(optional: key, store: store, read: { $0.object(forKey: $1) as? Bool })
+    }
+
+    public init(_ key: String, store: UserDefaults? = nil) where Value == Int? {
+        self.init(optional: key, store: store, read: { $0.object(forKey: $1) as? Int })
+    }
+
+    public init(_ key: String, store: UserDefaults? = nil) where Value == Double? {
+        self.init(optional: key, store: store, read: { $0.object(forKey: $1) as? Double })
+    }
+
+    public init(_ key: String, store: UserDefaults? = nil) where Value == String? {
+        self.init(optional: key, store: store, read: { $0.string(forKey: $1) })
+    }
+
+    public init(_ key: String, store: UserDefaults? = nil) where Value == Data? {
+        self.init(optional: key, store: store, read: { $0.data(forKey: $1) })
+    }
+
+    public init(_ key: String, store: UserDefaults? = nil) where Value == Date? {
+        self.init(optional: key, store: store, read: { $0.object(forKey: $1) as? Date })
+    }
+
+    public init(_ key: String, store: UserDefaults? = nil) where Value == URL? {
+        self.init(optional: key, store: store, read: { $0.url(forKey: $1) }, write: { $0.set($2, forKey: $1) })
+    }
+
+    public init<R: RawRepresentable>(_ key: String, store: UserDefaults? = nil) where Value == R?, R.RawValue == Int {
+        self.init(optional: key, store: store, read: { ($0.object(forKey: $1) as? Int).flatMap(R.init(rawValue:)) },
+                  write: { $0.set($2.rawValue, forKey: $1) })
+    }
+
+    public init<R: RawRepresentable>(_ key: String, store: UserDefaults? = nil) where Value == R?, R.RawValue == String {
+        self.init(optional: key, store: store, read: { $0.string(forKey: $1).flatMap(R.init(rawValue:)) },
+                  write: { $0.set($2.rawValue, forKey: $1) })
+    }
 }

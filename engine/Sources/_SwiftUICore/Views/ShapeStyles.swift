@@ -100,10 +100,33 @@ public struct Gradient: Hashable, Sendable {
 
 /// `Color.red.gradient`
 public struct AnyGradient: Hashable, Sendable, ShapeStyle {
-    let base: Color
+    private enum Source: Hashable, Sendable { case color(Color), gradient(Gradient) }
+    private let source: Source
+    private var space: Gradient.ColorSpace
+
+    init(base: Color) {
+        source = .color(base)
+        space = .perceptual
+    }
+
+    public init(_ gradient: Gradient) {
+        source = .gradient(gradient)
+        space = gradient.space
+    }
+
+    public func colorSpace(_ space: Gradient.ColorSpace) -> Self {
+        var copy = self
+        copy.space = space
+        return copy
+    }
 
     public func _resolvePaint(in environment: EnvironmentValues) -> ResolvedPaint {
-        let color = base.resolve(in: environment)
+        let color: Color.Resolved
+        switch source {
+        case .gradient(let gradient):
+            return LinearGradient(gradient: gradient.colorSpace(space), startPoint: .top, endPoint: .bottom)._resolvePaint(in: environment)
+        case .color(let base): color = base.resolve(in: environment)
+        }
         var lighter = color
         lighter.red = min(1, color.red + 0.12)
         lighter.green = min(1, color.green + 0.12)
@@ -114,7 +137,7 @@ public struct AnyGradient: Hashable, Sendable, ShapeStyle {
         darker.blue = max(0, color.blue - 0.08)
         return .gradient(ResolvedGradient(kind: .linear(start: .top, end: .bottom), stops: [
             .init(color: lighter, location: 0), .init(color: darker, location: 1),
-        ]))
+        ], colorSpace: space))
     }
 }
 
@@ -157,6 +180,10 @@ public struct RadialGradient: ShapeStyle {
         self.center = center
         self.startRadius = startRadius
         self.endRadius = endRadius
+    }
+
+    public init(stops: [Gradient.Stop], center: UnitPoint, startRadius: CGFloat, endRadius: CGFloat) {
+        self.init(gradient: Gradient(stops: stops), center: center, startRadius: startRadius, endRadius: endRadius)
     }
 
     public init(colors: [Color], center: UnitPoint, startRadius: CGFloat, endRadius: CGFloat) {
@@ -304,6 +331,9 @@ extension ShapeStyle where Self == Material {
 }
 
 extension ShapeStyle where Self == LinearGradient {
+    public static func linearGradient(stops: [Gradient.Stop], startPoint: UnitPoint, endPoint: UnitPoint) -> LinearGradient {
+        LinearGradient(stops: stops, startPoint: startPoint, endPoint: endPoint)
+    }
     public static func linearGradient(_ gradient: Gradient, startPoint: UnitPoint, endPoint: UnitPoint) -> LinearGradient {
         LinearGradient(gradient: gradient, startPoint: startPoint, endPoint: endPoint)
     }
@@ -313,6 +343,12 @@ extension ShapeStyle where Self == LinearGradient {
 }
 
 extension ShapeStyle where Self == RadialGradient {
+    public static func radialGradient(_ gradient: Gradient, center: UnitPoint, startRadius: CGFloat, endRadius: CGFloat) -> RadialGradient {
+        RadialGradient(gradient: gradient, center: center, startRadius: startRadius, endRadius: endRadius)
+    }
+    public static func radialGradient(stops: [Gradient.Stop], center: UnitPoint, startRadius: CGFloat, endRadius: CGFloat) -> RadialGradient {
+        RadialGradient(stops: stops, center: center, startRadius: startRadius, endRadius: endRadius)
+    }
     public static func radialGradient(colors: [Color], center: UnitPoint, startRadius: CGFloat, endRadius: CGFloat) -> RadialGradient {
         RadialGradient(colors: colors, center: center, startRadius: startRadius, endRadius: endRadius)
     }

@@ -138,13 +138,19 @@ extension _ChartMarkContent {
         return copy
     }
 
-    public func symbol<S>(_ symbol: S) -> Self { self }
+    public func symbol<S>(_ symbol: S) -> Self {
+        UnsupportedNotes.shared.add("Charts: mark symbol")
+        return self
+    }
     public func symbolSize(_ size: CGFloat) -> Self {
         var copy = self
         copy.mark.symbolArea = size
         return copy
     }
-    public func annotation<C: View>(position: AnnotationPosition = .automatic, alignment: Alignment = .center, spacing: CGFloat? = nil, @ViewBuilder content: () -> C) -> Self { self }
+    public func annotation<C: View>(position: AnnotationPosition = .automatic, alignment: Alignment = .center, spacing: CGFloat? = nil, @ViewBuilder content: () -> C) -> Self {
+        UnsupportedNotes.shared.add("Charts: mark annotation")
+        return self
+    }
     public func cornerRadius(_ radius: CGFloat) -> Self {
         var copy = self
         copy.mark.cornerRadius = radius
@@ -315,14 +321,20 @@ public struct AxisMarks: @unchecked Sendable {
 
     public init<V: Plottable>(position: AxisMarkPosition = .automatic, values: [V]) {
         self.position = position
-        self.values = values.compactMap(\._chartNumber)
+        let numeric = values.compactMap(\._chartNumber)
+        if numeric.count != values.count {
+            UnsupportedNotes.shared.add("Charts: AxisMarks non-numeric values")
+        }
+        self.values = numeric
     }
 
     public init<C>(position: AxisMarkPosition = .automatic, values: AxisMarkValues = .automatic, @AxisContentBuilder content: (AxisValue) -> C) {
+        UnsupportedNotes.shared.add("Charts: AxisMarks custom content")
         self.init(position: position, values: values)
     }
 
     public init<V: Plottable, C>(position: AxisMarkPosition = .automatic, values: [V], @AxisContentBuilder content: (AxisValue) -> C) {
+        UnsupportedNotes.shared.add("Charts: AxisMarks custom content")
         self.init(position: position, values: values)
     }
 }
@@ -437,7 +449,9 @@ extension View {
     public func chartLegend(_ visibility: Visibility) -> some View {
         transformEnvironment(\.chartAxis) { $0.legend = visibility }
     }
-    public func chartPlotStyle<C: View>(content: @escaping (ChartPlotContent) -> C) -> some View { self }
+    public func chartPlotStyle<C: View>(content: @escaping (ChartPlotContent) -> C) -> some View {
+        self._unsupported(true, "Charts: chartPlotStyle")
+    }
 }
 
 public struct ChartPlotContent: View {
@@ -449,6 +463,7 @@ public struct ChartPlotContent: View {
 public struct Chart<Content: ChartContent>: View {
     let content: Content
     @Environment(\.chartAxis) private var axis
+    @Environment(\.locale) private var locale
 
     public init(@ChartContentBuilder content: () -> Content) {
         self.content = content()
@@ -465,7 +480,7 @@ public struct Chart<Content: ChartContent>: View {
     public var body: some View {
         var marks: [ChartMark] = []
         content._marks(into: &marks)
-        let layout = ChartLayout(marks: marks, axis: axis)
+        let layout = ChartLayout(marks: marks, axis: axis, locale: locale)
         return VStack(alignment: .leading, spacing: 6) {
             Canvas { context, size in
                 layout.draw(in: &context, size: size)
@@ -537,6 +552,7 @@ extension ForEach where Content: ChartContent {
 struct ChartLayout {
     let marks: [ChartMark]
     let axis: ChartAxisConfig
+    let locale: Locale
     let categories: [String]
     /// The x values are dates, so its labels are.
     let hasDates: Bool
@@ -552,9 +568,10 @@ struct ChartLayout {
     /// Swift Charts' colors for series that name none.
     static let palette: [Color] = [.blue, .green, .orange, .purple, .red, .cyan, .yellow]
 
-    init(marks: [ChartMark], axis: ChartAxisConfig) {
+    init(marks: [ChartMark], axis: ChartAxisConfig, locale: Locale = .current) {
         self.marks = marks
         self.axis = axis
+        self.locale = locale
         var categories: [String] = [], seen: Set<String> = []
         var positions: [String] = [], series: [String] = axis.colors.map(\.series)
         for mark in marks {
@@ -649,6 +666,14 @@ struct ChartLayout {
         return Array(stride(from: (domain.lowerBound / step).rounded(.up) * step, through: domain.upperBound + step * 0.001, by: step))
     }
 
+    func dateTicks(plotWidth: CGFloat) -> ChartDateTicks? {
+        guard hasDates, axis.x?.first?.values == nil else { return nil }
+        let marks = axis.x?.first
+        if marks?.step != nil { UnsupportedNotes.shared.add("Charts: date axis stride") }
+        let count = marks?.desiredCount ?? max(2, min(6, Int(plotWidth / 70)))
+        return ChartDateTicks(xDomain, count: max(1, count), locale: locale)
+    }
+
     func draw(in context: inout GraphicsContext, size: CGSize) {
         if marks.contains(where: { $0.kind == .sector }) { return drawSectors(in: &context, size: size) }
         let yAxis = axis.y ?? [AxisMarks(position: .trailing)]
@@ -697,12 +722,12 @@ struct ChartLayout {
                     context.draw(label(categories[index]), at: CGPoint(x: x, y: plot.maxY + 3), anchor: .top)
                 }
             } else {
-                let dates = hasDates && xAxis.first?.values == nil ? ChartDateTicks(xDomain, count: max(2, min(6, Int(plot.width / 70)))) : nil
+                let dates = dateTicks(plotWidth: plot.width)
                 let values = dates?.values ?? ticks(xAxis.first, xDomain)
                 for tick in values {
                     let x = point(tick, yDomain.lowerBound).x
                     context.stroke(line(CGPoint(x: x, y: plot.minY), CGPoint(x: x, y: plot.maxY + 4)), with: gridColor, style: dashes)
-                    let text = dates?.label(tick) ?? (hasDates ? ChartDateTicks(xDomain, count: 4).label(tick) : Self.format(tick))
+                    let text = dates?.label(tick) ?? (hasDates ? ChartDateTicks(xDomain, count: 4, locale: locale).label(tick) : Self.format(tick))
                     // A label at the end of the axis would be cut there.
                     guard x + CGFloat(text.count) * 6 + 3 <= size.width else { continue }
                     context.draw(label(text), at: CGPoint(x: x + 3, y: plot.maxY + 3), anchor: .topLeading)
@@ -879,7 +904,7 @@ struct ChartDateTicks {
     let values: [Double]
     private let formatter: DateFormatter
 
-    init(_ domain: ClosedRange<Double>, count: Int) {
+    init(_ domain: ClosedRange<Double>, count: Int, locale: Locale = .current) {
         let steps: [(seconds: Double, unit: Calendar.Component, every: Int, format: String)] = [
             (1, .second, 1, "jms"), (5, .second, 5, "jms"), (15, .second, 15, "jms"), (30, .second, 30, "jms"),
             (60, .minute, 1, "jm"), (300, .minute, 5, "jm"), (900, .minute, 15, "jm"), (1800, .minute, 30, "jm"),
@@ -910,6 +935,7 @@ struct ChartDateTicks {
         }
         self.values = values
         formatter = DateFormatter()
+        formatter.locale = locale
         formatter.setLocalizedDateFormatFromTemplate(step.format)
     }
 

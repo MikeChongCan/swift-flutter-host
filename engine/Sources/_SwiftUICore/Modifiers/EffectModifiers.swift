@@ -48,6 +48,7 @@ extension PlatformEffectModifier {
                 AnyAttribute.withoutDependencies {
                     var input = event
                     let proxy = GeometryProxy(geometry: geometry.value, spaces: spaces)
+                    input.gestureSize = proxy.size
                     input.originInSpace = { proxy.frame(in: $0).origin }
                     pointer(input)
                 }
@@ -125,7 +126,11 @@ extension PlatformEffectModifier {
             }
             inputs.accessibility = AccessibilityAttachment(properties: properties)
         }
-        let render = inputs.makePlatformNode(content: content, actions: actions)
+        // A tooltip adds a pointer target, not an accessibility element.
+        // Forward any outer attachment so it can merge with the control's hint.
+        var platformInputs = inputs
+        if actions?.toolTip != nil { platformInputs.accessibility = nil }
+        let render = platformInputs.makePlatformNode(content: content, actions: actions)
         if let requirements {
             let node = render.parent
             let renderer = inputs.host.renderer
@@ -388,9 +393,12 @@ public struct FillStyle: Equatable, Sendable {
     }
 }
 
-public struct Angle: Hashable, Sendable {
+public struct Angle: Comparable, Codable, Hashable, Sendable {
     public var radians: Double
-    public var degrees: Double { radians * 180 / .pi }
+    public var degrees: Double {
+        get { radians * 180 / .pi }
+        set { radians = newValue * .pi / 180 }
+    }
     public init(radians: Double) { self.radians = radians }
     public init(degrees: Double) { radians = degrees * .pi / 180 }
     public static func degrees(_ value: Double) -> Angle { Angle(degrees: value) }

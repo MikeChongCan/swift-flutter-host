@@ -130,3 +130,41 @@ struct DropSessionTests {
         #expect(built == 1)
     }
 }
+
+extension DropSessionTests {
+    @Test func localCopyAndMoveCanBeEnabledWithoutExport() throws {
+        final class Policy: DropDelegate {
+            func dropUpdated(info: DropInfo) -> DropProposal? {
+                DropProposal(withinApplication: .move, outsideApplication: .forbidden)
+            }
+            func performDrop(info: DropInfo) -> Bool { true }
+        }
+        var policy = DragConfiguration(operationsWithinApp: .init(allowMove: true), operationsOutsideApp: .init(allowCopy: false))
+        #expect(policy.localOperations == [.copy, .move])
+        #expect(policy.operationsWithinApp == .init(allowMove: true))
+        #expect(policy.operationsOutsideApp == .init(allowCopy: false))
+        #expect(policy.debugDescription.contains("externalCopy: false"))
+        let host = TestHost(VStack {
+            Text("Drag").draggable("Item").dragConfiguration(policy)
+            Text("Target").onDrop(of: [.text], delegate: Policy())
+        }, interfaceFamily: .phone)
+        let source = try #require(host.allViews.first { $0.node?.actions.dragItem != nil }?.node)
+        let target = try #require(host.allViews.first { $0.node?.actions.drop != nil }?.node)
+        let local = try #require(DragInteraction(source: source, location: .zero))
+        #expect(!local.allowsExport)
+        #expect(local.hover(target, at: .zero))
+        #expect(local.operation == .move)
+        local.cancel()
+        let external = DragInteraction(external: [NSItemProvider(object: "Card" as NSString)])
+        #expect(!external.hover(target, at: .zero))
+        #expect(external.operation == .forbidden)
+        external.cancel()
+        policy.operationsWithinApp = .init(allowMove: false)
+        #expect(policy.localOperations == .copy)
+        #expect(DropProposal(operation: .copy).debugDescription.contains("external: copy"))
+        #expect(DragSession.Phase.ending(.move).description == "ending(move)")
+        #expect(DropSession.Phase.ended(.copy).description == "ended(copy)")
+        #expect(DragSession.ID().debugDescription != DragSession.ID().debugDescription)
+        #expect(DropSession.ID().description != DropSession.ID().description)
+    }
+}

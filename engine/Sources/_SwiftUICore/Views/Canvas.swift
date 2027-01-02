@@ -5,7 +5,6 @@ import CoreGraphics
 
 /// Context copies share a drawing destination. The state that subsequent draws use belongs to each copy.
 public struct GraphicsContext {
-    public typealias BlendMode = _SwiftUICore.BlendMode
 
     public enum Shading {
         case color(Color)
@@ -103,6 +102,7 @@ public struct GraphicsContext {
 
     public struct Filter: Sendable {
         enum Kind: Sendable {
+            case multiply(Color, alphaOnly: Bool)
             case blur(CGFloat, BlurOptions)
             case shadow(Color, CGFloat, CGSize, BlendMode, ShadowOptions)
             case projection(ProjectionTransform)
@@ -154,9 +154,8 @@ public struct GraphicsContext {
         get { state.opacity }
         set { state.opacity = newValue }
     }
-    public var blendMode: BlendMode {
-        get { state.blendMode }
-        set { state.blendMode = newValue }
+    public var blendMode: BlendMode = .normal {
+        didSet { state.blendMode = blendMode.drawingMode }
     }
 
     init(recorder: DrawingRecorder, environment: EnvironmentValues) {
@@ -186,12 +185,24 @@ public struct GraphicsContext {
     }
 
     public mutating func addFilter(_ filter: Filter, options: FilterOptions = []) {
-        if case .colorMatrix = filter.kind {
-            if !options.subtracting(.linearColor).isEmpty { UnsupportedNotes.shared.add("GraphicsContext.colorMatrix: unknown filter options") }
-        } else if !options.isEmpty {
-            UnsupportedNotes.shared.add("GraphicsContext: linear color filter")
+        switch filter.kind {
+        case .colorMatrix, .multiply: break
+        default:
+            if !options.isEmpty { UnsupportedNotes.shared.add("GraphicsContext: linear color filter") }
         }
         switch filter.kind {
+        case let .multiply(color, alphaOnly):
+            let c = color.resolve(in: environment)
+            var m = ColorMatrix()
+            if alphaOnly {
+                // Tint the source alpha with the supplied straight RGB.
+                (m.r1, m.g2, m.b3) = (0, 0, 0)
+                (m.r5, m.g5, m.b5) = (c.red, c.green, c.blue)
+            } else {
+                (m.r1, m.g2, m.b3) = (c.red, c.green, c.blue)
+            }
+            m.a4 = c.opacity
+            addFilter(.colorMatrix(m), options: options)
         case let .blur(radius, flags):
             if flags.contains(.dithersResult) { UnsupportedNotes.shared.add("GraphicsContext: blur dithering") }
             if radius > 0 { state.filters.append(.blur(radius: radius, opaque: flags.contains(.opaque))) }
@@ -199,7 +210,7 @@ public struct GraphicsContext {
             if !flags.subtracting([.shadowOnly, .shadowAbove, .invertsAlpha, .disablesGroup]).isEmpty {
                 UnsupportedNotes.shared.add("GraphicsContext: unknown shadow options")
             }
-            let blendMode = blend == .plusDarker ? .normal : blend
+            let blendMode: _SwiftUICore.BlendMode = blend == .plusDarker ? .normal : blend.drawingMode
             if blend == .plusDarker { UnsupportedNotes.shared.add("GraphicsContext: plusDarker on a shadow filter") }
             state.filters.append(.shadow(ResolvedShadow(color: color.resolve(in: environment), radius: max(0, radius), offset: offset,
                                                         drawingOptions: flags, drawingBlendMode: blendMode)))
@@ -210,6 +221,7 @@ public struct GraphicsContext {
                 state.filters.append(.shaderEffect([effect]))
             }
         case let .colorMatrix(matrix, isPremultiplied):
+            if !options.subtracting(.linearColor).isEmpty { UnsupportedNotes.shared.add("GraphicsContext.colorMatrix: unknown filter options") }
             guard matrix != ColorMatrix() else { return }
             guard matrix._rowMajor.allSatisfy(\.isFinite) else {
                 UnsupportedNotes.shared.add("GraphicsContext.colorMatrix: matrix components must be finite")
@@ -222,6 +234,7 @@ public struct GraphicsContext {
     public func drawLayer(content: (inout GraphicsContext) throws -> Void) rethrows {
         var child = self
         child.recorder = DrawingRecorder(size: recorder.size, services: recorder.services)
+        child.blendMode = .normal
         child.state = DrawingState(transform: transform)
         try content(&child)
         recorder.append(.layer(child.recorder.commands), state: state)

@@ -254,3 +254,36 @@ struct ExtrasTests {
 enum ExtrasSuite {
     static var name = ""
 }
+
+extension ExtrasTests {
+    @Test func optionalStorageDistinguishesMissingValuesAndRemovesKeys() throws {
+        enum Mode: String { case day }
+        enum Level: Int { case low }
+        let name = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        func check<T: Equatable>(_ storage: AppStorage<T?>, _ value: T) {
+            #expect(storage.wrappedValue == nil)
+            storage.projectedValue.wrappedValue = value
+            #expect(storage.wrappedValue == value)
+            storage.wrappedValue = nil
+            #expect(defaults.object(forKey: storage.key) == nil)
+        }
+        check(AppStorage<Bool?>("flag", store: defaults), false)
+        check(AppStorage<Int?>("count", store: defaults), 0)
+        check(AppStorage<Double?>("scale", store: defaults), 1.75)
+        check(AppStorage<String?>("title", store: defaults), "")
+        check(AppStorage<Data?>("bytes", store: defaults), Data([5, 6]))
+        check(AppStorage<URL?>("file", store: defaults), FileManager.default.temporaryDirectory.appendingPathComponent("item"))
+        let date = Date(timeIntervalSinceReferenceDate: 50)
+        check(AppStorage<Date?>("time", store: defaults), date)
+        check(AppStorage<Mode?>("mode", store: defaults), .day)
+        check(AppStorage<Level?>("level", store: defaults), .low)
+        defaults.set("other", forKey: "mode")
+        #expect(AppStorage<Mode?>("mode", store: defaults).wrappedValue == nil)
+        let required = AppStorage(wrappedValue: date, "time", store: defaults)
+        #expect(required.wrappedValue == date)
+        required.wrappedValue = date.addingTimeInterval(5)
+        #expect(defaults.object(forKey: "time") as? Date == date.addingTimeInterval(5))
+    }
+}

@@ -175,3 +175,56 @@ struct TableAndStyleTests {
         #expect(host.allViews.contains { if case .textField = $0.content { true } else { false } })
     }
 }
+
+extension TableAndStyleTests {
+    @Observable fileprivate final class TableModel: Identifiable {
+        let id = 74
+        var selection: Int?
+        var multiple: Set<Int> = []
+        var order: [KeyPathComparator<Row>] = []
+        var columns = TableColumnCustomization<Row>()
+    }
+
+    @Test func hierarchicalRowsShareBindingsWithCustomColumns() throws {
+        let parent = Row(id: 1, name: "Parent", amount: 42, children: [Row(id: 2, name: "Child", amount: 12)])
+        let model = TableModel()
+        let state = Bindable(model)
+        #expect(state.id == 74)
+        let table = Table([parent], children: \.children, selection: state.selection, sortOrder: state.order,
+                          columnCustomization: state.columns) {
+            TableColumn("Name", value: \.name, comparator: .lexical).customizationID("name")
+            TableColumn("Amount") { Text(String($0.amount)) }.customizationID("amount")
+        }
+        let host = TestHost(table)
+        #expect(host.texts.contains("Parent") && !host.texts.contains("Child"))
+        let open = try #require(host.allViews.first { $0.accessibility?.label == "Expand row" }?.node?.actions.primary)
+        open()
+        host.flush()
+        #expect(host.texts.contains("Child"))
+        model.columns[visibility: "amount"] = .hidden
+        host.flush()
+        #expect(!host.texts.contains("42") && host.texts.contains("Parent"))
+        table.selection?.select(1)
+        #expect(model.selection == 1)
+        let comparator = try #require(table.declaredColumns.first?.comparator)
+        table.sort?.sort(comparator)
+        #expect(model.order.count == 1 && model.order.first?.order == .forward)
+        table.sort?.sort(comparator)
+        #expect(model.order.first?.order == .reverse)
+    }
+
+    @Test func inferredAndExplicitTableRowsUseTheSameSelectionAndOrdering() {
+        let row = Row(id: 3, name: "Third", amount: 3)
+        let state = Bindable(TableModel())
+        let sorted = Table(sortOrder: state.order) { Columns() } rows: { TableRow(row) }
+        let selected = Table(selection: state.multiple, sortOrder: state.order) { Columns() } rows: { TableRow(row) }
+        let explicit = Table(of: Row.self, selection: state.selection, sortOrder: state.order,
+                             columnCustomization: state.columns) { Columns() } rows: { TableRow(row) }
+        selected.selection?.select(3)
+        explicit.selection?.select(3)
+        #expect(state.wrappedValue.multiple == [3] && state.wrappedValue.selection == 3)
+        #expect(sorted.rows.first?.value.id == 3 && selected.rows.first?.value.id == 3)
+        #expect(explicit.rows.first?.value.id == 3 && explicit.sort != nil && explicit.customization != nil)
+        #expect(sorted.sort != nil && selected.sort != nil)
+    }
+}

@@ -376,7 +376,7 @@ public enum FrameResizeDirection: Hashable, Sendable {
         public static let all: Set = [.inward, .outward]
     }
 }
-public enum HorizontalDirection: Hashable, Sendable {
+public enum HorizontalDirection: Int8, Codable, CaseIterable, Hashable, Sendable {
     case leading, trailing
     public struct Set: OptionSet, Hashable, Sendable {
         public let rawValue: Int
@@ -385,7 +385,7 @@ public enum HorizontalDirection: Hashable, Sendable {
         public static let all: Set = [.leading, .trailing]
     }
 }
-public enum VerticalDirection: Hashable, Sendable {
+public enum VerticalDirection: Int8, Codable, CaseIterable, Hashable, Sendable {
     case up, down
     public struct Set: OptionSet, Hashable, Sendable {
         public let rawValue: Int
@@ -434,6 +434,47 @@ public struct SensoryFeedback: Hashable, Sendable {
     public static let selection = SensoryFeedback(kind: .selection), increase = SensoryFeedback(kind: .increase), decrease = SensoryFeedback(kind: .decrease)
     public static let start = SensoryFeedback(kind: .start), stop = SensoryFeedback(kind: .stop)
     public static let alignment = SensoryFeedback(kind: .alignment), levelChange = SensoryFeedback(kind: .levelChange), pathComplete = SensoryFeedback(kind: .pathComplete)
+    public static let impact = SensoryFeedback.impact()
+
+    public enum PressFeedback: Hashable, Sendable { case button, buttonIconOnly, slider, tab, toggle }
+    public enum ReleaseFeedback: Hashable, Sendable { case slider }
+    public enum SelectionFeedback: Hashable, Sendable { case maximum, minimum, off, on }
+
+    // Keep the exact request for equality. Hosts with only basic haptics
+    // receive a compatible pattern and a diagnostic at delivery time.
+    private enum ControlPattern: Hashable, Sendable {
+        case press(PressFeedback), release(ReleaseFeedback), selection(SelectionFeedback)
+    }
+    private var pattern: ControlPattern?
+
+    public static func press(_ feedback: PressFeedback) -> Self {
+        var result = Self.impact(weight: feedback == .button ? .medium : .light)
+        result.pattern = .press(feedback)
+        return result
+    }
+
+    public static func release(_ feedback: ReleaseFeedback) -> Self {
+        var result = Self.impact(flexibility: .soft)
+        result.pattern = .release(feedback)
+        return result
+    }
+
+    public static func selection(_ feedback: SelectionFeedback) -> Self {
+        var result: Self
+        switch feedback {
+        case .maximum: result = .increase
+        case .minimum: result = .decrease
+        case .off, .on: result = .selection
+        }
+        result.pattern = .selection(feedback)
+        return result
+    }
+
+    @MainActor fileprivate func play(using performer: HapticPerformer) {
+        if pattern != nil { UnsupportedNotes.shared.add("SensoryFeedback: control-specific haptic pattern") }
+        performer.perform(self)
+    }
+
     public static func impact(weight: Weight = .medium, intensity: Double = 1) -> SensoryFeedback {
         var feedback = SensoryFeedback(kind: .impact)
         (feedback.weight, feedback.intensity) = (weight, intensity)
@@ -480,7 +521,7 @@ struct _SensoryFeedbackModifier<T: Equatable>: ViewModifier {
         let haptics = self.haptics
         let feedback = self.feedback
         content.onChange(of: trigger) { old, new in
-            if let value = feedback(old, new) { haptics.perform(value) }
+            if let value = feedback(old, new) { value.play(using: haptics) }
         }
     }
 }
@@ -544,7 +585,7 @@ extension View {
 private struct MenuOrderKey: EnvironmentKey { static let defaultValue = MenuOrder.automatic }
 
 extension EnvironmentValues {
-    var menuOrder: MenuOrder {
+    public var menuOrder: MenuOrder {
         get { self[MenuOrderKey.self] }
         set { self[MenuOrderKey.self] = newValue }
     }

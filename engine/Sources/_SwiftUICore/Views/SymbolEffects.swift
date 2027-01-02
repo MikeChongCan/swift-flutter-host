@@ -218,7 +218,7 @@ enum _DifferentiateWithoutColor {}
 enum _InvertColors {}
 enum _ButtonShapes {}
 
-public enum ColorSchemeContrast: Hashable, Sendable { case standard, increased }
+public enum ColorSchemeContrast: CaseIterable, Hashable, Sendable { case standard, increased }
 public enum LegibilityWeight: Hashable, Sendable { case regular, bold }
 struct ColorSchemeContrastKey: EnvironmentKey { static let defaultValue = ColorSchemeContrast.standard }
 struct LegibilityWeightKey: EnvironmentKey { static let defaultValue: LegibilityWeight? = nil }

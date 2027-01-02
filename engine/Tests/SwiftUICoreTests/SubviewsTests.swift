@@ -76,3 +76,45 @@ struct SubviewsTests {
         #expect(host.texts == ["loaded"])
     }
 }
+
+extension SubviewsTests {
+    @Test func typedTagsDistinguishOptionalAndImplicitValues() {
+        let host = TestHost(Group(subviews: taggedContent()) { children in
+            ForEach(Array(children)) { child in
+                let values = child.containerValues
+                if values.hasTag(4) && values.hasTag(Optional(4)) && values.hasTag("four") { Text("Multiple") }
+                if values.hasTag(8) && !values.hasTag(Optional(8)) { Text("Required") }
+                if values.tag(for: String.self) == "row" { Text("Implicit") }
+            }
+        })
+        #expect(host.texts == ["Multiple", "Required", "Implicit"])
+    }
+
+    @ViewBuilder private func taggedContent() -> some View {
+        Text("A").tag(4).tag("four")
+        Text("B").tag(8, includeOptional: false)
+        ForEach(["row"], id: \.self) { Text($0) }
+    }
+
+    @Test func sectionActionsCanBeReusedInACustomContainer() {
+        var count = 0
+        let host = TestHost(Group(sections: Section("Group") { Text("Row") }.sectionActions {
+            Button("Increment") { count += 1 }
+        }) { sections in
+            ForEach(sections) { section in section.actions }
+        })
+        host.tap("Increment")
+        #expect(count == 1)
+    }
+
+    @Test func alignmentCombinationIgnoresAbsentValuesAndRespectsBaselines() {
+        let values: [CGFloat?] = [nil, 3, 18, 9]
+        #expect(HorizontalAlignment.leading.combineExplicit(values) == 10)
+        #expect(VerticalAlignment.center.combineExplicit(values) == 10)
+        #expect(VerticalAlignment.firstTextBaseline.combineExplicit(values) == 3)
+        #expect(VerticalAlignment.lastTextBaseline.combineExplicit(values) == 18)
+        #expect(HorizontalAlignment.center.combineExplicit([nil]) == nil)
+        let dimensions = ViewDimensions(size: CGSize(width: 70, height: 50))
+        #expect(dimensions[.listRowSeparatorTrailing] == 70)
+    }
+}

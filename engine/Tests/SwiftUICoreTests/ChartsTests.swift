@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import SwiftUIHeadless
 @testable import SwiftUICharts
 import _SwiftUICore
 
@@ -81,5 +82,58 @@ import _SwiftUICore
         #expect(ChartLayout.format(20_000) == "20K")
         #expect(ChartLayout.format(0.25) == "0.25")
         #expect(ChartLayout.format(1200) == "1200")
+    }
+
+    @Test func dateLabelsFollowRequestedLocale() throws {
+        let start = Date(timeIntervalSinceReferenceDate: 800_000_000)
+        let domain = start.timeIntervalSinceReferenceDate...(start.timeIntervalSinceReferenceDate + 20 * 86400)
+        let english = ChartDateTicks(domain, count: 5, locale: Locale(identifier: "en_US"))
+        let french = ChartDateTicks(domain, count: 5, locale: Locale(identifier: "fr_FR"))
+        let first = try #require(english.values.first)
+        #expect(english.label(first) != french.label(first))
+    }
+
+    @Test func plotStyleIsReportedOnlyWhenTheChartIsMounted() {
+        _ = UnsupportedNotes.shared.take()
+        let chart = Chart {
+            BarMark(x: .value("x", "A"), y: .value("y", 1))
+        }.chartPlotStyle { $0 }
+        #expect(!UnsupportedNotes.shared.take().contains("Charts: chartPlotStyle"))
+        let host = TestHost(chart)
+        #expect(host.backend.unsupported.contains("Charts: chartPlotStyle"))
+    }
+
+    @Test func dateAxisUsesRequestedCountAndReportsUnsupportedStride() throws {
+        let start = Date(timeIntervalSinceReferenceDate: 800_000_000)
+        func chart(_ values: AxisMarkValues) -> ChartLayout {
+            var axis = ChartAxisConfig()
+            axis.x = [AxisMarks(values: values)]
+            return layout(axis) {
+                LineMark(x: .value("Date", start), y: .value("Value", 1))
+                LineMark(x: .value("Date", start.addingTimeInterval(8 * 3600)), y: .value("Value", 2))
+            }
+        }
+        let dense = try #require(chart(.automatic(desiredCount: 8)).dateTicks(plotWidth: 140))
+        let sparse = try #require(chart(.automatic).dateTicks(plotWidth: 140))
+        #expect(dense.values.count == 8)
+        #expect(sparse.values.count < dense.values.count)
+        _ = UnsupportedNotes.shared.take()
+        _ = chart(.stride(by: 60)).dateTicks(plotWidth: 140)
+        #expect(UnsupportedNotes.shared.take().contains("Charts: date axis stride"))
+    }
+
+    @Test func unsupportedChartFeaturesAreReported() {
+        _ = UnsupportedNotes.shared.take()
+        _ = PointMark(x: .value("x", 1), y: .value("y", 2))
+            .symbol(Circle())
+            .annotation { Text("Hi") }
+        _ = AxisMarks(values: ["A", "B"])
+        _ = AxisMarks { _ in AxisGridLine() }
+        _ = AxisMarks(values: [1.0, 2.0]) { _ in AxisValueLabel() }
+        let reported = Set(UnsupportedNotes.shared.take())
+        #expect(reported.contains("Charts: mark symbol"))
+        #expect(reported.contains("Charts: mark annotation"))
+        #expect(reported.contains("Charts: AxisMarks non-numeric values"))
+        #expect(reported.contains("Charts: AxisMarks custom content"))
     }
 }

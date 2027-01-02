@@ -67,7 +67,11 @@ public struct _TraitWritingModifier<Key: _ViewTraitKey>: ViewModifier {
 
 extension View {
     public func tag<V: Hashable>(_ tag: V, includeOptional: Bool = true) -> some View {
-        modifier(_TraitWritingModifier<TagTraitKey>(value: AnyHashable(tag)))
+        _transformTrait(ContainerValuesTraitKey.self) { values in
+            values.tags[ObjectIdentifier(V.self)] = AnyHashable(tag)
+            values.tags[ObjectIdentifier(V?.self)] = includeOptional ? AnyHashable(Optional.some(tag)) : nil
+        }
+        .modifier(_TraitWritingModifier<TagTraitKey>(value: AnyHashable(tag)))
     }
 
     public func zIndex(_ value: Double) -> some View {

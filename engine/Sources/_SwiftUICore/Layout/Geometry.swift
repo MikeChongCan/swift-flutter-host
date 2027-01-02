@@ -115,14 +115,15 @@ public struct EdgeInsets: Hashable, Sendable {
     var vertical: CGFloat { top + bottom }
 }
 
-public enum LayoutDirection: Hashable, Sendable { case leftToRight, rightToLeft }
+public enum LayoutDirection: CaseIterable, Hashable, Sendable { case leftToRight, rightToLeft }
 public enum ColorScheme: Hashable, Sendable, CaseIterable { case light, dark }
-public enum TextAlignment: Hashable, Sendable { case leading, center, trailing }
-public enum ContentMode: Hashable, Sendable { case fit, fill }
+public enum TextAlignment: CaseIterable, Hashable, Sendable { case leading, center, trailing }
+public enum ContentMode: CaseIterable, Hashable, Sendable { case fit, fill }
 
 // MARK: - UnitPoint
 
-public struct UnitPoint: Hashable, Sendable {
+public struct UnitPoint: Hashable, Sendable, Codable {
+    public init() { self.init(x: 0, y: 0) }
     public var x: CGFloat
     public var y: CGFloat
     public init(x: CGFloat = 0, y: CGFloat = 0) {
@@ -175,6 +176,11 @@ public struct HorizontalAlignment: Equatable, Sendable {
     public static let center = HorizontalAlignment(HCenterAlignment.self)
     public static let trailing = HorizontalAlignment(TrailingAlignment.self)
     public static let listRowSeparatorLeading = HorizontalAlignment(ListRowSeparatorLeadingAlignment.self)
+    public static let listRowSeparatorTrailing = HorizontalAlignment(ListRowSeparatorTrailingAlignment.self)
+
+    public func combineExplicit<S: Sequence>(_ values: S) -> CGFloat? where S.Element == CGFloat? {
+        meanAlignment(values)
+    }
 }
 
 public struct VerticalAlignment: Equatable, Sendable {
@@ -188,6 +194,18 @@ public struct VerticalAlignment: Equatable, Sendable {
     public static let bottom = VerticalAlignment(BottomAlignment.self)
     public static let firstTextBaseline = VerticalAlignment(FirstTextBaselineAlignment.self)
     public static let lastTextBaseline = VerticalAlignment(LastTextBaselineAlignment.self)
+
+    public func combineExplicit<S: Sequence>(_ values: S) -> CGFloat? where S.Element == CGFloat? {
+        if self == .firstTextBaseline { return values.compactMap { $0 }.min() }
+        if self == .lastTextBaseline { return values.compactMap { $0 }.max() }
+        return meanAlignment(values)
+    }
+}
+
+private func meanAlignment<S: Sequence>(_ values: S) -> CGFloat? where S.Element == CGFloat? {
+    var sum: CGFloat = 0, count: CGFloat = 0
+    for case let value? in values { sum += value; count += 1 }
+    return count == 0 ? nil : sum / count
 }
 
 public struct Alignment: Equatable, Sendable {
@@ -229,6 +247,7 @@ extension LayoutComputer {
 }
 
 enum LeadingAlignment: _BuiltinAlignmentID { static func defaultValue(in d: ViewDimensions) -> CGFloat { 0 } }
+enum ListRowSeparatorTrailingAlignment: _BuiltinAlignmentID { static func defaultValue(in d: ViewDimensions) -> CGFloat { d.width } }
 enum ListRowSeparatorLeadingAlignment: _BuiltinAlignmentID { static func defaultValue(in d: ViewDimensions) -> CGFloat { 0 } }
 enum HCenterAlignment: _BuiltinAlignmentID { static func defaultValue(in d: ViewDimensions) -> CGFloat { d.width / 2 } }
 enum TrailingAlignment: _BuiltinAlignmentID { static func defaultValue(in d: ViewDimensions) -> CGFloat { d.width } }

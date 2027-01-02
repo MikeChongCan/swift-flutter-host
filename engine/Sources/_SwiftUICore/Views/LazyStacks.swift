@@ -173,7 +173,7 @@ public struct ScrollViewProxy {
 }
 
 public struct ScrollViewReader<Content: View>: View {
-    let content: (ScrollViewProxy) -> Content
+    public let content: (ScrollViewProxy) -> Content
     @State private var box = ScrollProxyBox()
 
     public init(@ViewBuilder content: @escaping (ScrollViewProxy) -> Content) {
@@ -194,7 +194,7 @@ extension View {
     /// Dragging the content puts the on-screen keyboard away (Android; `automatic` leaves it). `interactively` does it as
     /// `immediately` does: only iOS lets a finger drag the keyboard.
     public func scrollDismissesKeyboard(_ mode: ScrollDismissesKeyboardMode) -> some View {
-        transformEnvironment(\.scrollConfiguration) { $0.dismissesKeyboard = mode == .immediately || mode == .interactively }
+        environment(\.scrollDismissesKeyboardMode, mode)
     }
 }
 
@@ -633,7 +633,18 @@ public struct LazyHStack<Content: View>: View {
 // MARK: - Scroll geometry
 
 /// Mirrors `SwiftUI.ScrollGeometry`.
-public struct ScrollGeometry: Equatable, Sendable {
+public struct ScrollGeometry: Equatable, Sendable, CustomDebugStringConvertible {
+    public init(contentOffset: CGPoint, contentSize: CGSize, contentInsets: EdgeInsets, containerSize: CGSize) {
+        self.contentOffset = contentOffset
+        self.contentSize = contentSize
+        self.contentInsets = contentInsets
+        self.containerSize = containerSize
+    }
+
+    public var debugDescription: String {
+        "ScrollGeometry(contentOffset: \(contentOffset), contentSize: \(contentSize), contentInsets: \(contentInsets), containerSize: \(containerSize))"
+    }
+
     public var contentOffset: CGPoint
     public var contentSize: CGSize
     public var contentInsets: EdgeInsets
@@ -695,7 +706,19 @@ extension View {
 
 }
 
-public enum ScrollPhase: Sendable { case idle, tracking, interacting, decelerating, animating }
+public enum ScrollPhase: Hashable, Sendable, CustomDebugStringConvertible {
+    case idle, tracking, interacting, decelerating, animating
+
+    public var debugDescription: String {
+        switch self {
+        case .idle: "idle"
+        case .tracking: "tracking"
+        case .interacting: "interacting"
+        case .decelerating: "decelerating"
+        case .animating: "animating"
+        }
+    }
+}
 
 public enum ScrollDismissesKeyboardMode: Sendable { case automatic, immediately, interactively, never }
 

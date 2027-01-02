@@ -40,6 +40,7 @@ struct _DragPayload {
     var ids: [AnyHashable] = []
     var index = 0
     var operations: DropOperation.Set = .copy
+    var allowsExport = true
     var reorderContainer: ReorderContainerIdentity?
     var itemCount: Int { reorderContainer == nil ? providers.count : ids.count }
     var observe: (@MainActor (DragSession) -> Void)?
@@ -77,7 +78,8 @@ public final class DragInteraction {
     private var proposedCount: Int?
     public private(set) var providers: [NSItemProvider]
     public private(set) var operation = DropOperation.cancel
-    public var allowsExport: Bool { source != nil && allowed.contains(.copy) }
+    var isLocal: Bool { source != nil }
+    public var allowsExport: Bool { source?.allowsExport == true && allowed.contains(.copy) }
 
     public init?(source node: RenderNode, location: CGPoint) {
         guard Self.enabled(node) else { return nil }

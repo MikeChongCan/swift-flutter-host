@@ -6,7 +6,7 @@ import CoreGraphics
 /// Mirrors `SwiftUI.Color`. The `View` conformance lives in ColorView.swift so that `Color` itself
 /// stays nonisolated (usable from any context, like SwiftUI's).
 public struct Color: Hashable, Sendable, CustomStringConvertible {
-    public struct Resolved: Hashable, Sendable {
+    public struct Resolved: Hashable, Sendable, Codable {
         public var red: Float
         public var green: Float
         public var blue: Float
@@ -30,6 +30,8 @@ public struct Color: Hashable, Sendable, CustomStringConvertible {
         case separator
         case opacity(Storage, Double)
         case mix(Storage, Storage, Double)
+        case headroom(Storage, Float?)
+        case exposure(Storage, Double)
     }
 
     let storage: Storage
@@ -46,23 +48,9 @@ public struct Color: Hashable, Sendable, CustomStringConvertible {
 
     public enum RGBColorSpace: Hashable, Sendable { case sRGB, sRGBLinear, displayP3 }
 
-    /// A color in a color space, converted to sRGB (Display P3 colors are mapped, not clipped
-    /// beyond the sRGB gamut).
+    /// Store extended sRGB components so conversion does not discard HDR headroom.
     public init(_ colorSpace: RGBColorSpace, red: Double, green: Double, blue: Double, opacity: Double = 1) {
-        func linear(_ v: Double) -> Double { v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4) }
-        func gamma(_ v: Double) -> Double { let c = min(max(v, 0), 1); return c <= 0.0031308 ? c * 12.92 : 1.055 * pow(c, 1 / 2.4) - 0.055 }
-        switch colorSpace {
-        case .sRGB:
-            self.init(red: red, green: green, blue: blue, opacity: opacity)
-        case .sRGBLinear:
-            self.init(red: gamma(red), green: gamma(green), blue: gamma(blue), opacity: opacity)
-        case .displayP3:
-            let (r, g, b) = (linear(red), linear(green), linear(blue))
-            let sr = 1.2249 * r - 0.2247 * g + 0.0000 * b
-            let sg = -0.0420 * r + 1.0419 * g + 0.0000 * b
-            let sb = -0.0197 * r - 0.0786 * g + 1.0979 * b
-            self.init(red: gamma(sr), green: gamma(sg), blue: gamma(sb), opacity: opacity)
-        }
+        self.init(Resolved(colorSpace: colorSpace, red: Float(red), green: Float(green), blue: Float(blue), opacity: Float(opacity)))
     }
 
     public init(_ colorSpace: RGBColorSpace, white: Double, opacity: Double = 1) {
@@ -128,6 +116,12 @@ public struct Color: Hashable, Sendable, CustomStringConvertible {
             var resolved = resolve(base, environment)
             resolved.opacity *= Float(opacity)
             return resolved
+        case .exposure, .headroom:
+            let hdr = resolveHDR(storage, environment)
+            if (hdr.headroom ?? 1) > 1 || max(hdr.red, hdr.green, hdr.blue) > 1 {
+                UnsupportedNotes.shared.add("Color: HDR display output")
+            }
+            return hdr.color
         case let .mix(a, b, fraction):
             return .interpolate(resolve(a, environment), resolve(b, environment), fraction)
         }

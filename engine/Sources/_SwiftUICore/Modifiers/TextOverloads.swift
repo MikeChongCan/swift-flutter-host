@@ -4,7 +4,7 @@ import CoreGraphics
 #endif
 
 extension Text {
-    public typealias Scale = TextScale
+    public enum Scale: Hashable, Sendable { case `default`, secondary }
 
     /// How multiline text picks its alignment (layout direction vs. writing direction).
     public struct AlignmentStrategy: Hashable, Sendable {
@@ -81,5 +81,16 @@ public struct _AnchorPreferenceTransformModifier<A, Key: PreferenceKey>: ViewMod
             }
         }
         return outputs
+    }
+}
+
+extension Text {
+    public init<Subject: ReferenceConvertible>(_ subject: Subject, formatter: Formatter) {
+        let object: Any = subject
+        self.init(verbatim: formatter.string(for: object) ?? String(describing: subject))
+    }
+
+    public init<Subject: NSObject>(_ subject: Subject, formatter: Formatter) {
+        self.init(verbatim: formatter.string(for: subject) ?? subject.description)
     }
 }

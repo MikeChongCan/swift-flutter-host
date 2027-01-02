@@ -516,7 +516,14 @@ private struct TabButton: View {
             .background(RoundedRectangle(cornerRadius: 6).fill(selected ? (sidebar ? Color.listSelection : Color.accentColor.opacity(0.16)) : Color.clear))
             .accessibilityAddTraits(selected ? .isSelected : [])
             .disabled(tab.disabled)
-        if let menu = tab.contextMenu { button.contextMenu { menu } } else { button }
+        if let decorate = tab.decorateButton {
+            let decorated = decorate(AnyView(button))
+            if let menu = tab.contextMenu { decorated.contextMenu { menu } } else { decorated }
+        } else if let menu = tab.contextMenu {
+            button.contextMenu { menu }
+        } else {
+            button
+        }
     }
 }
 
@@ -653,7 +660,15 @@ private struct TabSidebarSection: View {
             TabSidebar(nodes: section.children, selected: selected, select: select)
             section.footer
         } label: {
-            section.header.accessibilityAddTraits(.isHeader)
+            if let actions = section.actions {
+                HStack {
+                    section.header.accessibilityAddTraits(.isHeader)
+                    Spacer()
+                    actions
+                }
+            } else {
+                section.header.accessibilityAddTraits(.isHeader)
+            }
         }
     }
 }

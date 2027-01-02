@@ -164,3 +164,19 @@ struct AccessibilityAttachmentTests {
         #expect(log.events == ["Step 0", "Step 1"])
     }
 }
+
+extension AccessibilityAttachmentTests {
+    @Test func helpIsOnlyAFallbackForAnExplicitHintInEitherOrder() {
+        let host = TestHost(VStack {
+            Text("A").help("Tip A").accessibilityHint("Hint A")
+            Text("B").accessibilityHint("Hint B").help("Tip B")
+            Text("C").help("Tip C").accessibilityHint("Off", isEnabled: false)
+            Text("D").accessibilityHint("Inner").help("Tip D").accessibilityHint("Outer")
+        })
+        let attributes = host.allViews.compactMap(\.accessibility)
+        #expect(attributes.contains { $0.help == "Tip A" && $0.hint == "Hint A" })
+        #expect(attributes.contains { $0.help == "Tip B" && $0.hint == "Hint B" })
+        #expect(attributes.contains { $0.help == "Tip C" && $0.hint == "Tip C" })
+        #expect(attributes.contains { $0.help == "Tip D" && $0.hint == "Outer" })
+    }
+}

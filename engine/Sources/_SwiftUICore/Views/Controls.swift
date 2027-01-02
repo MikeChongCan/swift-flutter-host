@@ -11,7 +11,7 @@ public enum ToggleStyleKind: Hashable, Sendable {
     /// A radio button (radio group pickers).
     case radio
 }
-public enum ButtonRole: Hashable, Sendable { case cancel, destructive }
+public enum ButtonRole: Hashable, Sendable { case cancel, destructive, close, confirm }
 
 public struct ButtonStyleConfiguration {
     public struct Label: View {
@@ -219,10 +219,31 @@ public struct Button<Label: View>: View {
     public var body: some View {
         if let customStyle {
             customStyle.make(action, AnyView(label), role)
+                // A primitive style can reconstruct the same button. Consume
+                // this style once so the reconstruction uses the base style.
+                .environment(\.customButtonStyle, nil)
                 .preference(key: PhoneListButtons.self, value: .multiple)
         } else {
             _PlatformButton(action: action, label: label, role: role)
         }
+    }
+}
+
+extension Button where Label == PrimitiveButtonStyleConfiguration.Label {
+    public init(_ configuration: PrimitiveButtonStyleConfiguration) {
+        self.init(role: configuration.role, action: configuration.action) { configuration.label }
+    }
+}
+
+extension Button where Label == DefaultButtonLabel {
+    public init(role: ButtonRole, action: @escaping @MainActor () -> Void) {
+        let label: DefaultButtonLabel = switch role {
+        case .cancel: DefaultButtonLabel(title: "Cancel", systemImage: "xmark")
+        case .close: DefaultButtonLabel(title: "Close", systemImage: "xmark")
+        case .confirm: DefaultButtonLabel(title: "Confirm", systemImage: "checkmark")
+        case .destructive: DefaultButtonLabel(title: "Delete", systemImage: "trash")
+        }
+        self.init(role: role, action: action) { label }
     }
 }
 
@@ -282,7 +303,7 @@ public struct _PlatformButton<Label: View>: View {
             var drawnStyle = style.value
             if drawnStyle == .borderedProminent, tint == nil, !env.appearsActive { drawnStyle = .bordered }
             return ResolvedButton(style: drawnStyle, isEnabled: env.isEnabled && env.allowsHitTesting, tint: tint,
-                                  repeats: env._buttonRepeats, borderShape: env.buttonBorderShape,
+                                  repeats: env.buttonRepeatBehavior == .enabled, borderShape: env.buttonBorderShape,
                                   isOn: env._toggleButtonIsOn, colorScheme: env.colorScheme,
                                   hasShortcut: env.interfaceFamily == .phone && env.keyboardShortcut != nil)
         }
@@ -388,7 +409,7 @@ public struct _PlatformButton<Label: View>: View {
         let controlSize = Attribute<ControlSize>(inputs.subgraph, isEqual: { $0 == $1 }) { environment.value.controlSize }
         let inForm = Attribute<Bool>(inputs.subgraph, isEqual: { $0 == $1 }) { environment.value.isInForm }
         let shapeAndSizing = Attribute<(Bool, Bool)>(inputs.subgraph, isEqual: { $0 == $1 }) {
-            (environment.value.buttonBorderShape == .circle, environment.value._buttonSizing == .flexible)
+            (environment.value.buttonBorderShape == .circle, environment.value.buttonSizing == .flexible)
         }
         let layout = inputs.makeLayoutAttribute {
             let (circle, flexible) = shapeAndSizing.value
@@ -1246,6 +1267,7 @@ public struct TextField<Label: View>: View {
     var labelView: AnyView?
     var promptText: Text?
     var axis: Axis = .horizontal
+    var selection: Binding<TextSelection?>?
     @Environment(\.interfaceFamily) private var family
     @Environment(\.locale) private var locale
     @Environment(\.isInForm) private var isInForm
@@ -1264,6 +1286,16 @@ public struct TextField<Label: View>: View {
 
     /// Phone forms use the same prompt as standalone fields.
     private var phoneTitle: Text? { title ?? (labelView?.storage.anyView as? Text) }
+
+    public init(text: Binding<String>, selection: Binding<TextSelection?>, prompt: Text? = nil, axis: Axis = .horizontal,
+                @ViewBuilder label: () -> Label) {
+        self.init(text: text, title: nil, label: AnyView(label()), prompt: prompt, axis: axis)
+        self.selection = selection
+    }
+
+    public init<V>(value: Binding<V>, formatter: Formatter, prompt: Text? = nil, @ViewBuilder label: () -> Label) {
+        self.init(text: TextField<Text>.formatterBinding(value, formatter), prompt: prompt, label: label)
+    }
 
     public init(text: Binding<String>, prompt: Text? = nil, @ViewBuilder label: () -> Label) {
         self.init(text: text, title: nil, label: AnyView(label()), prompt: prompt)
@@ -1284,7 +1316,7 @@ public struct TextField<Label: View>: View {
     /// The field with `textInputSuggestions` (tracking its own focus unless `focused` is set).
     private func input(_ prompt: String) -> some View {
         let editing = $isEditing
-        return _TextInput(text: text, prompt: prompt, kind: axis == .vertical ? .verticalField : .field)
+        return _TextInput(text: text, prompt: prompt, kind: axis == .vertical ? .verticalField : .field, selection: selection)
             .modifier(_OptionalFocus(binding: suggestions != nil && externalFocus == nil ? editing : nil))
             .modifier(_SuggestionsPopover(suggestions: suggestions, isEditing: isEditing || (externalFocus?.isFocused() ?? false), text: text) { editing.wrappedValue = false })
     }
@@ -1307,12 +1339,26 @@ public struct TextField<Label: View>: View {
         } else if suggestions != nil {
             input(placeholder ?? title?.plainString(locale: locale) ?? "")
         } else {
-            _TextInput(text: text, prompt: placeholder ?? title?.plainString(locale: locale) ?? "", kind: axis == .vertical ? .verticalField : .field)
+            _TextInput(text: text, prompt: placeholder ?? title?.plainString(locale: locale) ?? "", kind: axis == .vertical ? .verticalField : .field, selection: selection)
         }
     }
 }
 
 extension TextField where Label == Text {
+    public init(_ title: LocalizedStringKey, text: Binding<String>, selection: Binding<TextSelection?>, prompt: Text? = nil, axis: Axis = .horizontal) {
+        self.init(text: text, title: Text(title), prompt: prompt, axis: axis)
+        self.selection = selection
+    }
+
+    @_disfavoredOverload public init<S: StringProtocol>(_ title: S, text: Binding<String>, selection: Binding<TextSelection?>, prompt: Text? = nil, axis: Axis = .horizontal) {
+        self.init(text: text, title: Text(title), prompt: prompt, axis: axis)
+        self.selection = selection
+    }
+
+    public init<V>(_ title: LocalizedStringKey, value: Binding<V>, formatter: Formatter) {
+        self.init(title, value: value, formatter: formatter, prompt: nil)
+    }
+
     public init(_ titleKey: LocalizedStringKey, text: Binding<String>) {
         self.init(text: text, title: Text(titleKey), prompt: nil)
     }

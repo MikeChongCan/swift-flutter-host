@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(CoreTransferable)
+import CoreTransferable
+#endif
 
 public enum TabRole: Hashable, Sendable { case search, prominent }
 public enum TabPlacement: Hashable, Sendable { case automatic, pinned, sidebarOnly }
@@ -44,6 +47,7 @@ struct TabEntry: Identifiable {
     let content: AnyView
     let label: AnyView
     var configuration = TabConfiguration()
+    var decorateButton: (@MainActor (AnyView) -> AnyView)?
     var badge: Text?
     var contextMenu: AnyView?
     var disabled = false
@@ -55,6 +59,7 @@ struct TabGroup: Identifiable {
     let header: AnyView
     let footer: AnyView
     var children: [TabNode]
+    var actions: AnyView?
     var configuration = TabConfiguration()
 }
 
@@ -187,7 +192,11 @@ public struct Tab<Value: Hashable, Content: View, Label: View>: TabContent, TabC
         self.label = label
     }
 
-    public init(value: Value, role: TabRole? = nil, @ViewBuilder content: () -> Content, @ViewBuilder label: () -> Label) {
+    public init(value: Value, @ViewBuilder content: () -> Content, @ViewBuilder label: () -> Label) {
+        self.init(value: value, role: nil, content: content, label: label)
+    }
+
+    public init(value: Value, role: TabRole?, @ViewBuilder content: () -> Content, @ViewBuilder label: () -> Label) {
         self.init(value: value, role: role, content: content(), label: label())
     }
 
@@ -198,53 +207,97 @@ public struct Tab<Value: Hashable, Content: View, Label: View>: TabContent, TabC
 }
 
 extension Tab where Value == Never {
-    public init(role: TabRole? = nil, @ViewBuilder content: () -> Content, @ViewBuilder label: () -> Label) {
+    public init(@ViewBuilder content: () -> Content, @ViewBuilder label: () -> Label) {
+        self.init(role: nil, content: content, label: label)
+    }
+
+    public init(role: TabRole?, @ViewBuilder content: () -> Content, @ViewBuilder label: () -> Label) {
         self.init(value: nil, role: role, content: content(), label: label())
     }
 }
 
 extension Tab where Label == DefaultTabLabel {
-    public init(value: Value, role: TabRole? = nil, @ViewBuilder content: () -> Content) {
+    public init(value: Value, @ViewBuilder content: () -> Content) {
+        self.init(value: value, role: nil, content: content)
+    }
+
+    public init(value: Value, role: TabRole?, @ViewBuilder content: () -> Content) {
         self.init(value: value, role: role, content: content(), label: DefaultTabLabel(
             title: role == .search ? "Search" : "", systemImage: role == .search ? "magnifyingglass" : nil))
     }
 
-    public init(role: TabRole? = nil, @ViewBuilder content: () -> Content) where Value == Never {
+    public init(@ViewBuilder content: () -> Content) where Value == Never {
+        self.init(role: nil, content: content)
+    }
+
+    public init(role: TabRole?, @ViewBuilder content: () -> Content) where Value == Never {
         self.init(value: nil, role: role, content: content(), label: DefaultTabLabel(
             title: role == .search ? "Search" : "", systemImage: role == .search ? "magnifyingglass" : nil))
     }
 }
 
 extension Tab where Label == _SwiftUICore.Label<Text, Image> {
-    public init(_ titleKey: LocalizedStringKey, systemImage: String, value: Value, role: TabRole? = nil, @ViewBuilder content: () -> Content) {
+    public init(_ titleKey: LocalizedStringKey, systemImage: String, value: Value, @ViewBuilder content: () -> Content) {
+        self.init(titleKey, systemImage: systemImage, value: value, role: nil, content: content)
+    }
+
+    public init(_ titleKey: LocalizedStringKey, systemImage: String, value: Value, role: TabRole?, @ViewBuilder content: () -> Content) {
         self.init(value: value, role: role, content: content(), label: Label(titleKey, systemImage: systemImage))
     }
 
-    @_disfavoredOverload public init<S: StringProtocol>(_ title: S, systemImage: String, value: Value, role: TabRole? = nil, @ViewBuilder content: () -> Content) {
+    @_disfavoredOverload public init<S: StringProtocol>(_ title: S, systemImage: String, value: Value, @ViewBuilder content: () -> Content) {
+        self.init(title, systemImage: systemImage, value: value, role: nil, content: content)
+    }
+
+    @_disfavoredOverload public init<S: StringProtocol>(_ title: S, systemImage: String, value: Value, role: TabRole?, @ViewBuilder content: () -> Content) {
         self.init(value: value, role: role, content: content(), label: Label(title, systemImage: systemImage))
     }
 
-    public init(_ titleKey: LocalizedStringKey, image: String, value: Value, role: TabRole? = nil, @ViewBuilder content: () -> Content) {
+    public init(_ titleKey: LocalizedStringKey, image: String, value: Value, @ViewBuilder content: () -> Content) {
+        self.init(titleKey, image: image, value: value, role: nil, content: content)
+    }
+
+    public init(_ titleKey: LocalizedStringKey, image: String, value: Value, role: TabRole?, @ViewBuilder content: () -> Content) {
         self.init(value: value, role: role, content: content(), label: Label { Text(titleKey) } icon: { Image(image) })
     }
 
-    @_disfavoredOverload public init<S: StringProtocol>(_ title: S, image: String, value: Value, role: TabRole? = nil, @ViewBuilder content: () -> Content) {
+    @_disfavoredOverload public init<S: StringProtocol>(_ title: S, image: String, value: Value, @ViewBuilder content: () -> Content) {
+        self.init(title, image: image, value: value, role: nil, content: content)
+    }
+
+    @_disfavoredOverload public init<S: StringProtocol>(_ title: S, image: String, value: Value, role: TabRole?, @ViewBuilder content: () -> Content) {
         self.init(value: value, role: role, content: content(), label: Label { Text(title) } icon: { Image(image) })
     }
 
-    public init(_ titleKey: LocalizedStringKey, systemImage: String, role: TabRole? = nil, @ViewBuilder content: () -> Content) where Value == Never {
+    public init(_ titleKey: LocalizedStringKey, systemImage: String, @ViewBuilder content: () -> Content) where Value == Never {
+        self.init(titleKey, systemImage: systemImage, role: nil, content: content)
+    }
+
+    public init(_ titleKey: LocalizedStringKey, systemImage: String, role: TabRole?, @ViewBuilder content: () -> Content) where Value == Never {
         self.init(value: nil, role: role, content: content(), label: Label(titleKey, systemImage: systemImage))
     }
 
-    @_disfavoredOverload public init<S: StringProtocol>(_ title: S, systemImage: String, role: TabRole? = nil, @ViewBuilder content: () -> Content) where Value == Never {
+    @_disfavoredOverload public init<S: StringProtocol>(_ title: S, systemImage: String, @ViewBuilder content: () -> Content) where Value == Never {
+        self.init(title, systemImage: systemImage, role: nil, content: content)
+    }
+
+    @_disfavoredOverload public init<S: StringProtocol>(_ title: S, systemImage: String, role: TabRole?, @ViewBuilder content: () -> Content) where Value == Never {
         self.init(value: nil, role: role, content: content(), label: Label(title, systemImage: systemImage))
     }
 
-    public init(_ titleKey: LocalizedStringKey, image: String, role: TabRole? = nil, @ViewBuilder content: () -> Content) where Value == Never {
+    public init(_ titleKey: LocalizedStringKey, image: String, @ViewBuilder content: () -> Content) where Value == Never {
+        self.init(titleKey, image: image, role: nil, content: content)
+    }
+
+    public init(_ titleKey: LocalizedStringKey, image: String, role: TabRole?, @ViewBuilder content: () -> Content) where Value == Never {
         self.init(value: nil, role: role, content: content(), label: Label { Text(titleKey) } icon: { Image(image) })
     }
 
-    @_disfavoredOverload public init<S: StringProtocol>(_ title: S, image: String, role: TabRole? = nil, @ViewBuilder content: () -> Content) where Value == Never {
+    @_disfavoredOverload public init<S: StringProtocol>(_ title: S, image: String, @ViewBuilder content: () -> Content) where Value == Never {
+        self.init(title, image: image, role: nil, content: content)
+    }
+
+    @_disfavoredOverload public init<S: StringProtocol>(_ title: S, image: String, role: TabRole?, @ViewBuilder content: () -> Content) where Value == Never {
         self.init(value: nil, role: role, content: content(), label: Label { Text(title) } icon: { Image(image) })
     }
 }
@@ -338,5 +391,111 @@ extension TabContent {
     public func contextMenu<MenuItems: View>(@ViewBuilder menuItems: () -> MenuItems) -> some TabContent<TabValue> {
         let menu = AnyView(menuItems())
         return configureTabs { $0.contextMenu = menu }
+    }
+
+    // Keep the original label available to customization and accessibility.
+    // Apply interactions to the whole button, including its padding and badge.
+    private func decorate<V: View>(_ transform: @escaping @MainActor (AnyView) -> V) -> some TabContent<TabValue> {
+        configureTabs { tab in
+            let previous = tab.decorateButton
+            tab.decorateButton = { AnyView(transform(previous?($0) ?? $0)) }
+        }
+    }
+
+    public func accessibilityIdentifier(_ identifier: String, isEnabled: Bool = true) -> some TabContent<TabValue> {
+        decorate { $0.accessibilityIdentifier(identifier, isEnabled: isEnabled) }
+    }
+
+    public func accessibilityLabel(_ value: Text, isEnabled: Bool = true) -> some TabContent<TabValue> {
+        decorate { $0.accessibilityLabel(value, isEnabled: isEnabled) }
+    }
+
+    public func accessibilityLabel(_ value: LocalizedStringKey, isEnabled: Bool = true) -> some TabContent<TabValue> {
+        decorate { $0.accessibilityLabel(value, isEnabled: isEnabled) }
+    }
+
+    @_disfavoredOverload public func accessibilityLabel(_ value: some StringProtocol, isEnabled: Bool = true) -> some TabContent<TabValue> {
+        decorate { $0.accessibilityLabel(value, isEnabled: isEnabled) }
+    }
+
+    public func accessibilityHint(_ value: Text, isEnabled: Bool = true) -> some TabContent<TabValue> {
+        decorate { $0.accessibilityHint(value, isEnabled: isEnabled) }
+    }
+
+    public func accessibilityHint(_ value: LocalizedStringKey, isEnabled: Bool = true) -> some TabContent<TabValue> {
+        decorate { $0.accessibilityHint(value, isEnabled: isEnabled) }
+    }
+
+    @_disfavoredOverload public func accessibilityHint(_ value: some StringProtocol, isEnabled: Bool = true) -> some TabContent<TabValue> {
+        decorate { $0.accessibilityHint(value, isEnabled: isEnabled) }
+    }
+
+    public func accessibilityValue(_ value: Text, isEnabled: Bool = true) -> some TabContent<TabValue> {
+        decorate { $0.accessibilityValue(value, isEnabled: isEnabled) }
+    }
+
+    public func accessibilityValue(_ value: LocalizedStringKey, isEnabled: Bool = true) -> some TabContent<TabValue> {
+        decorate { $0.accessibilityValue(value, isEnabled: isEnabled) }
+    }
+
+    @_disfavoredOverload public func accessibilityValue(_ value: some StringProtocol, isEnabled: Bool = true) -> some TabContent<TabValue> {
+        decorate { $0.accessibilityValue(value, isEnabled: isEnabled) }
+    }
+
+    public func accessibilityInputLabels(_ value: [Text], isEnabled: Bool = true) -> some TabContent<TabValue> {
+        decorate { $0.accessibilityInputLabels(value, isEnabled: isEnabled) }
+    }
+
+    public func accessibilityInputLabels(_ value: [LocalizedStringKey], isEnabled: Bool = true) -> some TabContent<TabValue> {
+        decorate { $0.accessibilityInputLabels(value, isEnabled: isEnabled) }
+    }
+
+    @_disfavoredOverload public func accessibilityInputLabels(_ value: [some StringProtocol], isEnabled: Bool = true) -> some TabContent<TabValue> {
+        decorate { $0.accessibilityInputLabels(value, isEnabled: isEnabled) }
+    }
+
+    public func help(_ value: Text) -> some TabContent<TabValue> {
+        decorate { $0.help(value) }
+    }
+
+    public func help(_ value: LocalizedStringKey) -> some TabContent<TabValue> {
+        decorate { $0.help(value) }
+    }
+
+    @_disfavoredOverload public func help(_ value: some StringProtocol) -> some TabContent<TabValue> {
+        decorate { $0.help(String(value)) }
+    }
+
+    public func popover<Content: View>(isPresented: Binding<Bool>, attachmentAnchor: PopoverAttachmentAnchor = .rect(.bounds),
+                                       arrowEdge: Edge = .top, @ViewBuilder content: @escaping () -> Content) -> some TabContent<TabValue> {
+        decorate { $0.popover(isPresented: isPresented, attachmentAnchor: attachmentAnchor, arrowEdge: arrowEdge, content: content) }
+    }
+
+    public func popover<Item: Identifiable, Content: View>(item: Binding<Item?>, attachmentAnchor: PopoverAttachmentAnchor = .rect(.bounds),
+                                                           arrowEdge: Edge = .top, @ViewBuilder content: @escaping (Item) -> Content) -> some TabContent<TabValue> {
+        decorate { $0.popover(item: item, attachmentAnchor: attachmentAnchor, arrowEdge: arrowEdge, content: content) }
+    }
+
+    public func draggable<T: Transferable>(_ payload: @autoclosure @escaping () -> T) -> some TabContent<TabValue> {
+        decorate { $0.draggable(payload()) }
+    }
+
+    public func dropDestination<T: Transferable>(for type: T.Type, action: @escaping @MainActor ([T]) -> Void) -> some TabContent<TabValue> {
+        decorate { $0.dropDestination(for: type, isEnabled: true) { values, _ in action(values) } }
+    }
+
+    public func springLoadingBehavior(_ behavior: SpringLoadingBehavior) -> some TabContent<TabValue> {
+        decorate { $0.springLoadingBehavior(behavior) }
+    }
+
+    public func sectionActions<Actions: View>(@ViewBuilder content: () -> Actions) -> some TabContent<TabValue> {
+        let actions = AnyView(content())
+        return AnyTabContent<TabValue> { path in
+            resolveTabs(self, at: path).map { node in
+                guard case .section(var section) = node else { return node }
+                section.actions = actions
+                return .section(section)
+            }
+        }
     }
 }

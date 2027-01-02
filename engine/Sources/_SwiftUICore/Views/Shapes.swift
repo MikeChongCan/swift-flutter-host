@@ -96,21 +96,7 @@ public struct Path: Equatable, Sendable {
     }
 
     public mutating func addArc(center: CGPoint, radius: CGFloat, startAngle: Angle, endAngle: Angle, clockwise: Bool) {
-        // Approximated with line segments (SwiftUI's y-down "clockwise" convention).
-        var start = startAngle.radians
-        var end = endAngle.radians
-        if clockwise {
-            while end > start { end -= 2 * .pi }
-        } else {
-            while end < start { end += 2 * .pi }
-        }
-        let segments = max(4, Int(abs(end - start) / (.pi / 16)))
-        for index in 0...segments {
-            let angle = start + (end - start) * Double(index) / Double(segments)
-            let point = CGPoint(x: center.x + radius * cos(angle), y: center.y + radius * sin(angle))
-            if index == 0 && elements.isEmpty { move(to: point) } else { addLine(to: point) }
-        }
-        start = end
+        addArc(center: center, radius: radius, startAngle: startAngle, endAngle: endAngle, clockwise: clockwise, transform: .identity)
     }
 
     public mutating func addPath(_ path: Path) { elements.append(contentsOf: path.elements) }
@@ -607,7 +593,7 @@ public struct ContainerRelativeShape: InsettableShape {
 
 extension Edge {
     /// A corner of a rectangle (`ConcentricRectangle`).
-    public enum Corner: Hashable, Sendable {
+    public enum Corner: Int8, CaseIterable, Hashable, Sendable {
         case topLeading, topTrailing, bottomLeading, bottomTrailing
 
         public struct Style: ExpressibleByFloatLiteral, ExpressibleByIntegerLiteral, Hashable, Sendable {
@@ -631,6 +617,39 @@ extension Edge {
 public struct ConcentricRectangle: Shape {
     var corners: RoundedRectangularShapeCorners
     private let isUniform: Bool
+    private var uniformEdges: Edge.Set = []
+
+    public init() { self.init(corners: .concentric) }
+
+    public init(uniformTopCorners: Edge.Corner.Style, uniformBottomCorners: Edge.Corner.Style) {
+        self.init(topLeadingCorner: uniformTopCorners, topTrailingCorner: uniformTopCorners, bottomLeadingCorner: uniformBottomCorners, bottomTrailingCorner: uniformBottomCorners)
+        uniformEdges = [.top, .bottom]
+    }
+
+    public init(uniformLeadingCorners: Edge.Corner.Style, uniformTrailingCorners: Edge.Corner.Style) {
+        self.init(topLeadingCorner: uniformLeadingCorners, topTrailingCorner: uniformTrailingCorners, bottomLeadingCorner: uniformLeadingCorners, bottomTrailingCorner: uniformTrailingCorners)
+        uniformEdges = [.leading, .trailing]
+    }
+
+    public init(uniformTopCorners: Edge.Corner.Style, bottomLeadingCorner: Edge.Corner.Style, bottomTrailingCorner: Edge.Corner.Style) {
+        self.init(topLeadingCorner: uniformTopCorners, topTrailingCorner: uniformTopCorners, bottomLeadingCorner: bottomLeadingCorner, bottomTrailingCorner: bottomTrailingCorner)
+        uniformEdges = [.top]
+    }
+
+    public init(uniformBottomCorners: Edge.Corner.Style, topLeadingCorner: Edge.Corner.Style, topTrailingCorner: Edge.Corner.Style) {
+        self.init(topLeadingCorner: topLeadingCorner, topTrailingCorner: topTrailingCorner, bottomLeadingCorner: uniformBottomCorners, bottomTrailingCorner: uniformBottomCorners)
+        uniformEdges = [.bottom]
+    }
+
+    public init(uniformLeadingCorners: Edge.Corner.Style, topTrailingCorner: Edge.Corner.Style, bottomTrailingCorner: Edge.Corner.Style) {
+        self.init(topLeadingCorner: uniformLeadingCorners, topTrailingCorner: topTrailingCorner, bottomLeadingCorner: uniformLeadingCorners, bottomTrailingCorner: bottomTrailingCorner)
+        uniformEdges = [.leading]
+    }
+
+    public init(uniformTrailingCorners: Edge.Corner.Style, topLeadingCorner: Edge.Corner.Style, bottomLeadingCorner: Edge.Corner.Style) {
+        self.init(topLeadingCorner: topLeadingCorner, topTrailingCorner: uniformTrailingCorners, bottomLeadingCorner: bottomLeadingCorner, bottomTrailingCorner: uniformTrailingCorners)
+        uniformEdges = [.trailing]
+    }
 
     public init(corners: Edge.Corner.Style = .concentric, isUniform: Bool = false) {
         self.corners = RoundedRectangularShapeCorners(all: corners)
@@ -660,9 +679,13 @@ public struct ConcentricRectangle: Shape {
         let left = frame.minX - container.frame.minX, right = container.frame.maxX - frame.maxX
         let top = frame.minY - container.frame.minY, bottom = container.frame.maxY - frame.maxY
         let leading = direction == .rightToLeft ? right : left, trailing = direction == .rightToLeft ? left : right
-        let values = (radius(.topLeading, distances: (leading, top)), radius(.topTrailing, distances: (trailing, top)),
+        var values = (radius(.topLeading, distances: (leading, top)), radius(.topTrailing, distances: (trailing, top)),
                       radius(.bottomLeading, distances: (leading, bottom)), radius(.bottomTrailing, distances: (trailing, bottom)))
         let rect = CGRect(origin: .zero, size: geometry.size)
+        if uniformEdges.contains(.top) { values.0 = max(values.0, values.1); values.1 = values.0 }
+        if uniformEdges.contains(.bottom) { values.2 = max(values.2, values.3); values.3 = values.2 }
+        if uniformEdges.contains(.leading) { values.0 = max(values.0, values.2); values.2 = values.0 }
+        if uniformEdges.contains(.trailing) { values.1 = max(values.1, values.3); values.3 = values.1 }
         let path = path(in: rect, radii: values)
         guard direction == .rightToLeft else { return path }
         return path.applying(CGAffineTransform(a: -1, b: 0, c: 0, d: 1, tx: rect.width, ty: 0))

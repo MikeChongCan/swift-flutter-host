@@ -114,11 +114,11 @@ extension Picker: _MenuItemsConvertible {
         let (title, image) = MenuItems.title(of: label)
         // Options: tagged content views.
         var options: [MenuItem] = []
-        let binding = selection
+        let context = selectionContext
         for (tag, view) in _taggedViews(content) {
             let (optionTitle, _) = MenuItems.title(of: view)
-            let value = tag.base as? SelectionValue
-            options.append(.toggle(title: optionTitle, isOn: value.map { $0 == binding.wrappedValue } ?? false, shortcut: nil, isEnabled: environment.isEnabled, set: { _ in if let value { binding.wrappedValue = value } }))
+            options.append(.toggle(title: optionTitle, isOn: context.isSelected(tag), shortcut: nil,
+                                   isEnabled: environment.isEnabled && !selections.isEmpty, set: { _ in context.select(tag) }))
         }
         items.append(.submenu(title: title, systemImage: image, items: options))
     }
