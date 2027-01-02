@@ -1,5 +1,7 @@
 """Exercise startup against the installed Swift runtime in a Windows developer shell."""
+import ctypes
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -25,6 +27,19 @@ class WindowsTimeZoneTest(unittest.TestCase):
                             backend / "WindowsFormatterZones.swift", source.with_suffix(".swift"), "zone_driver.obj",
                             "-Xlinker", "user32.lib", "-Xlinker", "advapi32.lib", "-o", "windows_time_zone_test.exe"],
                            cwd=work, check=True)
+            # A path that needs a short name on a Western Windows installation.
+            nested = work / "時区"
+            folder = nested / "swift-host-tz"
+            shutil.copytree(work / "swift-host-tz", folder)
+            exe = shutil.copy2(work / "windows_time_zone_test.exe", nested)
+            short = ctypes.create_unicode_buffer(32768)
+            ctypes.windll.kernel32.GetShortPathNameW(str(folder), short, len(short))
+            if any(p and p.encode("mbcs", "replace").decode("mbcs") == p for p in (str(folder), short.value)):
+                subprocess.run([exe, version], check=True, timeout=20)
+            else:
+                # Volumes with no 8.3 names may have no usable ANSI spelling.
+                result = subprocess.run([exe, version], capture_output=True, timeout=20)
+                self.assertIn(b"cannot read the Windows path", result.stderr)
             for args in ([], ["TZ"], ["TZFILE"], ["incomplete"]):
                 if args == ["incomplete"]:
                     (work / "swift-host-tz/metaZones.res").unlink()

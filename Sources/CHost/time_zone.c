@@ -64,6 +64,16 @@ static map_zone_fn map_zone;
 static char selected[128];
 static void (*on_change)(int32_t);
 
+// Swift ICU on Win32 uses getenv followed by CreateFileA. A successful
+// _wputenv_s can still leave a different path in the narrow environment.
+static bool set_rules_directory(const WCHAR *directory) {
+    if (_wputenv_s(L"ICU_TIMEZONE_FILES_DIR", directory)) return false;
+    const char *path = getenv("ICU_TIMEZONE_FILES_DIR");
+    WCHAR actual[32768];
+    return path && MultiByteToWideChar(CP_ACP, 0, path, -1, actual, _countof(actual)) &&
+        wcscmp(actual, directory) == 0;
+}
+
 static void prepare_rules(HMODULE icu) {
     if (getenv("ICU_TIMEZONE_FILES_DIR")) return; // An explicit caller override.
     WCHAR file[32768];
@@ -92,9 +102,17 @@ static void prepare_rules(HMODULE icu) {
         fclose(manifest);
     }
     *end = 0;
-    if (!pin[0] || _wputenv_s(L"ICU_TIMEZONE_FILES_DIR", file)) {
+    if (!pin[0]) {
         sf_log("error: missing swift-host-tz beside the executable. Rebuild the Windows app with its time zone rules");
         return;
+    }
+    if (!set_rules_directory(file)) {
+        DWORD count = GetShortPathNameW(file, file, _countof(file));
+        if (!count || count >= _countof(file) || !set_rules_directory(file)) {
+            _wputenv_s(L"ICU_TIMEZONE_FILES_DIR", L"");
+            sf_log("error: Swift ICU cannot read the Windows path to swift-host-tz. Move the app to a folder with an ASCII path");
+            return;
+        }
     }
     // ICU caches the directory on its first lookup, including a Windows key lookup.
     version_fn version = (version_fn)GetProcAddress(icu, "swift_ucal_getTZDataVersion");
@@ -103,7 +121,7 @@ static void prepare_rules(HMODULE icu) {
     if (error > 0 || !actual || strcmp(actual, pin)) {
         char line[196];
         snprintf(line, sizeof line, "error: Swift loaded time zone rules %s, expected %s from swift-host-tz",
-                 actual ? actual : "(unknown)", pin);
+                 actual && actual[0] ? actual : "(unknown)", pin);
         sf_log(line);
     }
 }

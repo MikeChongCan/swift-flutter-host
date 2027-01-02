@@ -68,7 +68,9 @@ in the tools job.
 
 ## Time zones
 
-Keep `swift-host-tz` beside the executable when distributing the app. The host maps
+Keep `swift-host-tz` beside the executable when distributing the app. If Swift ICU
+cannot read the path even with a Windows short name, the host logs an error.
+Move the app to a folder with an ASCII path in that case. The host maps
 `TimeZoneKeyName` using the Windows home territory, with the global entry as fallback.
 It follows changes while the app runs. A caller’s `TZFILE` or `TZ` takes precedence.
 
