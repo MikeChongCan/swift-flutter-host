@@ -3,7 +3,11 @@ import Combine
 import Foundation
 import LocalData
 import LocalDataUI
+#if canImport(_SwiftUICore)
+import _SwiftUICore
+#else
 import SwiftUI
+#endif
 import XCTest
 
 private struct Named: LocalRecord {
