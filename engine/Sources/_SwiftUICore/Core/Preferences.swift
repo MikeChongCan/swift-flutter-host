@@ -313,6 +313,7 @@ public struct Anchor<Value>: @unchecked Sendable {
     let value: Value
 
     public struct Source: @unchecked Sendable {
+        var isBounds = false
         let resolve: @MainActor (ViewGeometry) -> Value
     }
 }
@@ -321,7 +322,7 @@ extension Anchor: Equatable where Value: Equatable {}
 extension Anchor: Hashable where Value: Hashable {}
 
 extension Anchor.Source where Value == CGRect {
-    public static var bounds: Anchor<CGRect>.Source { Anchor<CGRect>.Source { $0.frame } }
+    public static var bounds: Anchor<CGRect>.Source { Anchor<CGRect>.Source(isBounds: true) { $0.frame } }
     public static func rect(_ r: CGRect) -> Anchor<CGRect>.Source {
         Anchor<CGRect>.Source { CGRect(origin: CGPoint(x: $0.origin.x + r.minX, y: $0.origin.y + r.minY), size: r.size) }
     }

@@ -73,6 +73,15 @@ void main() {
     expect(library.events[index - 1], 'stylusPose 1 1032.0 ${-math.pi / 2} ${math.pi / 2}');
   });
 
+  testWidgets('an explicit all-device mask keeps the kind for filtered child taps', (tester) async {
+    await show(tester, flags: 9, inputs: 15);
+    final pen = await tester.startGesture(point, pointer: 4, kind: PointerDeviceKind.stylus);
+    await pen.up();
+    expect(samples(), ['pointerSample 1 1032.0 80.0 30.0']);
+    expect(library.events, contains('gesture 1 -42.0 80.0 30.0'));
+    expect(library.events.where((e) => e.startsWith('gesture 1 -40.0')), isEmpty);
+  });
+
   testWidgets('filtered taps and holds never take an excluded device from a button', (tester) async {
     await show(tester, flags: 9, inputs: 8, hold: 0.25);
     await tester.tapAt(point);

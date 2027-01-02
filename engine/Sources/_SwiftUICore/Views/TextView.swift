@@ -45,6 +45,7 @@ extension Text: View {
         var actions = RenderActions()
         actions.openURL = { url in AnyAttribute.withoutDependencies { environment.value.openURL(url) } }
         let geometry = inputs.geometry, services = inputs.services
+        let fontGeneration = inputs.host.fontGeneration
         inputs.makeLeafPlatformNode(actions: actions) {
             var text = resolved.value
             let env = environment.value
@@ -55,6 +56,7 @@ extension Text: View {
             guard let renderer = env.textRenderer, !text.isRedacted else { return .text(text) }
             let size = geometry.value.size
             guard size.width > 0, size.height > 0 else { return .text(text) }
+            _ = fontGeneration.value
             guard let measurement = services.textLayout(text, size: size) else {
                 backend.reportUnsupported("textRenderer: layout measurements are unavailable", path: path)
                 return .text(text)
@@ -71,7 +73,7 @@ extension Text: View {
         // the layout-relevant part: a color change never invalidates the parent's layout.
         let tracer = inputs.tracer
         let layout = inputs.makeLayoutAttribute {
-            TextLayoutComputer(text: resolved.value, services: services,
+            TextLayoutComputer(text: resolved.value, services: services, fontGeneration: fontGeneration.value,
                                scale: services.measuresTextInPixels ? environment.value.displayScale : nil,
                                renderer: environment.value.textRenderer, path: path, tracer: tracer)
         }
@@ -83,12 +85,14 @@ final class TextLayoutComputer: LayoutComputer {
     let text: ResolvedText
     unowned let services: any PlatformServices
 
+    private let fontGeneration: Int
     private let scale: CGFloat?
     private let renderer: AnyTextRenderer?
 
-    init(text: ResolvedText, services: any PlatformServices, scale: CGFloat?, renderer: AnyTextRenderer? = nil,
+    init(text: ResolvedText, services: any PlatformServices, fontGeneration: Int = 0, scale: CGFloat?, renderer: AnyTextRenderer? = nil,
          path: ViewPath, tracer: UpdateTracer) {
         self.text = text
+        self.fontGeneration = fontGeneration
         self.scale = scale
         self.services = services
         self.renderer = renderer
@@ -252,7 +256,7 @@ final class TextLayoutComputer: LayoutComputer {
 
     override func isEquivalent(to other: LayoutComputer) -> Bool {
         guard let other = other as? TextLayoutComputer else { return false }
-        return other.scale == scale && other.text.layoutKey == text.layoutKey
+        return other.fontGeneration == fontGeneration && other.scale == scale && other.text.layoutKey == text.layoutKey
             && other.renderer === renderer && (scale == nil || other.text.minimumLines == text.minimumLines)
     }
 }

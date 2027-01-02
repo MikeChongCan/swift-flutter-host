@@ -63,6 +63,35 @@ extension SessionTests {
         #expect(taps == 1 && finishes == 1)
     }
 
+    @Test func combinedTapsPreserveTheDeviceForFilteredChildren() throws {
+        var pencil = 0, all = 0
+        let gesture = TapGesture(inputKinds: .pencil).onEnded { pencil += 1 }
+            .simultaneously(with: TapGesture().onEnded { all += 1 })
+        let host = session(Color.red.gesture(gesture))
+        let batch = frame(host, 100)
+        #expect(batch.reports.isEmpty)
+        let id = try #require(batch.inputKinds.first { $0.value == 15 }?.key)
+        for kind in [0, 2] {
+            host.handle(.pointerSample, node: id, a: Double(256 | (kind << 2)), b: 7, c: 4)
+            host.handle(.accessibilityAction, node: id, a: -42, b: 7, c: 4)
+        }
+        #expect(pencil == 1 && all == 2)
+    }
+
+    @Test func aTimedHoldPassesItsDeviceToTheNextGesture() throws {
+        var pencil = 0
+        let gesture = LongPressGesture(minimumDuration: 0.2)
+            .sequenced(before: TapGesture(inputKinds: .pencil).onEnded { pencil += 1 })
+        let host = session(Color.red.gesture(gesture))
+        let id = try #require(frame(host, 100).inputKinds.first { $0.value == 15 }?.key)
+        for kind in [0, 2] {
+            host.handle(.pointerSample, node: id, a: Double(256 | (kind << 2)), b: 7, c: 4)
+            host.handle(.accessibilityAction, node: id, a: -44, b: 7, c: 4)
+            host.handle(.accessibilityAction, node: id, a: -42, b: 7, c: 4)
+        }
+        #expect(pencil == 1)
+    }
+
     @Test func spatialInputFilteredTapAndLongPressAreDeliveredOnce() throws {
         var points = [CGPoint](), events = [String]()
         let host = session(Color.red

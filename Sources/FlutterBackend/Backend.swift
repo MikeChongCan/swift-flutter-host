@@ -71,7 +71,7 @@ public final class FlutterBackend: RenderBackend {
 
     private var nextID: Int32 = 1
     private var glassTokens = GlassWireTokens()
-    private var operations = ByteWriter()
+    private var operations = ByteWriter.batchStart
     private var operationCount: UInt32 = 0
     private struct WeakNode { weak var node: SceneNode? }
     private var scheme: ColorScheme?
@@ -192,8 +192,15 @@ public final class FlutterBackend: RenderBackend {
             begin(.localTransfer, view.id)
             operations.u8(roles)
         }
-        writeContent(of: view, node: node)
-        setFrame(of: view, node: node)
+        // A new scene node is already an empty container at the zero rect.
+        // Updates must still send either default to clear a previous value.
+        switch (view.kind, node.content) {
+        case (.container, .empty), (.container, .effect(.group)):
+            break
+        default:
+            writeContent(of: view, node: node)
+        }
+        if node.frame != .zero { setFrame(of: view, node: node) }
         if !node.presentation.isIdentity { setPresentation(of: view, node: node) }
         return view
     }
@@ -625,9 +632,9 @@ public final class FlutterBackend: RenderBackend {
                     report("SpatialEventGesture: combine timed or pinch recognizers using a separate simultaneousGesture", node)
                 }
             }
-            if touch.inputKinds != .all {
+            if touch.needsInputKind {
                 flags |= 128
-                if touch.inputKinds.contains(.indirectTouch) {
+                if touch.inputKinds != .all && touch.inputKinds.contains(.indirectTouch) {
                     report("indirectTouch: trackpad scroll and pan signals provide no individual touch contacts", node)
                 }
             }
@@ -941,7 +948,10 @@ public final class FlutterBackend: RenderBackend {
 
     public func setFrame(of view: AnyObject, node: RenderNode) {
         begin(.frame, (view as! SceneNode).id)
-        for value in [node.frame.minX, node.frame.minY, node.frame.width, node.frame.height] { operations.f32(value) }
+        operations.f32(node.frame.minX)
+        operations.f32(node.frame.minY)
+        operations.f32(node.frame.width)
+        operations.f32(node.frame.height)
     }
 
     public func setChildren(of view: AnyObject, node: RenderNode, to children: [AnyObject]) {
@@ -1092,13 +1102,13 @@ public final class FlutterBackend: RenderBackend {
     func takeServices(session: Int32, frame: UInt32) -> [UInt8]? {
         guard hasServices else { return nil }
         defer { services = [] }
-        var operations = ByteWriter()
+        var operations = ByteWriter.batchStart
         for service in services {
             operations.u8(Wire.Op.service.rawValue)
             operations.integer(Int32(0))
             service.write(to: &operations)
         }
-        return Self.batch(operations, count: UInt32(services.count), session: session, frame: frame)
+        return operations.finishBatch(count: UInt32(services.count), session: session, frame: frame)
     }
 
     // MARK: Not there yet. The protocol's own versions do nothing without a word.
@@ -1195,22 +1205,10 @@ public final class FlutterBackend: RenderBackend {
         newReports = []
         guard operationCount > 0 else { return nil }
         defer {
-            operations.removeAll()
+            operations = .batchStart
             operationCount = 0
         }
-        return Self.batch(operations, count: operationCount, session: session, frame: frame)
-    }
-
-    private static func batch(_ operations: ByteWriter, count: UInt32, session: Int32, frame: UInt32) -> [UInt8] {
-        var batch = ByteWriter()
-        batch.integer(Wire.magic)
-        batch.integer(Wire.major)
-        batch.integer(Wire.minor)
-        batch.integer(session)
-        batch.integer(frame)
-        batch.integer(UInt32(Wire.headerLength + operations.count))
-        batch.integer(count)
-        return batch.bytes + operations.bytes
+        return operations.finishBatch(count: operationCount, session: session, frame: frame)
     }
 
     // MARK: Sizes
@@ -1227,7 +1225,9 @@ public final class FlutterBackend: RenderBackend {
         var text: ResolvedText
         init(_ text: ResolvedText) {
             self.text = text._withoutRendererMetadata()
-            // The colour does not change the layout.
+            // Reserved lines are applied to the measured height in Swift.
+            // Neither they nor the foreground are part of paragraph sizing.
+            self.text.minimumLines = nil
             self.text.color = Color.Resolved(red: 0, green: 0, blue: 0)
         }
         func hash(into hasher: inout Hasher) {
@@ -1271,7 +1271,8 @@ public final class FlutterBackend: RenderBackend {
 
     /// Layouts ask for one text with many widths. All that are at least as wide as the text without a limit have that text's size.
     private func size(_ text: ResolvedText, width: CGFloat?) -> TextSize {
-        guard let width, width.isFinite else { return ideal(text) ?? TextSize() }
+        guard let proposed = width, proposed.isFinite else { return ideal(text) ?? TextSize() }
+        let width = max(0, proposed)
         let known = sizes(of: text)
         // With negative tracking the start of a line can be wider than the whole line, so it can still break.
         if text.tracking >= 0 && !text.runs.contains(where: { $0.tracking < 0 }) {
@@ -1280,7 +1281,7 @@ public final class FlutterBackend: RenderBackend {
             if width >= ideal.width - 0.01 { return ideal }
         }
         if let size = known.limited.first(where: { $0.width == width })?.size { return size }
-        guard let size = measure(text, width: max(0, width)) else { return TextSize() }
+        guard let size = measure(text, width: width) else { return TextSize() }
         if known.limited.count >= 16 { known.limited.removeFirst() }
         known.limited.append((width, size))
         return size
@@ -1408,6 +1409,7 @@ struct TextSize {
 struct TextEnvironment: Hashable {
     var pixelRatio: CGFloat = 1
     var locale = ""
+    var dynamicTypeSize = DynamicTypeSize.large
     var isRightToLeft = false
     /// Goes up when Flutter has loaded another font.
     var fontGeneration = 0

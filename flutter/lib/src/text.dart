@@ -1004,6 +1004,14 @@ ui.Paragraph? _lastParagraph;
 /// The native measurement callback shares one cached paragraph in this isolate.
 int get sharedMeasureLayouts => _lastParagraph == null ? 0 : 1;
 
+/// A font may load without changing any of the bytes from Swift.
+void clearMeasurementCache() {
+  _lastParagraph?.dispose();
+  _lastParagraph = null;
+  _lastText = null;
+  _lastBytes = Uint8List(0);
+}
+
 ui.Paragraph _paragraph(Uint8List bytes) {
   final last = _lastParagraph;
   if (last != null && listEquals(bytes, _lastBytes)) return last;

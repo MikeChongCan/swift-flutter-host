@@ -59,6 +59,7 @@ private struct BreadEditor: View {
 
 private struct HomePage: View {
     let half: Bool
+    var plain = false
     var rows = 0
     var includesDate = true
     @State private var editing = false
@@ -72,7 +73,8 @@ private struct HomePage: View {
             .navigationTitle("Home")
             .sheet(isPresented: $editing) {
                 let editor = BreadEditor(rows: rows, includesDate: includesDate)
-                if half { editor.presentationDetents([.medium, .large]) }
+                if plain { Text("Edit Task") }
+                else if half { editor.presentationDetents([.medium, .large]) }
                 else { editor }
             }
         }
@@ -82,17 +84,29 @@ private struct HomePage: View {
 extension SessionTests {
     @Test(arguments: [false, true])
     func largeFormMountsOnlyVisibleRows(includesDate: Bool) throws {
+        let home = HomePage(half: false, rows: 512, includesDate: includesDate)
+        try checkOpening(home, name: "form date=\(includesDate)")
+    }
+
+    @Test(arguments: ["sheet", "sheet-no-date", "sheet-plain"])
+    func profileEditorMount(mode: String) throws {
+        let home = HomePage(half: false, plain: mode == "sheet-plain", includesDate: mode == "sheet")
+        try checkOpening(home, name: mode)
+    }
+
+    private func checkOpening(_ page: HomePage, name: String) throws {
         let size = CGSize(width: 402, height: 874)
         let meter = FixedText()
         let profiling = ProcessInfo.processInfo.environment["GATE3_PROFILE"] == "1"
         for run in 1...(profiling ? 6 : 1) {
             let host = Session(id: 1, measurer: meter, size: size, pixelRatio: 3, time: 100, phase: .active) {
-                ViewGraph(rootView: HomePage(half: false, rows: 512, includesDate: includesDate), backend: $0)
+                ViewGraph(rootView: page, backend: $0)
             }
             defer { host.tearDown() }
             host.frame(time: 100, size: size, pixelRatio: 3)
             let open = try #require(Batch(host.takeBatch() ?? []).buttons.first)
             meter.count = 0
+            meter.widths.removeAll(keepingCapacity: true)
             host.graph.tracer.resetCounters()
             let sequence = host.graph.updateSequence
             host.handle(.primary, node: open, a: 0)
@@ -104,17 +118,33 @@ extension SessionTests {
             let passes = host.graph.updateSequence - sequence
             let counts = host.graph.tracer.counters
             if profiling {
-                print("GATE G3 info form date=\(includesDate) run=\(run) native=\(elapsed) passes=\(passes) bodies=\(counts[.body]) placements=\(counts[.placement]) text=\(meter.count) bytes=\(bytes.count)")
+                print("GATE G3 info \(name) run=\(run) native=\(elapsed) passes=\(passes) bodies=\(counts[.body]) sizes=\(counts[.sizeThatFits]) placements=\(counts[.placement]) text=\(meter.count) bytes=\(bytes.count) zeroWidths=\(meter.widths.filter { $0 == 0 }.count)")
             }
-            #expect(batch.fields.count == 2)
-            #expect(batch.sheetExpansion.keys.count == 1)
-            // The discarded initial rows caused 37 text measurements and
-            // over 300 placements in the form with the date picker.
-            #expect(meter.count <= (includesDate ? 33 : 27))
-            #expect(counts[.placement] < 270)
-            let options = Set(batch.texts.values.filter { $0.hasPrefix("Option ") })
-            #expect(options.contains("Option 0"))
-            #expect(options.count < 25)
+            #expect(batch.sheetExpansion.count == 1)
+            #expect(batch.fields.count == (page.plain ? 0 : 2))
+            // Keep the work bounded independently of machine speed. Text
+            // and wire limits allow localized variations of the date labels.
+            let budget: (bodies: Int, sizes: Int, placements: Int, text: Int, bytes: Int)
+            switch (page.plain, page.rows > 0, page.includesDate) {
+            case (true, _, _): budget = (11, 30, 13, 1, 1_640)
+            case (false, false, false): budget = (77, 475, 162, 16, 16_450)
+            case (false, false, true): budget = (90, 550, 177, 21, 18_550)
+            case (false, true, false): budget = (94, 557, 212, 24, 18_900)
+            case (false, true, true): budget = (105, 622, 221, 28, 20_600)
+            }
+            #expect(passes <= 3)
+            #expect(counts[.body] <= budget.bodies)
+            #expect(counts[.sizeThatFits] <= budget.sizes)
+            #expect(counts[.placement] <= budget.placements)
+            #expect(meter.count <= budget.text)
+            #expect(bytes.count <= budget.bytes)
+            // Only the two menu pickers need zero-width paragraph layouts.
+            #expect(meter.widths.filter { $0 == 0 }.count <= 2)
+            if page.rows > 0 {
+                let options = Set(batch.texts.values.filter { $0.hasPrefix("Option ") })
+                #expect(options.contains("Option 0"))
+                #expect(options.count < 25)
+            }
         }
     }
 
@@ -162,6 +192,9 @@ extension SessionTests {
             switch index {
             case 0: button = try #require(batch.buttons.first)
             case 1, 73:
+                if index == 73 { #expect(meter.count == 0) }
+                #expect(counts[.placement] <= (half ? 304 : 177))
+                #expect(counts[.sizeThatFits] <= (half ? 611 : 550))
                 #expect(Set(batch.fields).count == 2)
                 sheet = try #require(batch.sheetExpansion.keys.first)
                 travel = batch.presentationY[sheet] ?? 0

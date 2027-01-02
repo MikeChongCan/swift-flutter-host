@@ -147,7 +147,25 @@ struct ByteWriter {
     private(set) var bytes: [UInt8] = []
 
     var count: Int { bytes.count }
-    mutating func removeAll() { bytes.removeAll(keepingCapacity: true) }
+
+    // Encode directly behind the header. On a mount the payload can be
+    // thousands of operations, and the caller needs ownership of the bytes.
+    static let batchStart: ByteWriter = {
+        var writer = ByteWriter()
+        writer.integer(Wire.magic)
+        writer.integer(Wire.major)
+        writer.integer(Wire.minor)
+        writer.bytes.append(contentsOf: repeatElement(0, count: Wire.headerLength - writer.count))
+        return writer
+    }()
+
+    mutating func finishBatch(count: UInt32, session: Int32, frame: UInt32) -> [UInt8] {
+        overwrite(UInt32(bitPattern: session), at: 8)
+        overwrite(frame, at: 12)
+        overwrite(UInt32(bytes.count), at: 16)
+        overwrite(count, at: 20)
+        return bytes
+    }
 
     mutating func integer<T: FixedWidthInteger>(_ value: T) {
         withUnsafeBytes(of: value.littleEndian) { bytes.append(contentsOf: $0) }

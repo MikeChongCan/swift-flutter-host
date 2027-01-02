@@ -109,6 +109,10 @@ class FakeLibrary implements NativeLibrary {
   };
   @override
   Pointer<NativeRecord> Function(int, int, int, double, double, double, Pointer<Uint8>, int) get event => (session, node, event, a, b, c, data, length) {
+    if (event == -77) {
+      events.add('fontsChanged $session');
+      return _answer();
+    }
     if (event == -76) {
       events.add('screen $session ${utf8.decode(data.asTypedList(length))}');
       return _answer();

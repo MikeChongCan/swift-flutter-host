@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ffi' show nullptr;
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
@@ -8,7 +9,7 @@ import 'package:flutter/gestures.dart';
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart' show AdaptiveTextSelectionToolbar, MaterialLocalizations, materialTextSelectionHandleControls;
 import 'package:flutter_localizations/flutter_localizations.dart';
-import 'package:flutter/rendering.dart' show BackdropFilterLayer, BoxParentData, ContainerLayer, Layer, LayerHandle, OffsetLayer, PictureLayer, PipelineOwner, RenderProxyBox, RenderShiftedBox, RenderStack;
+import 'package:flutter/rendering.dart' show BackdropFilterLayer, BoxHitTestResult, BoxParentData, ContainerLayer, Layer, LayerHandle, OffsetLayer, PictureLayer, PipelineOwner, RenderProxyBox, RenderShiftedBox, RenderStack;
 import 'package:flutter/services.dart' show LogicalKeyboardKey, SystemUiOverlayStyle, TextCapitalization, TextInputAction;
 import 'package:flutter/widgets.dart';
 
@@ -25,7 +26,7 @@ import 'scene.dart';
 import 'scroll.dart';
 import 'semantics.dart';
 import 'system_gestures.dart';
-import 'text.dart' show paintedBaseline;
+import 'text.dart' show clearMeasurementCache, paintedBaseline;
 import 'text_selection.dart';
 
 /// Shows the host's scene, including its scroll views and text fields.
@@ -52,10 +53,28 @@ class _SwiftViewState extends State<SwiftView> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    PaintingBinding.instance.systemFonts.addListener(_fontsChanged);
+  }
+
+  void _fontsChanged() {
+    clearMeasurementCache();
+    final host = widget.host;
+    host.scene.fontsChanged();
+    // Session.Event.fontsChanged. Use the host queue even if the binding
+    // reports a new font while applying a batch.
+    host.perform((session) => host.native.event(session, 0, -77, 0, 0, 0, nullptr, 0));
+    setState(() {});
   }
 
   @override
+  void didChangeMetrics() => clearMeasurementCache();
+
+  @override
+  void didChangeTextScaleFactor() => clearMeasurementCache();
+
+  @override
   void didChangeLocales(List<Locale>? locales) {
+    clearMeasurementCache();
     // The window's fallback Directionality and Localizations wrap the scene listener.
     setState(() {});
   }
@@ -77,6 +96,7 @@ class _SwiftViewState extends State<SwiftView> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    PaintingBinding.instance.systemFonts.removeListener(_fontsChanged);
     WidgetsBinding.instance.removeObserver(this);
     widget.host.setStandaloneView(false, owner: this);
     _focusedButton?.dispose();
@@ -338,6 +358,12 @@ class _RenderSceneCanvas extends RenderStack {
   Color? background;
   final _glass = <SceneNode, _GlassImage>{};
 
+  // A slide moves retained layers every vsync. Keep that paint local to
+  // the canvas, including the first step when scrollbars settle. updateScene
+  // marks compositing bits dirty when the sheet enters or leaves this mode.
+  @override
+  bool get isRepaintBoundary => _slide != null;
+
   @override
   bool get alwaysNeedsCompositing => _hasGlass || _hasGlassViews || _slide != null;
 
@@ -517,6 +543,13 @@ class _RenderSceneCanvas extends RenderStack {
       background: background,
       splitSheet: slide == null ? null : () {
         finish();
+        // The stationary page ends exactly at the moving card. Capture
+        // before splitting so the ancestor clips need only be restored once.
+        if (slide.sheetGlassRadius != null && !slide.frame.isEmpty && page != null && page.recording) {
+          used.add(slide);
+          _backdrop = (_glass[slide] ??= _GlassImage()).resolve(page);
+          page.useLiveBackdrop();
+        }
         (context as _SliceContext).end();
         nextSlice();
       },
@@ -541,14 +574,6 @@ class _RenderSceneCanvas extends RenderStack {
       paintBackdrop: !_hasGlass ? null : (node) {
         finish();
         remaining--;
-        if (node == slide) {
-          if (page != null && page.recording) {
-            used.add(node);
-            _backdrop = (_glass[node] ??= _GlassImage()).resolve(page);
-            page.useLiveBackdrop();
-          }
-          return;
-        }
         final clip = _glassClip(node);
         if (clip == null) return;
         if (page != null && page.recording) {
@@ -804,43 +829,62 @@ class _Placed extends SingleChildRenderObjectWidget {
   factory _Placed(Scene scene, SceneNode node, {Key? key, required bool Function(Offset) accepts, required Widget child}) {
     final sheet = scene.movingSheet;
     final shift = _sheetShift(node, sheet);
-    return _Placed._(node, shift, key: key, accepts: (point) => accepts(point + _sheetShift(node, sheet)), child: child);
+    final areas = node.widgetClips;
+    // Both clip slots stay present so an editor keeps its state when a
+    // clip appears or disappears. Neither depends on the widget context.
+    Widget clipped(Path? path, Clip mode, Widget child) {
+      final clipper = path == null ? null : _Area(shift == Offset.zero ? path : path.shift(-shift));
+      return ClipPath(clipper: clipper, clipBehavior: path == null ? Clip.none : mode, child: child);
+    }
+    final box = CustomSingleChildLayout(
+      delegate: _NodeSize(node.frame.size),
+      child: Transform(
+        transform: shift == Offset.zero ? node.toScene : (Matrix4.translationValues(0, -shift.dy, 0)..multiply(node.toScene)),
+        child: Opacity(opacity: node.visibleOpacity, child: child),
+      ),
+    );
+    return _Placed._(
+      node.id,
+      (point) => accepts(point + _sheetShift(node, sheet)),
+      key: key,
+      child: clipped(areas.$1, Clip.antiAlias, clipped(areas.$2, Clip.hardEdge, box)),
+    );
   }
 
-  _Placed._(SceneNode node, Offset shift, {super.key, required bool Function(Offset) accepts, required Widget child})
-    : id = node.id,
-      super(
-        child: PassOn(
-          accepts: accepts,
-          child: _Clipped(
-            node.widgetClips, shift,
-            child: Stack(
-              clipBehavior: Clip.none,
-              children: [
-                Positioned(
-                  left: 0,
-                  top: 0,
-                  width: node.frame.width,
-                  height: node.frame.height,
-                  child: Transform(
-                    transform: shift == Offset.zero ? node.toScene : (Matrix4.translationValues(0, -shift.dy, 0)..multiply(node.toScene)),
-                    child: Opacity(opacity: node.visibleOpacity, child: child),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      );
+  const _Placed._(this.id, this.accepts, {super.key, required super.child});
   final int id;
+  final bool Function(Offset) accepts;
 
   @override
-  _RenderPlaced createRenderObject(BuildContext context) => _RenderPlaced(id);
+  _RenderPlaced createRenderObject(BuildContext context) => _RenderPlaced(id, accepts);
+
+  @override
+  void updateRenderObject(BuildContext context, _RenderPlaced renderObject) => renderObject.accepts = accepts;
+}
+
+/// The viewport stays full size. The transform places one fixed-size child.
+class _NodeSize extends SingleChildLayoutDelegate {
+  const _NodeSize(this.size);
+  final Size size;
+
+  @override
+  BoxConstraints getConstraintsForChild(BoxConstraints constraints) => BoxConstraints.tight(size);
+
+  @override
+  bool shouldRelayout(_NodeSize oldDelegate) => oldDelegate.size != size;
 }
 
 class _RenderPlaced extends RenderProxyBox {
-  _RenderPlaced(this.id);
+  _RenderPlaced(this.id, this.accepts);
   final int id;
+  bool Function(Offset) accepts;
+
+  // As in PassOn, let the gesture arena see scrolls behind the editor.
+  @override
+  bool hitTest(BoxHitTestResult result, {required Offset position}) {
+    if (accepts(position)) super.hitTest(result, position: position);
+    return false;
+  }
 }
 
 /// Sends the taps of the painted buttons to Swift, and shows which one is held.
@@ -946,23 +990,6 @@ class _UnsupportedBannerState extends State<UnsupportedBanner> {
         ),
       ),
     );
-  }
-}
-
-/// Cuts its child to an area of the scene, also for touches. Without an area it does nothing, but it is there, so the child keeps its state.
-class _Clipped extends StatelessWidget {
-  const _Clipped(this.areas, this.shift, {required this.child});
-  final (Path?, Path?) areas;
-  final Offset shift;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
-    Widget clipped(Path? path, Clip mode, Widget child) {
-      final clipper = path == null ? null : _Area(shift == Offset.zero ? path : path.shift(-shift));
-      return ClipPath(clipper: clipper, clipBehavior: path == null ? Clip.none : mode, child: child);
-    }
-    return clipped(areas.$1, Clip.antiAlias, clipped(areas.$2, Clip.hardEdge, child));
   }
 }
 

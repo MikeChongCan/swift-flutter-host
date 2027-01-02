@@ -283,6 +283,8 @@ public class AnyAttribute {
             }
         }
         let old = inputs
+        let oldMark = graph.nextStamp()
+        for edge in old { edge.attribute.mark = oldMark }
         // Copied, never taken over: an array made of the whole stack would share the stack's buffer, which the next
         // line then leaves to this attribute (with room for the longest list of reads so far) and makes anew.
         // A loop: a slice and two closures cost more than the few reads.
@@ -290,20 +292,19 @@ public class AnyAttribute {
         inputs.reserveCapacity(count)
         var read = base
         while read < base + count {
-            inputs.append(graph.readStack[read])
+            let edge = graph.readStack[read]
+            inputs.append(edge)
+            // On mount almost every rule takes this path. Attach the reverse
+            // edge while copying, once even when a nested rule read the same
+            // input. Destroyed inputs must not acquire unretained outputs.
+            let input = edge.attribute
+            if input.mark != oldMark && !input.isDestroyed {
+                input.mark = oldMark
+                input.outputs.append(.passUnretained(self))
+            }
             read += 1
         }
         graph.readStack.removeLast(count)
-        // New inputs that were not inputs before gain this output (once, even when read twice). A destroyed
-        // input gains none: this attribute's own destruction skips destroyed inputs, so the output would
-        // outlive it there, and a later dirty propagation through the input would reach a freed attribute.
-        let oldMark = graph.nextStamp()
-        for edge in old { edge.attribute.mark = oldMark }
-        for edge in inputs where edge.attribute.mark != oldMark {
-            edge.attribute.mark = oldMark
-            if edge.attribute.flags.contains(.destroyed) { continue }
-            edge.attribute.outputs.append(.passUnretained(self))
-        }
         // Old inputs that are no longer read lose it.
         if old.isEmpty { return }
         let newMark = graph.nextStamp()

@@ -231,11 +231,13 @@ struct _PhoneListRow: ViewModifier {
         // branches here would replace the field and lose its input session.
         let margins = row.sectionMargins
         let defaults = row.outerMargins
-        let bottom = row.role == .row && end && row.position.next != .footer ? sectionBottom(default: 0) : 0
+        // The row gap and the final section inset are mutually exclusive.
+        // Both sit outside the clipped cell.
+        let bottom = end ? (row.position.next == .footer ? 0 : sectionBottom(default: 0)) : row.rowSpacing ?? 0
         return sectionElement(content).padding(EdgeInsets(
             top: row.role == .row ? firstGap : 0,
             leading: margins.leading.map { $0 - defaults.leading } ?? 0,
-            bottom: bottom,
+            bottom: row.role == .row ? bottom : 0,
             trailing: margins.trailing.map { $0 - defaults.trailing } ?? 0
         ))
     }
@@ -254,9 +256,10 @@ struct _PhoneListRow: ViewModifier {
             content
                 .font(.system(size: 13 * typeSize._scale))
                 .foregroundStyle(.secondary)
-                .padding(.horizontal, row.style.rowInsets.leading)
-                .padding(.top, grouped ? PhoneMetrics.footerTop : 4)
-                .padding(.bottom, sectionBottom(default: grouped ? PhoneMetrics.footerBottom : 0))
+                .padding(EdgeInsets(top: grouped ? PhoneMetrics.footerTop : 4,
+                                    leading: row.style.rowInsets.leading,
+                                    bottom: sectionBottom(default: grouped ? PhoneMetrics.footerBottom : 0),
+                                    trailing: row.style.rowInsets.leading))
                 .frame(maxWidth: .infinity, alignment: .leading)
         case .sectionGap:
             Color.clear.frame(height: row.sectionMargins.top ?? sectionGap)
@@ -285,13 +288,11 @@ struct _PhoneListRow: ViewModifier {
             .frame(maxWidth: .infinity, minHeight: height, alignment: .leading)
             .modifier(_PhoneListButtonRow(editSelection: row.showsSelectionControl ? row.select : nil))
         let separators = _PhoneRowSeparators(row: row, insets: insets, rtl: direction == .rightToLeft, striped: stripes == .enabled)
-        let gap = end ? 0 : row.rowSpacing ?? 0
         if row.plainFormCell {
             cell
-                .background { card }
+                .modifier(_PhoneCellFill(color: card))
                 .modifier(separators)
                 .clipShape(corners)
-                .padding(.bottom, gap)
         } else {
             cell
                 .overlay(alignment: .leading) {
@@ -319,7 +320,6 @@ struct _PhoneListRow: ViewModifier {
                 .modifier(_ListRowInteractions(swipeActions: row.swipeActions, delete: row.delete,
                                                reorder: row.reorder, target: row.moveTarget, rowDisabled: row.rowDisabled,
                                                corners: corners))
-                .padding(.bottom, gap)
                 .modifier(_TypeSelectRow(text: row.typeSelect, tag: row.tag))
         }
     }
@@ -366,6 +366,24 @@ private struct _PhoneListSelectionMark: View {
     }
 }
 
+/// A plain card fills the row exactly. It needs neither a second
+/// layout tree nor a size proposal and placement for its background.
+private struct _PhoneCellFill: ViewModifier {
+    let color: Color
+    typealias Body = Never
+
+    static func _makeView(modifier: _GraphValue<Self>, inputs: _ViewInputs,
+                          body: @escaping @MainActor (_ViewInputs) -> _ViewOutputs) -> _ViewOutputs {
+        let environment = inputs.environment
+        var fill = inputs.with(path: "Color")
+        fill.accessibility = nil
+        fill.makeLeafPlatformNode {
+            .color(modifier.value.color.resolve(in: environment.value))
+        }
+        return body(inputs)
+    }
+}
+
 /// Separators are independent of measurement. Their horizontal position follows
 /// the first text in the row, including through buttons and other wrappers.
 private struct _PhoneRowSeparators: ViewModifier {
@@ -374,6 +392,25 @@ private struct _PhoneRowSeparators: ViewModifier {
     let rtl: Bool
     let striped: Bool
     typealias Body = Never
+
+    private static func separatorLeading(_ layout: LayoutComputer, in size: CGSize) -> CGFloat? {
+        // A leading Text reports zero at every size. Only padding shifts
+        // that guide. Avoid measuring the trailing controls again at the
+        // final row height. A custom alignment guide or a different first
+        // child still takes the general path.
+        if let frame = layout as? FlexFrameComputer, frame.layout.alignment == .leading {
+            var child = frame.child
+            var leading: CGFloat = 0
+            while let padding = child as? PaddingComputer {
+                leading += padding.insets.leading
+                child = padding.child
+            }
+            if child is TextLayoutComputer { return leading }
+            if let stack = child as? LayoutEngineComputer<_HStackLayout>,
+               stack.children.first is TextLayoutComputer { return leading }
+        }
+        return layout.explicitAlignment(HorizontalAlignment.listRowSeparatorLeading.key, in: size)
+    }
 
     static func _makeView(modifier: _GraphValue<Self>, inputs: _ViewInputs,
                           body: @escaping @MainActor (_ViewInputs) -> _ViewOutputs) -> _ViewOutputs {
@@ -405,7 +442,7 @@ private struct _PhoneRowSeparators: ViewModifier {
                     !top && !value.striped && value.row.style.showsSeparators && !clear && !value.row.position.clearBelow
                 guard visibility == .visible || (visibility == .automatic && automatic) else { return .zero }
                 let trailingInset = value.row.style == .phonePlain ? 0 : value.insets.trailing
-                let guide = layout.value.explicitAlignment(HorizontalAlignment.listRowSeparatorLeading.key, in: size)
+                let guide = separatorLeading(layout.value, in: size)
                 let leading = guide ?? value.insets.leading
                 let left = value.rtl ? trailingInset : leading
                 let right = value.rtl ? leading : trailingInset

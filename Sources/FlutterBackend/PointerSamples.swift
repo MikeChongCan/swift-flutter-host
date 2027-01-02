@@ -27,7 +27,7 @@ extension Session {
 
         // For filtered taps/holds only the down event needs the actual input
         // kind. Subsequent events follow the ordinary timed gesture route.
-        guard requirements.spatial || (requirements.inputKinds != .all && phase == .began) else { return }
+        guard requirements.spatial || (requirements.needsInputKind && phase == .began) else { return }
         var sample = PointerEvent(phase: phase, location: CGPoint(x: x, y: y), timestamp: sf_monotonic_time())
         sample.hostTimed = true
         sample.contactID = id

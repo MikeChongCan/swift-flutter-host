@@ -194,13 +194,15 @@ class GestureContent {
       final count = reader.u8();
       extraHolds = [for (var i = 0; i < count; i++) (reader.f32(), reader.f32())];
     }
-    if (touchFlags! & 128 != 0) inputKinds = reader.u8();
+    if (needsInputKind) inputKinds = reader.u8();
   }
 
   List<(double, double)> extraHolds = const [];
 
   int? touchFlags;
   int inputKinds = 15;
+  // A filtered child can need the kind even when the union accepts every device.
+  bool get needsInputKind => (touchFlags ?? 0) & 128 != 0;
   bool get spatial => (touchFlags ?? 0) & 64 != 0;
   double drag = -1, hold = -1, tolerance = 0;
   bool get high => (touchFlags ?? 0) & 1 != 0;
@@ -486,10 +488,22 @@ class SceneNode {
   }
 
   /// From this node's own coordinates to those of the scene, as _paint does it.
-  Matrix4 get toScene => parent == null ? toParent : (parent!.childrenToScene..multiply(toParent));
+  Matrix4 get toScene {
+    final ancestor = parent;
+    if (ancestor == null) return toParent;
+    // A stack of list, clip and button nodes usually only translates.
+    // Accumulate into the one matrix owned by this query.
+    final result = ancestor.childrenToScene;
+    if (isTransformed) return result..multiply(toParent);
+    return result..translateByDouble(frame.left + offsetX, frame.top + offsetY, 0, 1);
+  }
 
   /// The same for what is in it: it can be scrolled.
-  Matrix4 get childrenToScene => toScene..multiply(Matrix4.translationValues(-scrollOffset.dx, -scrollOffset.dy, 0));
+  Matrix4 get childrenToScene {
+    final result = toScene;
+    if (scrollOffset != ui.Offset.zero) result.translateByDouble(-scrollOffset.dx, -scrollOffset.dy, 0, 1);
+    return result;
+  }
 
   /// From this node's own coordinates to those of its parent's children.
   Matrix4 get toParent {
@@ -676,6 +690,15 @@ class Scene {
   /// Only a visit from a native activity can receive screen-specific services.
   ScreenReply? screenReply;
   SceneProfile? profile;
+
+  int _fontGeneration = 0;
+
+  void fontsChanged() {
+    _fontGeneration++;
+    for (final node in nodes.values) {
+      node._forgetParagraph();
+    }
+  }
 
   // Attached render objects contribute resources that the wire scene does not
   // own. These readers run only when a caller asks for a snapshot.
@@ -993,15 +1016,17 @@ class Scene {
         ..i32()
         ..u32();
       final end = start + reader.u32();
+      int? created;
       for (var count = reader.u32(); count > 0; count--) {
-        _operation(reader);
+        final op = reader.u8(), id = reader.i32();
+        _operation(reader, op, id, created == id);
+        created = op == 1 ? id : null;
       }
       if (reader.offset != end) throw FormatException('a batch of ${end - start} bytes ends at ${reader.offset - start}');
     }
   }
 
-  void _operation(WireReader reader) {
-    final op = reader.u8(), id = reader.i32();
+  void _operation(WireReader reader, int op, int id, bool fresh) {
     if (_fixedControls?.dependencies.contains(id) == true) _fixedControls = null;
     if (onlySheetMotion && (op != 6 || id != singleSheet?.id)) onlySheetMotion = false;
     // By default a batch can change what a reader finds. Content, frame
@@ -1024,8 +1049,8 @@ class Scene {
     final node = nodes[id] ?? (throw FormatException('operation $op on the unknown node $id'));
     switch (op) {
       case 2 || 0x72:
-        final kind = node.kind, visible = node.totalOpacity > 0;
-        _content(node, reader, fromData: op == 0x72);
+        final kind = node.kind, visible = _spoken != null && node.totalOpacity > 0;
+        _content(node, reader, fromData: op == 0x72, fresh: fresh);
         if (_spoken == null) break;
         if (kind != node.kind || visible != (node.totalOpacity > 0)) {
           changed();
@@ -1209,15 +1234,17 @@ class Scene {
     }
   }
 
-  void _content(SceneNode node, WireReader reader, {bool fromData = false}) {
-    if (_focusable.remove(node)) node.wantsFocus = null;
+  void _content(SceneNode node, WireReader reader, {required bool fromData, required bool fresh}) {
     final code = reader.u8();
     node.backgroundExtension = code == 0x6c ? BackgroundExtension.read(reader) : null;
     node.glass = code == 0x6d ? GlassEffect.read(reader) : null;
-    if (node.glass == null) { _glassNodes.remove(node); } else { _glassNodes.add(node); }
-    node.scrollEdges = null;
+    if (node.glass != null) {
+      _glassNodes.add(node);
+    } else if (!fresh) {
+      _glassNodes.remove(node);
+    }
     node.layer = code >= 0x64 && code <= 0x68 ? SceneLayer.read(code, reader) : null;
-    _plusDarkerNodes.remove(node);
+    if (!fresh) _plusDarkerNodes.remove(node);
     if (node.layer?.plusDarker == true) {
       _plusDarkerNodes.add(node);
       _shaderPrograms.request(ShaderPrograms.plusDarker);
@@ -1225,73 +1252,78 @@ class Scene {
     node.shaderEffects = code == 0x69 ? WireShaderEffect.readList(reader, _shaderPrograms) : const [];
     node.innerShadow = code == 0x6a;
     node.shadow = code == 0x62 || code == 0x63 || node.innerShadow ? DropShadow.read(reader) : null;
-    node
-      ..kind = switch (code) {
-        0x62 || >= 0x64 && <= 0x69 || 0x6c || 0x6d => NodeKind.container,
-        0x63 || 0x6a => NodeKind.shape,
-        0x6b || 0x6e => NodeKind.text,
-        0x90 => NodeKind.gesture,
-        0x95 || 0x96 => NodeKind.sheet,
-        _ => NodeKind.of(code),
-      }
-      .._anchored = null
-      .._effect = null
-      .._clip = null
-      .._hardClip = false
-      .._rectangularClip = false
-      ..hitPath = null
-      ..sheetGlassRadius = null
-      ..sheetGlassBottomRadius = null
-      ..sheetScrollsFirst = false
-      .._systemGestureEdges = 0
-      ..contentOpacity = 1;
-    _systemGestureNodes.remove(node);
-    node.symbol?.dispose();
-    node.shape?.dispose();
-    node.textPaint?.dispose();
+    node.kind = switch (code) {
+      0x62 || >= 0x64 && <= 0x69 || 0x6c || 0x6d => NodeKind.container,
+      0x63 || 0x6a => NodeKind.shape,
+      0x6b || 0x6e => NodeKind.text,
+      0x90 => NodeKind.gesture,
+      0x95 || 0x96 => NodeKind.sheet,
+      _ => NodeKind.of(code),
+    };
     final previousPaintAssets = node._paintAssets;
-    node._paintAssets = null;
+    // A create followed immediately by content has no old resources,
+    // interaction registrations or effects to clear.
+    if (!fresh) {
+      if (_focusable.remove(node)) node.wantsFocus = null;
+      node
+        ..scrollEdges = null
+        .._anchored = null
+        .._effect = null
+        .._clip = null
+        .._hardClip = false
+        .._rectangularClip = false
+        ..hitPath = null
+        ..sheetGlassRadius = null
+        ..sheetGlassBottomRadius = null
+        ..sheetScrollsFirst = false
+        .._systemGestureEdges = 0
+        ..contentOpacity = 1;
+      _systemGestureNodes.remove(node);
+      node.symbol?.dispose();
+      node.shape?.dispose();
+      node.textPaint?.dispose();
+      node._paintAssets = null;
+      node
+        ..symbol = null
+        ..field = null
+        ..shape = null
+        ..textPaint = null
+        ..textRendererPadding = null
+        ..color = null
+        ..isEnabled = true
+        ..heldOpacity = 1
+        ..hearsPress = false;
+      if (node.text != null) {
+        node
+          .._forgetParagraph()
+          ..text = null;
+      }
+      if (node.kind != NodeKind.drawing && code != 0x6e) {
+        node.drawing?.dispose();
+        node.drawing = null;
+      }
+      // The file stays while only the colour of a picture changes.
+      if (node.kind != NodeKind.image && node.image != null) {
+        node.image = null;
+        node.shownImage?.dispose();
+        node.shownImage = null;
+      }
+      if (node.kind != NodeKind.scroll && _scrolls.remove(node)) {
+        node
+          ..scroll = null
+          ..scrollOffset = ui.Offset.zero;
+      }
+      if (_gestures.remove(node)) {
+        node.gesture = null;
+        _movingRows.remove(node);
+      }
+      _sheets.remove(node);
+    }
+    if (node.kind == NodeKind.scroll) _scrolls.add(node);
     WireImagePaint readImagePaint(WireReader reader) => WireImagePaint.read(reader, _shaderPrograms.report,
       asset: (name) => node._paintAssets?[name], encoded: encodedImage, usesAsset: (name) {
         (node._paintAssets ??= {}).putIfAbsent(name, () => _loadAsset(name, previousPaintAssets?.remove(name)));
       });
-    node
-      ..symbol = null
-      ..field = null
-      ..shape = null
-      ..textPaint = null
-      ..textRendererPadding = null
-      ..color = null
-      ..isEnabled = true
-      ..heldOpacity = 1
-      ..hearsPress = false;
-    if (node.text != null) {
-      node
-        .._forgetParagraph()
-        ..text = null;
-    }
-    if (node.kind != NodeKind.drawing && code != 0x6e) {
-      node.drawing?.dispose();
-      node.drawing = null;
-    }
-    // The file stays while only the colour of a picture changes.
-    if (node.kind != NodeKind.image && node.image != null) {
-      node.image = null;
-      node.shownImage?.dispose();
-      node.shownImage = null;
-    }
-    if (node.kind == NodeKind.scroll) {
-      _scrolls.add(node);
-    } else if (_scrolls.remove(node)) {
-      node
-        ..scroll = null
-        ..scrollOffset = ui.Offset.zero;
-    }
-    if (_gestures.remove(node)) {
-      node.gesture = null;
-      _movingRows.remove(node);
-    }
-    _sheets.remove(node);
     switch (node.kind) {
       case NodeKind.transform:
         final dx = reader.f32(), dy = reader.f32(), sx = reader.f32(), sy = reader.f32(), angle = reader.f32();
@@ -1762,11 +1794,11 @@ class Scene {
         if (parent == null || inverse != null) glass.paint(canvas, inverse == null ? glass.path : glass.path.transform(inverse.storage));
       }
     }
-    if (embedded != null && node.sheetGlassRadius != null && !node.frame.isEmpty) {
+    final split = node.kind == NodeKind.sheet ? embedded?.splitSheet : null;
+    if (split == null && embedded != null && node.sheetGlassRadius != null && !node.frame.isEmpty) {
       final backdrop = embedded.paintBackdrop;
       if (backdrop != null) canvas = embedded.paint(canvas, () => backdrop(node));
     }
-    final split = node.kind == NodeKind.sheet ? embedded?.splitSheet : null;
     if (split != null) canvas = embedded!.paint(canvas, split);
     // Record the card at rest. Its layer supplies the presentation offset.
     final position = node.frame.topLeft + ui.Offset(node.offsetX, split == null ? node.offsetY : 0);
@@ -1839,6 +1871,7 @@ class Scene {
       }
       if (node.drawsItself) {
         trace.add((node.color, node.text, node.textPaint, node.shape, node.drawing, node.symbol, node.unsupported));
+        if (node.text != null || node.drawing != null) trace.add(_fontGeneration);
         if (symbolFrame != null) trace.add(symbolFrame);
         if (node._textSelection != null) trace.add(node._textSelection);
         if (node._digits != null) trace.add(node._digits!.progress);

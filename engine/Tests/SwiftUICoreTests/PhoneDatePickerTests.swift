@@ -56,6 +56,32 @@ struct PhoneDatePickerTests {
         host.advance(by: 1)
     }
 
+    @Test func concurrentPrewarmingAndImmediateChipReadsAgree() async {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = utc
+        let formats = DateChipFormats(calendar: calendar, locale: locale)
+        let instant = date(1, 31)
+        let templates = ["yMMMd", "yMMMMEEEEd", "jmm"]
+        let expected = templates.map { template in
+            let formatter = DateFormatter()
+            formatter.locale = locale
+            formatter.calendar = calendar
+            formatter.timeZone = utc
+            formatter.setLocalizedDateFormatFromTemplate(template)
+            return formatter.string(from: instant)
+        }
+        // One template is already cached when the workers start.
+        #expect(formats.text("jmm", date: instant) == expected.last)
+        await withTaskGroup(of: Void.self) { group in
+            for _ in 0..<8 { group.addTask { formats.prewarm(templates) } }
+            for _ in 0..<8 {
+                #expect(templates.map { formats.text($0, date: instant) } == expected)
+                await Task.yield()
+            }
+        }
+        #expect(templates.map { formats.text($0, date: instant) } == expected)
+    }
+
     @Test func dateOnlyInsideSheetPreservesTimeAndHonorsRange() throws {
         let model = Model(date(1, 31))
         let lower = date(1, 31, 9)

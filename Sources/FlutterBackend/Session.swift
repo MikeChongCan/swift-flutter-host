@@ -159,7 +159,7 @@ public final class Session {
             backend.focusedField = nil
         }
         guard let changes = backend.takeBatch(session: id, frame: frameNumber) else { return }
-        batch = (batch ?? []) + changes
+        if batch == nil { batch = changes } else { batch?.append(contentsOf: changes) }
         #if os(Android)
         if frameNumber == 1 { sf_startup_mark("swift_first_batch") }
         #endif
@@ -183,6 +183,7 @@ public final class Session {
             isRTL = rtl
             typeSize = dynamicType
             backend.textEnvironment.isRightToLeft = rtl
+            backend.textEnvironment.dynamicTypeSize = dynamicType
             graph.setEnvironment {
                 $0.layoutDirection = rtl ? .rightToLeft : .leftToRight
                 $0.colorScheme = dark ? .dark : .light
@@ -289,10 +290,12 @@ public final class Session {
         _AppLocale._setHostLocale(deviceLocale)
         #endif
         let locale = _AppLocale.locale ?? deviceLocale
+        backend.textEnvironment.locale = locale.identifier
         graph.setEnvironment {
             $0.locale = locale
             $0.calendar.locale = locale
         }
+        if isVisible { graph._environment._preparePhoneDateLabels() }
     }
 
     func followTimeZone() {
@@ -302,6 +305,7 @@ public final class Session {
             $0.calendar = defaults.calendar
             $0.calendar.locale = $0.locale
         }
+        if isVisible { graph._environment._preparePhoneDateLabels(reset: true) }
     }
 
     /// The app sees every phase in its order, as on iOS: active, inactive, background, inactive, active. A platform can send two of them
@@ -329,7 +333,9 @@ public final class Session {
     func takeBatch() -> [UInt8]? {
         defer { batch = nil }
         guard let services = backend.takeServices(session: id, frame: frameNumber) else { return batch }
-        return (batch ?? []) + services
+        guard batch != nil else { return services }
+        batch?.append(contentsOf: services)
+        return batch
     }
 
     // MARK: Events
@@ -337,6 +343,7 @@ public final class Session {
     enum Event: Int32 {
         case primary = 1, submit, focusGained, focusLost, pressed, setBool, setDouble, scrolled, scrollPhase, accessibilityAction, displayCorner, localDrop, hover
         case pointerSample, stylusPose
+        case fontsChanged = -77
     }
 
     /// The views' handlers read the graph, also of a view that such a read destroys.
@@ -345,6 +352,11 @@ public final class Session {
     }
 
     private func deliver(_ event: Event, node id: Int32, a: Double, b: Double, c: Double) {
+        if event == .fontsChanged {
+            backend.textEnvironment.fontGeneration &+= 1
+            graph.setFontGeneration(backend.textEnvironment.fontGeneration)
+            return
+        }
         if event == .displayCorner {
             guard a.isFinite else { return }
             graph.setEnvironment { $0.phoneDisplayCornerRadius = a < 0 ? nil : a }
@@ -377,7 +389,7 @@ public final class Session {
                 actions.hoverLocation?(CGPoint(x: b, y: c))
             default: break
             }
-        case .displayCorner: break
+        case .displayCorner, .fontsChanged: break
         case .primary: actions.primary?()
         case .submit: actions.submit?()
         case .pressed: actions.pressed?(a != 0)

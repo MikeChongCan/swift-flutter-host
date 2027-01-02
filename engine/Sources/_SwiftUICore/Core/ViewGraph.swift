@@ -16,6 +16,10 @@ public final class ViewGraph: AttributeGraphDelegate {
     let rootSubgraph: Subgraph
     let sceneValues = SceneValues()
     var fileDialogs: [UUID: CheckedContinuation<[URL]?, Never>] = [:]
+    let fontGeneration: Attribute<Int>
+    @_spi(FlutterBackend) public func setFontGeneration(_ generation: Int) {
+        fontGeneration.setValue(generation)
+    }
     let safeAreas: Attribute<SafeAreas>
     private var systemAreas = SafeAreas()
     private var hasKeyboardBar = false
@@ -103,6 +107,7 @@ public final class ViewGraph: AttributeGraphDelegate {
         hoverTracker = HoverTracker(renderer: renderer, tracer: tracer, clock: clock)
         renderer.onContentChange = { [unowned hoverTracker] in hoverTracker!.contentChanged() }
         proposal = Attribute(rootSubgraph, value: proposedSize, isEqual: { $0 == $1 })
+        fontGeneration = Attribute(rootSubgraph, value: 0, isEqual: { $0 == $1 })
         safeAreas = Attribute(rootSubgraph, value: SafeAreas(), isEqual: { $0 == $1 })
         var rootEnvironment = environment
         if Self.backgroundLaunch { rootEnvironment.scenePhase = .background }

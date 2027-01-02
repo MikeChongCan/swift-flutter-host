@@ -481,6 +481,23 @@ struct Batch {
         return Batch(session.takeBatch() ?? [])
     }
 
+    @Test func fontsChangedRemeasuresMountedText() throws {
+        text.fixedWidth = 42
+        let host = session(HStack(spacing: 0) { Text("Late"); Spacer() })
+        defer { host.tearDown() }
+        let initial = frame(host, 100)
+        let id = try #require(initial.texts.first { $0.value == "Late" }?.key)
+        #expect(initial.frames[id]?.width == 42)
+        let count = text.count
+        text.fixedWidth = 91
+        host.handle(.fontsChanged, node: 0, a: 0)
+        #expect(host.requestFrame())
+        let updated = frame(host, 101)
+        #expect(text.count > count)
+        #expect(updated.frames[id]?.width == 91)
+        #expect(!updated.destroyed.contains(id))
+    }
+
     @Test func aSecondSessionAcceptsItsFirstEditAndKeyboardInset() throws {
         struct Entry: View {
             @State private var value = ""

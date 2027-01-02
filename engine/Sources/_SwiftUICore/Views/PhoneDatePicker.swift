@@ -14,6 +14,7 @@ struct _PhoneDatePicker<Label: View>: View {
     @Environment(\.datePickerStyle) private var style
     @Environment(\.labelsHidden) private var labelsHidden
     @Environment(\.isInForm) private var isInForm
+    @Environment(\.listContext) private var listContext
     @Environment(\.dynamicTypeSize) private var size
     @Environment(\.isEnabled) private var enabled
     @State private var showCalendar = false
@@ -63,10 +64,11 @@ struct _PhoneDatePicker<Label: View>: View {
                 if components.contains(.hourAndMinute) { timeChip(picker, title: title) }
             }
         } else {
-            HStack(spacing: 4) {
+            HStack(spacing: DateChipWidths.spacing) {
                 if components.contains(.date) { dateChip(picker, title: title) }
                 if components.contains(.hourAndMinute) { timeChip(picker, title: title) }
             }
+            .modifier(DateChipWidths(components: components))
         }
     }
 
@@ -77,6 +79,7 @@ struct _PhoneDatePicker<Label: View>: View {
         .dateButton(label: title.isEmpty ? "Date" : "\(title), Date",
                     value: DateChipLabels.text(picker, "yMMMMEEEEd"))
         .popover(isPresented: $showCalendar) { PhoneCalendar(picker: picker) }
+        .modifier(DateChipWidths(components: .date))
     }
 
     private func timeChip(_ picker: _PhoneDateSelection, title: String) -> some View {
@@ -86,18 +89,56 @@ struct _PhoneDatePicker<Label: View>: View {
         }
         .dateButton(label: title.isEmpty ? "Time" : "\(title), Time", value: time)
         .popover(isPresented: $showTime) { PhoneTimeChooser(picker: picker) }
+        .modifier(DateChipWidths(components: .hourAndMinute))
     }
 
     private func chip(_ text: String, active: Bool) -> some View {
         let height = components.contains(.hourAndMinute) ? PhoneMetrics.timeHeight : PhoneMetrics.dateHeight
+        // The list supplies the rest of the tap target. Opposing vertical
+        // paddings around a 44-point minimum cancel in both size and placement.
+        let rowHeight = components.contains(.hourAndMinute) ? height : PhoneMetrics.dateLayoutHeight
         return Text(verbatim: text)
             .font(.body)
             .foregroundStyle(active ? Color.accentColor : Color.primary)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 6)
+            .padding(DateChipWidths.insets)
             .frame(minHeight: height)
             .background(Capsule().fill(Color.primary.opacity(0.065)))
-            .modifier(PhoneControlTarget(height: components.contains(.hourAndMinute) ? height : PhoneMetrics.dateLayoutHeight))
+            .frame(minHeight: listContext == nil ? PhoneMetrics.tapHeight : rowHeight)
+    }
+}
+
+/// Both the control row and the stack of buttons probe minimum width
+/// before offering real space. For text only the padding and
+/// inter-chip spacing survive that probe. Keep normal sizing and placement
+/// for every actual proposal, including a genuinely narrow row.
+private struct DateChipWidths: ViewModifier {
+    static let spacing: CGFloat = 4
+    static let insets = EdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12)
+    let components: DatePickerComponents
+    typealias Body = Never
+
+    static func _makeView(modifier: _GraphValue<Self>, inputs: _ViewInputs,
+                          body: @escaping @MainActor (_ViewInputs) -> _ViewOutputs) -> _ViewOutputs {
+        let chips = body(inputs)
+        let environment = inputs.environment
+        let layout = inputs.makeLayoutAttribute { [path = inputs.path, tracer = inputs.tracer] in
+            let child = chips.layout.value
+            guard environment.value.textRenderer == nil else { return child }
+            let count = modifier.value.components.intersection([.date, .hourAndMinute]).rawValue.nonzeroBitCount
+            let minimum = CGFloat(count) * insets.horizontal + (count == 2 ? spacing : 0)
+            return Computer(minimum: minimum, child: child, path: path, tracer: tracer)
+        }
+        return _ViewOutputs(layout: layout, preferences: chips.preferences)
+    }
+
+    private final class Computer: UnaryLayoutComputer {
+        let minimum: CGFloat
+        init(minimum: CGFloat, child: LayoutComputer, path: ViewPath, tracer: UpdateTracer) {
+            self.minimum = minimum
+            super.init(child: child, path: path, tracer: tracer)
+        }
+        override func leastWidth(height: CGFloat?) -> CGFloat { minimum }
+        override func hasSameParameters(as other: LayoutComputer) -> Bool { (other as? Computer)?.minimum == minimum }
     }
 }
 
@@ -120,31 +161,87 @@ struct PhoneCalendarMonthReset: Equatable {
     var calendar: Calendar
 }
 
-@MainActor
-private enum DateChipLabels {
-    // One environment for each of the three compact labels. The wheel mutates
-    // its own formatters and must never receive a shared one.
-    private static var formats: [String: (Locale, Calendar, DateFormatter)] = [:]
+// The worker sees only Foundation snapshots. It never reads the view graph.
+// A picker opened immediately can build its own formatter without waiting
+// for ICU on the worker. Publish only fully initialized, immutable formatters.
+final class DateChipFormats: @unchecked Sendable {
+    let calendar: Calendar
+    let locale: Locale
+    private let lock = NSLock()
+    private var formats: [String: DateFormatter] = [:]
 
-    static func text(_ picker: some PhoneCalendarSelection, _ template: String) -> String {
-        let calendar = picker.calendar
-        if let (locale, stored, formatter) = formats[template], locale == picker.locale, stored == calendar {
-            return formatter.string(from: picker.date)
+    init(calendar: Calendar, locale: Locale) {
+        self.calendar = calendar
+        self.locale = locale
+    }
+
+    func prewarm(_ templates: [String]) {
+        let date = Date()
+        for template in templates {
+            guard lock.withLock({ formats[template] == nil }) else { continue }
+            let local = phoneDateFormatter(template, calendar: calendar, locale: locale)
+            _ = local.string(from: date)
+            lock.withLock {
+                if formats[template] == nil { formats[template] = local }
+            }
         }
-        let formatter = picker.format(template)
-        formats[template] = (picker.locale, calendar, formatter)
-        return formatter.string(from: picker.date)
+    }
+
+    @MainActor func text(_ template: String, date: Date) -> String {
+        if let formatter = lock.withLock({ formats[template] }) { return formatter.string(from: date) }
+        let formatter = phoneDateFormatter(template, calendar: calendar, locale: locale)
+        let text = formatter.string(from: date)
+        lock.withLock { formats[template] = formatter }
+        return text
     }
 }
 
+@MainActor
+private enum DateChipLabels {
+    static var current: DateChipFormats?
+
+    static func text(_ picker: some PhoneCalendarSelection, _ template: String) -> String {
+        if let current, current.locale == picker.locale, current.calendar == picker.calendar {
+            return current.text(template, date: picker.date)
+        }
+        let formats = DateChipFormats(calendar: picker.calendar, locale: picker.locale)
+        current = formats
+        return formats.text(template, date: picker.date)
+    }
+}
+
+extension EnvironmentValues {
+    /// Prepare the three compact labels once the host has supplied its locale.
+    /// An old job only populates its own snapshot after a time zone change.
+    @_spi(FlutterBackend) @MainActor
+    public func _preparePhoneDateLabels(reset: Bool = false) {
+        guard interfaceFamily == .phone else { return }
+        let locale = self.locale
+        var calendar = self.calendar
+        if calendar.locale != locale { calendar.locale = locale }
+        if calendar.timeZone != timeZone { calendar.timeZone = timeZone }
+        if !reset, let current = DateChipLabels.current, current.locale == locale, current.calendar == calendar { return }
+        let formats = DateChipFormats(calendar: calendar, locale: locale)
+        DateChipLabels.current = formats
+        DispatchQueue.global(qos: .utility).async {
+            formats.prewarm(["yMMMd", "yMMMMEEEEd", "jmm"])
+        }
+    }
+}
+
+private func phoneDateFormatter(_ template: String, calendar: Calendar, locale: Locale) -> DateFormatter {
+    let formatter = DateFormatter()
+    formatter.locale = locale
+    formatter.calendar = calendar
+    formatter.timeZone = calendar.timeZone
+    formatter.setLocalizedDateFormatFromTemplate(template)
+    return formatter
+}
+
 extension PhoneCalendarSelection {
+    // Wheel and calendar callers may mutate this formatter.
     func format(_ template: String) -> DateFormatter {
-        let formatter = DateFormatter()
-        formatter.locale = locale
-        formatter.calendar = calendar
-        formatter.timeZone = calendar.timeZone
-        formatter.setLocalizedDateFormatFromTemplate(template)
-        return formatter
+        phoneDateFormatter(template, calendar: calendar, locale: locale)
     }
 }
 
@@ -362,8 +459,8 @@ struct _PhoneDateSelection: PhoneCalendarSelection {
         self.range = range
         self.locale = locale
         var calendar = calendar
-        calendar.locale = locale
-        calendar.timeZone = timeZone
+        if calendar.locale != locale { calendar.locale = locale }
+        if calendar.timeZone != timeZone { calendar.timeZone = timeZone }
         self.calendar = calendar
     }
 

@@ -441,7 +441,7 @@ class _TouchRecognizer extends OneSequenceGestureRecognizer {
     for (final target in _targets) {
       final node = target.node, gesture = target.gesture;
       _pendingTaps.remove(node)?.cancel();
-      if (gesture.inputKinds == 15) {
+      if (!gesture.needsInputKind) {
         _send(node, -40, target.origin);
       } else {
         _sample(host, node, event.pointer, _inputKind(event.kind), 0, target.origin);
