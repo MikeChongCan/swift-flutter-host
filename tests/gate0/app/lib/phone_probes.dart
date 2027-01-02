@@ -1,4 +1,5 @@
 import 'dart:convert' show utf8;
+import 'dart:io' show Platform;
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 import 'dart:ui' show SemanticsAction, Tristate;
@@ -30,6 +31,7 @@ final phoneProbes = <String, Future<void> Function()>{
     final list = await gate.show(TestScene.memoryList, profile: SceneProfile());
     await checkGraphicsPage(TestScene.memoryList, list, check);
   }, profile: SceneProfile()),
+  'zones': () => _run('zones', TestScene.timeZones, _timeZones),
   'semantics-idle': () => _run('semantics-idle', TestScene.semanticsIdle, _semanticsIdle),
   'stress-links': () => _stress('stress-links', TestScene.stressLinks, _stressLinks),
   'stress-grid': () => _stress('stress-grid', TestScene.stressGrid, _stressGrid),
@@ -69,6 +71,44 @@ Future<void> _run(String name, TestScene scene, Future<void> Function(SwiftHost,
   } finally {
     gate.log('GATE $name DONE $passed/$total');
   }
+}
+
+Future<void> _timeZones(SwiftHost host, _Check check) async {
+  String visible() => host.scene.nodes.values.map((node) => node.text?.string ?? '').firstWhere(
+        (line) => line.startsWith('zone '), orElse: () => '',
+      );
+
+  Future<void> sample(String name, String? expected, [String? offsets]) async {
+    final until = Stopwatch()..start();
+    String line;
+    do {
+      await gate.frame();
+      line = visible();
+      if (line.startsWith(expected == null ? 'zone ' : 'zone $expected ')) break;
+    } while (until.elapsed < const Duration(seconds: 4));
+    final matches = expected == null || line.startsWith('zone $expected ');
+    check(name, matches && line.contains(' OK ') && (offsets == null || line.contains(offsets)), line);
+  }
+
+  await sample('startup', Platform.environment['GATE_EXPECTED_ZONE']);
+  if (!Platform.isAndroid) return;
+  final initial = visible();
+  if (initial.isEmpty) return;
+  final original = initial.split(' ')[1];
+  try {
+    for (final entry in const {
+      'Edmonton': '-0700 -0600 -0600 -0600',
+      'Winnipeg': '-0600 -0500 -0500 -0500',
+      'Vancouver': '-0800 -0700 -0700 -0700',
+    }.entries) {
+      final id = 'America/${entry.key}';
+      await gate.zone(id);
+      await sample(entry.key, id, entry.value);
+    }
+  } finally {
+    await gate.zone(null);
+  }
+  await sample('restore', original);
 }
 
 Rect _bounds(SceneNode node) => MatrixUtils.transformRect(node.toScene, Offset.zero & node.frame.size);

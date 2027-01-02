@@ -16,6 +16,7 @@ import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import dev.swift_host.PickerProbe
 import dev.swift_host.StartupTrace
+import dev.swift_host.ZoneProbe
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.android.FlutterView
 import io.flutter.embedding.engine.FlutterEngine
@@ -115,6 +116,10 @@ class MainActivity : FlutterActivity() {
                 }
                 "fieldKeyboard" -> {
                     window.clearFlags(WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM)
+                    result.success(null)
+                }
+                "zone" -> {
+                    ZoneProbe.select(applicationContext, call.arguments as String?)
                     result.success(null)
                 }
                 "cold" -> result.success(page())

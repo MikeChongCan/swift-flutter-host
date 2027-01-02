@@ -64,7 +64,7 @@ Future<void> _run() async {
       return;
     }
     final probe = phoneProbes[kind];
-    if (Platform.isAndroid && probe != null) {
+    if ((Platform.isAndroid || kind == 'zones') && probe != null) {
       await probe();
       return;
     }

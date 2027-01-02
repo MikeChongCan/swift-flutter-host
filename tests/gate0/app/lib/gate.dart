@@ -12,7 +12,7 @@ import 'package:swift_host/swift_host.dart';
 import 'missing.dart';
 import 'verdict.dart';
 
-enum TestScene { texts, life, deep, fields, look, services, notify, foundation, activities, media, session2, sheet, sheetNoDate, sheetPlain, longList, audioAuthentication, restoration, transfers, fieldBounds, largeTitle, lazyRows, lazyList, rowActions, menuNavigation, maskBounds, backgroundTask, sectionHeader, stressGrid, stressChart, stressMap, stressChat, stressEditor, stressSheets, stressTabs, stressRotation, restorationEntries, outline, stressLinks, picker, semanticsIdle, lateKeyboard, memoryEmpty, memoryList, memoryTitle, memoryMaterial, memoryEdge, memoryLayer, memoryFull, memoryGlass, memoryBottom, memorySheet, memoryLiveSheet, memoryCombined, memoryFlat, memoryControls }
+enum TestScene { texts, life, deep, fields, look, services, notify, foundation, activities, media, session2, sheet, sheetNoDate, sheetPlain, longList, audioAuthentication, restoration, transfers, fieldBounds, largeTitle, lazyRows, lazyList, rowActions, menuNavigation, maskBounds, backgroundTask, sectionHeader, stressGrid, stressChart, stressMap, stressChat, stressEditor, stressSheets, stressTabs, stressRotation, restorationEntries, outline, stressLinks, picker, semanticsIdle, lateKeyboard, memoryEmpty, memoryList, memoryTitle, memoryMaterial, memoryEdge, memoryLayer, memoryFull, memoryGlass, memoryBottom, memorySheet, memoryLiveSheet, memoryCombined, memoryFlat, memoryControls, timeZones }
 
 typedef StartSourcesNative = Pointer<NativeRecord> Function(Int32, Int32, Double, Int32);
 typedef StartSources = Pointer<NativeRecord> Function(int, int, double, int);
@@ -329,6 +329,7 @@ class Gate {
 
   Future<String> info() async => await _channel.invokeMethod<String>('info') ?? '';
   Future<void> cover(Duration time, {bool hideWindow = false}) => _channel.invokeMethod(hideWindow ? 'hide' : 'cover', time.inMilliseconds);
+  Future<void> zone(String? id) => _channel.invokeMethod<void>('zone', id);
   Future<void> platform(String method) => _channel.invokeMethod(method);
 
   /// Android: the last two starts and ends of engines, in their real order.
