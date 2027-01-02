@@ -42,6 +42,9 @@ as a stream with backpressure and cancellation, callbacks from Swift (events, as
 optionals, arrays, sets, dictionaries, bytes, default arguments. See [supported Swift](docs/supported-swift.md). Everything
 else is a generator error with file and line.
 
+For a Flutter view that follows a SQLite query, see [Read LocalData from Dart](docs/local-data.md).
+The [Notes example](examples/localdata) uses the generated bindings for reads, writes and cancellation.
+
 ## Platforms
 
 The same 40 feature checks ([list](examples/features.json)) run everywhere. "Tests" adds load, garbage collection, isolates,
